@@ -902,7 +902,7 @@ describe("parallel sessions", () => {
     surface.add({ id: "source", transaction: "VA03" }, { view: "order A", openWebGuiTab: async () => {
       surface.add({ id: "child", transaction: "SMEN" }, { onAct: (a, s) => {
         expect(a.value).toBe("/nVA03");
-        s.info.transaction = "VA03";
+        s.info.transaction = "VA03 (start)";
         s.view = "order lookup";
       } });
       return { id: "child", verified: true };

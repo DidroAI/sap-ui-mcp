@@ -124,6 +124,14 @@ another. If desktop returns `limit`, stop opening windows on that logon.
 Reuse an idle session assigned to your task or close one you own when its
 work is complete. Capacity depends on the SAP system and connection method.
 
+SAP GUI for Windows exposes the logon a new window belongs to. It does
+not identify the window that opened it. MCP processes on the same desktop
+coordinate their open requests across scripting and DIAG. If another
+process is already opening a window, wait for it to finish before retrying.
+When someone is also opening windows manually or through another tool,
+coordinate opens with them. If several new windows appear, list sessions
+and verify the intended window before continuing.
+
 A Web GUI tab where SAP shows no system yet (still loading, or a popup) is
 marked "not verified" in the list: it is not one to work in yet. On some Web GUI systems, SAP refuses `/o` even from a single tab.
 Dismiss the information popup and open the system’s usual Web GUI start URL

@@ -161,10 +161,15 @@ class WebGuiDriver implements Driver {
     const path = address.pathname.replace(/\/sap\([^/()]+\)\//i, "/sap/");
     if (!path.toLowerCase().endsWith(WEBGUI_PATH) && !path.toLowerCase().endsWith(WEBGUI_PATH + "/"))
       throw new ActionError("Cannot identify the standard Web GUI start address. Open it in another tab and list sap_sessions.");
-    if (!source.system || !source.client) throw new ActionError("Verify the source system and client with sap_sessions before opening another tab.");
+    // Discovery can infer a system/client from a cookie shared with other tabs.
+    // Opening another session needs the identity shown on this particular screen.
+    const live = await facts(this.frame);
+    if (new URL(this.page.url()).origin !== address.origin || !live?.webgui || live.logon || !live.system || !live.client || live.system.toUpperCase() !== source.system?.toUpperCase() ||
+        live.client !== source.client || (source.user && live.user.toUpperCase() !== source.user.toUpperCase()))
+      throw new ActionError("Verify the source system and client on its SAP screen and list sap_sessions before opening another tab.");
     const start = new URL(address.origin);
     start.pathname = path;
-    start.searchParams.set("sap-client", source.client);
+    start.searchParams.set("sap-client", live.client);
     const language = address.searchParams.get("sap-language");
     if (language) start.searchParams.set("sap-language", language);
 
@@ -177,13 +182,15 @@ class WebGuiDriver implements Driver {
     const id = "chrome:" + target.id;
     try {
       await tab.goto(start.href, { waitUntil: "domcontentloaded", timeout: 15000 });
-      await tab.locator("#ToolbarOkCode").waitFor({ state: "visible", timeout: 8000 });
-      const deadline = Date.now() + 5000;
+      const deadline = Date.now() + 13000;
       while (Date.now() < deadline && new URL(tab.url()).origin === start.origin && await stillOwned(tab, "webgui", this.env)) {
         const f = await facts(tab.mainFrame());
-        if (f?.webgui && !f.logon && f.system.toUpperCase() === source.system.toUpperCase() &&
-            f.client === source.client && (!source.user || f.user.toUpperCase() === source.user.toUpperCase())) return { id, verified: true };
-        if (f?.logon) break;
+        if (f?.logon || new URL(tab.url()).origin !== start.origin) break;
+        if (f?.webgui && f.system && f.client && (!live.user || f.user)) {
+          const verified = f.system.toUpperCase() === live.system.toUpperCase() && f.client === live.client &&
+            (!live.user || f.user.toUpperCase() === live.user.toUpperCase());
+          return { id, verified };
+        }
         await new Promise(resolve => setTimeout(resolve, 200));
       }
     } catch {

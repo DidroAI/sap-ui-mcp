@@ -17,9 +17,10 @@ import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, withNumbers } from "./core/notation.js";
-import { commandFieldRefusal, decide, LEAVE_UNSAVED, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { commandFieldRefusal, currentTcode, decide, LEAVE_UNSAVED, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { Registry } from "./core/registry.js";
+import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
 import { ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views } from "./core/views.js";
@@ -749,9 +750,6 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     return withData(r, { ran: 0, total: Array.isArray(actions) ? actions.length : 1, screen: {} } satisfies ActOutput);
   }
 
-  // Desktop SAP identifies a mode by its connection. There is no per-window opener.
-  const openingLogons = new Set<string>();
-
   function desktopLogon(s: SessionInfo): string | undefined {
     return /^(sapgui:.*\/con\[\d+\])\/ses\[\d+\]$/i.exec(s.id)?.[1]
       ?? /^(sapgui:diag:\d+):\d+$/.exec(s.id)?.[1];
@@ -759,15 +757,14 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
 
   function sessionLimitShown(view: string): boolean {
     const message = /maximum number of (?:sap gui |gui )?sessions|maximale anzahl.*modi|nombre maximal de sessions/i;
-    return message.test(popupPart(view)) || view.split("\n").some(line => /^(?:sbar\s+status|STATUS [IEWA]:)/i.test(line) && message.test(line));
+    return message.test(popupPart(view)) || view.split("\n").some(line => /^(?:(?:wnd\[0\]\/)?sbar\s+status|STATUS [IEWA]:)/i.test(line) && message.test(line));
   }
 
   async function openSession(d: Driver, action: NormalizedAction, risk?: string): Promise<CallToolResult> {
     const source = d.info;
     const logon = desktopLogon(source);
     if (source.surface === "sapgui" && !logon) return fail("Cannot identify this SAP GUI logon. List sessions with sap_sessions.");
-    if (logon && openingLogons.has(logon)) return fail("Another session is opening on this logon. Wait for its answer, then try again.");
-    if (logon) openingLogons.add(logon);
+    const release = logon ? await lockDesktopOpen() : undefined;
     const limitResult = (v: string, ran: number) => {
       const next = source.surface === "webgui"
         ? "Use a separate tab opened from the system’s normal Web GUI start URL, then list sap_sessions and verify its ID."
@@ -780,33 +777,39 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       if (!before.sessions.some(s => s.id === source.id)) return fail("The source session could not be verified. Call sap_sessions before opening another.");
       const existing = new Set(before.sessions.map(s => s.id));
       const transaction = tcodeOf(action)?.toUpperCase();
-      if (source.surface === "webgui") {
-        const current = await d.look({ compact: true });
-        if (sessionLimitShown(current)) return limitResult(current, 0);
-      }
+      const initialView = await d.look({ compact: true });
+      if (sessionLimitShown(initialView)) return limitResult(initialView, 0);
       const done = shortNote(await counted(source.id, () => recorder.act(d, action, risk, () => d.act(action))));
       remember(source.id, action);
       const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
-      if (source.surface === "webgui") {
-        const current = await d.look({ compact: true });
-        if (sessionLimitShown(current)) return limitResult(current, 1);
-      }
+      const afterCommand = await d.look({ compact: true });
+      if (sessionLimitShown(afterCommand)) return limitResult(afterCommand, 1);
       const seenChildren = new Set<string>();
       for (let i = 0; i < 10; i++) {
         const candidates = (await registry.discover()).sessions.filter(s =>
           !existing.has(s.id) && s.surface === source.surface && s.method === source.method &&
           (logon ? desktopLogon(s) === logon : s.openerSession === source.id)
         );
+        const previouslySeen = seenChildren.size > 0;
         for (const candidate of candidates) seenChildren.add(candidate.id);
         if (seenChildren.size > 1) break;
         const child = candidates[0];
-        if (child && transaction && child.transaction?.toUpperCase() === transaction) {
+        // A second desktop discovery catches windows that appeared in successive reads.
+        if (child && (!logon || previouslySeen) && transaction && currentTcode(child) === transaction) {
           const { driver, info } = await registry.session(child.id);
           const sameIdentity = (["system", "client", "user"] as const).every(key =>
             !source[key] || source[key]?.toUpperCase() === info[key]?.toUpperCase()
           );
           if (sameIdentity && info.surface === source.surface && info.method === source.method &&
-              info.transaction?.toUpperCase() === transaction && !sessionRefusal(policy, info)) {
+              currentTcode(info) === transaction && !sessionRefusal(policy, info)) {
+            if (logon) {
+              const current = await d.look({ compact: true });
+              if (sessionLimitShown(current)) return limitResult(current, 1);
+              const status = parseScreen(current).status;
+              if (popupPart(current) || (status?.type && ["E", "A", "X"].includes(status.type))) {
+                return fail(`SAP shows a popup or error on the source. Could not verify which session opened. Inspect "${source.id}" and list sap_sessions.\n${current}`);
+              }
+            }
             const v = await driver.look({ compact: true });
             registry.active = child.id;
             actShown.set(child.id, fingerprint(v));
@@ -824,9 +827,15 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const msg = `${done}\n${why} This is still the previous session. Source: ${source.id}. List sap_sessions before retrying.${line}\n\n${views.present(source.id, v, true)}`;
       return withData(fail(msg), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, outcome: ambiguous ? "ambiguous" : "timeout" } })));
     } finally {
-      if (logon) openingLogons.delete(logon);
+      await release?.();
     }
   }
+
+  function sameWebGuiLogon(expected: SessionInfo, actual: SessionInfo): boolean {
+    return actual.surface === "webgui" && originOf(expected) === originOf(actual) &&
+      (["system", "client", "user"] as const).every(k => !expected[k] || expected[k]?.toUpperCase() === actual[k]?.toUpperCase());
+  }
+  const changedTab = "The new tab's Web GUI origin or SAP logon changed. Verify its identity before continuing.";
 
   async function openRequestedSession(ref: string | undefined, transaction: string): Promise<CallToolResult> {
     const source = await registry.target(ref);
@@ -838,28 +847,30 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         const why = sessionRefusal(policy, info) ?? tcodeRefusal(policy, transaction);
         if (why) throw new ActionError(`Refused: ${why}`);
         if (transaction === "END" || transaction === "EX") throw new ActionError("Use a transaction code such as VA03. END and EX are logoff commands.");
-        return driver.openWebGuiTab();
+        const logon = { ...info };
+        return { ...await driver.openWebGuiTab(), logon };
       });
       if (tab) {
         const child = tab.id;
         if (child === source.id) return fail("The browser returned the original session. No transaction was sent.");
         const ids = `Original session: "${source.id}". New session: "${child}".`;
-        const recover = (why: string) => withData(
+        const recover = (why: string, details?: CallToolResult["structuredContent"]) => withData(
           fail(`${ids} ${why} Inspect this tab with sap_sessions and sap_look before opening another.`),
-          data(() => ({ sessionOpen: { source: source.id, child, outcome: "needs_attention" } })),
+          data(() => ({ ...details, sessionOpen: { source: source.id, child, outcome: "needs_attention" } })),
         );
         if (!tab.verified) return recover("Check sign-in and the system/client. No transaction was sent.");
         // An explicit action on the fresh tab gets the normal assessment, policy and queue.
         let result: CallToolResult;
         try {
-          result = await run(child, { do: "okcode", value: "/n" + transaction }, true);
+          result = await run(child, { do: "okcode", value: "/n" + transaction }, true, tab.logon);
         } catch (e) {
           return recover((e as Error).message);
         }
         const body = result.content.map(c => c.type === "text" ? c.text : "").join("\n");
-        if (result.isError) return recover(body);
+        if (result.isError) return recover(body, result.structuredContent);
         const current = await registry.session(child).catch(() => undefined);
-        if (current?.info.transaction?.toUpperCase() !== transaction)
+        if (!current || !sameWebGuiLogon(tab.logon, current.info)) return recover(changedTab);
+        if (currentTcode(current.info) !== transaction)
           return recover(`Could not verify ${transaction}.\n${body}\n`);
         registry.active = child;
         return withData(text(`${ids} Opened ${transaction}. Pass the intended ID on each call.\n${body}`),
@@ -870,19 +881,24 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
   }
 
   /** Runs an action that passed the guard, then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
     const opens = action.do === "okcode" && typeof action.value === "string" && /^\/o\S/i.test(action.value) && (d.info.surface === "sapgui" || d.info.surface === "webgui");
     if (opens) return openSession(d, action, risk);
     // While a recording is on, an action that works becomes a step of it.
-    const done = shortNote(await counted(session, () => recorder.act(d, action, risk, () => d.act(action))));
+    const execute = async () => {
+      if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
+      return d.act(action);
+    };
+    const done = shortNote(await counted(session, () => recorder.act(d, action, risk, execute)));
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
     const after = await d.refresh().catch(() => undefined);
+    if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) return fail(changedTab);
     const landed = after && sessionRefusal(policy, after);
     if (landed) {
       const left = await leave(d);
@@ -904,8 +920,9 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
   /** Sessions that had a write refused: the next refusal is one line (core/guard.ts `decide`). */
   const writeRefused = new Set<string>();
   /** The session as it is now, and what the guard says about this action on it. A look-ahead (`goesOnAfter`) keeps no record. */
-  async function judge(ref: string | undefined, action: NormalizedAction, lookAhead = false) {
+  async function judge(ref: string | undefined, action: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo) {
     const { driver, info } = await attach(ref);
+    if (expectedLogon && !sameWebGuiLogon(expectedLogon, info)) return { driver, info, refused: changedTab };
     // The transaction the session is in counts too, however it was opened.
     const here = sessionRefusal(policy, info);
     if (here && !leavesTransaction(policy, action))
@@ -921,13 +938,13 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
   }
 
   /** Runs a held action if the session and the action's assessment are still what the user was shown. */
-  async function runConfirmed(shown: Shown, whole = false): Promise<CallToolResult> {
-    const j = await judge(shown.session, shown.action);
+  async function runConfirmed(shown: Shown, whole = false, expectedLogon?: SessionInfo): Promise<CallToolResult> {
+    const j = await judge(shown.session, shown.action, false, expectedLogon);
     if ("refused" in j) return fail(`Refused: ${j.refused}`);
     if (!j.verdict.run && "refused" in j.verdict) return fail(`Refused: ${j.verdict.refused}`);
     const changed = changedSince(shown, shownOf(j.info, shown.action, j.assessment, actCount.get(shown.session) ?? 0));
     if (changed.length) return fail(`Not run: the screen changed since the confirmation was asked (${changed.join("; ")}). Look at the screen and call sap_act again.`);
-    return perform(j.driver, shown.action, whole, j.assessment.risk);
+    return perform(j.driver, shown.action, whole, j.assessment.risk, undefined, expectedLogon);
   }
 
   /**
@@ -951,7 +968,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     }
   }
 
-  async function run(ref: string | undefined, input: unknown, whole = false): Promise<CallToolResult> {
+  async function run(ref: string | undefined, input: unknown, whole = false, expectedLogon?: SessionInfo): Promise<CallToolResult> {
     // "timing" asks for where the time went; it is not part of the action.
     let raw = input;
     let wanted = timingsOn;
@@ -976,7 +993,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const q0 = Date.now();
       let j: Awaited<ReturnType<typeof judge>>;
       try {
-        j = await judge(at, action);
+        j = await judge(at, action, false, expectedLogon);
       } catch (e) {
         return withTurn(await failedOn(at, e), turn);
       }
@@ -991,7 +1008,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       }
       if (verdict.run) {
         const label = labelOn(views.last(info.id), action.id);
-        const r = await perform(driver, action, whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }).catch((e: unknown) => failedOn(at, e));
+        const r = await perform(driver, action, whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon).catch((e: unknown) => expectedLogon ? fail((e as Error).message) : failedOn(at, e));
         if (!r.isError) tell(info, action, "ran", label);
         return withTurn(r, turn);
       }
@@ -1004,11 +1021,11 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       return undefined;
     });
     if (done || !box.held) return done ?? fail("Not run.");
-    return confirmHeld(box.held, action, whole);
+    return confirmHeld(box.held, action, whole, expectedLogon);
   }
 
   /** An action the guard holds for the user's yes: the client asks the user (MCP elicitation); it runs on a yes, if the screen is still what the user was shown. */
-  async function confirmHeld(held: { info: SessionInfo; assessment: Assessment; confirm: string }, action: NormalizedAction, whole: boolean): Promise<CallToolResult> {
+  async function confirmHeld(held: { info: SessionInfo; assessment: Assessment; confirm: string }, action: NormalizedAction, whole: boolean, expectedLogon?: SessionInfo): Promise<CallToolResult> {
     const { info, assessment, confirm } = held;
     const shown = shownOf(info, action, assessment, actCount.get(info.id) ?? 0);
     const what = `${confirm}, on ${place(info)}`;
@@ -1035,9 +1052,9 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           : "the confirmation was dismissed, or the client could not show it (a client run without a user, such as claude -p, dismisses every question): no yes came for";
       tell(info, action, "declined", label);
       const said = `Not run: ${who} this action (${what}). Stop here: do not retry it or look for another way; tell the user it was not done and ask how to go on. ${LEAVE_UNSAVED}`;
-      return withData(text(said), data((): ActOutput => ({ ran: 0, total: 1, stopped: { why: "declined", text: said.split(". Stop here")[0] as string }, screen: screenOfInfo(info) })));
+      return withData(expectedLogon ? fail(said) : text(said), data((): ActOutput => ({ ran: 0, total: 1, stopped: { why: "declined", text: said.split(". Stop here")[0] as string }, screen: screenOfInfo(info) })));
     }
-    const r = await serial(shown.session, actionText(action), () => runConfirmed(shown, whole));
+    const r = await serial(shown.session, actionText(action), () => runConfirmed(shown, whole, expectedLogon));
     tell(info, action, r.isError ? "declined" : "ran", label);
     // The agent does not see the dialog: without this line it told the user a confirmed popup "Yes" had saved
     // without asking them (live 2026-11-21, interactive Claude Code).
