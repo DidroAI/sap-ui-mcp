@@ -825,7 +825,7 @@ describe("parallel sessions", () => {
     const { surface, call } = await setup();
     surface.add(
       { id: "chrome:1", system: "ABA", client: "800", transaction: "SMEN" },
-      { onAct: (a) => (a.do === "okcode" && a.value === "/oVA03" ? void surface.add({ id: "chrome:2", system: "ABA", client: "800", transaction: "VA03" }) : undefined) },
+      { onAct: (a) => (a.do === "okcode" && a.value === "/oVA03" ? void surface.add({ id: "chrome:2", openerSession: "chrome:1", system: "ABA", client: "800", transaction: "VA03" }) : undefined) },
     );
     const r = await call("sap_act", { action: { do: "okcode", value: "/oVA03" } });
     expect(r.error).toBe(false);
@@ -834,6 +834,74 @@ describe("parallel sessions", () => {
     expect(r.text).toContain('pass its id, session "chrome:2" for this one and "chrome:1" for the one before');
     const list = await call("sap_sessions");
     expect(list.text).toMatch(/\* webgui ABA \(800\).*VA03/);
+  });
+
+  test("two concurrent opens follow their respective opener even when an unrelated tab appears", async () => {
+    const { surface, call } = await setup();
+    for (const id of ["a", "b"]) {
+      surface.add({ id, transaction: "SMEN" }, { onAct: () => {
+        surface.add({ id: id + "-other", transaction: "VA03" });
+        surface.add({ id: id + "-child", openerSession: id, transaction: "VA03" }, { view: id + " order" });
+      } });
+    }
+    const results = await Promise.all(["a", "b"].map(session => call("sap_act", { session, newSession: "VA03" })));
+    for (const [i, id] of ["a", "b"].entries()) {
+      expect(results[i]?.error).toBe(false);
+      expect(results[i]?.text).toContain(`session "${id}-child" for this one and "${id}" for the one before`);
+      expect((await call("sap_look", { session: id + "-child" })).text).toContain(id + " order");
+      expect((await call("sap_look", { session: id })).text).toContain("SMEN");
+    }
+  });
+
+  test("an unrelated window at the requested transaction cannot stand in for a missing child", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "SMEN" }, { onAct: () => {
+      surface.add({ id: "unrelated", transaction: "VA03" });
+    } });
+    const r = await call("sap_act", { newSession: "VA03" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("List sap_sessions before retrying");
+    expect((await call("sap_look")).text).toContain("SMEN");
+    expect(surface.acts()).toHaveLength(1);
+  }, 15_000);
+
+  test("multiple new tabs from one opener leave the source selected", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "SMEN" }, { onAct: () => {
+      for (const id of ["left", "right"]) surface.add({ id, openerSession: "source", transaction: "VA03" });
+    } });
+    const r = await call("sap_act", { newSession: "VA03" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("Several new sessions");
+    expect((await call("sap_look")).text).toContain("SMEN");
+  });
+
+  test.each([
+    ["sapgui:/app/con[0]/ses[0]", "sapgui:/app/con[0]/ses[1]", "sapgui:/app/con[1]/ses[1]", undefined],
+    ["sapgui:diag:1:0", "sapgui:diag:1:1", "sapgui:diag:2:1", "diag"],
+  ] as const)("desktop open from %s selects the new mode on the same connection", async (source, child, other, method) => {
+    const surface = new FakeSurface("sapgui", method);
+    surface.add({ id: source, transaction: "SMEN" }, { onAct: () => {
+      for (const id of [other, child]) surface.add({ id, transaction: "VA03" });
+    } });
+    const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "off" }), structured: true });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = await client.callTool({ name: "sap_act", arguments: { session: source, newSession: "VA03" } });
+      expect(result.structuredContent).toMatchObject({ sessionOpen: { source, child, outcome: "opened" } });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("opening another session respects the blocked transaction list", async () => {
+    const { surface, call } = await setup({ SAP_BLOCK_TCODES: "VA02" });
+    surface.add({ id: "source", transaction: "SMEN" });
+    expect((await call("sap_act", { newSession: "VA02" })).error).toBe(true);
+    expect(surface.acts()).toEqual([]);
   });
 
   test('"/o" at SAP\'s session limit: the answer says why, and that this is still the old session', async () => {

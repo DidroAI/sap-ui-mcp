@@ -43,6 +43,7 @@ import type { DoctorCheck } from "../core/types.js";
 export interface ChromeTab {
   /** The CDP target id, stable for the life of the tab. */
   id: string;
+  openerId?: string;
   title: string;
   url: string;
   /** "https://myhost:44300". */
@@ -200,7 +201,8 @@ interface OpenOptions {
 }
 let connection: Connection | undefined;
 let connecting: { key: string; promise: Promise<Connection> } | undefined;
-const targetIds = new WeakMap<Page, string>();
+type TabTarget = Pick<ChromeTab, "id" | "openerId">;
+const targets = new WeakMap<Page, TabTarget>();
 
 /**
  * Playwright dismisses JavaScript dialogs (alert, confirm, "Leave site?") when nobody listens.
@@ -329,15 +331,16 @@ async function chrome(env: Env, options: OpenOptions = {}): Promise<Connection> 
   }
 }
 
-async function targetId(page: Page): Promise<string | undefined> {
-  const known = targetIds.get(page);
+async function targetOf(page: Page): Promise<TabTarget | undefined> {
+  const known = targets.get(page);
   if (known) return known;
   try {
     const session = await page.context().newCDPSession(page);
     try {
       const { targetInfo } = await session.send("Target.getTargetInfo");
-      targetIds.set(page, targetInfo.targetId);
-      return targetInfo.targetId;
+      const target = { id: targetInfo.targetId, ...(targetInfo.openerId ? { openerId: targetInfo.openerId } : {}) };
+      targets.set(page, target);
+      return target;
     } finally {
       await session.detach().catch(() => {});
     }
@@ -405,12 +408,12 @@ export async function chromeTabs(env: Record<string, string | undefined>, option
     .filter((page) => !page.isClosed() && originAllowed(page.url(), allowed));
   const tabs = await Promise.all(
     pages.map(async (page): Promise<ChromeTab | undefined> => {
-      const [id, title] = await Promise.all([targetId(page), titleOf(page)]);
+      const [target, title] = await Promise.all([targetOf(page), titleOf(page)]);
       const url = page.url();
       const origin = originOf(url);
       // The tab may have closed or moved to another address while we asked.
-      if (!id || !origin || !originAllowed(url, allowed)) return undefined;
-      return { id, title, url, origin, page };
+      if (!target || !origin || !originAllowed(url, allowed)) return undefined;
+      return { ...target, title, url, origin, page };
     }),
   );
   return tabs.filter((t) => t !== undefined);

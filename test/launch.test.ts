@@ -454,6 +454,17 @@ describe.skipIf(!exe)("a real Chrome", () => {
     const doctor = await chromeDoctor(env);
     expect(doctor[0]?.detail).toContain("through the SAP window");
 
+    // A second window opened by the source tab carries its CDP opener even after rediscovery.
+    const source = tabs[0]!;
+    const [popup] = await Promise.all([
+      source.page.waitForEvent("popup"),
+      source.page.evaluate(() => { window.open("/second"); }),
+    ]);
+    await popup.waitForLoadState();
+    const child = (await chromeTabs(env)).find(t => t.url.endsWith("/second"));
+    expect(child?.openerId).toBe(source.id);
+    await popup.close();
+
     // 2. Another connection (as a new server process makes) uses the same Chrome.
     await disconnectChrome();
     expect((await runningSapWindow(profile))?.url).toBe(first!.url);

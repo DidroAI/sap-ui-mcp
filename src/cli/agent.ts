@@ -3,6 +3,7 @@
  * have a shell (Claude Code, Codex, Cursor).
  *
  *   sap-ui-automation look            → sap_look       sap-ui-automation act '<json>'  → sap_act ('[...]': "actions")
+ *   sap-ui-automation new-session <transaction>  → sap_act newSession
  *   sap-ui-automation use <ref>       → sap_use
  *   sap-ui-automation screenshot      → sap_screenshot sap-ui-automation record <op>   → sap_record
  *   sap-ui-automation sessions        → sap_sessions (through a running daemon; else the one-shot listing)
@@ -45,11 +46,12 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
               | combo <id> [key] | f4 <id> | dblclick <id> | scroll <id> <to> | open <intent>    shorthand for one action
   sap-ui-automation okcode <cmd>                     same as act okcode <cmd>, e.g. okcode /nVA03 (it submits: no Enter after it)
   sap-ui-automation open <intent>                    same as act open <intent>: a Fiori app, e.g. open '#SalesOrder-manage'
+  sap-ui-automation new-session <transaction> [--session <source-id>]   open another session of this logon
   sap-ui-automation use <ref>                        make a session the active one (sessions lists them)
   sap-ui-automation screenshot                       a PNG of the session's window or tab
   sap-ui-automation record <op> ['<json>']           start <name>, assert '{"check":"status","contains":"saved"}', stop, list, ...
   sap-ui-automation daemon status|stop               the background process that keeps the SAP connection
-  look, act, okcode, open, screenshot and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
+  look, act, okcode, open, new-session, screenshot and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
   Writes need SAP_WRITE=on here: the CLI cannot ask the user, so confirm refuses them; your own command approval is the confirmation.
   SAP_CLI_DIR=dir       where answers go (default .sap-gui/screens); SAP_CLI_IDLE=30  minutes before the daemon exits
   SAP_CLI_SESSION=name  one daemon for every directory that sets this name (default: one per directory)`;
@@ -66,7 +68,7 @@ export interface AgentContext {
 }
 
 /** The commands this module answers. */
-export const AGENT_COMMANDS = new Set(["look", "act", "okcode", "open", "use", "screenshot", "record", "daemon"]);
+export const AGENT_COMMANDS = new Set(["look", "act", "okcode", "open", "new-session", "use", "screenshot", "record", "daemon"]);
 
 class Usage extends Error {}
 
@@ -190,6 +192,10 @@ function callOf(cmd: string, p: Parsed): Call {
     case "sessions":
       only(p, [], cmd);
       return { tool: "sap_sessions", args: {}, kind: "list", print, tag: cmd };
+    case "new-session":
+      only(p, ["session", "print"], cmd);
+      if (p.positional.length !== 1) throw new Usage("new-session takes a transaction, e.g. new-session VA03 --session <source-id>.");
+      return { tool: "sap_act", args: withSession({ newSession: p.positional[0] }), kind: "screen", print, tag: cmd };
     case "use": {
       only(p, ["print"], cmd);
       const ref = p.positional[0];
@@ -390,20 +396,6 @@ export function actLines(text: string): string[] {
 /** The first line of sap_look's answer when the screen is the one the last act answered with (server.ts UNCHANGED). */
 const UNCHANGED_HEAD = "Unchanged since your last sap_act";
 
-/** The newest act answer in the directory, if any. */
-function lastAct(dir: string): string | undefined {
-  let best: { n: number; f: string } | undefined;
-  try {
-    for (const f of readdirSync(dir)) {
-      const m = /^(\d+)-act\.txt$/.exec(f);
-      if (m && (!best || Number(m[1]) > best.n)) best = { n: Number(m[1]), f };
-    }
-  } catch {
-    return undefined;
-  }
-  return best && join(dir, best.f);
-}
-
 /** Runs one agent CLI command; answers the exit code. */
 export async function agentCommand(argv: string[], ctx: AgentContext): Promise<number> {
   const [cmd = "", ...rest] = argv;
@@ -457,11 +449,11 @@ function present(call: Call, result: CallToolResult, ctx: AgentContext): number 
     ctx.out(text);
     return error ? 1 : 0;
   }
-  // A look on the screen the last act answered with: that answer's file is the screen (the view that follows the line is not printed again).
+  // The current look contains the complete view, even if a previous act only printed a diff.
   if (!error && call.tool === "sap_look" && text.startsWith(UNCHANGED_HEAD)) {
     ctx.out(text.split("\n", 1)[0] ?? "");
-    const last = lastAct(screensDir(ctx));
-    if (last) ctx.out(`screen: ${shown(last, ctx.cwd)}`);
+    const path = writeAnswer(screensDir(ctx), call.tag, "txt", text.slice(text.indexOf("\n") + 1));
+    ctx.out(`screen: ${shown(path, ctx.cwd)}`);
     return 0;
   }
   const lines = text.split("\n");

@@ -495,7 +495,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       title: "List open SAP sessions",
       description:
         "The SAP sessions open (SAP GUI windows; Web GUI and Fiori tabs in Chrome); * marks the active one. Needed only with several sessions, or when a tool says none matches. " +
-          "Parallel work: one session per task and its `session` on every call; calls on different sessions run at once, calls on one session wait their turn. An okcode /o<tcode> opens a new session of the same logon. " +
+          "Parallel work: one session per task and its `session` on every call; calls on different sessions run at once, calls on one session wait their turn. sap_act with newSession: \"VA03\" opens a second session and returns both ids. " +
         (systems
           ? "A system that is not open: sap_systems lists the ones the user registered, sap_logon opens one and logs on (newSession: true for another session in a new window)."
           : "None: ask the user to open SAP and log on; this server never logs on."),
@@ -749,44 +749,78 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     return withData(r, { ran: 0, total: Array.isArray(actions) ? actions.length : 1, screen: {} } satisfies ActOutput);
   }
 
+  // Desktop SAP identifies a mode by its connection. There is no per-window opener.
+  const openingLogons = new Set<string>();
+
+  function desktopLogon(s: SessionInfo): string | undefined {
+    return /^(sapgui:.*\/con\[\d+\])\/ses\[\d+\]$/i.exec(s.id)?.[1]
+      ?? /^(sapgui:diag:\d+):\d+$/.exec(s.id)?.[1];
+  }
+
+  async function openSession(d: Driver, action: NormalizedAction, risk?: string): Promise<CallToolResult> {
+    const source = d.info;
+    const logon = desktopLogon(source);
+    if (source.surface === "sapgui" && !logon) return fail("Cannot identify this SAP GUI logon. List sessions with sap_sessions.");
+    if (logon && openingLogons.has(logon)) return fail("Another session is opening on this logon. Wait for its answer, then try again.");
+    if (logon) openingLogons.add(logon);
+    try {
+      const before = await registry.discover();
+      if (!before.sessions.some(s => s.id === source.id)) return fail("The source session could not be verified. Call sap_sessions before opening another.");
+      const existing = new Set(before.sessions.map(s => s.id));
+      const transaction = tcodeOf(action)?.toUpperCase();
+      const done = shortNote(await counted(source.id, () => recorder.act(d, action, risk, () => d.act(action))));
+      remember(source.id, action);
+      const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
+      const seenChildren = new Set<string>();
+      for (let i = 0; i < 10; i++) {
+        const candidates = (await registry.discover()).sessions.filter(s =>
+          !existing.has(s.id) && s.surface === source.surface && s.method === source.method &&
+          (logon ? desktopLogon(s) === logon : s.openerSession === source.id)
+        );
+        for (const candidate of candidates) seenChildren.add(candidate.id);
+        if (seenChildren.size > 1) break;
+        const child = candidates[0];
+        if (child && transaction && child.transaction?.toUpperCase() === transaction) {
+          const { driver, info } = await registry.session(child.id);
+          const sameIdentity = (["system", "client", "user"] as const).every(key =>
+            !source[key] || source[key]?.toUpperCase() === info[key]?.toUpperCase()
+          );
+          if (sameIdentity && info.surface === source.surface && info.method === source.method &&
+              info.transaction?.toUpperCase() === transaction && !sessionRefusal(policy, info)) {
+            const v = await driver.look({ compact: true });
+            registry.active = child.id;
+            actShown.set(child.id, fingerprint(v));
+            const msg = `${done}\nA new session opened (${child.where}); it is now the active one. To work in both, pass its id, session "${child.id}" for this one and "${source.id}" for the one before.${line}\n\n${views.present(child.id, v, true)}`;
+            return withData(text(await said(driver, child.id, v, msg)), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, child: child.id, outcome: "opened" } })));
+          }
+        }
+        await new Promise(r => setTimeout(r, 500));
+      }
+      const v = await d.look({ compact: true });
+      const limit = /maximum number of (sap gui )?sessions|maximale anzahl.*modi|nombre maximal de sessions/i.test(v);
+      const ambiguous = seenChildren.size > 1;
+      const why = limit ? "SAP refused: this logon has all the sessions it allows. Close one you no longer need; answer SAP's popup first."
+        : ambiguous ? "Several new sessions match this logon or opener."
+        : "Could not verify a new session at the requested transaction within 5 s.";
+      const msg = `${done}\n${why} This is still the previous session. Source: ${source.id}. List sap_sessions before retrying.${line}\n\n${views.present(source.id, v, true)}`;
+      return withData(fail(msg), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, outcome: limit ? "limit" : ambiguous ? "ambiguous" : "timeout" } })));
+    } finally {
+      if (logon) openingLogons.delete(logon);
+    }
+  }
+
   /** Runs an action that passed the guard, then checks where it led. */
   async function perform(d: Driver, action: NormalizedAction, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
     const opens = action.do === "okcode" && typeof action.value === "string" && /^\/o\S/i.test(action.value) && (d.info.surface === "sapgui" || d.info.surface === "webgui");
-    const before = opens ? new Set((await registry.discover()).sessions.map((s) => s.id)) : undefined;
+    if (opens) return openSession(d, action, risk);
     // While a recording is on, an action that works becomes a step of it.
     const done = shortNote(await counted(session, () => recorder.act(d, action, risk, () => d.act(action))));
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
-    const ok = async (t: string, v: string, on = session, dr: Driver = d) => {
-      remember(session, action);
-      actShown.set(on, fingerprint(v));
-      return withData(text(await said(dr, on, v, t)), data(() => ranOn(v)));
-    };
-    const note = (screen: () => Promise<string>) =>
-      screen().then((v) => ({ v, n: clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done }));
-    if (before) {
-      for (let i = 0; i < 10; i++) {
-        const fresh = (await registry.discover()).sessions.find((s) => s.surface === d.info.surface && !before.has(s.id));
-        if (fresh) {
-          registry.active = fresh.id;
-          const nd = await registry.driver(fresh.id);
-          const { v, n } = await note(() => nd.look({ compact: true }));
-          return ok(`${n}\nA new session opened (${fresh.where}); it is now the active one. The previous session is still open (sap_sessions lists both): to work in one of them, pass its id, session "${fresh.id}" for this one and "${session}" for the one before.${line}\n\n${views.present(fresh.id, v, true)}`, v, fresh.id, nd);
-        }
-        await new Promise((r) => setTimeout(r, 500));
-      }
-      const { v, n } = await note(() => d.look({ compact: true }));
-      // SAP's own answer when the logon has all the sessions it allows (6 by default, rdisp/max_alt_modes).
-      const full = /maximum number of (sap gui )?sessions|maximale anzahl.*modi|nombre maximal de sessions/i.test(v);
-      const why = full
-        ? `SAP refused: this logon has all the sessions it allows. Close one you no longer need${systems ? ", or open another logon with sap_logon and newSession: true (each logon has its own sessions)" : ""}; answer SAP's popup first.`
-        : "No new session appeared within 5 s (SAP allows at most 6 per logon).";
-      return ok(`${n}\n${why} This is still the previous session.${line}\n\n${views.present(session, v, whole)}`, v);
-    }
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
     const after = await d.refresh().catch(() => undefined);
     const landed = after && sessionRefusal(policy, after);
@@ -798,10 +832,13 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         .catch((e: Error) => `(the screen could not be read: ${e.message.split("\n")[0]})`);
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
-    const { v, n } = await note(() => d.look({ compact: true }));
+    const v = await d.look({ compact: true });
+    const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
     const shown = withStatus(views.present(session, v, whole), v);
     const top = statusTop(shown, v);
-    return ok(`${n}${top ? `\n${top}` : ""}${line}\n\n${shown}`, v);
+    remember(session, action);
+    actShown.set(session, fingerprint(v));
+    return withData(text(await said(d, session, v, `${n}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
 
   /** Sessions that had a write refused: the next refusal is one line (core/guard.ts `decide`). */
@@ -1192,6 +1229,7 @@ ${writeRule(policy)}`,
           ...actionFields,
           do: actionFields.do.optional(),
           actions: z.array(stepSchema).optional(),
+          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("transaction to open in a second SAP GUI or Web GUI session, e.g. VA03"),
           session,
           full: z.boolean().optional().describe("answer with the whole screen, not the changes"),
         })
@@ -1205,6 +1243,12 @@ ${writeRule(policy)}`,
     (input, extra) =>
       answer(async () => {
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
+        if (input.newSession !== undefined) {
+          if (Object.keys(input).some(k => !["newSession", "session", "full"].includes(k))) return fail("Send newSession on its own with an optional source session.");
+          const source = await registry.target(raw);
+          if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
+          return withAnyData(await run(source.id, { do: "okcode", value: "/o" + input.newSession }, true));
+        }
         return act(raw, input, actions, action, full, extra);
       }).then(confirmNotice),
   );

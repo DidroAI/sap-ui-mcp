@@ -12,6 +12,8 @@ export type SurfaceName = "sapgui" | "webgui" | "fiori";
 export interface SessionInfo {
   /** Stable for the life of the session, e.g. "sapgui:ses[0]" or "chrome:<targetId>". */
   id: string;
+  /** Browser session that opened this tab, when Chrome supplies one. */
+  openerSession?: string;
   surface: SurfaceName;
   /** SAP system id, e.g. "ABA". */
   system?: string;

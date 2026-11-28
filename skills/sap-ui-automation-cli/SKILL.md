@@ -59,7 +59,7 @@ write on a screen the list reached after you sent it does not run: read
 that screen, then send the write, or add `"unseen":true` when you know it.
 
 A `look` right after an `act`, on the same screen, prints only
-`Unchanged since your last sap_act` and the act's file.
+`Unchanged since your last sap_act` and a file containing that session’s complete current view.
 
 ## Commands
 
@@ -128,7 +128,7 @@ Everything else is JSON:
 
 ## Several sessions
 
-`sap-ui-automation okcode /oVA03` opens another session of the same logon (SAP GUI
+`sap-ui-automation new-session VA03 --session <source-id>` opens another session of the same logon (SAP GUI
 and Web GUI), and that session becomes the active one. Send it on its own:
 inside a list it is refused. Then pass `--session <id>` on every command
 instead of relying on the active session. A Web GUI session that

@@ -86,7 +86,7 @@ Use one session per independent part of a task (look up one order while
 creating another, the same check in two systems).
 
 1. **Get a session per part.**
-   - `{"do":"okcode","value":"/oVA03"}` opens another session of the same
+   - `sap_act {"newSession":"VA03","session":"<source-id>"}` opens another session of the same
      logon (SAP GUI and Web GUI). Send it on its own: inside `actions` it
      is refused.
    - `sap_logon` with `"newSession": true` opens a new window with a logon

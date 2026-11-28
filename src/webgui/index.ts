@@ -88,7 +88,11 @@ const isWebGuiTab = (url: string, f: PageFacts | undefined) => isWebguiUrl(url) 
 /** The Web GUI tabs among the open tabs (the classifier's answer), with their session facts. */
 async function discover(env: Env, options: DiscoverOptions = {}): Promise<{ tab: ChromeTab; info: SessionInfo }[]> {
   const mine = (await sapTabs(env, options)).filter((t) => t.owner === "webgui");
-  return Promise.all(mine.map(async ({ tab }) => ({ tab, info: await describe(tab.page, `chrome:${tab.id}`, await facts(tab.page.mainFrame())) })));
+  return Promise.all(mine.map(async ({ tab }) => {
+    const info = await describe(tab.page, `chrome:${tab.id}`, await facts(tab.page.mainFrame()));
+    if (tab.openerId) info.openerSession = `chrome:${tab.openerId}`;
+    return { tab, info };
+  }));
 }
 
 /** The last line of a view read while Web GUI is still busy with a step. */
