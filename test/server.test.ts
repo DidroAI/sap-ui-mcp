@@ -897,6 +897,35 @@ describe("parallel sessions", () => {
     }
   });
 
+  test("a fresh Web GUI tab receives the guarded navigation while the source keeps its order", async () => {
+    const { surface, call } = await setup({ SAP_BLOCK_TCODES: "VA02" });
+    surface.add({ id: "source", transaction: "VA03" }, { view: "order A", openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (a, s) => {
+        expect(a.value).toBe("/nVA03");
+        s.info.transaction = "VA03";
+        s.view = "order lookup";
+      } });
+      return "child";
+    } });
+    expect((await call("sap_act", { session: "source", newSession: "VA02" })).error).toBe(true);
+    expect(surface.sessions).toHaveLength(1);
+    const opened = await call("sap_act", { session: "source", newSession: "VA03" });
+    expect(opened.error).toBe(false);
+    expect(opened.text).toContain('Original session: "source". New session: "child".');
+    expect((await call("sap_look", { session: "source" })).text).toContain("order A");
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
+  });
+
+  test("the child tab's assessment can refuse navigation under writes off", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { assess: () => ({ risk: "commit", reason: "may write" }) });
+      return "child";
+    } });
+    expect((await call("sap_act", { newSession: "VA03" })).error).toBe(true);
+    expect(surface.acts()).toEqual([]);
+  });
+
   test("opening another session respects the blocked transaction list", async () => {
     const { surface, call } = await setup({ SAP_BLOCK_TCODES: "VA02" });
     surface.add({ id: "source", transaction: "SMEN" });

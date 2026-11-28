@@ -331,7 +331,7 @@ async function chrome(env: Env, options: OpenOptions = {}): Promise<Connection> 
   }
 }
 
-async function targetOf(page: Page): Promise<TabTarget | undefined> {
+export async function targetOf(page: Page): Promise<TabTarget | undefined> {
   const known = targets.get(page);
   if (known) return known;
   try {

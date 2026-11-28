@@ -31,7 +31,7 @@ find an id, read values or see a list.
    screen using `sap-ui-automation look --session <id> --print`. Check system, client, user, transaction and any
    popup. If the target disappears, list sessions again and verify the new id.
    Keep existing work intact. To start another transaction use a fresh session
-   (`/oVA03` for VA03 on SAP GUI or Web GUI). Use `/n` only in a known clean
+   (`new-session VA03`). Use `/n` only in a known clean
    session or with permission to discard its contents.
 2. **Send the whole screen in one `act`**: the fields, then the key that
    submits them, as one JSON list in single quotes.
@@ -128,8 +128,7 @@ Everything else is JSON:
 
 ## Several sessions
 
-`sap-ui-automation new-session VA03 --session <source-id>` opens another session of the same logon (SAP GUI
-and Web GUI), and that session becomes the active one. Send it on its own:
+`sap-ui-automation new-session VA03 --session <source-id>` opens a fresh Web GUI tab in launched or attached Chrome, or another desktop SAP window, and that session becomes the active one. Send it on its own:
 inside a list it is refused. Then pass `--session <id>` on every command
 instead of relying on the active session. A Web GUI session that
 `sap-ui-automation sessions` marks "not verified" is still loading or shows a popup:

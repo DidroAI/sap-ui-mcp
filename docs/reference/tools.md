@@ -104,8 +104,7 @@ and pass its `session` on every call. Calls on different sessions run at
 once; calls on the same session wait their turn, and keep to that session
 even if another one becomes the active one meanwhile. To get more sessions:
 
-- `sap_act {"newSession":"VA03","session":"<source-id>"}` (or okcode `/oVA03`) opens a new session of the same logon (SAP GUI: a
-  new window; Web GUI: a new browser window), and returns the source and verified child IDs. Pass an ID on each subsequent call. If the child cannot be identified, list sessions before retrying. With structured output, `sessionOpen` includes `source`, `outcome` and, on success, `child`;
+- `sap_act {"newSession":"VA03","session":"<source-id>"}` opens a fresh Web GUI start tab in launched or attached Chrome and navigates it to VA03. On desktop it opens a window of the same logon using `/oVA03`. It returns the source and verified child IDs. Pass an ID on each subsequent call. If the child cannot be identified, list sessions before retrying. With structured output, `sessionOpen` includes `source`, `outcome` and, on success, `child`;
 - with the Chrome extension, `sap_logon` with `newSession: true` opens a
   system in a new window and logs on there, even when it is open already,
   for the same system or another one. SAP may ask about the user's other

@@ -828,6 +828,36 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     }
   }
 
+  async function openRequestedSession(ref: string | undefined, transaction: string): Promise<CallToolResult> {
+    const source = await registry.target(ref);
+    if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
+    if (source.surface === "webgui") {
+      const child = await queue.run(source.id, "open Web GUI tab", async () => {
+        const { driver, info } = await attach(source.id);
+        if (!driver.openWebGuiTab) return undefined;
+        const why = sessionRefusal(policy, info) ?? tcodeRefusal(policy, transaction);
+        if (why) throw new ActionError(`Refused: ${why}`);
+        if (transaction === "END" || transaction === "EX") throw new ActionError("Use a transaction code such as VA03. END and EX are logoff commands.");
+        return driver.openWebGuiTab();
+      });
+      if (child) {
+        if (child === source.id) return fail("The browser returned the original session. No transaction was sent.");
+        // An explicit action on the fresh tab gets the normal assessment, policy and queue.
+        const result = await run(child, { do: "okcode", value: "/n" + transaction }, true);
+        const ids = `Original session: "${source.id}". New session: "${child}".`;
+        const body = result.content.map(c => c.type === "text" ? c.text : "").join("\n");
+        if (result.isError) return fail(`${ids}\n${body}`);
+        const current = await registry.session(child).catch(() => undefined);
+        if (current?.info.transaction?.toUpperCase() !== transaction)
+          return fail(`${ids} Could not verify ${transaction} in the new tab. Inspect it with sap_look before retrying.\n${body}`);
+        registry.active = child;
+        return withData(text(`${ids} Opened ${transaction}. Pass the intended ID on each call.\n${body}`),
+          data(() => ({ ...result.structuredContent, sessionOpen: { source: source.id, child, outcome: "opened" } })));
+      }
+    }
+    return withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
+  }
+
   /** Runs an action that passed the guard, then checks where it led. */
   async function perform(d: Driver, action: NormalizedAction, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }): Promise<CallToolResult> {
     const session = d.info.id;
@@ -1228,7 +1258,8 @@ do and its fields:
 set id, value; a table cell: id (the table), row, col; "\\n" breaks lines in a text editor
 key key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, Shift+F3, or SAP's number
 press id (click too); btn[N] is function key N
-okcode value: "/nVA03" starts a transaction, "/oVA03" in a new session; it submits on its own (no Enter after it); the command field cannot be typed into
+newSession: "VA03" opens a second session and returns both IDs.
+okcode value: "/nVA03" starts a transaction; it submits on its own (no Enter after it); the command field cannot be typed into
 select id (tab, radio, menu entry, list item); with row: a table row (value false: deselect)
 check id, value true|false
 combo id, key (entry key or text; without: lists them)
@@ -1264,9 +1295,7 @@ ${writeRule(policy)}`,
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
         if (input.newSession !== undefined) {
           if (Object.keys(input).some(k => !["newSession", "session", "full"].includes(k))) return fail("Send newSession on its own with an optional source session.");
-          const source = await registry.target(raw);
-          if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
-          return withAnyData(await run(source.id, { do: "okcode", value: "/o" + input.newSession }, true));
+          return openRequestedSession(raw, input.newSession.toUpperCase());
         }
         return act(raw, input, actions, action, full, extra);
       }).then(confirmNotice),

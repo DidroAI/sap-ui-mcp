@@ -32,7 +32,7 @@ Recordings retain typed values. [Recording guide](https://docs.didro.ai/sap-ui-a
    screen using `sap_look` with its exact `session` id. Check system, client, user, transaction and any
    popup. If the target disappears, list sessions again and verify the new id.
    Keep existing work intact. To start another transaction use a fresh session
-   (`/oVA03` for VA03 on SAP GUI or Web GUI). Use `/n` only in a known clean
+   (`sap_act` with `newSession: "VA03"`). Use `/n` only in a known clean
    session or with permission to discard its contents.
 2. **Send the whole screen in one `sap_act`** with the verified session ID: the fields you see, then the
    key that submits them.
@@ -86,8 +86,7 @@ Use one session per independent part of a task (look up one order while
 creating another, the same check in two systems).
 
 1. **Get a session per part.**
-   - `sap_act {"newSession":"VA03","session":"<source-id>"}` opens another session of the same
-     logon (SAP GUI and Web GUI). Send it on its own: inside `actions` it
+   - `sap_act {"newSession":"VA03","session":"<source-id>"}` opens a fresh Web GUI tab in launched or attached Chrome, or a second desktop SAP window. Send it on its own: inside `actions` it
      is refused.
    - `sap_logon` with `"newSession": true` opens a new window with a logon
      of its own, on the same system or another. Only servers set up with

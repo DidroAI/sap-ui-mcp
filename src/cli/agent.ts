@@ -46,7 +46,7 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
               | combo <id> [key] | f4 <id> | dblclick <id> | scroll <id> <to> | open <intent>    shorthand for one action
   sap-ui-automation okcode <cmd>                     same as act okcode <cmd>, e.g. okcode /nVA03 (it submits: no Enter after it)
   sap-ui-automation open <intent>                    same as act open <intent>: a Fiori app, e.g. open '#SalesOrder-manage'
-  sap-ui-automation new-session <transaction> [--session <source-id>]   open another session of this logon
+  sap-ui-automation new-session <transaction> [--session <source-id>]   open a second SAP session
   sap-ui-automation use <ref>                        make a session the active one (sessions lists them)
   sap-ui-automation screenshot                       a PNG of the session's window or tab
   sap-ui-automation record <op> ['<json>']           start <name>, assert '{"check":"status","contains":"saved"}', stop, list, ...
