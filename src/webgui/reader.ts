@@ -238,7 +238,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // A dropdown can carry a function code of its own, whose request may leave a moment later.
     if (nothing?.startsWith("(Set in the page") && a.do === "combo" && (await session.sentLate(mark))) nothing = undefined;
     if (nothing?.startsWith("Nothing was sent")) {
-      if (await session.sentLate(mark)) nothing = undefined;
+      if (await session.sentLate(mark, a.do === "key" && vkey(a.key ?? a.value) === "Enter")) nothing = undefined;
       else if (before) {
         const now = await look(session).catch(() => "");
         if (now && headerOf(now) !== headerOf(before)) nothing = undefined;

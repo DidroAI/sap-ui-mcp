@@ -23,6 +23,7 @@ save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
 | `sap_logon` | opens a registered system and logs on; the extension fills SAP's logon page, the server never sees the password; `newSession: true` opens another session in a new window | `SAP_BROWSER=extension` |
 | [`sap_record`](#sap-record) | records the run as a test | always |
 | [`sap_replay`](#sap-replay) | runs a recorded test again, with no model | always |
+| [`sap_code_library`](#sap-code-library) | find workflows or read their editable TypeScript | `SAP_CODE_TOOLS=on` |
 | [`sap_code_save`](#sap-code-save) | checks and saves a `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
 | [`sap_code_test`](#sap-code-test) | runs a saved `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
 
@@ -47,6 +48,7 @@ ask the user before a call; the server's own guard does not read them.
 | `sap_logon` | false | false | false | false |
 | `sap_record` | false | false | | false |
 | `sap_replay` | false | see below | | false |
+| `sap_code_library` | true | | | false |
 | `sap_code_save` | false | false | | false |
 | `sap_code_test` | false | see below | | false |
 
@@ -394,6 +396,7 @@ must check. Off until `start`. Guide: [Recording and replay](../guides/record-re
 | `pattern` | string | `capture` | a regular expression whose first group is the value |
 | `text` | string | `note` | what the last step is for |
 | `to` | `calm`, `vbs`, `playwright`, `playwright-sap`, `sap-ts`, `gherkin` | `export` | the format |
+| `lastSteps` | integer, 1–200 | `code` from session history | draft the last N actions and return the source reference for `sap_code_save` |
 | `tidy` | boolean | `code` | the recording tidied: detours, corrections and error round trips dropped, checks from what SAP showed |
 | `session` | string | `start`, `assert`, `capture`; `code` from session history | the session; default the active one |
 
@@ -473,6 +476,14 @@ the phase of a failure, the full screen and the proposed test.
 Refused while a recording is on: stop it first. A step that may write needs
 `SAP_WRITE=on`.
 
+## sap_code_library
+
+With `SAP_CODE_TOOLS=on`, search the scripts in `SAP_RECORD_DIR` using
+`{"query":"sales order"}`, or omit the query to list them. The result includes
+each workflow’s purpose, required string inputs, declared success check and
+last passing MCP run of that exact source. Older scripts appear by name.
+Use `{"name":"display-sales-order"}` to inspect the script. The first text block is the exact editable source. The second gives the verification status for that revision.
+
 ## sap_code_save
 
 Listed only with `SAP_CODE_TOOLS=on`. Checks a test written with the
@@ -484,6 +495,8 @@ Listed only with `SAP_CODE_TOOLS=on`. Checks a test written with the
 | --- | --- | --- | --- |
 | `name` | string | yes | the test's name, as the recording's. A name, never a path |
 | `code` | string | yes | the whole `*.sap.ts` file |
+| `workflow` | object | no | `description`, `inputs` (required string names mapped to descriptions), and `verifies`. Saved as a first-line JSON comment in the editable script |
+| `source` | object | no | Copy the `session`, `lastSteps` and `digest` object returned in the draft’s first comment. Save those reviewed actions from this server in the library’s private `.workflows/` directory. Evidence includes the original typed values |
 
 Returns: `Saved <path>` with what was checked, or `Not saved: N
 problem(s)` with each problem (`isError`). The checks: syntax, imports
@@ -500,7 +513,7 @@ Listed only with `SAP_CODE_TOOLS=on`. Runs a test saved with
 | Parameter | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `name` | string | yes | the test's name, as saved |
-| `variables` | object of strings | no | values that override the test's `const vars` |
+| `variables` | object of strings | no | required named workflow inputs, or overrides for a legacy test’s `const vars` |
 | `session` | string | no | the session; default the active one |
 
 Returns: `PASS` or `FAILED` per test with its time; on a failure the error,
@@ -508,7 +521,7 @@ the line of the saved file, the `sap.step` it was in, the trace file and
 the screen after the run (`isError`).
 
 - The checks of `sap_code_save` run again on the file as it is.
-- The test is verified against `<name>.sap.lock.json`, which its first
+- Workflows saved with input metadata are verified against a lock for that script revision in `.workflows/`. For older scripts the lock is `<name>.sap.lock.json`, which its first
   pass writes. Where SAP answers otherwise, it fails with `Drift`: the
   step, the action and the screen. Fix the code with `sap_code_save` if
   SAP changed ([Lock files](../guides/sdk-tests.md#lock-files)).

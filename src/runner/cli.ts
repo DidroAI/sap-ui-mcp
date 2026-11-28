@@ -1,6 +1,6 @@
 /**
  *   sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit]
- *                           [--grep re] [--retries n] [--list] [--update-locks]
+ *                           [--var name=value] [--grep re] [--retries n] [--list] [--update-locks]
  *
  * Exit code 0 when no test failed (flaky ones count as passed), 1 otherwise.
  *
@@ -15,16 +15,17 @@ import { reporters, type TraceHtml } from "./reporters.js";
 import { collect, findTestFiles, plan, runTests } from "./run.js";
 
 export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html]
-                         [--grep re] [--retries n] [--list] [--update-locks]
+                         [--var name=value] [--grep re] [--retries n] [--list] [--update-locks]
                                 run *.sap.ts tests (sap.config.ts) on open sessions; exit code 1 on a failure.
-                                Each test is verified against x.sap.lock.json next to it (written by a passing run);
+                                Passing runs write a lock beside the test, or in .workflows/ per workflow revision;
                                 --update-locks compares nothing and adds this run's screens to the locks`;
 
-const VALUE_FLAGS = new Set(["--config", "--project", "--reporter", "--grep", "--retries"]);
+const VALUE_FLAGS = new Set(["--config", "--project", "--reporter", "--grep", "--retries", "--var"]);
 const BOOL_FLAGS = new Set(["--list", "--update-locks"]);
 
 export interface TestArgs {
   filters: string[];
+  inputs?: Record<string, string>;
   config?: string;
   projects: string[];
   reporters: ReporterName[];
@@ -54,7 +55,11 @@ export function parseTestArgs(argv: string[]): TestArgs {
     if (!VALUE_FLAGS.has(a)) throw new Error(`Unknown option ${a}.\n${TEST_HELP}`);
     v ??= argv[++i];
     if (v === undefined) throw new Error(`${a} needs a value`);
-    if (a === "--config") out.config = v;
+    if (a === "--var") {
+      const split = v.indexOf("=");
+      if (split <= 0) throw new Error("--var needs name=value");
+      out.inputs = { ...out.inputs, [v.slice(0, split)]: v.slice(split + 1) };
+    } else if (a === "--config") out.config = v;
     else if (a === "--project") out.projects.push(...v.split(",").filter(Boolean));
     else if (a === "--reporter") out.reporters.push(...(v.split(",").filter(Boolean) as ReporterName[]));
     else if (a === "--grep") out.grep = new RegExp(v);
@@ -117,6 +122,7 @@ export async function testCommand(argv: string[], o: TestCommandOptions = {}): P
   const run = await runTests({
     config,
     filters: args.filters,
+    ...(args.inputs ? { inputs: args.inputs } : {}),
     projects: args.projects,
     ...(args.grep ? { grep: args.grep } : {}),
     ...(args.retries !== undefined ? { retries: args.retries } : {}),

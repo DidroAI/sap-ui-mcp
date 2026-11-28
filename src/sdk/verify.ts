@@ -123,6 +123,7 @@ function driftMessage(d: DriftInfo, cause?: string): string {
 
 /** What the session gives the verifier: its raw action (guard, trace, history; no verification), and reads. */
 export interface VerifyHost {
+  landingTimeout(): number;
   perform(action: NormalizedAction, rated?: Assessment): Promise<Performed>;
   screen(): Promise<ParsedScreen>;
   look(): Promise<string>;
@@ -199,6 +200,8 @@ interface Observation {
   status: { type?: string | undefined; text: string } | undefined;
 }
 
+const needsAttention = (statusType?: string): boolean => statusType === "W" || statusType === "E" || statusType === "A";
+
 const SDK_DIR = fileURLToPath(new URL(".", import.meta.url));
 
 /** The first frame of the stack outside the SDK: the line of the test that ran the action. */
@@ -232,6 +235,9 @@ export class Verifier {
   private stack: Occurrence[] = [];
   private counts = new Map<string, number>();
   private last: LockAction | undefined;
+  // A Web GUI round trip can briefly leave the original dynpro visible. An assertion
+  // that polls the screen can observe its real landing after the action returned.
+  private learningLanding: { action: LockAction; until: number } | undefined;
   private summary: VerifySummary;
   /** An action whose screen differed from the lock, not judged yet (see `settle` and `branch`). */
   private pending: { ctx: Ctx; phase: DriftPhase } | undefined;
@@ -300,6 +306,17 @@ export class Verifier {
     this.done(p.ctx, p.ctx.last as Observation, "");
   }
 
+  observedScreen(screen: ParsedScreen): void {
+    const landing = this.learningLanding;
+    if (!landing) return;
+    if (Date.now() <= landing.until) {
+      const ref = popupRef(screen);
+      if (sameLanding(landing.action.after, ref) && !needsAttention(screen.status?.type)) return;
+      landing.action.after = { ...ref, ...(screen.status ? { status: screen.status } : {}) };
+    }
+    this.learningLanding = undefined;
+  }
+
   /** What this run did so far. */
   get result(): VerifySummary {
     return this.summary;
@@ -339,6 +356,7 @@ export class Verifier {
   async act(action: NormalizedAction, site?: string): Promise<string> {
     const host = this.host;
     await this.settle();
+    this.learningLanding = undefined;
     const occ = this.current();
     const index = occ.actions.length;
     const id = identity(action);
@@ -370,6 +388,16 @@ export class Verifier {
     ctx.risk = done.risk;
     ctx.before = done.before;
     obs = await this.observe(host, done.after);
+    // When a known landing differs from the pre-action dynpro, allow time for
+    // its delayed render. Read only; a warning, error or popup needs attention.
+    const before = done.before && popupRef(done.before);
+    if (this.info.surface === "webgui" && before && cands.length && !cands.some(p => sameLanding(paths[p]![index]!.after, obs.ref))) {
+      const deadline = Date.now() + host.landingTimeout();
+      while (sameLanding(before, obs.ref) && !obs.ref.popup && !needsAttention(obs.status?.type) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, Math.min(100, deadline - Date.now())));
+        obs = await this.observe(host);
+      }
+    }
     ctx.last = obs;
     if (cands.length) {
       const bad = this.judge(ctx, obs);
@@ -405,8 +433,13 @@ export class Verifier {
     const risk = ctx.risk ?? this.expected(ctx)?.risk;
     if (risk) entry.risk = risk;
     // Keys in a fixed order: the file is read by people and diffed.
-    occ.actions.push({ action: entry.action, ...(entry.target ? { target: entry.target } : {}), ...(entry.risk ? { risk: entry.risk } : {}), ...(entry.on ? { on: entry.on } : {}), after: entry.after });
-    this.last = entry;
+    const saved: LockAction = { action: entry.action, ...(entry.target ? { target: entry.target } : {}), ...(entry.risk ? { risk: entry.risk } : {}), ...(entry.on ? { on: entry.on } : {}), after: entry.after };
+    occ.actions.push(saved);
+    if (this.info.surface === "webgui" && !ctx.cands.length && entry.on && sameLanding(entry.on, entry.after)
+        && !entry.after.popup && !needsAttention(entry.after.status?.type)) {
+      this.learningLanding = { action: saved, until: Date.now() + this.host.landingTimeout() };
+    }
+    this.last = saved;
     return note;
   }
 
@@ -584,7 +617,7 @@ export class Verifier {
       runs: base.verified.runs + 1,
       lastPass: now,
     };
-    await writeLockEntry(this.options.lock, this.key, base);
+    await writeLockEntry(this.options.lock, this.key, base, this.entry);
     this.summary.written = true;
     return this.summary;
   }

@@ -20,6 +20,7 @@
  */
 import type { Sap } from "../sdk/session.js";
 import type { UseOptions } from "./config.js";
+import type { WorkflowSpec } from "./workflow.js";
 
 /** About the test that runs: the `info` fixture, also `test.info()`. */
 export interface TestInfo {
@@ -38,6 +39,8 @@ export interface TestInfo {
 export interface Fixtures {
   /** The session the test drives, connected from the config's `use`; closed after the test. */
   sap: Sap;
+  /** Read a named string supplied by the caller; throws if it was omitted. */
+  input(name: string): string;
   info: TestInfo;
 }
 
@@ -63,6 +66,7 @@ export interface Suite {
 }
 
 export interface TestCase {
+  workflow?: { spec: WorkflowSpec; lock: string };
   title: string;
   file: string;
   suite: Suite;

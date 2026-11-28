@@ -174,6 +174,42 @@ overlay and applied with no model the next time the same drift shows. The
 `.sap.ts` is never rewritten: `r.patches` proposes the change to the code
 for a person to review.
 
+### Save a successful lookup after the fact
+
+On the same MCP server that performed the lookup, call `sap_record` with
+`{"op":"code","session":"<id>","lastSteps":3}` to draft the last three actions.
+Review the steps, replace the example order with a named input, and assert the
+result screen and its order number. No recording start or second lookup is
+required to save the draft.
+
+```ts
+// @sap-workflow {"description":"Display a sales order","inputs":{"order":"Sales order number"},"verifies":"VA03 overview shows the requested order"}
+import { expect, test } from "sap-ui-automation/test";
+
+test("Display sales order", async ({ sap, input }) => {
+  const order = input("order");
+  await sap.okcode("/nVA03");
+  await sap.set("ctxtVBAK-VBELN", order);
+  await sap.key("Enter");
+  await expect(sap).toHaveTitle(`Display Standard Order ${order}: Overview`);
+  await expect(sap.field("ctxtVBAK-VBELN")).toHaveValue(order);
+});
+```
+
+Save the file locally or send it to `sap_code_save`. Its optional `workflow`
+argument writes the header for you. To keep the actions that produced the draft,
+copy the source object from its first comment into the save call’s `source` argument.
+If the session has moved on, request a new draft and review the selected steps.
+
+A separate MCP client with the same
+`SAP_RECORD_DIR` and `SAP_CODE_TOOLS=on` can discover it using
+`sap_code_library {"query":"sales order"}`, then run it using `sap_code_test`
+with the returned name, session ID and `variables: {"order":"004711"}`.
+From a configured SDK project, use
+`sap-ui-automation test display-sales-order --var order=004711`.
+Inputs stay strings, and a missing or unknown input fails before the runner connects.
+Editing the source makes its library entry unverified until the edited script passes.
+
 ## Lock files
 
 Test code says what to do. A lock file, `<name>.sap.lock.json` next to

@@ -536,18 +536,27 @@ export class WebGuiSession {
    * logon) was otherwise answered "nothing was sent" with the old screen, and the agent's next action went
    * to a screen it had not seen. When something did leave, its answer is waited for. True when it did.
    */
-  async sentLate(before: number, ms = LATE_MS): Promise<boolean> {
+  async sentLate(before: number, requirePost = false): Promise<boolean> {
+    // Enter can briefly lock the page or fetch suggestions before its own request leaves.
+    const ms = requirePost ? QUEUE_MAX_MS : LATE_MS;
     const t0 = Date.now();
-    let sent = this.traffic.posts > before || this.traffic.inflight > 0;
+    let sent = this.traffic.posts > before || (!requirePost && this.traffic.inflight > 0);
     while (!sent && Date.now() - t0 < ms) {
       await this.pause(POLL_MS * 4);
+      sent = this.traffic.posts > before;
+      if (!sent && !requirePost) {
+        const st = await this.state();
+        sent = this.traffic.inflight > 0 || st.busy || st.locked === true;
+      }
+    }
+    if (!sent && requirePost) {
       const st = await this.state();
       sent = this.traffic.posts > before || this.traffic.inflight > 0 || st.busy || st.locked === true;
     }
     if (!sent) return false;
     await this.waitIdle(this.quietMs, false, 0, "answer");
     this.started = this.traffic.posts > before;
-    return true;
+    return requirePost ? this.started : true;
   }
 
   /** Requests that carried a step so far: an action that ends with the same count sent nothing to SAP. */

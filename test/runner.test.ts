@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseTest } from "../src/record/format.js";
 import { configFor, explainTypeScriptLoad, globToRegExp, resolveConfig } from "../src/runner/config.js";
 import { parseTestArgs, testCommand } from "../src/runner/cli.js";
 import { htmlReport, junitReport, listLine, stackPlace } from "../src/runner/reporters.js";
+import { workflowOf, workflowRevisionPath } from "../src/runner/workflow.js";
 import { runTests } from "../src/runner/run.js";
 import { FakeSap } from "./record-fakes.js";
 
@@ -74,6 +75,41 @@ test.describe("unknown orders", () => {
     expect(out).toMatch(/at orders\.sap\.ts:\d+:\d+/);
     expect(out).toMatch(/trace: .*unknown-orders-shows-an-error\.saptest\.json/);
     expect(out).toMatch(/1 passed, 1 failed, 2 skipped/);
+  });
+
+  test("the CLI and SDK run the current workflow revision with exact string inputs", async () => {
+    const script = (name: string) => `// @sap-workflow ${JSON.stringify({ description: "Look up an order", inputs: { [name]: "Order identifier" }, verifies: "Requested identifier" })}
+${head}test("${name}", async ({ input }) => {
+  if (input("${name}") !== "0005=x") throw new Error("wrong input");
+});`;
+    const dir = await project({ "orders.sap.ts": script("id") });
+    const args = ["orders", "--var", "id=0005=x"];
+    expect((await cli(dir, args)).code).toBe(0);
+    expect((await cli(dir)).out).toContain('Missing required workflow input "id"');
+    expect((await cli(dir, [...args, "--var", "extra=x"])).out).toContain('Unknown workflow input "extra"');
+
+    await writeFile(join(dir, "orders.sap.ts"), script("order"));
+    const edited = await run(dir, { inputs: { order: "0005=x" } });
+    expect(edited.tests.map(t => [t.title, t.status])).toEqual([["order", "passed"]]);
+    expect((await cli(dir, args)).out).toContain('Missing required workflow input "order"');
+    await writeFile(join(dir, "orders.sap.ts"), script("id"));
+    expect((await cli(dir, args)).code).toBe(0);
+  });
+
+  test("workflow metadata stays within one JavaScript comment on CRLF files", () => {
+    const header = '// @sap-workflow {"description":"Read an order","inputs":{},"verifies":"Order screen"}';
+    expect(workflowOf(header + "\r\n" + head)?.verifies).toBe("Order screen");
+    for (const separator of ["\u2028", "\u2029", "\r"]) {
+      expect(() => workflowOf(header.replace("an order", separator + "an order"))).toThrow("one line");
+    }
+  });
+
+  test("revision sidecars fit long local filenames and remain distinct", () => {
+    const name = "é".repeat(112);
+    const left = workflowRevisionPath(name + "a.sap.ts", "source");
+    const right = workflowRevisionPath(name + "b.sap.ts", "source");
+    expect(left).not.toBe(right);
+    expect(Buffer.byteLength(basename(left) + "-" + "a".repeat(64) + ".actions.json")).toBeLessThanOrEqual(255);
   });
 
   test("only runs the tests marked only", async () => {
@@ -304,6 +340,8 @@ describe("config", () => {
     const a = parseTestArgs(["orders", "--project=s4,ecc", "--reporter", "list,junit", "--grep", "save", "--retries", "2", "--list"]);
     expect(a).toEqual({ filters: ["orders"], projects: ["s4", "ecc"], reporters: ["list", "junit"], grep: /save/, retries: 2, list: true, updateLocks: false });
     expect(parseTestArgs(["--update-locks"]).updateLocks).toBe(true);
+    expect(parseTestArgs(["--var", "order=0005", "--var=text=a=b"]).inputs).toEqual({ order: "0005", text: "a=b" });
+    expect(() => parseTestArgs(["--var", "order"])).toThrow("name=value");
     expect(() => parseTestArgs(["--workers", "2"])).toThrow(/Unknown option --workers/);
   });
 });

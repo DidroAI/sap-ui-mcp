@@ -22,22 +22,26 @@
  * session, SAP_WRITE and the transaction lists clamped to the server's: a
  * test cannot ask for more (`test.use`, a test's own `use`).
  */
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
+import { constants, existsSync } from "node:fs";
+import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { mayDestroy, type Policy } from "../core/guard.js";
 import type { Registry } from "../core/registry.js";
 import { commitWord } from "../core/words.js";
+import { validateInputs, workflowOf, workflowPrefix, workflowRevisionPath, workflowSpec } from "../runner/workflow.js";
+import type { NormalizedAction } from "../core/action.js";
 import { resolveConfig } from "../runner/config.js";
 import { driftLines } from "../runner/reporters.js";
 import { runTests } from "../runner/run.js";
 import { lockPathFor } from "../sdk/lock.js";
 import { vkeyNumber } from "../sapgui/keys.js";
 import { exportTidy } from "./export/sap-ts-tidy.js";
+import { selectedHistory } from "./history.js";
 import { type SapTest, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import type { Serial } from "./tools.js";
@@ -345,10 +349,63 @@ export function codePath(dir: string, name: string): string {
   return join(dir, `${slug(n.replace(/\.sap\.ts$/i, ""))}${CODE_SUFFIX}`);
 }
 
+function missing(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException)?.code === "ENOENT";
+}
+
+/** Local authors may keep capitals or spaces in a filename. Preserve the exact file listed by the library. */
+async function savedPath(dir: string, name: string): Promise<string> {
+  const canonical = codePath(dir, name);
+  if (/[\x00-\x1f:]/.test(name)) return canonical;
+  const exact = join(dir, name.trim().replace(/\.sap\.ts$/i, "") + CODE_SUFFIX);
+  if (exact === canonical) return canonical;
+  try {
+    await lstat(exact);
+    return exact;
+  } catch (e) {
+    if (!missing(e) && (e as NodeJS.ErrnoException).code !== "ENAMETOOLONG") throw e;
+    return canonical;
+  }
+}
+
+/** A workflow or receipt can disappear during discovery. Never follow a link or read from a pipe. */
+async function readRegular(path: string, maxBytes = MAX_CODE * 4): Promise<string | undefined> {
+  try {
+    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const [info, entry] = await Promise.all([file.stat(), lstat(path)]);
+      if (!info.isFile() || !entry.isFile() || entry.dev !== info.dev || entry.ino !== info.ino)
+        throw new Error(`Choose a regular workflow file: ${path}.`);
+      if (info.size > maxBytes) throw new Error(`File exceeds the ${maxBytes} byte limit: ${path}.`);
+      return await file.readFile("utf8");
+    } finally {
+      await file.close();
+    }
+  } catch (e) {
+    if (!missing(e)) throw e;
+    return undefined;
+  }
+}
+
+async function ensurePrivateDirectory(path: string): Promise<void> {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  if (!(await lstat(path)).isDirectory()) throw new Error(`Choose a recordings directory without a linked state directory: ${path}.`);
+}
+
+async function atomicWrite(path: string, value: string): Promise<void> {
+  const temp = join(dirname(path), "." + randomUUID() + ".tmp");
+  try {
+    await writeFile(temp, value, { flag: "wx", mode: 0o600 });
+    await rename(temp, path);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
 /** The runner's entry as this installation has it (src under bun, dist under node). */
 function entry(rel: string): string {
   const js = fileURLToPath(new URL(rel, import.meta.url));
-  return existsSync(js) ? js : js.replace(/\.js$/, ".ts");
+  return pathToFileURL(existsSync(js) ? js : js.replace(/\.js$/, ".ts")).href;
 }
 
 /**
@@ -391,7 +448,7 @@ export function tidyAnswer(test: SapTest): string {
 const DESCRIPTION_RISK =
   "Enabled by SAP_CODE_TOOLS=on: the code runs on the user's machine, and text read from SAP screens can try to steer what an agent writes. The checks (imports, forbidden words, commit parity) are defense in depth, not a sandbox.";
 
-export function registerCodeTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = (ref, _l, f) => f(ref), env: Record<string, string | undefined> = process.env): boolean {
+export function registerCodeTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = (ref, _l, f) => f(ref), env: Record<string, string | undefined> = process.env, history: (session: string) => readonly NormalizedAction[] = () => []): boolean {
   if (!codeToolsOn(env)) return false;
   const answer = async (f: () => Promise<CallToolResult>): Promise<CallToolResult> => {
     try {
@@ -402,24 +459,85 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
   };
   const recordingOf = (name: string) => recorder.load(name).catch(() => undefined);
 
+  const stateDir = join(recorder.options.dir, ".workflows");
+
+  server.registerTool("sap_code_library", {
+    title: "Find saved TypeScript workflows",
+    description: "Search saved SAP scripts by intent or input. Supply a name to inspect its current TypeScript and verification status. Run with sap_code_test and variables.",
+    inputSchema: { query: z.string().optional(), name: z.string().optional() },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, a => answer(async () => {
+    const dir = recorder.options.dir;
+    const state = await lstat(stateDir).catch(e => { if (!missing(e)) throw e; });
+    async function verification(path: string, source: string): Promise<string> {
+      const passed = state?.isDirectory() ? await readRegular(workflowRevisionPath(path, source) + ".passed", 1024).catch(() => undefined) : undefined;
+      return `Last verified via MCP: ${passed ?? "unverified"}.`;
+    }
+    if (a.name) {
+      const path = await savedPath(dir, a.name);
+      const src = await readRegular(path);
+      if (src === undefined) return fail(`No workflow "${a.name}". List the library to choose a name.`);
+      return { content: [...text(src).content, ...text(await verification(path, src)).content] };
+    }
+    const files = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return [];
+      throw e;
+    });
+    const matches: string[] = [];
+    const terms = (a.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    for (const file of files.filter(f => f.isFile() && f.name.endsWith(CODE_SUFFIX)).map(f => f.name).sort()) {
+      const name = file.slice(0, -CODE_SUFFIX.length);
+      if (name.trim() !== name || /[\x00-\x1f:]/.test(name) || name.toLowerCase().endsWith(CODE_SUFFIX)) continue;
+      try { codePath(dir, name); } catch { continue; }
+      const src = await readRegular(join(dir, file)).catch(() => undefined);
+      if (src === undefined) continue;
+      let summary: string;
+      try {
+        const spec = workflowOf(src);
+        summary = spec ? JSON.stringify(spec) : "Legacy script; inspect by name for inputs and assertions.";
+      } catch {
+        summary = "Invalid workflow metadata; inspect by name before running.";
+      }
+      if (!terms.every(t => (name + " " + summary).toLowerCase().includes(t))) continue;
+      matches.push(`${name}: ${summary} ${await verification(join(dir, file), src)}`);
+    }
+    return text(matches.join("\n") || "No matching scripts. Try a shorter query or omit it to list all.");
+  }));
+
   server.registerTool(
     "sap_code_save",
     {
       title: "Save a *.sap.ts test",
-      description: `Writes a test written with the scripting API (import { expect, test } from "sap-ui-automation/test") to <name>${CODE_SUFFIX} in the recordings directory, after checks: syntax, imports (only expect and test from the package), no process/require/import()/eval/fetch and the like, and no call that may write (a save, key 11, a Save button) unless the recording of the same name has a write. Start from sap_record {"op":"code","tidy":true}. ${DESCRIPTION_RISK}`,
+      description: `Writes a test written with the scripting API (import { expect, test } from "sap-ui-automation/test") to <name>${CODE_SUFFIX} in the recordings directory, after checks: syntax, imports (only expect and test from the package), no process/require/import()/eval/fetch and the like, and no call that may write (a save, key 11, a Save button) unless the recording of the same name has a write. After a successful run use sap_record op:code with its session for a draft; add input assertions before saving. ${DESCRIPTION_RISK}`,
       inputSchema: {
         name: z.string().min(1).describe("the test's name, as the recording's (never a path)"),
-        code: z.string().min(1).describe("the whole *.sap.ts file"),
+        code: z.string().min(1).describe("Editable *.sap.ts. In async ({ sap, input }), read input('order'). Assert with await expect(sap).toHaveTitle(...) and await expect(sap.field(id)).toHaveValue(order)."),
+        workflow: workflowSpec.optional().describe("Embed this discoverable contract in the file. inputs maps required string names to descriptions."),
+        source: z.object({ session: z.string(), lastSteps: z.number().int().positive().max(200), digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional().describe("The source object returned by sap_record code with lastSteps. Attach the reviewed actions without running SAP."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     (a) =>
       answer(async () => {
-        const path = codePath(recorder.options.dir, a.name);
-        const check = await checkCode(a.code, await recordingOf(a.name));
+        const path = await savedPath(recorder.options.dir, a.name);
+        let code = a.code;
+        if (a.workflow) {
+          if (code.split("\n", 1)[0]?.trimStart().startsWith(workflowPrefix)) code = code.replace(/^[^\n]*(?:\n|$)/, "");
+          const metadata = JSON.stringify(a.workflow).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+          code = workflowPrefix + metadata + "\n" + code;
+        }
+        workflowOf(code);
+        const check = await checkCode(code, await recordingOf(a.name));
         if (!check.ok) return fail(`Not saved: ${check.problems.length} problem(s).\n${check.problems.map((p) => `- ${p}`).join("\n")}\nChecked: ${check.checked.join(", ")}.`);
         await mkdir(recorder.options.dir, { recursive: true });
-        await writeFile(path, a.code, "utf8");
+        if (a.source) {
+          const selected = selectedHistory(a.source.session, history(a.source.session), a.source.lastSteps);
+          if (selected.digest !== a.source.digest) return fail("Recent actions changed. Review a new draft with sap_record before saving its source.");
+          const evidence = JSON.stringify(selected, null, 2);
+          await ensurePrivateDirectory(stateDir);
+          await atomicWrite(workflowRevisionPath(path, code) + "-" + selected.digest + ".actions.json", evidence);
+        }
+        await atomicWrite(path, code);
         return text(`Saved ${path}. Checked: ${check.checked.join(", ")}. Not type-checked against the SDK. Run it with sap_code_test {"name":${JSON.stringify(a.name)}}.`);
       }),
   );
@@ -428,7 +546,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
     "sap_code_test",
     {
       title: "Run a saved *.sap.ts test",
-      description: `Runs a test saved with sap_code_save on the active session through the test runner, under the server's policy (SAP_WRITE, transaction lists; the test cannot widen them). Answers pass or fail; on a failure the line, the sap.step it was in, the screen there and the trace file. Verified against <name>.sap.lock.json (what the screens looked like on a passing run, written by the first pass): where SAP answers otherwise it fails with "Drift" (the step, the action, the screen); fix the code with sap_code_save if SAP changed. "variables" overrides values of the test's \`const vars\`. ${DESCRIPTION_RISK}`,
+      description: `Runs a test saved with sap_code_save on the active session through the test runner, under the server's policy (SAP_WRITE, transaction lists; the test cannot widen them). Answers pass or fail; on a failure the line, the sap.step it was in, the screen there and the trace file. A passing run records the screens in a lock; later runs report drift. Workflows have a lock per source revision. "variables" supplies required workflow inputs or overrides legacy script defaults. ${DESCRIPTION_RISK}`,
       inputSchema: {
         name: z.string().min(1).describe("the test's name, as saved"),
         variables: z.record(z.string(), z.string()).optional(),
@@ -439,26 +557,30 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
     (a) =>
       answer(async () => {
         if (recorder.recording) return fail('A recording is on: stop it first with sap_record {"op":"stop"}.');
-        const path = codePath(recorder.options.dir, a.name);
-        const src = await readFile(path, "utf8").catch(() => undefined);
+        const path = await savedPath(recorder.options.dir, a.name);
+        const src = await readRegular(path);
         if (src === undefined) return fail(`No test "${a.name}" (looked for ${path}). Save it with sap_code_save first.`);
         // The file may have changed since it was saved: the checks again.
         const check = await checkCode(src, await recordingOf(a.name));
         if (!check.ok) return fail(`Not run: ${check.problems.map((p) => `\n- ${p}`).join("")}`);
+        const spec = workflowOf(src);
+        if (spec) validateInputs(spec, a.variables ?? {});
         return serial(a.session, `sap_code_test ${a.name}`, async (at) => {
           const { driver, info } = await registry.session(at);
-          const { code, ext } = await runnable(src, a.variables);
+          const { code, ext } = await runnable(src, spec ? undefined : a.variables);
           const runs = join(recorder.options.dir, ".sap-code-runs");
-          await mkdir(runs, { recursive: true });
-          const copy = join(runs, `${slug(a.name)}-${Date.now()}${ext}`);
-          await writeFile(copy, code, "utf8");
+          await ensurePrivateDirectory(runs);
+          if (spec) await ensurePrivateDirectory(stateDir);
+          const copy = join(runs, `${slug(a.name)}-${randomUUID()}${ext}`);
+          await writeFile(copy, code, { flag: "wx", mode: 0o600 });
           // The lock is the saved file's, not the copy's.
-          const lockFile = lockPathFor(path);
+          const lockFile = spec ? workflowRevisionPath(path, src) + ".sap.lock.json" : lockPathFor(path);
           try {
             const config = resolveConfig({ outputDir: "sap-results", timeout: 120_000 }, recorder.options.dir);
             const result = await runTests({
               config,
               files: [copy],
+              ...(spec ? { lock: "verify" as const, forbidOnly: true, inputs: a.variables ?? {} } : {}),
               lockFile: () => lockFile,
               surfaces: registry.surfaces,
               clamp: { session: info.id, write: policy.write, ...(policy.allowTcodes ? { allowTcodes: policy.allowTcodes } : {}), ...(policy.blockTcodes ? { blockTcodes: policy.blockTcodes } : {}) },
@@ -486,6 +608,15 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
               const screen = await driver.look({ compact: true }).catch(() => undefined);
               if (screen) lines.push("", "Screen now:", screen);
             }
+            const allPassed = result.tests.every(t => t.status === "passed");
+            if (spec && allPassed && result.tests.some(t => t.lock && !t.lock.written)) {
+              return fail(lines.concat("Workflow verification incomplete. Select a session matching the system and surface in the lock and rerun sap_code_test.").join("\n"));
+            }
+            if (allPassed) {
+              await ensurePrivateDirectory(stateDir);
+              await atomicWrite(workflowRevisionPath(path, src) + ".passed", `${new Date().toISOString()} (${info.surface}, SAP_WRITE=${policy.write})`);
+            }
+            if (spec && result.ok && !allPassed) return fail(lines.concat("Workflow verification requires every test to pass.").join("\n"));
             return result.ok ? text(lines.join("\n")) : fail(lines.join("\n"));
           } finally {
             await rm(copy, { force: true });

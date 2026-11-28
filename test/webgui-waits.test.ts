@@ -251,6 +251,27 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     expect(session.timingText).toMatch(/^\d+ ms: sap \d+, start \d+, settle \d+, wake \d+, other \d+ \(1 request\)$/);
   });
 
+  test("Enter waits for its SAP answer when the page locks briefly before sending the key", async () => {
+    await open();
+    await page.evaluate(() => {
+      document.addEventListener("keydown", event => {
+        if (event.key !== "Enter") return;
+        event.stopImmediatePropagation();
+        const w = window as unknown as { stuck: boolean; posted: string[] };
+        w.stuck = true;
+        setTimeout(() => { w.stuck = false; }, 80);
+        setTimeout(async () => {
+          w.posted.push("vkey/0");
+          await fetch("/sap/bc/gui/sap/its/webgui/post", { method: "POST", body: JSON.stringify([{ post: "vkey/0" }]) });
+          document.querySelector<HTMLInputElement>("#F1")!.value = "confirmed";
+        }, 650);
+      }, true);
+    });
+    expect(await act(session, { do: "key", key: "Enter" })).toBe("key Enter");
+    expect(await look(session)).toContain('= "confirmed"');
+    expect(await posted()).toEqual(["vkey/0"]);
+  });
+
   test("a page busy with the key is waited for: its request leaves after it has drawn again", async () => {
     await open();
     await page.evaluate(() => {
