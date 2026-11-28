@@ -905,7 +905,7 @@ describe("parallel sessions", () => {
         s.info.transaction = "VA03";
         s.view = "order lookup";
       } });
-      return "child";
+      return { id: "child", verified: true };
     } });
     expect((await call("sap_act", { session: "source", newSession: "VA02" })).error).toBe(true);
     expect(surface.sessions).toHaveLength(1);
@@ -916,11 +916,44 @@ describe("parallel sessions", () => {
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
   });
 
+  test("a tab awaiting sign-in can be recovered by ID without sending the transaction", async () => {
+    const surface = new FakeSurface("webgui");
+    surface.add({ id: "source" }, { openWebGuiTab: async () => ({ id: "child", verified: false }) });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "confirm" }), surfaces: [surface], structured: true });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = await client.callTool({ name: "sap_act", arguments: { session: "source", newSession: "VA03" } });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({ sessionOpen: { source: "source", child: "child", outcome: "needs_attention" } });
+      expect(surface.acts()).toEqual([]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("unverified navigation leaves the child identifiable and sends the command once", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source" }, { view: "order A", openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { view: "start screen" });
+      return { id: "child", verified: true };
+    } });
+    const result = await call("sap_act", { session: "source", newSession: "VA03" });
+    expect(result.error).toBe(true);
+    expect(result.text).toContain('New session: "child"');
+    expect(result.text).toContain("Could not verify VA03");
+    expect((await call("sap_look", { session: "child" })).text).toContain("start screen");
+    expect((await call("sap_look", { session: "source" })).text).toContain("order A");
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
+  });
+
   test("the child tab's assessment can refuse navigation under writes off", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
       surface.add({ id: "child", transaction: "SMEN" }, { assess: () => ({ risk: "commit", reason: "may write" }) });
-      return "child";
+      return { id: "child", verified: true };
     } });
     expect((await call("sap_act", { newSession: "VA03" })).error).toBe(true);
     expect(surface.acts()).toEqual([]);

@@ -832,7 +832,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const source = await registry.target(ref);
     if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
     if (source.surface === "webgui") {
-      const child = await queue.run(source.id, "open Web GUI tab", async () => {
+      const tab = await queue.run(source.id, "open Web GUI tab", async () => {
         const { driver, info } = await attach(source.id);
         if (!driver.openWebGuiTab) return undefined;
         const why = sessionRefusal(policy, info) ?? tcodeRefusal(policy, transaction);
@@ -840,16 +840,27 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         if (transaction === "END" || transaction === "EX") throw new ActionError("Use a transaction code such as VA03. END and EX are logoff commands.");
         return driver.openWebGuiTab();
       });
-      if (child) {
+      if (tab) {
+        const child = tab.id;
         if (child === source.id) return fail("The browser returned the original session. No transaction was sent.");
-        // An explicit action on the fresh tab gets the normal assessment, policy and queue.
-        const result = await run(child, { do: "okcode", value: "/n" + transaction }, true);
         const ids = `Original session: "${source.id}". New session: "${child}".`;
+        const recover = (why: string) => withData(
+          fail(`${ids} ${why} Inspect this tab with sap_sessions and sap_look before opening another.`),
+          data(() => ({ sessionOpen: { source: source.id, child, outcome: "needs_attention" } })),
+        );
+        if (!tab.verified) return recover("Check sign-in and the system/client. No transaction was sent.");
+        // An explicit action on the fresh tab gets the normal assessment, policy and queue.
+        let result: CallToolResult;
+        try {
+          result = await run(child, { do: "okcode", value: "/n" + transaction }, true);
+        } catch (e) {
+          return recover((e as Error).message);
+        }
         const body = result.content.map(c => c.type === "text" ? c.text : "").join("\n");
-        if (result.isError) return fail(`${ids}\n${body}`);
+        if (result.isError) return recover(body);
         const current = await registry.session(child).catch(() => undefined);
         if (current?.info.transaction?.toUpperCase() !== transaction)
-          return fail(`${ids} Could not verify ${transaction} in the new tab. Inspect it with sap_look before retrying.\n${body}`);
+          return recover(`Could not verify ${transaction}.\n${body}\n`);
         registry.active = child;
         return withData(text(`${ids} Opened ${transaction}. Pass the intended ID on each call.\n${body}`),
           data(() => ({ ...result.structuredContent, sessionOpen: { source: source.id, child, outcome: "opened" } })));

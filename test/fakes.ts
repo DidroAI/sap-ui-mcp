@@ -3,7 +3,7 @@ import type { Action, Assessment, Driver, LookOptions, SessionInfo, Surface, Sur
 
 export interface FakeSession {
   info: SessionInfo;
-  openWebGuiTab?: () => Promise<string>;
+  openWebGuiTab?: NonNullable<Driver["openWebGuiTab"]>;
   /** What `assess` answers; default: navigate. */
   assess?: (a: Action) => Assessment;
   /** What `act` does to the session (e.g. change the transaction). */

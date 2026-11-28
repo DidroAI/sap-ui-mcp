@@ -133,7 +133,7 @@ class WebGuiDriver implements Driver {
     if (!extensionMode(env)) this.openWebGuiTab = this.openEntryTab;
   }
 
-  readonly openWebGuiTab?: () => Promise<string>;
+  readonly openWebGuiTab?: NonNullable<Driver["openWebGuiTab"]>;
 
   /** The tab is open, its browser connected, and it is still Web GUI's (not, say, the launchpad now). */
   valid(): Promise<boolean> {
@@ -153,7 +153,7 @@ class WebGuiDriver implements Driver {
     return this.info;
   }
 
-  private async openEntryTab(): Promise<string> {
+  private async openEntryTab() {
     const source = this.info;
     const address = new URL(this.page.url());
     // Keep the entry path and locale. SAP can put stateful session IDs in the
@@ -182,14 +182,14 @@ class WebGuiDriver implements Driver {
       while (Date.now() < deadline && new URL(tab.url()).origin === start.origin && await stillOwned(tab, "webgui", this.env)) {
         const f = await facts(tab.mainFrame());
         if (f?.webgui && !f.logon && f.system.toUpperCase() === source.system.toUpperCase() &&
-            f.client === source.client && (!source.user || f.user.toUpperCase() === source.user.toUpperCase())) return id;
+            f.client === source.client && (!source.user || f.user.toUpperCase() === source.user.toUpperCase())) return { id, verified: true };
         if (f?.logon) break;
         await new Promise(resolve => setTimeout(resolve, 200));
       }
     } catch {
       // A sign-in or redirect may require the user. Keep the new tab identifiable.
     }
-    throw new ActionError(`Opened tab ${id} from ${source.id}. Check sign-in and the system/client in that tab, then list sap_sessions. No transaction was sent.`);
+    return { id, verified: false };
   }
 
   look(options: LookOptions): Promise<string> {

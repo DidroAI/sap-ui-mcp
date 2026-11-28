@@ -104,13 +104,25 @@ and pass its `session` on every call. Calls on different sessions run at
 once; calls on the same session wait their turn, and keep to that session
 even if another one becomes the active one meanwhile. To get more sessions:
 
-- `sap_act {"newSession":"VA03","session":"<source-id>"}` opens a fresh Web GUI start tab in launched or attached Chrome and navigates it to VA03. On desktop it opens a window of the same logon using `/oVA03`. It returns the source and verified child IDs. Pass an ID on each subsequent call. If the child cannot be identified, list sessions before retrying. With structured output, `sessionOpen` includes `source`, `outcome` and, on success, `child`;
+- `sap_act {"newSession":"VA03","session":"<source-id>"}` opens a fresh Web GUI start tab in launched or attached Chrome and navigates it to VA03. On desktop it opens a window of the same logon using `/oVA03`. It returns the source and verified child IDs. Pass an ID on each subsequent call. If the child cannot be identified, list sessions before retrying. With structured output, `sessionOpen` includes `source`, `outcome` and the `child` ID whenever the server can identify the new session;
 - with the Chrome extension, `sap_logon` with `newSession: true` opens a
   system in a new window and logs on there, even when it is open already,
   for the same system or another one. SAP may ask about the user's other
   logons; the agent asks the user, as for any logon. Its answer says
   whether the session is `new` or `reused`, its id, and whether SAP shows
   the logon's system, client and user (`verified`).
+
+Keep the full IDs returned by the open call. When reconnecting to the same
+running Chrome browser after an MCP restart, list sessions and read the
+expected order or document in each surviving tab by ID. If the screen is
+still loading, repeat the read before sending another action. A closed tab's
+ID expires. Give its replacement a new ID in your task state.
+
+If Web GUI returns `needs_attention`, the tab already exists. Inspect the
+returned child ID and resolve sign-in or navigation there before opening
+another. If desktop returns `limit`, stop opening windows on that logon.
+Reuse an idle session assigned to your task or close one you own when its
+work is complete. Capacity depends on the SAP system and connection method.
 
 A Web GUI tab where SAP shows no system yet (still loading, or a popup) is
 marked "not verified" in the list: it is not one to work in yet. On some Web GUI systems, SAP refuses `/o` even from a single tab.

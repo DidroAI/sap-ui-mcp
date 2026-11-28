@@ -110,8 +110,8 @@ export interface LookOptions {
 /** A live connection to one session. */
 export interface Driver {
   readonly info: SessionInfo;
-  /** Open a fresh Web GUI entry tab and return its verified session ID. */
-  openWebGuiTab?(): Promise<string>;
+  /** Open a fresh Web GUI entry tab and report whether its SAP identity matches the source. */
+  openWebGuiTab?(): Promise<{ id: string; verified: boolean }>;
   /** Fresh header facts (system, transaction, title) for guardrails and session lists. */
   refresh(): Promise<SessionInfo>;
   /**
