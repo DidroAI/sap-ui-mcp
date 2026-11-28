@@ -114,14 +114,28 @@ describe("act", () => {
     expect(r.lines.slice(0, -1).join("\n")).toBe(read(pathOf(r.out)));
     expect(screens()).toEqual(["1-look.txt", "2-act.txt"]);
   });
-  test("a look right after it, on the same screen, says so and names the act's file", async () => {
-    const { surface, run } = setup();
+  test("an unchanged look saves the requested session's full view after another session acted", async () => {
+    const { surface, run, read } = setup();
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: SCREEN });
-    await run(["act", "set", "ctxtZHDR-CUST", "4711"]);
-    const r = await run(["look"]);
+    surface.add({ id: "chrome:2", system: "XYZ" }, { view: "OTHER SESSION" });
+    await run(["act", "set", "ctxtZHDR-CUST", "4711", "--session", "chrome:1", "--print"]);
+    await run(["act", "key", "0", "--session", "chrome:2"]);
+    const r = await run(["look", "--session", "chrome:1"]);
     expect(r.code).toBe(0);
-    expect(r.lines).toEqual(["Unchanged since your last sap_act (same screen); the whole view:", "screen: .sap-gui/screens/1-act.txt"]);
-    expect((await run(["look"])).lines[0]).toStartWith("TRANSACTION ZT01");
+    expect(r.lines[0]).toStartWith("Unchanged since your last sap_act");
+    expect(read(pathOf(r.out))).toBe(SCREEN);
+  });
+
+  test("new-session returns ids for subsequent commands on either session", async () => {
+    const { surface, run } = setup({ SAP_WRITE: "off" });
+    surface.add({ id: "chrome:1", transaction: "SMEN" }, { onAct: () => {
+      surface.add({ id: "chrome:2", openerSession: "chrome:1", transaction: "VA03" });
+    } });
+    const r = await run(["new-session", "VA03", "--session", "chrome:1"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('session "chrome:2" for this one and "chrome:1"');
+    expect((await run(["look", "--session", "chrome:1", "--print"])).out).toContain("SCREEN SMEN");
+    expect((await run(["look", "--session", "chrome:2", "--print"])).out).toContain("SCREEN VA03");
   });
   test("screen lines are cut, notes and reasons never", async () => {
     const { surface, run } = setup();

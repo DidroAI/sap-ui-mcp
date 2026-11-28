@@ -825,7 +825,7 @@ describe("parallel sessions", () => {
     const { surface, call } = await setup();
     surface.add(
       { id: "chrome:1", system: "ABA", client: "800", transaction: "SMEN" },
-      { onAct: (a) => (a.do === "okcode" && a.value === "/oVA03" ? void surface.add({ id: "chrome:2", system: "ABA", client: "800", transaction: "VA03" }) : undefined) },
+      { onAct: (a) => (a.do === "okcode" && a.value === "/oVA03" ? void surface.add({ id: "chrome:2", openerSession: "chrome:1", system: "ABA", client: "800", transaction: "VA03" }) : undefined) },
     );
     const r = await call("sap_act", { action: { do: "okcode", value: "/oVA03" } });
     expect(r.error).toBe(false);
@@ -836,12 +836,164 @@ describe("parallel sessions", () => {
     expect(list.text).toMatch(/\* webgui ABA \(800\).*VA03/);
   });
 
-  test('"/o" at SAP\'s session limit: the answer says why, and that this is still the old session', async () => {
+  test("two concurrent opens follow their respective opener even when an unrelated tab appears", async () => {
     const { surface, call } = await setup();
-    surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "SMEN" }, { view: 'WINDOW wnd[1]  "Information"\nwnd[1]/usr/txtMESSTXT1  "Maximum number of SAP GUI sessions reached"' });
-    const r = await call("sap_act", { action: { do: "okcode", value: "/oVA03" } });
-    expect(r.text).toContain("SAP refused: this logon has all the sessions it allows. Close one you no longer need; answer SAP's popup first. This is still the previous session.");
-  }, 20_000);
+    for (const id of ["a", "b"]) {
+      surface.add({ id, transaction: "SMEN" }, { onAct: () => {
+        surface.add({ id: id + "-other", transaction: "VA03" });
+        surface.add({ id: id + "-child", openerSession: id, transaction: "VA03" }, { view: id + " order" });
+      } });
+    }
+    const results = await Promise.all(["a", "b"].map(session => call("sap_act", { session, newSession: "VA03" })));
+    for (const [i, id] of ["a", "b"].entries()) {
+      expect(results[i]?.error).toBe(false);
+      expect(results[i]?.text).toContain(`session "${id}-child" for this one and "${id}" for the one before`);
+      expect((await call("sap_look", { session: id + "-child" })).text).toContain(id + " order");
+      expect((await call("sap_look", { session: id })).text).toContain("SMEN");
+    }
+  });
+
+  test("an unrelated window at the requested transaction cannot stand in for a missing child", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "SMEN" }, { onAct: () => {
+      surface.add({ id: "unrelated", transaction: "VA03" });
+    } });
+    const r = await call("sap_act", { newSession: "VA03" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("List sap_sessions before retrying");
+    expect((await call("sap_look")).text).toContain("SMEN");
+    expect(surface.acts()).toHaveLength(1);
+  }, 15_000);
+
+  test("multiple new tabs from one opener leave the source selected", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "SMEN" }, { onAct: () => {
+      for (const id of ["left", "right"]) surface.add({ id, openerSession: "source", transaction: "VA03" });
+    } });
+    const r = await call("sap_act", { newSession: "VA03" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("Several new sessions");
+    expect((await call("sap_look")).text).toContain("SMEN");
+  });
+
+  test.each([
+    ["sapgui:/app/con[0]/ses[0]", "sapgui:/app/con[0]/ses[1]", "sapgui:/app/con[1]/ses[1]", undefined],
+    ["sapgui:diag:1:0", "sapgui:diag:1:1", "sapgui:diag:2:1", "diag"],
+  ] as const)("desktop open from %s selects the new mode on the same connection", async (source, child, other, method) => {
+    const surface = new FakeSurface("sapgui", method);
+    surface.add({ id: source, transaction: "SMEN" }, { onAct: () => {
+      for (const id of [other, child]) surface.add({ id, transaction: "VA03" });
+    } });
+    const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "off" }), structured: true });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = await client.callTool({ name: "sap_act", arguments: { session: source, newSession: "VA03" } });
+      expect(result.structuredContent).toMatchObject({ sessionOpen: { source, child, outcome: "opened" } });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("a fresh Web GUI tab receives the guarded navigation while the source keeps its order", async () => {
+    const { surface, call } = await setup({ SAP_BLOCK_TCODES: "VA02" });
+    surface.add({ id: "source", transaction: "VA03" }, { view: "order A", openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (a, s) => {
+        expect(a.value).toBe("/nVA03");
+        s.info.transaction = "VA03 (start)";
+        s.view = "order lookup";
+      } });
+      return { id: "child", verified: true };
+    } });
+    expect((await call("sap_act", { session: "source", newSession: "VA02" })).error).toBe(true);
+    expect(surface.sessions).toHaveLength(1);
+    const opened = await call("sap_act", { session: "source", newSession: "VA03" });
+    expect(opened.error).toBe(false);
+    expect(opened.text).toContain('Original session: "source". New session: "child".');
+    expect((await call("sap_look", { session: "source" })).text).toContain("order A");
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
+  });
+
+  test("a tab awaiting sign-in can be recovered by ID without sending the transaction", async () => {
+    const surface = new FakeSurface("webgui");
+    surface.add({ id: "source" }, { openWebGuiTab: async () => ({ id: "child", verified: false }) });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "confirm" }), surfaces: [surface], structured: true });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = await client.callTool({ name: "sap_act", arguments: { session: "source", newSession: "VA03" } });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({ sessionOpen: { source: "source", child: "child", outcome: "needs_attention" } });
+      expect(surface.acts()).toEqual([]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("unverified navigation leaves the child identifiable and sends the command once", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source" }, { view: "order A", openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { view: "start screen" });
+      return { id: "child", verified: true };
+    } });
+    const result = await call("sap_act", { session: "source", newSession: "VA03" });
+    expect(result.error).toBe(true);
+    expect(result.text).toContain('New session: "child"');
+    expect(result.text).toContain("Could not verify VA03");
+    expect((await call("sap_look", { session: "child" })).text).toContain("start screen");
+    expect((await call("sap_look", { session: "source" })).text).toContain("order A");
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
+  });
+
+  test("the child tab's assessment can refuse navigation under writes off", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { assess: () => ({ risk: "commit", reason: "may write" }) });
+      return { id: "child", verified: true };
+    } });
+    expect((await call("sap_act", { newSession: "VA03" })).error).toBe(true);
+    expect(surface.acts()).toEqual([]);
+  });
+
+  test("opening another session respects the blocked transaction list", async () => {
+    const { surface, call } = await setup({ SAP_BLOCK_TCODES: "VA02" });
+    surface.add({ id: "source", transaction: "SMEN" });
+    expect((await call("sap_act", { newSession: "VA02" })).error).toBe(true);
+    expect(surface.acts()).toEqual([]);
+  });
+
+  test("concurrent opens on a Web GUI source send /o only once when SAP returns the limit popup", async () => {
+    const { surface, call } = await setup();
+    const popup = 'WINDOW wnd[1]  "Information"\nwnd[1]/usr/txtMESSTXT1  "Maximum number of SAP GUI sessions reached"';
+    surface.add({ id: "chrome:1", transaction: "SMEN" }, {
+      view: "SCREEN SMEN",
+      onAct: (_, s) => { s.view = popup; },
+    });
+    const results = await Promise.all([1, 2].map(() => call("sap_act", { session: "chrome:1", newSession: "VA03" })));
+    for (const r of results) {
+      expect(r.error).toBe(true);
+      expect(r.text).toContain("normal Web GUI start URL");
+      expect(r.text).toContain("Source: chrome:1");
+    }
+    expect(surface.acts()).toHaveLength(1);
+  });
+
+  test("a status-bar limit suppresses the open only while SAP shows it", async () => {
+    const { surface, call } = await setup();
+    const source = surface.add({ id: "source", transaction: "SMEN" }, {
+      view: "sbar  status  I: Maximum number of GUI sessions reached",
+      onAct: () => { surface.add({ id: "child", openerSession: "source", transaction: "VA03" }); },
+    });
+    expect((await call("sap_act", { newSession: "VA03" })).error).toBe(true);
+    expect(surface.acts()).toHaveLength(0);
+    source.view = 'WINDOW wnd[0]  "SAP Easy Access"\ntxtNOTE  field  Note = "Maximum number of GUI sessions reached"';
+    expect((await call("sap_act", { newSession: "VA03" })).error).toBe(false);
+    expect(surface.acts()).toHaveLength(1);
+  });
 
   test("sap_sessions marks a Web GUI tab SAP shows no system for as not verified", async () => {
     const { surface, call } = await setup();

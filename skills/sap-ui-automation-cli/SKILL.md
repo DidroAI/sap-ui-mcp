@@ -31,7 +31,7 @@ find an id, read values or see a list.
    screen using `sap-ui-automation look --session <id> --print`. Check system, client, user, transaction and any
    popup. If the target disappears, list sessions again and verify the new id.
    Keep existing work intact. To start another transaction use a fresh session
-   (`/oVA03` for VA03 on SAP GUI or Web GUI). Use `/n` only in a known clean
+   (`new-session VA03`). Use `/n` only in a known clean
    session or with permission to discard its contents.
 2. **Send the whole screen in one `act`**: the fields, then the key that
    submits them, as one JSON list in single quotes.
@@ -59,7 +59,7 @@ write on a screen the list reached after you sent it does not run: read
 that screen, then send the write, or add `"unseen":true` when you know it.
 
 A `look` right after an `act`, on the same screen, prints only
-`Unchanged since your last sap_act` and the act's file.
+`Unchanged since your last sap_act` and a file containing that session’s complete current view.
 
 ## Commands
 
@@ -128,16 +128,16 @@ Everything else is JSON:
 
 ## Several sessions
 
-`sap-ui-automation okcode /oVA03` opens another session of the same logon (SAP GUI
-and Web GUI), and that session becomes the active one. Send it on its own:
+`sap-ui-automation new-session VA03 --session <source-id>` opens a fresh Web GUI tab in launched or attached Chrome, or another desktop SAP window, and that session becomes the active one. Send it on its own:
 inside a list it is refused. Then pass `--session <id>` on every command
 instead of relying on the active session. A Web GUI session that
 `sap-ui-automation sessions` marks "not verified" is still loading or shows a popup:
 list again before you work in it.
 
-A logon has a limit of sessions (6 unless the system sets another). When
-`/o` answers that the logon has all the sessions it allows, answer SAP's
-popup and reuse a session you no longer need. Do not send `/o` again.
+If SAP reports a session limit, dismiss its information popup. In Web GUI,
+open the system’s normal Web GUI start URL in a separate tab. List sessions,
+verify the new tab and use its ID. Repeating `/o` or closing another agent’s
+tab can disrupt work. On desktop, use an available session or another logon.
 
 ## Writing to SAP
 

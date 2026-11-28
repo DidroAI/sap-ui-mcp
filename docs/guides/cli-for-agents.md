@@ -33,6 +33,7 @@ With no arguments, `sap-ui-automation` serves MCP over stdio.
 | Command | Does | Same as |
 | --- | --- | --- |
 | `sap-ui-automation sessions` | lists the SAP sessions open now | `sap_sessions` |
+| `sap-ui-automation new-session VA03 --session <source-id>` | opens a second SAP GUI or Web GUI session and returns both IDs for use with `--session` | `sap_act` with `newSession` |
 | `sap-ui-automation use <ref>` | makes a session the active one | `sap_use` |
 | `sap-ui-automation look [--full] [--diff] [--id <id> [--rows 0-50] [--cols A,B]] [--print]` | writes the screen to a file and prints a few short lines (where the screen is, the status bar) and the file's path (`--print` prints the screen) | `sap_look` |
 | `sap-ui-automation act '<json>' [--full]` | runs one action ([actions](../reference/actions.md)) | `sap_act` |
@@ -48,7 +49,7 @@ With no arguments, `sap-ui-automation` serves MCP over stdio.
 (the notes, then the lines that changed or the new screen); `look` prints
 a short summary. Each also prints the path of a file that holds the whole
 answer.
-`look`, `act`, `okcode`, `open`, `screenshot` and `record` take `--session <ref>`. Exit codes:
+`look`, `act`, `okcode`, `open`, `new-session`, `screenshot` and `record` take `--session <ref>`. Exit codes:
 0 done, 1 error or refused, 2 usage.
 
 | Variable | Default | Meaning |

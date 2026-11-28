@@ -12,6 +12,8 @@ export type SurfaceName = "sapgui" | "webgui" | "fiori";
 export interface SessionInfo {
   /** Stable for the life of the session, e.g. "sapgui:ses[0]" or "chrome:<targetId>". */
   id: string;
+  /** Browser session that opened this tab, when Chrome supplies one. */
+  openerSession?: string;
   surface: SurfaceName;
   /** SAP system id, e.g. "ABA". */
   system?: string;
@@ -108,6 +110,8 @@ export interface LookOptions {
 /** A live connection to one session. */
 export interface Driver {
   readonly info: SessionInfo;
+  /** Open a fresh Web GUI entry tab and report whether its SAP identity matches the source. */
+  openWebGuiTab?(): Promise<{ id: string; verified: boolean }>;
   /** Fresh header facts (system, transaction, title) for guardrails and session lists. */
   refresh(): Promise<SessionInfo>;
   /**

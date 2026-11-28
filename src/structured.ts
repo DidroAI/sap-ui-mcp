@@ -32,6 +32,7 @@ export type ScreenSummary = z.infer<typeof screenShape>;
 
 /** What sap_act answers, as data. */
 export const actOutput = z.object({
+  sessionOpen: z.object({ source: z.string(), child: z.string().optional(), outcome: z.enum(["opened", "ambiguous", "timeout", "limit", "needs_attention"]) }).optional(),
   ran: z.number(),
   total: z.number(),
   stopped: z.object({ why: z.string(), text: z.string() }).optional(),

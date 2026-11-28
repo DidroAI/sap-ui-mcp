@@ -8,7 +8,7 @@
  * surface, which reads and drives it with the three `...InFrame` functions.
  */
 import type { Frame, Page } from "playwright-core";
-import { chromeAttached, chromeDoctor, chromeTabs, type ChromeTab, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
+import { chromeAttached, chromeDoctor, chromeTabs, extensionMode, targetOf, type ChromeTab, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
 import { isWebguiUrl, tabWhere, WEBGUI_PATH } from "../browser/classify.js";
 import { screenshotTab, within } from "../browser/tab.js";
 import { compact } from "../core/compact.js";
@@ -88,7 +88,11 @@ const isWebGuiTab = (url: string, f: PageFacts | undefined) => isWebguiUrl(url) 
 /** The Web GUI tabs among the open tabs (the classifier's answer), with their session facts. */
 async function discover(env: Env, options: DiscoverOptions = {}): Promise<{ tab: ChromeTab; info: SessionInfo }[]> {
   const mine = (await sapTabs(env, options)).filter((t) => t.owner === "webgui");
-  return Promise.all(mine.map(async ({ tab }) => ({ tab, info: await describe(tab.page, `chrome:${tab.id}`, await facts(tab.page.mainFrame())) })));
+  return Promise.all(mine.map(async ({ tab }) => {
+    const info = await describe(tab.page, `chrome:${tab.id}`, await facts(tab.page.mainFrame()));
+    if (tab.openerId) info.openerSession = `chrome:${tab.openerId}`;
+    return { tab, info };
+  }));
 }
 
 /** The last line of a view read while Web GUI is still busy with a step. */
@@ -125,7 +129,11 @@ class WebGuiDriver implements Driver {
     public info: SessionInfo,
     private readonly page: Page,
     private readonly env: Env,
-  ) {}
+  ) {
+    if (!extensionMode(env)) this.openWebGuiTab = this.openEntryTab;
+  }
+
+  readonly openWebGuiTab?: NonNullable<Driver["openWebGuiTab"]>;
 
   /** The tab is open, its browser connected, and it is still Web GUI's (not, say, the launchpad now). */
   valid(): Promise<boolean> {
@@ -143,6 +151,52 @@ class WebGuiDriver implements Driver {
     if (!isWebGuiTab(this.page.url(), f)) throw new Error(`${this.info.where} is no longer a Web GUI session. Call sap_sessions to list the open sessions.`);
     this.info = await describe(this.page, this.info.id, f);
     return this.info;
+  }
+
+  private async openEntryTab() {
+    const source = this.info;
+    const address = new URL(this.page.url());
+    // Keep the entry path and locale. SAP can put stateful session IDs in the
+    // path or query, and transaction commands must go through the guard.
+    const path = address.pathname.replace(/\/sap\([^/()]+\)\//i, "/sap/");
+    if (!path.toLowerCase().endsWith(WEBGUI_PATH) && !path.toLowerCase().endsWith(WEBGUI_PATH + "/"))
+      throw new ActionError("Cannot identify the standard Web GUI start address. Open it in another tab and list sap_sessions.");
+    // Discovery can infer a system/client from a cookie shared with other tabs.
+    // Opening another session needs the identity shown on this particular screen.
+    const live = await facts(this.frame);
+    if (new URL(this.page.url()).origin !== address.origin || !live?.webgui || live.logon || !live.system || !live.client || live.system.toUpperCase() !== source.system?.toUpperCase() ||
+        live.client !== source.client || (source.user && live.user.toUpperCase() !== source.user.toUpperCase()))
+      throw new ActionError("Verify the source system and client on its SAP screen and list sap_sessions before opening another tab.");
+    const start = new URL(address.origin);
+    start.pathname = path;
+    start.searchParams.set("sap-client", live.client);
+    const language = address.searchParams.get("sap-language");
+    if (language) start.searchParams.set("sap-language", language);
+
+    const tab = await this.page.context().newPage();
+    const target = await targetOf(tab);
+    if (!target) {
+      await tab.close().catch(() => {});
+      throw new ActionError("Could not identify the new browser tab. List sap_sessions.");
+    }
+    const id = "chrome:" + target.id;
+    try {
+      await tab.goto(start.href, { waitUntil: "domcontentloaded", timeout: 15000 });
+      const deadline = Date.now() + 13000;
+      while (Date.now() < deadline && new URL(tab.url()).origin === start.origin && await stillOwned(tab, "webgui", this.env)) {
+        const f = await facts(tab.mainFrame());
+        if (f?.logon || new URL(tab.url()).origin !== start.origin) break;
+        if (f?.webgui && f.system && f.client && (!live.user || f.user)) {
+          const verified = f.system.toUpperCase() === live.system.toUpperCase() && f.client === live.client &&
+            (!live.user || f.user.toUpperCase() === live.user.toUpperCase());
+          return { id, verified };
+        }
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+    } catch {
+      // A sign-in or redirect may require the user. Keep the new tab identifiable.
+    }
+    return { id, verified: false };
   }
 
   look(options: LookOptions): Promise<string> {

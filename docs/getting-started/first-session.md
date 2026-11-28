@@ -47,10 +47,9 @@ The agent works with a few tools (all of them: [MCP tools](../reference/tools.md
 2. **`sap_look`** returns the active screen as text: a header (transaction,
    program, screen, system), then one line per control. See
    [The screen view](../concepts/screen-view.md).
-3. **`sap_act`** runs one action on an id from that view, such as
-   `{"do":"okcode","value":"/oVA03"}` to open VA03 in a new GUI session.
-   Verify the new session in `sap_sessions`, then pass its exact id on each
-   call. On VA03 use
+3. **`sap_act`** with `{"newSession":"VA03","session":"<source-id>"}`
+   opens VA03 in a second SAP GUI or Web GUI session. Pass the returned
+   child ID on each call for that order. On VA03 use
    `{"do":"set","id":"ctxtVBAK-VBELN","value":"19097"}`, then
    `{"do":"key","key":0}` (Enter). Each action answers with the new screen,
    or with only what changed when the screen is the same one, so the agent

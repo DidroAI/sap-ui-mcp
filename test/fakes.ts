@@ -3,6 +3,7 @@ import type { Action, Assessment, Driver, LookOptions, SessionInfo, Surface, Sur
 
 export interface FakeSession {
   info: SessionInfo;
+  openWebGuiTab?: NonNullable<Driver["openWebGuiTab"]>;
   /** What `assess` answers; default: navigate. */
   assess?: (a: Action) => Assessment;
   /** What `act` does to the session (e.g. change the transaction). */
@@ -57,6 +58,7 @@ export class FakeSurface implements Surface {
     // The driver holds the session object it was opened on, as a real driver holds its page.
     const driver: Driver = {
       info: { ...s.info },
+      ...(s.openWebGuiTab ? { openWebGuiTab: s.openWebGuiTab } : {}),
       refresh: async () => {
         if (s.broken) throw new Error(s.broken);
         return { ...s.info };
