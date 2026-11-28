@@ -232,7 +232,9 @@ export class Sap {
   async screen(): Promise<ParsedScreen> {
     await this.checkpoint();
     const d = await this.driver();
-    return readSettled(() => d.look({ compact: false }));
+    const screen = await readSettled(() => d.look({ compact: false }));
+    this.verifier?.observedScreen(screen);
+    return screen;
   }
 
   /** A PNG of the session's window or tab. */

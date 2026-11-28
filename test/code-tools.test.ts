@@ -288,3 +288,50 @@ describe("sap_record code with tidy", () => {
     expect((await call("sap_record", { op: "code", tidy: true })).text).toContain("needs a recording");
   });
 });
+
+test("a fresh client discovers required inputs and executes the editable workflow", async () => {
+  const fake = new FakeSap();
+  const policy = policyFromEnv({ SAP_WRITE: "off" });
+  const dir = await mkdtemp(join(tmpdir(), "sap-workflow-"));
+  async function agent() {
+    const registry = new Registry([fake], policy);
+    const server = new McpServer({ name: "t", version: "0" });
+    registerCodeTools(server, registry, policy, new Recorder({ dir, auto: false, by: "test" }), undefined, { SAP_CODE_TOOLS: "on" });
+    return connected(server);
+  }
+  const author = await agent();
+  const name = "display";
+  const workflow = { description: "Display a sales order", inputs: { order: "Order number" }, verifies: "Displayed order equals input" };
+  const code = HEAD + `test("display", async ({ sap, input }) => {
+    const order = input("order");
+    await sap.okcode("/nZA03");
+    await sap.set("ctxtZORD-VBELN", order);
+    await sap.key("Enter");
+    await expect(sap.field("ctxtZORD-VBELN"), {timeout: 100}).toHaveValue(order);
+  });`;
+  expect((await author.call("sap_code_save", { name, workflow, code })).error).toBe(false);
+  await author.client.close();
+  const reader = await agent();
+  try {
+    const find = () => reader.call("sap_code_library", { query: "sales order" });
+    expect((await find()).text).toContain('"order":"Order number"');
+    expect((await find()).text).toContain("unverified");
+    for (const variables of [{}, { order: "   " }, { order: "5000", typo: "x" }]) {
+      expect((await reader.call("sap_code_test", { name, variables })).error).toBe(true);
+    }
+    expect(fake.acts).toHaveLength(0);
+    fake.orders.set("005000", fake.orders.get("5000")!);
+    const run = () => reader.call("sap_code_test", { name, variables: { order: "005000" } });
+    const good = await run();
+    expect(good.text).toContain("PASS");
+    expect(fake.shown).toBe("005000");
+    expect((await find()).text).toContain("SAP_WRITE=off");
+    const inspection = await reader.call("sap_code_library", { name });
+    const edit = inspection.text.replace("toHaveValue(order)", 'toHaveValue("wrong")');
+    expect((await reader.call("sap_code_save", { name, code: edit })).error).toBe(false);
+    expect((await find()).text).toContain("unverified");
+    expect((await run()).error).toBe(true);
+  } finally {
+    await reader.client.close();
+  }
+});

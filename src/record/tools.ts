@@ -99,6 +99,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         pattern: z.string().optional().describe("regular expression; its first group is the value"),
         text: z.string().optional(),
         to: z.enum(TARGET_NAMES as [string, ...string[]]).optional(),
+        lastSteps: z.number().int().positive().max(200).optional().describe("code: draft only the last N actions in this session’s recent history"),
         tidy: z.boolean().optional().describe("code: without detours and corrections, with a log and a TODO list"),
         session,
       },
@@ -128,6 +129,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               return text(recordHelp());
             case "code": {
               const t = recorder.current;
+              if (a.lastSteps && (a.tidy || t)) return fail("lastSteps selects recent session history only. Omit it for a recording.");
               if (a.tidy) {
                 const name = a.name ?? last;
                 const tidied = t ?? (name ? await recorder.load(name) : undefined);
@@ -138,7 +140,9 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               const id = a.session !== undefined ? (await registry.target(a.session)).id : registry.active;
               const done = id ? history(id) : [];
               if (!done.length) return text("No recording is on, and no action ran on this session yet.");
-              return text(draftTest({ name: "draft", lines: done.map((x) => codeOf(x)) }));
+              if (a.lastSteps && done.length < a.lastSteps) return fail(`Only ${done.length} recent actions are available in this session.`);
+              const selected = a.lastSteps ? done.slice(-a.lastSteps) : done;
+              return text(draftTest({ name: "draft", lines: selected.map((x) => codeOf(x)) }));
             }
             case "assert": {
               if (!a.check) return fail('assert needs "check": status, field, title, transaction or text.');

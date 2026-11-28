@@ -11,8 +11,10 @@
  * find SAP still busy.
  */
 import { readdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { workflowOf, validateInputs, workflowRevisionPath } from "./workflow.js";
 import { loadTestFilesAsModules } from "./esm.js";
 import type { Surface } from "../core/types.js";
 import { slug } from "../record/format.js";
@@ -83,6 +85,7 @@ export interface RunOptions {
   files?: string[];
   /** Keeps only files whose path (relative to the config's directory) contains one of these, or matches it as a regular expression. */
   filters?: string[];
+  inputs?: Record<string, string>;
   /** Keeps only tests whose title path (joined with spaces) matches. */
   grep?: RegExp;
   /** Project names to run; default all. */
@@ -146,9 +149,12 @@ export async function collect(files: string[]): Promise<{ tests: TestCase[]; bro
     r.tests = [];
     beginFile(file);
     try {
+      const source = await readFile(file, "utf8");
+      const spec = workflowOf(source);
+      const workflow = spec && { spec, lock: workflowRevisionPath(file, source) + ".sap.lock.json" };
       await import(pathToFileURL(file).href);
       if (r.tests.length || !declared.has(file)) declared.set(file, r.tests);
-      tests.push(...(declared.get(file) ?? []));
+      for (const test of declared.get(file) ?? []) tests.push(workflow ? { ...test, workflow } : test);
     } catch (e) {
       broken.push({ file, error: explainTypeScriptLoad(e) as Error });
     } finally {
@@ -251,7 +257,12 @@ interface Locking {
 const PASSED = ["surface", "system", "session", "write", "allowTcodes", "blockTcodes"] as const satisfies readonly (keyof UseOptions & keyof ConnectOptions)[];
 
 /** One run of one test: connect (when the test asks for sap), beforeEach, the test, afterEach, close. */
-async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}): Promise<Attempt> {
+async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}): Promise<Attempt> {
+  const input = (name: string): string => {
+    const value = Object.hasOwn(values, name) ? values[name] : undefined;
+    if (value === undefined) throw new Error(`Missing input "${name}".`);
+    return value;
+  };
   const suites = suitesOf(p.test);
   const use: UseOptions = Object.assign({}, config.use, p.project?.use, ...suites.map((s) => s.use), p.test.details.use, clamp);
   const timeout = p.test.details.timeout ?? suites.reduce<number | undefined>((t, s) => s.timeout ?? t, undefined) ?? config.timeout;
@@ -263,7 +274,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const connectUse: Pick<ConnectOptions, (typeof PASSED)[number]> = {};
   for (const k of PASSED) if (use[k] !== undefined) Object.assign(connectUse, { [k]: use[k] });
   const lockMode: LockMode = locking.mode ?? lockUse ?? "verify";
-  const lockFile = (locking.file ?? lockPathFor)(p.test.file);
+  const lockFile = locking.file?.(p.test.file) ?? p.test.workflow?.lock ?? lockPathFor(p.test.file);
   const t0 = Date.now();
   const deadline = new Deadline(timeout);
   const r = registry();
@@ -284,8 +295,8 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   let timedOut = false;
   const body = (async () => {
     const sap = await sapP;
-    for (const s of suites) for (const h of s.beforeEach) await h({ sap, info });
-    await p.test.fn({ sap, info });
+    for (const s of suites) for (const h of s.beforeEach) await h({ sap, info, input });
+    await p.test.fn({ sap, info, input });
   })();
   body.catch(() => {});
   try {
@@ -304,7 +315,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
     if (timedOut) return;
     for (const s of [...suites].reverse())
       for (const h of s.afterEach)
-        await Promise.resolve(h({ sap, info })).catch((e: unknown) => {
+        await Promise.resolve(h({ sap, info, input })).catch((e: unknown) => {
           if (!isSkip(e)) error ??= e;
         });
   };
@@ -343,12 +354,17 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
 }
 
 /** Runs one planned test with its retries. */
-async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retries: number, surfaces: Surface[] | undefined, clamp?: UseOptions, locking?: Locking): Promise<TestResult> {
+async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retries: number, surfaces: Surface[] | undefined, clamp?: UseOptions, locking?: Locking, inputs: Record<string, string> = {}): Promise<TestResult> {
   const base = { title: p.title, titlePath: p.titlePath, file: p.file, project: p.project?.name };
   if (p.skip) return { ...base, status: "skipped", ms: 0, attempts: [] };
+  try {
+    if (p.test.workflow) validateInputs(p.test.workflow.spec, inputs);
+  } catch (error) {
+    return { ...base, status: "failed", ms: 0, attempts: [], error: errorOf(error) };
+  }
   const attempts: Attempt[] = [];
   for (let retry = 0; retry <= retries; retry++) {
-    const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking);
+    const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking, inputs);
     attempts.push(a);
     if (a.status !== "failed") break;
   }
@@ -400,7 +416,7 @@ export async function runTests(o: RunOptions): Promise<RunResult> {
     const n = (used.get(dir) ?? 0) + 1;
     used.set(dir, n);
     if (n > 1) dir = `${dir}-${n}`;
-    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile });
+    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile }, o.inputs);
     results.push(r);
     o.onTestEnd?.(r);
   }

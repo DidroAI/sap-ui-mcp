@@ -304,6 +304,8 @@ describe("config", () => {
     const a = parseTestArgs(["orders", "--project=s4,ecc", "--reporter", "list,junit", "--grep", "save", "--retries", "2", "--list"]);
     expect(a).toEqual({ filters: ["orders"], projects: ["s4", "ecc"], reporters: ["list", "junit"], grep: /save/, retries: 2, list: true, updateLocks: false });
     expect(parseTestArgs(["--update-locks"]).updateLocks).toBe(true);
+    expect(parseTestArgs(["--var", "order=0005", "--var=text=a=b"]).inputs).toEqual({ order: "0005", text: "a=b" });
+    expect(() => parseTestArgs(["--var", "order"])).toThrow("name=value");
     expect(() => parseTestArgs(["--workers", "2"])).toThrow(/Unknown option --workers/);
   });
 });

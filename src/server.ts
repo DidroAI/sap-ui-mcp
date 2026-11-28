@@ -1376,7 +1376,7 @@ ${writeRule(policy)}`,
   );
 
   registerRecordTools(server, registry, policy, recorder, serial, (id) => history.get(id) ?? [], structured);
-  registerCodeTools(server, registry, policy, recorder, serial);
+  registerCodeTools(server, registry, policy, recorder, serial, process.env, id => history.get(id) ?? []);
   withoutSdkDefaults(server);
 
   return { server, registry, recorder };

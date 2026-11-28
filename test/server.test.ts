@@ -652,6 +652,10 @@ describe("the SDK line in the answer", () => {
     const draft = (await call("sap_record", { op: "code" })).text;
     expect(draft).toStartWith('import { expect, test } from "sap-ui-automation/test";\n\ntest("draft", async ({ sap }) => {\n  await sap.set("F", "5");');
     expect(draft).not.toContain("sap.key(11)");
+    const tail = (await call("sap_record", { op: "code", session: "chrome:1", lastSteps: 2 })).text;
+    expect(tail.split("\n").filter(line => line.includes("await sap."))).toEqual([
+      '  await sap.set("F", "203");', '  await sap.set("F", "204");',
+    ]);
     expect(draft.split("\n").filter((l) => l.includes("await sap.")).length).toBe(200);
     expect(draft).toEndWith('  await sap.set("F", "204");\n});\n');
   });

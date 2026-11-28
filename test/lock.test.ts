@@ -350,3 +350,40 @@ describe("branches and modes", () => {
     bunExpect([registry().tests.length, registry().suite, registry().file]).toEqual([0, undefined, undefined]);
   });
 });
+
+test("a late Web GUI render learns and verifies the asserted landing without sending Enter twice", async () => {
+  const dir = await tmp();
+  const lock = join(dir, "late.sap.lock.json");
+  class LateEnter extends FakeSap {
+    override driver() {
+      const driver = super.driver();
+      const look = driver.look;
+      const act = driver.act;
+      driver.act = async action => {
+        this.lag = action.do === "key" ? 1 : 0;
+        return act(action);
+      };
+      // SAP can render the old entry screen once without showing its busy marker.
+      driver.look = async options => (await look(options)).split("\nNOTE SAP is still working")[0]!;
+      return driver;
+    }
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    const fake = new LateEnter();
+    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "late" } });
+    try {
+      const result = await runVerified(sap, async session => {
+        await session.okcode("/nZA03");
+        await session.set("ctxtZORD-VBELN", "5000");
+        await session.key("Enter");
+        await expect(session).toHaveTitle(/Display Order 5000/);
+      }, {}, { lock, key: "late" });
+      bunExpect(result.passed).toBe(true);
+      bunExpect(fake.acts.filter(a => a.do === "key")).toHaveLength(1);
+      bunExpect((await lockOf(lock)).tests.late?.steps[0]?.paths[0]?.at(-1)?.after.screen).toBe("300");
+      if (pass) bunExpect(result.verified).toBe(3);
+    } finally {
+      await sap.close();
+    }
+  }
+});

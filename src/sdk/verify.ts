@@ -232,6 +232,18 @@ export class Verifier {
   private stack: Occurrence[] = [];
   private counts = new Map<string, number>();
   private last: LockAction | undefined;
+  // A Web GUI round trip can briefly leave the original dynpro visible. An assertion
+  // that polls the screen can observe its real landing after the action returned.
+  private learningLanding: LockAction | undefined;
+
+  observedScreen(screen: ParsedScreen): void {
+    const action = this.learningLanding;
+    if (!action) return;
+    const ref = popupRef(screen);
+    if (sameLanding(action.after, ref)) return;
+    action.after = { ...ref, ...(screen.status ? { status: screen.status } : {}) };
+    this.learningLanding = undefined;
+  }
   private summary: VerifySummary;
   /** An action whose screen differed from the lock, not judged yet (see `settle` and `branch`). */
   private pending: { ctx: Ctx; phase: DriftPhase } | undefined;
@@ -339,6 +351,7 @@ export class Verifier {
   async act(action: NormalizedAction, site?: string): Promise<string> {
     const host = this.host;
     await this.settle();
+    this.learningLanding = undefined;
     const occ = this.current();
     const index = occ.actions.length;
     const id = identity(action);
@@ -370,6 +383,17 @@ export class Verifier {
     ctx.risk = done.risk;
     ctx.before = done.before;
     obs = await this.observe(host, done.after);
+    // When a known landing differs from the pre-action dynpro, allow time for
+    // its delayed render. Read only; a warning, error or popup needs attention.
+    if (this.info.surface === "webgui" && cands.length && done.before && sameLanding(popupRef(done.before), obs.ref)
+        && !cands.some(p => sameLanding(paths[p]![index]!.after, obs.ref))) {
+      const deadline = Date.now() + 1000;
+      while (Date.now() < deadline && !obs.ref.popup && !["W", "E", "A"].includes(obs.status?.type ?? "")
+          && sameLanding(popupRef(done.before), obs.ref)) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        obs = await this.observe(host);
+      }
+    }
     ctx.last = obs;
     if (cands.length) {
       const bad = this.judge(ctx, obs);
@@ -405,7 +429,10 @@ export class Verifier {
     const risk = ctx.risk ?? this.expected(ctx)?.risk;
     if (risk) entry.risk = risk;
     // Keys in a fixed order: the file is read by people and diffed.
-    occ.actions.push({ action: entry.action, ...(entry.target ? { target: entry.target } : {}), ...(entry.risk ? { risk: entry.risk } : {}), ...(entry.on ? { on: entry.on } : {}), after: entry.after });
+    const saved: LockAction = { action: entry.action, ...(entry.target ? { target: entry.target } : {}), ...(entry.risk ? { risk: entry.risk } : {}), ...(entry.on ? { on: entry.on } : {}), after: entry.after };
+    occ.actions.push(saved);
+    if (this.info.surface === "webgui" && !ctx.cands.length && entry.on && sameLanding(entry.on, entry.after)
+        && !entry.after.popup && !["E", "W", "A"].includes(entry.after.status?.type ?? "")) this.learningLanding = saved;
     this.last = entry;
     return note;
   }
