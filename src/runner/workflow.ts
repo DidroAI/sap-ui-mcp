@@ -12,8 +12,10 @@ export type WorkflowSpec = z.infer<typeof workflowSpec>;
 export const workflowPrefix = "// @sap-workflow ";
 
 export function workflowOf(source: string): WorkflowSpec | undefined {
-  const first = source.split("\n", 1)[0]?.trim();
-  if (!first?.startsWith(workflowPrefix.trimEnd())) return undefined;
+  const line = (source.split("\n", 1)[0] ?? "").replace(/\r$/, "");
+  const first = line.trim();
+  if (!first.startsWith(workflowPrefix.trimEnd())) return undefined;
+  if (/[\r\u2028\u2029]/.test(line)) throw new Error("Keep the @sap-workflow header on one line. Escape line breaks in metadata.");
   try {
     return workflowSpec.parse(JSON.parse(first.slice(workflowPrefix.length)));
   } catch {
@@ -22,14 +24,21 @@ export function workflowOf(source: string): WorkflowSpec | undefined {
 }
 
 /** Locks and verification receipts belong to the exact source saved under this name. */
+export function workflowRevision(source: string): string {
+  return createHash("sha256").update(source).digest("hex");
+}
+
 export function workflowRevisionPath(file: string, source: string): string {
-  const revision = createHash("sha256").update(source).digest("hex");
-  return join(dirname(file), ".workflows", basename(file, ".sap.ts") + "-" + revision);
+  const name = basename(file, ".sap.ts");
+  // Leave room in the filename for both the revision and the optional evidence digest.
+  const prefix = Buffer.byteLength(name) > 100 ? workflowRevision(name) + "." : name + "-";
+  return join(dirname(file), ".workflows", prefix + workflowRevision(source));
 }
 
 export function validateInputs(spec: WorkflowSpec, values: Readonly<Record<string, string>>): void {
   for (const key of Object.keys(spec.inputs)) {
-    if (!Object.hasOwn(values, key) || !values[key]?.trim()) throw new Error(`Missing required workflow input "${key}". Supply a nonempty string.`);
+    const value = Object.hasOwn(values, key) ? values[key] : undefined;
+    if (typeof value !== "string" || !value.trim()) throw new Error(`Missing required workflow input "${key}". Supply a nonempty string.`);
   }
   for (const key of Object.keys(values)) {
     if (!Object.hasOwn(spec.inputs, key)) throw new Error(`Unknown workflow input "${key}". Expected: ${Object.keys(spec.inputs).join(", ")}.`);

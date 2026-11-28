@@ -351,39 +351,103 @@ describe("branches and modes", () => {
   });
 });
 
-test("a late Web GUI render learns and verifies the asserted landing without sending Enter twice", async () => {
-  const dir = await tmp();
-  const lock = join(dir, "late.sap.lock.json");
-  class LateEnter extends FakeSap {
-    override driver() {
-      const driver = super.driver();
-      const look = driver.look;
-      const act = driver.act;
-      driver.act = async action => {
-        this.lag = action.do === "key" ? 1 : 0;
-        return act(action);
-      };
-      // SAP can render the old entry screen once without showing its busy marker.
-      driver.look = async options => (await look(options)).split("\nNOTE SAP is still working")[0]!;
-      return driver;
-    }
+class LateEnter extends FakeSap {
+  transientError = false;
+
+  override driver() {
+    const driver = super.driver();
+    const { look, act } = driver;
+    driver.act = async action => {
+      this.lag = action.do === "key" ? 1 : 0;
+      return act(action);
+    };
+    driver.look = async options => {
+      const view = await look(options);
+      const marker = view.indexOf("\nNOTE SAP is still working");
+      if (marker < 0) return view;
+      // The old screen can remain visible without a busy marker.
+      return view.slice(0, marker) + (this.transientError ? "\nwnd[0]/sbar  status  E: Order is blocked" : "");
+    };
+    return driver;
   }
-  for (let pass = 0; pass < 2; pass++) {
-    const fake = new LateEnter();
-    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "late" } });
-    try {
-      const result = await runVerified(sap, async session => {
-        await session.okcode("/nZA03");
-        await session.set("ctxtZORD-VBELN", "5000");
-        await session.key("Enter");
-        await expect(session).toHaveTitle(/Display Order 5000/);
-      }, {}, { lock, key: "late" });
-      bunExpect(result.passed).toBe(true);
-      bunExpect(fake.acts.filter(a => a.do === "key")).toHaveLength(1);
-      bunExpect((await lockOf(lock)).tests.late?.steps[0]?.paths[0]?.at(-1)?.after.screen).toBe("300");
-      if (pass) bunExpect(result.verified).toBe(3);
-    } finally {
-      await sap.close();
+}
+
+async function displayLateOrder(sap: Sap) {
+  await sap.okcode("/nZA03");
+  await sap.set("ctxtZORD-VBELN", "5000");
+  await sap.key("Enter");
+  await expect(sap).toHaveTitle(/Display Order 5000/);
+}
+
+for (const traced of [true, false]) {
+  test(`a late Web GUI render learns and verifies the landing with tracing ${traced ? "on" : "off"}`, async () => {
+    const dir = await tmp();
+    const lock = join(dir, "late.sap.lock.json");
+    for (let pass = 0; pass < 2; pass++) {
+      const fake = new LateEnter();
+      const sap = await connect({ surfaces: [fake], write: "off", ...quick, ...(traced ? { trace: { dir, name: "late" } } : {}) });
+      try {
+        const result = await runVerified(sap, displayLateOrder, {}, { lock, key: "late" });
+        bunExpect(result.passed).toBe(true);
+        bunExpect(fake.acts.filter(a => a.do === "key")).toHaveLength(1);
+        bunExpect((await lockOf(lock)).tests.late?.steps[0]?.paths[0]?.at(-1)?.after.screen).toBe("300");
+        if (pass) bunExpect(result.verified).toBe(3);
+      } finally {
+        await sap.close();
+      }
     }
-  }
+  });
+}
+
+test("a Web GUI error on the old dynpro still reports drift when the expected landing appears later", async () => {
+  const lock = join(await tmp(), "late.sap.lock.json");
+  const baseline = await session();
+  const first = await runVerified(baseline.sap, displayLateOrder, {}, { lock });
+  bunExpect(first.passed).toBe(true);
+  const fake = new LateEnter();
+  fake.transientError = true;
+  const replay = await session(fake);
+  const result = await runVerified(replay.sap, displayLateOrder, {}, { lock });
+  bunExpect(result.drift?.actual).toMatchObject({ after: { screen: "100" }, status: { type: "E", text: "Order is blocked" } });
+  bunExpect(result.written).toBe(false);
+  bunExpect(fake.acts.filter(a => a.do === "key")).toHaveLength(1);
+});
+
+test("independent processes writing different test entries preserve every entry", async () => {
+  const file = join(await tmp(), "concurrent.sap.lock.json");
+  const modulePath = new URL("../src/sdk/lock.ts", import.meta.url).href;
+  const children = Array.from({ length: 4 }, (_, i) => Bun.spawn([process.execPath, "-e", `
+    import { writeLockEntry } from ${JSON.stringify(modulePath)};
+    await writeLockEntry(${JSON.stringify(file)}, "test${i}", {
+      verified: { at: "", surface: "webgui", runs: 1, lastPass: "" }, steps: []
+    }, undefined);
+  `], { stderr: "pipe" }));
+  await Promise.all(children.map(async child => {
+    const error = await new Response(child.stderr).text();
+    bunExpect(await child.exited, error).toBe(0);
+  }));
+  bunExpect(Object.keys((await lockOf(file)).tests).sort()).toEqual(["test0", "test1", "test2", "test3"]);
+});
+
+test("overlapping runs cannot install conflicting initial baselines for the same test", async () => {
+  const lock = join(await tmp(), "race.sap.lock.json");
+  const first = await session();
+  const second = await session();
+  let started = 0;
+  let unblock!: () => void;
+  const gate = new Promise<void>(resolve => { unblock = resolve; });
+  const run = (sap: Sap, transaction: string) => runVerified(sap, async s => {
+    await s.okcode("/n" + transaction);
+    if (++started === 2) unblock();
+    await gate;
+  }, {}, { lock, key: "workflow" });
+  const results = await Promise.all([run(first.sap, "ZA03"), run(second.sap, "ZA01")]);
+  bunExpect(results.filter(r => r.passed)).toHaveLength(1);
+  const failed = results.find(r => !r.passed);
+  bunExpect(failed?.error?.message).toContain("changed during this run");
+  bunExpect(failed?.written).toBe(false);
+  bunExpect(first.sap.lock).toBeUndefined();
+  bunExpect(second.sap.lock).toBeUndefined();
+  const winner = results[0]?.passed ? "ZA03" : "ZA01";
+  bunExpect((await lockOf(lock)).tests.workflow?.steps[0]?.paths[0]?.[0]?.after.transaction).toBe(winner);
 });

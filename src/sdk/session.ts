@@ -281,6 +281,7 @@ export class Sap {
 
   /** What the verifier runs actions and reads screens with. */
   private readonly host: VerifyHost = {
+    landingTimeout: () => this.timeout,
     perform: (a, rated) => this.perform(a, rated),
     screen: async () => readSettled(async () => (await this.driver()).look({ compact: false })),
     look: async () => (await this.driver()).look({ compact: true }),
@@ -320,6 +321,7 @@ export class Sap {
     const here = sessionRefusal(this.policy, info);
     if (here && !leavesTransaction(this.policy, action)) throw new Refused(`this session is in a transaction scripts may not work in: ${here}`);
     if (action.do === "open" && info.surface !== "fiori") throw new ActionError('open works in a Fiori launchpad tab only; elsewhere use okcode("/n<transaction>").');
+    const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false })) : undefined;
     const assessment = rated ?? (await driver.assess(action));
     await this.allowed(action, assessment, info);
     const t0 = Date.now();
@@ -337,7 +339,7 @@ export class Sap {
       throw new Refused(`${note}: this led to a transaction scripts may not work in (${landed}); left it with /n.`);
     }
     this.history.push({ action, code: codeOf(action), note, ms, ...(this.stepName ? { step: this.stepName } : {}) });
-    return { note, risk: assessment.risk, before: seen?.before, after: seen?.after };
+    return { note, risk: assessment.risk, before: seen?.before ?? before, after: seen?.after };
   }
 
   // ---- steps and screens SAP shows for some data only ----------------------------

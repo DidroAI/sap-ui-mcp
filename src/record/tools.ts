@@ -21,6 +21,7 @@ import { tidyAnswer } from "./code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { FILE_SUFFIX, inputsOf, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
+import { selectedHistory } from "./history.js";
 import { repairSchema } from "./repair.js";
 import { replay, resultText } from "./replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "../structured.js";
@@ -49,6 +50,7 @@ export function recordHelp(): string {
   {"op":"undo"}  drops the last step (SAP itself is not undone)
   {"op":"status"}  the recording so far
   {"op":"code"}  the steps so far as a *.sap.ts test; with no recording on, a draft of what this server ran on the session
+  {"op":"code","session":"<id>","lastSteps":3}  draft just those recent actions; the source comment identifies them for sap_code_save
   {"op":"code","tidy":true,"name":"..."}  the recording tidied: detours, corrections and error round trips dropped, checks from what SAP showed; with the removal log and a TODO list
   {"op":"stop"}  ends the recording and writes <name>${FILE_SUFFIX} in the recordings directory
   {"op":"list"}  the recordings in that directory
@@ -139,10 +141,14 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               // No recording: what this server ran on the session, as a draft.
               const id = a.session !== undefined ? (await registry.target(a.session)).id : registry.active;
               const done = id ? history(id) : [];
+              if (a.lastSteps) {
+                if (!id) return fail("Choose a session with recent actions before drafting a workflow.");
+                const { actions, digest } = selectedHistory(id, done, a.lastSteps);
+                const source = { session: id, lastSteps: a.lastSteps, digest };
+                return text(`// sap_code_save source: ${JSON.stringify(source)}\n${draftTest({ name: "draft", lines: actions.map(x => codeOf(x)) })}`);
+              }
               if (!done.length) return text("No recording is on, and no action ran on this session yet.");
-              if (a.lastSteps && done.length < a.lastSteps) return fail(`Only ${done.length} recent actions are available in this session.`);
-              const selected = a.lastSteps ? done.slice(-a.lastSteps) : done;
-              return text(draftTest({ name: "draft", lines: selected.map((x) => codeOf(x)) }));
+              return text(draftTest({ name: "draft", lines: done.map(x => codeOf(x)) }));
             }
             case "assert": {
               if (!a.check) return fail('assert needs "check": status, field, title, transaction or text.');

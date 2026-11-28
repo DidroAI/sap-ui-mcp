@@ -29,7 +29,8 @@
  * `if` has one per branch taken). `repairs` are overlays: repairs that
  * worked, applied by later runs only where the same drift shows again.
  */
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { dirname } from "node:path";
 import { z } from "zod";
 import type { NormalizedAction } from "../core/action.js";
@@ -136,21 +137,47 @@ export async function readLock(file: string): Promise<Lock | undefined> {
 
 export const serializeLock = (l: Lock): string => `${JSON.stringify(l, null, 2)}\n`;
 
-/**
- * Writes one test's entry: the file is read again first, so the entries of
- * other tests written meanwhile are kept; tmp + rename, so it is never torn.
- */
-export async function writeLockEntry(file: string, key: string, entry: LockTest): Promise<void> {
-  const lock = (await readLock(file).catch(() => undefined)) ?? emptyLock();
-  // Only the count and the time of the pass differ: nothing a reviewer needs to see, so the file stays as it is.
-  const old = lock.tests[key];
-  const bare = (t: LockTest) => JSON.stringify({ ...t, verified: { ...t.verified, runs: 0, lastPass: "" } });
-  if (old && bare(old) === bare(entry)) return;
-  lock.tests[key] = entry;
+/** Two writers can independently confirm the same screens at different times. */
+function equivalent(a: LockTest | undefined, b: LockTest): boolean {
+  if (!a) return false;
+  const content = (t: LockTest) => ({ ...t, verified: { ...t.verified, at: "", runs: 0, lastPass: "" } });
+  return isDeepStrictEqual(content(a), content(b));
+}
+
+/** The exclusive temporary file serializes writers; rename publishes and releases it in one operation. */
+export async function writeLockEntry(file: string, key: string, entry: LockTest, baseline: LockTest | undefined): Promise<void> {
+  if (equivalent(baseline, entry) && equivalent((await readLock(file))?.tests[key], entry)) return;
   await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, serializeLock(lock), "utf8");
-  await rename(tmp, file);
+  const tmp = file + ".pending";
+  const until = Date.now() + 10_000;
+  let fd;
+  for (;;) {
+    try {
+      fd = await open(tmp, "wx");
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      if (Date.now() >= until) throw new Error(`Timed out waiting to write ${file}. Retry after other runs finish. If a writer crashed, remove ${tmp} once all writers have stopped.`);
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  }
+  let published = false;
+  try {
+    try {
+      const lock = (await readLock(file)) ?? emptyLock();
+      const current = lock.tests[key];
+      if (equivalent(current, entry)) return;
+      if (!isDeepStrictEqual(current, baseline)) throw new Error(`The baseline for "${key}" in ${file} changed during this run. Rerun the workflow against the current lock.`);
+      lock.tests[key] = entry;
+      await fd.writeFile(serializeLock(lock), "utf8");
+    } finally {
+      await fd.close();
+    }
+    await rename(tmp, file);
+    published = true;
+  } finally {
+    if (!published) await unlink(tmp);
+  }
 }
 
 /** `orders.sap.ts` -> `orders.sap.lock.json`; any other file `x.ts` -> `x.lock.json`. */

@@ -197,7 +197,11 @@ test("Display sales order", async ({ sap, input }) => {
 ```
 
 Save the file locally or send it to `sap_code_save`. Its optional `workflow`
-argument writes the header for you. A separate MCP client with the same
+argument writes the header for you. To keep the actions that produced the draft,
+copy the source object from its first comment into the save call’s `source` argument.
+If the session has moved on, request a new draft and review the selected steps.
+
+A separate MCP client with the same
 `SAP_RECORD_DIR` and `SAP_CODE_TOOLS=on` can discover it using
 `sap_code_library {"query":"sales order"}`, then run it using `sap_code_test`
 with the returned name, session ID and `variables: {"order":"004711"}`.

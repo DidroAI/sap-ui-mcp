@@ -17,7 +17,7 @@ import { collect, findTestFiles, plan, runTests } from "./run.js";
 export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html]
                          [--var name=value] [--grep re] [--retries n] [--list] [--update-locks]
                                 run *.sap.ts tests (sap.config.ts) on open sessions; exit code 1 on a failure.
-                                Each test is verified against x.sap.lock.json next to it (written by a passing run);
+                                Passing runs write a lock beside the test, or in .workflows/ per workflow revision;
                                 --update-locks compares nothing and adds this run's screens to the locks`;
 
 const VALUE_FLAGS = new Set(["--config", "--project", "--reporter", "--grep", "--retries", "--var"]);

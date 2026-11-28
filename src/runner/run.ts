@@ -14,8 +14,9 @@ import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { workflowOf, validateInputs, workflowRevisionPath } from "./workflow.js";
+import { workflowOf, validateInputs, workflowRevision, workflowRevisionPath } from "./workflow.js";
 import { loadTestFilesAsModules } from "./esm.js";
+import { SessionQueue } from "../core/queue.js";
 import type { Surface } from "../core/types.js";
 import { slug } from "../record/format.js";
 import { lockPathFor } from "../sdk/lock.js";
@@ -86,6 +87,8 @@ export interface RunOptions {
   /** Keeps only files whose path (relative to the config's directory) contains one of these, or matches it as a regular expression. */
   filters?: string[];
   inputs?: Record<string, string>;
+  /** Require every declared test to be considered for workflow verification. */
+  forbidOnly?: boolean;
   /** Keeps only tests whose title path (joined with spaces) matches. */
   grep?: RegExp;
   /** Project names to run; default all. */
@@ -133,14 +136,24 @@ export function findTestFiles(dir: string, match: RegExp[], skipDirs: string[] =
 }
 
 /**
- * What each file declared when it was first imported. A module runs once per
+ * What each module URL declared when it was first imported. A module runs once per
  * process: importing the file again (a second run from the API) declares
  * nothing, so its tests come from here.
  */
 const declared = new Map<string, TestCase[]>();
 
+// Test declarations and test.info() both use the shared registry. Multiple MCP
+// sessions or SDK callers in one process must take turns owning it.
+const RUNNER_QUEUE = Symbol.for("sap-ui-automation/test-queue");
+const shared = globalThis as { [RUNNER_QUEUE]?: SessionQueue };
+const runnerQueue = shared[RUNNER_QUEUE] ??= new SessionQueue();
+
+export function collect(files: string[]) {
+  return runnerQueue.run("registry", "collect tests", () => collectFiles(files));
+}
+
 /** Imports test files and returns what they declared. A file that fails to load is a failed test of its own. */
-export async function collect(files: string[]): Promise<{ tests: TestCase[]; broken: { file: string; error: Error }[] }> {
+async function collectFiles(files: string[]): Promise<{ tests: TestCase[]; broken: { file: string; error: Error }[] }> {
   loadTestFilesAsModules();
   const r = registry();
   const tests: TestCase[] = [];
@@ -152,9 +165,14 @@ export async function collect(files: string[]): Promise<{ tests: TestCase[]; bro
       const source = await readFile(file, "utf8");
       const spec = workflowOf(source);
       const workflow = spec && { spec, lock: workflowRevisionPath(file, source) + ".sap.lock.json" };
-      await import(pathToFileURL(file).href);
-      if (r.tests.length || !declared.has(file)) declared.set(file, r.tests);
-      for (const test of declared.get(file) ?? []) tests.push(workflow ? { ...test, workflow } : test);
+      const url = pathToFileURL(file);
+      // An edited workflow must execute the source that owns its inputs and lock.
+      if (spec) url.searchParams.set("sap-revision", workflowRevision(source));
+      // Bun drops the query on file URLs but honors it on absolute path specifiers.
+      const moduleId = spec && "Bun" in globalThis ? file + url.search : url.href;
+      await import(moduleId);
+      if (r.tests.length || !declared.has(moduleId)) declared.set(moduleId, r.tests);
+      for (const test of declared.get(moduleId) ?? []) tests.push(workflow ? { ...test, workflow } : test);
     } catch (e) {
       broken.push({ file, error: explainTypeScriptLoad(e) as Error });
     } finally {
@@ -166,8 +184,9 @@ export async function collect(files: string[]): Promise<{ tests: TestCase[]; bro
 }
 
 /** The tests to run in order, after only, skip, grep and projects. */
-export function plan(tests: TestCase[], config: ResolvedConfig, o: Pick<RunOptions, "grep" | "projects"> = {}): Planned[] {
+export function plan(tests: TestCase[], config: ResolvedConfig, o: Pick<RunOptions, "grep" | "projects" | "forbidOnly"> = {}): Planned[] {
   const only = tests.some((t) => t.mode === "only" || suitesOf(t).some((s) => s.mode === "only"));
+  if (only && o.forbidOnly) throw new Error("Remove test.only and test.describe.only before running a saved workflow so all its tests run.");
   const kept = tests.filter((t) => !only || t.mode === "only" || suitesOf(t).some((s) => s.mode === "only"));
   let projects: (ProjectConfig | undefined)[] = config.projects.length ? config.projects : [undefined];
   if (o.projects?.length) {
@@ -214,7 +233,7 @@ class TimeoutSignal extends Error {
   }
 }
 
-const errorOf = (e: unknown) => (e instanceof Error ? { message: e.message, ...(e.stack ? { stack: e.stack } : {}) } : { message: String(e) });
+const errorOf = (e: unknown) => (e instanceof Error ? { message: e.message, ...(e.stack ? { stack: e.stack.replace(/\?sap-revision=[0-9a-f]{64}(?=:\d+)/g, "") } : {}) } : { message: String(e) });
 
 /**
  * Does this test or hook function ask for the `sap` fixture? Read from its
@@ -384,7 +403,11 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
 }
 
 /** Finds, plans and runs the tests. */
-export async function runTests(o: RunOptions): Promise<RunResult> {
+export function runTests(o: RunOptions): Promise<RunResult> {
+  return runnerQueue.run("registry", "run tests", () => run(o));
+}
+
+async function run(o: RunOptions): Promise<RunResult> {
   const { config } = o;
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
@@ -396,7 +419,7 @@ export async function runTests(o: RunOptions): Promise<RunResult> {
     };
     files = files.filter(fits);
   }
-  const { tests, broken } = await collect(files);
+  const { tests, broken } = await collectFiles(files);
   const planned = plan(tests, config, o);
   const results: TestResult[] = broken.map(({ file, error }) => ({
     title: `loading ${relative(config.rootDir, file)}`,
