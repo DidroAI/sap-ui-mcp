@@ -507,7 +507,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       description: `Writes a test written with the scripting API (import { expect, test } from "sap-ui-automation/test") to <name>${CODE_SUFFIX} in the recordings directory, after checks: syntax, imports (only expect and test from the package), no process/require/import()/eval/fetch and the like, and no call that may write (a save, key 11, a Save button) unless the recording of the same name has a write. After a successful run use sap_record op:code with its session for a draft; add input assertions before saving. ${DESCRIPTION_RISK}`,
       inputSchema: {
         name: z.string().min(1).describe("the test's name, as the recording's (never a path)"),
-        code: z.string().min(1).describe("editable *.sap.ts source. Use async ({ sap, input }) and input('order') for workflow inputs."),
+        code: z.string().min(1).describe("Editable *.sap.ts. In async ({ sap, input }), read input('order'). Assert with await expect(sap).toHaveTitle(...) and await expect(sap.field(id)).toHaveValue(order)."),
         workflow: workflowSpec.optional().describe("Embed this discoverable contract in the file. inputs maps required string names to descriptions."),
         source: z.object({ session: z.string(), lastSteps: z.number().int().positive().max(200), digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional().describe("The source object returned by sap_record code with lastSteps. Attach the reviewed actions without running SAP."),
       },
