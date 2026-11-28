@@ -371,12 +371,12 @@ async function savedPath(dir: string, name: string): Promise<string> {
 /** A workflow or receipt can disappear during discovery. Never follow a link or read from a pipe. */
 async function readRegular(path: string, maxBytes = MAX_CODE * 4): Promise<string | undefined> {
   try {
-    if (!(await lstat(path)).isFile()) throw new Error(`Choose a regular workflow file: ${path}.`);
     const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-      const info = await file.stat();
+      const [info, entry] = await Promise.all([file.stat(), lstat(path)]);
+      if (!info.isFile() || !entry.isFile() || entry.dev !== info.dev || entry.ino !== info.ino)
+        throw new Error(`Choose a regular workflow file: ${path}.`);
       if (info.size > maxBytes) throw new Error(`File exceeds the ${maxBytes} byte limit: ${path}.`);
-      if (!info.isFile()) throw new Error(`Choose a regular workflow file: ${path}.`);
       return await file.readFile("utf8");
     } finally {
       await file.close();
