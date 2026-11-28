@@ -482,7 +482,7 @@ With `SAP_CODE_TOOLS=on`, search the scripts in `SAP_RECORD_DIR` using
 `{"query":"sales order"}`, or omit the query to list them. The result includes
 each workflow’s purpose, required string inputs, declared success check and
 last passing MCP run of that exact source. Older scripts appear by name.
-Use `{"name":"display-sales-order"}` to read the source before editing it.
+Use `{"name":"display-sales-order"}` to inspect the script. The first text block is the exact editable source. The second gives the verification status for that revision.
 
 ## sap_code_save
 

@@ -29,7 +29,7 @@ async function connected(server: McpServer) {
     client,
     call: async (name: string, args: Record<string, unknown> = {}) => {
       const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[] };
-      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+      return { blocks: r.content.map(c => c.text), error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
     },
   };
 }
@@ -256,7 +256,7 @@ describe("sap_code_save and sap_code_test", () => {
     const file = join(dir, name + ".sap.ts");
     await writeFile(file, wrap(""));
     expect((await call("sap_code_library")).text).toContain(name + ":");
-    expect((await call("sap_code_library", { name })).text).toBe(wrap(""));
+    expect((await call("sap_code_library", { name })).blocks).toEqual([wrap(""), "Last verified via MCP: unverified."]);
     const code = wrap('  await sap.okcode("/nZA03");');
     expect((await call("sap_code_save", { name, code })).error).toBe(false);
     expect(await readFile(file, "utf8")).toBe(code);
@@ -414,9 +414,11 @@ test("a fresh client discovers required inputs and executes the editable workflo
     expect(fake.shown).toBe("005000");
     expect((await find()).text).toContain("SAP_WRITE=off");
     const inspection = await reader.call("sap_code_library", { name });
-    const edit = inspection.text.replace("toHaveValue(order)", 'toHaveValue("wrong")');
+    expect(inspection.blocks[1]).toContain("SAP_WRITE=off");
+    const edit = inspection.blocks[0]!.replace("toHaveValue(order)", 'toHaveValue("wrong")');
     expect((await reader.call("sap_code_save", { name, code: edit })).error).toBe(false);
     expect((await find()).text).toContain("unverified");
+    expect((await reader.call("sap_code_library", { name })).blocks[1]).toContain("unverified");
     expect((await run()).error).toBe(true);
   } finally {
     await reader.client.close();

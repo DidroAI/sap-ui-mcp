@@ -463,21 +463,26 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
 
   server.registerTool("sap_code_library", {
     title: "Find saved TypeScript workflows",
-    description: "Search saved SAP scripts by intent or input. Supply a name to inspect its current TypeScript. Run with sap_code_test and variables.",
+    description: "Search saved SAP scripts by intent or input. Supply a name to inspect its current TypeScript and verification status. Run with sap_code_test and variables.",
     inputSchema: { query: z.string().optional(), name: z.string().optional() },
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, a => answer(async () => {
     const dir = recorder.options.dir;
+    const state = await lstat(stateDir).catch(e => { if (!missing(e)) throw e; });
+    async function verification(path: string, source: string): Promise<string> {
+      const passed = state?.isDirectory() ? await readRegular(workflowRevisionPath(path, source) + ".passed", 1024).catch(() => undefined) : undefined;
+      return `Last verified via MCP: ${passed ?? "unverified"}.`;
+    }
     if (a.name) {
       const path = await savedPath(dir, a.name);
       const src = await readRegular(path);
-      return src === undefined ? fail(`No workflow "${a.name}". List the library to choose a name.`) : text(src);
+      if (src === undefined) return fail(`No workflow "${a.name}". List the library to choose a name.`);
+      return { content: [...text(src).content, ...text(await verification(path, src)).content] };
     }
     const files = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return [];
       throw e;
     });
-    const state = await lstat(stateDir).catch(e => { if (!missing(e)) throw e; });
     const matches: string[] = [];
     const terms = (a.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
     for (const file of files.filter(f => f.isFile() && f.name.endsWith(CODE_SUFFIX)).map(f => f.name).sort()) {
@@ -494,8 +499,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
         summary = "Invalid workflow metadata; inspect by name before running.";
       }
       if (!terms.every(t => (name + " " + summary).toLowerCase().includes(t))) continue;
-      const passed = state?.isDirectory() ? await readRegular(workflowRevisionPath(join(dir, file), src) + ".passed", 1024).catch(() => undefined) : undefined;
-      matches.push(`${name}: ${summary} Last verified via MCP: ${passed ?? "unverified"}.`);
+      matches.push(`${name}: ${summary} ${await verification(join(dir, file), src)}`);
     }
     return text(matches.join("\n") || "No matching scripts. Try a shorter query or omit it to list all.");
   }));
