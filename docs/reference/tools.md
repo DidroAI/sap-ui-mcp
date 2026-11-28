@@ -114,9 +114,10 @@ even if another one becomes the active one meanwhile. To get more sessions:
   the logon's system, client and user (`verified`).
 
 A Web GUI tab where SAP shows no system yet (still loading, or a popup) is
-marked "not verified" in the list: it is not one to work in yet. At SAP's
-limit of sessions per logon (6 by default), `/o` says so; another logon
-with `newSession` has sessions of its own.
+marked "not verified" in the list: it is not one to work in yet. On some Web GUI systems, SAP refuses `/o` even from a single tab.
+Dismiss the information popup and open the system’s usual Web GUI start URL
+in a separate tab. Verify the resulting ID with `sap_sessions`. Browser tab
+count alone cannot predict this SAP response. [SAP KBA 2525757](https://userapps.support.sap.com/sap/support/knowledge/en/2525757)
 
 ## sap_use
 

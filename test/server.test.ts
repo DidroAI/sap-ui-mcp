@@ -904,12 +904,34 @@ describe("parallel sessions", () => {
     expect(surface.acts()).toEqual([]);
   });
 
-  test('"/o" at SAP\'s session limit: the answer says why, and that this is still the old session', async () => {
+  test("concurrent opens on a Web GUI source send /o only once when SAP returns the limit popup", async () => {
     const { surface, call } = await setup();
-    surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "SMEN" }, { view: 'WINDOW wnd[1]  "Information"\nwnd[1]/usr/txtMESSTXT1  "Maximum number of SAP GUI sessions reached"' });
-    const r = await call("sap_act", { action: { do: "okcode", value: "/oVA03" } });
-    expect(r.text).toContain("SAP refused: this logon has all the sessions it allows. Close one you no longer need; answer SAP's popup first. This is still the previous session.");
-  }, 20_000);
+    const popup = 'WINDOW wnd[1]  "Information"\nwnd[1]/usr/txtMESSTXT1  "Maximum number of SAP GUI sessions reached"';
+    surface.add({ id: "chrome:1", transaction: "SMEN" }, {
+      view: "SCREEN SMEN",
+      onAct: (_, s) => { s.view = popup; },
+    });
+    const results = await Promise.all([1, 2].map(() => call("sap_act", { session: "chrome:1", newSession: "VA03" })));
+    for (const r of results) {
+      expect(r.error).toBe(true);
+      expect(r.text).toContain("normal Web GUI start URL");
+      expect(r.text).toContain("Source: chrome:1");
+    }
+    expect(surface.acts()).toHaveLength(1);
+  });
+
+  test("a status-bar limit suppresses the open only while SAP shows it", async () => {
+    const { surface, call } = await setup();
+    const source = surface.add({ id: "source", transaction: "SMEN" }, {
+      view: "sbar  status  I: Maximum number of GUI sessions reached",
+      onAct: () => { surface.add({ id: "child", openerSession: "source", transaction: "VA03" }); },
+    });
+    expect((await call("sap_act", { newSession: "VA03" })).error).toBe(true);
+    expect(surface.acts()).toHaveLength(0);
+    source.view = 'WINDOW wnd[0]  "SAP Easy Access"\ntxtNOTE  field  Note = "Maximum number of GUI sessions reached"';
+    expect((await call("sap_act", { newSession: "VA03" })).error).toBe(false);
+    expect(surface.acts()).toHaveLength(1);
+  });
 
   test("sap_sessions marks a Web GUI tab SAP shows no system for as not verified", async () => {
     const { surface, call } = await setup();

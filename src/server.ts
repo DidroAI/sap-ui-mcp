@@ -757,20 +757,40 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       ?? /^(sapgui:diag:\d+):\d+$/.exec(s.id)?.[1];
   }
 
+  function sessionLimitShown(view: string): boolean {
+    const message = /maximum number of (?:sap gui |gui )?sessions|maximale anzahl.*modi|nombre maximal de sessions/i;
+    return message.test(popupPart(view)) || view.split("\n").some(line => /^(?:sbar\s+status|STATUS [IEWA]:)/i.test(line) && message.test(line));
+  }
+
   async function openSession(d: Driver, action: NormalizedAction, risk?: string): Promise<CallToolResult> {
     const source = d.info;
     const logon = desktopLogon(source);
     if (source.surface === "sapgui" && !logon) return fail("Cannot identify this SAP GUI logon. List sessions with sap_sessions.");
     if (logon && openingLogons.has(logon)) return fail("Another session is opening on this logon. Wait for its answer, then try again.");
     if (logon) openingLogons.add(logon);
+    const limitResult = (v: string, ran: number) => {
+      const next = source.surface === "webgui"
+        ? "Use a separate tab opened from the system’s normal Web GUI start URL, then list sap_sessions and verify its ID."
+        : "Use another available session or logon.";
+      const msg = `SAP reports a session limit on this logon. Source: ${source.id}. Dismiss any information popup before continuing there. Do not repeat /o while this message is shown. ${next}`;
+      return withData(fail(`${msg}\n\n${views.present(source.id, v, true)}`), data(() => ({ ...ranOn(v), ran, sessionOpen: { source: source.id, outcome: "limit" } })));
+    };
     try {
       const before = await registry.discover();
       if (!before.sessions.some(s => s.id === source.id)) return fail("The source session could not be verified. Call sap_sessions before opening another.");
       const existing = new Set(before.sessions.map(s => s.id));
       const transaction = tcodeOf(action)?.toUpperCase();
+      if (source.surface === "webgui") {
+        const current = await d.look({ compact: true });
+        if (sessionLimitShown(current)) return limitResult(current, 0);
+      }
       const done = shortNote(await counted(source.id, () => recorder.act(d, action, risk, () => d.act(action))));
       remember(source.id, action);
       const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
+      if (source.surface === "webgui") {
+        const current = await d.look({ compact: true });
+        if (sessionLimitShown(current)) return limitResult(current, 1);
+      }
       const seenChildren = new Set<string>();
       for (let i = 0; i < 10; i++) {
         const candidates = (await registry.discover()).sessions.filter(s =>
@@ -797,13 +817,12 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         await new Promise(r => setTimeout(r, 500));
       }
       const v = await d.look({ compact: true });
-      const limit = /maximum number of (sap gui )?sessions|maximale anzahl.*modi|nombre maximal de sessions/i.test(v);
+      if (sessionLimitShown(v)) return limitResult(v, 1);
       const ambiguous = seenChildren.size > 1;
-      const why = limit ? "SAP refused: this logon has all the sessions it allows. Close one you no longer need; answer SAP's popup first."
-        : ambiguous ? "Several new sessions match this logon or opener."
+      const why = ambiguous ? "Several new sessions match this logon or opener."
         : "Could not verify a new session at the requested transaction within 5 s.";
       const msg = `${done}\n${why} This is still the previous session. Source: ${source.id}. List sap_sessions before retrying.${line}\n\n${views.present(source.id, v, true)}`;
-      return withData(fail(msg), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, outcome: limit ? "limit" : ambiguous ? "ambiguous" : "timeout" } })));
+      return withData(fail(msg), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, outcome: ambiguous ? "ambiguous" : "timeout" } })));
     } finally {
       if (logon) openingLogons.delete(logon);
     }

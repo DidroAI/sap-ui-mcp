@@ -105,10 +105,10 @@ creating another, the same check in two systems).
    its own part (transaction, document number) and report each part as it
    finishes.
 
-A logon has a limit of sessions (6 unless the system sets another). When
-`/o` answers that the logon has all the sessions it allows, answer SAP's
-popup, then reuse a session you no longer need or open another logon with
-`sap_logon` and `"newSession": true`. Do not send `/o` again.
+If SAP reports a session limit, dismiss its information popup. In Web GUI,
+open the system’s normal Web GUI start URL in a separate tab. List sessions,
+verify the new tab and use its ID. Repeating `/o` or closing another agent’s
+tab can disrupt work. On desktop, use an available session or another logon.
 
 ## SAP GUI for Windows: two ways to read it
 

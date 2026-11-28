@@ -135,9 +135,10 @@ instead of relying on the active session. A Web GUI session that
 `sap-ui-automation sessions` marks "not verified" is still loading or shows a popup:
 list again before you work in it.
 
-A logon has a limit of sessions (6 unless the system sets another). When
-`/o` answers that the logon has all the sessions it allows, answer SAP's
-popup and reuse a session you no longer need. Do not send `/o` again.
+If SAP reports a session limit, dismiss its information popup. In Web GUI,
+open the system’s normal Web GUI start URL in a separate tab. List sessions,
+verify the new tab and use its ID. Repeating `/o` or closing another agent’s
+tab can disrupt work. On desktop, use an available session or another logon.
 
 ## Writing to SAP
 
