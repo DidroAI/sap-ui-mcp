@@ -211,8 +211,11 @@ export const EXPECTATIONS = {
     expect(p?.title).toBe(s.popup.title);
     for (const line of s.popup.lines) expect(p?.text).toContain(line);
     for (const label of [s.popup.yes, s.popup.no]) expect({ label, exists: await sap.button(label).exists() }).toEqual({ label, exists: true });
+    // The window behind is still named, and the popup comes after it.
     const view = await sap.look();
-    expect(view.lastIndexOf(s.popup.title)).toBeGreaterThan(view.indexOf(s.popup.behind));
+    const behind = view.indexOf(s.popup.behind);
+    expect(behind).toBeGreaterThanOrEqual(0);
+    expect(view.lastIndexOf(s.popup.title)).toBeGreaterThan(behind);
   },
 
   "popup: Yes to save is a write, No is not": async (c: Ctx) => {

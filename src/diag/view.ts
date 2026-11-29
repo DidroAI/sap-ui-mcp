@@ -123,13 +123,16 @@ const MAX_EDGE_TITLES = 40;
 
 function tableLines(t: DiagTable, maxRows: number, compact = false): string[] {
   const columns = [...t.columns].sort((a, b) => a.position - b.position);
+  // A column is named as the head shows it: its title, else its tooltip (an icon's quick info).
+  const shown = (c: DiagTable["columns"][number]) => one(c.title || c.tooltip || "");
   const count = new Map<string, number>();
-  for (const c of columns) count.set(c.title, (count.get(c.title) ?? 0) + 1);
-  // A cell is named by its column title; by the SAP name too when the title is not unique.
+  for (const c of columns) count.set(shown(c), (count.get(shown(c)) ?? 0) + 1);
+  // A cell is named by that text; by the SAP name too when the text is not unique (or empty).
   const handle = (i: number): string => {
     const c = t.columns[i];
     if (!c) return String(i);
-    return c.title && count.get(c.title) === 1 ? c.title : `${c.title}(${c.name})`;
+    const text = shown(c);
+    return text && count.get(text) === 1 ? text : `${text}(${c.name})`;
   };
   const filled = t.rows.filter((r) => !r.empty || r.cells.some((c) => c.typed));
   // With rows on show, the head lists the columns that hold something in them or take input there (VA03's item
@@ -149,11 +152,11 @@ function tableLines(t: DiagTable, maxRows: number, compact = false): string[] {
   const edged = columns.filter(edge);
   const rest = columns.length - listed.length - edged.length;
   const edgeTitle = (c: DiagTable["columns"][number]) => {
-    const title = one(c.title || c.tooltip || "");
-    return title && count.get(c.title) === 1 ? title : `${title} ${c.name}`.trim();
+    const title = shown(c);
+    return title && count.get(title) === 1 ? title : `${title} ${c.name}`.trim();
   };
   const edgeText = edged.length ? ` | right of the edge, open: ${edged.slice(0, MAX_EDGE_TITLES).map(edgeTitle).join(", ")}${edged.length > MAX_EDGE_TITLES ? `, and ${edged.length - MAX_EDGE_TITLES} more (sap_look with the table's id names every column)` : ""}` : "";
-  const out = [`r${t.row}  table ${t.name}${t.title ? ` ${quote(t.title)}` : ""}  ${t.totalRows ?? t.rows.length} rows (${filled.length} with data on show), ${columns.length} columns: ${listed.map((c) => `${one(c.title || c.tooltip || "")} ${c.name}`.trim()).join(" | ")}${edgeText}${rest ? ` | (${rest} more, empty and read-only in the rows on show)` : ""}`];
+  const out = [`r${t.row}  table ${t.name}${t.title ? ` ${quote(t.title)}` : ""}  ${t.totalRows ?? t.rows.length} rows (${filled.length} with data on show), ${columns.length} columns: ${listed.map((c) => `${shown(c)} ${c.name}`.trim()).join(" | ")}${edgeText}${rest ? ` | (${rest} more, empty and read-only in the rows on show)` : ""}`];
   for (const r of filled.slice(0, maxRows)) {
     const cells: string[] = [];
     for (const c of columns) {

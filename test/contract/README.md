@@ -90,8 +90,8 @@ own:
 
 | Test | Wrong answer | Fixed in |
 | --- | --- | --- |
-| REG-sdk-1 | `sap.grid` read no rows of a DIAG table control, and took "Item VBAP-POSNR" for a title | this suite |
-| REG-sdk-2 | `sap.grid` read no rows of a Fiori table, even for a range, so `cell()` said the row was missing | this suite |
+| REG-sdk-1 | `sap.grid` read no rows of a DIAG table control, and took "Item VBAP-POSNR" for a title. It also lost the cells of a column named by its tooltip, and cut a cell that held "; " | this suite |
+| REG-sdk-2 | `sap.grid` read no rows of a Fiori table, even for a range, so `cell()` said the row was missing. A labelled table, or one without a row count, also failed | this suite |
 | REG-sapgui-1 | a session opened by connection string was named by its connection id | 4080dc1 |
 | REG-diag-1 | a popup SAP GUI draws itself, outside the traffic, was not explained | 0.3.0 |
 | REG-diag-2 | table rows one row off; the untitled table was not pinned | 0.3.0 |
@@ -116,8 +116,18 @@ fixed. For example: `test/sapgui/live-faults.test.ts`, `test/webgui-waits.test.t
 ## Lab smoke set
 
 [`lab.test.ts`](lab.test.ts) runs a few reads against the SAP session that is open now. It never logs
-on and sends no action, and writes are off. It needs one variable to run, and two more to say which
-system it ran on:
+on and sends no action, and writes are off. Each read is compared with a source the SDK's reader does
+not parse itself:
+
+- **Fields**: each field's value against its line in the compact view the agent reads.
+- **Tables**: a table's cells against the cells the full view lists one by one.
+- **Rows**: a table with rows must give rows.
+
+A check with nothing to read on the screen says "not run". A run is recorded only when every read
+check ran, so pick a screen with fields and a table control. On Fiori the SDK reads no controls yet
+(backlog L3), so a Fiori run is not recorded.
+
+It needs one variable to run, and two more to say which system it ran on:
 
 ```sh
 SAP_CONTRACT_LAB=sapgui \
@@ -128,5 +138,10 @@ bun test test/contract/lab.test.ts
 
 `SAP_CONTRACT_LAB` is the method: `sapgui`, `diag`, `webgui` or `fiori`. The family and the layout
 name the system. Add `SAP_CONTRACT_LAB_RECORD=1` to record a passing run in [`lab.json`](lab.json).
-Each entry there holds the system's family, its layout and the version last verified, never a system
-name.
+
+Each entry there holds the system's family, its layout and the version last verified:
+
+- **Family**: an SAP product and release, such as `SAP ECC 6.0` or `SAP S/4HANA 2025`.
+- **Layout**: the front end and its theme.
+- **Refused**: other keys, a host name, an IP address, a port, an SAP router string, and the words user,
+  client, password or host.

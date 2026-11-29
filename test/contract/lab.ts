@@ -34,6 +34,26 @@ export interface Lab {
   systems: LabSystem[];
 }
 
+/**
+ * A lab system is named by its product and release only: "SAP ECC 6.0", "SAP ECC 6.0 EHP8", "SAP S/4HANA 2025",
+ * "SAP S/4HANA 2023 FPS02", "SAP S/4HANA Cloud", "SAP NetWeaver 7.50", "SAP BW/4HANA 2.0".
+ */
+const FAMILY = /^SAP (?:ECC 6\.0(?: EHP\d)?|S\/4HANA(?: Cloud)?(?: \d{4})?(?: FPS\d{2})?|NetWeaver \d\.\d{1,2}|BW\/4HANA \d\.\d)$/;
+/** What may not stand in a family or a layout, which go into a public file: hosts, addresses, ports, router strings, logon words. */
+/** A word that is a host name: labels joined by dots, the last of two letters or more ("sap-prd01.example.com"). */
+const hostName = (text: string) =>
+  text
+    .split(/[\s,;()]+/)
+    .map((w) => w.replace(/[.:]+$/, ""))
+    .some((w) => w.includes(".") && /^[a-z0-9.-]+$/i.test(w) && /\.[a-z]{2,}$/i.test(w) && !w.includes(".."));
+const NOT_PUBLIC: [(text: string) => boolean, string][] = [
+  [(t) => /\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(t), "an IP address"],
+  [hostName, "a host name"],
+  [(t) => /:\d{2,5}\b/.test(t), "a port"],
+  [(t) => /\/[HSPW]\//i.test(t), "an SAP router string"],
+  [(t) => /\b(?:user|users|username|client|mandant|password|passwd|pwd|host|hostname|server|sid)\b/i.test(t), "a logon word (user, client, password, host...)"],
+];
+
 /** What is wrong with a lab file; [] when nothing is. */
 export function labProblems(lab: unknown): string[] {
   const out: string[] = [];
@@ -46,8 +66,10 @@ export function labProblems(lab: unknown): string[] {
     const keys = Object.keys(s).sort().join(",");
     if (keys !== "family,lastVerified,layout,method") out.push(`${at} has the keys ${keys}, not family, lastVerified, layout, method (no system names, hosts or users)`);
     if (!METHODS.includes(s.method)) out.push(`${at}.method is not one of ${METHODS.join(", ")}`);
-    if (!/^SAP [\w./ -]+$/.test(s.family ?? "")) out.push(`${at}.family names no SAP product and release`);
+    if (!FAMILY.test(s.family ?? "")) out.push(`${at}.family is not an SAP product and release such as "SAP ECC 6.0" or "SAP S/4HANA 2025"`);
     if (!s.layout?.trim()) out.push(`${at}.layout is empty`);
+    for (const field of ["family", "layout"] as const)
+      for (const [holds, what] of NOT_PUBLIC) if (holds(String(s[field] ?? ""))) out.push(`${at}.${field} holds ${what}: name the product and the front end only`);
     const v = s.lastVerified;
     if (v !== null && !(v && /^\d+\.\d+\.\d+/.test(v.version) && /^\d{4}-\d{2}-\d{2}$/.test(v.date))) out.push(`${at}.lastVerified is neither null nor { version, date }`);
     const key = `${s.method}|${s.family}|${s.layout}`;
@@ -79,38 +101,77 @@ export function connectOptions(method: MethodName): { surface: SurfaceName; env:
 
 export interface Smoke {
   check: string;
-  ok: boolean;
+  /** "not run": the screen had nothing for the check to read; such a run is not recorded as verified. */
+  status: "ok" | "fail" | "not run";
   detail: string;
 }
 
+/** The checks a run must have made, not only passed, to be recorded as verified. */
+export const READ_CHECKS = ["the SDK reads each field as the agent's view shows it", "the SDK reads a table's cells as the screen lists them"];
+
+/** A value as the compact view shows it: in quotes (escaped), or in brackets (a DIAG input). */
+const shownAs = (v: string) => [`"${v}"`, `"${v.replace(/["\\]/g, "\\$&")}"`, `[${v}]`];
+
 /**
- * The smoke checks, on whatever screen the session shows: reads only, and one
- * rating (assess sends nothing). Each says what it saw, for the record.
+ * The smoke checks, on whatever screen the session shows: reads only, and one rating (assess sends nothing).
+ * Each read is compared with a source the SDK's reader does not parse: a field with the compact view the agent
+ * reads (core/compact.ts, not record/screen.ts), a table with the cells the full view lists one by one.
  */
 export async function smoke(sap: Sap): Promise<Smoke[]> {
   const out: Smoke[] = [];
   const view = await sap.look();
-  out.push({ check: "the screen reads", ok: /^(TRANSACTION|FIORI)\b/.test(view), detail: view.split("\n")[0] ?? "" });
+  out.push({ check: "the screen reads", status: /^(TRANSACTION|FIORI)\b/.test(view) ? "ok" : "fail", detail: view.split("\n")[0] ?? "" });
   const screen = await sap.screen();
-  out.push({ check: "the screen says where it is", ok: !!screen.transaction, detail: `transaction ${screen.transaction ?? "?"}, title ${screen.title ?? "?"}` });
-  const fields = screen.controls.filter((c) => c.type === "field").slice(0, 20);
+  out.push({ check: "the screen says where it is", status: screen.transaction ? "ok" : "fail", detail: `transaction ${screen.transaction ?? "?"}, title ${screen.title ?? "?"}` });
+
+  // Fields: each value the SDK reads is the one on the field's line of the compact view.
+  const lines = view.split("\n");
   const misread: string[] = [];
-  for (const f of fields) {
-    const st = await sap.field(f.id).state();
-    if (!st.found || st.value !== f.value) misread.push(f.id);
+  let compared = 0;
+  for (const f of screen.controls.filter((c) => c.type === "field" && c.value && !/\[\d+(?:,\d+)?\]$/.test(c.id)).slice(0, 30)) {
+    const handle = f.id.slice(f.id.lastIndexOf("/") + 1);
+    const on = lines.filter((l) => l.includes(handle));
+    if (!on.length) continue;
+    compared++;
+    const value = (await sap.field(f.id).state()).value ?? "";
+    if (!on.some((l) => shownAs(value).some((v) => l.includes(v)))) misread.push(`${f.id} read "${value}"`);
   }
   out.push({
-    check: "every field of the view reads through the SDK",
-    ok: misread.length === 0,
-    detail: fields.length ? `${fields.length - misread.length} of ${fields.length} read${misread.length ? `; not: ${misread.join(", ")}` : ""}` : "no field on this screen (on Fiori the SDK reads none: backlog L3)",
+    check: READ_CHECKS[0] as string,
+    status: compared === 0 ? "not run" : misread.length ? "fail" : "ok",
+    detail: compared === 0 ? "no field with a value that the SDK and the compact view both show (on Fiori the SDK reads none: backlog L3)" : `${compared - misread.length} of ${compared} as shown${misread.length ? `; not: ${misread.join(", ")}` : ""}`,
   });
+
+  // A table: rows when it has some, and each cell the full view lists (a cell control) among the cells read.
   const table = screen.controls.find((c) => c.type === "table" || c.type === "grid");
-  if (table) {
+  if (!table) out.push({ check: READ_CHECKS[1] as string, status: "not run", detail: "no table or grid on this screen" });
+  else {
     const g = await sap.grid(table.id).state();
-    out.push({ check: "a table of the view reads through the SDK", ok: g.found, detail: `${table.id}: ${g.rows.length} rows read, ${g.total ?? "?"} in all` });
+    const cells = new Set(g.rows.flatMap((r) => r.cells));
+    const names = new Set(g.columns);
+    const listed = screen.controls
+      .filter((c) => c.type === "field" && c.value && (c.id.startsWith(`${table.id}/`) || names.has(/^(.+)\[\d+\]$/.exec(c.id)?.[1] ?? "")))
+      .map((c) => c.value);
+    const lost = [...new Set(listed.filter((v) => !cells.has(v)))];
+    const rowsMissing = !!g.total && g.rows.length === 0;
+    out.push({
+      check: READ_CHECKS[1] as string,
+      status: !g.found || rowsMissing || lost.length ? "fail" : listed.length ? "ok" : "not run",
+      detail: `${table.id}: ${g.rows.length} rows read, ${g.total ?? "?"} in all; ${listed.length} cells listed${lost.length ? `, not read: ${lost.slice(0, 10).join(", ")}` : ""}${!listed.length && !rowsMissing ? " (no cell listed one by one: an ALV grid or a Fiori table)" : ""}`,
+    });
   }
+
   const { driver } = await sap.registry.session(sap.sessionId);
   const save = await driver.assess(normalizeAction({ do: "key", key: 11 }));
-  out.push({ check: "Save (key 11) is rated a write", ok: save.risk === "commit", detail: `${save.risk}: ${save.reason}` });
+  out.push({ check: "Save (key 11) is rated a write", status: save.risk === "commit" ? "ok" : "fail", detail: `${save.risk}: ${save.reason}` });
   return out;
+}
+
+/** Why this run may not be recorded as verified; undefined when it may. */
+export function notRecordable(results: Smoke[]): string | undefined {
+  const failed = results.filter((r) => r.status === "fail");
+  if (failed.length) return `checks failed: ${failed.map((r) => r.check).join("; ")}`;
+  const idle = results.filter((r) => r.status === "not run" && READ_CHECKS.includes(r.check));
+  if (idle.length) return `checks did not run on this screen: ${idle.map((r) => `${r.check} (${r.detail})`).join("; ")}. Open a screen with fields and a table control, then run again.`;
+  return undefined;
 }

@@ -92,6 +92,68 @@ export interface GridState {
   text: string;
 }
 
+/** A Fiori table's head: "Table #items columns: Item | Material (3 rows)"; a label and shown properties may come before "columns:". */
+const isFioriHead = (l: string): boolean => /^[\w.]+ #\S/.test(l) && l.includes(" columns: ");
+
+/**
+ * A Fiori table's column titles, and its row count when the head says one: the head ends with
+ * "(3 rows, 3 loaded; rows 0-2 here)", or "(2 loaded; rows 0-1 here)" when the binding gives no count.
+ */
+function fioriColumns(head: string): { titles: string[]; total?: number } {
+  const rest = head.slice(head.indexOf(" columns: ") + " columns: ".length);
+  let cut = rest.length;
+  let total: number | undefined;
+  // The last " (" that starts with a count: a column title may hold parentheses, the notes after it ("(STALE: ...)") too.
+  for (let p = rest.lastIndexOf(" ("); p >= 0; p = p > 0 ? rest.lastIndexOf(" (", p - 1) : -1) {
+    const m = /^ \((\d+) (rows|loaded)\b/.exec(rest.slice(p, p + 32));
+    if (!m) continue;
+    cut = p;
+    if (m[2] === "rows") total = Number(m[1]);
+    break;
+  }
+  return { titles: rest.slice(0, cut).split(" | ").map((c) => c.trim()), ...(total === undefined ? {} : { total }) };
+}
+
+/** A column of a DIAG table control's head, "Item VBAP-POSNR": the text the head shows (title, else tooltip), then the SAP name. */
+function diagColumn(token: string): { name: string; title: string; text: string } {
+  const t = token.trim();
+  const i = t.lastIndexOf(" ");
+  return i < 0 ? { name: t, title: "", text: t } : { name: t.slice(i + 1), title: t.slice(0, i), text: t };
+}
+
+/**
+ * The cells of a DIAG table row, "Item=10; Material=[M-01]; Text(ZITM-TEXT1)=one", one per column; `handles`
+ * holds each column's handles. The view writes the cells in column order, so a row is cut only where "; " is
+ * followed by a handle of a column further right and "=": a text holding "; ", or another column's handle, stays
+ * in its cell. Where one column's handle comes twice in a row, the later is its cell (the earlier is in the text
+ * of the cell before).
+ */
+function diagCells(body: string, handles: string[][]): string[] {
+  const at = (p: number): { p: number; col: number; key: string } | undefined => {
+    let hit: { p: number; col: number; key: string } | undefined;
+    handles.forEach((hs, col) => {
+      for (const key of hs) if (key && (!hit || key.length > hit.key.length) && body.startsWith(`${key}=`, p)) hit = { p, col, key };
+    });
+    return hit;
+  };
+  const chain: { p: number; col: number; key: string }[] = [];
+  const take = (s: { p: number; col: number; key: string } | undefined) => {
+    if (!s) return;
+    const last = chain[chain.length - 1];
+    if (!last || s.col > last.col) chain.push(s);
+    else if (s.col === last.col && chain.length > 1) chain[chain.length - 1] = s;
+  };
+  take(at(0));
+  for (let i = body.indexOf("; "); i >= 0; i = body.indexOf("; ", i + 2)) take(at(i + 2));
+  const cells = handles.map(() => "");
+  chain.forEach((s, j) => {
+    const end = (chain[j + 1]?.p ?? body.length + 2) - 2;
+    const value = body.slice(s.p + s.key.length + 1, end).replace(/ \((?:typed|ticked), sent with the next Enter\)$/, "");
+    cells[s.col] = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
+  });
+  return cells;
+}
+
 /**
  * Reads the compact text of one control (as `look({ id })` gives it) into rows and cells.
  * Three row formats: an ALV grid writes "row 0: 4700 | 01.02.2005 | 100.00" under a head
@@ -104,17 +166,17 @@ export interface GridState {
  */
 export function parseGrid(text: string, id: string): GridState {
   const lines = text.split("\n");
-  const fioriHead = lines.find((l) => /^[\w.]+ #\S+ columns: /.test(l));
+  const fioriHead = lines.find(isFioriHead);
   const head = lines.find((l) => / {2}(grid|table|tree|list)\b/.test(l) && !l.startsWith(" ")) ?? fioriHead ?? "";
   if (!head) return { found: false, id, columns: [], titles: [], rows: [], text };
-  const total = Number(/(?<!\d)(\d+) (?:rows|lines)\b|\brows (\d+)/.exec(head)?.slice(1).find((x) => x !== undefined) ?? Number.NaN);
+  let total = Number(/(?<!\d)(\d+) (?:rows|lines)\b|\brows (\d+)/.exec(head)?.slice(1).find((x) => x !== undefined) ?? Number.NaN);
   const rows: GridState["rows"] = [];
   let columns: string[] = [];
   let titles: string[] = [];
   const legend = lines.find((l) => l.startsWith("  columns: "));
   const diagTable = !legend && /^r\d+ {2}table /.test(head);
-  /** DIAG table control: each column's title as the view gives it (empty for a column without one). */
-  const raw: string[] = [];
+  /** DIAG table control: per column, the handles its cells may carry, in the order they are tried. */
+  const handles: string[][] = [];
   /** Table control: each column's number on screen (the legend skips hidden ones), for "Title [col N]" cells. */
   const numbers: number[] = [];
   if (legend) {
@@ -131,19 +193,23 @@ export function parseGrid(text: string, id: string): GridState {
       columns.push((m?.[3] ?? c).replace(/^[a-z]+/, ""));
     }
   } else if (diagTable) {
-    // "Item VBAP-POSNR | Material VBAP-MATNR | right of the edge, open: ... | (3 more, ...)": the title, then the SAP name.
+    // "Item VBAP-POSNR | Material VBAP-MATNR | right of the edge, open: ... | (3 more, ...)": the text the head shows, then the SAP name.
     const at = head.indexOf("columns: ");
-    for (const c of at < 0 ? [] : head.slice(at + "columns: ".length).split(" | ")) {
-      if (/^(?:right of the edge|\(\d+ more)/.test(c)) continue;
-      const m = /^(.*?) ?(\S+)$/.exec(c.trim());
-      columns.push(m?.[2] ?? c);
-      raw.push(m?.[1] ?? "");
-      titles.push(m?.[1] || m?.[2] || c);
+    const cols = (at < 0 ? [] : head.slice(at + "columns: ".length).split(" | ")).filter((c) => !c.startsWith("right of the edge") && !/^\(\d+ more/.test(c)).map(diagColumn);
+    const count = new Map<string, number>();
+    for (const c of cols) count.set(c.title, (count.get(c.title) ?? 0) + 1);
+    for (const c of cols) {
+      columns.push(c.name);
+      titles.push(c.title || c.name);
+      // As the view names a column's cells (src/diag/view.ts): by its text when no other column shows it, else
+      // "text(NAME)", "(NAME)" without a text; then the head's whole text (a column without a SAP name).
+      handles.push([c.title && count.get(c.title) === 1 ? c.title : `${c.title}(${c.name})`, c.text]);
     }
   } else if (head === fioriHead) {
-    // "Table #items columns: Item | Material (3 rows, 3 loaded)": titles only.
-    titles = (/ columns: (.*?)(?: \(\d+ rows\b.*)?$/.exec(head)?.[1] ?? "").split(" | ").map((c) => c.trim());
+    const f = fioriColumns(head);
+    titles = f.titles;
     columns = [...titles];
+    total = f.total ?? Number.NaN;
   } else {
     const at = head.indexOf("columns: ");
     const cols = at < 0 ? [] : head.slice(at + "columns: ".length).split(" | ").map((c) => c.trim());
@@ -155,15 +221,8 @@ export function parseGrid(text: string, id: string): GridState {
     if (!m) continue;
     const body = m[2] ?? "";
     let cells: string[];
-    if (diagTable) {
-      // A cell is named by its column's title, or "Title(NAME)" when two columns share it; an input cell is in brackets.
-      const named = new Map<string, string>();
-      for (const part of body.split("; ")) {
-        const eq = part.indexOf("=");
-        if (eq >= 0) named.set(part.slice(0, eq), part.slice(eq + 1).replace(/ \((?:typed|ticked), sent with the next Enter\)$/, "").replace(/^\[(.*)\]$/, "$1"));
-      }
-      cells = raw.map((t, i) => named.get(`${t}(${columns[i]})`) ?? (t ? named.get(t) : undefined) ?? "");
-    } else if (legend) {
+    if (diagTable) cells = diagCells(body, handles);
+    else if (legend) {
       // "Title=value" or "Title [x]" per cell, in column order; an empty cell is left out of the row.
       const named = new Map<string, string>();
       for (const part of body.split("; ")) {

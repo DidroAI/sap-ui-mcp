@@ -59,7 +59,11 @@ change the tools or the view format.
 - `sap.grid()` reads the rows of a DIAG table control and of a Fiori table.
   It read none, and on DIAG took "Item VBAP-POSNR" for a column title. A
   Fiori table gives its rows for a range: `cell()` and `state({ from, to })`
-  read them.
+  read them, also for a labelled table or one without a row count. A cell
+  text that holds "; " stays whole.
+- The DIAG view names the cells of a column without a title (an icon) by its
+  tooltip, as its head does. They were named "(VBAP-MATNR)", which neither
+  `sap.grid()` nor a recording read.
 
 ## 0.5.1
 

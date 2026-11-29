@@ -13,6 +13,7 @@ import { chromium } from "playwright-core";
 import { disconnectChrome } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
+import type { DiagTable } from "../../src/diag/index.js";
 import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
@@ -32,19 +33,74 @@ describe("SDK", () => {
     const text = [
       "TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
       'WINDOW 0  "Create Standard Order: Overview"  area 20x100',
-      'r8  table TC "All items"  9 rows (2 with data on show), 4 columns: Item VBAP-POSNR | Material VBAP-MATNR | Description VBAP-ARKTX | Description(2) VBAP-KDMAT | VBAP-ZZX | right of the edge, open: Plant | (40 more, empty and read-only in the rows on show)',
-      "  row 0 r10: Item=10; Material=[M-01]; Description(VBAP-ARKTX)=Bolt; Description(2)=B-1; (VBAP-ZZX)=x",
+      'r8  table TC "All items"  9 rows (2 with data on show), 5 columns: Item VBAP-POSNR | Material VBAP-MATNR | Description VBAP-ARKTX | Description VBAP-KDMAT | VBAP-ZZX | right of the edge, open: Plant | (40 more, empty and read-only in the rows on show)',
+      "  row 0 r10: Item=10; Material=[M-01]; Description(VBAP-ARKTX)=Bolt; Description(VBAP-KDMAT)=B-1; (VBAP-ZZX)=x",
       "  row 1 r11: Item=20; Material=[M-02] (typed, sent with the next Enter)",
       "  (7 empty rows below, from r12, open for input)",
     ].join("\n");
     const g = parseGrid(text, "TC");
     expect(g.total).toBe(9);
     expect(g.columns).toEqual(["VBAP-POSNR", "VBAP-MATNR", "VBAP-ARKTX", "VBAP-KDMAT", "VBAP-ZZX"]);
-    expect(g.titles).toEqual(["Item", "Material", "Description", "Description(2)", "VBAP-ZZX"]);
+    expect(g.titles).toEqual(["Item", "Material", "Description", "Description", "VBAP-ZZX"]);
     expect(g.rows.map((r) => [r.n, ...r.cells])).toEqual([
       [0, "10", "M-01", "Bolt", "B-1", "x"],
       [1, "20", "M-02", "", "", ""],
     ]);
+  });
+
+  /** The items table of the DIAG scenario as sap.grid reads it, through the real decoder, view and driver, after `edit`. */
+  async function diagGrid(edit: (t: DiagTable) => void) {
+    const o = await openDiag(ORDER_EN, "display");
+    const t = o.world.current.windows[0]?.tables[0] as DiagTable;
+    edit(t);
+    const view = await o.driver.look({ compact: true, id: "TC_ITEMS" });
+    const g = parseGrid(view, "TC_ITEMS");
+    return { view, titles: g.titles, rows: g.rows.map((r) => r.cells) };
+  }
+  const col = (t: DiagTable, name: string) => t.columns.find((c) => c.name === name) as DiagTable["columns"][number];
+  const ROWS = ORDER_EN.display.items.rows;
+
+  test("REG-sdk-1: a column with an icon or no title, named by its tooltip, keeps its cells (review of #55)", async () => {
+    const { view, titles, rows } = await diagGrid((t) => Object.assign(col(t, "VBAP-MATNR"), { title: "", tooltip: "Material" }));
+    // The view names the cells as its head names the column.
+    expect(view).toContain("Material VBAP-MATNR");
+    expect(view).toContain("row 0 r10: Item=10; Material=M-01; Quantity=5");
+    expect({ titles, rows }).toEqual({ titles: ["Item", "Material", "Quantity"], rows: ROWS });
+  });
+
+  test("REG-sdk-1: a tooltip that is another column's title takes no value of that column, also where its own cell is empty", async () => {
+    const { view, rows } = await diagGrid((t) => Object.assign(col(t, "VBAP-KWMENG"), { title: "", tooltip: "Item" }));
+    expect(view).toContain("row 0 r10: Item(VBAP-POSNR)=10; Material=M-01; Item(VBAP-KWMENG)=5");
+    expect(rows).toEqual(ROWS);
+  });
+
+  test("REG-sdk-1: a column with neither title nor tooltip is read by its SAP name", async () => {
+    const { view, rows } = await diagGrid((t) => Object.assign(col(t, "VBAP-KWMENG"), { title: "", tooltip: "" }));
+    expect(view).toContain("(VBAP-KWMENG)=5");
+    expect(rows).toEqual(ROWS);
+  });
+
+  test("REG-sdk-1: a cell whose text holds \"; \", or another column's handle, is read whole and overwrites no other column", async () => {
+    const { rows } = await diagGrid((t) => {
+      Object.assign(t.rows[0]?.cells[1] ?? {}, { text: "Bolt; M8x20; Quantity=9" });
+      Object.assign(t.rows[0]?.cells[2] ?? {}, { text: "5; approx." });
+      Object.assign(t.rows[1]?.cells[1] ?? {}, { text: "Nut; M8", input: true });
+      Object.assign(t.rows[1]?.cells[2] ?? {}, { text: "2; Material=X" });
+    });
+    expect(rows[0]).toEqual(["10", "Bolt; M8x20; Quantity=9", "5; approx."]);
+    expect(rows[1]).toEqual(["20", "Nut; M8", "2; Material=X"]);
+  });
+
+  test("REG-sdk-1: a hostile head is read in linear time (CodeQL js/polynomial-redos)", () => {
+    const hostile = `r8  table TC  1 rows (1 with data on show), 2 columns: ${"! ".repeat(50_000)}x | ${"!".repeat(100_000)}\n  row 0 r10: ${"! ".repeat(50_000)}`;
+    const t0 = performance.now();
+    const g = parseGrid(hostile, "TC");
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(g.columns).toEqual(["x", "!".repeat(100_000)]);
+    const fiori = `Table #t ${"(".repeat(50_000)} columns: ${" (".repeat(50_000)}A (1 rows)`;
+    const t1 = performance.now();
+    expect(parseGrid(fiori, "t").total).toBe(1);
+    expect(performance.now() - t1).toBeLessThan(500);
   });
 
   test("REG-sdk-2: sap.grid read no rows of a Fiori table, also for a range: cell() said the row was not there (fixed with the contract suite)", () => {
@@ -63,6 +119,17 @@ describe("SDK", () => {
     ]);
     // Read alone without a range, a Fiori table gives its head: no rows, and not "not found".
     expect(parseGrid("FIORI  X\nTable #items columns: Sales Order | Status (7090 rows)", "items")).toMatchObject({ found: true, rows: [], total: 7090 });
+  });
+
+  test("REG-sdk-2: a labelled Fiori table, one without a row count, and one with a note after its count read as the others (review of #55)", () => {
+    // Fiori elements labels its tables by their header ("Sales Orders (7,090)"): the label comes before "columns:".
+    const labelled = parseGrid('Table #LineItem-innerTable "Sales Orders (7,090)": columns: Sales Order | Net Value (7090 rows)', "LineItem-innerTable");
+    expect(labelled).toMatchObject({ found: true, titles: ["Sales Order", "Net Value"], total: 7090, rows: [] });
+    // A binding that gives no length: the head says how many rows are loaded, which is no total.
+    const loaded = parseGrid(["Table #items columns: Item | Amount (EUR) (2 loaded; rows 0-1 here)", "  row 0 #items-row-0: 10 | 5,00", "  row 1 #items-row-1: 20 | "].join("\n"), "items");
+    expect({ titles: loaded.titles, total: loaded.total, rows: loaded.rows.map((r) => r.cells) }).toEqual({ titles: ["Item", "Amount (EUR)"], total: undefined, rows: [["10", "5,00"], ["20", ""]] });
+    const stale = parseGrid("Table #table columns: Item | Status (12 rows, 12 loaded) (STALE: the filters changed after these rows were read; press Go to read them again)", "table");
+    expect({ titles: stale.titles, total: stale.total }).toEqual({ titles: ["Item", "Status"], total: 12 });
   });
 
   test("REG-sdk-1: the SAP GUI and Web GUI formats read as before", () => {

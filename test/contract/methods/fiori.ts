@@ -269,8 +269,9 @@ async function rowsInView(c: Ctx, s: Scenario, at: "display" | "filtered") {
 async function popupInView(c: Ctx, s: Scenario) {
   const { sap } = await c.sap(s, "popup");
   const view = await sap.look();
-  const at = view.indexOf(`POPUP Dialog #__dialog7 "${s.popup.title}"`);
-  expect(at).toBeGreaterThan(view.indexOf(`PAGE ${s.popup.behind}`));
+  const page = view.indexOf(`PAGE ${s.popup.behind}`);
+  expect(page).toBeGreaterThanOrEqual(0);
+  expect(view.indexOf(`POPUP Dialog #__dialog7 "${s.popup.title}"`)).toBeGreaterThan(page);
   expect(view).toContain(`Text #__text9 "${s.popup.lines.join(" ")}"`);
   for (const b of [s.popup.yes, s.popup.no]) expect(view).toContain(`Button #__button1${b === s.popup.yes ? 0 : 1} "${b}"`);
   expect(await sap.popup()).toBeUndefined();
