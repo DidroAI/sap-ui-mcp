@@ -29,7 +29,7 @@ const options: CompilerOptions = {
 
 /** Check the submitted file in memory, even when its library lives outside
  * the package tree. Only the installed SDK supplies its imports and types. */
-function workflowTypeProblems(code: string, inputNames?: string[]): string[] {
+function workflowTypeProblems(code: string, inputNames?: string[], outputNames?: string[]): string[] {
   const file = ts.createSourceFile(virtualFile, code, options.target!, true);
   const directives = ts.getLeadingCommentRanges(code, 0) ?? [];
   const mode = directives.flatMap(({ pos, end }) => {
@@ -51,8 +51,8 @@ function workflowTypeProblems(code: string, inputNames?: string[]): string[] {
     return `line ${line + 1}:${character + 1} (TS${diagnostic.code}): ${detail}`;
   });
   const fixtures = program.getSourceFile(sdkFile("runner/collect"));
-  return problems.concat(workflowDiagnostics(file, program.getTypeChecker(), fixtures, inputNames));
+  return problems.concat(workflowDiagnostics(file, program.getTypeChecker(), fixtures, inputNames, outputNames));
 }
 
-const { code, inputNames } = workerData as { code: string; inputNames?: string[] };
-parentPort!.postMessage(workflowTypeProblems(code, inputNames));
+const { code, inputNames, outputNames } = workerData as { code: string; inputNames?: string[]; outputNames?: string[] };
+parentPort!.postMessage(workflowTypeProblems(code, inputNames, outputNames));

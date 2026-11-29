@@ -502,9 +502,9 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
    * Runs `f` when every call before it on the session has ended: one call at a time per session. `f` gets
    * the session the call queued for, so a sap_use, a logon or a new list while it waits does not move it.
    */
-  async function serial(ref: string | undefined, label: string, f: (at: string | undefined) => Promise<CallToolResult>): Promise<CallToolResult> {
+  async function serial(ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>): Promise<CallToolResult> {
     const lane = await laneOf(ref);
-    return queue.run(lane, label, async (turn) => withTurn(await f(lane), turn));
+    return queue.run(lane, label, async (turn) => withTurn(await f(lane, turn.holdUntil), turn));
   }
 
   server.registerTool(
@@ -1380,7 +1380,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     });
   }
   registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured);
-  registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions);
+  registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions, structured);
   withoutSdkDefaults(server);
 
   return { server, registry, recorder };

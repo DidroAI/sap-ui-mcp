@@ -497,7 +497,7 @@ Existing clients can still call `sap_code_library`, `sap_code_save` and `sap_cod
 With `SAP_CODE_TOOLS=on`, search the scripts in `SAP_RECORD_DIR` using
 `{"query":"sales order"}`, or omit the query to list them. The result includes
 each workflow’s purpose, required string inputs, declared success check and
-last passing MCP run of that exact source. Older scripts appear by name.
+latest completed MCP attempt alongside the last passing run of that exact source. Failures and drift remain visible until the next execution. Requests rejected before execution, such as missing inputs or a mismatched target, leave the status unchanged. Older scripts appear by name.
 Use `{"name":"display-sales-order"}` to inspect the script. The first text block is the exact editable source. The second gives the verification status for that revision.
 
 <span id="sap-code-save"></span>
@@ -512,7 +512,7 @@ Listed only with `SAP_CODE_TOOLS=on`. Checks a test written with the
 | --- | --- | --- | --- |
 | `name` | string | yes | the test's name, as the recording's. A name, never a path |
 | `code` | string | yes | the whole `*.sap.ts` file |
-| `workflow` | object | no | `description`, `inputs` (required string names mapped to descriptions), and `verifies`. Saved as a first-line JSON comment in the editable script |
+| `workflow` | object | no | `description`, `inputs` (required string names mapped to descriptions), and `verifies`. Optional `outputs` maps named string results to descriptions. Saved as a first-line JSON comment in the editable script |
 | `source` | object | no | Copy the `session`, `lastSteps` and `digest` object returned by `sap_history` or in the draft’s first comment. Save those reviewed actions from this server in the library’s private `.workflows/` directory. Evidence includes the original typed values |
 
 A successful save returns `Saved <path>` with the checks performed. A rejected save returns
@@ -535,11 +535,15 @@ Listed only with `SAP_CODE_TOOLS=on`. Runs a test saved with
 | `variables` | object of strings | no | required named workflow inputs, or overrides for a legacy test’s `const vars` |
 | `session` | string | no | the session; default the active one |
 
+On success, the text includes an `Outputs` JSON object for workflows with declared results. With `SAP_STRUCTURED=on`, successful calls also return `structuredContent.outputs`. Inside the workflow, use `output("status", await sap.field(id).value())` while the result is on screen. Each declared name must be emitted exactly once across the workflow’s tests. Failed runs return no output values.
+
 Returns: `PASS` or `FAILED` per test with its time; on a failure the error,
 the line of the saved file, the `sap.step` it was in, the trace file and
 the screen after the run (`isError`).
 
 - Save type-checks the submitted code and flags discarded promise calls. Await actions and screen assertions so their results count toward the run. Run reads the current file and repeats the syntax, import and write checks before execution.
+- Each MCP workflow runs in its own worker. The 120-second limit covers loading the module, running its tests and cleanup. A shorter test deadline also stops the worker. Runs on different sessions can overlap.
+- After a timeout, inspect the same session with `sap_look` and check the document status before repeating a posting. SAP can finish a command it already received. Later commands on that session wait for any in-flight driver call to settle.
 - Workflows saved with input metadata are verified against a lock for that script revision in `.workflows/`. For older scripts the lock is `<name>.sap.lock.json`, which its first
   pass writes. Where SAP answers otherwise, it fails with `Drift`: the
   step, the action and the screen. Fix the code with `sap_workflow_save` if
@@ -593,6 +597,7 @@ default should not cost tokens.
 | `sap_act` | `{ran, total, stopped?: {why, text}, screen: {transaction, program, number, title, popup}, status?: {type, text}}` |
 | `sap_replay` | `{passed, steps: [{n, outcome, ms, failures}], variables}` |
 | `sap_record` | `{recording, name?, steps?}`, after every op |
+| `sap_workflow_run` | `{outputs: {name: "value"}}` on success, empty outputs for workflows without declared results |
 
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `failed`, `refused`, `unseen`, `held`, `transaction`, `declined`. A single

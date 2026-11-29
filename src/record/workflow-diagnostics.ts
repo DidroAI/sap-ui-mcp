@@ -2,7 +2,7 @@ import type { Node, SourceFile, TypeChecker } from "typescript";
 import { ts } from "./workflow-compiler.js";
 
 /** Additional workflow checks that require the resolved SDK and TypeScript types. */
-export function workflowDiagnostics(file: SourceFile, checker: TypeChecker, fixtures: SourceFile | undefined, names: readonly string[] = []): string[] {
+export function workflowDiagnostics(file: SourceFile, checker: TypeChecker, fixtures: SourceFile | undefined, inputNames: readonly string[] = [], outputNames: readonly string[] = []): string[] {
   const problems: string[] = [];
   function inspect(node: Node): void {
     if (ts.isExpressionStatement(node)) {
@@ -21,13 +21,14 @@ export function workflowDiagnostics(file: SourceFile, checker: TypeChecker, fixt
       const key = node.arguments[0];
       if (key) {
         const method = checker.getResolvedSignature(node)?.declaration;
-        if (method && method.getSourceFile() === fixtures && ts.isMethodSignature(method) && ts.isIdentifier(method.name) && method.name.text === "input") {
+        if (method && method.getSourceFile() === fixtures && ts.isMethodSignature(method) && ts.isIdentifier(method.name) && (method.name.text === "input" || method.name.text === "output")) {
+          const names = method.name.text === "input" ? inputNames : outputNames;
           const type = checker.getTypeAtLocation(key);
           const possible = type.isUnion() ? type.types : [type];
           for (const member of possible) {
             if (!member.isStringLiteral() || names.includes(member.value)) continue;
             const { line, character } = file.getLineAndCharacterOfPosition(key.getStart(file));
-            problems.push(`line ${line + 1}:${character + 1}: Declare ${JSON.stringify(member.value)} in workflow.inputs with a description, or use the name of a declared input.`);
+            problems.push(`line ${line + 1}:${character + 1}: Declare ${JSON.stringify(member.value)} in workflow.${method.name.text}s with a description, or use the name of a declared ${method.name.text}.`);
           }
         }
       }

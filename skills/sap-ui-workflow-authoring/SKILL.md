@@ -14,13 +14,15 @@ For example, a sales order lookup can use this module as its `code`:
 ```ts
 import { expect, test } from "sap-ui-automation/test";
 
-test("Display a sales order", async ({ sap, input }) => {
+test("Display a sales order", async ({ sap, input, output }) => {
   const order = input("order");
   await sap.okcode("/nVA03");
   await sap.set("ctxtVBAK-VBELN", order);
   await sap.key("Enter");
   await expect(sap).toHaveTitle(/Overview/);
-  await expect(sap.field("ctxtVBAK-VBELN")).toHaveValue(order);
+  const displayed = sap.field("ctxtVBAK-VBELN");
+  await expect(displayed).toHaveValue(order);
+  output("displayedOrder", await displayed.value());
 });
 ```
 
@@ -30,9 +32,12 @@ Pass this `workflow` object alongside the code and name:
 {
   "description": "Display a sales order in VA03",
   "inputs": { "order": "Sales order number" },
+  "outputs": { "displayedOrder": "Order number displayed on the overview" },
   "verifies": "The overview displays the supplied order number"
 }
 ```
+
+For each value the caller needs, declare a named output and emit its displayed string once while the relevant screen is open. A successful run returns these values directly.
 
 This VA03 example shows the same short field ID on both screens. If the overview uses a different ID, use that ID in the field assertion. Read both IDs and the title from your own session. The SDK assertions above wait for the observed state. For a longer flow, group related actions with `await sap.step("Step name", async () => { ... })` or use a local function in the same module.
 

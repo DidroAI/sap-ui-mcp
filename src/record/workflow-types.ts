@@ -5,9 +5,9 @@ import { Worker } from "node:worker_threads";
 const workerUrl = new URL(import.meta.url.endsWith(".ts") ? "./workflow-types-worker.ts" : "./workflow-types-worker.js", import.meta.url);
 let previous: Promise<void> = Promise.resolve();
 
-function check(code: string, inputNames?: string[]): Promise<string[]> {
+function check(code: string, inputNames?: string[], outputNames?: string[]): Promise<string[]> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(workerUrl, { workerData: { code, inputNames }, execArgv: [] });
+    const worker = new Worker(workerUrl, { workerData: { code, inputNames, outputNames }, execArgv: [] });
     let result: string[] | undefined;
     let failure: unknown;
     worker.once("message", (problems: string[]) => { result = problems; });
@@ -20,8 +20,8 @@ function check(code: string, inputNames?: string[]): Promise<string[]> {
   });
 }
 
-export function workflowTypeProblems(code: string, inputNames?: string[]): Promise<string[]> {
-  const result = previous.then(() => check(code, inputNames));
+export function workflowTypeProblems(code: string, inputNames?: string[], outputNames?: string[]): Promise<string[]> {
+  const result = previous.then(() => check(code, inputNames, outputNames));
   previous = result.then(() => {}, () => {});
   return result;
 }

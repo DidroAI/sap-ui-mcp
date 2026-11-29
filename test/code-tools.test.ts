@@ -28,15 +28,15 @@ async function connected(server: McpServer) {
   return {
     client,
     call: async (name: string, args: Record<string, unknown> = {}) => {
-      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[] };
-      return { blocks: r.content.map(c => c.text), error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: Record<string, unknown> };
+      return { structured: r.structuredContent, blocks: r.content.map(c => c.text), error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
     },
   };
 }
 
 /** The code tools alone on a fake, with recordings in a temp directory. */
-async function tools(fake: FakeSap, env: Record<string, string> = { SAP_WRITE: "on" }) {
-  const dir = await mkdtemp(join(tmpdir(), "sap-code-"));
+async function tools(fake: FakeSap, env: Record<string, string> = { SAP_WRITE: "on" }, library?: string) {
+  const dir = library ?? await mkdtemp(join(tmpdir(), "sap-code-"));
   const policy = policyFromEnv(env);
   const registry = new Registry([fake], policy);
   await registry.discover();
@@ -213,6 +213,35 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect((await call("sap_workflow_save", { name, code: valid })).error).toBe(false);
   }, 30_000);
 
+  test("declared outputs are required across a workflow and emitted exactly once", async () => {
+    const { call } = await tools(new FakeSap());
+    const name = "with-outputs";
+    const workflow = { description: "Display", inputs: {}, outputs: { status: "SAP status" }, verifies: "Initial screen" };
+    const write = (code: string) => call("sap_workflow_save", { name, workflow, code });
+    const body = 'test("read", async ({ sap, output }) => { await sap.okcode("/nZA03");';
+    const invalid = await write(HEAD + body + 'output("typo", ""); });');
+    expect(invalid.text).toContain('Declare "typo" in workflow.outputs');
+    const run = () => call("sap_workflow_run", { name });
+
+    expect((await write(HEAD + body + '});')).error).toBe(false);
+    const missing = await run();
+    expect(missing.error).toBe(true);
+    expect(missing.text).toContain("Missing workflow outputs: status");
+    expect((await call("sap_library", { name })).text).toContain("unverified");
+
+    const helper = 'test("finish", ({ output }) => { output("status", ""); });';
+    expect((await write(HEAD + body + 'output("status", "first value"); });' + helper)).error).toBe(false);
+    const duplicate = await run();
+    expect(duplicate.error).toBe(true);
+    expect(duplicate.text).toContain('Duplicate workflow output "status"');
+
+    expect((await write(HEAD + body + '});' + helper)).error).toBe(false);
+    const good = await run();
+    expect(good.error).toBe(false);
+    expect(good.text).toContain('Outputs: {"status":""}');
+    expect(good.structured).toBeUndefined();
+  }, 30_000);
+
   test("checking two workflows yields to other MCP work and keeps their diagnostics separate", async () => {
     const { workflowTypeProblems } = await import("../src/record/workflow-types.js");
     let serviced = false;
@@ -312,6 +341,8 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(first.error).toBe(false);
     expect(first.text).toContain(`lock: 0 action(s) as the lock has them, 3 new; written to ${lockFile}`);
     const second = await call("sap_workflow_run", { name: "display" });
+    const verified = (await call("sap_library", { name: "display" })).blocks[1]!;
+    expect(verified).toContain("Latest attempt: passed at");
     expect(second.text).toContain(`lock: 3 action(s) as the lock has them, 0 new; written to ${lockFile}`);
 
     fake.popupsFor.set("5000", [{ title: "Proceed", text: "Display the order anyway?", question: true }]);
@@ -324,7 +355,42 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(r.text).toContain("Screen now:");
     expect(r.text).toContain("Display the order anyway?");
     expect(r.text).not.toContain(".sap-code-runs");
+    const status = (await call("sap_library", { name: "display" })).blocks[1]!;
+    expect(status).toContain(verified.split(" Latest attempt:")[0]!);
+    expect(status).toContain("Latest attempt: drift at");
+    expect(status).not.toContain("5000");
+    expect((await call("sap_library")).text).toContain(status);
   });
+
+  test("concurrent runs in a shared library keep the last pass and legacy receipts still read", async () => {
+    const author = await tools(new FakeSap());
+    const reader = await tools(new FakeSap(), { SAP_WRITE: "off" }, author.dir);
+    const name = "shared-order";
+    const code = HEAD + 'test("lookup", async ({ sap, input }) => { await sap.okcode("/nZA03"); if (input("order") === "secret") throw new Error("private order text"); });';
+    const workflow = { description: "Lookup", inputs: { order: "Order" }, verifies: "Display" };
+    expect((await author.call("sap_workflow_save", { name, code, workflow })).error).toBe(false);
+    const path = codePath(author.dir, name);
+    const revision = workflowRevisionPath(path, await readFile(path, "utf8"));
+    const legacy = "2025-05-02T10:00:00.000Z (sapgui, SAP_WRITE=confirm)";
+    await mkdir(join(author.dir, ".workflows"), { recursive: true });
+    await writeFile(revision + ".passed", legacy);
+    const run = (agent: typeof reader, order: string) => agent.call("sap_workflow_run", { name, variables: { order } });
+    const status = async () => (await reader.call("sap_library", { name })).blocks[1]!;
+    expect((await run(reader, "secret")).error).toBe(true);
+    expect(await status()).toContain(legacy);
+    expect(await status()).toContain("Latest attempt: failed at");
+    const [passed, failed] = await Promise.all([run(author, "5000"), run(reader, "secret")]);
+    expect(passed.error).toBe(false);
+    expect(failed.error).toBe(true);
+    const savedPass = (await status()).split(" Latest attempt:")[0]!;
+    expect(savedPass).toContain("SAP_WRITE=on");
+    expect((await run(reader, "secret")).error).toBe(true);
+    expect(await status()).toContain(savedPass);
+    expect(await status()).toMatch(/Latest attempt: failed at .*SAP_WRITE=off/);
+    expect(await readFile(revision + ".status.json", "utf8")).not.toMatch(/secret|private order text|5000/);
+    expect((await run(reader, "5000")).error).toBe(false);
+    expect(await status()).toContain("Latest attempt: passed at");
+  }, 30_000);
 
   test("a locally named workflow can be discovered, inspected, edited and run by its listed name", async () => {
     const { dir, call } = await tools(new FakeSap());
@@ -484,18 +550,19 @@ test("a fresh client discovers required inputs and executes the editable workflo
   async function agent() {
     const registry = new Registry([fake], policy);
     const server = new McpServer({ name: "t", version: "0" });
-    registerCodeTools(server, registry, policy, new Recorder({ dir, auto: false, by: "test" }), undefined, { SAP_CODE_TOOLS: "on" });
+    registerCodeTools(server, registry, policy, new Recorder({ dir, auto: false, by: "test" }), undefined, { SAP_CODE_TOOLS: "on", SAP_STRUCTURED: "on" });
     return connected(server);
   }
   const author = await agent();
   expect((await author.call("sap_library", { query: "sales order" })).text).toContain("library is empty");
   const name = "display";
-  const workflow = { description: "Display a sales order", inputs: { order: "Order number" }, verifies: "Displayed order equals input" };
-  const code = HEAD + `test("display", async ({ sap, input }) => {
+  const workflow = { description: "Display a sales order", inputs: { order: "Order number" }, outputs: { displayedOrder: "Order number read from SAP" }, verifies: "Displayed order equals input" };
+  const code = HEAD + `test("display", async ({ sap, input, output }) => {
     const order = input("order");
     await sap.okcode("/nZA03");
     await sap.set("ctxtZORD-VBELN", order);
     await sap.key("Enter");
+    output("displayedOrder", await sap.field("ctxtZORD-VBELN").value());
     await expect(sap.field("ctxtZORD-VBELN"), {timeout: 100}).toHaveValue(order);
   });`;
   expect((await author.call("sap_workflow_save", { name, workflow, code })).error).toBe(false);
@@ -513,6 +580,8 @@ test("a fresh client discovers required inputs and executes the editable workflo
     fake.orders.set("005000", fake.orders.get("5000")!);
     const run = () => reader.call("sap_workflow_run", { name, variables: { order: "005000" } });
     const good = await run();
+    expect(good.text).toContain('Outputs: {"displayedOrder":"005000"}');
+    expect(good.structured).toEqual({ outputs: { displayedOrder: "005000" } });
     expect(good.text).toContain("PASS");
     expect(fake.shown).toBe("005000");
     expect((await find()).text).toContain("SAP_WRITE=off");
@@ -522,7 +591,10 @@ test("a fresh client discovers required inputs and executes the editable workflo
     expect((await reader.call("sap_workflow_save", { name, code: edit })).error).toBe(false);
     expect((await find()).text).toContain("unverified");
     expect((await reader.call("sap_library", { name })).blocks[1]).toContain("unverified");
-    expect((await run()).error).toBe(true);
+    const failed = await run();
+    expect(failed.error).toBe(true);
+    expect(failed.structured).toBeUndefined();
+    expect(failed.text).not.toContain("Outputs: ");
   } finally {
     await reader.client.close();
   }

@@ -11,6 +11,8 @@
  */
 
 export interface Turn {
+  /** Keep this session busy after answering while an already-dispatched driver call settles. */
+  holdUntil?: (operation: Promise<unknown>) => void;
   /** How long the call waited for the calls before it, in milliseconds. */
   waited: number;
   /** What ran before it, when it waited: the label of the call it waited for last. */
@@ -31,11 +33,16 @@ export class SessionQueue {
     this.tails.set(key, tail);
     const t0 = Date.now();
     if (before) await before.done;
+    const pending: Promise<unknown>[] = [];
     try {
-      return await f({ waited: Date.now() - t0, after: before?.label });
+      return await f({ holdUntil: operation => { pending.push(operation); }, waited: Date.now() - t0, after: before?.label });
     } finally {
-      release();
-      if (this.tails.get(key) === tail) this.tails.delete(key);
+      const finish = () => {
+        release();
+        if (this.tails.get(key) === tail) this.tails.delete(key);
+      };
+      if (pending.length) void Promise.allSettled(pending).then(finish);
+      else finish();
     }
   }
 

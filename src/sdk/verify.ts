@@ -45,6 +45,8 @@ export type DriftPhase = "act" | "landing" | "check";
 export interface VerifyOptions {
   /** The lock file. */
   lock: string;
+  /** The MCP host owns lock publication so a terminated worker cannot orphan its file lock. */
+  writeEntry?: typeof writeLockEntry;
   /** The test's entry in it. Default "default". */
   key?: string;
   mode?: LockMode;
@@ -623,7 +625,7 @@ export class Verifier {
       runs: base.verified.runs + 1,
       lastPass: now,
     };
-    await writeLockEntry(this.options.lock, this.key, base, this.entry);
+    await (this.options.writeEntry ?? writeLockEntry)(this.options.lock, this.key, base, this.entry);
     this.summary.written = true;
     return this.summary;
   }

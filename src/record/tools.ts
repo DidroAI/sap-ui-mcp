@@ -68,7 +68,7 @@ export function goOnText(n: number): string {
 }
 
 /** Runs a call in the session's turn (server.ts): one call at a time per session. */
-export type Serial = (ref: string | undefined, label: string, f: (at: string | undefined) => Promise<CallToolResult>) => Promise<CallToolResult>;
+export type Serial = (ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>) => Promise<CallToolResult>;
 const direct: Serial = (ref, _label, f) => f(ref);
 
 export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false): void {

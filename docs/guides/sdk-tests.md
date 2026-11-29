@@ -187,16 +187,18 @@ requested order, replace the recorded number with an input, and assert the
 overview and the order number.
 
 ```ts
-// @sap-workflow {"description":"Display a sales order","inputs":{"order":"Sales order number"},"verifies":"VA03 overview shows the requested order"}
+// @sap-workflow {"description":"Display a sales order","inputs":{"order":"Sales order number"},"outputs":{"displayedOrder":"Order number on the overview"},"verifies":"VA03 overview shows the requested order"}
 import { expect, test } from "sap-ui-automation/test";
 
-test("Display sales order", async ({ sap, input }) => {
+test("Display sales order", async ({ sap, input, output }) => {
   const order = input("order");
   await sap.okcode("/nVA03");
   await sap.set("ctxtVBAK-VBELN", order);
   await sap.key("Enter");
   await expect(sap).toHaveTitle(/Overview/);
-  await expect(sap.field("ctxtVBAK-VBELN")).toHaveValue(order);
+  const displayed = sap.field("ctxtVBAK-VBELN");
+  await expect(displayed).toHaveValue(order);
+  output("displayedOrder", await displayed.value());
 });
 ```
 
@@ -209,6 +211,7 @@ A separate MCP client with the same
 `SAP_RECORD_DIR` and `SAP_CODE_TOOLS=on` can discover it using
 `sap_library {"query":"sales order"}`, then run it using `sap_workflow_run`
 with the returned name, session ID and `variables: {"order":"004711"}`.
+A passing MCP run returns `{"displayedOrder":"004711"}` as its outputs. You can also emit a value from an intermediate screen before navigating away.
 From a configured SDK project, use
 `sap-ui-automation test display-sales-order --var order=004711`.
 Inputs stay strings, and a missing or unknown input fails before the runner connects.

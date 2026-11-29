@@ -29,10 +29,11 @@
  * `if` has one per branch taken). `repairs` are overlays: repairs that
  * worked, applied by later runs only where the same drift shows again.
  */
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { dirname } from "node:path";
 import { z } from "zod";
+import { updateFileExclusive } from "../core/file-update.js";
 import type { NormalizedAction } from "../core/action.js";
 import { vkeyNumber } from "../sapgui/keys.js";
 
@@ -145,39 +146,17 @@ function equivalent(a: LockTest | undefined, b: LockTest): boolean {
 }
 
 /** The exclusive temporary file serializes writers; rename publishes and releases it in one operation. */
-export async function writeLockEntry(file: string, key: string, entry: LockTest, baseline: LockTest | undefined): Promise<void> {
+export async function writeLockEntry(file: string, key: string, entry: LockTest, baseline: LockTest | undefined, signal?: AbortSignal): Promise<void> {
   if (equivalent(baseline, entry) && equivalent((await readLock(file))?.tests[key], entry)) return;
   await mkdir(dirname(file), { recursive: true });
-  const tmp = file + ".pending";
-  const until = Date.now() + 10_000;
-  let fd;
-  for (;;) {
-    try {
-      fd = await open(tmp, "wx");
-      break;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      if (Date.now() >= until) throw new Error(`Timed out waiting to write ${file}. Retry after other runs finish. If a writer crashed, remove ${tmp} once all writers have stopped.`);
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-  }
-  let published = false;
-  try {
-    try {
-      const lock = (await readLock(file)) ?? emptyLock();
-      const current = lock.tests[key];
-      if (equivalent(current, entry)) return;
-      if (!isDeepStrictEqual(current, baseline)) throw new Error(`The baseline for "${key}" in ${file} changed during this run. Rerun the workflow against the current lock.`);
-      lock.tests[key] = entry;
-      await fd.writeFile(serializeLock(lock), "utf8");
-    } finally {
-      await fd.close();
-    }
-    await rename(tmp, file);
-    published = true;
-  } finally {
-    if (!published) await unlink(tmp);
-  }
+  await updateFileExclusive(file, async () => {
+    const lock = (await readLock(file)) ?? emptyLock();
+    const current = lock.tests[key];
+    if (equivalent(current, entry)) return;
+    if (!isDeepStrictEqual(current, baseline)) throw new Error(`The baseline for "${key}" in ${file} changed during this run. Rerun the workflow against the current lock.`);
+    lock.tests[key] = entry;
+    return serializeLock(lock);
+  }, undefined, signal);
 }
 
 /** `orders.sap.ts` -> `orders.sap.lock.json`; any other file `x.ts` -> `x.lock.json`. */
