@@ -158,8 +158,8 @@ The agent then also has `sap_systems` (your registered systems) and
 `newSession: true` opens another session in a window of its own, on the
 same system or another.
 
-The side panel shows what the agent does in SAP, step by step, and when it
-waits for your yes to save. While the server works in a tab, Chrome shows
+The side panel shows what the agent does in SAP, step by step. While the
+server works in a tab, Chrome shows
 "SAP UI MCP started debugging this browser". Clicking **Cancel**
 there stops the sharing until you click **Share again** in the side panel.
 `npx -y sap-ui-automation extension uninstall` removes the helper, the
@@ -302,4 +302,4 @@ its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-
 - Record and replay have been run on Web GUI; not yet on Fiori
   ([Recording and replay](record-replay.md)).
 - Safe and commit words are known in a handful of languages; in others
-  more actions are held ([Safety model](../concepts/safety.md)).
+  more actions count as writes ([Safety model](../concepts/safety.md)).

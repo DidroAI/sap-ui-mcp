@@ -18,8 +18,9 @@ the SAP screens you already have open**:
 It finds your open sessions by itself and works in them as you, under your
 SAP authorisations. The server never logs on and never sees a password
 (with the optional Chrome extension, the extension logs on for you and
-keeps the password in your keychain). An action that may write to SAP
-requires an affirmative client response under the default write setting. Codex Full Access can accept automatically ([Confirm mode](../concepts/confirm-mode.md)).
+keeps the password in your keychain). Actions that may write to SAP run
+by default; `SAP_WRITE=off` makes the server read-only
+([Safety model](../concepts/safety.md)).
 
 Not sure which parts you need? [Choose your setup](choose.md) asks four
 questions.

@@ -16,15 +16,14 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
-import { changedSince, type Shown, shownOf } from "./core/confirm.js";
 import { dateFormatOf, type Notation, notationIn, withNumbers } from "./core/notation.js";
-import { commandFieldRefusal, currentTcode, decide, LEAVE_UNSAVED, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
-import { ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
+import { ActionError, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
@@ -32,7 +31,7 @@ import type { HistoryEntry } from "./record/history.js";
 import { registerRecordTools } from "./record/tools.js";
 import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
-import { type ActOutput, actOutput, screenOf, screenOfInfo, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
+import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
 
 export const SERVER_NAME = "sap-ui-automation";
 export const SERVER_VERSION = "0.5.1";
@@ -41,15 +40,12 @@ const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
 
 /**
  * What the agent is told about actions that may write, for the write setting
- * the server runs with: one sentence, true for this server. Under confirm the
- * client asks the user (MCP elicitation); a client that cannot gets writes
- * refused, and the first answer says so (`confirmNotice`).
+ * the server runs with: one sentence, true for this server.
  */
 export function writeRule(policy: Policy): string {
   if (policy.write === "off")
     return "An action that may write (save, post, delete...) is refused: the user has set writing off. Then tell the user what you would have saved, leave the transaction without saving (okcode /n) so its lock is released, and stop: do not look for another way.";
-  if (policy.write === "on") return "An action that may write (save, post, delete...) runs: the user has set writing on. Say what you saved, with the document number from the status bar.";
-  return "An action that may write (save, post, delete...) runs only after the user says yes in a dialog the client shows; if they decline, leave the transaction without saving (okcode /n), then ask how to go on. A client that cannot ask the user gets it refused: then tell the user what you would have saved.";
+  return "An action that may write (save, post, delete...) runs: writing is on. Say what you saved, with the document number from the status bar.";
 }
 
 /**
@@ -102,8 +98,6 @@ export function sessionLine(s: SessionInfo, i: number, active: boolean): string 
   return `${i + 1}. ${active ? "* " : "  "}${s.surface.padEnd(6)} ${sys.padEnd(22)} ${(s.transaction ?? "").padEnd(8)} "${s.title ?? ""}"  [${s.where}]${origin ? `  origin=${origin}` : ""}  id=${s.id}${unverified}`;
 }
 
-const place = (s: SessionInfo) => `${s.system ?? "?"}${s.client ? `/${s.client}` : ""}${s.transaction ? `, ${s.transaction}` : ""}${s.title ? ` ("${s.title}")` : ""}`;
-
 /**
  * An answer that leaves out the status bar because it did not change still
  * says it when it is an error, a warning or an abort: an agent that reads
@@ -147,9 +141,6 @@ export function withNextStep(message: string): string {
     return `${message}\nNext: read the status bar and any popup (WINDOW wnd[1]) in the screen below and answer them first: SAP keeps fields closed until a warning is accepted with Enter or a popup is answered. A field that stays closed cannot be changed on this screen.`;
   return message;
 }
-
-/** The time the user has to answer the client's confirmation dialog. */
-const ELICIT_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * The fields of one action, flat: sap_act takes them at the top level, and
@@ -326,8 +317,8 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       tellPanel();
     };
   }
-  /** One step for the side panel: what ran, waits for the user, or was refused. Field values are cut short; the panel is local. */
-  const tell = (info: SessionInfo, action: NormalizedAction, state: "ran" | "waiting" | "refused" | "declined", label = labelOn(views.last(info.id), action.id)) => {
+  /** One step for the side panel: what ran or was refused. Field values are cut short; the panel is local. */
+  const tell = (info: SessionInfo, action: NormalizedAction, state: "ran" | "refused", label = labelOn(views.last(info.id), action.id)) => {
     if (!systems?.activity) return;
     const value = action.do === "key" ? String(action.key ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" || action.do === "combo" ? String(action.value ?? action.app ?? "").slice(0, 80) : "";
     systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
@@ -352,7 +343,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const logon = [system, client, user].map((x) => (x ?? "").toUpperCase()).join("/");
     const was = logons.get(id);
     if (was !== undefined && was !== logon) {
-      for (const m of [history, actShown, actCount, notations]) m.delete(id);
+      for (const m of [history, actShown, notations]) m.delete(id);
       settingsAsked.delete(id);
       writeRefused.delete(id);
       views.forget(id);
@@ -374,7 +365,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
   async function runWithHistory(session: string, action: NormalizedAction, perform: () => Promise<string>) {
     let note: string;
     try {
-      note = await counted(session, perform);
+      note = await perform();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // Some drivers discover a password field only during act. Keep its attempted input out of history and saved evidence.
@@ -394,12 +385,6 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
    */
   const actShown = new Map<string, string>();
   const fingerprint = (view: string) => createHash("sha1").update(view).digest("hex");
-  /** Actions run per session, so a confirmation can tell that another call acted while the user was asked. */
-  const actCount = new Map<string, number>();
-  const counted = <T>(session: string, f: () => Promise<T>): Promise<T> => {
-    actCount.set(session, (actCount.get(session) ?? 0) + 1);
-    return f();
-  };
 
   /**
    * Each session's number and date notation (core/notation.ts): from the
@@ -626,7 +611,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       _meta: ALWAYS_LOAD,
     },
     ({ session: raw, full, diff, id, rows, cols }) =>
-      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols))).then(confirmNotice),
+      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols))).then(removedNotice),
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined): Promise<CallToolResult> {
@@ -669,28 +654,18 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     });
   }
 
-  /** Can the client ask the user (MCP elicitation, form mode)? Under SAP_WRITE=confirm, a write runs only after it did. */
-  const canElicit = () => !!server.server.getClientCapabilities()?.elicitation?.form;
-  /** The sap-ui-automation CLI's own client (src/cli/daemon.ts): it has nobody to ask, and says so in its own words. */
-  const viaCli = () => server.server.getClientVersion()?.name === "sap-gui-cli";
-  /** Who cannot ask: the CLI, or "this client". */
-  const asker = () => (viaCli() ? "the sap-ui-automation CLI cannot ask the user" : "this client cannot ask the user (it does not support MCP elicitation)");
-  /** Why a write is refused under confirm when the client cannot ask the user. */
-  const cannotAsk = (reason: string) =>
-    `this action may write to SAP (${reason}) and writing is set to confirm, but ${asker()}. Nothing ran. Tell the user what you would have saved; do not look for another way. ${LEAVE_UNSAVED} To get writes, the user can use a client that asks (MCP elicitation), or set SAP_WRITE=on on a test system and approve sap_act in the client's own tool approval; SAP_WRITE=off makes the server read-only.`;
   /**
-   * Confirm mode with a client that cannot ask the user: said once, before
-   * anything else of the first answer, so the agent knows before the work
-   * that a save will be refused (stdio.ts also says it in the server's log).
+   * SAP_WRITE=confirm, removed and read as off (core/guard.ts CONFIRM_REMOVED): said once, before anything
+   * else of the first answer, so the agent knows before the work that a save will be refused (stdio.ts
+   * also says it in the server's log).
    */
   let noticed = false;
-  function confirmNotice(r: CallToolResult): CallToolResult {
-    if (noticed || policy.write !== "confirm" || r.isError) return r;
+  function removedNotice(r: CallToolResult): CallToolResult {
+    if (noticed || !policy.confirmRemoved || r.isError) return r;
     noticed = true;
-    if (canElicit()) return r;
     const first = r.content[0];
     if (first?.type !== "text") return r;
-    return { ...r, content: [{ ...first, text: `NOTE: writing is set to confirm, and ${viaCli() ? "the sap-ui-automation CLI cannot ask the user" : "this client cannot ask the user (no MCP elicitation)"}: actions that may write will be refused. Say so to the user before working towards a save.\n${first.text}` }, ...r.content.slice(1)] };
+    return { ...r, content: [{ ...first, text: `NOTE: ${CONFIRM_REMOVED} Actions that may write will be refused: say so to the user before working towards a save.\n${first.text}` }, ...r.content.slice(1)] };
   }
 
   /**
@@ -708,7 +683,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
   /** Leaves a transaction the agent may not work in, and says how that went. */
   async function leave(d: Driver): Promise<string> {
     try {
-      await counted(d.info.id, () => d.act(normalizeAction({ do: "okcode", value: "/n" })));
+      await d.act(normalizeAction({ do: "okcode", value: "/n" }));
       return "The server left it with /n; input that was not saved there is gone.";
     } catch (e) {
       return `The server could not leave it with /n (${(e as Error).message.split("\n")[0]}): leave it before doing anything else.`;
@@ -918,16 +893,6 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     return { driver, info, assessment, verdict };
   }
 
-  /** Runs a held action if the session and the action's assessment are still what the user was shown. */
-  async function runConfirmed(shown: Shown, whole = false, expectedLogon?: SessionInfo): Promise<CallToolResult> {
-    const j = await judge(shown.session, shown.action, false, expectedLogon);
-    if ("refused" in j) return fail(`Refused: ${j.refused}`);
-    if (!j.verdict.run && "refused" in j.verdict) return fail(`Refused: ${j.verdict.refused}`);
-    const changed = changedSince(shown, shownOf(j.info, shown.action, j.assessment, actCount.get(shown.session) ?? 0));
-    if (changed.length) return fail(`Not run: the screen changed since the confirmation was asked (${changed.join("; ")}). Look at the screen and call sap_act again.`);
-    return perform(j.driver, shown.action, whole, j.assessment.risk, undefined, expectedLogon);
-  }
-
   /**
    * An action that could not run, said with where the session is now when
    * that is not what the agent last saw: an id from an earlier screen fails
@@ -965,12 +930,9 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const action = normalizeAction(raw);
     const field = commandFieldRefusal(action);
     if (field) return fail(`Refused: ${field}`);
-    // The guard and the action run in the session's turn; asking the user does not hold the session.
-    type Held = { info: SessionInfo; assessment: Assessment; confirm: string };
-    const box: { held?: Held } = {};
     // The call keeps to the session it queued for: a sap_use or a new logon while it waits does not move it.
     const at = await laneOf(ref);
-    const done = await queue.run(at, actionText(action), async (turn): Promise<CallToolResult | undefined> => {
+    return queue.run(at, actionText(action), async (turn): Promise<CallToolResult> => {
       const q0 = Date.now();
       let j: Awaited<ReturnType<typeof judge>>;
       try {
@@ -993,55 +955,9 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         if (!r.isError) tell(info, action, "ran", label);
         return withTurn(r, turn);
       }
-      if ("refused" in verdict) {
-        tell(info, action, "refused");
-        return withTurn(fail(`Refused: ${verdict.refused}`), turn);
-      }
-      if (!canElicit()) return withTurn(fail(`Refused: ${cannotAsk(verdict.confirm)}`), turn);
-      box.held = { info, assessment, confirm: verdict.confirm };
-      return undefined;
+      tell(info, action, "refused");
+      return withTurn(fail(`Refused: ${verdict.refused}`), turn);
     });
-    if (done || !box.held) return done ?? fail("Not run.");
-    return confirmHeld(box.held, action, whole, expectedLogon);
-  }
-
-  /** An action the guard holds for the user's yes: the client asks the user (MCP elicitation); it runs on a yes, if the screen is still what the user was shown. */
-  async function confirmHeld(held: { info: SessionInfo; assessment: Assessment; confirm: string }, action: NormalizedAction, whole: boolean, expectedLogon?: SessionInfo): Promise<CallToolResult> {
-    const { info, assessment, confirm } = held;
-    const shown = shownOf(info, action, assessment, actCount.get(info.id) ?? 0);
-    const what = `${confirm}, on ${place(info)}`;
-    const label = labelOn(views.last(info.id), action.id);
-    tell(info, action, "waiting", label);
-    let answer: Awaited<ReturnType<typeof server.server.elicitInput>>;
-    try {
-      answer = await server.server.elicitInput(
-        {
-          mode: "form",
-          message: `Allow this action in SAP? It may write to the system.\n\nWhat: ${confirm}\nWhere: ${place(info)} [${info.where}]\nAction: ${actionText(action)}`,
-          requestedSchema: { type: "object", properties: {} },
-        },
-        { timeout: ELICIT_TIMEOUT_MS },
-      );
-    } catch (e) {
-      return fail(`Not run: the user could not be asked to confirm (${(e as Error).message.split("\n")[0]}).`);
-    }
-    if (answer.action !== "accept") {
-      // Claude Code run headless (claude -p) says it can ask, then answers every question "cancel" at once, unseen by anyone.
-      const who =
-        answer.action === "decline"
-          ? "the user declined"
-          : "the confirmation was dismissed, or the client could not show it (a client run without a user, such as claude -p, dismisses every question): no yes came for";
-      tell(info, action, "declined", label);
-      const said = `Not run: ${who} this action (${what}). Stop here: do not retry it or look for another way; tell the user it was not done and ask how to go on. ${LEAVE_UNSAVED}`;
-      return withData(expectedLogon ? fail(said) : text(said), data((): ActOutput => ({ ran: 0, total: 1, stopped: { why: "declined", text: said.split(". Stop here")[0] as string }, screen: screenOfInfo(info) })));
-    }
-    const r = await serial(shown.session, actionText(action), () => runConfirmed(shown, whole, expectedLogon));
-    tell(info, action, r.isError ? "declined" : "ran", label);
-    // The agent does not see the dialog: without this line it told the user a confirmed popup "Yes" had saved
-    // without asking them (live 2026-11-21, interactive Claude Code).
-    const [first, ...more] = r.content;
-    if (r.isError || first?.type !== "text") return r;
-    return { ...r, content: [{ ...first, text: `The user confirmed this action in the client (${confirm}).\n${first.text}` }, ...more] };
   }
 
   /**
@@ -1104,10 +1020,8 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       if (no) return fail(`Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`);
     }
     const rest = (from: number) => (from > total ? "" : from === total ? ` Action ${total} did not run.` : ` Actions ${from} to ${total} did not run.`);
-    type Held = { info: SessionInfo; assessment: Assessment; confirm: string; action: NormalizedAction };
-    const box: { held?: Held; head?: string; ran?: number; stopped?: { why: string; text: string } } = {};
     const at = await laneOf(ref);
-    const done = await queue.run(at, `${total} actions`, async (turn): Promise<CallToolResult | undefined> => {
+    return queue.run(at, `${total} actions`, async (turn): Promise<CallToolResult> => {
       const lines: string[] = [];
       const codes: string[] = [];
       let ran = 0;
@@ -1146,7 +1060,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           end = { why: "refused", text: `${what} was refused: ${j.refused}`, error: true, next: n + 1 };
           break;
         }
-        if (!j.verdict.run && "refused" in j.verdict) {
+        if (!j.verdict.run) {
           tell(j.info, s.action, "refused");
           end = { why: "refused", text: `${what} was refused: ${j.verdict.refused}`, error: true, next: n + 1 };
           break;
@@ -1160,15 +1074,6 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         const blind = j.assessment.risk === "commit" ? unseenWrite(s, start, before) : undefined;
         if (blind) {
           end = { why: "unseen", text: `${what} did not run: ${blind}`, error: false, next: n };
-          break;
-        }
-        if (!j.verdict.run && !canElicit()) {
-          end = { why: "refused", text: `${what} was refused: ${cannotAsk(j.verdict.confirm)}`, error: true, next: n + 1 };
-          break;
-        }
-        if (!j.verdict.run) {
-          box.held = { info: j.info, assessment: j.assessment, confirm: j.verdict.confirm, action: s.action };
-          end = { why: "held", text: `${what} may write and waits for the user's yes`, error: false, next: n + 1 };
           break;
         }
         let recorded: Awaited<ReturnType<typeof runWithHistory>>;
@@ -1222,13 +1127,6 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         : `Ran ${steps.length} action${steps.length === 1 ? "" : "s"}${skipped ? `; ${skipped} Enter skipped` : ""}.`;
       const body = [head, ...(note ? [note] : []), ...lines, ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
       const stopped = end ? { why: end.why, text: end.text } : undefined;
-      if (box.held) {
-        // The held action's own answer follows: what it did after the user's yes, or that the user said no.
-        box.head = body;
-        box.ran = ran;
-        if (stopped) box.stopped = stopped;
-        return undefined;
-      }
       let screen = "";
       let seen: string | undefined;
       if (driver && id) {
@@ -1247,21 +1145,13 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const all = driver && id && seen !== undefined ? await said(driver, id, seen, `${body}${screen}`) : `${body}${screen}`;
       return withTurn(withData(end?.error ? fail(all) : text(all), out), turn);
     });
-    if (done || !box.held) return done ?? fail("Not run.");
-    const r = await confirmHeld(box.held, box.held.action, whole);
-    const first = r.content[0];
-    if (first?.type !== "text") return r;
-    // As data: the actions before the held one, and what the held one did (ran after the user's yes, or not).
-    const after = r.structuredContent as ActOutput | undefined;
-    const merged = after && data((): ActOutput => ({ ...after, ran: (box.ran ?? 0) + after.ran, total, stopped: after.stopped ?? box.stopped }));
-    return withData({ ...r, content: [{ ...first, text: `${box.head}\n\n${first.text}` }, ...r.content.slice(1)] }, merged);
   }
 
   server.registerTool(
     "sap_act",
     {
       title: "Act on the SAP screen",
-      description: `Use to enter values, choose controls, press keys or open a transaction in the current or a second SAP session. Returns the resulting screen. ${policy.write === "off" ? "Actions that may write are refused." : policy.write === "on" ? "Actions that may write run without confirmation." : "Actions that may write require user confirmation."}`,
+      description: `Use to enter values, choose controls, press keys or open a transaction in the current or a second SAP session. Returns the resulting screen. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
       // Loose: "action":{...}, the older shape of one action, still works (clients and recordings that send it), and so do "timing" and other keys an action passes on.
       inputSchema: z
         .object({
@@ -1287,7 +1177,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           return openRequestedSession(raw, input.newSession.toUpperCase());
         }
         return act(raw, input, actions, action, full, extra);
-      }).then(confirmNotice),
+      }).then(removedNotice),
   );
 
   /** sap_act, once the session reference is settled. */

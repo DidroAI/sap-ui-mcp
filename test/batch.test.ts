@@ -14,16 +14,17 @@ import { parseScreen } from "../src/record/screen.js";
 import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
 
-async function setup(env: Record<string, string> = {}, elicit?: "accept" | "decline") {
+/** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` collects it). */
+async function setup(env: Record<string, string> = {}, canAsk = false) {
   const sap = new FakeSap();
   const dir = await mkdtemp(join(tmpdir(), "sapbatch-"));
   const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
-  const client = new Client({ name: "test", version: "0" }, { capabilities: elicit ? { elicitation: {} } : {} });
+  const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
   const asked: string[] = [];
-  if (elicit)
+  if (canAsk)
     client.setRequestHandler(ElicitRequestSchema, async (request) => {
       asked.push((request.params as { message: string }).message);
-      return { action: elicit };
+      return { action: "accept" as const };
     });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -290,32 +291,25 @@ describe("a batch and the guard: each action has its own decision", () => {
     expect(r.text).toContain("SCREEN 200");
   });
 
-  test("confirm, with a client that cannot ask the user: the save is refused and ends the batch", async () => {
-    const { sap, batch } = await setup({ SAP_WRITE: "confirm" });
+  test("SAP_WRITE=confirm (removed, read as off): the save is refused, ends the batch and says confirm was removed", async () => {
+    const { sap, batch } = await setup({ SAP_WRITE: "confirm" }, true);
     const r = await batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }, { ...SAVE, unseen: true }, { do: "okcode", value: "/nZA03", expect: { transaction: "ZA03" } }]);
     expect(r.error).toBe(true);
-    expect(r.text.split("\n")[0]).toStartWith('Ran 3 of 5 actions. Stopped: action 4 ({"do":"key","key":11}) was refused: this action may write to SAP (key 11: Save) and writing is set to confirm, but this client cannot ask the user');
+    expect(r.text.split("\n")[0]).toStartWith('Ran 3 of 5 actions. Stopped: action 4 ({"do":"key","key":11}) was refused: this action may write to SAP (key 11: Save) and writes are off.');
+    expect(r.text.split("\n")[0]).toContain("SAP_WRITE=confirm was removed and now means off");
     expect(r.text.split("\n")[0]).toEndWith("Action 5 did not run.");
-    expect(r.text).not.toContain("token");
     expect(sap.orders.size).toBe(1);
     expect(dos(sap)).toEqual(["okcode", "set", "key 0"]);
-    expect(r.text).toContain("SCREEN 200");
   });
 
-  test("confirm, with a client that asks the user: one question, for the save only; what follows it does not run", async () => {
-    const { sap, batch, asked } = await setup({ SAP_WRITE: "confirm" }, "accept");
+  test("writes on (the default): the save runs in the batch with no question, and the batch goes on after it", async () => {
+    const { sap, batch, asked } = await setup({ SAP_WRITE: "" }, true);
     const r = await batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }, { ...SAVE, unseen: true }, { do: "okcode", value: "/nZA03" }]);
-    expect(asked.length).toBe(1);
-    expect(asked[0]).toContain('Action: {"do":"key","key":11}');
-    expect(r.text).toContain("S: Order 5001 has been saved");
-    expect(r.text.split("\n")[0]).toEndWith("Action 5 did not run.");
-    expect(sap.transaction).toBe("ZA01");
-
-    const no = await setup({ SAP_WRITE: "confirm" }, "decline");
-    const d = await no.batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }, { ...SAVE, unseen: true }]);
-    expect(d.text.split("\n")[0]).toBe('Ran 3 of 4 actions. Stopped: action 4 ({"do":"key","key":11}) may write and waits for the user\'s yes.');
-    expect(d.text).toContain("Not run: the user declined");
-    expect(no.sap.orders.size).toBe(1);
+    expect(r.error).toBe(false);
+    expect(asked).toEqual([]);
+    expect(r.text.split("\n")[0]).toBe("Ran 5 actions.");
+    expect(sap.orders.size).toBe(2);
+    expect(sap.transaction).toBe("ZA03");
   });
 
   test("what needs no screen to be refused is refused before anything runs", async () => {

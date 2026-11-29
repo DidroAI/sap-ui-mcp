@@ -814,13 +814,13 @@ export class DiagDriver implements Driver {
     // An id that names nothing here is said as such, with the closest ids, not refused as a write the guard cannot see.
     if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do) && !((action.row !== undefined || action.node !== undefined) && namedControl(s, action.id)))
       throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? "")));
-    // Something SAP greys out is refused here, before the guard could ask the user to confirm it.
+    // Something SAP greys out is refused here, in assess: before the guard rates it.
     const grey = greyedRefusal(s, action, target);
     if (grey) throw new ActionError(grey);
-    // focus, f4, set or check where their first click would press, tick or open something: refused, not confirmed.
+    // focus, f4, set or check where their first click would press, tick or open something: refused.
     const misuse = target && !((action.row !== undefined || action.node !== undefined) && namedControl(s, action.id)) ? plainMisuse(action, target) : undefined;
     if (misuse) throw new ActionError(misuse);
-    // A key the input host cannot type: refused here, not after the user confirmed it.
+    // A key the input host cannot type: refused here, before the guard rates it.
     const vkey = action.do === "key" ? vkeyNumber(action.key ?? action.value) : target?.kind === "key" ? target.key.vkey : undefined;
     const untyped = vkey === undefined ? undefined : untypedKey(vkey);
     if (untyped) throw new ActionError(untyped);

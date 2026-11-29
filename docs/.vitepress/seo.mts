@@ -117,7 +117,7 @@ export function writeLlmsTxt(config: SiteConfig<DefaultTheme.Config>, o: { name:
   const intro = [
     `# ${o.name}`,
     "",
-    `> sap-ui-automation (npm, MIT, version ${o.version}) is an MCP server, a CLI and an SDK that let an AI agent see and interact with the SAP screens open on the user's machine: SAP GUI for Windows (through SAP GUI scripting, or the experimental network reader), SAP GUI for HTML (Web GUI) and SAP Fiori in Chrome. Each action that may write to SAP waits for the user's yes (SAP_WRITE=confirm, the default); SAP_WRITE=off makes it read-only. The server never logs on and never sees a password. Not affiliated with SAP SE.`,
+    `> sap-ui-automation (npm, MIT, version ${o.version}) is an MCP server, a CLI and an SDK that let an AI agent see and interact with the SAP screens open on the user's machine: SAP GUI for Windows (through SAP GUI scripting, or the experimental network reader), SAP GUI for HTML (Web GUI) and SAP Fiori in Chrome. It acts under the user's SAP authorisations; actions that may write run by default (SAP_WRITE=on), and SAP_WRITE=off makes it read-only. The server never logs on and never sees a password. Not affiliated with SAP SE.`,
     "",
     "Ways to connect:",
     "",

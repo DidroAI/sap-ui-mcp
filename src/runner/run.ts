@@ -304,8 +304,8 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const outputDir = join(config.outputDir, retry ? `${slugDir}-retry${retry}` : slugDir);
   const info: TestInfo = { title: p.test.title, titlePath: p.titlePath, file: p.test.file, project: p.project?.name, retry, outputDir, timeout };
   const { screenshots, lock: lockUse } = use;
-  // Only what UseOptions names reaches connect: a test's test.use({ onConfirm, allowLogoff, allowSystems, env })
-  // would undo the clamp (a test has nobody to ask, and its policy is the server's).
+  // Only what UseOptions names reaches connect: a test's test.use({ allowLogoff, allowSystems, env })
+  // would undo the clamp (its policy is the server's).
   const connectUse: Pick<ConnectOptions, (typeof PASSED)[number]> = {};
   for (const k of PASSED) if (use[k] !== undefined) Object.assign(connectUse, { [k]: use[k] });
   const lockMode: LockMode = locking.mode ?? lockUse ?? "verify";

@@ -77,8 +77,8 @@ An `okcode` that opens a transaction (`/nVA03`) needs no `expect`: the
 batch goes on into that transaction's first screen, so one call can open
 the transaction and fill its first screen.
 
-The batch ends before the next action when an action fails, is refused or
-needs the user's yes (`SAP_WRITE=confirm`: it is asked about on its own); when a popup opens, the status bar shows E, W or
+The batch ends before the next action when an action fails or is
+refused; when a popup opens, the status bar shows E, W or
 A, or the screen changes, unless `expect` names it; when `expect` is not
 met; and when SAP is still working. An unknown key in `expect`, an entry
 that is not a valid action, or a `/o...` command refuses the whole batch
@@ -415,6 +415,5 @@ cannot classify is treated as a write.
 | Rows per `sap_look` with `rows` | 200 |
 | Rows with `cols` and no `rows` | 50 (rows 0 to 49) |
 | Compact view | rows of the longest controls cut beyond 20,000 characters |
-| Client confirmation dialog | five minutes to answer |
 | New session after `/o` | looked for during 5 s |
 | Repair actions per step | 4 |

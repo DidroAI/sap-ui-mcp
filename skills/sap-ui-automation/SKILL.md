@@ -30,6 +30,6 @@ If the intended system has no open session, use `sap_systems` and `sap_logon` wh
 
 ## Writes and recovery
 
-Follow the user's configured write mode. Under `confirm`, the client handles the approval request. Under `off`, flagged writes are refused. Under `on`, perform only the change the user requested. For a requested save, use `sap_act` with `{"do":"key","key":"Save"}` and report the resulting document number or SAP message.
+Follow the user's configured write mode. Under `off`, actions that may write are refused. Under `on`, the default, they run: perform only the change the user requested. For a requested save, use `sap_act` with `{"do":"key","key":"Save"}` and report the resulting document number or SAP message.
 
 After a refusal or timeout, inspect the outcome before retrying. A submitted write may still finish. Report any unsaved edits or lock, respect the write setting, and discard only input you own or the user authorized you to discard.

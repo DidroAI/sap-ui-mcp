@@ -18,6 +18,16 @@ change the tools or the view format.
 
 ### Changed
 
+- **`SAP_WRITE=on` is the default**: actions that may write run unless you set
+  `off` (read-only). The test runner, `sap_replay` and MCP workflow runs follow
+  it, so they write by default too. `sap_act`, `sap_replay` and
+  `sap_workflow_run` are marked destructive by default, so clients that ask
+  before each destructive call (Codex) ask before each of them.
+- `SAP_WRITE=confirm` still starts, read as `off`: no write runs for someone
+  who chose to be asked. The server's first answer, its log and each write
+  refusal say how to allow writes (`on`) or drop the note (`off`).
+- SDK code that passes `onConfirm` or `write: "confirm"` gets an error from
+  `connect()` that says what to use instead.
 - MCP workflows on separate sessions can run concurrently. A host-enforced
   120-second deadline covers module loading, execution and teardown.
 - Discover editable workflows with `sap_library`, save with `sap_workflow_save`
@@ -30,14 +40,18 @@ change the tools or the view format.
 - Docs, CLI help and agent skills use `sap-ui-automation` for shell commands.
 - Chrome extension 0.4.4: named SAP UI MCP, with the new icon.
 
+### Removed
+
+- **Confirm mode.** `SAP_WRITE` has two values, `on` and `off`. The server no
+  longer asks before a write (MCP elicitation), and the SDK's `onConfirm` and
+  `ConfirmRequest` are gone. Your SAP authorisations and the system you point
+  the agent at are the boundary; the client's own tool approval is the only
+  question before a write.
+
 ### Fixed
 
-- SDK: a yes from `onConfirm` holds only for the screen it was asked on, as
-  `sap_act`'s confirmation does. After the yes the session is read again,
-  and the action runs only if the session, its transaction, title, screen
-  and popups, what the action does, and the actions run so far are still
-  what was asked about; otherwise nothing is sent and it throws `Refused`.
-  Only `true` from `onConfirm` is a yes.
+- In extension mode, the side panel learns the agent's name when the client
+  connects: the server log's confirm note no longer replaced that handler.
 
 ## 0.5.1
 

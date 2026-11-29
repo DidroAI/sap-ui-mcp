@@ -62,8 +62,8 @@ then work from that same object.
    refused transaction only a command that leaves it is accepted.
 4. **Assess.** The surface classifies the action as read, navigate or
    commit, from the screen as it is now.
-5. **Decide.** The guard refuses it, holds it for your yes, or lets it run,
-   from `SAP_WRITE` and the other settings ([Safety model](safety.md)).
+5. **Decide.** The guard refuses it or lets it run, from `SAP_WRITE` and
+   the other settings ([Safety model](safety.md)).
 6. **Act**, and wait for SAP to answer.
 7. **Check where it led.** A menu entry, a favourite or a double-click in a
    tree can open a transaction without a command: the server reads the
@@ -97,9 +97,8 @@ answers once, with what ran and the screen after the last one:
 The server reads the screen after each action and ends the batch before
 the next one when:
 
-- an action fails, is refused by the guard, or waits for your
-  confirmation (each action has its own guard decision, as if it were sent
-  alone; the actions after a held one do not run);
+- an action fails or is refused by the guard (each action has its own
+  guard decision, as if it were sent alone);
 - a popup opened;
 - the status bar shows an error, a warning or a termination;
 - the screen is another one (transaction, program or screen number);

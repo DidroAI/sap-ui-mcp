@@ -5,8 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { policyFromEnv } from "../src/core/guard.js";
+import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
 import { type Action, ActionError, type Assessment } from "../src/core/types.js";
 import { goOnText } from "../src/record/tools.js";
 import { mkdtempSync } from "node:fs";
@@ -14,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { codeFromEnv, createServer, type ServerOptions, withNextStep } from "../src/server.js";
-import { confirmLogNote } from "../src/stdio.js";
+import { confirmRemovedLogNote } from "../src/stdio.js";
 import { FakeSurface } from "./fakes.js";
 
 /** Save (key 11) commits; everything else navigates. */
@@ -54,10 +53,9 @@ describe("tools/list", () => {
     for (const name of ["sap_act", "sap_replay"]) expect([name, of(name).destructiveHint]).toEqual([name, true]);
     expect([of("sap_use").readOnlyHint, of("sap_use").idempotentHint]).toEqual([true, true]);
   });
-  test("acting is destructive only when a write or a log off can run without the server asking", async () => {
-    // Under confirm (the default) the server asks before each write itself: the client need not ask before each call.
+  test("acting is destructive when a write or a log off can run: by default, the client's approval is the question", async () => {
     for (const [env, want] of [
-      [{}, false],
+      [{}, true],
       [{ SAP_WRITE: "confirm" }, false],
       [{ SAP_WRITE: "off" }, false],
       [{ SAP_WRITE: "confirm", SAP_ALLOW_LOGOFF: "on" }, true],
@@ -205,33 +203,27 @@ describe("sap_act's input: flat, with the older action object as an alias", () =
 });
 
 describe("error answers say what to do next", () => {
-  test("a write under confirm, with a client that cannot ask: refused, nothing ran, what the user can do", async () => {
+  test("SAP_WRITE=confirm, removed: the first answer and the refusal say it means off now, and how to allow writes", async () => {
     const { surface, call } = await setup({ SAP_WRITE: "confirm" });
     surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02" }, { assess });
+    const look = await call("sap_look");
+    expect(look.text).toStartWith(`NOTE: ${CONFIRM_REMOVED}`);
     const r = await call("sap_act", { do: "key", key: 11 });
     expect(r.error).toBe(true);
-    for (const w of ["cannot ask the user", "Nothing ran", "do not look for another way", "SAP_WRITE=on", "MCP elicitation"]) expect([w, r.text.includes(w)]).toEqual([w, true]);
+    for (const w of ["writes are off", "do not look for another way", "SAP_WRITE=on to allow writes"]) expect([w, r.text.includes(w)]).toEqual([w, true]);
+    expect(r.text).not.toContain("elicitation");
     expect(surface.acts()).toEqual([]);
   });
-  test("by default (confirm, never chosen), a client that cannot ask gets the write refused, and how to get writes or go read-only", async () => {
+  test("by default (never chosen) a write runs", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02" }, { assess });
-    const look = await call("sap_look");
-    expect(look.text).toStartWith("NOTE: writing is set to confirm, and this client cannot ask the user");
-    const r = await call("sap_act", { do: "key", key: 11 });
-    expect(r.error).toBe(true);
-    for (const w of ["writing is set to confirm", "cannot ask the user", "Nothing ran", "use a client that asks", "SAP_WRITE=on on a test system", "SAP_WRITE=off makes the server read-only"])
-      expect([w, r.text.includes(w)]).toEqual([w, true]);
-    expect(surface.acts()).toEqual([]);
+    expect((await call("sap_look")).text).not.toContain("NOTE:");
+    expect((await call("sap_act", { do: "key", key: 11 })).error).toBe(false);
+    expect(surface.acts()).toEqual([{ do: "key", key: 11 }]);
   });
-  test("the server log says once that a client that cannot ask gets writes refused, and how to get writes or silence it", () => {
-    const unset = confirmLogNote({}, false) ?? "";
-    expect(unset).toContain("SAP_WRITE is confirm (the default)");
-    for (const w of ["will be refused", "use a client that supports elicitation", "SAP_WRITE=on on a test system", "SAP_WRITE=off to make the server read-only"]) expect([w, unset.includes(w)]).toEqual([w, true]);
-    expect(confirmLogNote({ SAP_WRITE: "confirm" }, false)).toContain("SAP_WRITE=confirm, but");
-    expect(confirmLogNote({}, true)).toBeUndefined();
-    expect(confirmLogNote({ SAP_WRITE: "off" }, false)).toBeUndefined();
-    expect(confirmLogNote({ SAP_WRITE: "on" }, false)).toBeUndefined();
+  test("the server log says once that confirm was removed and means off, and how to allow writes", () => {
+    expect(confirmRemovedLogNote({ SAP_WRITE: "confirm" })).toBe(`sap-ui-automation: ${CONFIRM_REMOVED}`);
+    for (const env of [{}, { SAP_WRITE: "" }, { SAP_WRITE: "off" }, { SAP_WRITE: "on" }]) expect(confirmRemovedLogNote(env)).toBeUndefined();
   });
   test("a write refused with writing off: tell the user, do not look for another way", async () => {
     const { surface, call } = await setup({ SAP_WRITE: "off" });
@@ -242,20 +234,6 @@ describe("error answers say what to do next", () => {
     // How to leave so the lock is released (live 2026-11-20: VA02 and MM02 were left open and locked).
     expect(r.text).toContain('leave without saving to release the lock. Use {"do":"okcode","value":"/n"}');
     expect(r.text).toContain("stay on the screen and ask the user");
-  });
-  test("a declined confirmation says to stop", async () => {
-    const surface = new FakeSurface("webgui");
-    surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02" }, { assess });
-    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "confirm" }), surfaces: [surface] });
-    const client = new Client({ name: "test", version: "0" }, { capabilities: { elicitation: {} } });
-    client.setRequestHandler(ElicitRequestSchema, async () => ({ action: "decline" }));
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(a), client.connect(b)]);
-    const r = (await client.callTool({ name: "sap_act", arguments: { do: "key", key: 11 } })) as { content: { text: string }[] };
-    expect(r.content[0]?.text).toContain("the user declined");
-    expect(r.content[0]?.text).toContain("Stop here: do not retry it");
-    expect(r.content[0]?.text).toContain('{"do":"okcode","value":"/n"}');
-    expect(surface.acts()).toEqual([]);
   });
   test('"read-only" and "does not scroll" add the next step, with the screen', async () => {
     for (const message of ["ctxtVBAK-VKORG is read-only.", "tblX does not scroll."]) {
@@ -299,7 +277,7 @@ describe("structuredContent: SAP_STRUCTURED=on only", () => {
   });
 
   test("sap_act: ran, total, the screen and the status bar, no control list", async () => {
-    const { call } = await make(true);
+    const { call } = await make(true, { SAP_WRITE: "off" });
     const one = await call("sap_act", { do: "set", id: "ctxtVBAK-VBELN", value: "4711" });
     expect(one.structured).toEqual({ ran: 1, total: 1, screen: { transaction: "VA02", program: "SAPMV45A", number: "4001", title: "Change Standard Order 4711" }, status: { type: "S", text: "Ready" } });
     const batch = await call("sap_act", { actions: [{ do: "set", id: "ctxtVBAK-VBELN", value: "1" }, { do: "key", key: 0 }] });

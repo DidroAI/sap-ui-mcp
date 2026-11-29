@@ -108,18 +108,25 @@ describe("init", () => {
 
   test("the answers shape the files and pick the clients", async () => {
     mkdirSync(join(home, ".cursor"));
-    const answers = ["webgui, fiori", "ABA/800", "confirm", "cursor"];
+    const answers = ["webgui, fiori", "ABA/800", "on", "cursor"];
     const asked: string[] = [];
     const r = await init({ ...base(), ask: async (q) => (asked.push(q), answers.shift() ?? "") });
     expect(asked.length).toBe(4);
     expect(asked[3]).toContain("found: cursor");
-    expect(r.answers).toEqual({ surfaces: ["webgui", "fiori"], system: "ABA/800", write: "confirm", clients: ["cursor"] });
+    expect(r.answers).toEqual({ surfaces: ["webgui", "fiori"], system: "ABA/800", write: "on", clients: ["cursor"] });
     const config = read(join(cwd, "sap.config.ts"));
     expect(config).toContain('system: "ABA/800"');
-    expect(config).toContain('write: "confirm"');
+    expect(config).toContain('write: "on"');
+    expect(asked[2]).toContain("Write mode (off, on)");
     expect(existsSync(join(cwd, ".cursor", "rules", "sap-ui-automation.mdc"))).toBe(true);
     expect(existsSync(join(cwd, ".claude"))).toBe(false);
     expect(json(join(home, ".cursor", "mcp.json")).mcpServers["sap-ui-automation"].command).toBeString();
+  });
+
+  test("confirm, a removed mode, is not an answer: the default (off) stays", async () => {
+    const answers = ["", "", "confirm", ""];
+    const r = await init({ ...base(), ask: async () => answers.shift() ?? "" });
+    expect(r.answers.write).toBe("off");
   });
 
   test("Enter keeps every default", async () => {

@@ -31,10 +31,7 @@ export interface UseOptions {
   system?: string;
   /** Any session reference `sap_sessions` accepts. */
   session?: string;
-  /**
-   * Actions that may write: "off" refuses, "on" runs. "confirm", the default (SAP_WRITE, else confirm),
-   * refuses too: a test has nobody to ask. Writes run only under "on".
-   */
+  /** Actions that may write: "on" runs them (the default: SAP_WRITE, else on), "off" refuses them. */
   write?: WriteMode;
   allowTcodes?: string[];
   blockTcodes?: string[];

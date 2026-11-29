@@ -44,7 +44,7 @@ Rules for the whole task:
    - the version (npx -y sap-ui-automation --version) and the agents setup changed;
    - each doctor area with ✓ or ✗, and what is still left for me to do;
    - whether I have to restart this agent (or other agents) to get the MCP tools;
-   - the effective write mode. Under confirm the server requests approval for flagged writes. CLI refuses them, interactive clients may prompt, and Codex Full Access can accept automatically. SAP_WRITE=off refuses flagged writes.
+   - the effective write mode: on (the default) lets actions that may save, post or delete run, with my client's own tool approval as the only question; SAP_WRITE=off refuses them.
 ```
 
 After the restart, try: *"Look at my SAP screen and tell me which fields

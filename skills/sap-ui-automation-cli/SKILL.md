@@ -50,8 +50,8 @@ find an id, read values or see a list.
 5. **Report** what you read or saved, with the document number from the
    status bar.
 
-A list ends at the first surprise: a failure, a popup, an E/W/A status, a
-held write, or another screen (unless the next action's id is on it and it
+A list ends at the first surprise: a failure, a refusal, a popup, an E/W/A
+status, or another screen (unless the next action's id is on it and it
 does not write). `okcode /n<tcode>` and `open` go on into the screen they
 open. To go on through a screen you know comes, add
 `"expect":{"screen":"4001"}` to the step (`{"screen":"*"}`: any screen). A
@@ -144,12 +144,12 @@ tab can disrupt work. On desktop, use an available session or another logon.
 Saving, posting, releasing and deleting change the system for real. The
 user's `SAP_WRITE` setting decides what happens:
 
-- **confirm** (default) and **off** (read-only): the action is refused.
-  The CLI cannot ask the user, so confirm refuses here too. Tell the user what you would
+- **on** (default): the action runs, and the user's approval of your
+  command is the check. Only perform a save the user requested. Afterwards
+  say what you saved, with the document number.
+- **off** (read-only): the action is refused. Tell the user what you would
   have saved and whether the document may be locked. Discard only your own
   disposable input or edits the user authorized you to discard.
-- **on**: the action runs, and the user's approval of your command is the
-  check. Only perform a save the user requested. Afterwards say what you saved, with the document number.
 
 Save with `sap-ui-automation act key 11` on every surface (in Web GUI the CLI presses
 the toolbar's Save button for it).

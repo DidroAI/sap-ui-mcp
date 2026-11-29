@@ -9,10 +9,16 @@
 import type { Action, Assessment, SessionInfo } from "./types.js";
 
 /**
- * confirm (default): each commit runs after the user's yes, asked through the client (MCP elicitation) or a
- * script's onConfirm; refused where nobody can be asked. off: read-only, every commit refused. on: commits run.
+ * on (default): commits run; the client's own tool approval is the only question. off: read-only, every
+ * commit refused. SAP authorisations and the system the agent works in are the boundary (docs/security.md).
  */
-export type WriteMode = "off" | "confirm" | "on";
+export type WriteMode = "off" | "on";
+
+/**
+ * Said where a write is refused because SAP_WRITE is "confirm": that mode (each write waiting for the user's
+ * yes) was removed, and the setting reads as off, so nobody who chose to be asked starts writing unasked.
+ */
+export const CONFIRM_REMOVED = "SAP_WRITE=confirm was removed and now means off. Set SAP_WRITE=on to allow writes, or off to drop this note.";
 
 export interface Policy {
   write: WriteMode;
@@ -26,6 +32,8 @@ export interface Policy {
    * session of the user, and nothing more can be done until the user logs on again.
    */
   allowLogoff?: boolean;
+  /** SAP_WRITE was "confirm", now read as off: refusals say so (CONFIRM_REMOVED). */
+  confirmRemoved?: boolean;
 }
 
 const list = (v: string | undefined) =>
@@ -55,12 +63,15 @@ export function checkedList(name: string, entries: string[], kind: "tcode" | "sy
 
 export function policyFromEnv(env: Record<string, string | undefined> = process.env): Policy {
   // An empty value counts as unset: clients such as Claude Desktop pass "" for a setting left blank.
-  const w = (env.SAP_WRITE?.trim() || "confirm").toLowerCase();
-  if (w !== "off" && w !== "confirm" && w !== "on") throw new Error(`SAP_WRITE must be off, confirm or on (got "${env.SAP_WRITE}")`);
+  const w = (env.SAP_WRITE?.trim() || "on").toLowerCase();
+  // Configs written for confirm mode (and Claude Desktop's stored setting) keep starting, read-only.
+  const confirmRemoved = w === "confirm";
+  if (w !== "off" && w !== "on" && !confirmRemoved) throw new Error(`SAP_WRITE must be on or off (got "${env.SAP_WRITE}")`);
   const off = (env.SAP_ALLOW_LOGOFF?.trim() || "off").toLowerCase();
   if (off !== "off" && off !== "on") throw new Error(`SAP_ALLOW_LOGOFF must be off or on (got "${env.SAP_ALLOW_LOGOFF}")`);
   return {
-    write: w,
+    write: confirmRemoved ? "off" : w,
+    ...(confirmRemoved ? { confirmRemoved } : {}),
     allowLogoff: off === "on",
     allowSystems: checkedList("SAP_ALLOW_SYSTEMS", list(env.SAP_ALLOW_SYSTEMS), "system"),
     allowTcodes: checkedList("SAP_ALLOW_TCODES", list(env.SAP_ALLOW_TCODES)),
@@ -191,10 +202,7 @@ export const LEAVE_UNSAVED =
 export const LEAVE_UNSAVED_FIORI =
   'Preserve pre-existing drafts and edits. If you are unsure what leaving would discard, stay on the page and ask the user. Use "Discard Draft" only for a draft you created whose contents are entirely your own disposable input. For a non-draft page, use Back or {"do":"open","app":"#Shell-home"} only if any input lost is your own and disposable.';
 
-export type Verdict =
-  | { run: true }
-  | { run: false; refused: string }
-  | { run: false; confirm: string };
+export type Verdict = { run: true } | { run: false; refused: string };
 
 /**
  * A commit only because the server cannot tell what the action does, not because anything says it writes:
@@ -222,32 +230,31 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   }
   if (assessment.risk !== "commit") return { run: true };
   if (policy.write === "on") return { run: true };
-  if (policy.write === "confirm") return { run: false, confirm: assessment.reason };
+  const how = policy.confirmRemoved ? CONFIRM_REMOVED : "Only the user can allow writes (SAP_WRITE=on).";
   // The server could not tell what the action does (a key with no button, an id the view does not show):
   // no write was meant, and one the server can read may well run. Said so, not as a write to give up on.
   if (unknownEffect(assessment))
     return {
       run: false,
-      refused: `nothing was sent: ${assessment.reason}, and with writes off only what the server can judge runs. Look at the screen again (sap_look) and use the id of the button, link or row you mean as it shows it, or a key that has a button there; navigation and display functions it can read run with writes off. Only the user can allow writes (SAP_WRITE=confirm or on).`,
+      refused: `nothing was sent: ${assessment.reason}, and with writes off only what the server can judge runs. Look at the screen again (sap_look) and use the id of the button, link or row you mean as it shows it, or a key that has a button there; navigation and display functions it can read run with writes off. ${how}`,
     };
   // The second refusal in a session says the rule in one line: the agent has read the whole text once
   // (600 characters on every refusal, live 2026-11-23).
   if (again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : "/n"}). If unsure, stay and ask. Do not retry.`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
     };
   return {
     run: false,
-    refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user what you would have saved; do not look for another way. ${fiori ? LEAVE_UNSAVED_FIORI : LEAVE_UNSAVED} Only the user can allow writes (SAP_WRITE=confirm or on).`,
+    refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user what you would have saved; do not look for another way. ${fiori ? LEAVE_UNSAVED_FIORI : LEAVE_UNSAVED} ${how}`,
   };
 }
 
 /**
- * The destructiveHint of the tools that act: true only when a write or a log off can run without the
- * server asking the user first (SAP_WRITE=on, or SAP_ALLOW_LOGOFF=on). Under confirm the server asks
- * before each write itself (and refuses it when it cannot ask); under off it refuses every write.
- * Clients such as Codex ask before each call of a tool marked destructive: a question per navigation.
+ * The destructiveHint of the tools that act: true when a write or a log off can run (SAP_WRITE=on, the
+ * default, or SAP_ALLOW_LOGOFF=on); under off every write is refused. The client's tool approval is then
+ * the question before a write: clients such as Codex ask before each call of a tool marked destructive.
  */
 export function mayDestroy(policy: Policy): boolean {
   return policy.write === "on" || policy.allowLogoff === true;

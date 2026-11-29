@@ -26,8 +26,7 @@ Before 1.0, only the latest published version gets fixes.
 
 ## What we want to hear about
 
-- an action that writes to SAP while `SAP_WRITE=off`, or without the yes
-  that `SAP_WRITE=confirm` asks for;
+- an action that writes to SAP while `SAP_WRITE=off`;
 - a way round `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES`,
   `SAP_ALLOW_ORIGINS` or `SAP_ALLOW_LOGOFF`;
 - typing into a password field, acting on a logon screen, or a password
@@ -119,11 +118,12 @@ has no server side, and no account.
 
 ### Mitigations
 
-- **Each write waits for your yes by default.** Each surface classifies an
-  action as read, navigate or commit before it runs, and fails closed:
-  anything not known to be safe is a commit. Commits are asked about in
-  your MCP client (`SAP_WRITE=confirm`, the default; refused when the
-  client cannot ask), refused (`off`: read-only), or allowed (`on`).
+- **Writes can be turned off.** Each surface classifies an action as
+  read, navigate or commit before it runs, and fails closed: anything not
+  known to be safe is a commit. Commits run (`SAP_WRITE=on`, the default)
+  or are refused (`off`: read-only). Under `on`, `sap_act` is marked
+  destructive, so clients that ask before each destructive call (Codex)
+  ask before each one.
 - **Where:** allow lists of systems and clients (`SAP_ALLOW_SYSTEMS`), of
   browser origins (`SAP_ALLOW_ORIGINS`), and allow and block lists of
   transactions (`SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES`), checked on every
@@ -134,9 +134,6 @@ has no server side, and no account.
   `SAP_ALLOW_LOGOFF=on`, also with `SAP_WRITE=on`.
 - **Logons:** password fields cannot be typed into, and nothing runs on a
   logon screen.
-- **Confirmations** are bound to the session, system, client, transaction,
-  window title and action, checked again before the action runs, used once,
-  and expire after ten minutes.
 - **Chrome:** the server attaches only to a Chrome that announces remote
   debugging in its own profile, or to the endpoint you name. It does not
   try port 9222 on its own. It lists only http and https tabs it recognises
@@ -160,23 +157,23 @@ SAP's own authorisations.
   on the safe list can still write. **Execute (F8)** counts as navigate,
   and a report started with it can update the database. Put such programs
   in `SAP_BLOCK_TCODES`.
-- **Confirm mode needs a client that asks you.** With `SAP_WRITE=confirm`
-  the server asks you through the MCP client (elicitation); a client that
-  cannot ask gets every write refused. Codex in Full Access mode accepts
-  the question without showing it: use `off` there. With `SAP_WRITE=on`, the only check
-  left is your client's own approval of each `sap_act` call, which you
-  configure in the client. The agent CLI asks
-  nothing itself.
+- **The server asks nothing before a write.** With `SAP_WRITE=on`, the
+  default, the only check left is your client's own approval of each
+  `sap_act` call, which you configure in the client. A client that
+  approves everything (Codex Full Access) asks nothing, and the agent CLI
+  asks nothing itself. `off` is a safety net for agent mistakes: for
+  read-only work on production, use an SAP user with display
+  authorisations only.
 - **An agent with a shell can widen its own settings.** The settings are
   environment variables: an agent that runs shell commands can start the
-  agent CLI with `SAP_WRITE=on` in front of the command. The bundled skills
+  agent CLI with `SAP_WRITE=on` in front of the command, and undo your
+  `off`. The bundled skills
   forbid it, but only your approval of each command stops it.
 - **A write runs only on the screen the agent was last shown.** When SAP
   has moved on, the write does not run and the agent gets the current
   screen; a write that did not run tells the agent to leave the
   transaction without saving, so SAP releases the document's lock.
-- **Not tried live yet:** confirm mode on Fiori and SAP GUI for Windows
-  (it was tried on Web GUI), and writes through the network reader.
+- **Not tried live yet:** writes through the network reader.
 - **What the agent reads leaves the server.** Screen content goes to your
   MCP client and the model behind it. The guard does not stop the agent
   from passing what it read to other tools it has (a web search, a file

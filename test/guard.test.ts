@@ -1,32 +1,48 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
-import { commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../src/core/guard.js";
+import { CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../src/core/guard.js";
 
 describe("guard", () => {
-  test("writes wait for the user's yes by default (confirm)", () => {
-    for (const env of [{}, { SAP_WRITE: "" }, { SAP_WRITE: " " }]) {
+  test("writes run by default (on); an empty setting is unset", () => {
+    for (const env of [{}, { SAP_WRITE: "" }, { SAP_WRITE: " " }, { SAP_WRITE: "ON" }]) {
       const p = policyFromEnv(env);
-      expect(p.write).toBe("confirm");
-      expect(decide(p, { do: "key", key: 11 }, { risk: "commit", reason: "Save" })).toEqual({ run: false, confirm: "Save" });
+      expect(p.write).toBe("on");
+      expect(p.confirmRemoved).toBeUndefined();
+      expect(decide(p, { do: "key", key: 11 }, { risk: "commit", reason: "Save" })).toEqual({ run: true });
       expect(decide(p, { do: "set", id: "x", value: "1" }, { risk: "navigate", reason: "" })).toEqual({ run: true });
     }
+  });
+  test("confirm was removed: read as off, never as on, and each write refusal says so", () => {
+    for (const env of [{ SAP_WRITE: "confirm" }, { SAP_WRITE: " Confirm " }]) {
+      const p = policyFromEnv(env);
+      expect(p.write).toBe("off");
+      expect(p.confirmRemoved).toBe(true);
+      const refused = (v: ReturnType<typeof decide>) => (v.run ? "(ran)" : v.refused);
+      const first = refused(decide(p, { do: "key", key: 11 }, { risk: "commit", reason: "Save" }));
+      expect(first).toContain("writes are off");
+      expect(first).toContain(CONFIRM_REMOVED);
+      // The short second refusal says it too, and so does one for an action the server could not judge.
+      expect(refused(decide(p, { do: "key", key: 11 }, { risk: "commit", reason: "Save" }, true))).toContain(CONFIRM_REMOVED);
+      expect(refused(decide(p, { do: "key", key: 5 }, { risk: "commit", reason: "key 5 has no button, so what it does is unknown" }))).toContain(CONFIRM_REMOVED);
+      expect(decide(p, { do: "set", id: "x", value: "1" }, { risk: "navigate", reason: "" })).toEqual({ run: true });
+    }
+    expect(policyFromEnv({ SAP_WRITE: "off" }).confirmRemoved).toBeUndefined();
+  });
+  test("a write setting other than on or off is an error that names both", () => {
+    for (const w of ["yes", "ask", "true"]) expect(() => policyFromEnv({ SAP_WRITE: w })).toThrow(`SAP_WRITE must be on or off (got "${w}")`);
   });
   test("off is read-only: every write refused, navigation runs", () => {
     const p = policyFromEnv({ SAP_WRITE: "off" });
     expect(decide(p, { do: "key", key: 11 }, { risk: "commit", reason: "Save" })).toMatchObject({ run: false, refused: expect.stringContaining("writes are off") });
     expect(decide(p, { do: "set", id: "x", value: "1" }, { risk: "navigate", reason: "" })).toEqual({ run: true });
   });
-  test("mayDestroy (the destructiveHint): only when a write or a log off can run without the server asking", () => {
-    expect(mayDestroy(policyFromEnv({}))).toBe(false);
+  test("mayDestroy (the destructiveHint): when a write or a log off can run, as by default", () => {
+    expect(mayDestroy(policyFromEnv({}))).toBe(true);
     expect(mayDestroy(policyFromEnv({ SAP_WRITE: "confirm" }))).toBe(false);
     expect(mayDestroy(policyFromEnv({ SAP_WRITE: "off" }))).toBe(false);
     expect(mayDestroy(policyFromEnv({ SAP_WRITE: "on" }))).toBe(true);
     expect(mayDestroy(policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_LOGOFF: "on" }))).toBe(true);
     expect(mayDestroy(policyFromEnv({ SAP_ALLOW_LOGOFF: "on" }))).toBe(true);
-  });
-  test("confirm mode holds commits", () => {
-    const v = decide(policyFromEnv({ SAP_WRITE: "confirm" }), { do: "key", key: 11 }, { risk: "commit", reason: "Save" });
-    expect(v).toEqual({ run: false, confirm: "Save" });
   });
   test("okcode transactions follow allow and block lists", () => {
     expect(tcodeOf({ do: "okcode", value: "/nva01" })).toBe("VA01");
@@ -172,7 +188,8 @@ describe("a second write refusal in a session is one line", () => {
     const first = decide(policy, action, assessment);
     const again = decide(policy, action, assessment, true);
     if (first.run || !("refused" in first) || again.run || !("refused" in again)) throw new Error("not refused");
-    expect(first.refused).toContain("SAP_WRITE=confirm or on");
+    expect(first.refused).toContain("Only the user can allow writes (SAP_WRITE=on).");
+    expect(first.refused).not.toContain("SAP_WRITE=confirm");
     expect(again.refused).toContain("Preserve pre-existing edits");
     expect(again.refused).toContain("Discard only your own disposable input (/n)");
     expect(again.refused).toContain("If unsure, stay and ask");

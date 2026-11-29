@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import type { SessionInfo } from "../src/core/types.js";
 import { createServer } from "../src/server.js";
@@ -9,16 +8,15 @@ import { FakeSurface, type FakeSession } from "./fakes.js";
 
 const logon = { system: "AAA", client: "100", user: "TEST", url: "https://a.example.invalid/sap/bc/gui/sap/its/webgui" };
 
-async function open(configure: (s: FakeSession) => void, answer?: () => "accept" | "decline") {
+async function open(configure: (s: FakeSession) => void, write: "on" | "off" = "off") {
   const surface = new FakeSurface("webgui");
   surface.add({ ...logon, id: "source" }, { openWebGuiTab: async () => {
     const child = surface.add({ ...logon, id: "child", transaction: "VA03" });
     configure(child);
     return { id: "child", verified: true };
   } });
-  const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "confirm" }), structured: true });
-  const client = new Client({ name: "test", version: "1" }, { capabilities: answer ? { elicitation: { form: {} } } : {} });
-  if (answer) client.setRequestHandler(ElicitRequestSchema, async () => ({ action: answer() }));
+  const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: write }), structured: true });
+  const client = new Client({ name: "test", version: "1" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
   try {
@@ -59,23 +57,20 @@ test("redirect after dispatch cannot be reported as opening the requested transa
   expect(result.structuredContent).toMatchObject({ sessionOpen: { outcome: "needs_attention" } });
 });
 
-test("declining navigation never reports an already-matching transaction as opened", async () => {
-  const { result, actions } = await open(child => { child.assess = () => ({ risk: "commit", reason: "may write" }); }, () => "decline");
+test("a refused navigation never reports an already-matching transaction as opened", async () => {
+  const { result, actions } = await open(child => { child.assess = () => ({ risk: "commit", reason: "may write" }); });
   expect(actions).toEqual([]);
   expect(result.isError).toBe(true);
-  expect(result.structuredContent).toMatchObject({ ran: 0, stopped: { why: "declined" }, sessionOpen: { outcome: "needs_attention" } });
+  expect(result.structuredContent).toMatchObject({ sessionOpen: { outcome: "needs_attention" } });
 });
 
-test("client acceptance after a redirect cannot authorize a different origin", async () => {
-  let pending: FakeSession | undefined;
+test("with writes on, a redirect before the navigation runs still refuses it: another origin is never acted on", async () => {
   const { result, actions } = await open(child => {
-    pending = child;
-    child.assess = () => ({ risk: "commit", reason: "may write" });
-  }, () => {
-    if (!pending) throw new Error("Expected a pending navigation");
-    pending.info.url = "https://b.example.invalid";
-    return "accept";
-  });
+    child.assess = () => {
+      child.info.url = "https://b.example.invalid";
+      return { risk: "commit", reason: "may write" };
+    };
+  }, "on");
   expect(actions).toEqual([]);
   expect(result.structuredContent).toMatchObject({ sessionOpen: { outcome: "needs_attention" } });
 });

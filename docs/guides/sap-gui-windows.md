@@ -153,4 +153,4 @@ Windows.
   compilation 1 here, so the host reads control by control: a screen of
   about 430 controls (FB50 with its item table) takes about a second.
 - Safe and commit words are known in a handful of logon languages; in
-  others more actions are held ([Safety model](../concepts/safety.md)).
+  others more actions count as writes ([Safety model](../concepts/safety.md)).

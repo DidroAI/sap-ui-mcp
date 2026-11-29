@@ -12,15 +12,14 @@ Copilot CLI), or `.mcp.json` at the workspace root:
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "sap-ui-automation"],
-      "env": { "SAP_WRITE": "confirm" },
+      "env": { "SAP_WRITE": "on" },
       "tools": ["*"]
     }
   }
 }
 ```
 
-`confirm` makes VS Code ask you in the chat before each write (VS Code
-1.102 or later); `off` refuses writes.
+`on`, the default, lets actions that may write run; `off` refuses them.
 
 The editor's own format (`code --add-mcp`, `.vscode/mcp.json`) uses `servers`
 instead of `mcpServers`. More: [installation](../../docs/getting-started/installation.md#vs-code-github-copilot).
@@ -31,4 +30,4 @@ In Copilot Chat, Agent mode:
 
 - "Look at my SAP screen and list the required fields that are still empty."
 - "Open the Fiori app on my screen and describe the filters and the columns of the list."
-- With `"SAP_WRITE": "confirm"`: "Change the payment terms of customer 1000 in the open XD02 screen to 0001. Ask me before you save."
+- On a test system, with writes on: "Change the payment terms of customer 1000 in the open XD02 screen to 0001. Ask me before you save."
