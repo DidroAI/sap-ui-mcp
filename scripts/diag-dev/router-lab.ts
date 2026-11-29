@@ -154,8 +154,10 @@ async function check(name: string, fn: () => Promise<string>): Promise<boolean> 
 }
 
 function report(extra: Record<string, unknown>): number {
-  const file = join(tmpdir(), `diag-router-lab-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
-  writeFileSync(file, `${JSON.stringify({ mode, at: new Date().toISOString(), platform: `${process.platform} ${process.arch}`, runtime: process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node}`, results, ...extra }, null, 2)}\n`);
+  // A new folder only this user can open (mkdtemp: 0700), and the file 0600: a live report names SAP systems and windows.
+  const dir = mkdtempSync(join(tmpdir(), `diag-router-lab-${new Date().toISOString().replace(/[:.]/g, "-")}-`));
+  const file = join(dir, "report.json");
+  writeFileSync(file, `${JSON.stringify({ mode, at: new Date().toISOString(), platform: `${process.platform} ${process.arch}`, runtime: process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node}`, results, ...extra }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   const failed = results.filter((r) => r.result === "fail").length;
   console.log(`\n${results.filter((r) => r.result === "pass").length} passed, ${failed} failed, ${results.filter((r) => r.result === "skipped").length} skipped. Report: ${file}`);
   return failed ? 1 : 0;

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -374,8 +374,10 @@ describe("the daemon's life", () => {
     await Promise.all([step("a"), step("b")]);
     expect(order).toEqual(["a in", "a out", "b in", "b out"]);
     expect(existsSync(lock)).toBe(false);
-    // A lock left by a process that is gone is taken over.
+    // A lock left by a process that is gone (nobody touches it any more) is taken over.
     writeFileSync(lock, "999999999");
+    const then = new Date(Date.now() - 60_000);
+    utimesSync(lock, then, then);
     expect(await underLock(lock, async () => "ran")).toBe("ran");
   });
   test("calls made at the same time run one after the other, even on different sessions", async () => {
