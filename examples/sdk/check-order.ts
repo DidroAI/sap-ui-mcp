@@ -3,9 +3,10 @@
 //
 //   node examples/sdk/check-order.ts 4711
 //
-// Needs the SDK (connect, expect), new in this version, and Node 22.6+
-// (type stripping). write: "off" keeps it read-only: an action that may
-// write throws Refused instead of running.
+// Needs Node 22.6+ (type stripping). write: "off" refuses every action it
+// rates as a possible write (it throws Refused instead of running): a
+// safety net, not a guarantee. On production, use an SAP user with display
+// authorisations only.
 import { connect, expect } from "sap-ui-automation";
 
 const order = process.argv[2] ?? "4711";

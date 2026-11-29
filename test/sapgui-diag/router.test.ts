@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, Socket } from "node:net";
 import { buildRoute, niFrame, parseRoute, servicePort, startRouter } from "../../src/sapgui-diag/router.js";
 
-// The request SAP GUI 8.00 sent for /H/127.0.0.1/S/3298/H/vhcalabaci/S/3200 (synthetic host names).
+// The request SAP GUI 8.00 sent for /H/127.0.0.1/S/3298/H/vhcalabaci/S/3200.
 const REQUEST = Buffer.concat([
   Buffer.from("NI_ROUTE\0", "latin1"),
   Buffer.from([0x02, 0x28, 0x02, 0x00, 0x00, 0x00, 0x01, 0, 0, 0, 0x21, 0, 0, 0, 0x10]),

@@ -37,8 +37,8 @@ Before 1.0, only the latest published version gets fixes.
   with the server, the extension's local port answering a web page or an
   unpaired client, or a saved SAP password reaching the server, the agent
   or a log;
-- a recording or a tool argument that makes the server read or write a file
-  outside its directory;
+- a recording, a trace or a tool argument that makes the server read or
+  write a file outside its directory, or through a link;
 - any network connection the server makes that this page does not list.
 
 ## Data handling
@@ -80,22 +80,68 @@ has no server side, and no account.
   worked ([extension/PRIVACY.md](extension/PRIVACY.md)). The exported Playwright spec is the
   one exception, and it is not the server: it is a file you run yourself,
   and it reads `SAP_USER` and `SAP_PASSWORD` from your environment.
-- **On disk.** The server writes files only in these cases:
-
-  | What | Where | When |
-  | --- | --- | --- |
-  | Recordings and exports | `SAP_RECORD_DIR` (default `./sap-tests`) | after `sap_record start`, or with `SAP_RECORD=on` |
-  | Files Web GUI exports "to a local file", and browser downloads | `SAP_DOWNLOAD_DIR` (default `downloads` in `SAP_RECORD_DIR` when set, else `./sap-downloads`) | when an action in Web GUI produces such a file |
-  | Raw DIAG traffic, logon included | `SAP_DIAG_CAPTURE` | only when set; for debugging |
-  | Replay reports, exports from the command line | the paths you pass (`--junit`, `--out`) | when you run the command |
-  | MCP client configuration (with a `.bak` copy) | the client's own file | when you run `setup` |
-
-  `./` is the server's working directory, which your MCP client chooses.
-  DIAG captures are created readable by their owner only (mode 0600, where
-  the file system honours it). Recordings and downloads get your default
+- **On disk.** The server, the CLI and the SDK write files only where
+  [Files and artifacts](#files-and-artifacts) says. `./` is the working
+  directory, which your MCP client chooses for the server. DIAG captures
+  are created readable by their owner only (mode 0600, where the file
+  system honours it). Recordings, traces and downloads get your default
   file permissions.
 - **Screenshots** from `sap_screenshot` go to the MCP client; the server
-  does not save them.
+  does not save them. The agent CLI's `screenshot` saves one in
+  `SAP_CLI_DIR`, and the SDK saves them in a trace when asked.
+
+## Files and artifacts
+
+Every file, folder and local endpoint the server, the CLI and the SDK
+write, read or open, with what it holds and when code runs from it.
+Recordings, trace pages, trace screenshots and exports are never written
+through a link: a new file is renamed over the old one, which replaces a
+link there instead of following it. An export does not replace a file of
+its name unless asked (`"replace": true` in `sap_record`, `--force` on the
+command line).
+
+Every export fills in the recorded values as defaults and names the system
+and client. Replace them before you share an export as a template.
+
+| Artifact | Where | Can contain | Who reads it | When code runs |
+| --- | --- | --- | --- | --- |
+| Recording `<slug>.saptest.json` | `SAP_RECORD_DIR` (default `./sap-tests`) for the MCP tools. Any path on the CLI. | Name and description. Who recorded it, and the system and client. The start screen. Variables with the recorded values. For each step: the action with its typed values, the target id and label, a risk label, the screens before and after, the status bar text, checks and capture patterns, and a note. Labels and notes are the author's text. A step's target must name the control its action acts on, or the file is refused. | `sap_replay`, `sap_record` export and code, workflow commit parity, CLI `replay`, `export` and `show-trace`, and people it is shared with. | Never on load. The MCP tools read it only as a regular file, never through a link. Replay drives SAP: first a clean start, then each step. Each step is assessed again on the live screen, and the guard ignores the file's risk label. Patterns are compiled at replay, so a slow pattern stalls the server during that replay. An export turns it into a script or a test: read the export of a recording you were sent before you run it. |
+| Temp file `.<random>.tmp` | Next to a recording, a trace page, a screenshot or an export that replaces a file, for a moment on each write. | The whole file. | Nothing. It is renamed over the file. | Never. It is always a new file, so nothing is written through a link, and the rename replaces a link at the file's name instead of following it. |
+| Trace `<test>.saptest.json` | Runner: `<outputDir>/<test>/` (default `./sap-results`, which `init` git-ignores). SDK: `connect({ trace })`. `sap_workflow_run`: `SAP_RECORD_DIR/sap-results/`. File modes follow the umask. | Everything a recording holds. Also, for each step: the compact screen after it (visible field values and table rows, with password fields empty or `***`), the SDK code line and a screenshot path. | `show-trace`, the html reporter, `replay` (a trace is also a valid recording), and people. | Never. Replaying it drives SAP through the guard. |
+| Step screenshots `<test>.trace/step-N.png` | Next to the trace, in a real folder: a linked `.trace` folder gets none. Only written with `screenshots: true`, which is off by default. | The SAP window after each step, with password fields masked. The DIAG fallback copies that area of the screen, so it can catch windows that lie over SAP. | Trace pages and people. | Never. |
+| Trace page | `show-trace` writes `<name>.html` next to the JSON, or to `--out`, and replaces any file of that name. It refuses a link there. The html reporter writes `<trace>.saptest.html` next to each trace. | Everything in the trace, with its screenshots inlined. Only regular PNG, JPEG, GIF or WebP files inside the trace's folder are inlined, never a link. | The person who made it, and anyone they give it to. The guide suggests attaching it to a ticket. | When it is opened: only its own inline script (step keys, diff toggle), under CSP `default-src 'none'`. No trace text runs. `--open` starts the system's file opener. |
+| Test reports | From the runner: `sap-results/index.html`, `junit.xml` and `results.json`. From replay: `replay --junit <file>`. | Test titles and files. Errors and stacks, which can quote SAP text and local paths. Times and trace links. `results.json` adds captured outputs. The replay JUnit file adds the compact screen at a failure. | People and CI servers. | Never. `index.html` has no script and no screenshots. |
+| Replay result | The `sap_replay` answer, or CLI `--json`. | Step outcomes, variables, the screen at a failure and a proposed repaired recording. Nothing is saved. | The agent and CI. | Never. |
+| Cloud ALM export `<slug>.calm.json` | `SAP_RECORD_DIR` from MCP. Next to the file, or `--out`, from the CLI. | A title and steps in words, with labels and control ids. Its Preparation section names the system and client and lists the test data with the recorded values. | A Cloud ALM MCP tool, then Cloud ALM, which the whole project shares. People. | Never. Its evidence flags come from the file's risk labels. |
+| Gherkin export `<slug>.feature` | As for Cloud ALM. | Step sentences, labels and an Examples row with the recorded values. | People and Cucumber-style tools. | Only through that tool's step definitions. |
+| SAP GUI script export `<slug>.vbs` | As for Cloud ALM. | Recorded values as `Var()` defaults, the system and client in the header, control ids and checks. | `cscript` and SAP GUI script playback. | When it is run, with Windows Script Host rights, outside the guard and outside `SAP_WRITE`. It attaches to the first SAP GUI connection without checking the system. |
+| Playwright export `<slug>.spec.ts`, `<slug>.psap.spec.ts` | As for Cloud ALM. | Recorded values as defaults, the system and client in comments, control ids and its own logon helper. | Playwright, run with `SAP_USER` and `SAP_PASSWORD` set. | When it is loaded and run, outside the guard and outside `SAP_WRITE`. |
+| SAP test export `<slug>.sap.ts`, and the `sap_record code` answer | `SAP_RECORD_DIR` (the same path as the library workflow of that name), the CLI output path, or the tool answer. | `const vars` with the recorded values. A header with the surface, system and client. The description, notes and TODO lines as comments; the TODO lines quote SAP popup titles and status texts. | `sap_library`, `sap_workflow_run`, `sap-ui-automation test` and the agent. | At import and when the test runs. An export does not replace a library workflow of the same name unless `"replace": true` is passed. |
+| Workflow `<slug>.sap.ts` | `SAP_RECORD_DIR`, which is also the folder that `init` makes the test folder. | Any TypeScript, with a first-line `// @sap-workflow {…}` header that gives the description, inputs, outputs and checks. | `sap_library` (the list shows the header; inspect sends the full text to the model), `sap_workflow_save`, `sap_workflow_run`, `sap-ui-automation test` and `test --list`, and SDK `runTests()`. | On import only. `sap_workflow_run` imports it after static checks, in a worker thread of the server process, with full Node APIs and a copy of the server's environment. `test` and `test --list` import it with no checks, and so does `runTests()`. Never at save, list, inspect or type check. The checks are best effort, not a sandbox: only the SAP actions the code sends through the SDK go through the guard. |
+| Run copy `.sap-code-runs/<slug>-<uuid>.ts` or `.mjs` | `SAP_RECORD_DIR`, mode 0600. | The workflow with its imports pointed at this installation, plus variable overrides. | The workflow worker. | Imported during `sap_workflow_run`, then deleted. It stays on disk if the process dies. |
+| Workflow lock | MCP: `.workflows/<name>-<sha256>.sap.lock.json`. CLI and legacy: `<name>.sap.lock.json` next to the test, which is often committed. | For each step: control ids, screens, status messages, typed values, risk and repairs. Also the system, client and surface it was verified on. | The host before a run (target check) and the verifier. | Never runs code. On drift it applies up to 4 stored repair actions that are not in the reviewed source. Each one goes through the guard. |
+| Verification receipt `.workflows/<name>-<sha256>.status.json` (legacy `.passed`) | `SAP_RECORD_DIR`. | The latest attempt (time, surface, `SAP_WRITE`, status) and the last pass. | `sap_library`, which shows it as written. Nothing decides on it. | Never. |
+| History evidence `.workflows/<name>-<sha256>-<digest>.actions.json` | `SAP_RECORD_DIR/.workflows` (folder 0700, file 0600). Written on `sap_workflow_save` with a source. Server memory also keeps the last 200 actions of each session (`sap_history`). | The reviewed actions with typed values, screens, status texts and errors. | Nothing reads it back. People who have the folder. | Never. |
+| Test config `sap.config.ts`, `.js` or `.mjs` | The nearest one at or above the working directory. | Any module code, and `use` options, `write: 'on'` included. | `sap-ui-automation test` and `test --list`. MCP runs do not load it. | Imported on every `test` and `test --list`, even when it is in a parent folder. |
+| Type-check input (not a file) | Memory of the type-check worker. | The submitted code. | The TypeScript compiler. It reads the SDK, `@types/node`, the lib files and the files the code's imports name. | Never runs workflow code. |
+| Workflow worker environment (not a file) | The worker's `process.env`, a copy of the server's. | `SAP_USER`, `SAP_PASSWORD`, `SAP_VAR_*`, `SAP_EXTENSION_CODE`, `SAP_CHROME_CDP` and any token the MCP client passes. | Any workflow code that gets past the checks. | Not applicable. |
+| Downloads | `SAP_DOWNLOAD_DIR` (default `downloads` in `SAP_RECORD_DIR` when set, else `./sap-downloads`). | Files Web GUI exports "to a local file", and browser downloads: whatever SAP exported. | People, and the agent: the action's answer names the file. | Never by the server. |
+| DIAG router `127.0.0.1:3298` (`SAP_DIAG_PORT`), not a file | On Windows, unless `SAP_GUI_METHOD=scripting`. It starts in the MCP server, `doctor`, the CLI daemon, SDK `connect()` and `test`. | The traffic of every SAP GUI connection routed to it. That traffic becomes sessions and screens for this server's agent. | Any local program can connect to it. On Remote Desktop or Citrix hosts, so can any other user. | On each route request it dials the host and port the request names. Its sessions decide which SAP GUI window the input host acts on. |
+| DIAG capture `diag-<epoch ms>-<n>.bin` | The `SAP_DIAG_CAPTURE` folder, only when that variable is set. A relative path resolves against the working directory. The folder gets default permissions. The file is mode 0600 on POSIX; on Windows `icacls` limits it to the user. | Every byte in both directions after the route request. That includes the logon with the user and password (compressed, so a text search finds nothing), every screen, table, grid and tree, file uploads and downloads, and other sessions on that connection. It does not hold the route request's hop passwords. On a shared host it can hold other users' traffic. | No shipped code. The dev scripts in `scripts/diag-dev/` read it, and so does anyone who can read the folder. | Never as data. Creating it on Windows runs `icacls`. |
+| DIAG dev replay output | Written by `scripts/diag-dev/replay.ts` (not shipped). With no outdir it uses a temp folder (0700); a given outdir gets default permissions. | Full views, and the whole decoded model as JSON, hidden table-cell text included. | A developer. | Never. |
+| Logs and doctor output | The MCP server's stderr, the CLI daemon log `<stateDir>/<key>.log` (0600), and `doctor`. | Capture warnings and the capture path, `routed to <host>:<port>` lines, and refused routes with SAP host names. The DIAG decoding check names RFC functions and tables, with no field values. | The user, and bug reports. The issue template asks people to replace host and user names. | Never. |
+| CLI daemon state `<key>.sock`, `<key>.token` | `SAP_CLI_STATE_DIR`, else a folder of the user under `XDG_RUNTIME_DIR` or the temp folder (0700), or `%LOCALAPPDATA%\sap-ui-automation\daemons` on Windows (a named pipe there). | The daemon's socket and the token a call must send. | The agent CLI and its daemon. | Never. |
+| Screens in answers | Tool answers and the sessions list. | Screen content, the SAP user, system and client, and (for DIAG) the SAP host and port. The view leaves out hidden fields, but the DIAG in-memory model still holds hidden table-cell text. | The agent and its model provider. | Never. |
+| SAP GUI value-list cache (read only) | `%LOCALAPPDATA%\SAP\SAP GUI\Cache\…\DataP_sapvalueset*`. | Dropdown keys and texts. | The input host, for `combo`. The list id must be 32 hex digits. | Never. |
+| Agent CLI answers `.sap-gui/screens/<n>-<tag>.txt` or `.png` | `SAP_CLI_DIR` (default `./.sap-gui/screens` in the working directory), mode 0600. The last 200 are kept. With the default, the CLI first writes `.sap-gui/.gitignore` holding `*`, so git leaves the folder out; a folder named in `SAP_CLI_DIR` gets none. | The whole screen of every `look`, `act`, `okcode` and `open`, and every screenshot. | The agent, by reading the files. Anyone with the project folder. | Never. |
+| `init` and `setup` | `init`: `sap.config.ts`, `sap-tests/example.sap.ts`, lines in `.gitignore` and the skills, in the working directory. `setup`: the MCP clients' configuration files, each with a `.bak` copy, and the skills in the agents' folders. | Settings, an example test and the skills. No SAP data. | MCP clients, `sap-ui-automation test` and agents. | `sap.config.ts` and the example when `test` runs; the client configuration when the client starts the server. |
+| npm package | Run by `npx sap-ui-automation`. Built by the release workflow from a clean tag. | `dist/` (with the PowerShell host scripts and the bundled TypeScript compiler), `skills/`, `docs/**/*.md`, `extension/`, `native-host/host.mjs`, README, CHANGELOG and LICENSE. No tests, examples, captures or source maps. | npm, MCP clients and SDK users. | `dist/cli.js` on every start. The `.ps1` scripts on Windows, through an absolute `powershell.exe` path. `host.mjs` when Chrome starts the extension's helper. The compiler when workflows are checked. |
+| Claude Desktop bundle `.mcpb` | GitHub release asset. | `dist/`, production `node_modules`, the manifest, README, LICENSE and icon. | Claude Desktop. | When Claude Desktop starts the server. |
+| Claude Code plugin | `.claude-plugin/`, `.mcp.json` and `skills/` in the repository. | Plugin metadata, and an MCP entry `npx -y sap-ui-automation` with `SAP_WRITE` defaulting to `on`. | Claude Code. Also a project `.mcp.json` that loads when the repository is opened. | When the plugin starts. It runs the latest npm version, not the plugin's version. |
+| Agent skills `skills/*/SKILL.md` | The npm package, the plugin and the repository. `setup` copies them into agents' skill folders. | Instructions for the model: running library workflows, recording and replay, CLI use and write-mode rules. | Agent models, on matching tasks. | Never by themselves. They lead the agent to `sap_workflow_run` and to the CLI, which writes answer files. |
+| Documentation `docs/**/*.md` | The npm package and the docs site. | Config and code snippets with placeholder hosts and demo system ids. | People, and agents that read `node_modules`. | The `.md` files never. The site config runs only at docs build. |
+| Examples and images `examples/`, `assets/` | Repository only. | Synthetic content: a recorded test with navigate steps only, SDK scripts, prompts, client configs, the side-panel image and charts. | People, and the agents they paste prompts into. | SDK scripts run when a person runs them. Prompts shape what an agent does. |
+| Test fixtures and fakes `test/fixtures/`, `test/sapgui/` | Repository only. | DIAG frames cut from a capture of SAP's public CAL/IDES trial system. They hold no logon, but they decode to the lab's host, user, client, internal addresses and workstation name. Also text views from SAP demo systems and a made-up SAP GUI world. | `bun test`, and anyone who clones the repository. | During test runs. The COM, PowerShell and `.mjs` fakes run on Windows test runs. `make.py` runs when the fixtures are regenerated. |
 
 ## Threat model
 
@@ -140,7 +186,9 @@ has no server side, and no account.
   as SAP, and only `SAP_ALLOW_ORIGINS` when set.
 - **The `diag` router** listens on `127.0.0.1` only.
 - **Recordings** are read and written in one directory; tools take a name,
-  never a path.
+  never a path. Recordings, trace pages, trace screenshots and exports are
+  never written through a link, and a recording is read only from a
+  regular file.
 
 ### Not protected against (non-goals)
 

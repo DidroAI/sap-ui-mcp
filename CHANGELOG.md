@@ -56,6 +56,20 @@ change the tools or the view format.
 
 - In extension mode, the side panel learns the agent's name when the client
   connects: the server log's confirm note no longer replaced that handler.
+- A link in a shared recordings or trace folder no longer leads reads and
+  writes out of it. `show-trace` refuses to write its page through a link,
+  and a trace page inlines only regular image files inside the trace's
+  folder. Recordings, trace screenshots, reporter pages and exports never
+  write through a link, and `sap_replay` reads a recording only from a
+  regular file.
+- An export no longer replaces a file of its name, such as a workflow saved
+  with `sap_workflow_save` or an edited export, unless you pass
+  `"replace": true` (`sap_record`) or `--force` (`export`).
+- A recording whose step names another control as its target than the one
+  its action acts on is refused when it is read.
+- The agent CLI writes `.sap-gui/.gitignore` (`*`) before its first answer
+  file, so git leaves the saved screens out. A folder set with
+  `SAP_CLI_DIR` gets none.
 
 ## 0.5.1
 
