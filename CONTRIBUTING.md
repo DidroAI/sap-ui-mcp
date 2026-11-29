@@ -156,6 +156,9 @@ where you tell them to: keep that out of Git.
   Windows session that is open.
 - `scripts/diag-dev/replay.ts`: replays a DIAG capture
   (`SAP_DIAG_CAPTURE`) through the decoder.
+- `scripts/diag-dev/router-lab.ts`: checks the shared DIAG router with real
+  processes and writes a report: `synthetic` with a fake SAP (any OS),
+  `live` with SAP GUI and a person on the Windows lab machine.
 
 The token counts use the Anthropic `count_tokens` API when
 `ANTHROPIC_API_KEY` is set. These development scripts are not part of the
