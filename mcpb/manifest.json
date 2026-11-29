@@ -39,13 +39,14 @@
     }
   },
   "tools": [
-    { "name": "sap_sessions", "description": "Lists the SAP sessions open on this machine (SAP GUI windows, Web GUI and Fiori tabs in Chrome)." },
-    { "name": "sap_use", "description": "Makes another session the active one." },
-    { "name": "sap_look", "description": "The current SAP screen as compact text: one line per control with its id, label, value and state." },
-    { "name": "sap_act", "description": "One action on the active SAP screen, by an id from sap_look; answers with the new screen or what changed." },
-    { "name": "sap_screenshot", "description": "A PNG of the session's window or tab." },
-    { "name": "sap_record", "description": "Records the run as a test: start, stop, checks, variables, export." },
-    { "name": "sap_replay", "description": "Runs a recorded test again, with no model." }
+    { "name": "sap_sessions", "description": "Use to choose among open SAP sessions and get their IDs." },
+    { "name": "sap_use", "description": "Use to switch the default session for subsequent calls." },
+    { "name": "sap_look", "description": "Use to inspect the current screen and find control IDs before acting." },
+    { "name": "sap_act", "description": "Use to fill fields, select controls or open a transaction. Read the resulting screen in the answer." },
+    { "name": "sap_screenshot", "description": "Use for a requested picture or a chart that sap_look cannot read." },
+    { "name": "sap_history", "description": "Use after a task to review recent actions and the outcomes SAP showed." },
+    { "name": "sap_record", "description": "Use to start an explicit recording for a repeatable SAP regression test." },
+    { "name": "sap_replay", "description": "Use to repeat a saved recording, optionally with new input values." }
   ],
   "compatibility": {
     "platforms": ["win32", "darwin", "linux"],

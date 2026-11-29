@@ -205,16 +205,19 @@ was needed shows up as a failure at the step after it. By default every
 typed value becomes a variable, and `acceptWarnings` accepts any warning:
 read the code before you keep it.
 
-### Code tools: `sap_code_save` and `sap_code_test`
+<span id="code-tools-sap-code-save-and-sap-code-test"></span>
+
+### Code tools: `sap_workflow_save` and `sap_workflow_run`
 
 An agent with a file system writes the tidied code to a file and runs it
-with `sap-ui-automation test`. For an agent without one, `SAP_CODE_TOOLS=on` adds two
+with `sap-ui-automation test`. For reuse through MCP, `SAP_CODE_TOOLS=on` enables these
 tools:
 
 | Tool | Input | Does |
 | --- | --- | --- |
-| `sap_code_save` | `{"name","code"}` | checks the code, then writes `<name>.sap.ts` in `SAP_RECORD_DIR` |
-| `sap_code_test` | `{"name","variables"?,"session"?}` | checks it again, runs it through the test runner on the session, answers pass or fail |
+| `sap_library` | `{"query"?, "name"?}` | browse workflows, search by task, or inspect one by name |
+| `sap_workflow_save` | `{"name","code"}` | checks the code, then writes `<name>.sap.ts` in `SAP_RECORD_DIR` |
+| `sap_workflow_run` | `{"name","variables"?,"session"?}` | checks it again, runs it through the test runner on the session, answers pass or fail |
 
 ::: danger The agent writes code that runs on your machine
 These tools let an agent write code that the server then runs on the
@@ -227,7 +230,7 @@ process. Turn the tools on only where you would let the agent's author run
 scripts on that machine.
 :::
 
-What `sap_code_save` checks:
+What `sap_workflow_save` checks:
 
 - **Name, not path.** A `/`, `\`, `..`, a leading `.` or a drive letter is
   refused; the file name is the slug of the name.
@@ -248,7 +251,7 @@ What `sap_code_save` checks:
   the same name has a write. This is read from the text; the guard at run
   time is what holds.
 
-`sap_code_test` runs the same checks on the file as it is, then runs a copy
+`sap_workflow_run` runs the same checks on the file as it is, then runs a copy
 of it under the server's session, `SAP_WRITE`, `SAP_ALLOW_TCODES` and
 `SAP_BLOCK_TCODES`: a test cannot widen them. Every action goes through the
 guard as in any script. The answer is `PASS` or `FAILED` per test; on a
@@ -795,7 +798,7 @@ code asks about (`sap.at`, `sap.popup`, `dismissInfo`) are branches, not
 drift. See [Lock files](sdk-tests.md#lock-files).
 
 To save and run such code from an agent without a file system, see
-[Code tools](#code-tools-sap-code-save-and-sap-code-test).
+[Code tools](#code-tools-sap-workflow-save-and-sap-workflow-run).
 
 While a recording is on, every `sap_act` answer of an
 action that ran ends its note with the same line, e.g.
@@ -896,7 +899,7 @@ Not run:
 | [`src/record/repair.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/repair.ts) | a repair of one step: its rules, the capture, the proposed test |
 | [`src/record/tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tools.ts) | `sap_record` and `sap_replay` |
 | [`src/record/tidy.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tidy.ts) | tidy (the rules, the log, the TODO list) and `verifyTidy` |
-| [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/code-tools.ts) | `sap_code_save` and `sap_code_test` (off unless `SAP_CODE_TOOLS=on`) |
+| [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/code-tools.ts) | `sap_workflow_save` and `sap_workflow_run` (off unless `SAP_CODE_TOOLS=on`) |
 | [`src/record/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/cli.ts) | `replay` and `export` on the command line |
 | [`src/record/export/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/src/record/export) | `calm.ts`, `vbs.ts`, `playwright.ts`, `sap-ts.ts` (with `sap-ts-tidy.ts`), `gherkin.ts`, and `words.ts` (a step in a tester's words) |
 | [`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts), [`src/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/cli.ts), [`src/index.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/index.ts) | the hook in `perform`, the two commands, the exports of the package |

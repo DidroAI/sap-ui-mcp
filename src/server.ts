@@ -28,7 +28,7 @@ import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 import type { HistoryEntry } from "./record/history.js";
 import { registerRecordTools } from "./record/tools.js";
-import { registerCodeTools } from "./record/code-tools.js";
+import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
 import { type ActOutput, actOutput, screenOf, screenOfInfo, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
 
@@ -59,7 +59,7 @@ function instructions(policy: Policy, systems = false): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI and Fiori in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
 Start with sap_look, or directly with sap_act okcode /n<transaction> when the task names it. Each sap_act answer is the new screen: act again from it. Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
-Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Record a flow as a test or to automate it: sap_record, then sap_replay.`;
+Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}`;
 }
 
 /**
@@ -509,7 +509,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     {
       title: "List open SAP sessions",
       description:
-        "The SAP sessions open (SAP GUI windows; Web GUI and Fiori tabs in Chrome); * marks the active one. Needed only with several sessions, or when a tool says none matches. " +
+        "Use to choose among open SAP sessions or recover when a tool cannot find its target. Returns session IDs; * marks the active one. " +
           "Parallel work: one session per task and its `session` on every call; calls on different sessions run at once, calls on one session wait their turn. sap_act with newSession: \"VA03\" opens a second session and returns both ids. " +
         (systems
           ? "A system that is not open: sap_systems lists the ones the user registered, sap_logon opens one and logs on (newSession: true for another session in a new window)."
@@ -546,7 +546,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       {
         title: "List the registered SAP systems",
         description:
-          "Lists the SAP systems the user registered in the Chrome extension: name, Web GUI or Fiori launchpad, address, client, language, user, and whether the extension can log on by itself. Use it when the task names a system that sap_sessions does not show; then sap_logon.",
+          "Use when the requested system has no open session. Lists systems registered in the Chrome extension with their client, saved user and sign-in availability. Pass the chosen system name to sap_logon.",
         inputSchema: {},
         annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       },
@@ -564,7 +564,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       {
         title: "Open a registered SAP system and log on",
         description:
-          "Opens a system registered in the Chrome extension (sap_systems) in a Chrome tab, brings it to the front and logs on as its saved user: the extension types the password into SAP's logon page itself, and this server never sees it. A tab of the system that is logged on already (same client and user) is used as it is, unless newSession is true: then it opens another session in a new window (for parallel work; SAP may ask about other logons). The new session becomes the active one. On a single sign-on system it waits for SAP to log on by itself. When it stops (wrong password, locked user, new password needed, SAP asking about other logons, an identity provider), the answer says what to ask the user: never retry on your own, and never ask the user for a password.",
+          "Use to open a system listed by sap_systems. Reuses a matching logon or opens a separate session with newSession:true. The extension handles credentials and single sign-on. If SAP requests user attention, follow the returned instructions. Never retry a rejected logon yourself or ask for a password.",
         inputSchema: {
           system: z.string().describe("the system's name, as sap_systems lists it"),
           otherLogons: z
@@ -630,7 +630,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     "sap_use",
     {
       title: "Switch the active SAP session",
-      description: 'Makes another session the active one and answers with its screen. Only to switch between several sessions; every other tool also takes "session" for one call.',
+      description: 'Use to make a different open SAP session the default for subsequent calls. Returns its current screen. To target another session for just one action or read, pass its session ID on that call.',
       inputSchema: { session: z.string().describe("number, id, system, transaction or sapgui|webgui|fiori") },
       // Read-only for SAP: it changes only which session this server's other tools use by default, then reads that session's screen.
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -651,7 +651,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     "sap_look",
     {
       title: "Look at the SAP screen",
-      description: `The SAP screen as compact text: header, one line per control (id, type, label = "value", state), tables as rows, popups as WINDOW, status bar last. Call it first, for the ids; after sap_act it is rarely needed (that answer is the new screen). Again only to read more: a grid or list shows the rows on screen and the total, read others with id and rows (${MAX_ROWS} at most), never conclude an entry is missing from the rows on screen; a dropdown, tree or text whole: id; menus: id "mbar", one menu whole: id "menu[2]"; toolbar buttons and hidden ids: full. Charts: sap_screenshot.`,
+      description: `Use to inspect the current SAP screen, find control IDs, or read details omitted from the last action. sap_act already returns the resulting screen. For grids and lists, read further rows with id and rows (${MAX_ROWS} at most); the visible rows can be a subset. Use id for a whole tree or dropdown, id "mbar" for menus, and full for hidden IDs and toolbar buttons.`,
       inputSchema: {
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
@@ -1295,7 +1295,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     "sap_act",
     {
       title: "Act on the SAP screen",
-      description: `Acts on the SAP screen; answers with the new screen, on the same screen only the changes ("~" changed line, "+" new, "-" gone, "=" unchanged), so sap_look after it is rarely needed. Ids from the latest view; the last part is enough.
+      description: `Use to change what is on screen: enter values, press keys, choose controls or open a transaction. Use IDs from the latest view. Use the resulting screen for the next action ("~" changed line, "+" new, "-" gone, "=" unchanged).
 "STATUS E": the step did not go through, correct the field it names; W: Enter accepts it; S: done (document numbers). A new "WINDOW wnd[1]" is a popup: answer it before anything else.
 set only types: fill every field, then one Enter (key 0). Codes: f4 on the field lists them.
 do and its fields:
@@ -1377,7 +1377,7 @@ ${writeRule(policy)}`,
     "sap_screenshot",
     {
       title: "Screenshot of the SAP session",
-      description: "A PNG of the session's window or tab, only for what sap_look cannot give as text (charts, areas the view marks opaque) or when the user asks for a picture: it costs several text views. Never to find ids.",
+      description: "Use when the user asks for a picture or sap_look marks an area opaque, such as a chart. Returns a PNG of the target window or tab. Use sap_look for actionable control IDs.",
       inputSchema: { session },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -1444,6 +1444,10 @@ function withoutSdkDefaults(server: McpServer): void {
   if (call)
     (handlers as unknown as Map<string, CallTool>).set("tools/call", async (request, extra) => {
       const p = request.params;
+      // Older clients can still call the original names. Advertise only the canonical tools.
+      if (p.name === "sap_code_library") p.name = "sap_library";
+      else if (p.name === "sap_code_save") p.name = "sap_workflow_save";
+      else if (p.name === "sap_code_test") p.name = "sap_workflow_run";
       // sap_record takes "op"; agents send sap_act's "do" to it as well.
       if (p.name === "sap_record" && p.arguments && p.arguments.op === undefined && typeof p.arguments.do === "string") {
         const { do: op, ...rest } = p.arguments;

@@ -56,8 +56,8 @@ describe("the gate", () => {
     const { client } = await connected(full);
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toContain("sap_record");
-    expect(names).not.toContain("sap_code_save");
-    expect(names).not.toContain("sap_code_test");
+    expect(names).not.toContain("sap_workflow_save");
+    expect(names).not.toContain("sap_workflow_run");
   });
 });
 
@@ -181,23 +181,23 @@ describe("commit parity", () => {
   });
 });
 
-describe("sap_code_save and sap_code_test", () => {
+describe("sap_workflow_save and sap_workflow_run", () => {
   test("save, then run on the active session: pass, with the trace; variables override", async () => {
     const fake = quirkyFake();
     const { dir, call } = await tools(fake);
     const t = await messyRun(quirkyFake());
     await writeFile(join(dir, "messy-create.saptest.json"), serializeTest(t));
     const code = exportSapTs(t, { tidy: true });
-    const saved = await call("sap_code_save", { name: "messy create", code });
+    const saved = await call("sap_workflow_save", { name: "messy create", code });
     expect(saved.error).toBe(false);
     expect(saved.text).toContain(`Saved ${join(dir, "messy-create.sap.ts")}`);
     expect(await readFile(join(dir, "messy-create.sap.ts"), "utf8")).toBe(code);
-    const run = await call("sap_code_test", { name: "messy create" });
+    const run = await call("sap_workflow_run", { name: "messy create" });
     expect(run.error).toBe(false);
     expect(run.text).toMatch(/^PASS {2}messy create/);
     expect(run.text).toMatch(/trace: .*\.saptest\.json/);
     expect(fake.orders.get("5001")?.quantity).toBe("50");
-    const five = await call("sap_code_test", { name: "messy create", variables: { quantity: "5" } });
+    const five = await call("sap_workflow_run", { name: "messy create", variables: { quantity: "5" } });
     expect(five.error).toBe(false);
     expect(fake.orders.get("5002")?.quantity).toBe("5");
   });
@@ -215,8 +215,8 @@ describe("sap_code_save and sap_code_test", () => {
         "  });",
       ].join("\n"),
     );
-    expect((await call("sap_code_save", { name: "display", code })).error).toBe(false);
-    const r = await call("sap_code_test", { name: "display" });
+    expect((await call("sap_workflow_save", { name: "display", code })).error).toBe(false);
+    const r = await call("sap_workflow_run", { name: "display" });
     expect(r.error).toBe(true);
     expect(r.text).toMatch(/^FAILED {2}t/);
     expect(r.text).toContain('error: expect(status bar).toBeSuccess(): the status bar is E: "Order 9999 does not exist"');
@@ -230,16 +230,16 @@ describe("sap_code_save and sap_code_test", () => {
     const fake = new FakeSap();
     const { dir, call } = await tools(fake);
     const code = wrap(['  await sap.step("Display", async () => {', '    await sap.okcode("/nZA03");', '    await sap.set("ctxtZORD-VBELN", "5000");', '    await sap.key("Enter");', "  });"].join("\n"));
-    expect((await call("sap_code_save", { name: "display", code })).error).toBe(false);
+    expect((await call("sap_workflow_save", { name: "display", code })).error).toBe(false);
     const lockFile = join(dir, "display.sap.lock.json");
-    const first = await call("sap_code_test", { name: "display" });
+    const first = await call("sap_workflow_run", { name: "display" });
     expect(first.error).toBe(false);
     expect(first.text).toContain(`lock: 0 action(s) as the lock has them, 3 new; written to ${lockFile}`);
-    const second = await call("sap_code_test", { name: "display" });
+    const second = await call("sap_workflow_run", { name: "display" });
     expect(second.text).toContain(`lock: 3 action(s) as the lock has them, 0 new; written to ${lockFile}`);
 
     fake.popupsFor.set("5000", [{ title: "Proceed", text: "Display the order anyway?", question: true }]);
-    const r = await call("sap_code_test", { name: "display" });
+    const r = await call("sap_workflow_run", { name: "display" });
     expect(r.error).toBe(true);
     expect(r.text).toContain('error: Drift in step "Display", action 3 (await sap.key("Enter");');
     expect(r.text).toContain(`at ${join(dir, "display.sap.ts")}:7`);
@@ -255,12 +255,12 @@ describe("sap_code_save and sap_code_test", () => {
     const name = "Display Order";
     const file = join(dir, name + ".sap.ts");
     await writeFile(file, wrap(""));
-    expect((await call("sap_code_library")).text).toContain(name + ":");
-    expect((await call("sap_code_library", { name })).blocks).toEqual([wrap(""), "Last verified via MCP: unverified."]);
+    expect((await call("sap_library")).text).toContain(name + ":");
+    expect((await call("sap_library", { name })).blocks).toEqual([wrap(""), "Last verified via MCP: unverified."]);
     const code = wrap('  await sap.okcode("/nZA03");');
-    expect((await call("sap_code_save", { name, code })).error).toBe(false);
+    expect((await call("sap_workflow_save", { name, code })).error).toBe(false);
     expect(await readFile(file, "utf8")).toBe(code);
-    expect((await call("sap_code_test", { name })).text).toContain("PASS");
+    expect((await call("sap_workflow_run", { name })).text).toContain("PASS");
   });
 
   test("workflows always check drift and incomplete runs never receive a passing receipt", async () => {
@@ -269,18 +269,18 @@ describe("sap_code_save and sap_code_test", () => {
     const name = "display";
     const workflow = { description: "Display\u2028an order", inputs: {}, verifies: "Order displayed" };
     const code = HEAD + 'test.use({ lock: "off" });\n' + wrap('  await sap.okcode("/nZA03");\n  await sap.set("ctxtZORD-VBELN", "5000");\n  await sap.key("Enter");').slice(HEAD.length);
-    expect((await call("sap_code_save", { name, code, workflow })).error).toBe(false);
-    expect((await call("sap_code_test", { name })).text).toContain("written to");
+    expect((await call("sap_workflow_save", { name, code, workflow })).error).toBe(false);
+    expect((await call("sap_workflow_run", { name })).text).toContain("written to");
     fake.popupsFor.set("5000", [{ title: "Proceed", text: "Display the order anyway?", question: true }]);
-    expect((await call("sap_code_test", { name })).text).toContain("Drift");
+    expect((await call("sap_workflow_run", { name })).text).toContain("Drift");
     const skipped = HEAD + 'test("one", () => {});\ntest.skip("two", () => {});';
-    expect((await call("sap_code_save", { name, code: skipped, workflow })).error).toBe(false);
-    expect((await call("sap_code_test", { name })).error).toBe(true);
-    expect((await call("sap_code_library", {})).text).toContain("unverified");
+    expect((await call("sap_workflow_save", { name, code: skipped, workflow })).error).toBe(false);
+    expect((await call("sap_workflow_run", { name })).error).toBe(true);
+    expect((await call("sap_library", {})).text).toContain("unverified");
     const focused = HEAD + 'test.only("one", () => {});\ntest("two", () => {});';
-    expect((await call("sap_code_save", { name, code: focused, workflow })).error).toBe(false);
-    expect((await call("sap_code_test", { name })).error).toBe(true);
-    expect((await call("sap_code_library", {})).text).toContain("unverified");
+    expect((await call("sap_workflow_save", { name, code: focused, workflow })).error).toBe(false);
+    expect((await call("sap_workflow_run", { name })).error).toBe(true);
+    expect((await call("sap_library", {})).text).toContain("unverified");
     if (process.platform !== "win32") expect((await stat(join(dir, ".workflows"))).mode & 0o077).toBe(0);
   });
 
@@ -288,7 +288,7 @@ describe("sap_code_save and sap_code_test", () => {
     const { dir, call } = await tools(new FakeSap());
     const name = "display";
     const workflow = { description: "Display", inputs: {}, verifies: "Display opens" };
-    expect((await call("sap_code_save", { name, code: wrap('  await sap.okcode("/nZA03");'), workflow })).error).toBe(false);
+    expect((await call("sap_workflow_save", { name, code: wrap('  await sap.okcode("/nZA03");'), workflow })).error).toBe(false);
     const path = codePath(dir, name);
     const lock = workflowRevisionPath(path, await readFile(path, "utf8")) + ".sap.lock.json";
     await mkdir(join(dir, ".workflows"));
@@ -296,11 +296,11 @@ describe("sap_code_save and sap_code_test", () => {
       const verified = { at: "2026-01-01", lastPass: "2026-01-01", runs: 1, system, surface };
       const baseline = JSON.stringify({ format: LOCK_FORMAT, tests: { t: { verified, steps: [] } } });
       await writeFile(lock, baseline);
-      const result = await call("sap_code_test", { name });
+      const result = await call("sap_workflow_run", { name });
       expect(result.error).toBe(true);
       expect(result.text).toContain("Workflow verification incomplete");
       expect(result.text).toContain("Select a session matching the system and surface");
-      expect((await call("sap_code_library")).text).toContain("unverified");
+      expect((await call("sap_library")).text).toContain("unverified");
       expect(await readFile(lock, "utf8")).toBe(baseline);
     }
   });
@@ -310,8 +310,8 @@ describe("sap_code_save and sap_code_test", () => {
     const results = await Promise.all(agents.map(async ({ call }, i) => {
       const name = "distinct-" + i;
       const code = HEAD + `await new Promise(resolve => setTimeout(resolve, 50));\ntest("${name}", () => {});`;
-      expect((await call("sap_code_save", { name, code })).error).toBe(false);
-      return (await call("sap_code_test", { name })).text;
+      expect((await call("sap_workflow_save", { name, code })).error).toBe(false);
+      return (await call("sap_workflow_run", { name })).text;
     }));
     expect(results[0]).toContain("PASS  distinct-0");
     expect(results[0]).not.toContain("distinct-1");
@@ -325,13 +325,13 @@ describe("sap_code_save and sap_code_test", () => {
     const file = join(outside, "elsewhere.sap.ts");
     await writeFile(file, wrap(""));
     await symlink(file, join(dir, "link.sap.ts"));
-    expect((await call("sap_code_library")).text).not.toContain("link:");
-    expect((await call("sap_code_library", { name: "link" })).error).toBe(true);
-    expect((await call("sap_code_test", { name: "link" })).error).toBe(true);
+    expect((await call("sap_library")).text).not.toContain("link:");
+    expect((await call("sap_library", { name: "link" })).error).toBe(true);
+    expect((await call("sap_workflow_run", { name: "link" })).error).toBe(true);
     await symlink(outside, join(dir, ".workflows"));
     const workflow = { description: "Display", inputs: {}, verifies: "Visible" };
-    expect((await call("sap_code_save", { name: "display", code: wrap(""), workflow })).error).toBe(false);
-    expect((await call("sap_code_test", { name: "display" })).error).toBe(true);
+    expect((await call("sap_workflow_save", { name: "display", code: wrap(""), workflow })).error).toBe(false);
+    expect((await call("sap_workflow_run", { name: "display" })).error).toBe(true);
     expect(await readdir(outside)).toEqual(["elsewhere.sap.ts"]);
   });
 
@@ -341,8 +341,8 @@ describe("sap_code_save and sap_code_test", () => {
     const t = await unmarkedRun();
     await writeFile(join(dir, "unmarked-create.saptest.json"), serializeTest(t));
     const code = `${HEAD}\ntest.use({ write: "on" });\ntest("t", { use: { write: "on" } }, async ({ sap }) => {\n  await sap.okcode("/nZA01");\n  await sap.set("ctxtZORD-KUNNR", "2200");\n  await sap.key("Enter");\n  await sap.save();\n});\n`;
-    expect((await call("sap_code_save", { name: "unmarked create", code })).error).toBe(false);
-    const r = await call("sap_code_test", { name: "unmarked create" });
+    expect((await call("sap_workflow_save", { name: "unmarked create", code })).error).toBe(false);
+    const r = await call("sap_workflow_run", { name: "unmarked create" });
     expect(r.error).toBe(true);
     expect(r.text).toContain("may write to SAP (key 11: Save) and writes are off");
     expect(fake.orders.size).toBe(1);
@@ -350,13 +350,13 @@ describe("sap_code_save and sap_code_test", () => {
 
   test("refusals: forbidden code, a path, a write without one recorded, an unknown test", async () => {
     const { call } = await tools(new FakeSap());
-    const bad = await call("sap_code_save", { name: "x", code: wrap("  const e = process.env;") });
+    const bad = await call("sap_workflow_save", { name: "x", code: wrap("  const e = process.env;") });
     expect(bad.error).toBe(true);
     expect(bad.text).toContain('Not saved: 1 problem(s).\n- line 4: "process" is not allowed in a test');
-    expect((await call("sap_code_save", { name: "../x", code: wrap("") })).text).toContain("is not a name");
-    const w = await call("sap_code_save", { name: "y", code: wrap("  await sap.save();") });
+    expect((await call("sap_workflow_save", { name: "../x", code: wrap("") })).text).toContain("is not a name");
+    const w = await call("sap_workflow_save", { name: "y", code: wrap("  await sap.save();") });
     expect(w.text).toContain("there is no recording of this name to compare with");
-    expect((await call("sap_code_test", { name: "nothing" })).text).toContain('No test "nothing"');
+    expect((await call("sap_workflow_run", { name: "nothing" })).text).toContain('No test "nothing"');
   });
 });
 
@@ -396,29 +396,29 @@ test("a fresh client discovers required inputs and executes the editable workflo
     await sap.key("Enter");
     await expect(sap.field("ctxtZORD-VBELN"), {timeout: 100}).toHaveValue(order);
   });`;
-  expect((await author.call("sap_code_save", { name, workflow, code })).error).toBe(false);
+  expect((await author.call("sap_workflow_save", { name, workflow, code })).error).toBe(false);
   await author.client.close();
   const reader = await agent();
   try {
-    const find = () => reader.call("sap_code_library", { query: "sales order" });
+    const find = () => reader.call("sap_library", { query: "sales order" });
     expect((await find()).text).toContain('"order":"Order number"');
     expect((await find()).text).toContain("unverified");
     for (const variables of [{}, { order: "   " }, { order: "5000", typo: "x" }]) {
-      expect((await reader.call("sap_code_test", { name, variables })).error).toBe(true);
+      expect((await reader.call("sap_workflow_run", { name, variables })).error).toBe(true);
     }
     expect(fake.acts).toHaveLength(0);
     fake.orders.set("005000", fake.orders.get("5000")!);
-    const run = () => reader.call("sap_code_test", { name, variables: { order: "005000" } });
+    const run = () => reader.call("sap_workflow_run", { name, variables: { order: "005000" } });
     const good = await run();
     expect(good.text).toContain("PASS");
     expect(fake.shown).toBe("005000");
     expect((await find()).text).toContain("SAP_WRITE=off");
-    const inspection = await reader.call("sap_code_library", { name });
+    const inspection = await reader.call("sap_library", { name });
     expect(inspection.blocks[1]).toContain("SAP_WRITE=off");
     const edit = inspection.blocks[0]!.replace("toHaveValue(order)", 'toHaveValue("wrong")');
-    expect((await reader.call("sap_code_save", { name, code: edit })).error).toBe(false);
+    expect((await reader.call("sap_workflow_save", { name, code: edit })).error).toBe(false);
     expect((await find()).text).toContain("unverified");
-    expect((await reader.call("sap_code_library", { name })).blocks[1]).toContain("unverified");
+    expect((await reader.call("sap_library", { name })).blocks[1]).toContain("unverified");
     expect((await run()).error).toBe(true);
   } finally {
     await reader.client.close();

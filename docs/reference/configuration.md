@@ -75,10 +75,10 @@ These apply when the network reader runs: with `SAP_GUI_METHOD` unset
 
 | Variable | Default | Values | Effect |
 | --- | --- | --- | --- |
-| `SAP_RECORD_DIR` | `./sap-tests` (in the server's working directory) | a folder | where `sap_record` writes recordings and exports, and `sap_code_save` writes tests |
+| `SAP_RECORD_DIR` | `./sap-tests` (in the server's working directory) | a folder | where `sap_record` writes recordings and exports, and `sap_workflow_save` writes tests |
 | `SAP_RECORD` | `off` | `off`, `on` | `on`: record every session from its first action, without `sap_record start` |
 | `SAP_DOWNLOAD_DIR` | `downloads` in `SAP_RECORD_DIR` when that is set, else `./sap-downloads` | a folder | Web GUI: where a file SAP writes "to a local file" (List > Export > Local File) is copied. Web GUI keeps such a file inside the browser; the action's answer names the copy |
-| `SAP_CODE_TOOLS` | `off` | `on` | adds the tools `sap_code_save` and `sap_code_test`: the agent can save a `*.sap.ts` test in `SAP_RECORD_DIR` and run it on this machine. Only `on` turns them on. Read [the risk](../guides/record-replay.md#code-tools-sap-code-save-and-sap-code-test) first |
+| `SAP_CODE_TOOLS` | `off` | `on` | enables `sap_library`, `sap_workflow_save` and `sap_workflow_run`: the agent can save a `*.sap.ts` test in `SAP_RECORD_DIR` and run it on this machine. Only `on` turns them on. Read [the risk](../guides/record-replay.md#code-tools-sap-workflow-save-and-sap-workflow-run) first |
 
 Recordings hold the values that were typed: treat them like the system's
 data.

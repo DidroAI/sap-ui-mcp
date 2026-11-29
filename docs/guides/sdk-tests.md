@@ -176,8 +176,8 @@ for a person to review.
 
 ### Save a successful lookup after the fact
 
-On the MCP server that performed the lookup, call `sap_record` with
-`{"op":"history","session":"<id>"}`. Review each action alongside its landing
+On the MCP server that performed the lookup, call `sap_history` with
+`{"session":"<id>"}`. Review each action alongside its landing
 screen, popup, SAP message or dispatch error. Write the steps that led to the
 requested order, replace the recorded number with an input, and assert the
 overview and the order number.
@@ -196,14 +196,14 @@ test("Display sales order", async ({ sap, input }) => {
 });
 ```
 
-Save the file locally or send it to `sap_code_save`. Its optional `workflow`
+Save the file locally or send it to `sap_workflow_save`. Its optional `workflow`
 argument writes the header for you. To keep the actions that produced the draft,
 copy the source object from the history response into the save call’s `source` argument.
 If the session has moved on, read the history again before attaching it.
 
 A separate MCP client with the same
 `SAP_RECORD_DIR` and `SAP_CODE_TOOLS=on` can discover it using
-`sap_code_library {"query":"sales order"}`, then run it using `sap_code_test`
+`sap_library {"query":"sales order"}`, then run it using `sap_workflow_run`
 with the returned name, session ID and `variables: {"order":"004711"}`.
 From a configured SDK project, use
 `sap-ui-automation test display-sales-order --var order=004711`.
@@ -241,7 +241,7 @@ recording, with no model.
 | `off` | leave the lock alone |
 
 In a script, `connect({ verify: { lock: "x.sap.lock.json", key: "my test", mode: "verify" } })`
-does the same. Commit lock files with the tests. `sap_code_test` also checks
+does the same. Commit lock files with the tests. `sap_workflow_run` also checks
 against the saved test's lock and reports drift.
 
 ## The test runner

@@ -41,7 +41,7 @@ const SHOWN_MAX = 6000;
 /** The answer to {"op":"help"}: every op with an example. The description keeps the order of a recording only. */
 export function recordHelp(): string {
   return `sap_record ops, each with an example:
-  {"op":"history","session":"<id>"}  recent actions and their observed outcomes, oldest first. Use them to write a reusable script and pass source to sap_code_save.
+  {"op":"history","session":"<id>"}  recent actions and their observed outcomes, oldest first. Use them to write a reusable script and pass source to sap_workflow_save.
   {"op":"start","name":"VA03 display order"}  from now on each sap_act that works is a step; begin with an okcode such as /nVA03. Also "description"; "replace":true records over a recording of the same name
   {"op":"assert","check":"status","contains":"saved"}  checks the screen after the last step. check: status, field (with "id"), title, transaction, text (anywhere on the screen); with "equals", "contains" or "matches" (a regular expression), or none of them: the value it has now
   {"op":"variable","name":"order","value":"19097"}  a value that changes between runs: written \${order} wherever it was typed or expected; "description" says what it is
@@ -50,7 +50,7 @@ export function recordHelp(): string {
   {"op":"undo"}  drops the last step (SAP itself is not undone)
   {"op":"status"}  the recording so far
   {"op":"code"}  the steps so far as a *.sap.ts test; with no recording on, a draft of what this server ran on the session
-  {"op":"code","session":"<id>","lastSteps":3}  draft just those recent actions; the source comment identifies them for sap_code_save
+  {"op":"code","session":"<id>","lastSteps":3}  draft just those recent actions; the source comment identifies them for sap_workflow_save
   {"op":"code","tidy":true,"name":"..."}  the recording tidied: detours, corrections and error round trips dropped, checks from what SAP showed; with the removal log and a TODO list
   {"op":"stop"}  ends the recording and writes <name>${FILE_SUFFIX} in the recordings directory
   {"op":"list"}  the recordings in that directory
@@ -78,11 +78,27 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
   let last: string | undefined;
   const session = z.string().optional().describe("session from sap_sessions; default: the active one");
 
+  async function readHistory(ref?: string, count?: number) {
+    const id = (await registry.target(ref)).id;
+    const recent = await history(id);
+    if (!recent.length) return text("No recent actions on this session.");
+    const lastSteps = count ?? recent.length;
+    const { entries, digest } = selectedHistory(id, recent, lastSteps);
+    return text(JSON.stringify({ entries, source: { session: id, lastSteps, digest } }));
+  }
+
+  server.registerTool("sap_history", {
+    title: "Review recent SAP actions",
+    description: "Use after working in SAP to see which actions led to the requested result. Returns recent actions on one session with their observed screens, popups, SAP messages or errors, oldest first. Typed values are included.",
+    inputSchema: { session, lastSteps: z.number().int().positive().max(200).optional().describe("limit to the most recent N actions; default: all available, up to 200") },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, a => answer(() => readHistory(a.session, a.lastSteps)));
+
   server.registerTool(
     "sap_record",
     {
       title: "Record the SAP session as a test",
-      description: `After a task, use {"op":"history"} to see recent sap_act actions with their landing screens and SAP messages. Choose what worked and save a parameterized script with sap_code_save. For explicit recordings, start, act, assert, then stop. Use {"op":"help"} for examples. History and recordings contain typed values.`,
+      description: `Use when the user wants to record a regression test for sap_replay. Start before the first action, add assertions, then stop to save the recording. To review work already done, use sap_history. Use {"op":"help"} for examples. Recordings contain typed values.`,
       inputSchema: {
         op: z.enum(OPS),
         name: z.string().optional().describe("the recording's (start, export) or the variable's (variable, capture)"),
@@ -126,14 +142,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               return text(recorder.status());
             case "help":
               return text(recordHelp());
-            case "history": {
-              const id = (await registry.target(a.session)).id;
-              const recent = await history(id);
-              if (!recent.length) return text("No recent actions on this session.");
-              const lastSteps = a.lastSteps ?? recent.length;
-              const { entries, digest } = selectedHistory(id, recent, lastSteps);
-              return text(JSON.stringify({ entries, source: { session: id, lastSteps, digest } }));
-            }
+            case "history": return readHistory(a.session, a.lastSteps);
             case "code": {
               const t = recorder.current;
               if (a.lastSteps && a.tidy) return fail("tidy applies to an explicit recording. For recent actions and outcomes use op:history, then choose the steps to keep.");
@@ -201,7 +210,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
     {
       title: "Replay a recorded SAP test",
       description:
-        'Runs a recording (sap_record) again on the active session with no model, under the same write setting and transaction lists as sap_act. Use it to re-run a recorded flow, also on other data with "variables", e.g. {"order":"4711"}. Answers PASS or FAIL per step; a failure gives the screen there and how to go on (from, repair). Stop a recording first.',
+        'Use to repeat a recording saved by sap_record. Supply variables to change its inputs. Stop any active recording first. Runs under the same SAP policy as sap_act. A failed step returns the screen and instructions to resume or repair it.',
       inputSchema: {
         name: z.string().optional().describe("the recording (default: the one just stopped)"),
         variables: z.record(z.string(), z.string()).optional(),

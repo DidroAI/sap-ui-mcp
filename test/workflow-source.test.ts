@@ -39,21 +39,26 @@ test("save attaches only the session actions that the author reviewed", async ()
     await call("sap_act", { session: "one", do: "set", id: "field", value: "A" });
     const earlier = await draft();
     await call("sap_act", { session: "one", do: "set", id: "field", value: "B" });
-    expect((await call("sap_code_save", earlier)).isError).toBe(true);
+    expect((await call("sap_workflow_save", earlier)).isError).toBe(true);
     expect(await readdir(dir)).toEqual([]);
     const current = await draft();
     const readHistory = async (id: string) => {
-      const r = await call("sap_record", { op: "history", session: id });
+      const r = await call("sap_history", { session: id });
       return (r.content as { text: string }[])[0]!.text;
     };
     expect(await readHistory("two")).toContain("No recent actions");
     const reviewed = JSON.parse(await readHistory("one"));
+    const legacy = await call("sap_record", { op: "history", session: "one" });
+    expect(JSON.parse((legacy.content as { text: string }[])[0]!.text)).toEqual(reviewed);
+    const names = (await client.listTools()).tools.map(tool => tool.name);
+    for (const name of ["sap_library", "sap_workflow_save", "sap_workflow_run", "sap_history"]) expect(names).toContain(name);
+    for (const name of ["sap_code_library", "sap_code_save", "sap_code_test"]) expect(names).not.toContain(name);
     expect(reviewed.entries.map((e: { action: { value: string } }) => e.action.value)).toEqual(["A", "B"]);
     expect(reviewed.entries[0].outcome).toMatchObject({
       screen: { transaction: "VA03", number: "100", title: "Display order" },
       status: { type: "E", text: "Order unavailable" },
     });
-    expect((await call("sap_code_save", current)).isError).toBeFalsy();
+    expect((await call("sap_workflow_save", current)).isError).toBeFalsy();
     const entries = await readdir(join(dir, ".workflows"));
     const evidence = JSON.parse(await readFile(join(dir, ".workflows", entries[0]!), "utf8"));
     expect(evidence.actions).toEqual([{ do: "set", id: "field", value: "B" }]);
@@ -64,14 +69,18 @@ test("save attaches only the session actions that the author reviewed", async ()
     expect((await call("sap_act", { session: "one", do: "key", key: 0 })).isError).toBe(true);
     const failed = JSON.parse(await readHistory("one"));
     expect(failed.entries.at(-1).outcome).toEqual({ error: "Control unavailable" });
-    const failedSave = await call("sap_code_save", { ...current, source: reviewed.source });
+    const failedSave = await call("sap_workflow_save", { ...current, source: reviewed.source });
     expect(failedSave.isError).toBe(true);
-    const saved = await call("sap_code_save", { ...current, source: failed.source, workflow: {
+    const saved = await call("sap_workflow_save", { ...current, source: failed.source, workflow: {
       description: "Look up an order", inputs: { order: "Order number" }, verifies: "Order overview",
     } });
     expect(saved.isError).toBeFalsy();
     expect((saved.content as { text: string }[])[0]!.text).toContain('"variables":{"order":"<order>"}');
 
+    expect((await call("sap_code_library", { name: current.name })).isError).toBeFalsy();
+    expect((await call("sap_code_save", { ...current, name: "legacy", source: failed.source })).isError).toBeFalsy();
+    const legacyRun = await call("sap_code_test", { name: "missing" });
+    expect((legacyRun.content as { text: string }[])[0]!.text).toContain('No test "missing"');
     delete session.failAct;
     session.onAct = (action, s) => {
       s.view = `TRANSACTION VA03  PROGRAM ZORDER  SCREEN 100\nWINDOW wnd[0]  "Display order"\nsbar  status  S: ${action.value}`;

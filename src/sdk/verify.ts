@@ -56,7 +56,7 @@ export interface VerifyOptions {
   variables?: Record<string, string>;
 }
 
-/** What drifted, in a form that survives JSON (reporters, sap_code_test). */
+/** What drifted, in a form that survives JSON (reporters, sap_workflow_run). */
 export interface DriftInfo {
   step: string;
   ordinal: number;
