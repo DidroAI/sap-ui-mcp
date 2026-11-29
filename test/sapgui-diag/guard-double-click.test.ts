@@ -1,0 +1,155 @@
+/**
+ * The DIAG method: SAP GUI takes a double-click on a field, a button, a table cell or a list line as F2, and a
+ * grid's row is opened with F2 (plan.ts planGrid). Where F2 is bound to a function that writes ("Post (F2)"),
+ * the double-click is that write, as {"do":"key","key":2} is (G3 trust-boundary audit). Synthetic screens: no SAP data.
+ */
+import { describe, expect, test } from "bun:test";
+import { decide, policyFromEnv } from "../../src/core/guard.js";
+import type { Action } from "../../src/core/types.js";
+import type { DiagControl, DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
+import { parseTest } from "../../src/record/format.js";
+import { replay } from "../../src/record/replay.js";
+import { assessDiag, resolveTarget, tableCell } from "../../src/sapgui-diag/index.js";
+import { FakeDiagSap } from "../diag-record-fakes.js";
+
+const key = (vkey: number, k: string, text: string): DiagKey => ({ vkey, key: k, text, tooltip: "", icon: "", enabled: true });
+const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: false, hidden: false, path: [], etype: 130, ...e });
+const win = (over: Partial<DiagWindow>): DiagWindow =>
+  ({ index: 0, modal: false, title: "Open items", program: "ZPOST01", dynpro: "0120", guiStatus: "A", guiStatusProgram: "ZPOST01", size: { rows: 30, cols: 120 }, menus: [], toolbar: [], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
+
+const ITEMS: DiagTable = {
+  name: "TC_ITEMS",
+  program: "ZPOST01",
+  title: "Items",
+  row: 3,
+  col: 0,
+  width: 40,
+  height: 3,
+  path: [],
+  totalRows: 1,
+  columns: [{ index: 0, position: 0, name: "ZITEM-POSNR", title: "Item", width: 6, col: 1, visible: true }],
+  rows: [{ index: 0, row: 4, empty: false, cells: [{ column: 0, text: "10", kind: "field", input: false, hidden: false }] }],
+} as DiagTable;
+const grid = (id: number, container: string | undefined): DiagControl => ({
+  id,
+  kind: "grid",
+  type: "SAPGUI.GridViewCtrl.1",
+  // A hit list has no container: the control draws its whole popup itself.
+  ...(container ? { container, area: { row: 8, col: 0, width: 60, height: 5 } } : { dynpro: { program: "SAPLSDH4", number: 100 } }),
+  grid: { columns: [{ name: "BELNR", title: "Document", titles: ["Document"], tooltip: "", width: 10, position: 0 }], rows: [{ index: 0, cells: ["4711"] }], totalRows: 1 },
+});
+const TREE: DiagControl = {
+  id: 3,
+  kind: "tree",
+  type: "SAPGUI.TreeCtrl.1",
+  container: "TREE",
+  area: { row: 14, col: 0, width: 40, height: 4 },
+  tree: { headers: ["Items"], nodes: [{ key: "1", parent: "", depth: 0, text: "Item 10", items: {}, folder: false, expanded: false, hidden: false, disabled: false }] },
+};
+
+/** A custom report's open items: F2 is bound to `f2`, an application toolbar button. */
+function items(f2: DiagKey | undefined, language = "E"): DiagScreen {
+  const main = win({
+    toolbar: [...(f2 ? [f2] : []), key(5, "F5", "Display")],
+    keys: [key(3, "F3", "Back"), key(12, "F12", "Cancel")],
+    elements: [el({ kind: "label", name: "TXT_DOC", text: "Document", row: 1, col: 0, width: 12 }), el({ name: "ZITEM-BELNR", text: "4711", row: 1, col: 14 }), el({ kind: "button", name: "BT_DISP", text: "Show", fcode: "SHOW", row: 1, col: 30, width: 8 })],
+    tables: [ITEMS],
+    controls: [grid(2, "GRID"), TREE],
+    list: { rows: [{ row: 20, cells: [{ col: 1, width: 10, text: "4712" }] }] },
+  });
+  return { mode: 0, step: 1, session: { system: "XYZ", client: "100", user: "U", language, tcode: "ZPOST01" }, windows: [main] } as DiagScreen;
+}
+const POST = items(key(2, "F2", "Post"));
+const CHOOSE = items(key(2, "F2", "Choose"));
+const NO_F2 = items(undefined);
+
+/** As the driver judges it: a table cell named by row and column first becomes that cell's id (DiagDriver.assess). */
+const rate = (s: DiagScreen, given: Action) => {
+  const a = tableCell(s, given);
+  return assessDiag(s, a, resolveTarget(s, a));
+};
+const off = policyFromEnv({ SAP_WRITE: "off" });
+
+const SENDS_F2: [string, Action][] = [
+  ["a double-click on a read-only field", { do: "dblclick", id: "ZITEM-BELNR" }],
+  ["a double-click on a push button", { do: "dblclick", id: "{SHOW}" }],
+  ["a double-click on a table cell", { do: "dblclick", id: "ZITEM-POSNR[0]" }],
+  ["a double-click on a table cell, by row and column", { do: "dblclick", id: "TC_ITEMS", row: 0, col: "ZITEM-POSNR" }],
+  ["a double-click on a list line", { do: "dblclick", id: "@20,2" }],
+  ["a double-click on a grid's row", { do: "dblclick", id: "GRID[0]" }],
+  ["a double-click on a grid's row, by row", { do: "dblclick", id: "GRID", row: 0 }],
+  ['"grid" on a grid\'s row', { do: "grid", id: "GRID", row: 0, col: "BELNR" }],
+];
+
+describe("DIAG: a double-click is F2", () => {
+  for (const [what, action] of SENDS_F2)
+    test(`${what}, where F2 posts, is a commit that writes off refuses`, () => {
+      const a = rate(POST, action);
+      expect(a).toEqual({ risk: "commit", reason: 'double-click (F2) "Post"' });
+      expect(decide(off, action, a)).toMatchObject({ run: false, refused: expect.stringContaining("writes are off") });
+    });
+
+  test("F2 itself is the same commit", () => {
+    expect(rate(POST, { do: "key", key: 2 }).risk).toBe("commit");
+  });
+
+  test('where F2 is "Choose", or no button has it, every double-click navigates', () => {
+    for (const s of [CHOOSE, NO_F2])
+      for (const [what, action] of SENDS_F2) {
+        expect([what, rate(s, action).risk]).toEqual([what, "navigate"]);
+        expect(decide(off, action, rate(s, action))).toEqual({ run: true });
+      }
+  });
+
+  test("a tree node (Enter in its tree), a table row (its selector) and a toolbar key (pressed) send no F2", () => {
+    expect(rate(POST, { do: "dblclick", id: "TREE", node: "1" }).risk).toBe("navigate");
+    expect(rate(POST, { do: "tree", id: "TREE", node: "1", how: "double" }).risk).toBe("navigate");
+    expect(rate(POST, { do: "dblclick", id: "TC_ITEMS", row: 0 }).risk).toBe("navigate");
+    expect(rate(POST, { do: "dblclick", id: "Display" })).toMatchObject({ risk: "navigate" });
+    expect(rate(POST, { do: "grid", id: "GRID", row: 0, how: "select" }).risk).toBe("navigate");
+    expect(rate(POST, { do: "grid", id: "GRID", row: 0, how: "cell" }).risk).toBe("navigate");
+  });
+
+  test("a value help's hit list takes its own Enter: the F2 of the screen behind it is not asked", () => {
+    const s = items(key(2, "F2", "Post"));
+    s.windows.push(win({ index: 1, modal: true, title: "Document (1) 1 Entry found", program: "SAPLSDH4", dynpro: "0100", toolbar: [key(0, "Enter", "Copy")], keys: [key(12, "F12", "Cancel")], controls: [grid(9, undefined)] }));
+    for (const action of [{ do: "dblclick", id: "value-help[0]" }, { do: "grid", id: "value-help", row: 0 }] as Action[]) expect(rate(s, action).risk).toBe("navigate");
+  });
+});
+
+describe("DIAG: a replayed double-click where F2 posts", () => {
+  /** The fake's order overview with "Post" on F2. */
+  const posting = () => {
+    const sap = new FakeDiagSap();
+    const screen = sap.screen.bind(sap);
+    sap.screen = () => {
+      const s = screen();
+      if (s.windows[0]?.dynpro === "0300") s.windows[0].toolbar.push(key(2, "F2", "Post"));
+      return s;
+    };
+    return sap;
+  };
+  const recording = parseTest(
+    JSON.stringify({
+      format: "sap-gui-test/1",
+      name: "look at the customer",
+      recorded: { at: "2026-11-29T00:00:00Z", surface: "sapgui", method: "diag" },
+      start: { transaction: "ZA03" },
+      variables: {},
+      steps: [
+        { action: { do: "okcode", value: "/nZA03" } },
+        { action: { do: "set", id: "ZORD-VBELN", value: "5000" } },
+        { action: { do: "key", key: 0 } },
+        { action: { do: "dblclick", id: "ZORD-KUNNR" }, risk: "navigate", note: "open the customer" },
+      ],
+    }),
+  );
+  test("is refused with writes off, and SAP GUI is sent no double-click", async () => {
+    const sap = posting();
+    const r = await replay(sap.driver(), off, recording);
+    expect(r.steps.slice(0, 3).map((s) => s.outcome)).toEqual(["pass", "pass", "pass"]);
+    expect(r.steps[3]).toMatchObject({ outcome: "fail", phase: "refused" });
+    expect(r.steps[3]?.failures[0]).toContain('double-click (F2) "Post"');
+    expect(sap.acts.map((a) => a.do)).not.toContain("dblclick");
+  });
+});

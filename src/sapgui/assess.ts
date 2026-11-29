@@ -13,6 +13,7 @@
  * A text that holds a commit word (COMMIT_WORDS: Save, Post, Delete...) is a
  * commit even when the rest of it is safe. A popup that asks whether to
  * save, post, delete... makes every answer but No and Cancel a commit.
+ * A double-click reaches SAP as F2, so it is a commit where F2 is (sendsF2).
  * The same popup rules as Web GUI's (webgui/assess.ts): the Enter button of a
  * message popup only acknowledges it ("Confirm"); a "data will be lost"
  * question is not a commit question; logging off is flagged `closes`; on a
@@ -276,6 +277,17 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
   return commit(`${how} has no button on this screen, so what it does is unknown`);
 }
 
+/**
+ * Does this action reach SAP as F2? The host double-clicks a control as SetFocus and F2 (ps/host-lib.ps1),
+ * a table control's cell too ("dblclick" with "row", "grid" with how "double": index.ts tableAct). A grid's
+ * cell and a tree's node have double-click events of their own (DoubleClickCurrentCell, DoubleClickNode).
+ */
+function sendsF2(action: Action, target: Control | undefined): boolean {
+  const shell = target?.type === "GuiShell";
+  if (action.do === "dblclick") return action.node === undefined && (action.row === undefined || !shell);
+  return action.do === "grid" && (action.how ?? "double") === "double" && !shell;
+}
+
 function assessOkcode(screen: Screen, value: unknown): Assessment {
   const v = String(value ?? "").trim();
   const how = `okcode ${v}`;
@@ -330,11 +342,15 @@ export function assess(screen: Screen, action: Action, target?: Control): Assess
     case "click":
     case "select":
     case "dblclick": {
+      // A double-click reaches SAP as F2 (sendsF2): what F2 does on this screen counts first, as for {"do":"key","key":2}.
+      const f2 = sendsF2(action, target) ? assessKey(screen, active, 2, "double-click (F2)") : undefined;
+      const or = (a: Assessment): Assessment => (f2?.risk === "commit" ? f2 : a);
       // A tree node or a grid cell: opening it navigates.
-      if (action.do === "dblclick" && (action.node !== undefined || action.row !== undefined)) return { risk: "navigate", reason: "open a row" };
-      if (menu) return assessMenu(screen, target);
+      if (action.do === "dblclick" && (action.node !== undefined || action.row !== undefined)) return or({ risk: "navigate", reason: "open a row" });
+      if (menu) return or(assessMenu(screen, target));
       // Nothing to press: the driver could not find it either. Say so instead of "may write".
       if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen. Use an id from sap_look (the screen may have changed).`);
+      if (f2?.risk === "commit") return f2;
       if (BUTTON_TYPES.has(target.type)) return assessButton(screen, target, "button ");
       if (INERT_TYPES.has(target.type)) return { risk: "navigate", reason: action.do };
       // A click on a grid's or a table's row: the driver selects the row (and puts the cursor on the cell), as "select" with "row".
@@ -365,8 +381,11 @@ export function assess(screen: Screen, action: Action, target?: Control): Assess
     }
     case "tree":
       return action.how === "expand" || action.how === "collapse" ? { risk: "read", reason: `${action.how} a tree node` } : { risk: "navigate", reason: "tree node" };
-    case "grid":
-      return { risk: "navigate", reason: "grid cell" };
+    case "grid": {
+      // A table control's cell is double-clicked with F2 (sendsF2).
+      const f2 = sendsF2(action, target) ? assessKey(screen, active, 2, "double-click (F2)") : undefined;
+      return f2?.risk === "commit" ? f2 : { risk: "navigate", reason: "grid cell" };
+    }
     case "scroll":
       // Moves a list; nothing is chosen or changed.
       return { risk: "read", reason: "scroll" };

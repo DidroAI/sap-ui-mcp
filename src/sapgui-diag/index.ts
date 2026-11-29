@@ -160,6 +160,23 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
   // The input decides, not the verb: focus, f4, set, check, click, press... all start with a mouse click at the
   // target (plan.ts planPlain), and a click on a push button, a toolbar key or a box with a function code presses it.
   const onRowOrNode = (action.row !== undefined || action.node !== undefined) && !!namedControl(s, action.id);
+  // A double-click that reaches SAP as F2 (plan.ts) is judged as F2 first, as {"do":"key","key":2} is: SAP GUI takes
+  // one on a field, a button, a table cell or a list line as F2, and a grid's row is opened with F2. A value help's
+  // hit list (a grid with no place of its own) takes the value help's Enter, a tree node gets Enter inside its tree,
+  // a table row a click on its selector, a toolbar key and a tab are pressed.
+  const sendsF2 = (): boolean => {
+    if (action.do !== "grid" && action.do !== "dblclick") return false;
+    const n = namedControl(s, action.id);
+    const hitList = n?.kind === "grid" && !n.control.area;
+    if (action.do === "grid") return String(action.how ?? "double").toLowerCase() === "double" && !hitList;
+    if (onRowOrNode) return action.node === undefined && n?.kind === "grid" && !hitList;
+    if (target?.kind === "gridrow") return target.row >= 0;
+    return target?.kind === "element" || target?.kind === "cell" || target?.kind === "list";
+  };
+  if (sendsF2()) {
+    const a = assessKey(2, "double-click (F2)");
+    if (a.risk === "commit") return a;
+  }
   if (/^(focus|f4|set|check|press|click|dblclick|select)$/.test(action.do) && !onRowOrNode) {
     if (target?.kind === "key") return assessKey(target.key.vkey, `${action.do} on button "${clean(target.key.text || target.key.tooltip)}"`);
     if (target?.kind === "element") {

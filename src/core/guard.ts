@@ -133,6 +133,68 @@ export function tcodeOf(action: Action): string | undefined {
 }
 
 /**
+ * A launchpad address as SAP reads it: "+" a space, and %-escapes undone until nothing changes (at most 4
+ * rounds), so "DYNP_OKCOD%45" is "DYNP_OKCODE". Undefined when it does not decode (a broken escape, or still
+ * escaped after 4 rounds): what it runs is then not known.
+ */
+export function decodeIntent(text: string): string | undefined {
+  let s = text;
+  for (let i = 0; i <= 4; i++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(s.replace(/\+/g, " "));
+    } catch {
+      return undefined;
+    }
+    if (next === s) return s;
+    if (i === 4) return undefined;
+    s = next;
+  }
+  return undefined;
+}
+
+/** The launchpad's app that starts a transaction in Web GUI: "#Shell-startGUI?sap-ui2-tcode=VA02". */
+const START_GUI = "SHELL-STARTGUI";
+
+/**
+ * The transactions a Shell-startGUI address starts, from its decoded text ("sap-ui2-tcode=*VA02%20VBAK-VBELN=1"
+ * -> ["VA02"]): the value without its leading "*", up to a space, ";", "&", "?" or "#", and the transaction of a
+ * "/n..." value too. Undefined when the address does not decode.
+ */
+export function startGuiTcodes(text: string): string[] | undefined {
+  const plain = decodeIntent(text);
+  if (plain === undefined) return undefined;
+  const out: string[] = [];
+  for (const m of plain.matchAll(/[?&]sap-ui2-tcode=([^&#]*)/gi)) {
+    const t = (m[1] ?? "").trim().replace(/^\*+/, "").split(/[\s;&?#]/)[0]?.toUpperCase() ?? "";
+    if (!t) continue;
+    out.push(t);
+    const k = t.startsWith("/") ? okcodeKind(t) : undefined;
+    if (k?.kind === "transaction") out.push(k.tcode);
+  }
+  return out;
+}
+
+/**
+ * Why the transaction lists refuse what an action opens, or undefined: the transaction or app (tcodeOf) and,
+ * for Shell-startGUI, each transaction it starts (startGuiTcodes). An address that does not decode is refused
+ * while a list is set: the transaction it starts cannot be checked.
+ */
+export function listRefusal(policy: Policy, action: Action): string | undefined {
+  const outer = tcodeOf(action);
+  const refused = tcodeRefusal(policy, outer);
+  if (refused || outer !== START_GUI) return refused;
+  const inner = startGuiTcodes(String((action.do === "open" ? action.app : action.value) ?? ""));
+  if (inner === undefined)
+    return policy.blockTcodes.length || policy.allowTcodes.length ? "the Shell-startGUI address does not decode, so the transaction it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Write it without broken or nested %-escapes." : undefined;
+  for (const t of inner) {
+    const r = tcodeRefusal(policy, t);
+    if (r) return `${r}, and Shell-startGUI would start it`;
+  }
+  return undefined;
+}
+
+/**
  * Is this id the command field? "okcd", "wnd[0]/tbar[0]/okcd", with or without a
  * session prefix, and Web GUI's own element, "ToolbarOkCode" or "#ToolbarOkCode".
  */
@@ -173,7 +235,7 @@ export function sessionRefusal(policy: Policy, s: Pick<SessionInfo, "transaction
 
 /** Does this action leave the current transaction ("/n", a session close, or opening a transaction the lists allow)? */
 export function leavesTransaction(policy: Policy, action: Action): boolean {
-  if (action.do === "open") return !!tcodeOf(action) && !tcodeRefusal(policy, tcodeOf(action));
+  if (action.do === "open") return !!tcodeOf(action) && !listRefusal(policy, action);
   if (action.do !== "okcode" || typeof action.value !== "string") return false;
   if (/^\/n$/i.test(action.value.trim())) return true;
   const k = okcodeKind(action.value);
@@ -217,7 +279,7 @@ export function unknownEffect(assessment: Assessment): boolean {
 export function decide(policy: Policy, action: Action, assessment: Assessment, again = false, fiori = false): Verdict {
   const field = commandFieldRefusal(action);
   if (field) return { run: false, refused: field };
-  const refusal = tcodeRefusal(policy, tcodeOf(action));
+  const refusal = listRefusal(policy, action);
   if (refusal) return { run: false, refused: refusal };
   // Ending the logon is its own risk: not a write, yet it cannot be undone by the agent (every session and
   // its unsaved input is gone, and only the user can log on again). Refused unless the user allowed it.
