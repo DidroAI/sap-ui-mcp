@@ -784,8 +784,7 @@ export function routerChecks(s: RouterStatus, here: { env: Env; address: RouterA
   const owner = `the shared router, pid ${s.pid} (sap-ui-automation ${s.version}), since ${time(s.startedAt)}${s.startedBy ? `, started by ${s.startedBy}` : ""}`;
   if (s.listening) checks.push({ ok: true, check: "DIAG router", detail: `listening on 127.0.0.1:${s.port}: ${owner}; readers: ${s.clients.map((c) => `${c.name} (pid ${c.pid})`).join(", ") || "none"}` });
   else {
-    const fix = s.listenError?.code === "EADDRINUSE" ? `${listenFix(s.listenError, s.port)} Another program, or another user's DIAG router, holds it.` : listenFix(s.listenError, s.port);
-    checks.push({ ok: false, check: "DIAG router", detail: `${owner}, cannot listen on 127.0.0.1:${s.port}: ${s.listenError?.message ?? "unknown"}`, fix });
+    checks.push({ ok: false, check: "DIAG router", detail: `${owner}, cannot listen on 127.0.0.1:${s.port}: ${s.listenError?.message ?? "unknown"}`, fix: listenFix(s.listenError, s.port) });
   }
   checks.push({ ok: true, check: "DIAG router lifetime", detail: `it runs on its own, so readers (MCP servers, the CLI daemon, doctor) attach and detach without ending a logon; it ${idleLine(s)}. "${stop}" stops it and ends the routed logons` });
   checks.push({ ok: true, check: "DIAG transport", detail: TRANSPORT });

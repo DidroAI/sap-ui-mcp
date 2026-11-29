@@ -43,13 +43,13 @@ interface Lab {
 }
 
 /** A state directory, a router host listening on a free port, and a spawn that starts a new host in this process. */
-async function lab(o: { idleMs?: number; historyLimit?: number; env?: Record<string, string> } = {}): Promise<Lab> {
+async function lab(o: { idleMs?: number; historyLimit?: number; env?: Record<string, string>; port?: number } = {}): Promise<Lab> {
   const dir = mkdtempSync(join(tmpdir(), "sapdiag-shared-"));
   // The port names the router's files; the SAProuter itself listens on a port the system gives.
   const env = { SAP_CLI_STATE_DIR: dir, SAP_DIAG_PORT: String(nextPort++), ...o.env };
   const address = routerAddress(env, Number(env.SAP_DIAG_PORT));
   const hosts: RouterHost[] = [];
-  const start = () => startRouterHost({ address, env, idleMs: o.idleMs ?? 0, port: 0, startedBy: "the test", ...(o.historyLimit ? { historyLimit: o.historyLimit } : {}) }).then((h) => (hosts.push(h), h));
+  const start = () => startRouterHost({ address, env, idleMs: o.idleMs ?? 0, port: o.port ?? 0, startedBy: "the test", ...(o.historyLimit ? { historyLimit: o.historyLimit } : {}) }).then((h) => (hosts.push(h), h));
   const host = await start();
   cleanups.push(async () => {
     for (const h of hosts) await h.close("test over");
@@ -194,6 +194,21 @@ describe("the status", () => {
     expect(by("SAP GUI connections")).toMatchObject({ ok: true });
     expect(by("SAP GUI connections")?.detail).toContain("(XYZ/100)");
     expect(by("DIAG decoding")).toMatchObject({ ok: true, detail: "no traffic lost; everything read" });
+  });
+
+  test("a port another program or user holds: doctor says what a routed entry would do (G3)", async () => {
+    const busy = createServer();
+    await new Promise<void>((r) => busy.listen(0, "127.0.0.1", () => r()));
+    cleanups.push(() => void busy.close());
+    const port = (busy.address() as { port: number }).port;
+    const l = await lab({ port });
+    expect(l.host.status().listening).toBe(false);
+    const check = (await reader(l, "doctor").doctor()).find((c) => c.check === "DIAG router");
+    expect(check?.ok).toBe(false);
+    expect(check?.fix).toMatch(/another user/);
+    expect(check?.fix).toBe(
+      `Port ${port} is taken by another program or another user's server: a SAP Logon entry routed to 127.0.0.1:${port} sends your SAP GUI traffic to it. Set SAP_DIAG_PORT to a free port and use it in the entry before you log on.`,
+    );
   });
 
   test("an SNC-encrypted connection stays an explicit unsupported capability", async () => {

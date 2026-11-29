@@ -16,7 +16,9 @@ when SAP GUI scripting is off, on your PC or on the SAP system. It reads
 the traffic between SAP GUI and the SAP system (SAP's DIAG protocol), and
 acts with the keyboard and, where SAP GUI has no key, the mouse. On Windows
 it runs next to scripting by default (`SAP_GUI_METHOD` unset, `auto`); you
-only route a connection entry through it.
+only route a connection entry through it. On a Remote Desktop or Citrix
+session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag` (see
+[Limits](#limits)).
 
 ## How it works
 
@@ -112,7 +114,7 @@ connection entry whose SAProuter string does not lead on from this router.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `SAP_GUI_METHOD` | `auto` | `auto`: scripting and the network reader both run; `diag`: the network reader alone; `scripting`: no router |
+| `SAP_GUI_METHOD` | `auto` | `auto`: scripting and the network reader both run (on a Remote Desktop or Citrix session, the reader only with `SAP_DIAG_PORT` set); `diag`: the network reader alone; `scripting`: no router |
 | `SAP_DIAG_PORT` | `3298` | port of the local SAProuter |
 | `SAP_DIAG_IDLE` | `30` | minutes with no SAP GUI connection and no reader before the router exits; `0`: never |
 | `SAP_DIAG_ROUTER` | `shared` | `process`: the router runs inside the server, and its logons end with it |
@@ -395,6 +397,13 @@ logon go on.
   the logons through it. Not tried yet on Windows: a router left running
   after the MCP client that started it closed (tested with local processes
   and a fake SAP).
+- **A machine several people log on to shares its `127.0.0.1`.** On a
+  Remote Desktop or Citrix host, another user's SAP Logon entry routed to
+  `127.0.0.1:3298` reaches whichever user's router holds that port, which
+  reads that traffic, logon included. Give each user their own
+  `SAP_DIAG_PORT` and SAP Logon entry, or use `SAP_GUI_METHOD=scripting`.
+  In `auto`, the router does not start on such a session (`SESSIONNAME`
+  `RDP-…` or `ICA-…`) unless `SAP_DIAG_PORT` is set.
 - **The view is bounded by SAP GUI's window.** SAP sends a screen sized to
   the window, so a small window gives a short, narrow view, and lists are
   cut at its width. Maximise SAP GUI.

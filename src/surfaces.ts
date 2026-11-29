@@ -12,6 +12,17 @@ import { webguiSurface } from "./webgui/index.js";
  */
 export const GUI_METHODS = ["auto", "scripting", "diag"] as const;
 
+/**
+ * Why the network reader does not start on its own, or undefined. On a Remote Desktop or Citrix session the
+ * machine's 127.0.0.1 is every user's: another user's SAP Logon entry routed to 127.0.0.1:3298 would reach this
+ * user's router. In auto it starts there only with SAP_DIAG_PORT (a port of this user's); `diag` always starts it.
+ */
+export function diagNotStarted(env: Record<string, string | undefined>): string | undefined {
+  const method = (env.SAP_GUI_METHOD ?? "").trim().toLowerCase() || "auto";
+  if (method !== "auto" || (env.SAP_DIAG_PORT ?? "").trim() || !/^(RDP|ICA)-/i.test(env.SESSIONNAME ?? "")) return undefined;
+  return `this is a Remote Desktop or Citrix session (SESSIONNAME=${env.SESSIONNAME}), and the other users of this machine share its 127.0.0.1. To use it, set SAP_DIAG_PORT to a port of your own and route your SAP Logon entry to 127.0.0.1 on that port.`;
+}
+
 export function surfacesFromEnv(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): Surface[] {
   const all: SurfaceName[] = platform === "win32" ? ["sapgui", "webgui", "fiori"] : ["webgui", "fiori"];
   // Any case, spaces and empty entries ignored, each once: "WebGUI, fiori," is webgui and fiori.
@@ -23,7 +34,7 @@ export function surfacesFromEnv(env: Record<string, string | undefined> = proces
   for (const n of wanted) {
     if (n === "sapgui") {
       if (method !== "diag") out.push(sapguiSurface(env));
-      if (method !== "scripting") out.push(sapguiDiagSurface(env));
+      if (method === "diag" || (method === "auto" && !diagNotStarted(env))) out.push(sapguiDiagSurface(env));
     }
     else if (n === "webgui") out.push(webguiSurface(env));
     else if (n === "fiori") out.push(fioriSurface(env));

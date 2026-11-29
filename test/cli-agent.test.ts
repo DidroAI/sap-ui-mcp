@@ -373,7 +373,8 @@ describe("the daemon's life", () => {
     });
     await Promise.all([step("a"), step("b")]);
     expect(order).toEqual(["a in", "a out", "b in", "b out"]);
-    expect(existsSync(lock)).toBe(false);
+    // The lock went, and no file of the takeover is left.
+    expect(readdirSync(dir)).toEqual([]);
     // A lock left by a process that is gone (nobody touches it any more) is taken over.
     writeFileSync(lock, "999999999");
     const then = new Date(Date.now() - 60_000);

@@ -304,6 +304,9 @@ describe("SAP_DIAG_PORT", () => {
     const surface = sapguiDiagSurface({ SAP_DIAG_PORT: String(port) }, { transport: { request: async () => ({}) as never, close() {} }, log: () => {}, router: "process" });
     const check = (await surface.doctor?.())?.find((c) => c.check === "DIAG router");
     expect(check?.fix).toContain(`Port ${port} is taken`);
+    // On a machine several people use, the port may be another user's server, which would read a routed logon (G3).
+    expect(check?.fix).toMatch(/another user/);
+    expect(check?.fix).toContain(`a SAP Logon entry routed to 127.0.0.1:${port} sends your SAP GUI traffic to it`);
   });
 });
 

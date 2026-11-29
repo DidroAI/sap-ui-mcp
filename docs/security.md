@@ -56,7 +56,7 @@ To report a vulnerability, see
      │                       │                                   │
      │                       ├──▶ Chrome / Edge (DevTools, local)│──▶ SAP system (as today)
      │                       │                                   │
-     │                       └──▶ DIAG router, 127.0.0.1:3298 ───│──▶ SAP system (diag method only)
+     │                       └──▶ DIAG router, 127.0.0.1:3298 ───│──▶ SAP system (Windows, unless SAP_GUI_METHOD=scripting)
      │                                                           │
      └──────────── screen content, screenshots ──────────────────│──▶ model provider chosen by the user
 ```
@@ -68,7 +68,14 @@ network reader). The relay, the DIAG router, is a background process of the
 user's own that the first server needing it starts; it outlives the servers
 so that a logon through it does not drop with a chat. On Windows it listens
 on `127.0.0.1:3298` unless `SAP_GUI_METHOD=scripting`; it accepts
-connections from this machine only. Servers read through it over a local
+connections from this machine only, from any user or program on it, and
+relays to the next hop the route request names. On a Remote Desktop or
+Citrix session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag`.
+**Not protected against:** on a machine several people log on to,
+another user's SAP Logon entry routed to `127.0.0.1:3298` reaches whichever
+user's router holds the port, which reads that traffic, logon included.
+Give each user their own `SAP_DIAG_PORT` and SAP Logon entry, or use
+`SAP_GUI_METHOD=scripting`. Servers read through it over a local
 socket in the user's private state folder (on Windows a named pipe of a
 random name), with a token in a file only the user can read. That file also
 says where the router listens, so no other user can take its place. The router

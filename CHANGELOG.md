@@ -28,6 +28,11 @@ change the tools or the view format.
 
 ### Changed
 
+- On a Remote Desktop or Citrix session, `auto` no longer starts the
+  network reader's router unless `SAP_DIAG_PORT` is set (or
+  `SAP_GUI_METHOD=diag`): other users of the machine share its
+  `127.0.0.1`. `doctor` says so. A port taken now tells you that a SAP
+  Logon entry routed to it sends your SAP GUI traffic to that program.
 - **`SAP_WRITE=on` is the default**: actions that may write run unless you set
   `off` (read-only). The test runner, `sap_replay` and MCP workflow runs follow
   it, so they write by default too. `sap_act`, `sap_replay` and

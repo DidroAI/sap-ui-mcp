@@ -121,21 +121,24 @@ use Web GUI or Fiori in Chrome, which work everywhere.
 ## Troubleshooting: the network reader
 
 On Windows the network reader runs next to SAP GUI scripting by default.
-`doctor` checks both and is ready when one of them works: a ✗ here does
-not matter while scripting sees your session, unless you set
-`SAP_GUI_METHOD=diag`.
+On a Remote Desktop or Citrix session it starts only with `SAP_DIAG_PORT`
+or `SAP_GUI_METHOD=diag`, and `doctor` says so. `doctor` checks both and
+is ready when one of them works: a ✗ here does not matter while scripting
+sees your session and no SAP Logon entry is routed to the router's port,
+unless you set `SAP_GUI_METHOD=diag`.
 
 ### DIAG router
 
-**Symptom.** `✗ DIAG router: <error>` with `→ Port 3298 is taken: set
-SAP_DIAG_PORT to a free port.`
+**Symptom.** `✗ DIAG router: <error>` with `→ Port 3298 is taken by
+another program or another user's server: …`
 
-**Cause.** Another program, or another user's DIAG router, listens on the
+**Cause.** Another program, or another user's server, listens on the
 router's port. Servers of the same user share one router and never compete
-for it.
+for it. It matters once a SAP Logon entry is routed to `127.0.0.1:3298`:
+SAP GUI's traffic, logon included, then goes to that program.
 
 **Fix.** Set `SAP_DIAG_PORT` to a free port, and use that port in the SAP
-Logon entry.
+Logon entry before you log on.
 
 ### DIAG router: the shared router is not running
 
