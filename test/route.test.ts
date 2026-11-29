@@ -17,7 +17,7 @@ import { setupCommand } from "../src/cli/setup.js";
 import { NotOpenYet, type Surface } from "../src/core/types.js";
 import type { Screen, SessionsFacts, Transport } from "../src/sapgui/facts.js";
 import { HostError } from "../src/sapgui/host.js";
-import { SCRIPTING_OFF, sapguiSurface } from "../src/sapgui/index.js";
+import { doctor, SCRIPTING_OFF, sapguiSurface } from "../src/sapgui/index.js";
 import { FakeSurface } from "./fakes.js";
 import { fakeHost, sessions as guiSessions } from "./sapgui/fixtures.js";
 
@@ -216,7 +216,10 @@ function gui(o: { running?: boolean; scripting?: boolean; allowed?: boolean; ses
     },
     close() {},
   };
-  return [sapguiSurface({}, { platform: "win32", transport: host })];
+  const surface = sapguiSurface({}, { platform: "win32", transport: host });
+  // SAP GUI's own checks on this host; without asking PowerShell for its execution policy, which would start powershell.exe on Windows.
+  surface.doctor = () => doctor(host);
+  return [surface];
 }
 
 describe("SAP GUI scripting", () => {

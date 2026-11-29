@@ -49,7 +49,7 @@ describe("installed, without a browser", () => {
     const r = await doctor(env);
     expect(r).toMatchObject({ route: "attach", stage: 1, next: "Check that this Chrome runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome." });
     expect(r?.found).toStartWith(`Chrome: No Chrome answers at SAP_CHROME_CDP=${env.SAP_CHROME_CDP}`);
-  });
+  }, 30_000); // Windows takes about 2 s to refuse a connection to a closed port, and doctor asks twice
   test("the SAP window: the Chrome named is not there", async () => {
     const env = { SAP_CHROME_PATH: "/nowhere/chrome", SAP_CHROME_PROFILE: join(tmpdir(), "sap-route-no-profile") };
     expect(await doctor(env)).toMatchObject({ route: "launch", stage: 1, next: "Set it to the Chrome program file, or unset it to let the server find Google Chrome." });
