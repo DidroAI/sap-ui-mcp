@@ -202,6 +202,17 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(fake.orders.get("5002")?.quantity).toBe("5");
   });
 
+  test("save catches discarded action and assertion promises before they can outlive the test", async () => {
+    const { call } = await tools(new FakeSap());
+    const name = "ordered";
+    const code = wrap('  void sap.key("Enter");\n  expect(sap.field("order")).toHaveValue("123");');
+    const rejected = await call("sap_workflow_save", { name, code });
+    expect(rejected.error).toBe(true);
+    expect(rejected.text.match(/Await or return this promise/g)).toHaveLength(2);
+    const valid = wrap('  const reading = sap.field("order").value();\n  expect(await reading).toBe("123");\n  return sap.key("Enter");');
+    expect((await call("sap_workflow_save", { name, code: valid })).error).toBe(false);
+  }, 30_000);
+
   test("checking two workflows yields to other MCP work and keeps their diagnostics separate", async () => {
     const { workflowTypeProblems } = await import("../src/record/workflow-types.js");
     let serviced = false;
@@ -254,6 +265,15 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(wrong.error).toBe(true);
     expect(wrong.text).toContain('Declare "ordered" in workflow.inputs');
     expect((await save(code, workflow)).error).toBe(false);
+    const constant = await save(HEAD + 'const key = "ordered"; test("lookup", ({ input }) => { input(key); });', workflow);
+    expect(constant.error).toBe(true);
+    expect(constant.text).toContain('Declare "ordered" in workflow.inputs');
+    const union = await save(HEAD + 'test("lookup", ({ input, info }) => { const key = info.retry ? "order" : "typo"; input(key); });', workflow);
+    expect(union.error).toBe(true);
+    expect(union.text).toContain('Declare "typo" in workflow.inputs');
+    expect(union.text).not.toContain('Declare "order"');
+    const dynamic = HEAD + 'test("lookup", ({ input, info }) => { input(info.title); });';
+    expect((await save(dynamic, workflow)).error).toBe(false);
     const legacyHelper = HEAD + 'const input = (s: string) => s; test("lookup", () => { input("local"); });';
     expect((await save(legacyHelper)).error).toBe(false);
   }, 30_000);
@@ -340,8 +360,26 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     if (process.platform !== "win32") expect((await stat(join(dir, ".workflows"))).mode & 0o077).toBe(0);
   }, 30_000);
 
-  test("a passing script on another system or surface cannot verify the workflow", async () => {
-    const { dir, call } = await tools(new FakeSap());
+  test("SAP workflow verification requires a SAP-backed test and permits additional helper tests", async () => {
+    const { call } = await tools(new FakeSap());
+    const name = "display";
+    const workflow = { description: "Display", inputs: {}, verifies: "Display opens" };
+    const helper = 'test("helper", () => {});';
+    expect((await call("sap_workflow_save", { name, workflow, code: HEAD + helper })).error).toBe(false);
+    const pure = await call("sap_workflow_run", { name });
+    expect(pure.error).toBe(true);
+    expect(pure.text).toContain("uses the sap fixture");
+    expect((await call("sap_library", { name })).text).toContain("unverified");
+
+    const code = wrap('  await sap.okcode("/nZA03");') + helper;
+    expect((await call("sap_workflow_save", { name, workflow, code })).error).toBe(false);
+    expect((await call("sap_workflow_run", { name })).error).toBe(false);
+    expect((await call("sap_library", { name })).text).toContain("SAP_WRITE=on");
+  }, 30_000);
+
+  test("a known system or surface mismatch stops the whole workflow before its first action", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake);
     const name = "display";
     const workflow = { description: "Display", inputs: {}, verifies: "Display opens" };
     expect((await call("sap_workflow_save", { name, code: wrap('  await sap.okcode("/nZA03");'), workflow })).error).toBe(false);
@@ -354,11 +392,16 @@ describe("sap_workflow_save and sap_workflow_run", () => {
       await writeFile(lock, baseline);
       const result = await call("sap_workflow_run", { name });
       expect(result.error).toBe(true);
-      expect(result.text).toContain("Workflow verification incomplete");
+      expect(result.text).toContain("Workflow did not run");
+      expect(fake.acts).toHaveLength(0);
       expect(result.text).toContain("Select a session matching the system and surface");
       expect((await call("sap_library")).text).toContain("unverified");
       expect(await readFile(lock, "utf8")).toBe(baseline);
     }
+    const verified = { at: "2026-01-01", lastPass: "2026-01-01", runs: 1, system: "aba", surface: "webgui" };
+    await writeFile(lock, JSON.stringify({ format: LOCK_FORMAT, tests: { t: { verified, steps: [] } } }));
+    expect((await call("sap_workflow_run", { name })).error).toBe(false);
+    expect(fake.acts).toHaveLength(1);
   });
 
   test("independent MCP servers running scripts concurrently get their own tests", async () => {
@@ -411,7 +454,9 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(bad.text).toContain('Not saved: 1 problem(s).\n- line 4: "process" is not allowed in a test');
     expect((await call("sap_workflow_save", { name: "../x", code: wrap("") })).text).toContain("is not a name");
     const w = await call("sap_workflow_save", { name: "y", code: wrap("  await sap.save();") });
-    expect(w.text).toContain("there is no recording of this name to compare with");
+    expect(w.error).toBe(true);
+    expect(w.text).toContain('Use sap_record with op "list" to find an existing recording of this task');
+    expect(w.text).toContain("Session history alone cannot establish a recorded write. Never repeat a completed posting just to record it.");
     expect((await call("sap_workflow_run", { name: "nothing" })).text).toContain('No test "nothing"');
   });
 });

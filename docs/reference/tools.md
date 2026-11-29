@@ -539,7 +539,7 @@ Returns: `PASS` or `FAILED` per test with its time; on a failure the error,
 the line of the saved file, the `sap.step` it was in, the trace file and
 the screen after the run (`isError`).
 
-- Save type-checks the submitted code. Run reads the current file and repeats the syntax, import and write checks before execution.
+- Save type-checks the submitted code and flags discarded promise calls. Await actions and screen assertions so their results count toward the run. Run reads the current file and repeats the syntax, import and write checks before execution.
 - Workflows saved with input metadata are verified against a lock for that script revision in `.workflows/`. For older scripts the lock is `<name>.sap.lock.json`, which its first
   pass writes. Where SAP answers otherwise, it fails with `Drift`: the
   step, the action and the screen. Fix the code with `sap_workflow_save` if

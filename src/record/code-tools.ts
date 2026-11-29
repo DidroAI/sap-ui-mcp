@@ -37,7 +37,8 @@ import { validateInputs, workflowOf, workflowPrefix, workflowRevisionPath, workf
 import { resolveConfig } from "../runner/config.js";
 import { driftLines } from "../runner/reporters.js";
 import { runTests } from "../runner/run.js";
-import { lockPathFor } from "../sdk/lock.js";
+import { lockPathFor, readLock } from "../sdk/lock.js";
+import { lockTargetMismatch } from "../sdk/verify.js";
 import { vkeyNumber } from "../sapgui/keys.js";
 import { exportTidy } from "./export/sap-ts-tidy.js";
 import { selectedHistory, type History } from "./history.js";
@@ -333,7 +334,7 @@ export async function checkCode(src: string, recording: SapTest | undefined): Pr
   const recorded = recording?.steps.some((s) => s.risk === "commit");
   if (writes.length && !recorded)
     problems.push(
-      `${writes.join("; ")}: may write to SAP, and ${recording ? `the recording "${recording.name}" has no write` : "there is no recording of this name to compare with"}. Code saved here may write only where its recording did: record the flow with the save first.`,
+      `${writes.join("; ")}: may write to SAP, and ${recording ? `the recording "${recording.name}" has no write` : "there is no recording of this name to compare with"}. Use sap_record with op "list" to find an existing recording of this task that includes the write, then use its name. Session history alone cannot establish a recorded write. Never repeat a completed posting just to record it.`,
     );
   checked.push(`commit parity (${writes.length} call(s) that may write; ${recording ? `recording ${recorded ? "has" : "has no"} write` : "no recording"})`);
   return { ok: !problems.length, problems, checked };
@@ -577,11 +578,18 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
           const { code, ext } = await runnable(src, spec ? undefined : a.variables);
           const runs = join(recorder.options.dir, ".sap-code-runs");
           await ensurePrivateDirectory(runs);
-          if (spec) await ensurePrivateDirectory(stateDir);
+          // Check all test entries before the first test can act on this session.
+          const lockFile = spec ? workflowRevisionPath(path, src) + ".sap.lock.json" : lockPathFor(path);
+          if (spec) {
+            await ensurePrivateDirectory(stateDir);
+            const lock = await readLock(lockFile);
+            for (const entry of Object.values(lock?.tests ?? {})) {
+              const mismatch = lockTargetMismatch(entry.verified, info);
+              if (mismatch) return fail(`Workflow did not run. The lock was verified on ${mismatch}. Select a session matching the system and surface in the lock.`);
+            }
+          }
           const copy = join(runs, `${slug(a.name)}-${randomUUID()}${ext}`);
           await writeFile(copy, code, { flag: "wx", mode: 0o600 });
-          // The lock is the saved file's, not the copy's.
-          const lockFile = spec ? workflowRevisionPath(path, src) + ".sap.lock.json" : lockPathFor(path);
           try {
             const config = resolveConfig({ outputDir: "sap-results", timeout: 120_000 }, recorder.options.dir);
             const result = await runTests({
@@ -616,8 +624,11 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
               if (screen) lines.push("", "Screen now:", screen);
             }
             const allPassed = result.tests.every(t => t.status === "passed");
+            if (spec && allPassed && !result.tests.some(t => t.lock)) {
+              return fail(lines.concat("Workflow verification incomplete. Add a test that uses the sap fixture to verify the expected SAP result.").join("\n"));
+            }
             if (spec && allPassed && result.tests.some(t => t.lock && !t.lock.written)) {
-              return fail(lines.concat("Workflow verification incomplete. Select a session matching the system and surface in the lock and rerun sap_workflow_run.").join("\n"));
+              return fail(lines.concat("Workflow verification incomplete. Check the result in SAP before retrying on a session matching the lock.").join("\n"));
             }
             if (allPassed) {
               await ensurePrivateDirectory(stateDir);

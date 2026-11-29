@@ -235,7 +235,11 @@ recording, with no model.
   landing is a branch, not drift: the code handles it, and a passing run
   adds that path to the lock. This is how screens SAP shows for some data
   only pass.
-- A lock verified on another system or surface is not compared.
+- The CLI skips lock comparison on another system or surface. For a saved MCP
+  workflow with metadata, `sap_workflow_run` checks the target against the
+  revision’s lock before the first test. A known mismatch stops the run.
+  A verification receipt requires every test to pass and at least one test
+  to use the SAP fixture.
 - Paths are only added. Delete the lock, or its entry, to start again.
 
 | Mode | Does |

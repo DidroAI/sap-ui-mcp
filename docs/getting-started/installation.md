@@ -122,6 +122,11 @@ transactions, browser origins, and where recordings go. The bundle carries
 the server and its dependencies; it runs with the Node.js that Claude Desktop
 ships.
 
+To find, save and run reusable workflows, set **Reusable TypeScript workflows
+(SAP_CODE_TOOLS)** to `on` in the extension settings. It defaults to `off`.
+Saved TypeScript runs locally with your user permissions. Choose a recordings
+folder to keep the workflow library across sessions.
+
 **By hand:** add the server to `claude_desktop_config.json`
 (**Settings > Developer > Edit Config**), then quit and reopen Claude
 Desktop.

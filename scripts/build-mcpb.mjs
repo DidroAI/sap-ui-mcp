@@ -70,7 +70,7 @@ try {
   for (const file of declarations) {
     if (!existsSync(join(extracted, file))) throw new Error(`Desktop bundle is missing SDK declaration: ${file}`);
   }
-  execFileSync(process.execPath, [join(root, "scripts/check-packed-workflow.mjs"), join(extracted, manifest.server.entry_point)], { stdio: "inherit" });
+  execFileSync(process.execPath, [join(root, "scripts/check-packed-workflow.mjs"), join(extracted, manifest.server.entry_point), join(extracted, "manifest.json")], { stdio: "inherit" });
   console.log(`\n${out} (${(statSync(out).size / 1024 / 1024).toFixed(1)} MB)`);
 } finally {
   rmSync(work, { recursive: true, force: true });

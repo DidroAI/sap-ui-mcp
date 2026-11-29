@@ -10,7 +10,7 @@ Use the tools exposed by the configured SAP server (for example, `sap-ui-automat
 ## Choose the task
 
 - **Work on the current screen.** Start with `sap_look`. If the user names a transaction and the target session is clean, open it with `sap_act` and `{"do":"okcode","value":"/nVA03"}`. A command submits itself. Starting a transaction with `/n` can discard unsaved input.
-- **Repeat a task.** Search `sap_library` in the user's words. Read the required inputs and success check. Pass the chosen name, session and new values to `sap_workflow_run`, for example `{"name":"display-sales-order","session":"<id>","variables":{"order":"004711"}}`. Preserve document numbers as strings. If no workflow fits, work interactively.
+- **Repeat a task.** Search `sap_library` with a few task keywords such as `sales order`. Use document numbers as run inputs. Read the required inputs and success check. Pass the chosen name, session and new values to `sap_workflow_run`, for example `{"name":"display-sales-order","session":"<id>","variables":{"order":"004711"}}`. Preserve leading zeros. A pass confirms the workflow finished. For details on the final screen, call `sap_look` on the same session. If no workflow fits, work interactively.
 - **Save what worked.** Use the `sap-ui-workflow-authoring` skill. Read the original session’s `sap_history` with `includeSdk: true` and save the useful steps with `sap_workflow_save`. The library, save and run tools require `SAP_CODE_TOOLS=on`.
 - **Record a regression test.** On a clean test session, use `sap_record` to start, perform the steps, assert the expected result and stop. Find recorded tests with `sap_record {"op":"list"}` and repeat them with `sap_replay`. Recorded values and saved history evidence can include what was typed.
 

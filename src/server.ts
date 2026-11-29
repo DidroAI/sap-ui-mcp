@@ -19,6 +19,7 @@ import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNo
 import { dateFormatOf, type Notation, notationIn, withNumbers } from "./core/notation.js";
 import { commandFieldRefusal, currentTcode, decide, LEAVE_UNSAVED, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
+import { LOGON_REFUSAL } from "./core/words.js";
 import { Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
@@ -412,7 +413,10 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     try {
       note = await counted(session, perform);
     } catch (error) {
-      remember(session, action, { error: String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 500) });
+      const message = error instanceof Error ? error.message : String(error);
+      // Some drivers discover a password field only during act. Keep its attempted input out of history and saved evidence.
+      if (!message.includes(LOGON_REFUSAL) && !/never types a password|is a password field/i.test(message))
+        remember(session, action, { error: message.split("\n")[0]!.slice(0, 500) });
       throw error;
     }
     return { note, entry: remember(session, action, { note: "Landing screen unavailable." }) };
@@ -908,10 +912,14 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
     const after = await d.refresh().catch(() => undefined);
-    if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) return fail(changedTab);
+    if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) {
+      entry.outcome = { error: changedTab };
+      return fail(changedTab);
+    }
     const landed = after && sessionRefusal(policy, after);
     if (landed) {
       const left = await leave(d);
+      entry.outcome = { error: `${landed}. ${left}` };
       const screen = await d
         .look({ compact: true })
         .then((v) => views.present(session, v, true))
@@ -1220,7 +1228,8 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         const info = await driver.refresh().catch(() => undefined);
         const landed = info && sessionRefusal(policy, info);
         if (landed) {
-          end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in: ${landed}. ${await leave(driver)}`, error: true, next: n + 1 };
+          recorded.entry.outcome = { error: `${landed}. ${await leave(driver)}` };
+          end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in: ${recorded.entry.outcome.error}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }

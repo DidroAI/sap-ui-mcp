@@ -33,7 +33,9 @@ test("save attaches only the session actions that the author reviewed", async ()
     const result = await call("sap_record", { op: "code", session: "one", lastSteps: 1 });
     const body = (result.content as { text: string }[])[0]!.text;
     const [comment, ...code] = body.split("\n");
-    return { name: "lookup", source: JSON.parse(comment!.slice("// sap_code_save source: ".length)), code: code.join("\n") };
+    const prefix = "// sap_workflow_save source: ";
+    expect(comment).toStartWith(prefix);
+    return { name: "lookup", source: JSON.parse(comment!.slice(prefix.length)), code: code.join("\n") };
   };
   try {
     await call("sap_act", { session: "one", do: "set", id: "field", value: "A" });

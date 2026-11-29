@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CompilerOptions } from "typescript";
 import { ts } from "./workflow-compiler.js";
-import { undeclaredWorkflowInputs } from "./workflow-inputs.js";
+import { workflowDiagnostics } from "./workflow-diagnostics.js";
 
 const sourceTree = import.meta.url.endsWith(".ts");
 const sdkFile = (entry: string) => fileURLToPath(new URL(`../${entry}${sourceTree ? ".ts" : ".d.ts"}`, import.meta.url));
@@ -51,7 +51,7 @@ function workflowTypeProblems(code: string, inputNames?: string[]): string[] {
     return `line ${line + 1}:${character + 1} (TS${diagnostic.code}): ${detail}`;
   });
   const fixtures = program.getSourceFile(sdkFile("runner/collect"));
-  return problems.concat(undeclaredWorkflowInputs(file, program.getTypeChecker(), fixtures, inputNames));
+  return problems.concat(workflowDiagnostics(file, program.getTypeChecker(), fixtures, inputNames));
 }
 
 const { code, inputNames } = workerData as { code: string; inputNames?: string[] };
