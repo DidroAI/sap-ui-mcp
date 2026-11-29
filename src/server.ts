@@ -199,6 +199,11 @@ export interface ServerOptions {
   structured?: boolean;
   /** The systems registered in the Chrome extension (SAP_BROWSER=extension): adds sap_systems and sap_logon. */
   systems?: SystemsAccess;
+  /**
+   * Hints said once per visit to a screen (core/views.ts hintsOnce): default on. The CLI turns them off: it
+   * saves each screen to a file the agent opens only when it needs it, so nothing is known to have been read.
+   */
+  hints?: boolean;
 }
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
@@ -293,9 +298,9 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, hints = true }: ServerOptions) {
   const registry = new Registry(surfaces, policy);
-  const views = new Views(view);
+  const views = new Views(view, hints);
   const recorder = new Recorder(record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`));
   const server = new McpServer(
     {
@@ -343,7 +348,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const logon = [system, client, user].map((x) => (x ?? "").toUpperCase()).join("/");
     const was = logons.get(id);
     if (was !== undefined && was !== logon) {
-      for (const m of [history, actShown, notations]) m.delete(id);
+      for (const m of [history, actShown, notations, numbersSaid]) m.delete(id);
       settingsAsked.delete(id);
       writeRefused.delete(id);
       views.forget(id);
@@ -911,10 +916,12 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const { driver, info } = await attach(ref);
       const now = await driver.look({ compact: true });
       const last = views.last(info.id);
+      // Compared as the driver reads it: the view given last may say its menu or columns as listed before.
+      const same = views.unchanged(info.id, now);
       // Where the session is, in one line: the header and the window in front.
       const lines = now.split("\n");
       const here = [lines[0], lines.filter((l) => l.startsWith("WINDOW ")).at(-1)].filter(Boolean).join("  ");
-      if (last === now) return fail(`${message}\nThe screen is as you last saw it: ${here}`);
+      if (same) return fail(`${message}\nThe screen is as you last saw it: ${here}`);
       return fail(await said(driver, info.id, now, `${message}\n${last === undefined ? "The screen is:" : "The screen is not as you last saw it:"}\n\n${views.present(info.id, now)}`));
     } catch {
       return fail(message);

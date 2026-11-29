@@ -33,13 +33,17 @@ change the tools or the view format.
 - Discover editable workflows with `sap_library`, save with `sap_workflow_save`
   and execute with `sap_workflow_run`. Existing clients can use the previous tool names.
 - Installation and connection troubleshooting have a dedicated setup skill.
-- Answers on the network reader (DIAG) repeat less: a table's columns and a
-  window's menu, keys and toolbar are given once per visit to a screen
-  (`as listed before` afterwards, `columns as before` in a diff), and the
-  `NUMBERS` line's examples once per session. A diff is weighed against the
-  whole view, so a shorter whole view no longer wins over a shorter diff. On
-  the offline DIAG tasks of `test/dev/diag-tokens.ts` the answers are 8%
-  shorter.
+- Answers to actions on the network reader (DIAG) repeat less: a table's
+  columns and a window's menu, keys and toolbar that are the ones the agent
+  was given last on the visit to a screen say `as listed before`
+  (`columns as before` in a diff). `sap_look`, `"full": true` and
+  `SAP_VIEW=full` stay whole, and the CLI's screen files are whole on every
+  surface. The `NUMBERS` line's examples come once per session. On the six
+  offline DIAG tasks of `test/dev/diag-tokens.ts` that finish on main too,
+  the answers are 4% shorter.
+- On every surface, a diff is weighed against the whole view before its
+  hints, and is used only when it is also shorter than the view it would
+  replace: a hint no longer turns a shorter diff into a whole view.
 
 - The product is now called SAP UI MCP, and the repository is
   DidroAI/sap-ui-mcp. The npm package, the commands, the skills and the MCP
@@ -65,8 +69,9 @@ change the tools or the view format.
   connects: the server log's confirm note no longer replaced that handler.
 - Network reader (DIAG): a table cell named by its columns' field names
   (`{"id":"ACGL_ITEM","row":0,"col":"HKONT"}`, or
-  `{"id":"ACGL_ITEM-HKONT","row":0,"col":"G/L acct"}`) reaches that cell. It
-  stopped FB50 batches at the first item.
+  `{"id":"ACGL_ITEM-HKONT","row":0,"col":"G/L acct"}`) reaches that cell, the
+  named structure's own column first. It stopped FB50 batches at the first
+  item.
 
 ## 0.5.1
 

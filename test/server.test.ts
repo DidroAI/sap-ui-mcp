@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
-import type { Action, Assessment } from "../src/core/types.js";
+import { ActionError, type Action, type Assessment } from "../src/core/types.js";
 import { agentName, createServer, labelOn, statusTop, UNCHANGED, withStatus } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -632,6 +632,29 @@ describe("sap_act without an action to run", () => {
   });
 });
 
+describe("a failed action says where the session is, compared with the screen as the driver reads it", () => {
+  // DIAG's menu, keys and toolbar are long: an act's answer that comes whole says the screen below's as listed before.
+  const base = [
+    "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
+    'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
+    'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")',
+    "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)",
+    'r0  Order  VBAK-VBELN@17="4711"',
+  ].join("\n");
+  const popup = `${base}\nWINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80\nr0  SPOP-TEXTLINE1@6="Partners"`;
+  test("the screen the agent was given, though its answer said the menu as listed before, is as last seen", async () => {
+    const { surface, call } = await setup();
+    const s = surface.add({ id: "chrome:1", system: "XYZ", transaction: "VA03" }, { view: base, onAct: (_a, x) => (x.view = popup) });
+    await call("sap_look");
+    const opened = await call("sap_act", { action: { do: "key", key: 0 } });
+    expect(opened.text).toContain("menu: as listed before");
+    s.failAct = new ActionError('No control "X" on this screen.');
+    const r = await call("sap_act", { action: { do: "set", id: "X", value: "1" } });
+    expect(r.error).toBe(true);
+    expect(r.text.split("\n")).toEqual(['No control "X" on this screen.', `The screen is as you last saw it: ${base.split("\n")[0]}  WINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80`]);
+  });
+});
+
 describe("the NUMBERS line on screens that do not show the notation (P1)", () => {
   const VA03 = 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001\nNUMBERS 1.234,56  (decimal comma: "1.000" is one thousand, "1,000" is one, "312,000" is 312)\ntxtVBAK-NETWR  field  Net Value = "1.250,00"  (read-only)\nctxtVBAK-AUDAT  field  Doc. Date = "31.05.2018"  (read-only)';
   const MB51 = 'TRANSACTION MB51  PROGRAM RM07DOCS  SCREEN 120\ncntlGRID1/shell  grid  2 rows; columns: BWART=MvT | MENGE=Qty\n  row 0: 561 | 1.000\n  row 1: 561 | 1-';
@@ -670,6 +693,10 @@ describe("the NUMBERS line on screens that do not show the notation (P1)", () =>
     expect((await call("sap_look")).text.split("\n")[1]).toBe("NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)");
     surface.add({ id: "chrome:2", system: "XYZ", transaction: "MB51" }, { view: VA03.replace(/\nNUMBERS .*\n/, "\n").replace(/\nctxtVBAK-AUDAT.*$/, "") });
     expect((await call("sap_look", { session: "chrome:2" })).text.split("\n")[1]).toBe(whole);
+    // The same session id with another logon is a new session: whole again.
+    s.info.user = "OTHER";
+    s.view = VA03.replace(/\nNUMBERS .*\n/, "\n");
+    expect((await call("sap_look", { session: "chrome:1" })).text.split("\n")[1]).toBe(`${whole.slice(0, -1)}; dates DD.MM.YYYY)`);
   });
   test("a session of the same logon (an /o session) takes the notation its sibling learnt; another user's does not", async () => {
     const { surface, call } = await setup();

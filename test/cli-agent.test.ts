@@ -73,6 +73,36 @@ function setup(env: Env = {}, idleMs = 60_000) {
 
 const pathOf = (out: string) => /(?:screen|full answer|screenshot): (\S+)$/m.exec(out)?.[1] ?? "";
 
+/** A screen as the network reader (DIAG) writes it: its menu, keys, toolbar and a table's columns are long. */
+const DIAG_SCREEN = [
+  "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
+  'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
+  'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")',
+  "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)",
+  "toolbar: Display document flow (F5) | Status overview (Ctrl+F12) | Display sales summary (Shift+F7) | Display sold-to party (F6)",
+  'r0  Order  VBAK-VBELN@17="4711"',
+  `r16  table TCTRL_ITEMS "All items"  1 rows (1 with data on show), 30 columns: ${Array.from({ length: 30 }, (_, i) => `Title ${i} VBAP-F${i}`).join(" | ")}`,
+  "  row 0 r18: Title 0=10; Title 1=WIDGET-1",
+  "sbar  status  S: Ready",
+].join("\n");
+
+describe("the screen files are whole (the agent opens a file only when it needs it)", () => {
+  test("a DIAG screen's menu, keys, toolbar and columns in each look file and in an act's whole answer, never as listed before", async () => {
+    const { surface, run, read } = setup({ SAP_WRITE: "off" });
+    // The fake surface is Web GUI's; the hints go by the view's lines, which are DIAG's here. Enter opens a popup over the screen.
+    const popup = `${DIAG_SCREEN}\nWINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80\nr0  SPOP-TEXTLINE1@6="Partners"`;
+    surface.add({ id: "chrome:1", system: "XYZ", transaction: "VA03" }, { view: DIAG_SCREEN, onAct: (_a, x) => (x.view = popup) });
+    const whole = DIAG_SCREEN.split("\n").slice(2, 7);
+    for (const argv of [["look"], ["look"], ["act", '{"do":"key","key":0}'], ["look"]]) {
+      const r = await run(argv);
+      expect({ argv, code: r.code, err: r.err }).toEqual({ argv, code: 0, err: "" });
+      const file = read(pathOf(r.out));
+      expect(file).not.toContain("as listed before");
+      for (const line of whole) expect(file).toContain(line);
+    }
+  });
+});
+
 describe("look", () => {
   test("prints the header line and the file that holds the screen", async () => {
     const { surface, run, read } = setup({ SAP_WRITE: "off" });

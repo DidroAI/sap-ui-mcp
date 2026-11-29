@@ -7,7 +7,7 @@
  * closed leads back to the screen below it, which the agent saw before the
  * popup: the changes are then counted from that view, and the header says so.
  */
-import { diagColumns, diffViews, isFioriView, popupOver, sameScreen } from "./diff.js";
+import { diagColumns, diffViews, isFioriView, LISTED, popupOver, sameScreen } from "./diff.js";
 
 export type ViewMode = "diff" | "full";
 
@@ -58,14 +58,24 @@ export class Views {
   private bySession = new Map<string, string[]>();
   /** Per session: the long hints given on the screen it is on (`hintsOnce`). */
   private hints = new Map<string, HintMemory>();
+  /** Per session: the last view given, as the driver read it (before its hints). */
+  private given = new Map<string, string>();
 
-  constructor(readonly mode: ViewMode = "diff") {}
+  /**
+   * `shorten` false gives every view with its hints whole, as the CLI needs: it saves the screen to a file the
+   * agent opens only when it needs it, so a hint is not known to have been read.
+   */
+  constructor(
+    readonly mode: ViewMode = "diff",
+    private readonly shorten = true,
+  ) {}
 
-  /** The agent was given this (compact) view of the session. */
-  remember(session: string, view: string): void {
+  /** The agent was given this (compact) view of the session; `complete`: the view before its hints. */
+  remember(session: string, view: string, complete = view): void {
     const kept = (this.bySession.get(session) ?? []).filter((v) => !sameScreen(v, view));
     kept.push(view);
     this.bySession.set(session, kept.slice(-KEPT));
+    this.given.set(session, complete);
   }
 
   /** The view the agent got last, if any. */
@@ -73,9 +83,15 @@ export class Views {
     return this.bySession.get(session)?.at(-1);
   }
 
+  /** Is `view` (as the driver reads it) the one the agent was given last? */
+  unchanged(session: string, view: string): boolean {
+    return this.given.get(session) === view;
+  }
+
   forget(session: string): void {
     this.bySession.delete(session);
     this.hints.delete(session);
+    this.given.delete(session);
   }
 
   /**
@@ -88,9 +104,10 @@ export class Views {
     // used up by a read the agent never saw came out short the first time (live 2026-11-23).
     let memory = this.hints.get(session);
     if (!memory) this.hints.set(session, (memory = { screen: "", seen: new Set(), chrome: new Map() }));
-    // The diff is weighed against the view with its hints: shortening the whole view must not make an answer longer.
     const complete = view;
-    view = hintsOnce(view, memory);
+    // A whole view asked for (sap_look, full, SAP_VIEW=full) keeps DIAG's menu, keys, toolbar and columns whole:
+    // they are counted as given, and only an action's answer says them as listed before.
+    if (this.shorten) view = hintsOnce(view, memory, !whole && this.mode === "diff");
     const kept = this.bySession.get(session) ?? [];
     let answer = view;
     if (!whole && this.mode === "diff") {
@@ -106,19 +123,23 @@ export class Views {
         // Columns said "as listed before" compare as the legend they stand for: else the diff printed the
         // whole old legend as removed (VA02, ME21N, FB50, live 2026-11-25) and came out longer than the view.
         const d = diffViews(prev, legendsOf(prev, view), "", closed);
-        if (d.text.length <= complete.length * WORTH_IT) answer = d.text;
+        // Weighed against the whole view, before its hints (shortening it must not turn a short diff into a
+        // whole view), and shorter than the view that would go out instead.
+        if (d.text.length <= complete.length * WORTH_IT && d.text.length < view.length) answer = d.text;
         break;
       }
       if (answer === view) answer = fioriPopupFirst(view);
     }
-    this.remember(session, view);
+    this.remember(session, view, complete);
     return answer;
   }
 }
 
 /**
  * `view` with each "as listed before" of a table's or a grid's columns put
- * back as `prev` lists them (the same control's), for comparing the two.
+ * back as `prev` lists them (the same control's, in the same window), and
+ * DIAG's menu, keys and toolbar as `prev`'s same window has them, for
+ * comparing the two.
  */
 export function legendsOf(prev: string, view: string): string {
   if (!view.includes("as listed before")) return view;
@@ -137,7 +158,7 @@ export function legendsOf(prev: string, view: string): string {
     if (kind && line !== `${kind}: ${LISTED}`) chrome.set(`${window} ${kind}`, line);
     const diag = diagColumns(line);
     if (diag) {
-      if (diag.legend !== LISTED) inline.set(`diag ${id(line)}`, diag.legend);
+      if (diag.legend !== LISTED) inline.set(`diag ${window} ${diag.control}`, diag.legend);
       continue;
     }
     if (head.test(line)) {
@@ -158,7 +179,7 @@ export function legendsOf(prev: string, view: string): string {
       if (kind && line === `${kind}: ${LISTED}`) return chrome.get(`${window} ${kind}`) ?? line;
       const diag = diagColumns(line);
       if (diag) {
-        const cols = diag.legend === LISTED ? inline.get(`diag ${id(line)}`) : undefined;
+        const cols = diag.legend === LISTED ? inline.get(`diag ${window} ${diag.control}`) : undefined;
         return cols ? `${diag.head}${cols}` : line;
       }
       if (head.test(line)) {
@@ -173,10 +194,10 @@ export function legendsOf(prev: string, view: string): string {
     .join("\n");
 }
 
-/** What a table's or a grid's columns become when they were listed before on the same visit to a screen. */
-const LISTED = "as listed before";
-
-/** What `hintsOnce` keeps of a session: the screen it is on, the hints said there, and each window's menu, keys and toolbar line said last. */
+/**
+ * What `hintsOnce` keeps of a session: the screen it is on, the hints said there, and per window the DIAG
+ * menu, keys and toolbar lines and each table's or grid's columns given last.
+ */
 export interface HintMemory {
   screen: string;
   seen: Set<string>;
@@ -195,14 +216,20 @@ function chromeOf(line: string): string | undefined {
 /**
  * The compact view with its long hints said once per visit to a screen: a
  * list's explanation of its row numbers (480 characters), and the columns
- * of a table or grid (700 characters; inline in the line on DIAG, 2,200 for
- * VA03's items), which a diff repeated with every change of the line (live
- * 2026-11-23). After the first time the list keeps
+ * of a table or grid (700 characters; inline in the line on DIAG, 1,600 for
+ * VA03's items and 2,200 for VA02's), which a diff repeated with every
+ * change of the line (live 2026-11-23). After the first time the list keeps
  * what changes (the cell id of row N, the columns of rows without braces);
  * a table's or grid's columns, while they are the same, are "as listed
  * before". Another screen, and the hints come again.
+ *
+ * DIAG's columns and a window's menu, keys and toolbar are "as listed
+ * before" only when they are the ones given last for that control or
+ * window: a tab or a scroll that showed others in between gives them whole.
+ * `brief` false (a whole view asked for) gives them whole and counts them as
+ * given.
  */
-export function hintsOnce(text: string, memory: HintMemory): string {
+export function hintsOnce(text: string, memory: HintMemory, brief = true): string {
   const lines = text.split("\n");
   const head = /^TRANSACTION (\S*)\s+PROGRAM (\S*)\s+SCREEN (\S*)/.exec(lines[0] ?? "");
   if (!head) return text;
@@ -228,7 +255,7 @@ export function hintsOnce(text: string, memory: HintMemory): string {
         const key = `${window} ${chrome}`;
         const same = memory.chrome.get(key) === line;
         memory.chrome.set(key, line);
-        return same && line.length > 80 ? `${chrome}: ${LISTED}` : line;
+        return brief && same && line.length > 80 ? `${chrome}: ${LISTED}` : line;
       }
       if (/^\S+ {2}(?:table|grid) {2}/.test(line)) table = line.split("  ")[0] ?? "";
       // A table control's columns on a line of their own, under its line (ME21N: 700 characters).
@@ -248,11 +275,13 @@ export function hintsOnce(text: string, memory: HintMemory): string {
         const parts = [numbered, at ? `row N is ${at}` : cells ? `cell ${cells}` : "", cols ? `cells in columns ${cols}` : ""].filter(Boolean);
         return `${list[1]}  (${parts.join("; ")}; as explained before)`;
       }
-      // DIAG: the columns inline in the table's or grid's line (diagColumns).
+      // DIAG: the columns inline in the table's or grid's line (diagColumns), by window and control.
       const diag = diagColumns(line);
-      if (diag && diag.legend.length > 120) {
-        if (first(`columns ${line.split("  ")[0]} ${diag.legend}`)) return line;
-        return `${diag.head}${LISTED}`;
+      if (diag) {
+        const key = `${window} columns ${diag.control}`;
+        const same = memory.chrome?.get(key) === diag.legend;
+        memory.chrome?.set(key, diag.legend);
+        return brief && same && diag.legend.length > 120 ? `${diag.head}${LISTED}` : line;
       }
       const grid = /^(\S+ {2}(?:table|grid) {2}.*?; columns: )(.+?)( {2}\(.*\))?$/.exec(line);
       if (grid && (grid[2] ?? "").length > 120) {

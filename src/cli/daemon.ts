@@ -226,6 +226,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     view: viewModeFromEnv(o.env),
     record: recorderOptionsFromEnv(o.env, `${SERVER_NAME} ${SERVER_VERSION} (cli)`, o.cwd),
     ...(systems ? { systems: systems(o.env) } : {}),
+    // Each screen goes to a file the agent opens when it needs it: whole, never "as listed before".
+    hints: false,
   });
   const client = new Client({ name: "sap-gui-cli", version: SERVER_VERSION });
   const [a, b] = InMemoryTransport.createLinkedPair();

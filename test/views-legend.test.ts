@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { diagColumns, diffViews } from "../src/core/diff.js";
-import { legendsOf, Views } from "../src/core/views.js";
+import { type HintMemory, hintsOnce, legendsOf, Views } from "../src/core/views.js";
 
 const legend = `columns: ${Array.from({ length: 20 }, (_, i) => `${i} Column ${i}=txtVBAP-F${i}`).join(", ")}`;
 const screen = (block: string) =>
@@ -43,135 +43,141 @@ describe("a table's columns said once do not make the next answer whole (VA02, l
   });
 });
 
-describe("DIAG: a table's or grid's columns, inline in its line, said once per visit to a screen", () => {
-  const cols = Array.from({ length: 30 }, (_, i) => `Title ${i} VBAP-F${i}`).join(" | ");
-  const head = (rows: number) => `r16  table TCTRL_U_ERF_AUFTRAG "All items"  ${rows} rows (${rows} with data on show), 109 columns: ${cols} | (79 more, empty and read-only in the rows on show)`;
-  const grid = `r3  grid CONTAINER (shell 7)  52 rows, 30 columns: ${Array.from({ length: 30 }, (_, i) => `F${i}=Title ${i}`).join(" | ")}`;
-  const view = (rows: number, status = "S: Consider the subsequent documents") =>
-    [
-      "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
-      `sbar  status  ${status}  (V1 081)`,
-      'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
-      ...Array.from({ length: 12 }, (_, i) => `r${i}  Field ${i}  F-${i}@17="${i}"`),
-      head(rows),
-      ...Array.from({ length: rows }, (_, i) => `  row ${i} r${18 + i}: Title 0=${10 * (i + 1)}; Title 1=P-${100 + i}`),
-      grid,
-      "  row 0: a | b",
-    ].join("\n");
-  test("the first view lists them, a later one on the same screen says they are as listed before", () => {
-    const views = new Views("diff");
-    expect(views.present("s", view(2), true)).toContain(cols);
-    const again = views.present("s", view(2), true);
-    expect(again).not.toContain("Title 7");
-    expect(again).toContain(", 109 columns: as listed before");
-    expect(again).toContain("r3  grid CONTAINER (shell 7)  52 rows, 30 columns: as listed before");
-    // The rows are all there.
+const memory = (): HintMemory => ({ screen: "", seen: new Set(), chrome: new Map() });
+const HEADER = "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0";
+const KEYS = "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)";
+const TOOLBAR = "toolbar: Display document flow (F5) | Status overview (Ctrl+F12) | Display sales summary (Shift+F7) | Display sold-to party (F6)";
+const MENU = 'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")';
+const cols = (prefix: string, n = 30) => Array.from({ length: n }, (_, i) => `Title ${i} ${prefix}-F${i}`).join(" | ");
+const table = (name: string, rows: number, c = cols("VBAP"), at = 16) => `r${at}  table ${name} "All items"  ${rows} rows (${rows} with data on show), 109 columns: ${c} | (79 more, empty and read-only in the rows on show)`;
+const grid = (id: string, rows: number, prefix: string) => `r2  grid ${id}  ${rows} rows, 30 columns: ${Array.from({ length: 30 }, (_, i) => `${prefix}${i}=Title ${i}`).join(" | ")}`;
+/** A DIAG view: header, window, menu, keys, toolbar, `body`. */
+const diagView = (body: string[], o: { keys?: string; screen?: string; popup?: string[] } = {}) =>
+  [
+    o.screen ? HEADER.replace("SCREEN 4001", `SCREEN ${o.screen}`) : HEADER,
+    'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
+    MENU,
+    ...(o.popup ? ["(behind the popup: its keys and toolbar are left out)"] : [o.keys ?? KEYS, TOOLBAR]),
+    ...body,
+    ...(o.popup ? ['WINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80', "keys: Continue (Enter) | Cancel (F12) | Help (F1) | Print (Ctrl+P) | Find (Ctrl+F) | Find next (Ctrl+G)", ...o.popup] : []),
+  ].join("\n");
+const fields = (v: string, n = 12) => Array.from({ length: n }, (_, i) => `r${i}  Field ${i}  F-${i}@17="${v}${i}"`);
+const rows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `  row ${from + i} r${18 + i}: Title 0=${10 * (from + i + 1)}; Title 1=P-${100 + from + i}`);
+
+describe("DIAG: columns, menu, keys and toolbar are as listed before when they are the ones given last (hintsOnce)", () => {
+  const view = (n = 2, c = cols("VBAP")) => diagView([...fields("a"), table("TCTRL_U_ERF_AUFTRAG", n, c), ...rows(n)]);
+  test("the first view lists them; the same again on the visit says they are as listed before, rows and all", () => {
+    const m = memory();
+    expect(hintsOnce(view(), m)).toBe(view());
+    const again = hintsOnce(view(), m).split("\n");
+    expect(again.slice(2, 5)).toEqual(["menu: as listed before", "keys: as listed before", "toolbar: as listed before"]);
+    expect(again).toContain('r16  table TCTRL_U_ERF_AUFTRAG "All items"  2 rows (2 with data on show), 109 columns: as listed before');
     expect(again).toContain("  row 1 r19: Title 0=20; Title 1=P-101");
   });
-  test("columns that changed, or another screen, list them again", () => {
-    const views = new Views("diff");
-    views.present("s", view(2), true);
-    expect(views.present("s", view(2).replace("Title 7 ", "Title 7b "), true)).toContain("Title 7b");
-    views.present("s", view(2).replace("SCREEN 4001", "SCREEN 4002"), true);
-    expect(views.present("s", view(2), true)).toContain(cols);
+  test("the last ones given, not any given before: columns A, then B (a tab, a scroll), then A again comes whole", () => {
+    const m = memory();
+    const a = cols("VBAP");
+    const b = cols("VBAP").replace("Title 5 VBAP-F5 | ", "");
+    hintsOnce(view(2, a), m);
+    expect(hintsOnce(view(2, b), m)).toContain(b);
+    expect(hintsOnce(view(2, a), m)).toContain(a);
+    expect(hintsOnce(view(2, a), m)).toContain("109 columns: as listed before");
+    // The keys too.
+    const other = KEYS.replace(" | Header (Shift+F4)", " | Save (Ctrl+S)");
+    hintsOnce(diagView([], { keys: other }), m);
+    expect(hintsOnce(diagView([]), m)).toContain(KEYS);
   });
-  test("legendsOf puts the columns back to compare, and a diff names them as before", () => {
-    const prev = view(2);
-    const next = view(3).replace(`${cols} | (79 more, empty and read-only in the rows on show)`, "as listed before");
-    expect(legendsOf(prev, next)).toContain(`109 columns: ${cols} | (79 more`);
-    const d = diffViews(prev, legendsOf(prev, next)).text;
-    expect(d).toStartWith("CHANGED");
-    // The table's line changed (3 rows), its columns did not.
-    expect(d).toContain('~ r16  table TCTRL_U_ERF_AUFTRAG "All items"  3 rows (3 with data on show), 109 columns as before');
-    expect(d).toContain("+   row 2 r20: Title 0=30; Title 1=P-102");
-    expect(d).not.toContain("Title 7");
+  test("two grids of one splitter on the same row, and a popup's table at the main table's row: each its own", () => {
+    const m = memory();
+    const two = (right: number) => diagView([grid("LEFT (shell 7)", 3, "VBELN"), grid("RIGHT (shell 9)", right, "MATNR")]);
+    hintsOnce(two(2), m);
+    const next = hintsOnce(two(3), m);
+    expect(next).toContain("r2  grid LEFT (shell 7)  3 rows, 30 columns: as listed before");
+    expect(next).toContain("r2  grid RIGHT (shell 9)  3 rows, 30 columns: as listed before");
+    // A diff of them: only the grid that changed, with its own columns as before.
+    const d = diffViews(two(2), legendsOf(two(2), next)).text;
+    expect(d.split("\n").slice(1)).toEqual(["~ r2  grid RIGHT (shell 9)  3 rows, 30 columns as before"]);
+    const popup = (p: string) => diagView([table("TCTRL_MAIN", 2, cols("VBAP"), 3)], { popup: [table("TCTRL_PARTNERS", 2, cols(p), 3)] });
+    const mp = memory();
+    hintsOnce(diagView([table("TCTRL_MAIN", 2, cols("VBAP"), 3)]), mp);
+    const over = hintsOnce(popup("KNVP"), mp);
+    expect(over).toContain('r3  table TCTRL_MAIN "All items"  2 rows (2 with data on show), 109 columns: as listed before');
+    expect(over).toContain(cols("KNVP"));
+    expect(legendsOf(diagView([table("TCTRL_MAIN", 2, cols("VBAP"), 3)]), over)).not.toContain(`TCTRL_MAIN "All items"  2 rows (2 with data on show), 109 columns: ${cols("KNVP")}`);
   });
-  test("a table given for context (=), its rows changed, names its columns as before", () => {
-    const prev = view(2);
-    const next = prev.replace("Title 1=P-101", "Title 1=P-999");
-    const d = diffViews(prev, next).text;
-    expect(d).toContain("= r16  table TCTRL_U_ERF_AUFTRAG \"All items\"  2 rows (2 with data on show), 109 columns as before");
-    expect(d).toContain("~   row 1 r19: Title 0=20; Title 1=P-999");
-    expect(d).not.toContain("Title 7");
+  test("a whole view asked for gives them whole, and counts them as given", () => {
+    const m = memory();
+    hintsOnce(view(), m);
+    expect(hintsOnce(view(), m, false)).toBe(view());
+    expect(hintsOnce(view(), m)).toContain("keys: as listed before");
   });
-  test("columns that changed in a diff are given whole", () => {
-    const prev = view(2);
-    const next = prev.replace("Title 7 ", "Title 7b ");
-    expect(diffViews(prev, next).text).toContain("~ r16  table TCTRL_U_ERF_AUFTRAG \"All items\"  2 rows (2 with data on show), 109 columns: Title 0");
+  test("another screen in between, and they come whole again", () => {
+    const m = memory();
+    hintsOnce(view(), m);
+    hintsOnce(diagView([], { screen: "0102" }), m);
+    expect(hintsOnce(view(), m)).toBe(view());
   });
-  test("a field's line that happens to say columns is not a table", () => {
+  test("diagColumns: the control by its name, not its row; a field's line that says columns is not a table", () => {
+    expect(diagColumns(table("TCTRL_U_ERF_AUFTRAG", 2))).toMatchObject({ control: "table TCTRL_U_ERF_AUFTRAG", head: 'r16  table TCTRL_U_ERF_AUFTRAG "All items"  2 rows (2 with data on show), 109 columns: ' });
+    expect(diagColumns(grid("CONTAINER (shell 7)", 52, "F"))).toMatchObject({ control: "grid CONTAINER (shell 7)", head: "r2  grid CONTAINER (shell 7)  52 rows, 30 columns: " });
     expect(diagColumns('r4  Number of columns: 3  F-1@17="3"')).toBeUndefined();
-    expect(diagColumns(head(2))?.legend).toStartWith("Title 0 VBAP-F0 | ");
-    expect(diagColumns(grid)?.head).toBe("r3  grid CONTAINER (shell 7)  52 rows, 30 columns: ");
   });
 });
 
-describe("DIAG: a window's menu, keys and toolbar said once while they stay the same on a visit to a screen", () => {
-  const keys = "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)";
-  const toolbar = "toolbar: Display document flow (F5) | Status overview (Ctrl+F12) | Display sales summary (Shift+F7) | Display sold-to party (F6)";
-  const menu = 'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")';
-  const view = (o: { keys?: string; field?: string; screen?: string; popup?: boolean } = {}) =>
-    [
-      `TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN ${o.screen ?? "4001"}  SYSTEM XYZ (100)  USER TESTER  MODE 0`,
-      'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
-      menu,
-      ...(o.popup ? ["(behind the popup: its keys and toolbar are left out)"] : [o.keys ?? keys, toolbar]),
-      `r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="${o.field ?? "100"}"`,
-      ...Array.from({ length: 10 }, (_, i) => `r${i + 1}  Field ${i}  F-${i}@17="${i}"`),
-      ...(o.popup ? ['WINDOW 1 popup  "Information"  SAPLSPO1 0200  at r6 c25  area 6x46', "keys: Continue (Enter) | Cancel (F12) | Help (F1) | Print (Ctrl+P) | Find (Ctrl+F) | Find next (Ctrl+G)", 'r0  SPOP-TEXTLINE1@6="Saved"'] : []),
-    ].join("\n");
-  test("a second whole view of the screen says they are as listed before; the fields are all there", () => {
-    const views = new Views("diff");
-    expect(views.present("s", view(), true)).toContain(keys);
-    const again = views.present("s", view(), true).split("\n");
-    expect(again.slice(2, 5)).toEqual(["menu: as listed before", "keys: as listed before", "toolbar: as listed before"]);
-    expect(again).toContain('r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="100"');
-  });
-  test("keys that changed are given whole, and as listed before means the last ones given", () => {
-    const views = new Views("diff");
-    const other = keys.replace(" | Header (Shift+F4)", " | Save (Ctrl+S)");
-    views.present("s", view(), true);
-    expect(views.present("s", view({ keys: other }), true)).toContain(other);
-    // The first keys again: listed two views ago, not last, so given whole.
-    expect(views.present("s", view(), true)).toContain(keys);
-  });
-  test("another screen in between, and they come whole again", () => {
+describe("DIAG: what the agent is given (Views.present)", () => {
+  const view = (v = "a", n = 2) => diagView([...fields(v), table("TCTRL_U_ERF_AUFTRAG", n), ...rows(n)]);
+  test("sap_look, full and {\"do\":\"look\"} (whole): the screen whole, every time", () => {
     const views = new Views("diff");
     views.present("s", view(), true);
-    views.present("s", view({ screen: "0102" }), true);
-    expect(views.present("s", view(), true)).toContain(keys);
+    expect(views.present("s", view(), true)).toBe(view());
   });
-  test("a popup's keys are its own: given whole the first time", () => {
+  // An action that opens a popup: another window, so the answer is the whole view.
+  const popup = () => diagView([...fields("a"), table("TCTRL_U_ERF_AUFTRAG", 2), ...rows(2)], { popup: ['r0  SPOP-TEXTLINE1@6="Partners"'] });
+  test("an action's answer that comes whole (a popup opened) says the screen below's as listed before", () => {
     const views = new Views("diff");
     views.present("s", view(), true);
-    const popup = views.present("s", view({ popup: true }), true);
-    expect(popup).toContain("menu: as listed before");
-    expect(popup).toContain("keys: Continue (Enter) | Cancel (F12)");
+    const next = views.present("s", popup());
+    expect(next).toStartWith(HEADER);
+    for (const line of ["menu: as listed before", '109 columns: as listed before', "  row 1 r19: Title 0=20; Title 1=P-101", 'r0  Field 0  F-0@17="a0"', "keys: Continue (Enter) | Cancel (F12) | Help (F1)"]) expect(next).toContain(line);
   });
-  test("a diff compares them as the lines they stand for", () => {
+  test("SAP_VIEW=full, and the CLI's server (hints off): that answer whole too", () => {
+    for (const views of [new Views("full"), new Views("diff", false)]) {
+      views.present("s", view(), true);
+      expect(views.present("s", popup())).toBe(popup());
+    }
+  });
+  test("a diff names the table's columns as before, its own and no other's", () => {
     const views = new Views("diff");
     views.present("s", view(), true);
-    const d = views.present("s", view({ field: "250" }));
-    expect(d).toStartWith("CHANGED 1 of");
-    expect(d).toContain('~ r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="250"');
+    const d = views.present("s", view().replace('F-0@17="a0"', 'F-0@17="z"').replace("Title 1=P-101", "Title 1=P-999"));
+    expect(d).toStartWith("CHANGED 2 of");
+    expect(d).toContain('= r16  table TCTRL_U_ERF_AUFTRAG "All items"  2 rows (2 with data on show), 109 columns as before');
     expect(d).not.toContain("keys");
-    expect(legendsOf(view(), view().replace(keys, "keys: as listed before"))).toBe(view());
+  });
+  test("is the screen as given last: as the driver reads it, before its hints", () => {
+    const views = new Views("diff");
+    views.present("s", view(), true);
+    views.present("s", view("b"));
+    expect(views.unchanged("s", view("b"))).toBe(true);
+    expect(views.unchanged("s", view())).toBe(false);
   });
   test("a diff is weighed against the whole view, not the shorter one with its hints", () => {
     // Most fields change: the diff is under 60% of the view with its keys, over 60% of the view without them.
     const wide = (v: string) =>
-      [
-        "TRANSACTION FB50  PROGRAM SAPMF05A  SCREEN 1001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
-        'WINDOW 0  "Enter G/L Account Document"  area 26x185',
-        menu,
-        keys,
-        toolbar,
-        ...Array.from({ length: 5 }, (_, i) => `r${i}  Field ${i}  F-${i}@17="${i < 4 ? v : "same"}"`),
-      ].join("\n");
+      ["TRANSACTION FB50  PROGRAM SAPMF05A  SCREEN 1001  SYSTEM XYZ (100)  USER TESTER  MODE 0", 'WINDOW 0  "Enter G/L Account Document"  area 26x185', MENU, KEYS, TOOLBAR, ...Array.from({ length: 5 }, (_, i) => `r${i}  Field ${i}  F-${i}@17="${i < 4 ? v : "same"}"`)].join("\n");
     const views = new Views("diff");
     views.present("s", wide("a"));
-    const next = views.present("s", wide("b"));
     // 207 characters of diff: 33% of the whole view, 62% of it with menu, keys and toolbar as listed before.
-    expect(next).toStartWith("CHANGED 4 of");
+    expect(views.present("s", wide("b"))).toStartWith("CHANGED 4 of");
+  });
+  test("and a diff longer than the view with its hints is not taken: the shorter view goes out (Web GUI, ME21N)", () => {
+    const legend = `  columns: ${Array.from({ length: 40 }, (_, i) => `${i + 1} Col${i}=ctxtMEPO1211-F${i}`).join(", ")}`;
+    const screen = (tab: string) =>
+      ["TRANSACTION ME21N  PROGRAM SAPLMEGUI  SCREEN 14", 'WINDOW wnd[0]  "Create Purchase Order"', ...Array.from({ length: 6 }, (_, i) => `ctxt${tab}-F${i}  field  ${tab} field ${i} = "${i}"  (edit)`), "tblSAPLMEGUITC_1211  table  rows 15 (visible 8)", legend, "  row 0: Material=100-100"].join("\n");
+    const views = new Views("diff");
+    views.present("s", screen("ORG"));
+    const next = views.present("s", screen("DLV"));
+    expect(next).toStartWith("TRANSACTION ME21N");
+    expect(next).toContain("  columns: as listed before");
   });
 });

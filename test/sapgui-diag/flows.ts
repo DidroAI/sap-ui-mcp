@@ -444,7 +444,8 @@ export async function runFlow(flow: Flow): Promise<{ measured: Measured[]; prefi
       return [];
     },
   };
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: flow.write }), surfaces: [surface] });
+  // The answers as an agent gets them by default, whatever SAP_CODE and SAP_STRUCTURED the shell has.
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: flow.write }), surfaces: [surface], code: false, structured: false });
   const client = new Client({ name: "diag-tokens", version: "0" }, { capabilities: {} });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

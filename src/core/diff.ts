@@ -80,28 +80,38 @@ function contextHead(head: string): string {
   return /^(?:r\d+ {2})?tree \S/.test(head) ? head.replace(/; columns: .*$/, "; columns as before") : head;
 }
 
+/** What a table's or a grid's columns become when the agent was given them last on the same visit to a screen. */
+export const LISTED = "as listed before";
+
 /**
  * A DIAG table control's or grid's line (src/diag/view.ts), its columns
  * inline after the counts: `r16  table NAME "All items"  2 rows (2 with data
  * on show), 109 columns: Item VBAP-POSNR | ...`, `r3  grid X (shell 7)  52
- * rows, 12 columns: ...`. `head` ends with "columns: ". Found with indexOf: a
- * lazy regex is slow on a line of 2,000 characters.
+ * rows, 12 columns: ...`. `head` ends with "columns: "; `control` is the
+ * control's own name ("table NAME", "grid X (shell 7)"), not its row: two
+ * grids of a splitter share a row. Found with indexOf: a lazy regex is slow
+ * on a line of 2,000 characters.
  */
-export function diagColumns(line: string): { head: string; legend: string } | undefined {
-  if (!/^(?:r\d+ {2})?(?:table|grid) \S/.test(line)) return undefined;
+export function diagColumns(line: string): { head: string; legend: string; control: string } | undefined {
+  const kind = /^(?:r\d+ {2})?(table|grid) (?=\S)/.exec(line);
+  if (!kind) return undefined;
   const at = line.indexOf(" columns: ");
   if (at < 0 || !/, \d+$/.test(line.slice(0, at))) return undefined;
-  return { head: line.slice(0, at + 10), legend: line.slice(at + 10) };
+  const rest = line.slice(kind[0].length);
+  const name = kind[1] === "table" ? rest.split(" ", 1)[0] : rest.split("  ", 1)[0];
+  return { head: line.slice(0, at + 10), legend: line.slice(at + 10), control: `${kind[1]} ${name}` };
 }
 
 /**
  * A DIAG table's or grid's line that changed (its row counts) while its
  * columns did not: those are "as before", as on a line given for context.
+ * Columns the view says are as listed before are the same thing.
  */
 function changedHead(old: string, head: string): string {
   const a = diagColumns(old);
   const b = diagColumns(head);
-  return a && b && a.legend === b.legend && b.legend.length > 120 ? `${b.head.slice(0, -2)} as before` : head;
+  if (!b) return head;
+  return b.legend === LISTED || (a && a.control === b.control && a.legend === b.legend && b.legend.length > 120) ? `${b.head.slice(0, -2)} as before` : head;
 }
 
 /** The lines that say where the agent is: the header and the windows (a Fiori view: its page and popups). */
