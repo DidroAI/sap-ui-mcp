@@ -16,6 +16,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
+import { changedSince, type Shown, shownOf } from "./core/confirm.js";
 import { dateFormatOf, type Notation, notationIn, withNumbers } from "./core/notation.js";
 import { commandFieldRefusal, currentTcode, decide, LEAVE_UNSAVED, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
@@ -145,44 +146,6 @@ export function withNextStep(message: string): string {
   if (/\b(is read-only|greyed out|does not scroll)\b/.test(message) && !/status bar|popup/i.test(message))
     return `${message}\nNext: read the status bar and any popup (WINDOW wnd[1]) in the screen below and answer them first: SAP keeps fields closed until a warning is accepted with Enter or a popup is answered. A field that stays closed cannot be changed on this screen.`;
   return message;
-}
-
-/** What the user was shown when asked to confirm: the action runs only if all of it still holds. */
-interface Shown {
-  session: string;
-  /** How many actions the server had run in the session when the user was asked. */
-  acts: number;
-  surface: string;
-  system: string | undefined;
-  client: string | undefined;
-  transaction: string | undefined;
-  title: string | undefined;
-  action: NormalizedAction;
-  risk: string;
-  reason: string;
-}
-
-function shownOf(info: SessionInfo, action: NormalizedAction, a: Assessment, acts = 0): Shown {
-  return { session: info.id, acts, surface: info.surface, system: info.system, client: info.client, transaction: info.transaction, title: info.title, action, risk: a.risk, reason: a.reason };
-}
-
-/** What differs between what the user confirmed and what is there now; empty when nothing does. */
-export function changedSince(then: Shown, now: Shown): string[] {
-  const out: string[] = [];
-  const was = (name: string, a: string | undefined, b: string | undefined) => {
-    if ((a ?? "") !== (b ?? "")) out.push(`${name} was "${a ?? ""}", is now "${b ?? ""}"`);
-  };
-  was("session", then.session, now.session);
-  was("surface", then.surface, now.surface);
-  was("system", then.system, now.system);
-  was("client", then.client, now.client);
-  was("transaction", then.transaction, now.transaction);
-  was("window title", then.title, now.title);
-  was("action", actionText(then.action), actionText(now.action));
-  was("what the action does", `${then.risk}: ${then.reason}`, `${now.risk}: ${now.reason}`);
-  // A field set by another call while the user read the question: the screen looks the same, the data does not.
-  if (now.acts !== then.acts) out.push(`${now.acts - then.acts} other action(s) ran in this session while the user was asked`);
-  return out;
 }
 
 /** The time the user has to answer the client's confirmation dialog. */

@@ -54,7 +54,7 @@ await sap.close();
 | `system` | any | `"ABA"` or `"ABA/800"`: the first session of that system |
 | `session` | the first that fits | an explicit reference must resolve and satisfy the filters. Use the exact id for targeted work. Accepted references include a list number, an id, a transaction, part of a title |
 | `write` | `SAP_WRITE`, else `confirm` | `confirm` (refused without `onConfirm`; a test has none), `off` or `on` |
-| `onConfirm` | none | called for each action that may write when `write` is `confirm`; without it, such an action is refused |
+| `onConfirm` | none | called for each action that may write when `write` is `confirm`; only `true` is yes, and without it such an action is refused. After the yes the session is read again: if SAP moved meanwhile (another screen, popup, title or rating, or another action of the script), nothing is sent and the action throws `Refused` |
 | `allowSystems`, `allowTcodes`, `blockTcodes` | the environment's | override `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` |
 | `timeout` | `5000` | default timeout of `expect` and `waitFor`, in ms |
 | `trace` | off | `{ dir, name, screenshots? }`: record the run as a trace (see [Trace viewer](trace-viewer.md)) |
