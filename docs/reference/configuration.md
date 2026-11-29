@@ -56,6 +56,8 @@ These apply when the network reader runs: with `SAP_GUI_METHOD` unset
 | Variable | Default | Values | Effect |
 | --- | --- | --- | --- |
 | `SAP_DIAG_PORT` | `3298` | a port | where the local SAProuter listens, on `127.0.0.1`. Put `/H/127.0.0.1/S/<port>` at the start of the connection's SAProuter string in SAP Logon |
+| `SAP_DIAG_IDLE` | `30` | minutes, `0` | how long the shared DIAG router waits with no SAP GUI connection and no reader before it exits. It never exits while a connection goes through it. `0`: it never exits by itself |
+| `SAP_DIAG_ROUTER` | `shared` | `shared`, `process` | `shared`: one router per user and port, a background process that outlives the servers that read through it (`sap-ui-automation diag-router status\|start\|stop`). `process`: the router runs inside the server, and its logons end with the server |
 | `SAP_DIAG_CELL` | from the traffic | `cw,ch[,x0,y0]` | the pixel size of SAP GUI's character cell, and the offset of the first one in the screen area. Set it when clicks miss on a theme or a display scaling. `cw` at least 3, `ch` at least 6 |
 | `SAP_DIAG_REQUEST_MS` | `3000` | milliseconds | how long to wait for SAP GUI to send a request after a key or a click, before the answer says the input may have missed |
 | `SAP_DIAG_QUIET_MS` | `60` | milliseconds | how long the traffic must be quiet after SAP's answer before an action ends |

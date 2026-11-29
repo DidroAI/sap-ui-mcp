@@ -58,8 +58,8 @@ describe("a typed value before and after the step that sends it", () => {
       },
       close() {},
     };
-    const surface = sapguiDiagSurface({}, { port: 0, transport: host });
-    const router = await surface.router;
+    const surface = sapguiDiagSurface({}, { port: 0, transport: host, router: "process" });
+    const router = (await surface.router) as Server;
     open.push(router);
     sock = connect({ host: "127.0.0.1", port: (router.address() as { port: number }).port });
     open.push(sock);

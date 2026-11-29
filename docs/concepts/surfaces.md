@@ -42,7 +42,8 @@ there is nothing to register.
   session you are in comes first and is the active one; the agent can
   switch with `sap_use`. See [SAP GUI for Windows](../guides/sap-gui-windows.md).
 - **SAP GUI for Windows (`diag`):** every connection that goes through the
-  server's local SAProuter is listed, with each of its SAP GUI sessions.
+  local DIAG router (a SAProuter every server of the user shares) is
+  listed, with each of its SAP GUI sessions.
   See [Network reader](../guides/network-reader.md).
 - **Web GUI and Fiori:** the server works in the Chrome `SAP_BROWSER`
   names (by default a Chrome window it starts, the SAP window) and gives

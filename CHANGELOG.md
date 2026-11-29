@@ -8,6 +8,16 @@ change the tools or the view format.
 
 ### Added
 
+- The network reader's DIAG router runs as a background process of its
+  own, one per user and port, so a SAP GUI logon through it no longer drops
+  when the chat or server that started it ends. Servers, the CLI daemon and
+  `doctor` attach to it and read each connection from its logon on.
+  `sap-ui-automation diag-router status|start|stop|run` shows who owns it,
+  its readers, connections, decoding and idle policy, and stops it on
+  purpose. `SAP_DIAG_IDLE` (minutes, default 30) is how long it waits with
+  no connection and no reader before it exits; `SAP_DIAG_ROUTER=process`
+  keeps the router inside the server.
+
 - `sap_history` shows recent actions and their observed outcomes. Request
   `includeSdk` to see the corresponding TypeScript statement for each action.
 - Workflows can return named string outputs. The library lists the outputs, the

@@ -16,7 +16,8 @@ describe("SAP_SURFACES and SAP_GUI_METHOD (review, 2026-11-24)", () => {
 describe("SAP GUI for Windows: the agent works with the method that sees its session", () => {
   const port = String(40000 + Math.floor(Math.random() * 20000));
   const methods = (env: Record<string, string>) => {
-    const all = surfacesFromEnv({ SAP_SURFACES: "sapgui", SAP_DIAG_PORT: port, ...env }, "win32");
+    // The router in this process: a shared one would outlive the test.
+    const all = surfacesFromEnv({ SAP_SURFACES: "sapgui", SAP_DIAG_PORT: port, SAP_DIAG_ROUTER: "process", ...env }, "win32");
     for (const s of all) void s.close?.();
     return all.map((s) => s.method ?? "scripting");
   };

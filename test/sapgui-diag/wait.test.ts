@@ -67,8 +67,8 @@ async function lab(title = "Synthetic Order: Overview", env: Record<string, stri
     close() {},
   };
   let currentTitle = title;
-  const surface = sapguiDiagSurface({ ...env }, { port: 0, transport: host, log: routerLog });
-  const router = await surface.router;
+  const surface = sapguiDiagSurface({ ...env }, { port: 0, transport: host, log: routerLog, router: "process" });
+  const router = (await surface.router) as Server;
   open.push(router);
   const gui = await new Promise<Socket>((r) => {
     const s = connect({ host: "127.0.0.1", port: (router.address() as { port: number }).port }, () => r(s));
@@ -263,8 +263,8 @@ describe("the router's messages reach the server's log", () => {
       return true;
     }) as typeof process.stderr.write;
     try {
-      const surface = sapguiDiagSurface({}, { port: 0, transport: { request: async () => ({}) as never, close() {} } });
-      const router = await surface.router;
+      const surface = sapguiDiagSurface({}, { port: 0, transport: { request: async () => ({}) as never, close() {} }, router: "process" });
+      const router = (await surface.router) as Server;
       open.push(router);
       const s = connect({ host: "127.0.0.1", port: (router.address() as { port: number }).port });
       open.push(s);
@@ -301,7 +301,7 @@ describe("SAP_DIAG_PORT", () => {
     });
     open.push(busy);
     const port = (busy.address() as { port: number }).port;
-    const surface = sapguiDiagSurface({ SAP_DIAG_PORT: String(port) }, { transport: { request: async () => ({}) as never, close() {} }, log: () => {} });
+    const surface = sapguiDiagSurface({ SAP_DIAG_PORT: String(port) }, { transport: { request: async () => ({}) as never, close() {} }, log: () => {}, router: "process" });
     const check = (await surface.doctor?.())?.find((c) => c.check === "DIAG router");
     expect(check?.fix).toContain(`Port ${port} is taken`);
   });
@@ -310,8 +310,8 @@ describe("SAP_DIAG_PORT", () => {
 describe("closing the surface", () => {
   test("the router stops listening, and the input host is closed", async () => {
     let closed = 0;
-    const surface = sapguiDiagSurface({}, { port: 0, transport: { request: async () => ({}) as never, close: () => void closed++ }, log: () => {} });
-    const router = await surface.router;
+    const surface = sapguiDiagSurface({}, { port: 0, transport: { request: async () => ({}) as never, close: () => void closed++ }, log: () => {}, router: "process" });
+    const router = (await surface.router) as Server;
     expect(router.listening).toBe(true);
     await surface.close?.();
     expect(router.listening).toBe(false);
