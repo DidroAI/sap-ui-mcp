@@ -145,6 +145,33 @@ function equivalent(a: LockTest | undefined, b: LockTest): boolean {
   return isDeepStrictEqual(content(a), content(b));
 }
 
+/** Independent first runs can observe the same dynpros with different document data.
+ * Keep the first writer's evidence. Compare strict targets, risk, route and status
+ * type. A title is evidence of identity when the screen has no dynpro coordinates. */
+function lookupScreen(r: LockRef | undefined) {
+  return r?.program && r.screen ? { ...r, title: undefined } : r;
+}
+
+function lookupAction(a: LockAction, index: number) {
+  const { status, ...landing } = a.after;
+  const opensTransaction = index === 0 && !a.on?.popup && a.action.do === "okcode" && /^\/n[a-z0-9_]+$/i.test(String(a.action.value));
+  return {
+    ...a,
+    action: a.action.do === "set" ? { ...a.action, value: undefined } : a.action,
+    on: opensTransaction ? undefined : lookupScreen(a.on),
+    after: { ...lookupScreen(landing), status: status?.type === "S" ? { type: "S" } : status },
+  };
+}
+
+function initialLookupRoute(t: LockTest) {
+  const steps = [];
+  for (const step of t.steps) {
+    if (step.repairs?.length || step.paths.some(path => path.some(a => a.risk !== "navigate" && a.risk !== "read"))) return undefined;
+    steps.push({ ...step, paths: step.paths.map(path => path.map(lookupAction)) });
+  }
+  return { system: t.verified.system, client: t.verified.client, surface: t.verified.surface, steps };
+}
+
 /** The exclusive temporary file serializes writers; rename publishes and releases it in one operation. */
 export async function writeLockEntry(file: string, key: string, entry: LockTest, baseline: LockTest | undefined, signal?: AbortSignal): Promise<void> {
   if (equivalent(baseline, entry) && equivalent((await readLock(file))?.tests[key], entry)) return;
@@ -153,6 +180,10 @@ export async function writeLockEntry(file: string, key: string, entry: LockTest,
     const lock = (await readLock(file)) ?? emptyLock();
     const current = lock.tests[key];
     if (equivalent(current, entry)) return;
+    if (!baseline && current) {
+      const route = initialLookupRoute(entry);
+      if (route && isDeepStrictEqual(initialLookupRoute(current), route)) return;
+    }
     if (!isDeepStrictEqual(current, baseline)) throw new Error(`The baseline for "${key}" in ${file} changed during this run. Rerun the workflow against the current lock.`);
     lock.tests[key] = entry;
     return serializeLock(lock);
