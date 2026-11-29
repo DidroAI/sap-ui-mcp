@@ -94,19 +94,27 @@ export interface GridState {
 
 /**
  * Reads the compact text of one control (as `look({ id })` gives it) into rows and cells.
- * Two row formats: an ALV grid writes "row 0: 4700 | 01.02.2005 | 100.00" under a head
+ * Three row formats: an ALV grid writes "row 0: 4700 | 01.02.2005 | 100.00" under a head
  * "columns: VBELN=Sales Doc. | ..."; a table control writes "row 0: Item=10; Material=M-01; Rej [x]"
- * under "  columns: 0 Item=txtVBAP-POSNR (read-only), 1 Material=ctxtRV45A-MABNR, ...".
+ * under "  columns: 0 Item=txtVBAP-POSNR (read-only), 1 Material=ctxtRV45A-MABNR, ...";
+ * a table control of the DIAG view writes "row 0 r10: Item=10; Material=[M-01]" (an input
+ * cell in brackets) under "r8  table TC \"Items\"  3 rows (...), 2 columns: Item VBAP-POSNR | Material VBAP-MATNR".
+ * A Fiori table writes "row 0 #items-row-0: 10 | M-01" under "Table #items columns: Item | Material (3 rows, ...)",
+ * and its rows only when a range is asked for.
  */
 export function parseGrid(text: string, id: string): GridState {
   const lines = text.split("\n");
-  const head = lines.find((l) => / {2}(grid|table|tree|list)\b/.test(l) && !l.startsWith(" ")) ?? "";
+  const fioriHead = lines.find((l) => /^[\w.]+ #\S+ columns: /.test(l));
+  const head = lines.find((l) => / {2}(grid|table|tree|list)\b/.test(l) && !l.startsWith(" ")) ?? fioriHead ?? "";
   if (!head) return { found: false, id, columns: [], titles: [], rows: [], text };
   const total = Number(/(?<!\d)(\d+) (?:rows|lines)\b|\brows (\d+)/.exec(head)?.slice(1).find((x) => x !== undefined) ?? Number.NaN);
   const rows: GridState["rows"] = [];
   let columns: string[] = [];
   let titles: string[] = [];
   const legend = lines.find((l) => l.startsWith("  columns: "));
+  const diagTable = !legend && /^r\d+ {2}table /.test(head);
+  /** DIAG table control: each column's title as the view gives it (empty for a column without one). */
+  const raw: string[] = [];
   /** Table control: each column's number on screen (the legend skips hidden ones), for "Title [col N]" cells. */
   const numbers: number[] = [];
   if (legend) {
@@ -122,6 +130,20 @@ export function parseGrid(text: string, id: string): GridState {
       titles.push(m?.[2] ?? c);
       columns.push((m?.[3] ?? c).replace(/^[a-z]+/, ""));
     }
+  } else if (diagTable) {
+    // "Item VBAP-POSNR | Material VBAP-MATNR | right of the edge, open: ... | (3 more, ...)": the title, then the SAP name.
+    const at = head.indexOf("columns: ");
+    for (const c of at < 0 ? [] : head.slice(at + "columns: ".length).split(" | ")) {
+      if (/^(?:right of the edge|\(\d+ more)/.test(c)) continue;
+      const m = /^(.*?) ?(\S+)$/.exec(c.trim());
+      columns.push(m?.[2] ?? c);
+      raw.push(m?.[1] ?? "");
+      titles.push(m?.[1] || m?.[2] || c);
+    }
+  } else if (head === fioriHead) {
+    // "Table #items columns: Item | Material (3 rows, 3 loaded)": titles only.
+    titles = (/ columns: (.*?)(?: \(\d+ rows\b.*)?$/.exec(head)?.[1] ?? "").split(" | ").map((c) => c.trim());
+    columns = [...titles];
   } else {
     const at = head.indexOf("columns: ");
     const cols = at < 0 ? [] : head.slice(at + "columns: ".length).split(" | ").map((c) => c.trim());
@@ -129,11 +151,19 @@ export function parseGrid(text: string, id: string): GridState {
     titles = cols.map((c) => c.split("=").slice(1).join("=") || c);
   }
   for (const l of lines) {
-    const m = /^ {2}row (\d+)(?: \([^)]*\))*: (.*)$/.exec(l);
+    const m = /^ {2}row (\d+)(?: r\d+| #\S+)?(?: \([^)]*\))*: (.*)$/.exec(l);
     if (!m) continue;
     const body = m[2] ?? "";
     let cells: string[];
-    if (legend) {
+    if (diagTable) {
+      // A cell is named by its column's title, or "Title(NAME)" when two columns share it; an input cell is in brackets.
+      const named = new Map<string, string>();
+      for (const part of body.split("; ")) {
+        const eq = part.indexOf("=");
+        if (eq >= 0) named.set(part.slice(0, eq), part.slice(eq + 1).replace(/ \((?:typed|ticked), sent with the next Enter\)$/, "").replace(/^\[(.*)\]$/, "$1"));
+      }
+      cells = raw.map((t, i) => named.get(`${t}(${columns[i]})`) ?? (t ? named.get(t) : undefined) ?? "");
+    } else if (legend) {
       // "Title=value" or "Title [x]" per cell, in column order; an empty cell is left out of the row.
       const named = new Map<string, string>();
       for (const part of body.split("; ")) {

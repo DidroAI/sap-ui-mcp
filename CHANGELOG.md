@@ -56,6 +56,10 @@ change the tools or the view format.
 
 - In extension mode, the side panel learns the agent's name when the client
   connects: the server log's confirm note no longer replaced that handler.
+- `sap.grid()` reads the rows of a DIAG table control and of a Fiori table.
+  It read none, and on DIAG took "Item VBAP-POSNR" for a column title. A
+  Fiori table gives its rows for a range: `cell()` and `state({ from, to })`
+  read them.
 
 ## 0.5.1
 
