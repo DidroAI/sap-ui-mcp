@@ -26,6 +26,7 @@ import { ActionError, type Assessment, type Driver, type LookOptions, type Sessi
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
+import type { HistoryEntry } from "./record/history.js";
 import { registerRecordTools } from "./record/tools.js";
 import { registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
@@ -397,12 +398,25 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     return hit;
   }
   /** The actions that ran, per session, oldest first. */
-  const history = new Map<string, NormalizedAction[]>();
-  function remember(session: string, action: NormalizedAction): void {
+  const history = new Map<string, HistoryEntry[]>();
+  function remember(session: string, action: NormalizedAction, outcome: HistoryEntry["outcome"]): HistoryEntry {
+    const entry = { action, outcome };
     const list = history.get(session) ?? [];
-    list.push(action);
+    list.push(entry);
     if (list.length > MAX_HISTORY) list.splice(0, list.length - MAX_HISTORY);
     history.set(session, list);
+    return entry;
+  }
+
+  async function runWithHistory(session: string, action: NormalizedAction, perform: () => Promise<string>) {
+    let note: string;
+    try {
+      note = await counted(session, perform);
+    } catch (error) {
+      remember(session, action, { error: String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 500) });
+      throw error;
+    }
+    return { note, entry: remember(session, action, { note: "Landing screen unavailable." }) };
   }
 
   /**
@@ -779,10 +793,11 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const transaction = tcodeOf(action)?.toUpperCase();
       const initialView = await d.look({ compact: true });
       if (sessionLimitShown(initialView)) return limitResult(initialView, 0);
-      const done = shortNote(await counted(source.id, () => recorder.act(d, action, risk, () => d.act(action))));
-      remember(source.id, action);
+      const { note, entry } = await runWithHistory(source.id, action, () => recorder.act(d, action, risk, () => d.act(action)));
+      const done = shortNote(note);
       const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
       const afterCommand = await d.look({ compact: true });
+      entry.outcome = screenOf(afterCommand);
       if (sessionLimitShown(afterCommand)) return limitResult(afterCommand, 1);
       const seenChildren = new Set<string>();
       for (let i = 0; i < 10; i++) {
@@ -892,7 +907,8 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
       return d.act(action);
     };
-    const done = shortNote(await counted(session, () => recorder.act(d, action, risk, execute)));
+    const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
+    const done = shortNote(note);
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
@@ -912,7 +928,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
     const shown = withStatus(views.present(session, v, whole), v);
     const top = statusTop(shown, v);
-    remember(session, action);
+    entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));
     return withData(text(await said(d, session, v, `${n}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
@@ -1190,22 +1206,21 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           end = { why: "held", text: `${what} may write and waits for the user's yes`, error: false, next: n + 1 };
           break;
         }
-        let said: string;
+        let recorded: Awaited<ReturnType<typeof runWithHistory>>;
         const label = labelOn(view ?? views.last(j.info.id), s.action.id);
         try {
           const d = driver;
-          said = await counted(d.info.id, () => recorder.act(d, s.action, j.assessment.risk, () => d.act(s.action)));
+          recorded = await runWithHistory(d.info.id, s.action, () => recorder.act(d, s.action, j.assessment.risk, () => d.act(s.action)));
         } catch (e) {
           end = { why: "failed", text: `${what} failed: ${(e as Error).message}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }
         ran = n;
-        remember(id, s.action);
         tell(j.info, s.action, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${shortNote(said)}${s.note ? ` ${s.note}` : ""}`);
+        lines.push(`${n}. ${shortNote(recorded.note)}${s.note ? ` ${s.note}` : ""}`);
         codes.push(codeOf(s.action));
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);
@@ -1216,6 +1231,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           break;
         }
         view = await settled(driver);
+        recorded.entry.outcome = screenOf(view);
         const after = parseScreen(view);
         const stop = stopAfter(s.action, before, after, s.expect);
         const next = steps[i + 1];
@@ -1375,8 +1391,14 @@ ${writeRule(policy)}`,
       ),
   );
 
-  registerRecordTools(server, registry, policy, recorder, serial, (id) => history.get(id) ?? [], structured);
-  registerCodeTools(server, registry, policy, recorder, serial, process.env, id => history.get(id) ?? []);
+  function recentActions(id: string) {
+    return queue.run(id, "read session history", async () => {
+      await attach(id);
+      return history.get(id)?.slice() ?? [];
+    });
+  }
+  registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured);
+  registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions);
   withoutSdkDefaults(server);
 
   return { server, registry, recorder };

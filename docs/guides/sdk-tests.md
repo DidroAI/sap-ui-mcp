@@ -176,11 +176,11 @@ for a person to review.
 
 ### Save a successful lookup after the fact
 
-On the same MCP server that performed the lookup, call `sap_record` with
-`{"op":"code","session":"<id>","lastSteps":3}` to draft the last three actions.
-Review the steps, replace the example order with a named input, and assert the
-result screen and its order number. No recording start or second lookup is
-required to save the draft.
+On the MCP server that performed the lookup, call `sap_record` with
+`{"op":"history","session":"<id>"}`. Review each action alongside its landing
+screen, popup, SAP message or dispatch error. Write the steps that led to the
+requested order, replace the recorded number with an input, and assert the
+overview and the order number.
 
 ```ts
 // @sap-workflow {"description":"Display a sales order","inputs":{"order":"Sales order number"},"verifies":"VA03 overview shows the requested order"}
@@ -198,8 +198,8 @@ test("Display sales order", async ({ sap, input }) => {
 
 Save the file locally or send it to `sap_code_save`. Its optional `workflow`
 argument writes the header for you. To keep the actions that produced the draft,
-copy the source object from its first comment into the save call’s `source` argument.
-If the session has moved on, request a new draft and review the selected steps.
+copy the source object from the history response into the save call’s `source` argument.
+If the session has moved on, read the history again before attaching it.
 
 A separate MCP client with the same
 `SAP_RECORD_DIR` and `SAP_CODE_TOOLS=on` can discover it using

@@ -379,11 +379,11 @@ Windows the window must not be minimized.
 ## sap_record
 
 Records what `sap_act` does as a repeatable test, and marks what the test
-must check. Off until `start`. Guide: [Recording and replay](../guides/record-replay.md).
+must check. Explicit recording begins with `start`. Recent history is available after ordinary actions. Guide: [Recording and replay](../guides/record-replay.md).
 
 | Parameter | Type | Used by | Meaning |
 | --- | --- | --- | --- |
-| `op` | `start`, `stop`, `status`, `assert`, `capture`, `variable`, `note`, `undo`, `code`, `list`, `export`, `help` | all (required) | the operation |
+| `op` | `start`, `stop`, `status`, `assert`, `capture`, `variable`, `note`, `undo`, `history`, `code`, `list`, `export`, `help` | all (required) | the operation |
 | `name` | string | `start`, `export`, `variable`, `capture`, `code` with `tidy` | the recording's name (`start`, `export`, `code`), or the variable's name |
 | `description` | string | `start`, `variable` | a description of the test or the variable |
 | `replace` | boolean | `start` | record over a recording of the same name |
@@ -396,9 +396,9 @@ must check. Off until `start`. Guide: [Recording and replay](../guides/record-re
 | `pattern` | string | `capture` | a regular expression whose first group is the value |
 | `text` | string | `note` | what the last step is for |
 | `to` | `calm`, `vbs`, `playwright`, `playwright-sap`, `sap-ts`, `gherkin` | `export` | the format |
-| `lastSteps` | integer, 1–200 | `code` from session history | draft the last N actions and return the source reference for `sap_code_save` |
+| `lastSteps` | integer, 1–200 | `history`, `code` from session history | select the last N actions and return the source reference for `sap_code_save` |
 | `tidy` | boolean | `code` | the recording tidied: detours, corrections and error round trips dropped, checks from what SAP showed |
-| `session` | string | `start`, `assert`, `capture`; `code` from session history | the session; default the active one |
+| `session` | string | `start`, `assert`, `capture`; `history`, `code` from session history | the session; default the active one |
 
 What each operation answers:
 
@@ -410,6 +410,7 @@ What each operation answers:
 | `variable` | the variable and how many recorded steps now use it. Needs `name` and `value` |
 | `note`, `undo` | the step it applied to. `undo` drops the last step from the file; SAP is not undone |
 | `status` | the steps so far |
+| `history` | the last 200 dispatched actions on this session, oldest first. Each entry pairs the action with its observed screen and SAP status, a dispatch error, or an unavailable-screen note. Copy `source` to `sap_code_save` to attach the reviewed history. |
 | `code` | the recording so far as a `*.sap.ts` test. With no recording on, a draft of the actions this server ran on the session (the last 200) |
 | `code` with `"tidy": true` | the recording that is on, or else the one `name` names (default: the one last stopped), tidied, then the removal log and a TODO list ([Tidy code from a recording](../guides/record-replay.md#tidy-code-from-a-recording)) |
 | `stop` | where the file was written, with hints (typed values still fixed, a document number reused without a capture, no check at all) |
@@ -496,7 +497,7 @@ Listed only with `SAP_CODE_TOOLS=on`. Checks a test written with the
 | `name` | string | yes | the test's name, as the recording's. A name, never a path |
 | `code` | string | yes | the whole `*.sap.ts` file |
 | `workflow` | object | no | `description`, `inputs` (required string names mapped to descriptions), and `verifies`. Saved as a first-line JSON comment in the editable script |
-| `source` | object | no | Copy the `session`, `lastSteps` and `digest` object returned in the draft’s first comment. Save those reviewed actions from this server in the library’s private `.workflows/` directory. Evidence includes the original typed values |
+| `source` | object | no | Copy the `session`, `lastSteps` and `digest` object returned by `history` or in the draft’s first comment. Save those reviewed actions from this server in the library’s private `.workflows/` directory. Evidence includes the original typed values |
 
 Returns: `Saved <path>` with what was checked, or `Not saved: N
 problem(s)` with each problem (`isError`). The checks: syntax, imports

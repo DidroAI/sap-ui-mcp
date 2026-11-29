@@ -11,7 +11,10 @@ import { FakeSurface } from "./fakes.js";
 test("save attaches only the session actions that the author reviewed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sap-history-"));
   const surface = new FakeSurface("webgui");
-  surface.add({ id: "one" });
+  const session = surface.add({ id: "one" }, {
+    view: 'TRANSACTION VA03  PROGRAM ZORDER  SCREEN 100\nWINDOW wnd[0]  "Display order"\nsbar  status  E: Order unavailable',
+  });
+  surface.add({ id: "two" });
   const was = process.env.SAP_CODE_TOOLS;
   process.env.SAP_CODE_TOOLS = "on";
   const { server } = (() => {
@@ -39,12 +42,45 @@ test("save attaches only the session actions that the author reviewed", async ()
     expect((await call("sap_code_save", earlier)).isError).toBe(true);
     expect(await readdir(dir)).toEqual([]);
     const current = await draft();
+    const readHistory = async (id: string) => {
+      const r = await call("sap_record", { op: "history", session: id });
+      return (r.content as { text: string }[])[0]!.text;
+    };
+    expect(await readHistory("two")).toContain("No recent actions");
+    const reviewed = JSON.parse(await readHistory("one"));
+    expect(reviewed.entries.map((e: { action: { value: string } }) => e.action.value)).toEqual(["A", "B"]);
+    expect(reviewed.entries[0].outcome).toMatchObject({
+      screen: { transaction: "VA03", number: "100", title: "Display order" },
+      status: { type: "E", text: "Order unavailable" },
+    });
     expect((await call("sap_code_save", current)).isError).toBeFalsy();
     const entries = await readdir(join(dir, ".workflows"));
     const evidence = JSON.parse(await readFile(join(dir, ".workflows", entries[0]!), "utf8"));
     expect(evidence.actions).toEqual([{ do: "set", id: "field", value: "B" }]);
     expect(evidence.digest).toEqual(current.source.digest);
+    expect(evidence.entries).toEqual(reviewed.entries.slice(-1));
     expect(surface.acts()).toHaveLength(2);
+    session.failAct = new Error("Control unavailable");
+    expect((await call("sap_act", { session: "one", do: "key", key: 0 })).isError).toBe(true);
+    const failed = JSON.parse(await readHistory("one"));
+    expect(failed.entries.at(-1).outcome).toEqual({ error: "Control unavailable" });
+    const failedSave = await call("sap_code_save", { ...current, source: reviewed.source });
+    expect(failedSave.isError).toBe(true);
+    const saved = await call("sap_code_save", { ...current, source: failed.source, workflow: {
+      description: "Look up an order", inputs: { order: "Order number" }, verifies: "Order overview",
+    } });
+    expect(saved.isError).toBeFalsy();
+    expect((saved.content as { text: string }[])[0]!.text).toContain('"variables":{"order":"<order>"}');
+
+    delete session.failAct;
+    session.onAct = (action, s) => {
+      s.view = `TRANSACTION VA03  PROGRAM ZORDER  SCREEN 100\nWINDOW wnd[0]  "Display order"\nsbar  status  S: ${action.value}`;
+    };
+    await call("sap_act", { session: "one", actions: [
+      { do: "set", id: "field", value: "first" }, { do: "set", id: "field", value: "second" },
+    ] });
+    const batch = JSON.parse(await readHistory("one")).entries.slice(-2);
+    expect(batch.map((e: { outcome: { status: { text: string } } }) => e.outcome.status.text)).toEqual(["first", "second"]);
   } finally {
     await client.close();
     await server.close();

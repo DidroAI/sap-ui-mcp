@@ -34,14 +34,13 @@ import { mayDestroy, type Policy } from "../core/guard.js";
 import type { Registry } from "../core/registry.js";
 import { commitWord } from "../core/words.js";
 import { validateInputs, workflowOf, workflowPrefix, workflowRevisionPath, workflowSpec } from "../runner/workflow.js";
-import type { NormalizedAction } from "../core/action.js";
 import { resolveConfig } from "../runner/config.js";
 import { driftLines } from "../runner/reporters.js";
 import { runTests } from "../runner/run.js";
 import { lockPathFor } from "../sdk/lock.js";
 import { vkeyNumber } from "../sapgui/keys.js";
 import { exportTidy } from "./export/sap-ts-tidy.js";
-import { selectedHistory } from "./history.js";
+import { selectedHistory, type History } from "./history.js";
 import { type SapTest, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import type { Serial } from "./tools.js";
@@ -448,7 +447,7 @@ export function tidyAnswer(test: SapTest): string {
 const DESCRIPTION_RISK =
   "Enabled by SAP_CODE_TOOLS=on: the code runs on the user's machine, and text read from SAP screens can try to steer what an agent writes. The checks (imports, forbidden words, commit parity) are defense in depth, not a sandbox.";
 
-export function registerCodeTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = (ref, _l, f) => f(ref), env: Record<string, string | undefined> = process.env, history: (session: string) => readonly NormalizedAction[] = () => []): boolean {
+export function registerCodeTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = (ref, _l, f) => f(ref), env: Record<string, string | undefined> = process.env, history: History = async () => []): boolean {
   if (!codeToolsOn(env)) return false;
   const answer = async (f: () => Promise<CallToolResult>): Promise<CallToolResult> => {
     try {
@@ -508,12 +507,12 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
     "sap_code_save",
     {
       title: "Save a *.sap.ts test",
-      description: `Writes a test written with the scripting API (import { expect, test } from "sap-ui-automation/test") to <name>${CODE_SUFFIX} in the recordings directory, after checks: syntax, imports (only expect and test from the package), no process/require/import()/eval/fetch and the like, and no call that may write (a save, key 11, a Save button) unless the recording of the same name has a write. After a successful run use sap_record op:code with its session for a draft; add input assertions before saving. ${DESCRIPTION_RISK}`,
+      description: `Writes a test written with the scripting API (import { expect, test } from "sap-ui-automation/test") to <name>${CODE_SUFFIX} in the recordings directory, after checks: syntax, imports (only expect and test from the package), no process/require/import()/eval/fetch and the like, and no call that may write (a save, key 11, a Save button) unless the recording of the same name has a write. Use sap_record op:history to review what worked. Declare inputs and assert the outcome. ${DESCRIPTION_RISK}`,
       inputSchema: {
         name: z.string().min(1).describe("the test's name, as the recording's (never a path)"),
         code: z.string().min(1).describe("Editable *.sap.ts. In async ({ sap, input }), read input('order'). Assert with await expect(sap).toHaveTitle(...) and await expect(sap.field(id)).toHaveValue(order)."),
         workflow: workflowSpec.optional().describe("Embed this discoverable contract in the file. inputs maps required string names to descriptions."),
-        source: z.object({ session: z.string(), lastSteps: z.number().int().positive().max(200), digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional().describe("The source object returned by sap_record code with lastSteps. Attach the reviewed actions without running SAP."),
+        source: z.object({ session: z.string(), lastSteps: z.number().int().positive().max(200), digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional().describe("The source object returned by sap_record history or code with lastSteps. Attach the reviewed actions without running SAP."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
@@ -526,19 +525,21 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
           const metadata = JSON.stringify(a.workflow).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
           code = workflowPrefix + metadata + "\n" + code;
         }
-        workflowOf(code);
+        const spec = workflowOf(code);
         const check = await checkCode(code, await recordingOf(a.name));
         if (!check.ok) return fail(`Not saved: ${check.problems.length} problem(s).\n${check.problems.map((p) => `- ${p}`).join("\n")}\nChecked: ${check.checked.join(", ")}.`);
         await mkdir(recorder.options.dir, { recursive: true });
         if (a.source) {
-          const selected = selectedHistory(a.source.session, history(a.source.session), a.source.lastSteps);
+          const selected = selectedHistory(a.source.session, await history(a.source.session), a.source.lastSteps);
           if (selected.digest !== a.source.digest) return fail("Recent actions changed. Review a new draft with sap_record before saving its source.");
           const evidence = JSON.stringify(selected, null, 2);
           await ensurePrivateDirectory(stateDir);
           await atomicWrite(workflowRevisionPath(path, code) + "-" + selected.digest + ".actions.json", evidence);
         }
         await atomicWrite(path, code);
-        return text(`Saved ${path}. Checked: ${check.checked.join(", ")}. Not type-checked against the SDK. Run it with sap_code_test {"name":${JSON.stringify(a.name)}}.`);
+        const inputs = Object.keys(spec?.inputs ?? {});
+        const run = { name: a.name, ...(inputs.length ? { variables: Object.fromEntries(inputs.map(key => [key, `<${key}>`])) } : {}) };
+        return text(`Saved ${path}. Checked: ${check.checked.join(", ")}. Not type-checked against the SDK. Run it with sap_code_test ${JSON.stringify(run)}.`);
       }),
   );
 

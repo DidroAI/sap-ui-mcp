@@ -15,13 +15,12 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { mayDestroy, type Policy } from "../core/guard.js";
 import type { Registry } from "../core/registry.js";
-import type { NormalizedAction } from "../core/action.js";
 import { codeOf, draftTest } from "../sdk/code.js";
 import { tidyAnswer } from "./code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { FILE_SUFFIX, inputsOf, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
-import { selectedHistory } from "./history.js";
+import { selectedHistory, type History } from "./history.js";
 import { repairSchema } from "./repair.js";
 import { replay, resultText } from "./replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "../structured.js";
@@ -36,12 +35,13 @@ async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult>
   }
 }
 
-const OPS = ["start", "stop", "status", "assert", "capture", "variable", "note", "undo", "code", "list", "export", "help"] as const;
+const OPS = ["start", "stop", "status", "assert", "capture", "variable", "note", "undo", "history", "code", "list", "export", "help"] as const;
 const SHOWN_MAX = 6000;
 
 /** The answer to {"op":"help"}: every op with an example. The description keeps the order of a recording only. */
 export function recordHelp(): string {
   return `sap_record ops, each with an example:
+  {"op":"history","session":"<id>"}  recent actions and their observed outcomes, oldest first. Use them to write a reusable script and pass source to sap_code_save.
   {"op":"start","name":"VA03 display order"}  from now on each sap_act that works is a step; begin with an okcode such as /nVA03. Also "description"; "replace":true records over a recording of the same name
   {"op":"assert","check":"status","contains":"saved"}  checks the screen after the last step. check: status, field (with "id"), title, transaction, text (anywhere on the screen); with "equals", "contains" or "matches" (a regular expression), or none of them: the value it has now
   {"op":"variable","name":"order","value":"19097"}  a value that changes between runs: written \${order} wherever it was typed or expected; "description" says what it is
@@ -71,10 +71,7 @@ export function goOnText(n: number): string {
 export type Serial = (ref: string | undefined, label: string, f: (at: string | undefined) => Promise<CallToolResult>) => Promise<CallToolResult>;
 const direct: Serial = (ref, _label, f) => f(ref);
 
-/** The actions the server ran on a session, oldest first (server.ts). */
-export type History = (sessionId: string) => readonly NormalizedAction[];
-
-export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = () => [], structured = false): void {
+export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false): void {
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
   /** The name of the last recording stopped in this server, for export and replay without a name. */
@@ -85,7 +82,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
     "sap_record",
     {
       title: "Record the SAP session as a test",
-      description: `Turns what you do with sap_act into a test that sap_replay runs without a model. Use it only when the user asks to record, automate or regression-test a flow. In order: start (name), an okcode that opens the transaction, your sap_act steps, assert after the step it checks, stop (writes the file); code gives the steps as a script. {"op":"help"} lists every op with its fields and examples; a call that lacks a field says which. Typed values are written as typed: do not record secrets.`,
+      description: `After a task, use op:history to see recent sap_act actions with their landing screens and SAP messages. Choose what worked and save a parameterized script with sap_code_save. For explicit recordings, start, act, assert, then stop. Use op:help for examples. History and recordings contain typed values.`,
       inputSchema: {
         op: z.enum(OPS),
         name: z.string().optional().describe("the recording's (start, export) or the variable's (variable, capture)"),
@@ -101,7 +98,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         pattern: z.string().optional().describe("regular expression; its first group is the value"),
         text: z.string().optional(),
         to: z.enum(TARGET_NAMES as [string, ...string[]]).optional(),
-        lastSteps: z.number().int().positive().max(200).optional().describe("code: draft only the last N actions in this session’s recent history"),
+        lastSteps: z.number().int().positive().max(200).optional().describe("history or code: select the last N actions in this session’s recent history"),
         tidy: z.boolean().optional().describe("code: without detours and corrections, with a log and a TODO list"),
         session,
       },
@@ -129,9 +126,18 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               return text(recorder.status());
             case "help":
               return text(recordHelp());
+            case "history": {
+              const id = (await registry.target(a.session)).id;
+              const recent = await history(id);
+              if (!recent.length) return text("No recent actions on this session.");
+              const lastSteps = a.lastSteps ?? recent.length;
+              const { entries, digest } = selectedHistory(id, recent, lastSteps);
+              return text(JSON.stringify({ entries, source: { session: id, lastSteps, digest } }));
+            }
             case "code": {
               const t = recorder.current;
-              if (a.lastSteps && (a.tidy || t)) return fail("lastSteps selects recent session history only. Omit it for a recording.");
+              if (a.lastSteps && a.tidy) return fail("tidy applies to an explicit recording. For recent actions and outcomes use op:history, then choose the steps to keep.");
+              if (a.lastSteps && t) return fail("A recording is active. Omit lastSteps for its code, or use op:history for recent actions.");
               if (a.tidy) {
                 const name = a.name ?? last;
                 const tidied = t ?? (name ? await recorder.load(name) : undefined);
@@ -140,7 +146,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               if (t) return text(exportSapTs(t));
               // No recording: what this server ran on the session, as a draft.
               const id = a.session !== undefined ? (await registry.target(a.session)).id : registry.active;
-              const done = id ? history(id) : [];
+              const done = id ? await history(id) : [];
               if (a.lastSteps) {
                 if (!id) return fail("Choose a session with recent actions before drafting a workflow.");
                 const { actions, digest } = selectedHistory(id, done, a.lastSteps);
@@ -148,7 +154,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
                 return text(`// sap_code_save source: ${JSON.stringify(source)}\n${draftTest({ name: "draft", lines: actions.map(x => codeOf(x)) })}`);
               }
               if (!done.length) return text("No recording is on, and no action ran on this session yet.");
-              return text(draftTest({ name: "draft", lines: done.map(x => codeOf(x)) }));
+              return text(draftTest({ name: "draft", lines: done.filter(e => !("error" in e.outcome)).map(e => codeOf(e.action)) }));
             }
             case "assert": {
               if (!a.check) return fail('assert needs "check": status, field, title, transaction or text.');
