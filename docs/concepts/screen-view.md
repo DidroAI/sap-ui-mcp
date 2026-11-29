@@ -73,7 +73,15 @@ Everything not in the answer is as the agent last saw it.
   is given whole.
 - The whole screen is always sent on a new transaction, a new screen or a
   new popup, and when the changes are not much shorter than it (a diff
-  longer than 60% of the view is not used).
+  longer than 60% of the whole view is not used).
+- What the agent was given on a visit to a screen is not given again while
+  it stays the same: a table's or a grid's columns say `as listed before`
+  (`columns as before` in a diff), and so do the menu, keys and toolbar of a
+  window on the network reader (DIAG). Another screen, and they come whole
+  again.
+- The `NUMBERS` line the server adds to an answer that shows an amount is
+  whole the first time in a session, then the notation alone
+  (`NUMBERS 1.234,56  (decimal comma)`) while it stays the same.
 - After a popup closes, the changes are counted from the view the agent got
   before the popup, and the header says so.
 - When the status bar holds an error, a warning or a termination, that is
