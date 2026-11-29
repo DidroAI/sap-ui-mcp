@@ -66,6 +66,22 @@ describe("one normalised action for assess and act", () => {
   });
 });
 
+test.each(["field is a password field: this server never types a password. Type it yourself.", "This server never logs on; log on yourself, then ask again"])(
+  "a driver refusal during act leaves credential input out of the session history: %s",
+  async refusal => {
+    const { surface, call } = await setup();
+    const session = surface.add({ id: "chrome:1", transaction: "VA03" });
+    await call("sap_act", { do: "key", key: "Enter" });
+    session.failAct = new Error(refusal);
+    const result = await call("sap_act", { do: "set", id: "field", value: "private-fixture" });
+    expect(result.error).toBe(true);
+    expect(result.text).toContain(refusal);
+    const history = await call("sap_history", { includeSdk: true });
+    expect(history.text).not.toContain("private-fixture");
+    expect(JSON.parse(history.text).entries).toHaveLength(1);
+  },
+);
+
 describe("the command field", () => {
   test("typing into it is refused on any surface, before the surface is asked", async () => {
     const { surface, call } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "SE38" });
@@ -85,7 +101,7 @@ describe("the command field", () => {
 });
 
 describe("the transaction a session is in", () => {
-  test("an action that lands in a blocked transaction is reported and left with /n", async () => {
+  test.each(["single", "batch"])("a %s action landing in a blocked transaction is reported, left with /n and excluded from drafts", async mode => {
     const { surface, call } = await setup({ SAP_BLOCK_TCODES: "SE38" });
     surface.add(
       { id: "chrome:1", system: "ABA", transaction: "SESSION_MANAGER" },
@@ -97,7 +113,8 @@ describe("the transaction a session is in", () => {
         },
       },
     );
-    const r = await call("sap_act", { action: { do: "tree", id: "shell", node: "F00004", how: "double" } });
+    const action = { do: "tree", id: "shell", node: "F00004", how: "double" };
+    const r = await call("sap_act", mode === "single" ? { action } : { actions: [action, { do: "key", key: 0 }] });
     expect(r.error).toBe(true);
     expect(r.text).toContain("transaction SE38 is blocked (SAP_BLOCK_TCODES)");
     expect(r.text).toContain("left it with /n");
@@ -106,6 +123,13 @@ describe("the transaction a session is in", () => {
       { do: "okcode", value: "/n" },
     ]);
     expect(r.text).toContain("SCREEN SESSION_MANAGER");
+    const history = await call("sap_history", { session: "chrome:1" });
+    expect(JSON.parse(history.text).entries).toEqual([{ action, outcome: { error: expect.stringContaining("transaction SE38 is blocked") } }]);
+    for (const selection of [{}, { lastSteps: 1 }]) {
+      const draft = await call("sap_record", { op: "code", session: "chrome:1", ...selection });
+      expect(draft.error).toBe(false);
+      expect(draft.text).not.toContain("F00004");
+    }
   });
   test("a session already in a blocked transaction takes only actions that leave it", async () => {
     const { surface, call } = await setup({ SAP_ALLOW_TCODES: "VA03" });
@@ -198,19 +222,16 @@ describe("confirm mode with a client that cannot ask the user", () => {
 });
 
 describe("the tools and the instructions say the write setting the server runs with", () => {
-  for (const [write, says] of [
-    ["off", "is refused: the user has set writing off"],
-    ["on", "runs: the user has set writing on"],
-    ["confirm", "runs only after the user says yes in a dialog the client shows"],
+  for (const [write, says, toolRule] of [
+    ["off", "is refused: the user has set writing off", "Actions that may write are refused."],
+    ["on", "runs: the user has set writing on", "Actions that may write run without confirmation."],
+    ["confirm", "runs only after the user says yes in a dialog the client shows", "Actions that may write require user confirmation."],
   ] as const)
     test(`SAP_WRITE=${write}`, async () => {
       const { client } = await setup({ SAP_WRITE: write });
       const tools = (await client.listTools()).tools;
-      expect(tools.find((t) => t.name === "sap_act")?.description).toContain(says);
+      expect(tools.find((t) => t.name === "sap_act")?.description).toContain(toolRule);
       expect(client.getInstructions()).toContain(says);
-      // What the agent needs whatever the setting: the diff markers and the okcode-only command field.
-      expect(tools.find((t) => t.name === "sap_act")?.description).toContain('"~" changed line, "+" new, "-" gone, "=" unchanged');
-      expect(tools.find((t) => t.name === "sap_act")?.description).toContain("the command field cannot be typed into");
     });
 });
 

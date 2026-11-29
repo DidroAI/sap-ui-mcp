@@ -14,10 +14,10 @@ npx -y sap-ui-automation
 
 You need **Node.js 22 or later** on the machine where the client runs
 (`node -v`). The server must run on the same machine as your SAP GUI or
-Chrome: it reads the screens open there. TypeScript tests and configs (`*.sap.ts`, `sap.config.ts`, `sap_code_test`)
+Chrome: it reads the screens open there. TypeScript tests and configs (`*.sap.ts`, `sap.config.ts`, `sap_workflow_run`)
 want **22.18 or later**, which loads TypeScript without a flag. The test
 command also works from 22.6 (it re-runs itself with
-`--experimental-strip-types`) and `sap_code_test` from 22.13; on an older
+`--experimental-strip-types`) and `sap_workflow_run` from 22.13; on an older
 Node they say to use 22.18 instead of failing with "Unknown file
 extension".
 
@@ -28,7 +28,7 @@ Pick your client below. Each one names the server `sap-ui-automation`.
 Desktop, Cursor, Windsurf, VS Code, GitHub Copilot CLI, Gemini CLI, OpenCode,
 Kiro, Zed, Goose, Amp and [more](../reference/cli.md#the-agents)), asks
 which to set up (the ones found are ticked), and gives each one the server
-and the skills `sap-ui-automation` and `sap-ui-automation-cli`. It never
+and the skills `sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup` and `sap-ui-workflow-authoring`. It never
 replaces an existing `sap-ui-automation` entry (with `--extension` it only
 adds `SAP_BROWSER=extension` to it).
 
@@ -101,9 +101,8 @@ to the current project only. Check it with `claude mcp get sap-ui-automation`, o
 in a session. Claude Code asks in interactive sessions; in `claude -p` a
 write under `confirm` does not run unless a hook answers.
 
-The **plugin** brings the server and two skills: `sap-ui-automation`, which teaches
-the agent how to work in SAP transactions with the tools, and `sap-ui-automation-cli`,
-the same work from the shell with the CLI. From your shell, the same is
+The **plugin** includes the server and four skills. Use `sap-ui-automation` for MCP screen work,
+`sap-ui-automation-cli` for terminal work, `sap-ui-automation-setup` for installation and connection diagnostics, and `sap-ui-workflow-authoring` to write or repair reusable scripts. From your shell, the same is
 `claude plugin marketplace add DidroAI/sap-ui-mcp` then
 `claude plugin install sap-ui-automation@sap-ui-automation`. The plugin starts the
 server with `SAP_WRITE` from your environment (default `confirm`). Its files:
@@ -122,6 +121,11 @@ the settings: writes (`confirm`, the default, `off` or `on`), allowed systems an
 transactions, browser origins, and where recordings go. The bundle carries
 the server and its dependencies; it runs with the Node.js that Claude Desktop
 ships.
+
+To find, save and run reusable workflows, set **Reusable TypeScript workflows
+(SAP_CODE_TOOLS)** to `on` in the extension settings. It defaults to `off`.
+Saved TypeScript runs locally with your user permissions. Choose a recordings
+folder to keep the workflow library across sessions.
 
 **By hand:** add the server to `claude_desktop_config.json`
 (**Settings > Developer > Edit Config**), then quit and reopen Claude

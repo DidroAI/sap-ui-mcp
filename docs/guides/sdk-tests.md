@@ -176,35 +176,42 @@ for a person to review.
 
 ### Save a successful lookup after the fact
 
-On the same MCP server that performed the lookup, call `sap_record` with
-`{"op":"code","session":"<id>","lastSteps":3}` to draft the last three actions.
-Review the steps, replace the example order with a named input, and assert the
-result screen and its order number. No recording start or second lookup is
-required to save the draft.
+For a library workflow, the test runner supplies the selected session through the
+`sap` fixture. Import `test` and `expect` from `sap-ui-automation/test`.
+The `sap-ui-workflow-authoring` skill walks an agent through writing and checking this file.
+
+On the MCP server that performed the lookup, call `sap_history` with
+`{"session":"<id>","includeSdk":true}`. Review each SDK statement alongside its landing
+screen, popup, SAP message or dispatch error. Write the steps that led to the
+requested order, replace the recorded number with an input, and assert the
+overview and the order number.
 
 ```ts
-// @sap-workflow {"description":"Display a sales order","inputs":{"order":"Sales order number"},"verifies":"VA03 overview shows the requested order"}
+// @sap-workflow {"description":"Display a sales order","inputs":{"order":"Sales order number"},"outputs":{"displayedOrder":"Order number on the overview"},"verifies":"VA03 overview shows the requested order"}
 import { expect, test } from "sap-ui-automation/test";
 
-test("Display sales order", async ({ sap, input }) => {
+test("Display sales order", async ({ sap, input, output }) => {
   const order = input("order");
   await sap.okcode("/nVA03");
   await sap.set("ctxtVBAK-VBELN", order);
   await sap.key("Enter");
-  await expect(sap).toHaveTitle(`Display Standard Order ${order}: Overview`);
-  await expect(sap.field("ctxtVBAK-VBELN")).toHaveValue(order);
+  await expect(sap).toHaveTitle(/Overview/);
+  const displayed = sap.field("ctxtVBAK-VBELN");
+  await expect(displayed).toHaveValue(order);
+  output("displayedOrder", await displayed.value());
 });
 ```
 
-Save the file locally or send it to `sap_code_save`. Its optional `workflow`
+Save the file locally or send it to `sap_workflow_save`. Its optional `workflow`
 argument writes the header for you. To keep the actions that produced the draft,
-copy the source object from its first comment into the save call’s `source` argument.
-If the session has moved on, request a new draft and review the selected steps.
+copy the source object from the history response into the save call’s `source` argument.
+If the session has moved on, read the history again before attaching it.
 
 A separate MCP client with the same
 `SAP_RECORD_DIR` and `SAP_CODE_TOOLS=on` can discover it using
-`sap_code_library {"query":"sales order"}`, then run it using `sap_code_test`
+`sap_library {"query":"sales order"}`, then run it using `sap_workflow_run`
 with the returned name, session ID and `variables: {"order":"004711"}`.
+A passing MCP run returns `{"displayedOrder":"004711"}` as its outputs. You can also emit a value from an intermediate screen before navigating away.
 From a configured SDK project, use
 `sap-ui-automation test display-sales-order --var order=004711`.
 Inputs stay strings, and a missing or unknown input fails before the runner connects.
@@ -231,7 +238,11 @@ recording, with no model.
   landing is a branch, not drift: the code handles it, and a passing run
   adds that path to the lock. This is how screens SAP shows for some data
   only pass.
-- A lock verified on another system or surface is not compared.
+- The CLI skips lock comparison on another system or surface. For a saved MCP
+  workflow with metadata, `sap_workflow_run` checks the target against the
+  revision’s lock before the first test. A known mismatch stops the run.
+  A verification receipt requires every test to pass and at least one test
+  to use the SAP fixture.
 - Paths are only added. Delete the lock, or its entry, to start again.
 
 | Mode | Does |
@@ -241,7 +252,7 @@ recording, with no model.
 | `off` | leave the lock alone |
 
 In a script, `connect({ verify: { lock: "x.sap.lock.json", key: "my test", mode: "verify" } })`
-does the same. Commit lock files with the tests. `sap_code_test` also checks
+does the same. Commit lock files with the tests. `sap_workflow_run` also checks
 against the saved test's lock and reports drift.
 
 ## The test runner

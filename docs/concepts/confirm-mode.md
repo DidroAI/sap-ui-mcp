@@ -12,7 +12,7 @@ such actions are refused. For a server that never writes, set
 `SAP_WRITE=off` (read-only).
 
 Because the server asks before each write itself, `sap_act`, `sap_replay`
-and `sap_code_test` are not marked destructive under `confirm`: clients
+and `sap_workflow_run` are not marked destructive under `confirm`: clients
 that ask before each call of a destructive tool (Codex) do not ask before
 every navigation. They are marked destructive with `SAP_WRITE=on` or
 `SAP_ALLOW_LOGOFF=on`.

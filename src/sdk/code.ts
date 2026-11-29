@@ -36,7 +36,7 @@ export function callOf(a: Action, on = "sap"): string {
     case "okcode":
       return typeof a.value === "string" && Object.keys(rest(a, ["value"])).length === 0 ? `${on}.okcode(${q(a.value)})` : generic();
     case "set":
-      if (!id || a.value === undefined) return generic();
+      if (!id || (typeof a.value !== "string" && typeof a.value !== "number" && typeof a.value !== "boolean")) return generic();
       return `${on}.set(${q(id)}, ${q(a.value)}${opts(a, ["id", "value"])})`;
     case "press":
     case "click":
@@ -50,11 +50,14 @@ export function callOf(a: Action, on = "sap"): string {
     case "select":
       if (!id) return generic();
       return `${on}.select(${q(id)}${opts(a, ["id"])})`;
-    case "check":
-      if (!id) return generic();
-      return a.value === false ? `${on}.check(${q(id)}, false${opts(a, ["id", "value"])})` : `${on}.check(${q(id)}${opts(a, ["id", "value"])})`;
+    case "check": {
+      if (!id || (a.value !== undefined && typeof a.value !== "boolean")) return generic();
+      const extra = opts(a, ["id", "value"]);
+      if (a.value !== false && !extra) return `${on}.check(${q(id)})`;
+      return `${on}.check(${q(id)}, ${a.value ?? true}${extra})`;
+    }
     case "combo":
-      if (!id || a.key === undefined) return generic();
+      if (!id || typeof a.key !== "string") return generic();
       return `${on}.combo(${q(id)}, ${q(a.key)}${opts(a, ["id", "key"])})`;
     case "open":
       return typeof a.app === "string" && Object.keys(rest(a, ["app"])).length === 0 ? `${on}.open(${q(a.app)})` : generic();

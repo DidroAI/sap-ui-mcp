@@ -21,11 +21,12 @@ save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
 | [`sap_screenshot`](#sap-screenshot) | a PNG of the window or tab | always |
 | `sap_systems` | lists the SAP systems registered in the Chrome extension (name, address, client, user, how it logs on) | `SAP_BROWSER=extension` |
 | `sap_logon` | opens a registered system and logs on; the extension fills SAP's logon page, the server never sees the password; `newSession: true` opens another session in a new window | `SAP_BROWSER=extension` |
+| [`sap_history`](#sap-history) | review a session’s recent actions and outcomes | always |
 | [`sap_record`](#sap-record) | records the run as a test | always |
 | [`sap_replay`](#sap-replay) | runs a recorded test again, with no model | always |
-| [`sap_code_library`](#sap-code-library) | find workflows or read their editable TypeScript | `SAP_CODE_TOOLS=on` |
-| [`sap_code_save`](#sap-code-save) | checks and saves a `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
-| [`sap_code_test`](#sap-code-test) | runs a saved `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
+| [`sap_library`](#sap-library) | find workflows or read their editable TypeScript | `SAP_CODE_TOOLS=on` |
+| [`sap_workflow_save`](#sap-workflow-save) | checks and saves a `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
+| [`sap_workflow_run`](#sap-workflow-run) | runs a saved `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
 
 Source: [`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts),
 [`src/record/tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tools.ts)
@@ -46,14 +47,15 @@ ask the user before a call; the server's own guard does not read them.
 | `sap_screenshot` | true | | true | false |
 | `sap_systems` | true | | true | false |
 | `sap_logon` | false | false | false | false |
+| `sap_history` | true | | | false |
 | `sap_record` | false | false | | false |
 | `sap_replay` | false | see below | | false |
-| `sap_code_library` | true | | | false |
-| `sap_code_save` | false | false | | false |
-| `sap_code_test` | false | see below | | false |
+| `sap_library` | true | | | false |
+| `sap_workflow_save` | false | false | | false |
+| `sap_workflow_run` | false | see below | | false |
 
 An empty cell means the tool does not set that hint. `destructiveHint` on
-`sap_act`, `sap_replay` and `sap_code_test` follows the settings: true with
+`sap_act`, `sap_replay` and `sap_workflow_run` follows the settings: true with
 `SAP_WRITE=on` or `SAP_ALLOW_LOGOFF=on`, where a write or a log off can run
 without the server asking; false otherwise. Under `SAP_WRITE=confirm` (the
 default) the server asks before each write itself, and under `off` it
@@ -376,14 +378,23 @@ checks.
 Returns: one image content item (`image/png`, base64). On SAP GUI for
 Windows the window must not be minimized.
 
+## sap_history
+
+After a task, call `sap_history {"session":"<id>"}` on the MCP server that performed it.
+Review up to 200 recent actions alongside the resulting screens, SAP messages and
+errors. Set `includeSdk: true` to include the equivalent TypeScript statement
+in each entry’s `sdk` field, including attempted actions that failed.
+Use `lastSteps` to limit the result. Pass its optional evidence reference
+(`source`) to `sap_workflow_save` when saving the reviewed workflow.
+
 ## sap_record
 
 Records what `sap_act` does as a repeatable test, and marks what the test
-must check. Off until `start`. Guide: [Recording and replay](../guides/record-replay.md).
+must check. Explicit recording begins with `start`. Recent history is available after ordinary actions. Guide: [Recording and replay](../guides/record-replay.md).
 
 | Parameter | Type | Used by | Meaning |
 | --- | --- | --- | --- |
-| `op` | `start`, `stop`, `status`, `assert`, `capture`, `variable`, `note`, `undo`, `code`, `list`, `export`, `help` | all (required) | the operation |
+| `op` | `start`, `stop`, `status`, `assert`, `capture`, `variable`, `note`, `undo`, `history`, `code`, `list`, `export`, `help` | all (required) | the operation |
 | `name` | string | `start`, `export`, `variable`, `capture`, `code` with `tidy` | the recording's name (`start`, `export`, `code`), or the variable's name |
 | `description` | string | `start`, `variable` | a description of the test or the variable |
 | `replace` | boolean | `start` | record over a recording of the same name |
@@ -396,9 +407,9 @@ must check. Off until `start`. Guide: [Recording and replay](../guides/record-re
 | `pattern` | string | `capture` | a regular expression whose first group is the value |
 | `text` | string | `note` | what the last step is for |
 | `to` | `calm`, `vbs`, `playwright`, `playwright-sap`, `sap-ts`, `gherkin` | `export` | the format |
-| `lastSteps` | integer, 1–200 | `code` from session history | draft the last N actions and return the source reference for `sap_code_save` |
+| `lastSteps` | integer, 1–200 | `history`, `code` from session history | select the last N actions and return the source reference for `sap_workflow_save` |
 | `tidy` | boolean | `code` | the recording tidied: detours, corrections and error round trips dropped, checks from what SAP showed |
-| `session` | string | `start`, `assert`, `capture`; `code` from session history | the session; default the active one |
+| `session` | string | `start`, `assert`, `capture`; `history`, `code` from session history | the session; default the active one |
 
 What each operation answers:
 
@@ -410,6 +421,7 @@ What each operation answers:
 | `variable` | the variable and how many recorded steps now use it. Needs `name` and `value` |
 | `note`, `undo` | the step it applied to. `undo` drops the last step from the file; SAP is not undone |
 | `status` | the steps so far |
+| `history` | the last 200 dispatched actions on this session, oldest first. Each entry pairs the action with its observed screen and SAP status, a dispatch error, or an unavailable-screen note. Copy `source` to `sap_workflow_save` to attach the reviewed history. |
 | `code` | the recording so far as a `*.sap.ts` test. With no recording on, a draft of the actions this server ran on the session (the last 200) |
 | `code` with `"tidy": true` | the recording that is on, or else the one `name` names (default: the one last stopped), tidied, then the removal log and a TODO list ([Tidy code from a recording](../guides/record-replay.md#tidy-code-from-a-recording)) |
 | `stop` | where the file was written, with hints (typed values still fixed, a document number reused without a capture, no check at all) |
@@ -476,39 +488,46 @@ the phase of a failure, the full screen and the proposed test.
 Refused while a recording is on: stop it first. A step that may write needs
 `SAP_WRITE=on`.
 
-## sap_code_library
+<span id="sap-code-library"></span>
+
+## sap_library
+
+Existing clients can still call `sap_code_library`, `sap_code_save` and `sap_code_test`. New clients discover `sap_library`, `sap_workflow_save` and `sap_workflow_run`.
 
 With `SAP_CODE_TOOLS=on`, search the scripts in `SAP_RECORD_DIR` using
 `{"query":"sales order"}`, or omit the query to list them. The result includes
 each workflow’s purpose, required string inputs, declared success check and
-last passing MCP run of that exact source. Older scripts appear by name.
+latest completed MCP attempt alongside the last passing run of that exact source. Failures and drift remain visible until the next execution. Requests rejected before execution, such as missing inputs or a mismatched target, leave the status unchanged. Older scripts appear by name.
 Use `{"name":"display-sales-order"}` to inspect the script. The first text block is the exact editable source. The second gives the verification status for that revision.
 
-## sap_code_save
+<span id="sap-code-save"></span>
+
+## sap_workflow_save
 
 Listed only with `SAP_CODE_TOOLS=on`. Checks a test written with the
 [SDK](../guides/sdk-tests.md), then writes it to `<name>.sap.ts` in
-`SAP_RECORD_DIR`. For agents without a file system; the usual start is
-`sap_record {"op":"code","tidy":true}`.
+`SAP_RECORD_DIR`. To keep a task you just completed, use `sap_history` to review its outcome and choose the steps to save.
 
 | Parameter | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `name` | string | yes | the test's name, as the recording's. A name, never a path |
 | `code` | string | yes | the whole `*.sap.ts` file |
-| `workflow` | object | no | `description`, `inputs` (required string names mapped to descriptions), and `verifies`. Saved as a first-line JSON comment in the editable script |
-| `source` | object | no | Copy the `session`, `lastSteps` and `digest` object returned in the draft’s first comment. Save those reviewed actions from this server in the library’s private `.workflows/` directory. Evidence includes the original typed values |
+| `workflow` | object | no | `description`, `inputs` (required string names mapped to descriptions), and `verifies`. Optional `outputs` maps named string results to descriptions. Saved as a first-line JSON comment in the editable script |
+| `source` | object | no | Copy the `session`, `lastSteps` and `digest` object returned by `sap_history` or in the draft’s first comment. Save those reviewed actions from this server in the library’s private `.workflows/` directory. Evidence includes the original typed values |
 
-Returns: `Saved <path>` with what was checked, or `Not saved: N
-problem(s)` with each problem (`isError`). The checks: syntax, imports
+A successful save returns `Saved <path>` with the checks performed. A rejected save returns
+`isError` with diagnostics and preserves the previous file. The checks: syntax, imports
 (only `expect` and `test`), forbidden words, computed member access, and
 commit parity (a call that may write only when the recording of the same
-name has a write). The code is not type-checked. Details and the risk:
-[Code tools](../guides/record-replay.md#code-tools-sap-code-save-and-sap-code-test).
+name has a write). Save also checks the workflow against the installed SDK types. Details and the risk:
+[Code tools](../guides/record-replay.md#code-tools-sap-workflow-save-and-sap-workflow-run).
 
-## sap_code_test
+<span id="sap-code-test"></span>
+
+## sap_workflow_run
 
 Listed only with `SAP_CODE_TOOLS=on`. Runs a test saved with
-`sap_code_save` on the session through the test runner.
+`sap_workflow_save` on the session through the test runner.
 
 | Parameter | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -516,14 +535,18 @@ Listed only with `SAP_CODE_TOOLS=on`. Runs a test saved with
 | `variables` | object of strings | no | required named workflow inputs, or overrides for a legacy test’s `const vars` |
 | `session` | string | no | the session; default the active one |
 
+On success, the text includes an `Outputs` JSON object for workflows with declared results. With `SAP_STRUCTURED=on`, successful calls also return `structuredContent.outputs`. Inside the workflow, use `output("status", await sap.field(id).value())` while the result is on screen. Each declared name must be emitted exactly once across the workflow’s tests. Failed runs return no output values.
+
 Returns: `PASS` or `FAILED` per test with its time; on a failure the error,
 the line of the saved file, the `sap.step` it was in, the trace file and
 the screen after the run (`isError`).
 
-- The checks of `sap_code_save` run again on the file as it is.
+- Save type-checks the submitted code and flags discarded promise calls. Await actions and screen assertions so their results count toward the run. Run reads the current file and repeats the syntax, import and write checks before execution.
+- Each MCP workflow runs in its own worker. The 120-second limit covers loading the module, running its tests and cleanup. A shorter test deadline also stops the worker. Runs on different sessions can overlap.
+- After a timeout, inspect the same session with `sap_look` and check the document status before repeating a posting. SAP can finish a command it already received. Later commands on that session wait for any in-flight driver call to settle.
 - Workflows saved with input metadata are verified against a lock for that script revision in `.workflows/`. For older scripts the lock is `<name>.sap.lock.json`, which its first
   pass writes. Where SAP answers otherwise, it fails with `Drift`: the
-  step, the action and the screen. Fix the code with `sap_code_save` if
+  step, the action and the screen. Fix the code with `sap_workflow_save` if
   SAP changed ([Lock files](../guides/sdk-tests.md#lock-files)).
 - The test runs under the server's `SAP_WRITE`, `SAP_ALLOW_TCODES` and
   `SAP_BLOCK_TCODES`, on the server's session. A test cannot widen them.
@@ -574,6 +597,7 @@ default should not cost tokens.
 | `sap_act` | `{ran, total, stopped?: {why, text}, screen: {transaction, program, number, title, popup}, status?: {type, text}}` |
 | `sap_replay` | `{passed, steps: [{n, outcome, ms, failures}], variables}` |
 | `sap_record` | `{recording, name?, steps?}`, after every op |
+| `sap_workflow_run` | `{outputs: {name: "value"}}` on success, empty outputs for workflows without declared results |
 
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `failed`, `refused`, `unseen`, `held`, `transaction`, `declined`. A single

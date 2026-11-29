@@ -451,3 +451,25 @@ test("overlapping runs cannot install conflicting initial baselines for the same
   const winner = results[0]?.passed ? "ZA03" : "ZA01";
   bunExpect((await lockOf(lock)).tests.workflow?.steps[0]?.paths[0]?.[0]?.after.transaction).toBe(winner);
 });
+
+test("two first lookups with different order values can confirm the same route", async () => {
+  const lock = join(await tmp(), "lookups.sap.lock.json");
+  const a = await session(), b = await session();
+  b.fake.orders.set("4993", b.fake.orders.get("5000")!);
+  await b.sap.okcode("/nZA03");
+  let started = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const lookup = (sap: Sap, order: string) => runVerified(sap, async s => {
+    await s.okcode("/nZA03");
+    await s.set("ctxtZORD-VBELN", order);
+    await s.key("Enter");
+    await expect(s.field("ctxtZORD-VBELN"), quick).toHaveValue(order);
+    if (++started === 2) release();
+    await gate;
+  }, {}, { lock, key: "workflow" });
+  const results = await Promise.all([lookup(a.sap, "5000"), lookup(b.sap, "4993")]);
+  bunExpect(results.map(r => r.error?.message)).toEqual([undefined, undefined]);
+  bunExpect(results.every(r => r.passed && r.written)).toBe(true);
+  bunExpect((await lockOf(lock)).tests.workflow?.steps[0]?.paths).toHaveLength(1);
+});

@@ -162,10 +162,11 @@ describe("install --skills", () => {
   test("Cursor: a .mdc rule picked by description; no user-level rules", () => {
     installSkills({ targets: ["cursor"], cwd, home, env: {} });
     const rule = read(join(cwd, ".cursor", "rules", "sap-ui-automation.mdc"));
-    expect(rule).toStartWith("---\ndescription: Works in SAP through");
+    const source = read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md"));
+    expect(rule).toStartWith("---\n" + source.split("\n")[2]);
     expect(rule).toContain("\nalwaysApply: false\n---\n");
     expect(rule).not.toContain("name: sap-ui-automation");
-    expect(rule).toContain("# Driving SAP screens");
+    expect(rule).toContain(source.split("\n---\n")[1]!.trim());
     const g = installSkills({ targets: ["cursor"], global: true, cwd, home, env: {} });
     expect(g.lines[0]).toContain("no user-level rule files");
   });
@@ -248,7 +249,7 @@ describe("setup: the skills too", () => {
     mkdirSync(join(home, ".cursor"));
     const r = setup({ verbose: true, dryRun: false, only: ["codex", "cursor"], cwd, onPath: none }, {}, "linux", home);
     const dir = shared();
-    expect(skillsIn(dir)).toEqual(["sap-ui-automation", "sap-ui-automation-cli"]);
+    expect(skillsIn(dir)).toEqual(["sap-ui-automation", "sap-ui-automation-cli", "sap-ui-automation-setup", "sap-ui-workflow-authoring"]);
     expect(existsSync(join(dir, "sap-ui-automation", ".sap-ui-automation"))).toBe(true);
     expect(read(join(dir, "sap-ui-automation", "SKILL.md"))).toBe(read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md")));
     expect(r.lines).toContain(`✓ Codex: server added to ${join("~", ".codex", "config.toml")}; skills installed in ${join("~", ".agents", "skills")}.`);
@@ -271,7 +272,7 @@ describe("setup: the skills too", () => {
     expect(read(join(dir, "sap-ui-automation", "SKILL.md"))).toBe(read(join(packageRoot(), "skills", "sap-ui-automation", "SKILL.md")));
     expect(read(join(dir, "sap-ui-automation-cli", "SKILL.md"))).toBe("---\nname: sap-ui-automation-cli\n---\nmine");
     const sk = join("~", ".agents", "skills");
-    expect(r.lines).toContain(`✓ Codex: server already in ${join("~", ".codex", "config.toml")}; skill sap-ui-automation updated in ${sk}; skill sap-ui-automation-cli in ${sk} not from this package, left as it is.`);
+    expect(r.lines).toContain(`✓ Codex: server already in ${join("~", ".codex", "config.toml")}; skill sap-ui-automation updated in ${sk}; skill sap-ui-automation-cli in ${sk} not from this package, left as it is; skills sap-ui-automation-setup, sap-ui-workflow-authoring up to date in ${sk}.`);
   });
 
   test("setup preserves edits and extra files in unmarked copies from install --skills --global", () => {
@@ -304,7 +305,7 @@ describe("setup: the skills too", () => {
     expect(existsSync(join(dir, "sap-gui-drive"))).toBe(true);
     const r = setup({ verbose: true, dryRun: false, only: ["codex"], cwd, onPath: none }, {}, "linux", home);
     expect(r.lines).toContain(`  Removed the skills' old names sap-gui-drive in ${join("~", ".agents", "skills")}.`);
-    expect(skillsIn(dir)).toEqual(["sap-gui-cli", "sap-ui-automation", "sap-ui-automation-cli"]);
+    expect(skillsIn(dir)).toEqual(["sap-gui-cli", "sap-ui-automation", "sap-ui-automation-cli", "sap-ui-automation-setup", "sap-ui-workflow-authoring"]);
   });
 
   test("install removes a marked old skill and preserves custom old-named skills and Cursor rules", () => {

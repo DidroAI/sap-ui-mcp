@@ -19,7 +19,7 @@ import { loadTestFilesAsModules } from "./esm.js";
 import { SessionQueue } from "../core/queue.js";
 import type { Surface } from "../core/types.js";
 import { slug } from "../record/format.js";
-import { lockPathFor } from "../sdk/lock.js";
+import { lockPathFor, type writeLockEntry } from "../sdk/lock.js";
 import { connect, type ConnectOptions, type Sap } from "../sdk/session.js";
 import type { DriftInfo, LockMode, VerifySummary } from "../sdk/verify.js";
 import { beginFile, endFile, isSkip, registry, suitesOf, type TestCase, type TestInfo, titlePath } from "./collect.js";
@@ -28,6 +28,8 @@ import { explainTypeScriptLoad, type ProjectConfig, type ResolvedConfig, type Us
 export type Status = "passed" | "failed" | "skipped" | "flaky";
 
 export interface Attempt {
+  /** Named workflow results from a passing attempt. */
+  outputs?: Record<string, string>;
   status: "passed" | "failed" | "skipped";
   ms: number;
   error?: { message: string; stack?: string };
@@ -53,6 +55,8 @@ export interface LockReport {
 }
 
 export interface TestResult {
+  /** Named workflow results from the successful final attempt. */
+  outputs?: Record<string, string>;
   title: string;
   titlePath: string[];
   /** Relative to the config's directory. */
@@ -105,6 +109,9 @@ export interface RunOptions {
   lock?: LockMode;
   /** The lock file of a test file; default next to it (sdk/lock.ts `lockPathFor`). */
   lockFile?: (testFile: string) => string;
+  /** The isolated MCP host terminates the worker on an expired test or teardown. */
+  onTimeout?: (reason: string) => void;
+  writeLockEntry?: typeof writeLockEntry;
   onTestEnd?: (result: TestResult) => void;
 }
 
@@ -268,6 +275,8 @@ const driftOf = (e: unknown): DriftInfo | undefined =>
 export const lockKey = (p: Pick<Planned, "title" | "project">): string => (p.project ? `[${p.project.name}] ${p.title}` : p.title);
 
 interface Locking {
+  onTimeout?: ((reason: string) => void) | undefined;
+  writeEntry?: typeof writeLockEntry | undefined;
   mode?: LockMode | undefined;
   file?: ((testFile: string) => string) | undefined;
 }
@@ -277,6 +286,13 @@ const PASSED = ["surface", "system", "session", "write", "allowTcodes", "blockTc
 
 /** One run of one test: connect (when the test asks for sap), beforeEach, the test, afterEach, close. */
 async function attempt(p: Planned, retry: number, slugDir: string, config: ResolvedConfig, surfaces: Surface[] | undefined, clamp: UseOptions = {}, locking: Locking = {}, values: Record<string, string> = {}): Promise<Attempt> {
+  const outputs = new Map<string, string>();
+  const output = (name: string, value: string): void => {
+    if (!Object.hasOwn(p.test.workflow?.spec.outputs ?? {}, name)) throw new Error(`Unknown workflow output "${name}". Declare its name and description in workflow.outputs.`);
+    if (typeof value !== "string") throw new Error(`Workflow output "${name}" must be a string. Read the displayed field value before returning it.`);
+    if (outputs.has(name)) throw new Error(`Duplicate workflow output "${name}". Emit each output once.`);
+    outputs.set(name, value);
+  };
   const input = (name: string): string => {
     const value = Object.hasOwn(values, name) ? values[name] : undefined;
     if (value === undefined) throw new Error(`Missing input "${name}".`);
@@ -304,7 +320,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
         ...connectUse,
         timeout: config.expectTimeout,
         trace: { dir: outputDir, name: p.title, screenshots: screenshots ?? false },
-        ...(lockMode !== "off" ? { verify: { lock: lockFile, key: lockKey(p), mode: lockMode } } : {}),
+        ...(lockMode !== "off" ? { verify: { lock: lockFile, key: lockKey(p), mode: lockMode, ...(locking.writeEntry && { writeEntry: locking.writeEntry }) } } : {}),
         ...(surfaces ? { surfaces } : {}),
       })
     : Promise.resolve(NO_SAP);
@@ -314,8 +330,8 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   let timedOut = false;
   const body = (async () => {
     const sap = await sapP;
-    for (const s of suites) for (const h of s.beforeEach) await h({ sap, info, input });
-    await p.test.fn({ sap, info, input });
+    for (const s of suites) for (const h of s.beforeEach) await h({ sap, info, input, output });
+    await p.test.fn({ sap, info, input, output });
   })();
   body.catch(() => {});
   try {
@@ -324,6 +340,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
     if (isSkip(e)) skipped = true;
     else error = e;
     timedOut = e instanceof TimeoutSignal;
+    if (e instanceof TimeoutSignal) locking.onTimeout?.(e.message);
   }
   // Teardown gets a time of its own, as long as the test's.
   const down = new Deadline(deadline.ms);
@@ -334,7 +351,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
     if (timedOut) return;
     for (const s of [...suites].reverse())
       for (const h of s.afterEach)
-        await Promise.resolve(h({ sap, info, input })).catch((e: unknown) => {
+        await Promise.resolve(h({ sap, info, input, output })).catch((e: unknown) => {
           if (!isSkip(e)) error ??= e;
         });
   };
@@ -360,7 +377,9 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   try {
     await Promise.race([teardown, down.expired]);
   } catch (e) {
-    error ??= new Error(`Teardown (afterEach hooks, closing the session) did not end within ${down.ms} ms.`);
+    const message = `Teardown (afterEach hooks, closing the session) did not end within ${down.ms} ms.`;
+    if (e instanceof TimeoutSignal) locking.onTimeout?.(message);
+    error ??= new Error(message);
     void e;
   }
   deadline.stop();
@@ -369,7 +388,7 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const ms = Date.now() - t0;
   const status = error ? "failed" : skipped ? "skipped" : "passed";
   const drift = driftOf(error);
-  return { status, ms, ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
+  return { status, ms, ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
 }
 
 /** Runs one planned test with its retries. */
@@ -396,6 +415,7 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
     ms: attempts.reduce((n, a) => n + a.ms, 0),
     attempts,
     ...(status === "failed" && failed?.error ? { error: failed.error } : {}),
+    ...(last.outputs ? { outputs: last.outputs } : {}),
     ...(last.trace ? { trace: last.trace } : {}),
     ...(status === "failed" && failed?.drift ? { drift: failed.drift } : {}),
     ...(last.lock ? { lock: last.lock } : {}),
@@ -439,7 +459,7 @@ async function run(o: RunOptions): Promise<RunResult> {
     const n = (used.get(dir) ?? 0) + 1;
     used.set(dir, n);
     if (n > 1) dir = `${dir}-${n}`;
-    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile }, o.inputs);
+    const r = await runOne(p, dir, config, o.retries ?? config.retries, o.surfaces, o.clamp, { mode: o.lock, file: o.lockFile, onTimeout: o.onTimeout, writeEntry: o.writeLockEntry }, o.inputs);
     results.push(r);
     o.onTestEnd?.(r);
   }

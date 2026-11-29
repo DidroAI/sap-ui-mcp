@@ -65,6 +65,8 @@ export interface ConfirmRequest {
 }
 
 export interface ConnectOptions {
+  /** Stop dispatching new actions after cancellation. SAP may finish an action already sent. */
+  signal?: AbortSignal;
   /** Which surface(s) to look on. Default: SAP_SURFACES, else every one this machine can serve. */
   surface?: SurfaceName | SurfaceName[];
   /** The system to attach to: "ABA" or "ABA/800". The first session of that system is used. */
@@ -325,7 +327,10 @@ export class Sap {
     const assessment = rated ?? (await driver.assess(action));
     await this.allowed(action, assessment, info);
     const t0 = Date.now();
-    const run = () => driver.act(action);
+    const run = () => {
+      this.options.signal?.throwIfAborted();
+      return driver.act(action);
+    };
     if (this.recorder) this.recorder.last = undefined;
     const note = this.recorder ? await this.recorder.act(driver, action, assessment.risk, run) : await run();
     const seen = this.recorder?.last;

@@ -41,6 +41,8 @@ export interface Fixtures {
   sap: Sap;
   /** Read a named string supplied by the caller; throws if it was omitted. */
   input(name: string): string;
+  /** Return a named string to the caller on success. Declare it in workflow.outputs. */
+  output(name: string, value: string): void;
   info: TestInfo;
 }
 

@@ -29,10 +29,11 @@
  * `if` has one per branch taken). `repairs` are overlays: repairs that
  * worked, applied by later runs only where the same drift shows again.
  */
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { dirname } from "node:path";
 import { z } from "zod";
+import { updateFileExclusive } from "../core/file-update.js";
 import type { NormalizedAction } from "../core/action.js";
 import { vkeyNumber } from "../sapgui/keys.js";
 
@@ -144,40 +145,49 @@ function equivalent(a: LockTest | undefined, b: LockTest): boolean {
   return isDeepStrictEqual(content(a), content(b));
 }
 
+/** Independent first runs can observe the same dynpros with different document data.
+ * Keep the first writer's evidence. Compare strict targets, risk, route and status
+ * type. A title is evidence of identity when the screen has no dynpro coordinates. */
+function lookupScreen(r: LockRef | undefined) {
+  return r?.program && r.screen ? { ...r, title: undefined } : r;
+}
+
+function lookupAction(a: LockAction, index: number) {
+  const { status, ...landing } = a.after;
+  const opensTransaction = index === 0 && !a.on?.popup && a.action.do === "okcode" && /^\/n[a-z0-9_]+$/i.test(String(a.action.value));
+  return {
+    ...a,
+    action: a.action.do === "set" ? { ...a.action, value: undefined } : a.action,
+    on: opensTransaction ? undefined : lookupScreen(a.on),
+    after: { ...lookupScreen(landing), status: status?.type === "S" ? { type: "S" } : status },
+  };
+}
+
+function initialLookupRoute(t: LockTest) {
+  const steps = [];
+  for (const step of t.steps) {
+    if (step.repairs?.length || step.paths.some(path => path.some(a => a.risk !== "navigate" && a.risk !== "read"))) return undefined;
+    steps.push({ ...step, paths: step.paths.map(path => path.map(lookupAction)) });
+  }
+  return { system: t.verified.system, client: t.verified.client, surface: t.verified.surface, steps };
+}
+
 /** The exclusive temporary file serializes writers; rename publishes and releases it in one operation. */
-export async function writeLockEntry(file: string, key: string, entry: LockTest, baseline: LockTest | undefined): Promise<void> {
+export async function writeLockEntry(file: string, key: string, entry: LockTest, baseline: LockTest | undefined, signal?: AbortSignal): Promise<void> {
   if (equivalent(baseline, entry) && equivalent((await readLock(file))?.tests[key], entry)) return;
   await mkdir(dirname(file), { recursive: true });
-  const tmp = file + ".pending";
-  const until = Date.now() + 10_000;
-  let fd;
-  for (;;) {
-    try {
-      fd = await open(tmp, "wx");
-      break;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      if (Date.now() >= until) throw new Error(`Timed out waiting to write ${file}. Retry after other runs finish. If a writer crashed, remove ${tmp} once all writers have stopped.`);
-      await new Promise(resolve => setTimeout(resolve, 25));
+  await updateFileExclusive(file, async () => {
+    const lock = (await readLock(file)) ?? emptyLock();
+    const current = lock.tests[key];
+    if (equivalent(current, entry)) return;
+    if (!baseline && current) {
+      const route = initialLookupRoute(entry);
+      if (route && isDeepStrictEqual(initialLookupRoute(current), route)) return;
     }
-  }
-  let published = false;
-  try {
-    try {
-      const lock = (await readLock(file)) ?? emptyLock();
-      const current = lock.tests[key];
-      if (equivalent(current, entry)) return;
-      if (!isDeepStrictEqual(current, baseline)) throw new Error(`The baseline for "${key}" in ${file} changed during this run. Rerun the workflow against the current lock.`);
-      lock.tests[key] = entry;
-      await fd.writeFile(serializeLock(lock), "utf8");
-    } finally {
-      await fd.close();
-    }
-    await rename(tmp, file);
-    published = true;
-  } finally {
-    if (!published) await unlink(tmp);
-  }
+    if (!isDeepStrictEqual(current, baseline)) throw new Error(`The baseline for "${key}" in ${file} changed during this run. Rerun the workflow against the current lock.`);
+    lock.tests[key] = entry;
+    return serializeLock(lock);
+  }, undefined, signal);
 }
 
 /** `orders.sap.ts` -> `orders.sap.lock.json`; any other file `x.ts` -> `x.lock.json`. */

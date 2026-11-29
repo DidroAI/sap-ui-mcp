@@ -94,6 +94,7 @@ jobs:
       - name: The packed tarball installs and runs
         shell: bash
         run: |
+          build_ts=$(node -p 'require("./node_modules/typescript-build/package.json").version')
           smoke="$RUNNER_TEMP/pack-smoke"
           mkdir -p "$smoke"
           npm pack --pack-destination "$smoke"
@@ -110,8 +111,12 @@ jobs:
           echo "::group::npm install $tgz in a fresh project"
           mkdir project && cd project
           npm init -y > /dev/null
+          # Installing the SAP checker must preserve a project's existing tsc binary.
+          npm install --save-dev --no-audit --no-fund "typescript@$build_ts"
           npm install --no-audit --no-fund "../$tgz"
+          test "$(npx --no-install tsc --version)" = "Version $build_ts"
           npx --no-install sap-ui-automation --version
+          node "$GITHUB_WORKSPACE/scripts/check-packed-workflow.mjs" node_modules/sap-ui-automation/dist/cli.js
           # Existing scripts can still invoke the compatibility alias.
           npx --no-install sap-gui --version
           node --input-type=module -e 'await import("sap-ui-automation"); console.log("library entry imports")'
@@ -153,9 +158,6 @@ jobs:
   mcpb:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Non-blocking for now: scripts/build-mcpb.mjs (the Claude Desktop bundle) is new.
-    # Drop continue-on-error once it has passed on main.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

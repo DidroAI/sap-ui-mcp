@@ -45,6 +45,8 @@ export type DriftPhase = "act" | "landing" | "check";
 export interface VerifyOptions {
   /** The lock file. */
   lock: string;
+  /** The MCP host owns lock publication so a terminated worker cannot orphan its file lock. */
+  writeEntry?: typeof writeLockEntry;
   /** The test's entry in it. Default "default". */
   key?: string;
   mode?: LockMode;
@@ -56,7 +58,14 @@ export interface VerifyOptions {
   variables?: Record<string, string>;
 }
 
-/** What drifted, in a form that survives JSON (reporters, sap_code_test). */
+/** A baseline on another SAP surface or known system cannot verify this session. */
+export function lockTargetMismatch(verified: LockTest["verified"], info: SessionInfo): string | undefined {
+  if (verified.surface !== info.surface) return `surface ${verified.surface}`;
+  if (verified.system && info.system && verified.system.toUpperCase() !== info.system.toUpperCase()) return `system ${verified.system}`;
+  return undefined;
+}
+
+/** What drifted, in a form that survives JSON (reporters, sap_workflow_run). */
 export interface DriftInfo {
   step: string;
   ordinal: number;
@@ -254,8 +263,7 @@ export class Verifier {
     this.summary = { lock: options.lock, key: this.key, mode: this.mode, verified: 0, unverified: 0, fallbacks: 0, repairs: [], patches: [], notes: [], written: false };
     this.active = this.mode === "verify" && !!entry;
     if (entry) {
-      const v = entry.verified;
-      const other = v.surface !== info.surface ? `surface ${v.surface}` : v.system && info.system && v.system.toUpperCase() !== info.system.toUpperCase() ? `system ${v.system}` : undefined;
+      const other = lockTargetMismatch(entry.verified, info);
       if (other) {
         this.active = false;
         if (this.mode === "write") this.replace = true;
@@ -617,7 +625,7 @@ export class Verifier {
       runs: base.verified.runs + 1,
       lastPass: now,
     };
-    await writeLockEntry(this.options.lock, this.key, base, this.entry);
+    await (this.options.writeEntry ?? writeLockEntry)(this.options.lock, this.key, base, this.entry);
     this.summary.written = true;
     return this.summary;
   }

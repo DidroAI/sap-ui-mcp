@@ -28,6 +28,7 @@
       "args": ["${__dirname}/dist/cli.js"],
       "env": {
         "SAP_WRITE": "${user_config.SAP_WRITE}",
+        "SAP_CODE_TOOLS": "${user_config.SAP_CODE_TOOLS}",
         "SAP_ALLOW_SYSTEMS": "${user_config.SAP_ALLOW_SYSTEMS}",
         "SAP_ALLOW_TCODES": "${user_config.SAP_ALLOW_TCODES}",
         "SAP_BLOCK_TCODES": "${user_config.SAP_BLOCK_TCODES}",
@@ -39,14 +40,16 @@
     }
   },
   "tools": [
-    { "name": "sap_sessions", "description": "Lists the SAP sessions open on this machine (SAP GUI windows, Web GUI and Fiori tabs in Chrome)." },
-    { "name": "sap_use", "description": "Makes another session the active one." },
-    { "name": "sap_look", "description": "The current SAP screen as compact text: one line per control with its id, label, value and state." },
-    { "name": "sap_act", "description": "One action on the active SAP screen, by an id from sap_look; answers with the new screen or what changed." },
-    { "name": "sap_screenshot", "description": "A PNG of the session's window or tab." },
-    { "name": "sap_record", "description": "Records the run as a test: start, stop, checks, variables, export." },
-    { "name": "sap_replay", "description": "Runs a recorded test again, with no model." }
+    { "name": "sap_sessions", "description": "Use to choose among open SAP sessions and get their IDs." },
+    { "name": "sap_use", "description": "Use to switch the default session for subsequent calls." },
+    { "name": "sap_look", "description": "Use to inspect the current screen and find control IDs before acting." },
+    { "name": "sap_act", "description": "Use to fill fields, select controls or open a transaction. Read the resulting screen in the answer." },
+    { "name": "sap_screenshot", "description": "Use for a requested picture or a chart that sap_look cannot read." },
+    { "name": "sap_history", "description": "Use after a task to review recent actions and the outcomes SAP showed." },
+    { "name": "sap_record", "description": "Use to start an explicit recording for a repeatable SAP regression test." },
+    { "name": "sap_replay", "description": "Use to repeat a saved recording, optionally with new input values." }
   ],
+  "tools_generated": true,
   "compatibility": {
     "platforms": ["win32", "darwin", "linux"],
     "runtimes": {
@@ -59,6 +62,13 @@
       "title": "Writes to SAP (SAP_WRITE)",
       "description": "confirm (default) requires an affirmative client response for flagged writes. Clients without elicitation support cannot approve them. off refuses flagged writes. on allows them.",
       "default": "confirm",
+      "required": false
+    },
+    "SAP_CODE_TOOLS": {
+      "type": "string",
+      "title": "Reusable TypeScript workflows (SAP_CODE_TOOLS)",
+      "description": "Set to on to let Claude find, save and run workflows. Saved code runs locally with your user permissions. SAP actions follow your write setting.",
+      "default": "off",
       "required": false
     },
     "SAP_ALLOW_SYSTEMS": {
@@ -106,7 +116,7 @@
     "SAP_RECORD_DIR": {
       "type": "directory",
       "title": "Recordings folder (SAP_RECORD_DIR)",
-      "description": "Where sap_record writes recordings and exports. Pick a folder you can write to, for example one in Documents. Empty: sap-tests in the folder Claude starts the server in.",
+      "description": "Where recordings, exports and saved TypeScript workflows are stored. Pick a folder you can write to, for example one in Documents. Empty: sap-tests in the folder Claude starts the server in.",
       "default": "",
       "required": false
     }

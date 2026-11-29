@@ -33,6 +33,11 @@ node dist/cli.js --help
 `bunfig.toml` refuses packages published less than seven days ago. Pin new
 dependencies to an exact version at least that old.
 
+The build packages the workflow checker from the pinned TypeScript compiler API,
+its ES declarations and license notices. When updating the checker, test a
+production npm tarball and the extracted Claude Desktop bundle. Both should
+type-check workflow saves offline on plain Node.
+
 ## How it fits together
 
 ```
@@ -87,7 +92,7 @@ in `surfacesFromEnv`.
 | `src/server.ts`, `src/surfaces.ts` | the MCP tools, and which surfaces run on this machine |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
 | `src/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
-| `skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`) |
+| `skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`) |
 | `docs/` | the documentation site (VitePress); the markdown also ships in the npm package |
 | `examples/` | client configurations, prompts and a recorded test |
 

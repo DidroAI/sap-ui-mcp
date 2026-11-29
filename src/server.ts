@@ -19,6 +19,7 @@ import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNo
 import { dateFormatOf, type Notation, notationIn, withNumbers } from "./core/notation.js";
 import { commandFieldRefusal, currentTcode, decide, LEAVE_UNSAVED, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
+import { LOGON_REFUSAL } from "./core/words.js";
 import { Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
@@ -26,8 +27,9 @@ import { ActionError, type Assessment, type Driver, type LookOptions, type Sessi
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
+import type { HistoryEntry } from "./record/history.js";
 import { registerRecordTools } from "./record/tools.js";
-import { registerCodeTools } from "./record/code-tools.js";
+import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
 import { type ActOutput, actOutput, screenOf, screenOfInfo, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
 
@@ -58,7 +60,7 @@ function instructions(policy: Policy, systems = false): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI and Fiori in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
 Start with sap_look, or directly with sap_act okcode /n<transaction> when the task names it. Each sap_act answer is the new screen: act again from it. Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
-Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Record a flow as a test or to automate it: sap_record, then sap_replay.`;
+Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}`;
 }
 
 /**
@@ -196,19 +198,18 @@ const ELICIT_TIMEOUT_MS = 5 * 60_000;
  */
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const actionFields = {
-  do: z.enum(STEP_VERBS),
-  id: z.string().optional(),
-  value: scalar.optional(),
-  key: z.union([z.number(), z.string()]).optional(),
-  // Whole numbers, checked by normalizeAction: .int() would put the safe-integer bounds into tools/list.
-  row: z.number().optional(),
-  col: z.string().optional(),
-  how: z.string().optional(),
-  node: z.string().optional(),
-  button: z.string().optional(),
-  to: z.union([z.number(), z.string()]).optional(),
-  app: z.string().optional(),
-  timeout: z.number().optional(),
+  do: z.enum(STEP_VERBS).describe("One action. For multiple steps use actions. set types a value, key submits a key, okcode submits a transaction command, f4 opens field help."),
+  id: z.string().optional().describe("Control ID from the latest screen. For a table cell use the table ID with row and col."),
+  value: scalar.optional().describe("set: field text (newlines for editors). okcode: command such as /nVA03, submitted immediately. check: boolean. select: false deselects a row."),
+  key: z.union([z.number(), z.string()]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices."),
+  row: z.number().optional().describe("Zero-based row for set, select or grid."),
+  col: z.string().optional().describe("Column ID for a table or grid cell."),
+  how: z.string().optional().describe("grid: double, select or cell. tree: double, select, expand or collapse."),
+  node: z.string().optional().describe("Tree node key."),
+  button: z.string().optional().describe("Toolbar button ID."),
+  to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row, next, prev, first, last, left or right."),
+  app: z.string().optional().describe("Fiori launchpad intent for open, such as #SalesOrder-manage."),
+  timeout: z.number().optional().describe("Action timeout in seconds (default 180)."),
 };
 /**
  * What a step of "actions" adds to an action (batch.ts reads them). Loose, so
@@ -217,11 +218,11 @@ const actionFields = {
  */
 const stepSchema = z
   .object({
-    // The action's own fields are those of sap_act (the description lists them); normalizeAction checks each step.
-    do: z.string(),
-    expect: z.object({}).passthrough().optional(),
-    show: z.boolean().optional(),
-    unseen: z.boolean().optional(),
+    // The action's own fields are those of sap_act (see the top-level fields); normalizeAction checks each step.
+    do: z.string().describe("Use the same do and action fields as a single sap_act call."),
+    expect: z.object({}).passthrough().optional().describe('Continue on an expected change, e.g. {"screen":"4001"}, {"screen":"*"}, {"popup":true} or {"status":"W"}.'),
+    show: z.boolean().optional().describe("Include the screen after this step."),
+    unseen: z.boolean().optional().describe("Allow a write on a screen first reached in this batch. The write policy still applies."),
   })
   .passthrough();
 /** The keys of sap_act's input that are not part of the action. */
@@ -368,7 +369,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const value = action.do === "key" ? String(action.key ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" || action.do === "combo" ? String(action.value ?? action.app ?? "").slice(0, 80) : "";
     systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
   };
-  const session = z.string().optional().describe("number, id, system, transaction or sapgui|webgui|fiori; default: the active one");
+  const session = z.string().optional().describe("Session ID from sap_sessions for this call. Defaults to the active session. Also accepts a number, system, transaction or surface.");
   const queue = new SessionQueue();
   /** The data of an answer, when structured output is on; undefined (nothing added) when it is off. */
   const data = <T extends Record<string, unknown>>(make: () => T): T | undefined => (structured ? make() : undefined);
@@ -397,12 +398,28 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     return hit;
   }
   /** The actions that ran, per session, oldest first. */
-  const history = new Map<string, NormalizedAction[]>();
-  function remember(session: string, action: NormalizedAction): void {
+  const history = new Map<string, HistoryEntry[]>();
+  function remember(session: string, action: NormalizedAction, outcome: HistoryEntry["outcome"]): HistoryEntry {
+    const entry = { action, outcome };
     const list = history.get(session) ?? [];
-    list.push(action);
+    list.push(entry);
     if (list.length > MAX_HISTORY) list.splice(0, list.length - MAX_HISTORY);
     history.set(session, list);
+    return entry;
+  }
+
+  async function runWithHistory(session: string, action: NormalizedAction, perform: () => Promise<string>) {
+    let note: string;
+    try {
+      note = await counted(session, perform);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // Some drivers discover a password field only during act. Keep its attempted input out of history and saved evidence.
+      if (!message.includes(LOGON_REFUSAL) && !/never types a password|is a password field/i.test(message))
+        remember(session, action, { error: message.split("\n")[0]!.slice(0, 500) });
+      throw error;
+    }
+    return { note, entry: remember(session, action, { note: "Landing screen unavailable." }) };
   }
 
   /**
@@ -485,21 +502,16 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
    * Runs `f` when every call before it on the session has ended: one call at a time per session. `f` gets
    * the session the call queued for, so a sap_use, a logon or a new list while it waits does not move it.
    */
-  async function serial(ref: string | undefined, label: string, f: (at: string | undefined) => Promise<CallToolResult>): Promise<CallToolResult> {
+  async function serial(ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>): Promise<CallToolResult> {
     const lane = await laneOf(ref);
-    return queue.run(lane, label, async (turn) => withTurn(await f(lane), turn));
+    return queue.run(lane, label, async (turn) => withTurn(await f(lane, turn.holdUntil), turn));
   }
 
   server.registerTool(
     "sap_sessions",
     {
       title: "List open SAP sessions",
-      description:
-        "The SAP sessions open (SAP GUI windows; Web GUI and Fiori tabs in Chrome); * marks the active one. Needed only with several sessions, or when a tool says none matches. " +
-          "Parallel work: one session per task and its `session` on every call; calls on different sessions run at once, calls on one session wait their turn. sap_act with newSession: \"VA03\" opens a second session and returns both ids. " +
-        (systems
-          ? "A system that is not open: sap_systems lists the ones the user registered, sap_logon opens one and logs on (newSession: true for another session in a new window)."
-          : "None: ask the user to open SAP and log on; this server never logs on."),
+      description: "Use to find an open SAP session or recover a lost target. Lists session IDs and marks the active session.",
       inputSchema: {},
       ...(structured ? { outputSchema: sessionsOutput } : {}),
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -532,7 +544,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       {
         title: "List the registered SAP systems",
         description:
-          "Lists the SAP systems the user registered in the Chrome extension: name, Web GUI or Fiori launchpad, address, client, language, user, and whether the extension can log on by itself. Use it when the task names a system that sap_sessions does not show; then sap_logon.",
+          "Use to find a registered SAP system to open with sap_logon. Shows the client, saved user and sign-in availability.",
         inputSchema: {},
         annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       },
@@ -550,7 +562,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       {
         title: "Open a registered SAP system and log on",
         description:
-          "Opens a system registered in the Chrome extension (sap_systems) in a Chrome tab, brings it to the front and logs on as its saved user: the extension types the password into SAP's logon page itself, and this server never sees it. A tab of the system that is logged on already (same client and user) is used as it is, unless newSession is true: then it opens another session in a new window (for parallel work; SAP may ask about other logons). The new session becomes the active one. On a single sign-on system it waits for SAP to log on by itself. When it stops (wrong password, locked user, new password needed, SAP asking about other logons, an identity provider), the answer says what to ask the user: never retry on your own, and never ask the user for a password.",
+          "Use to open a registered SAP system or start a separate logon. The extension handles credentials. If sign-in is rejected, leave it to the user.",
         inputSchema: {
           system: z.string().describe("the system's name, as sap_systems lists it"),
           otherLogons: z
@@ -616,7 +628,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     "sap_use",
     {
       title: "Switch the active SAP session",
-      description: 'Makes another session the active one and answers with its screen. Only to switch between several sessions; every other tool also takes "session" for one call.',
+      description: 'Use to switch the default SAP session for subsequent calls. Returns the newly selected screen.',
       inputSchema: { session: z.string().describe("number, id, system, transaction or sapgui|webgui|fiori") },
       // Read-only for SAP: it changes only which session this server's other tools use by default, then reads that session's screen.
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -637,13 +649,13 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     "sap_look",
     {
       title: "Look at the SAP screen",
-      description: `The SAP screen as compact text: header, one line per control (id, type, label = "value", state), tables as rows, popups as WINDOW, status bar last. Call it first, for the ids; after sap_act it is rarely needed (that answer is the new screen). Again only to read more: a grid or list shows the rows on screen and the total, read others with id and rows (${MAX_ROWS} at most), never conclude an entry is missing from the rows on screen; a dropdown, tree or text whole: id; menus: id "mbar", one menu whole: id "menu[2]"; toolbar buttons and hidden ids: full. Charts: sap_screenshot.`,
+      description: `Use to inspect the current SAP screen, find control IDs or read more of a grid, menu or tree.`,
       inputSchema: {
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
         diff: z.boolean().optional().describe("only what changed since your last view"),
-        id: z.string().optional().describe("one control whole: dropdown, grid, table, tree, list"),
-        rows: z.string().optional().describe('with id: rows from 0, e.g. "120-180"'),
+        id: z.string().optional().describe("Control ID for a detailed view of a dropdown, grid, table, tree or list. Use mbar for menus."),
+        rows: z.string().optional().describe(`With id, a zero-based range such as 120-180 (up to ${MAX_ROWS} rows).`),
         cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -779,10 +791,11 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const transaction = tcodeOf(action)?.toUpperCase();
       const initialView = await d.look({ compact: true });
       if (sessionLimitShown(initialView)) return limitResult(initialView, 0);
-      const done = shortNote(await counted(source.id, () => recorder.act(d, action, risk, () => d.act(action))));
-      remember(source.id, action);
+      const { note, entry } = await runWithHistory(source.id, action, () => recorder.act(d, action, risk, () => d.act(action)));
+      const done = shortNote(note);
       const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
       const afterCommand = await d.look({ compact: true });
+      entry.outcome = screenOf(afterCommand);
       if (sessionLimitShown(afterCommand)) return limitResult(afterCommand, 1);
       const seenChildren = new Set<string>();
       for (let i = 0; i < 10; i++) {
@@ -892,16 +905,21 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
       return d.act(action);
     };
-    const done = shortNote(await counted(session, () => recorder.act(d, action, risk, execute)));
+    const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
+    const done = shortNote(note);
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
     const after = await d.refresh().catch(() => undefined);
-    if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) return fail(changedTab);
+    if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) {
+      entry.outcome = { error: changedTab };
+      return fail(changedTab);
+    }
     const landed = after && sessionRefusal(policy, after);
     if (landed) {
       const left = await leave(d);
+      entry.outcome = { error: `${landed}. ${left}` };
       const screen = await d
         .look({ compact: true })
         .then((v) => views.present(session, v, true))
@@ -912,7 +930,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
     const shown = withStatus(views.present(session, v, whole), v);
     const top = statusTop(shown, v);
-    remember(session, action);
+    entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));
     return withData(text(await said(d, session, v, `${n}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
@@ -1190,32 +1208,33 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           end = { why: "held", text: `${what} may write and waits for the user's yes`, error: false, next: n + 1 };
           break;
         }
-        let said: string;
+        let recorded: Awaited<ReturnType<typeof runWithHistory>>;
         const label = labelOn(view ?? views.last(j.info.id), s.action.id);
         try {
           const d = driver;
-          said = await counted(d.info.id, () => recorder.act(d, s.action, j.assessment.risk, () => d.act(s.action)));
+          recorded = await runWithHistory(d.info.id, s.action, () => recorder.act(d, s.action, j.assessment.risk, () => d.act(s.action)));
         } catch (e) {
           end = { why: "failed", text: `${what} failed: ${(e as Error).message}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }
         ran = n;
-        remember(id, s.action);
         tell(j.info, s.action, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${shortNote(said)}${s.note ? ` ${s.note}` : ""}`);
+        lines.push(`${n}. ${shortNote(recorded.note)}${s.note ? ` ${s.note}` : ""}`);
         codes.push(codeOf(s.action));
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);
         const landed = info && sessionRefusal(policy, info);
         if (landed) {
-          end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in: ${landed}. ${await leave(driver)}`, error: true, next: n + 1 };
+          recorded.entry.outcome = { error: `${landed}. ${await leave(driver)}` };
+          end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in: ${recorded.entry.outcome.error}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }
         view = await settled(driver);
+        recorded.entry.outcome = screenOf(view);
         const after = parseScreen(view);
         const stop = stopAfter(s.action, before, after, s.expect);
         const next = steps[i + 1];
@@ -1279,37 +1298,16 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     "sap_act",
     {
       title: "Act on the SAP screen",
-      description: `Acts on the SAP screen; answers with the new screen, on the same screen only the changes ("~" changed line, "+" new, "-" gone, "=" unchanged), so sap_look after it is rarely needed. Ids from the latest view; the last part is enough.
-"STATUS E": the step did not go through, correct the field it names; W: Enter accepts it; S: done (document numbers). A new "WINDOW wnd[1]" is a popup: answer it before anything else.
-set only types: fill every field, then one Enter (key 0). Codes: f4 on the field lists them.
-do and its fields:
-set id, value; a table cell: id (the table), row, col; "\\n" breaks lines in a text editor
-key key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, Shift+F3, or SAP's number
-press id (click too); btn[N] is function key N
-newSession: "VA03" opens a second session and returns both IDs.
-okcode value: "/nVA03" starts a transaction; it submits on its own (no Enter after it); the command field cannot be typed into
-select id (tab, radio, menu entry, list item); with row: a table row (value false: deselect)
-check id, value true|false
-combo id, key (entry key or text; without: lists them)
-f4, focus, dblclick id
-grid id, row, col, how double|select|cell
-tree id, node, how double|select|expand|collapse
-toolbar id, button
-scroll id, to: a row from 0, next, prev, first, last, left, right
-open app "#SalesOrder-manage" (Fiori launchpad)
-timeout: seconds per step (default 180).
-actions: [...] up to ${MAX_BATCH} in one call, a screen's fields then its key: [{"do":"set","id":"ctxtVBAK-AUART","value":"OR"},{"do":"key","key":0}]. Stops at the first surprise (failure, refusal, a write awaiting yes, popup, E/W/A status, another screen unless the next action's id is on it and it does not write; okcode "/n<tcode>" and open go on into it). Per step: expect {"screen":"4001"}|{"screen":"*"} (any)|{"popup":true}|{"status":"W"} goes on through it; show:true adds the screen after it; unseen:true lets a write run on a screen first reached in the batch.
-Do not repeat a failed action unchanged.
-${writeRule(policy)}`,
+      description: `Use to enter values, choose controls, press keys or open a transaction in the current or a second SAP session. Returns the resulting screen. ${policy.write === "off" ? "Actions that may write are refused." : policy.write === "on" ? "Actions that may write run without confirmation." : "Actions that may write require user confirmation."}`,
       // Loose: "action":{...}, the older shape of one action, still works (clients and recordings that send it), and so do "timing" and other keys an action passes on.
       inputSchema: z
         .object({
           ...actionFields,
           do: actionFields.do.optional(),
-          actions: z.array(stepSchema).optional(),
-          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("transaction to open in a second SAP GUI or Web GUI session, e.g. VA03"),
+          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal or an unexpected screen, popup or SAP status.`),
+          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon. Send on its own or with session, e.g. VA03."),
           session,
-          full: z.boolean().optional().describe("answer with the whole screen, not the changes"),
+          full: z.boolean().optional().describe("Return the full screen. In a diff, ~ means changed, + added, - removed and = unchanged."),
         })
         .passthrough(),
       ...(structured ? { outputSchema: actOutput } : {}),
@@ -1361,7 +1359,7 @@ ${writeRule(policy)}`,
     "sap_screenshot",
     {
       title: "Screenshot of the SAP session",
-      description: "A PNG of the session's window or tab, only for what sap_look cannot give as text (charts, areas the view marks opaque) or when the user asks for a picture: it costs several text views. Never to find ids.",
+      description: "Use when the user wants a picture or sap_look marks an area opaque, such as a chart. Returns a PNG of the SAP window or tab.",
       inputSchema: { session },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -1375,8 +1373,14 @@ ${writeRule(policy)}`,
       ),
   );
 
-  registerRecordTools(server, registry, policy, recorder, serial, (id) => history.get(id) ?? [], structured);
-  registerCodeTools(server, registry, policy, recorder, serial, process.env, id => history.get(id) ?? []);
+  function recentActions(id: string) {
+    return queue.run(id, "read session history", async () => {
+      await attach(id);
+      return history.get(id)?.slice() ?? [];
+    });
+  }
+  registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured);
+  registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions, structured);
   withoutSdkDefaults(server);
 
   return { server, registry, recorder };
@@ -1422,6 +1426,10 @@ function withoutSdkDefaults(server: McpServer): void {
   if (call)
     (handlers as unknown as Map<string, CallTool>).set("tools/call", async (request, extra) => {
       const p = request.params;
+      // Older clients can still call the original names. Advertise only the canonical tools.
+      if (p.name === "sap_code_library") p.name = "sap_library";
+      else if (p.name === "sap_code_save") p.name = "sap_workflow_save";
+      else if (p.name === "sap_code_test") p.name = "sap_workflow_run";
       // sap_record takes "op"; agents send sap_act's "do" to it as well.
       if (p.name === "sap_record" && p.arguments && p.arguments.op === undefined && typeof p.arguments.do === "string") {
         const { do: op, ...rest } = p.arguments;

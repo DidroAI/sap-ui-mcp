@@ -1,149 +1,35 @@
 ---
 name: sap-ui-automation
-description: Works in SAP through the sap-ui-automation MCP tools (sap_look, sap_act, sap_sessions, sap_logon). Opens transactions, reads and fills screens, reads ALV lists, looks up, creates or changes documents, and runs several SAP sessions in parallel, in SAP GUI for Windows, Web GUI (SAP GUI for HTML) and Fiori, on ECC or S/4HANA. Use this skill whenever the user wants something looked up, checked, created or changed in SAP, even if they name no tool or say only a transaction code (VA03, ME23N, MM03, FB03, MIGO) or a business object (sales order, purchase order, material, customer, vendor, invoice, delivery, goods receipt, Fiori app). Also use it to log on, set up or troubleshoot the SAP MCP tools, or record and replay SAP regression tests. Read it before the first sap_* call.
+description: Uses SAP MCP tools to look up, check, create or change documents on live SAP screens, including VA03 order lookups, ALV lists and Fiori apps. Use for interactive SAP work or running an existing workflow with new inputs.
 ---
 
-# Driving SAP screens with the sap_* tools
+# Work in SAP through MCP
 
-The tools work in the SAP sessions the user has open, as that user and
-under their authorisations. They come from the `sap-ui-automation` MCP
-server (`sap-ui-automation:sap_look`; the tool names are the same under any
-server name). Each tool's description lists its actions and fields. This
-skill gives the order of work and how SAP behaves.
+Use the tools exposed by the configured SAP server (for example, `sap-ui-automation:sap_look`). They act as the signed-in SAP user.
 
-## Setup and repeatable tests
+## Choose the task
 
-For first-time installation, follow the [setup guide](https://docs.didro.ai/sap-ui-automation/getting-started/setup-prompt).
-If an installed server’s tools are missing, check the MCP client configuration and restart the
-client after setup. If no SAP session appears, run `npx -y sap-ui-automation doctor`
-on the SAP machine and use its suggested fix for the intended surface.
-The user handles credentials.
+- **Work on the current screen.** Start with `sap_look`. If the user names a transaction and the target session is clean, open it with `sap_act` and `{"do":"okcode","value":"/nVA03"}`. A command submits itself. Starting a transaction with `/n` can discard unsaved input.
+- **Repeat a task.** Search `sap_library` with a few task keywords such as `sales order`. Use document numbers as run inputs. Read the required inputs and success check. Pass the chosen name, session and new values to `sap_workflow_run`, for example `{"name":"display-sales-order","session":"<id>","variables":{"order":"004711"}}`. Preserve leading zeros. Use the named outputs from a passing run. For additional details on the final screen, call `sap_look` on the same session. If no workflow fits, work interactively.
+- **Save what worked.** Use the `sap-ui-workflow-authoring` skill. Read the original session’s `sap_history` with `includeSdk: true` and save the useful steps with `sap_workflow_save`. The library, save and run tools require `SAP_CODE_TOOLS=on`.
+- **Record a regression test.** On a clean test session, use `sap_record` to start, perform the steps, assert the expected result and stop. Find recorded tests with `sap_record {"op":"list"}` and repeat them with `sap_replay`. Recorded values and saved history evidence can include what was typed.
 
-When the user asks for a regression test, use a clean test session. List
-saved flows with `sap_record {"op":"list"}`. To record one, start with
-`sap_record` (`op: start`, name and session id), perform the requested steps,
-assert the expected field or status on the result, then stop. Replay the
-named test on the verified test session and report the first failing step.
-Recordings retain typed values. [Recording guide](https://docs.didro.ai/sap-ui-automation/guides/record-replay)
+## Read and act
 
-## One screen, one call
+Use control IDs from the current screen. Fill related fields together in `sap_act`, then press Enter once. Typing sets the value locally. Enter lets SAP validate it. Use F4 on a field to look up an unknown code.
 
-1. **Identify the target.** List sessions with `sap_sessions`, then inspect the intended
-   screen using `sap_look` with its exact `session` id. Check system, client, user, transaction and any
-   popup. If the target disappears, list sessions again and verify the new id.
-   Keep existing work intact. To start another transaction use a fresh session
-   (`sap_act` with `newSession: "VA03"`). Use `/n` only in a known clean
-   session or with permission to discard its contents.
-2. **Send the whole screen in one `sap_act`** with the verified session ID: the fields you see, then the
-   key that submits them.
+Read the screen returned by the action. Handle the frontmost popup first. If a batch stops, check which actions ran and continue from the displayed screen. A previous error may still be visible while you type a corrected value. Check the message again after Enter. Accept a warning with Enter only if it fits the task.
 
-   ```json
-   {"session":"<verified-id>","actions":[
-     {"do":"set","id":"ctxtVBAK-AUART","value":"OR"},
-     {"do":"set","id":"ctxtVBAK-VKORG","value":"1000"},
-     {"do":"key","key":0}]}
-   ```
+For a grid, use `sap_look` with its ID and a row range before concluding an entry is missing. The initial screen shows visible rows. Interpret amounts using the session's `NUMBERS` line. If the notation is unknown, establish it before interpreting or entering an amount.
 
-3. **Read the answer, not the screen again.** The answer is the new screen
-   (or only the lines that changed). `Ran k of n actions. Stopped: ...`
-   means the batch ended early, at a popup, a status message or another
-   screen: go on from the screen it shows with the actions that did not run.
-4. **Read the status bar first** (`STATUS E: ...`; toasts in Fiori).
-   `E`: nothing went through, correct the field it names. `W`: Enter
-   accepts it, when the warning is acceptable for the task. `S`: done.
-5. **Report** what you read or saved, with the document number from the
-   status bar.
+## Sessions and sign-in
 
-A write (Save, Post) on a screen the batch reached after you sent it does
-not run. Read that screen in the answer, then send the write. Mark the step
-`"unseen": true` only when you know the screen.
+When several sessions are open, use `sap_sessions` to choose the intended system, client and user. Pass the exact ID on each call when working across sessions. To open an independent transaction, send `sap_act {"newSession":"VA03","session":"<source-id>"}` on its own. Verify the child session before using it. If SAP reports a session limit, inspect the source and list available sessions before trying another logon.
 
-## How SAP screens behave
+If the intended system has no open session, use `sap_systems` and `sap_logon` when available. Otherwise ask the user to open SAP. If sign-in requires attention, relay SAP's message and let the user handle credentials. On Windows, prefer the scripting session when the same connection is also listed through the DIAG router.
 
-- **Fields take effect on Enter.** `set` only types. SAP checks the input
-  and fills dependent fields on Enter, so fill the screen, then press Enter
-  once.
-- **Do not guess codes** (order type, plant, company code): open the value
-  help with `{"do":"f4","id":...}` and pick from its list.
-- **`/n<tcode>` drops unsaved input** in the current transaction.
-- **Popups come first.** A `WINDOW wnd[1]` blocks the screen below until it
-  is answered.
-- **A list shows the rows on screen and the total.** Never conclude that an
-  entry is missing from the rows on screen: read the others with `sap_look`
-  and `"id"`, `"rows":"100-150"`. `"row"` in an action is the number the
-  view prints.
-- **Numbers follow the user's notation.** Trust the `NUMBERS` line of the
-  view: with `NUMBERS 1.234,56`, "1.000" is one thousand. When it says
-  `unknown`, find the notation before you read or type an amount.
-- **Leaving without saving:** Back (`key 3`) or Cancel (`key 12`). When SAP
-  asks whether to save, answer No unless the user asked you to save.
-- **Fiori:** open an app with `{"do":"open","app":"#PurchaseOrder-manage"}`.
-  The okcode `/n` goes to the launchpad's home page.
+## Writes and recovery
 
-## Several sessions at once
+Follow the user's configured write mode. Under `confirm`, the client handles the approval request. Under `off`, flagged writes are refused. Under `on`, perform only the change the user requested. For a requested save, use `sap_act` with `{"do":"key","key":"Save"}` and report the resulting document number or SAP message.
 
-Use one session per independent part of a task (look up one order while
-creating another, the same check in two systems).
-
-1. **Get a session per part.**
-   - `sap_act {"newSession":"VA03","session":"<source-id>"}` opens a fresh Web GUI tab in launched or attached Chrome, or a second desktop SAP window. Send it on its own: inside `actions` it
-     is refused.
-   - `sap_logon` with `"newSession": true` opens a new window with a logon
-     of its own, on the same system or another. Only servers set up with
-     the Chrome extension have `sap_logon`.
-
-   The new session becomes the active one.
-2. **Wait until it is verified.** Use a session when the `sap_logon` answer
-   says `verified`, or `sap_sessions` lists it with its system, client and
-   user. A Web GUI tab marked "not verified" is still loading or shows a
-   popup: call `sap_sessions` again before you work in it.
-3. **Pass `session` on every call**, with the id from the answer. Never rely
-   on the active session. Calls on different sessions run at the same time,
-   calls on one session run in order.
-4. **Send the independent calls together**, then check each answer against
-   its own part (transaction, document number) and report each part as it
-   finishes.
-
-If SAP reports a session limit, dismiss its information popup. In Web GUI,
-open the system’s normal Web GUI start URL in a separate tab. List sessions,
-verify the new tab and use its ID. Repeating `/o` or closing another agent’s
-tab can disrupt work. On desktop, use an available session or another logon.
-
-## SAP GUI for Windows: two ways to read it
-
-`sap_sessions` lists SAP GUI sessions found by SAP GUI scripting and, for
-connections logged on through the server's router, by the network reader
-("through the DIAG router"). When one connection is listed both ways, use
-the scripting session: it reads more of the screen. Use the network reader's
-session when it is the only one listed, for example when scripting is off.
-
-## Logging on
-
-Without `sap_logon` the server never logs on: ask the user to open SAP.
-With it, log on only to a system `sap_systems` lists. When `sap_logon`
-stops (wrong password, locked user, SAP asking about other logons), tell the
-user what it says. Never retry on your own and never ask for a password.
-
-## Writing to SAP
-
-Saving, posting, releasing and deleting change the system for real. The
-user's write setting decides what happens, and `sap_act` says which one
-applies:
-
-- **confirm** (default): the server requests approval from the client. Codex Full Access can accept automatically.
-  If they decline, ask how to go on. A client that cannot ask gets the
-  action refused: tell the user what you would have saved and stop.
-- **off** (read-only): the action is refused. Tell the user what you would
-  have saved and stop.
-- **on**: the action runs. Say what you saved, with the document number.
-
-Save with `{"do":"key","key":"Save"}` on every surface (in Web GUI the
-server presses the toolbar's Save button for it).
-
-Never work around the setting, for example with a save code in the command
-field or another route to the same change. The setting is the user's
-decision, not an obstacle.
-
-When a write did not run, report the unsaved edits and any document lock.
-Discard only your own disposable input or edits the user authorized you to discard.
-If ownership is unclear, leave the screen open and ask how to proceed.
+After a refusal or timeout, inspect the outcome before retrying. A submitted write may still finish. Report any unsaved edits or lock, respect the write setting, and discard only input you own or the user authorized you to discard.

@@ -101,7 +101,7 @@ describe("descriptions as instructions", () => {
       const { client } = await setup({ SAP_WRITE: write });
       for (const t of (await client.listTools()).tools) {
         expect([t.name, (t.description ?? "").length < 4096]).toEqual([t.name, true]);
-        expect([t.name, (t.description ?? "").length > 150]).toEqual([t.name, true]);
+        expect(t.description).toStartWith("Use ");
       }
     }
   });
@@ -110,20 +110,23 @@ describe("descriptions as instructions", () => {
     const head = (client.getInstructions() ?? "").slice(0, 512);
     for (const w of ["SAP GUI", "Web GUI", "Fiori", "VA01", "ALV", "popup", "sap_look", "okcode /n<transaction>", "never logs on"]) expect([w, head.includes(w)]).toEqual([w, true]);
   });
-  test("sap_act carries the SAP habits and the batch", async () => {
+  test("sap_act exposes action and batch guidance on their input fields", async () => {
     const { client } = await setup();
-    const act = (await client.listTools()).tools.find((t) => t.name === "sap_act")?.description ?? "";
-    for (const w of ["set only types", "one Enter", "f4 on the field", "answer it before anything else", "actions:", "expect", "show:true", "unseen:true", "timeout", "focus", "tell the user what you would have saved"])
-      expect([w, act.includes(w)]).toEqual([w, true]);
+    const act = (await client.listTools()).tools.find(t => t.name === "sap_act")!;
+    const fields = act.inputSchema.properties as Record<string, { description?: string; items?: { properties?: Record<string, { description?: string }> } }>;
+    expect(fields.value?.description).toContain("/nVA03");
+    expect(fields.key?.description).toContain("Enter");
+    expect(fields.actions?.description).toContain("20");
+    expect(fields.actions?.items?.properties?.expect?.description).toContain("popup");
   });
   test('sap_record {"op":"help"} gives every op with an example; the description does not', async () => {
     const { client, call } = await setup();
     const help = await call("sap_record", { op: "help" });
     expect(help.error).toBe(false);
-    for (const op of ["start", "assert", "variable", "capture", "note", "undo", "status", "code", "stop", "list", "export"]) expect([op, help.text.includes(`{"op":"${op}"`)]).toEqual([op, true]);
-    const record = (await client.listTools()).tools.find((t) => t.name === "sap_record")?.description ?? "";
-    expect(record).toContain('{"op":"help"}');
-    expect(record).not.toContain('{"op":"capture"');
+    for (const op of ["start", "assert", "variable", "capture", "note", "undo", "status", "history", "code", "stop", "list", "export"]) expect([op, help.text.includes(`{"op":"${op}"`)]).toEqual([op, true]);
+    const record = (await client.listTools()).tools.find((t) => t.name === "sap_record")!;
+    expect((record.inputSchema.properties?.op as { description: string }).description).toContain("help");
+    expect(record.description).not.toContain('{"op":"capture"');
   });
 });
 

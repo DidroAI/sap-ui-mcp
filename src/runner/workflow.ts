@@ -3,9 +3,12 @@ import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 
+const namedFields = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().trim().min(1));
+
 export const workflowSpec = z.object({
   description: z.string().trim().min(1),
-  inputs: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().trim().min(1)),
+  inputs: namedFields,
+  outputs: namedFields.optional().describe("Named string results the workflow returns, mapped to descriptions."),
   verifies: z.string().trim().min(1),
 }).strict();
 export type WorkflowSpec = z.infer<typeof workflowSpec>;
