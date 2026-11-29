@@ -120,7 +120,7 @@ describe("descriptions as instructions", () => {
     const { client, call } = await setup();
     const help = await call("sap_record", { op: "help" });
     expect(help.error).toBe(false);
-    for (const op of ["start", "assert", "variable", "capture", "note", "undo", "status", "code", "stop", "list", "export"]) expect([op, help.text.includes(`{"op":"${op}"`)]).toEqual([op, true]);
+    for (const op of ["start", "assert", "variable", "capture", "note", "undo", "status", "history", "code", "stop", "list", "export"]) expect([op, help.text.includes(`{"op":"${op}"`)]).toEqual([op, true]);
     const record = (await client.listTools()).tools.find((t) => t.name === "sap_record")?.description ?? "";
     expect(record).toContain('{"op":"help"}');
     expect(record).not.toContain('{"op":"capture"');

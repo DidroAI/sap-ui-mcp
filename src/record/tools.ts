@@ -82,7 +82,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
     "sap_record",
     {
       title: "Record the SAP session as a test",
-      description: `After a task, use op:history to see recent sap_act actions with their landing screens and SAP messages. Choose what worked and save a parameterized script with sap_code_save. For explicit recordings, start, act, assert, then stop. Use op:help for examples. History and recordings contain typed values.`,
+      description: `After a task, use {"op":"history"} to see recent sap_act actions with their landing screens and SAP messages. Choose what worked and save a parameterized script with sap_code_save. For explicit recordings, start, act, assert, then stop. Use {"op":"help"} for examples. History and recordings contain typed values.`,
       inputSchema: {
         op: z.enum(OPS),
         name: z.string().optional().describe("the recording's (start, export) or the variable's (variable, capture)"),
