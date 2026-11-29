@@ -12,7 +12,7 @@ The extension is distributed unpacked until the first store release.
 
   > SAP UI MCP lets your AI agent work in SAP the way your team does: in Chrome, in Web GUI and Fiori, with your own logon and authorizations.
   >
-  > Hand it the repetitive work (looking up orders, checking documents, entering and updating data) and follow every step in a side panel next to your SAP tabs. Saves wait for your approval.
+  > Hand it the repetitive work (looking up orders, checking documents, entering and updating data) and follow every step in a side panel next to your SAP tabs. Set it to read-only and it saves nothing.
   >
   > Built for SAP screens, not a generic browser driver. In our benchmark of over 1,600 runs of SAP Web GUI and Fiori tasks, with a similar success rate:
   > • about 3.5x cheaper per task than Playwright MCP
@@ -46,7 +46,7 @@ it is how the agent opens a system without ever holding the password.
 | `debugger` | Attaches only to tabs of the SAP systems the user registered (and granted site access to), to let the user's local automation server (127.0.0.1, paired with a one-time code) read and operate SAP's screens through the DevTools Protocol, and to type the user's saved SAP password into SAP's logon page. It never attaches to other tabs, and refuses commands that reach other sites, cookies or the browser. |
 | `nativeMessaging` | Talks to the extension's own helper (installed by the user with npm) to read the local pairing code and to keep SAP passwords in the operating system's keychain instead of the browser. |
 | `storage` | Keeps the user's list of SAP systems and settings in `chrome.storage.local` (never sync). |
-| `sidePanel` | Shows the extension's interface in Chrome's side panel, next to the user's SAP tabs: the SAP systems the user registered (to add, open or log on to them), each step the user's agent takes in SAP, and its requests to save, so the user can follow and stop the agent while it works. |
+| `sidePanel` | Shows the extension's interface in Chrome's side panel, next to the user's SAP tabs: the SAP systems the user registered (to add, open or log on to them), and each step the user's agent takes in SAP, so the user can follow and stop the agent while it works. |
 | `alarms` | Wakes the service worker every 30 seconds to reconnect to the local server when the user's agent starts. |
 | Optional host permissions `http://*/*`, `https://*/*` | Requested one site at a time, at the moment the user saves an SAP system, for that system's host only. Never requested for all sites; patterns matching every host are ignored. |
 
@@ -76,8 +76,8 @@ local automation (such as Playwright's MCP bridge) follow the same model.
 - Icon: `icons/128.png` (the SAP UI MCP icon: a navy tile with the SAP
   logo and a pointer). Every size (16, 32, 48, 128) is scaled from
   `assets/readme-icon.png`.
-- Screenshots (1280×800): the side panel beside a page (working, asking to
-  save, logging on and a rejected password, first run, settings), made against made-up SAP
+- Screenshots (1280×800): the side panel beside a page (working, logging on
+  and a rejected password, first run, settings), made against made-up SAP
   pages for each release and placed on a plain background; never SAP's logo
   or a real customer system.
 - Small promo tile (440×280): the mark and the name, no SAP blue gradient or

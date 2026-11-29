@@ -64,11 +64,10 @@ Without the helper, pair by hand: run `npx -y sap-ui-automation extension
 pair`, open **Pair with a code instead** in the panel and paste the code.
 
 The panel then says **Ready. No agent connected.** Once an agent connects it
-names it ("Codex is connected"), says whether saves wait for your yes, and
+names it ("Codex is connected"), says whether saves run or are off, and
 lists each step the agent takes in SAP (**Activity**): the transaction, the
-field and the value, in SAP's own words. When the agent waits for your yes to
-save, the panel turns blue and says where to answer (in the agent app). The
-system the agent works in is tinted blue; **Settings** shows what
+field and the value, in SAP's own words. A step the server refused is marked
+**Blocked**. The system the agent works in is tinted blue; **Settings** shows what
 the agent may do (saves, systems, blocked transactions), as set in the agent.
 
 ## Add your systems
@@ -109,7 +108,7 @@ sap-ui-automation. For Claude Desktop (Settings → Developer → Edit Config):
 Quit and reopen Claude Desktop. The agent then has two more tools:
 `sap_systems` lists your systems, and `sap_logon` opens one and logs on.
 `SAP_WRITE=off` keeps it to reading: saving and posting in SAP are refused
-(the default, `confirm`, would ask you first; see the main README).
+(the default, `on`, lets them run; see the main README).
 
 To check the setup, run:
 

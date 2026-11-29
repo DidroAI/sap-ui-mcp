@@ -47,6 +47,10 @@ change the tools or the view format.
   `ConfirmRequest` are gone. Your SAP authorisations and the system you point
   the agent at are the boundary; the client's own tool approval is the only
   question before a write.
+- Chrome extension 0.4.5: the side panel drops what confirm mode showed (a
+  save waiting for your yes, a save you declined, "Saves ask you first").
+  Its steps are ones that ran or were refused; a step an older server sends
+  in another state is not shown.
 
 ### Fixed
 
