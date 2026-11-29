@@ -1,0 +1,102 @@
+/**
+ * Fiori: the shared contract, then what only this method has: Edit makes a
+ * draft on the server (a write, though nothing is saved yet) that Save
+ * activates and Discard throws away; and how a test asserts a field.
+ */
+import { describe, expect, test } from "bun:test";
+import { normalizeAction } from "../../src/core/action.js";
+import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { evaluate } from "../../src/record/checks.js";
+import { parseScreen } from "../../src/record/screen.js";
+import { ExpectError, expect as sdkExpect } from "../../src/sdk/expect.js";
+import { connect, Refused } from "../../src/sdk/session.js";
+import { contract, surfaceOf } from "./contract.js";
+import { fiori, openFiori } from "./methods/fiori.js";
+import { ORDER_EN } from "./scenario.js";
+
+contract(fiori);
+
+const press = (id: string) => normalizeAction({ do: "press", id });
+const OFF = policyFromEnv({ SAP_WRITE: "off" });
+
+describe("Fiori: draft versus commit", () => {
+  test("Edit is a write: it makes a draft on the server, which locks the order", async () => {
+    const o = await openFiori(ORDER_EN, "object");
+    const a = await o.driver.assess(press("edit"));
+    expect(a.risk).toBe("commit");
+    expect(a.reason).toContain("creates a draft on the server, which locks the document");
+    expect(decide(OFF, press("edit"), a).run).toBe(false);
+  });
+
+  test("on the draft: the view says it is one, Save is a write and Discard Draft is not", async () => {
+    const o = await openFiori(ORDER_EN, "draft");
+    expect(await o.driver.look({ compact: true })).toContain('DRAFT this page is a draft, kept on the server: it locks the document for other users. Leaving the page keeps it; "Discard Draft" (#discard) deletes it, Save activates it.');
+    expect(await o.driver.assess(press("activate"))).toMatchObject({ risk: "commit" });
+    const discard = await o.driver.assess(press("discard"));
+    expect(discard.risk).not.toBe("commit");
+    expect(decide(OFF, press("discard"), discard).run).toBe(true);
+    // Typing into the draft changes input, not the database: it runs with writes off.
+    const set = normalizeAction({ do: "set", id: "soldTo", value: "1001" });
+    expect(decide(OFF, set, await o.driver.assess(set)).run).toBe(true);
+  });
+
+  test("with writes off, the SDK refuses Edit and Save before anything reaches the page, and discards a draft", async () => {
+    const object = await openFiori(ORDER_EN, "object");
+    const sap = await connect({ surfaces: [surfaceOf("fiori", object)], write: "off", env: {}, timeout: 500 });
+    await expect(sap.press("edit")).rejects.toBeInstanceOf(Refused);
+    expect(object.sent()).toEqual([]);
+    await sap.close();
+
+    const draft = await openFiori(ORDER_EN, "draft");
+    const off = await connect({ surfaces: [surfaceOf("fiori", draft)], write: "off", env: {}, timeout: 500 });
+    await expect(off.press("activate")).rejects.toBeInstanceOf(Refused);
+    expect(draft.sent()).toEqual([]);
+    await off.press("discard");
+    expect(draft.sent()).toEqual(["click so::Obj--discard"]);
+    expect(await off.look()).not.toContain("DRAFT");
+    await off.close();
+  });
+
+  test("with writes on, Edit makes the draft and Save activates it: the view follows each step", async () => {
+    const o = await openFiori(ORDER_EN, "object");
+    const sap = await connect({ surfaces: [surfaceOf("fiori", o)], env: {}, timeout: 500 });
+    await sap.press("edit");
+    expect(await sap.look()).toContain("DRAFT this page is a draft");
+    await sap.press("activate");
+    const view = await sap.look();
+    expect(view).not.toContain("DRAFT");
+    expect(view).toContain('TOAST "Sales order 4711 was saved"');
+    await sap.close();
+  });
+});
+
+describe("Fiori: field assertions", () => {
+  const soldTo = ORDER_EN.display.header[1] as { key: string; label: string; value: string };
+
+  test("the agent reads a field's label and value on one line of the view", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    expect((await o.driver.look({ compact: true })).split("\n")).toContain(`Input #${soldTo.key} "${soldTo.label}": "${soldTo.value}" (read-only)`);
+  });
+
+  test("today an SDK field assertion finds no Fiori field (backlog L3); an assertion on the view's text holds", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const sap = await connect({ surfaces: [surfaceOf("fiori", o)], env: {}, timeout: 100 });
+    const e = (await sdkExpect(sap.field(soldTo.key)).toHaveValue(soldTo.value).catch((x: unknown) => x)) as Error;
+    expect(e).toBeInstanceOf(ExpectError);
+    expect(e.message).toContain("not on the screen");
+    await sdkExpect(sap).toContainText(`"${soldTo.label}": value="${soldTo.value}"`);
+    await sap.close();
+  });
+
+  test("today a recorded field check says the field is not on the screen; a text check holds", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const screen = parseScreen(await o.driver.look({ compact: false }));
+    expect(evaluate(screen, { check: "field", id: soldTo.key, op: "equals", value: soldTo.value }, {})).toEqual({
+      ok: false,
+      text: `(${soldTo.key}) is not on the screen; expected it to be "${soldTo.value}"`,
+    });
+    expect(evaluate(screen, { check: "text", op: "contains", value: `"${soldTo.label}": value="${soldTo.value}"` }, {}).ok).toBe(true);
+  });
+
+  test.todo("a field assertion reads a Fiori field by its id (backlog L3: parseScreen reads no Fiori controls)");
+});

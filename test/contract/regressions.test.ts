@@ -1,0 +1,185 @@
+/**
+ * Wrong answers the product once gave, each a named test: the fixed ones
+ * (CHANGELOG "Fixed", git log) that had no test of their own. The rest are
+ * pinned where they were fixed; test/contract/README.md lists where.
+ *
+ * Name: REG-<method>-<n>, what was wrong, and where it was fixed.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { disconnectChrome } from "../../src/browser/chrome.js";
+import { normalizeAction } from "../../src/core/action.js";
+import { DiagDecoder } from "../../src/diag/decoder.js";
+import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
+import { HostError } from "../../src/sapgui/host.js";
+import { sapguiSurface } from "../../src/sapgui/index.js";
+import { parseGrid } from "../../src/sdk/locators.js";
+import { webguiSurface } from "../../src/webgui/index.js";
+import { cookieIdentity } from "../../src/webgui/screen.js";
+import { areaLevel, areaName, elem, elementList, END, message, RESET, screenHead, tableControl } from "../diag/build.js";
+import { openDiag } from "./methods/diag.js";
+import { SapGuiWorld } from "./methods/sapgui.js";
+import { CHROME, closeChrome, openWebGui } from "./methods/webgui.js";
+import { ORDER_EN } from "./scenario.js";
+
+afterAll(closeChrome);
+
+describe("SDK", () => {
+  test("REG-sdk-1: sap.grid read no rows of a DIAG table control and took 'Item VBAP-POSNR' for a column title (fixed with the contract suite)", () => {
+    const text = [
+      "TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
+      'WINDOW 0  "Create Standard Order: Overview"  area 20x100',
+      'r8  table TC "All items"  9 rows (2 with data on show), 4 columns: Item VBAP-POSNR | Material VBAP-MATNR | Description VBAP-ARKTX | Description(2) VBAP-KDMAT | VBAP-ZZX | right of the edge, open: Plant | (40 more, empty and read-only in the rows on show)',
+      "  row 0 r10: Item=10; Material=[M-01]; Description(VBAP-ARKTX)=Bolt; Description(2)=B-1; (VBAP-ZZX)=x",
+      "  row 1 r11: Item=20; Material=[M-02] (typed, sent with the next Enter)",
+      "  (7 empty rows below, from r12, open for input)",
+    ].join("\n");
+    const g = parseGrid(text, "TC");
+    expect(g.total).toBe(9);
+    expect(g.columns).toEqual(["VBAP-POSNR", "VBAP-MATNR", "VBAP-ARKTX", "VBAP-KDMAT", "VBAP-ZZX"]);
+    expect(g.titles).toEqual(["Item", "Material", "Description", "Description(2)", "VBAP-ZZX"]);
+    expect(g.rows.map((r) => [r.n, ...r.cells])).toEqual([
+      [0, "10", "M-01", "Bolt", "B-1", "x"],
+      [1, "20", "M-02", "", "", ""],
+    ]);
+  });
+
+  test("REG-sdk-2: sap.grid read no rows of a Fiori table, also for a range: cell() said the row was not there (fixed with the contract suite)", () => {
+    const text = [
+      "FIORI  SalesOrder-manage  system S4D/100  user TESTER",
+      "PAGE Sales Orders",
+      "Table #items columns: Sales Order | Net Value | Status (7090 rows, 20 loaded; rows 0-1 here)",
+      "  row 0 #items-row-0: 7708 | 35.10 USD | Open",
+      "  row 1 #items-row-1: 7707 |  | Completed",
+    ].join("\n");
+    const g = parseGrid(text, "items");
+    expect({ found: g.found, total: g.total, titles: g.titles, columns: g.columns }).toEqual({ found: true, total: 7090, titles: ["Sales Order", "Net Value", "Status"], columns: ["Sales Order", "Net Value", "Status"] });
+    expect(g.rows.map((r) => [r.n, ...r.cells])).toEqual([
+      [0, "7708", "35.10 USD", "Open"],
+      [1, "7707", "", "Completed"],
+    ]);
+    // Read alone without a range, a Fiori table gives its head: no rows, and not "not found".
+    expect(parseGrid("FIORI  X\nTable #items columns: Sales Order | Status (7090 rows)", "items")).toMatchObject({ found: true, rows: [], total: 7090 });
+  });
+
+  test("REG-sdk-1: the SAP GUI and Web GUI formats read as before", () => {
+    const grid = parseGrid('wnd[0]/usr/cntlGRID1/shellcont/shell  grid  2 rows, columns: VBELN=Sales Doc. | NETWR=Net Value\n  row 0: 4700 | 100.00\n  row 1: 4701 | 200.00', "GRID1");
+    expect(grid.rows.map((r) => r.cells)).toEqual([["4700", "100.00"], ["4701", "200.00"]]);
+    const table = parseGrid("tblT  table  rows 2 (visible 2)\n  columns: 0 Item=txtVBAP-POSNR (read-only), 1 Rej=chkVBAP-ABGRU\n  row 0: Item=10; Rej [x]\n  row 1: Item=20", "tblT");
+    expect(table.rows.map((r) => r.cells)).toEqual([["10", "true"], ["20", ""]]);
+  });
+});
+
+describe("Windows scripting", () => {
+  test("REG-sapgui-1: a session of a connection opened by connection string was named by its connection id, not its system (4080dc1)", async () => {
+    const world = new SapGuiWorld(ORDER_EN, "display");
+    const base = world.transport();
+    const transport: Transport = {
+      async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+        if (op !== "sessions") return base.request<T>(op, params);
+        const all = await base.request<SessionsFacts>("sessions");
+        return { ...all, connections: all.connections.map((c) => ({ ...c, description: "" })) } as T;
+      },
+      close() {},
+    };
+    const [info] = await sapguiSurface({}, { platform: "win32", transport }).discover();
+    expect(info?.where).toBe("SAP GUI DEM (100), session 1");
+  });
+});
+
+describe("DIAG", () => {
+  test("REG-diag-1: a popup SAP GUI draws itself, which the traffic does not describe, was not explained (0.3.0)", async () => {
+    // The input host finds a second window of SAP GUI it was not told of, and refuses the input there.
+    const o = await openDiag(ORDER_EN, "display", (op) => {
+      if (op === "act") throw new HostError("POPUP: a popup is open; answer it first");
+    });
+    const e = (await o.driver.act(normalizeAction({ do: "key", key: 3 })).catch((x: unknown) => x)) as Error;
+    expect(e.message).toBe(
+      'a popup is open; answer it first. SAP GUI shows a popup this reader did not get from the traffic (a message SAP GUI draws itself): see it with sap_screenshot, and close it with Enter ({"do":"key","key":0}) or Cancel (key 12).',
+    );
+  });
+
+  test("REG-diag-2: the rows of a table control sit right under its column titles, one row lower when it has a title (0.3.0; the untitled table was not pinned)", () => {
+    const rowsOf = (title: string) => {
+      const d = new DiagDecoder();
+      d.push(
+        1,
+        message([
+          ...screenHead({ tcode: "VA01", program: "SAPMV45A", dynpro: "4001" }),
+          RESET,
+          elementList(elem.label(2, 1, "Order")),
+          RESET,
+          areaLevel(5, 5, 1, 60, 6),
+          areaName("TC", "SAPMV45A", "4001"),
+          ...tableControl({ program: "SAPMV45A", name: "TC", title, columns: [{ name: "VBAP-POSNR", title: "Item", width: 6, etype: 131 }], rows: [{ values: ["10"] }, { values: ["20"] }] }),
+          END,
+        ]),
+      );
+      return d.screen()?.windows[0]?.tables[0]?.rows.map((r) => r.row);
+    };
+    expect(rowsOf("")).toEqual([6, 7]);
+    expect(rowsOf("All items")).toEqual([7, 8]);
+  });
+});
+
+describe("Web GUI, without a browser", () => {
+  test("REG-webgui-1: SAP's session cookie names a tab's system only when it is the only one for the address (7dfabb3)", async () => {
+    const page = (names: string[]) => ({ context: () => ({ cookies: async () => names.map((name) => ({ name, value: "x" })) }) }) as never;
+    expect(await cookieIdentity(page(["SAP_SESSIONID_S4H_300", "sap-usercontext"]), "https://sap.test/")).toEqual({ system: "S4H", client: "300" });
+    expect(await cookieIdentity(page(["SAP_SESSIONID_S4H_300", "SAP_SESSIONID_ECC_100"]), "https://sap.test/")).toEqual({});
+    expect(await cookieIdentity(page([]), "https://sap.test/")).toEqual({});
+  });
+});
+
+describe.skipIf(!CHROME)("Web GUI", () => {
+  test("REG-webgui-1: a logon tab was named after another tab's system from SAP's session cookie ('S4H (300)', live 2026-11-23; 7dfabb3)", async () => {
+    const logon = `<!doctype html><html><body><form name="loginForm"><input id="sap-user" name="sap-user"><input type="password" id="sap-password" name="sap-password"></form>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:''}"></div></body></html>`;
+    const site = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(logon, { headers: { "content-type": "text/html", "set-cookie": "SAP_SESSIONID_S4H_300=abc; Path=/" } }),
+    });
+    const dir = await mkdtemp(join(tmpdir(), "contract-logon-"));
+    try {
+      const context = await chromium.launchPersistentContext(dir, { executablePath: CHROME as string, args: ["--remote-debugging-port=0", "--no-sandbox"] });
+      try {
+        const tab = context.pages()[0] ?? (await context.newPage());
+        await tab.goto(new URL("/sap/bc/gui/sap/its/webgui?sap-client=100", site.url).href);
+        expect((await context.cookies()).map((c) => c.name)).toContain("SAP_SESSIONID_S4H_300");
+        const [port] = (await readFile(join(dir, "DevToolsActivePort"), "utf8")).split("\n");
+        const found = await webguiSurface({ SAP_CHROME_CDP: `http://127.0.0.1:${port}` }).discover();
+        const info = found.find((s) => s.url?.includes("/sap/bc/gui/sap/its/webgui"));
+        expect(info).toBeDefined();
+        expect(info?.system).toBeUndefined();
+        expect(info?.client).toBe("100");
+      } finally {
+        await disconnectChrome();
+        await context.close();
+      }
+    } finally {
+      site.stop(true);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("REG-webgui-2: a value help filter drawn twice while the S/4HANA 2025 dialog draws was listed twice (962d772)", async () => {
+    const o = await openWebGui(ORDER_EN, "display");
+    try {
+      const sid = "{ModalNo:1,SID:'wnd[1]/usr/subSEARCH/shlpMATNR',Type:'GuiSearchHelpHeaderItem',LabelledBy:'Material'}";
+      const filter = `<div lsdata="{0:'x',20:${sid}}"><input value="M-0*"></div>`;
+      await o.page.evaluate((markup) => {
+        const p = document.createElement("div");
+        p.innerHTML = markup;
+        document.body.append(p);
+      }, `<div ct="PW" id="P2" lsdata="{0:'x',5:{ModalNo:1,SID:'wnd[1]',Type:'GuiModalWindow'}}"><span class="urPWTitleText">Material</span>${filter}${filter}</div>`);
+      const view = (await o.driver.look({ compact: false })).split("\n");
+      expect(view.filter((l) => l.startsWith("wnd[1]/usr/subSEARCH/shlpMATNR  field"))).toEqual(['wnd[1]/usr/subSEARCH/shlpMATNR  field  Material = "M-0*"  (edit)']);
+    } finally {
+      await o.close?.();
+    }
+  }, 30_000);
+});

@@ -252,7 +252,35 @@ for DIAG traffic, and `test/fakes.ts` for a surface in memory). Include:
 - golden views of a few typical screens (a form, a table, a popup, a tree);
 - tests for `assess` on every kind of control, including the ones that must
   be refused with `SAP_WRITE=off`;
-- a record and replay round trip.
+- a record and replay round trip;
+- a fixture for the contract suite (below).
+
+#### Add a method fixture to the contract suite
+
+`test/contract/` runs one set of business expectations against every method.
+Read [test/contract/README.md](test/contract/README.md) first. To add a method:
+
+1. Write `test/contract/methods/<method>.ts`. It builds the screens of
+   `test/contract/scenario.ts` in the form your reader receives them
+   (facts, traffic, a page), at each `Place`: `entry`, `display`,
+   `filtered` and `popup`. It also answers Enter and the popup's No, as SAP
+   would. Its `open` returns your real driver on that fake, and `sent()`
+   lists what reached the fake. Its `ids` say how your method names the
+   scenario's fields and tables. Put no real SAP data in it.
+2. Add `test/contract/<method>.test.ts`. It calls `contract(<fixture>)`, then
+   tests the cases only your method has. Skip a fixture that needs
+   something missing (a browser) with `skip`, and say why.
+3. When an expectation fails, either fix the bug or record why in
+   `differences`. Use `differs` for a difference that is by nature or on
+   purpose. Use `todo` for a gap left for later. Give each one a `check`
+   of what the method does today.
+4. Add the fixture to `FIXTURES` in `test/contract/matrix.ts`, then run
+   `UPDATE_MATRIX=1 bun test test/contract/matrix.test.ts` and review the
+   matrix it writes.
+
+When you fix a wrong answer the product gave, add a named test
+(`REG-<method>-<n>`) to `test/contract/regressions.test.ts` unless the fix
+already has its own test.
 
 ### 7. Docs
 
