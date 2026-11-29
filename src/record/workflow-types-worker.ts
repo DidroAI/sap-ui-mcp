@@ -1,12 +1,15 @@
-// Loaded only while saving an MCP workflow. The JS compiler runs on every
+// Loaded only while checking an MCP workflow. The JS compiler runs on every
 // platform the server ships on, including a Desktop bundle built on Linux.
 import { parentPort, workerData } from "node:worker_threads";
+import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CompilerOptions } from "typescript";
+import { staticProblems } from "./code-checks.js";
 import { ts } from "./workflow-compiler.js";
 import { workflowDiagnostics } from "./workflow-diagnostics.js";
+import type { CheckJob } from "./workflow-types.js";
 
 const sourceTree = import.meta.url.endsWith(".ts");
 const sdkFile = (entry: string) => fileURLToPath(new URL(`../${entry}${sourceTree ? ".ts" : ".d.ts"}`, import.meta.url));
@@ -27,8 +30,44 @@ const options: CompilerOptions = {
   },
 };
 
-/** Check the submitted file in memory, even when its library lives outside
- * the package tree. Only the installed SDK supplies its imports and types. */
+// What the compiler may read: the workflow in memory, this package's own files (src/ or dist/, with the
+// bundled TypeScript library), and declarations in the node_modules folders this package resolves from
+// (@types/node, the SDK's dependencies, TypeScript's library in the source tree). An import of any other
+// path does not resolve (TS2307), so no diagnostic can quote another file's text.
+const caseless = !ts.sys.useCaseSensitiveFileNames;
+const norm = (path: string) => {
+  const p = resolve(path).replaceAll("\\", "/");
+  return caseless ? p.toLowerCase() : p;
+};
+const real = (path: string) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
+const folders = (dirs: string[]) => [...new Set(dirs.flatMap((d) => [d, real(d)]).map((d) => `${norm(d).replace(/\/$/, "")}/`))];
+const own = fileURLToPath(new URL("../", import.meta.url));
+const lookup: string[] = [];
+for (let dir = dirname(own); ; dir = dirname(dir)) {
+  if (basename(dir) !== "node_modules") lookup.push(join(dir, "node_modules"));
+  if (dirname(dir) === dir) break;
+}
+const ownFolders = folders([own, dirname(ts.getDefaultLibFilePath(options))]);
+const moduleFolders = folders(lookup);
+const DECLARATION = /\.d\.[cm]?ts$|\/package\.json$/;
+// The workflow itself, and the package's package.json (the compiler reads its module type).
+const files = new Set([norm(virtualFile), ...[join(own, "..", "package.json")].flatMap((p) => [norm(p), norm(real(p))])]);
+
+function readable(name: string): boolean {
+  const f = norm(name);
+  if (files.has(f)) return true;
+  if (!f.includes("/node_modules/") && ownFolders.some((d) => f.startsWith(d))) return true;
+  return DECLARATION.test(f) && moduleFolders.some((d) => f.startsWith(d));
+}
+
+/** Check the workflow text in memory, even when its library lives outside
+ * the package tree. The compiler reads only what `readable` allows. */
 function workflowTypeProblems(code: string, inputNames?: string[], outputNames?: string[]): string[] {
   const file = ts.createSourceFile(virtualFile, code, options.target!, true);
   const directives = ts.getLeadingCommentRanges(code, 0) ?? [];
@@ -42,7 +81,11 @@ function workflowTypeProblems(code: string, inputNames?: string[], outputNames?:
     return ["Use types exported by the SDK. Workflow files cannot reference external declarations with a triple-slash directive."];
   const host = ts.createCompilerHost(options);
   const getSourceFile = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, ...args) => name === virtualFile ? file : getSourceFile(name, ...args);
+  const fileExists = host.fileExists.bind(host);
+  const readFile = host.readFile.bind(host);
+  host.getSourceFile = (name, ...args) => (name === virtualFile ? file : readable(name) ? getSourceFile(name, ...args) : undefined);
+  host.fileExists = (name) => readable(name) && fileExists(name);
+  host.readFile = (name) => (readable(name) ? readFile(name) : undefined);
   const program = ts.createProgram([virtualFile], options, host);
   const diagnostics = [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)];
   const problems = diagnostics.map(diagnostic => {
@@ -54,5 +97,5 @@ function workflowTypeProblems(code: string, inputNames?: string[], outputNames?:
   return problems.concat(workflowDiagnostics(file, program.getTypeChecker(), fixtures, inputNames, outputNames));
 }
 
-const { code, inputNames, outputNames } = workerData as { code: string; inputNames?: string[]; outputNames?: string[] };
-parentPort!.postMessage(workflowTypeProblems(code, inputNames, outputNames));
+const job = workerData as CheckJob;
+parentPort!.postMessage(job.task === "static" ? staticProblems(job.code) : workflowTypeProblems(job.code, job.inputNames, job.outputNames));

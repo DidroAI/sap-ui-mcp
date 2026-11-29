@@ -89,6 +89,13 @@ export function expected(s: Step): string[] {
   return out;
 }
 
+/**
+ * Recording text on one line, for a comment (`//`, `'`) or another place a line break would end: every
+ * control character and line separator a parser or an editor may break a line on becomes a space.
+ * A recording comes from anyone; its text must never become a statement of an export.
+ */
+export const oneLine = (text: string): string => text.replace(/\r\n|[\x00-\x1f\x7f\x85\u2028\u2029]/g, " ");
+
 /** `${order}` as people write a placeholder: `<order>`. */
 export const human = (text: string) => text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "<$1>");
 

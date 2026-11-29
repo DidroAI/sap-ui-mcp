@@ -56,6 +56,18 @@ change the tools or the view format.
 
 - In extension mode, the side panel learns the agent's name when the client
   connects: the server log's confirm note no longer replaced that handler.
+- Exports quote recording text. A note, name, id or value with a lone CR,
+  U+2028 or a quote, or a capture pattern that opens a comment, no longer
+  becomes a statement of the `.sap.ts`, `.spec.ts` or `.vbs` file. A pattern
+  that cannot be a `/.../` literal is written `new RegExp("...")`.
+- Workflow code checks read the code with TypeScript's parser, at the save and
+  again before each run: a CR in a comment, a division after `n++` or a
+  computed key no longer hides code from them. A lone CR, U+2028 or U+2029 is
+  refused. A workflow's worker gets only the guard's settings as its
+  environment, not the server's (`SAP_PASSWORD`, `SAP_VAR_*`, tokens).
+- The save-time type check reads the text that is saved, and only the SDK,
+  its declarations and TypeScript's library: an import of another file is not
+  found, and no error quotes it.
 
 ## 0.5.1
 

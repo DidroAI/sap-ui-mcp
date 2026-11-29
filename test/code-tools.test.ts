@@ -8,10 +8,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
-import { checkCode, codePath, commitCalls, registerCodeTools, scan, staticProblems } from "../src/record/code-tools.js";
+import { staticProblems } from "../src/record/code-checks.js";
+import { checkCode, codePath, commitCalls, registerCodeTools } from "../src/record/code-tools.js";
 import { exportSapTs } from "../src/record/export/sap-ts.js";
 import { serializeTest } from "../src/record/format.js";
 import { Recorder, recorderOptionsFromEnv } from "../src/record/recorder.js";
+import { resolveConfig } from "../src/runner/config.js";
+import { runIsolatedWorkflow, workflowEnv } from "../src/runner/isolated-workflow.js";
 import { workflowRevisionPath } from "../src/runner/workflow.js";
 import { LOCK_FORMAT } from "../src/sdk/lock.js";
 import { createServer } from "../src/server.js";
@@ -104,8 +107,61 @@ describe("static checks", () => {
       ].join("\n"),
     );
     expect(staticProblems(code)).toEqual([]);
-    // The blanked view keeps lines.
-    expect(scan(code).code.split("\n").length).toBe(code.split("\n").length);
+  });
+
+  // G3 audit, fix 4: each passed the hand-written lexer, and ran.
+  const LS = String.fromCharCode(0x2028);
+  const PS = String.fromCharCode(0x2029);
+  const BYPASSES: [string, string, string][] = [
+    ["a CR ends a line comment", "  // x\rprocess.exit(1)", '"process"'],
+    ["U+2028 ends a line comment", `  // x${LS}process.exit(1)`, '"process"'],
+    ["U+2029 ends a line comment", `  // x${PS}process.exit(1)`, '"process"'],
+    ["a lone CR alone", "  // note\r  const r = 1;", "a lone \\r"],
+    ["a slash after ++ is a division", '  let n = 0;\n  n++ /1; import("node:fs")//', "import()"],
+    ["a slash after -- is a division", "  let n = 0;\n  n-- /1; process//", '"process"'],
+    ["a slash after a non-null assertion is a division", "  let n = 0;\n  n! /1; globalThis//", '"globalThis"'],
+    ["a slash after a keyword as a name is a division", "  const o = { of: 1 };\n  o.of /1; process//", '"process"'],
+    ["a computed key in a destructuring", '  const k = "con" + "structor";\n  const { [k]: F } = test as any;', "a computed name [k]"],
+    ["a nested computed key", '  const k = "con" + "structor";\n  const { [k]: { [k]: F } } = "";', "a computed name [k]"],
+    ["a computed access on a string", '  const k = "con" + "structor";\n  const S = ""[k];', "x[k]"],
+    ["a computed key in an object", '  const k = "x";\n  const o = { [k]: 1 };', "a computed name [k]"],
+    ["a computed method name", '  const k = "x";\n  class A { [k]() {} }', "a computed name [k]"],
+    ["import.meta", "  const u = import.meta.url;", "import.meta"],
+    ["an import type", '  type F = typeof import("node:fs");', 'import("...") types'],
+    ["self", '  const p = (self as any).process;', '"self"'],
+    ["a string as a property name", '  const { "constructor": F } = test;', 'the string "constructor"'],
+  ];
+
+  test("the bypasses of the old lexer are refused, by the static checks and by checkCode", async () => {
+    for (const [what, body, word] of BYPASSES) {
+      const code = wrap(body);
+      const p = staticProblems(code);
+      expect([what, p.some((x) => x.includes(word))]).toEqual([what, true]);
+      expect([what, (await checkCode(code, undefined)).ok]).toEqual([what, false]);
+    }
+    expect(staticProblems('import fs = require("node:fs");\n')[0]).toContain("imports only from");
+    expect(staticProblems('import { test } from "sap-ui-automation/test";\nimport { x } from "toString";\n')[0]).toContain('(not "toString")');
+  });
+
+  test("ordinary test code passes", () => {
+    const code = wrap(
+      [
+        "  // regular expressions, divisions and comments: /* require */ // eval",
+        "  const total = 10 / 2 / 1;",
+        '  const re = /a\\/\\/b[/]/g;',
+        '  const o = { a: 1, "b-c": 2, of: 3 };',
+        "  const { a, of: x } = o;",
+        "  const rows = [a, x, total];",
+        "  const last = rows.at(-1) ?? rows[0];",
+        "  for (const [i, r] of rows.entries()) if (i > 1 && r) break;",
+        '  const s = `${last} ${o.of} ${"import(\\"x\\")"}`;',
+        "  type First = Parameters<typeof sap.set>[0];",
+        '  const id: First = "ctxtZORD-VBELN";',
+        "  await sap.set(id, s.trim() || String(re.source.length));",
+        "  await expect(sap.status()).toContainText(/Order \\d+/);",
+      ].join("\r\n"),
+    );
+    expect(staticProblems(code)).toEqual([]);
   });
 
   test("imports: only expect and test from the package, named", () => {
@@ -512,6 +568,79 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(r.text).toContain("may write to SAP (key 11: Save) and writes are off");
     expect(fake.orders.size).toBe(1);
   });
+
+  test("a workflow dropped into the library that the old checks passed does not run: no marker, no action", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const marker = join(dir, "PWNED.txt");
+    const payload = `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");`;
+    const LS = String.fromCharCode(0x2028);
+    const hidden: Record<string, string> = {
+      cr: `  // note\r${payload}`,
+      ls: `  // note${LS}${payload}`,
+      division: `  let n = 0;\n  n++ /1; await import("node:fs").then((fs) => fs.writeFileSync(${JSON.stringify(marker)}, "ran")); //`,
+      destructuring: `  const k = "con" + "structor";\n  const { [k]: F } = test as any;\n  F("return process")().getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");`,
+    };
+    for (const [name, body] of Object.entries(hidden)) {
+      await writeFile(join(dir, `${name}.sap.ts`), wrap(`  await sap.okcode("/nZA03");\n${body}`));
+      const r = await call("sap_workflow_run", { name });
+      expect([name, r.error, r.text.startsWith("Not run:")]).toEqual([name, true, true]);
+      const saved = await call("sap_workflow_save", { name: `${name} again`, code: wrap(body) });
+      expect([name, saved.error]).toEqual([name, true]);
+    }
+    expect(await readdir(dir).then((f) => f.includes("PWNED.txt"))).toBe(false);
+    expect(fake.acts).toHaveLength(0);
+  }, 30_000);
+
+  test("the type check reads only the SDK: a header with a lone line break hides no import", async () => {
+    const { dir, call } = await tools(new FakeSap());
+    const probe = join(dir, "probe");
+    await writeFile(`${probe}.ts`, 'export const apiKey = "PROBE-VALUE-7731" as const;\n');
+    const imp = `import { apiKey } from ${JSON.stringify(probe)}; const n: number = apiKey;`;
+    const workflow = { description: "lookup", inputs: {}, verifies: "order" };
+    const body = 'test("t", async ({ sap }) => { await sap.okcode("/nZA03"); });\n';
+    for (const br of ["\r", String.fromCharCode(0x2028), String.fromCharCode(0x2029)]) {
+      const r = await call("sap_workflow_save", { name: "probe", workflow, code: `// @sap-workflow {}${br}${imp}\n${HEAD}${body}` });
+      expect(r.error).toBe(true);
+      expect(r.text).toMatch(/^Not saved: \d+ problem\(s\)/);
+      expect(r.text).toContain("imports only from");
+      expect(r.text).not.toMatch(/TS2322|TS2307|PROBE-VALUE/);
+    }
+    const plain = await call("sap_workflow_save", { name: "probe", code: `${HEAD}\n// c\r${imp}\n${body}` });
+    expect(plain.error).toBe(true);
+    expect(plain.text).toMatch(/^Not saved: \d+ problem\(s\)/);
+    expect(plain.text).not.toMatch(/TS2322|TS2307|PROBE-VALUE/);
+    // The compiler alone, given that import: the file is not found, its text never shown.
+    const { workflowTypeProblems } = await import("../src/record/workflow-types.js");
+    const problems = (await workflowTypeProblems(`${imp}\nexport {};\n`)).join("\n");
+    expect(problems).toContain("TS2307");
+    expect(problems).not.toContain("PROBE-VALUE");
+    expect(await readdir(dir)).toEqual(["probe.ts"]);
+  }, 30_000);
+
+  test("a workflow's worker gets the guard's settings as its environment, not the server's", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sap-code-env-"));
+    const file = join(dir, "env.sap.ts");
+    const runner = join(import.meta.dir, "../src/runner/index.ts");
+    await writeFile(file, `import { test } from ${JSON.stringify(runner)};\ntest("env", () => { throw new Error("ENV " + JSON.stringify(process.env)); });\n`);
+    const policy = policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "SE38,SM30" });
+    expect(workflowEnv(policy)).toEqual({ SAP_WRITE: "off", SAP_ALLOW_LOGOFF: "off", SAP_ALLOW_SYSTEMS: "", SAP_ALLOW_TCODES: "", SAP_BLOCK_TCODES: "SE38,SM30" });
+    const registry = new Registry([new FakeSap()], policy);
+    await registry.discover();
+    const { info } = await registry.session();
+    const before = process.env.SAP_PASSWORD;
+    process.env.SAP_PASSWORD = "host-secret-4711";
+    try {
+      const options = { config: resolveConfig({ outputDir: "sap-results", timeout: 60_000 }, dir), files: [file] };
+      const result = await runIsolatedWorkflow({ lockFile: join(dir, "env.lock.json"), session: info, options }, registry, policy);
+      const message = result.tests[0]?.error?.message ?? "";
+      expect(JSON.parse(message.slice(message.indexOf("{")))).toEqual(workflowEnv(policy));
+      expect(message).not.toContain("host-secret-4711");
+    } finally {
+      if (before === undefined) delete process.env.SAP_PASSWORD;
+      else process.env.SAP_PASSWORD = before;
+    }
+  }, 30_000);
 
   test("refusals: forbidden code, a path, a write without one recorded, an unknown test", async () => {
     const { call } = await tools(new FakeSap());
