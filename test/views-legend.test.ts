@@ -105,3 +105,73 @@ describe("DIAG: a table's or grid's columns, inline in its line, said once per v
     expect(diagColumns(grid)?.head).toBe("r3  grid CONTAINER (shell 7)  52 rows, 30 columns: ");
   });
 });
+
+describe("DIAG: a window's menu, keys and toolbar said once while they stay the same on a visit to a screen", () => {
+  const keys = "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)";
+  const toolbar = "toolbar: Display document flow (F5) | Status overview (Ctrl+F12) | Display sales summary (Shift+F7) | Display sold-to party (F6)";
+  const menu = 'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")';
+  const view = (o: { keys?: string; field?: string; screen?: string; popup?: boolean } = {}) =>
+    [
+      `TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN ${o.screen ?? "4001"}  SYSTEM XYZ (100)  USER TESTER  MODE 0`,
+      'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
+      menu,
+      ...(o.popup ? ["(behind the popup: its keys and toolbar are left out)"] : [o.keys ?? keys, toolbar]),
+      `r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="${o.field ?? "100"}"`,
+      ...Array.from({ length: 10 }, (_, i) => `r${i + 1}  Field ${i}  F-${i}@17="${i}"`),
+      ...(o.popup ? ['WINDOW 1 popup  "Information"  SAPLSPO1 0200  at r6 c25  area 6x46', "keys: Continue (Enter) | Cancel (F12) | Help (F1) | Print (Ctrl+P) | Find (Ctrl+F) | Find next (Ctrl+G)", 'r0  SPOP-TEXTLINE1@6="Saved"'] : []),
+    ].join("\n");
+  test("a second whole view of the screen says they are as listed before; the fields are all there", () => {
+    const views = new Views("diff");
+    expect(views.present("s", view(), true)).toContain(keys);
+    const again = views.present("s", view(), true).split("\n");
+    expect(again.slice(2, 5)).toEqual(["menu: as listed before", "keys: as listed before", "toolbar: as listed before"]);
+    expect(again).toContain('r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="100"');
+  });
+  test("keys that changed are given whole, and as listed before means the last ones given", () => {
+    const views = new Views("diff");
+    const other = keys.replace(" | Header (Shift+F4)", " | Save (Ctrl+S)");
+    views.present("s", view(), true);
+    expect(views.present("s", view({ keys: other }), true)).toContain(other);
+    // The first keys again: listed two views ago, not last, so given whole.
+    expect(views.present("s", view(), true)).toContain(keys);
+  });
+  test("another screen in between, and they come whole again", () => {
+    const views = new Views("diff");
+    views.present("s", view(), true);
+    views.present("s", view({ screen: "0102" }), true);
+    expect(views.present("s", view(), true)).toContain(keys);
+  });
+  test("a popup's keys are its own: given whole the first time", () => {
+    const views = new Views("diff");
+    views.present("s", view(), true);
+    const popup = views.present("s", view({ popup: true }), true);
+    expect(popup).toContain("menu: as listed before");
+    expect(popup).toContain("keys: Continue (Enter) | Cancel (F12)");
+  });
+  test("a diff compares them as the lines they stand for", () => {
+    const views = new Views("diff");
+    views.present("s", view(), true);
+    const d = views.present("s", view({ field: "250" }));
+    expect(d).toStartWith("CHANGED 1 of");
+    expect(d).toContain('~ r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="250"');
+    expect(d).not.toContain("keys");
+    expect(legendsOf(view(), view().replace(keys, "keys: as listed before"))).toBe(view());
+  });
+  test("a diff is weighed against the whole view, not the shorter one with its hints", () => {
+    // Most fields change: the diff is under 60% of the view with its keys, over 60% of the view without them.
+    const wide = (v: string) =>
+      [
+        "TRANSACTION FB50  PROGRAM SAPMF05A  SCREEN 1001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
+        'WINDOW 0  "Enter G/L Account Document"  area 26x185',
+        menu,
+        keys,
+        toolbar,
+        ...Array.from({ length: 5 }, (_, i) => `r${i}  Field ${i}  F-${i}@17="${i < 4 ? v : "same"}"`),
+      ].join("\n");
+    const views = new Views("diff");
+    views.present("s", wide("a"));
+    const next = views.present("s", wide("b"));
+    // 207 characters of diff: 33% of the whole view, 62% of it with menu, keys and toolbar as listed before.
+    expect(next).toStartWith("CHANGED 4 of");
+  });
+});

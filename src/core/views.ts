@@ -57,7 +57,7 @@ const KEPT = 3;
 export class Views {
   private bySession = new Map<string, string[]>();
   /** Per session: the long hints given on the screen it is on (`hintsOnce`). */
-  private hints = new Map<string, { screen: string; seen: Set<string> }>();
+  private hints = new Map<string, HintMemory>();
 
   constructor(readonly mode: ViewMode = "diff") {}
 
@@ -87,7 +87,9 @@ export class Views {
     // Said once per screen, in what the agent is given: a batch reads the screen several times, and a hint
     // used up by a read the agent never saw came out short the first time (live 2026-11-23).
     let memory = this.hints.get(session);
-    if (!memory) this.hints.set(session, (memory = { screen: "", seen: new Set() }));
+    if (!memory) this.hints.set(session, (memory = { screen: "", seen: new Set(), chrome: new Map() }));
+    // The diff is weighed against the view with its hints: shortening the whole view must not make an answer longer.
+    const complete = view;
     view = hintsOnce(view, memory);
     const kept = this.bySession.get(session) ?? [];
     let answer = view;
@@ -104,7 +106,7 @@ export class Views {
         // Columns said "as listed before" compare as the legend they stand for: else the diff printed the
         // whole old legend as removed (VA02, ME21N, FB50, live 2026-11-25) and came out longer than the view.
         const d = diffViews(prev, legendsOf(prev, view), "", closed);
-        if (d.text.length <= view.length * WORTH_IT) answer = d.text;
+        if (d.text.length <= complete.length * WORTH_IT) answer = d.text;
         break;
       }
       if (answer === view) answer = fioriPopupFirst(view);
@@ -126,7 +128,13 @@ export function legendsOf(prev: string, view: string): string {
   const legends = new Map<string, string>();
   const inline = new Map<string, string>();
   let table = "";
+  // DIAG: each window's menu, keys and toolbar lines.
+  const chrome = new Map<string, string>();
+  let window = "0";
   for (const line of prev.replace(/^[~+=-] /gm, "").split("\n")) {
+    window = /^WINDOW (\S+)/.exec(line)?.[1] ?? window;
+    const kind = chromeOf(line);
+    if (kind && line !== `${kind}: ${LISTED}`) chrome.set(`${window} ${kind}`, line);
     const diag = diagColumns(line);
     if (diag) {
       if (diag.legend !== LISTED) inline.set(`diag ${id(line)}`, diag.legend);
@@ -141,9 +149,13 @@ export function legendsOf(prev: string, view: string): string {
     if (legend && legend !== "as listed before" && table) legends.set(table, legend);
   }
   table = "";
+  window = "0";
   return view
     .split("\n")
     .map((line) => {
+      window = /^WINDOW (\S+)/.exec(line)?.[1] ?? window;
+      const kind = chromeOf(line);
+      if (kind && line === `${kind}: ${LISTED}`) return chrome.get(`${window} ${kind}`) ?? line;
       const diag = diagColumns(line);
       if (diag) {
         const cols = diag.legend === LISTED ? inline.get(`diag ${id(line)}`) : undefined;
@@ -164,6 +176,22 @@ export function legendsOf(prev: string, view: string): string {
 /** What a table's or a grid's columns become when they were listed before on the same visit to a screen. */
 const LISTED = "as listed before";
 
+/** What `hintsOnce` keeps of a session: the screen it is on, the hints said there, and each window's menu, keys and toolbar line said last. */
+export interface HintMemory {
+  screen: string;
+  seen: Set<string>;
+  chrome?: Map<string, string>;
+}
+
+/**
+ * A DIAG window's menu bar, keys, toolbar or greyed-out keys line
+ * (src/diag/view.ts windowLines): its kind, "menu", "keys", "toolbar" or
+ * "greyed out".
+ */
+function chromeOf(line: string): string | undefined {
+  return /^(menu|keys|toolbar|greyed out)(?=: | \(SAP does not offer)/.exec(line)?.[1];
+}
+
 /**
  * The compact view with its long hints said once per visit to a screen: a
  * list's explanation of its row numbers (480 characters), and the columns
@@ -174,13 +202,17 @@ const LISTED = "as listed before";
  * a table's or grid's columns, while they are the same, are "as listed
  * before". Another screen, and the hints come again.
  */
-export function hintsOnce(text: string, memory: { screen: string; seen: Set<string> }): string {
+export function hintsOnce(text: string, memory: HintMemory): string {
   const lines = text.split("\n");
   const head = /^TRANSACTION (\S*)\s+PROGRAM (\S*)\s+SCREEN (\S*)/.exec(lines[0] ?? "");
   if (!head) return text;
   const screen = head.slice(1).join("/");
-  if (memory.screen !== screen) memory.seen.clear();
+  if (memory.screen !== screen) {
+    memory.seen.clear();
+    memory.chrome?.clear();
+  }
   memory.screen = screen;
+  let window = "0";
   const first = (key: string) => {
     if (memory.seen.has(key)) return false;
     memory.seen.add(key);
@@ -189,6 +221,15 @@ export function hintsOnce(text: string, memory: { screen: string; seen: Set<stri
   let table = "";
   return lines
     .map((line) => {
+      window = /^WINDOW (\S+)/.exec(line)?.[1] ?? window;
+      // DIAG: a window's menu bar, keys and toolbar, as the agent was given them last on this visit (chromeOf).
+      const chrome = chromeOf(line);
+      if (chrome && memory.chrome) {
+        const key = `${window} ${chrome}`;
+        const same = memory.chrome.get(key) === line;
+        memory.chrome.set(key, line);
+        return same && line.length > 80 ? `${chrome}: ${LISTED}` : line;
+      }
       if (/^\S+ {2}(?:table|grid) {2}/.test(line)) table = line.split("  ")[0] ?? "";
       // A table control's columns on a line of their own, under its line (ME21N: 700 characters).
       const legend = /^( +)columns: (.+)$/.exec(line);
