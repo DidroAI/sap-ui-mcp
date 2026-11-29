@@ -176,8 +176,12 @@ for a person to review.
 
 ### Save a successful lookup after the fact
 
+For a library workflow, the test runner supplies the selected session through the
+`sap` fixture. Import `test` and `expect` from `sap-ui-automation/test`.
+The `sap-ui-workflow-authoring` skill walks an agent through writing and checking this file.
+
 On the MCP server that performed the lookup, call `sap_history` with
-`{"session":"<id>"}`. Review each action alongside its landing
+`{"session":"<id>","includeSdk":true}`. Review each SDK statement alongside its landing
 screen, popup, SAP message or dispatch error. Write the steps that led to the
 requested order, replace the recorded number with an input, and assert the
 overview and the order number.
@@ -191,7 +195,7 @@ test("Display sales order", async ({ sap, input }) => {
   await sap.okcode("/nVA03");
   await sap.set("ctxtVBAK-VBELN", order);
   await sap.key("Enter");
-  await expect(sap).toHaveTitle(`Display Standard Order ${order}: Overview`);
+  await expect(sap).toHaveTitle(/Overview/);
   await expect(sap.field("ctxtVBAK-VBELN")).toHaveValue(order);
 });
 ```

@@ -791,7 +791,7 @@ describe("exports", () => {
       expect(k).toContain("await expect(sap).toContainText(cust);");
       // Type-checked as the repository is, against the SDK's own types.
       await writeFile(join(gen, "tsconfig.json"), JSON.stringify({ extends: "../../tsconfig.json", include: [], files }));
-      const tsc = Bun.spawnSync([join(import.meta.dir, "../node_modules/.bin/tsc"), "-p", join(gen, "tsconfig.json")], { stdout: "pipe", stderr: "pipe" });
+      const tsc = Bun.spawnSync(["node", join(import.meta.dir, "../node_modules/typescript-build/bin/tsc"), "-p", join(gen, "tsconfig.json")], { stdout: "pipe", stderr: "pipe" });
       expect(`${tsc.stdout.toString()}${tsc.stderr.toString()}`).toBe("");
       expect(tsc.exitCode).toBe(0);
       // Run by the test runner itself, on a fake SAP with writes on: the popup does not come again, the order is created anew.

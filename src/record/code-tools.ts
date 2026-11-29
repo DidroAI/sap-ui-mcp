@@ -462,8 +462,8 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
 
   server.registerTool("sap_library", {
     title: "Find saved TypeScript workflows",
-    description: "Use when a task may already have a saved workflow. Search by task or input, or omit the query to browse. Inspect by name for editable TypeScript and verification status. Pass the chosen name and variables to sap_workflow_run.",
-    inputSchema: { query: z.string().optional(), name: z.string().optional() },
+    description: "Use to find a reusable workflow for a task or inspect its TypeScript, inputs and verification status.",
+    inputSchema: { query: z.string().optional().describe("Search names and metadata by keywords. Omit to browse all workflows."), name: z.string().optional().describe("Exact workflow name to inspect its source and verification status.") },
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, a => answer(async () => {
     const dir = recorder.options.dir;
@@ -483,6 +483,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       throw e;
     });
     const matches: string[] = [];
+    let hasWorkflows = false;
     const terms = (a.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
     for (const file of files.filter(f => f.isFile() && f.name.endsWith(CODE_SUFFIX)).map(f => f.name).sort()) {
       const name = file.slice(0, -CODE_SUFFIX.length);
@@ -490,6 +491,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       try { codePath(dir, name); } catch { continue; }
       const src = await readRegular(join(dir, file)).catch(() => undefined);
       if (src === undefined) continue;
+      hasWorkflows = true;
       let summary: string;
       try {
         const spec = workflowOf(src);
@@ -500,18 +502,19 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       if (!terms.every(t => (name + " " + summary).toLowerCase().includes(t))) continue;
       matches.push(`${name}: ${summary} ${await verification(join(dir, file), src)}`);
     }
-    return text(matches.join("\n") || "No matching scripts. Try a shorter query or omit it to list all.");
+    if (!hasWorkflows) return text("The workflow library is empty. Continue the task with sap_look and sap_act.");
+    return text(matches.join("\n") || "No matching workflows. Try fewer keywords or omit the query to browse.");
   }));
 
   server.registerTool(
     "sap_workflow_save",
     {
       title: "Save a reusable SAP workflow",
-      description: `Use when asked to keep a successful task for reuse or edit a saved workflow. Review sap_history, write TypeScript with named inputs and a result assertion, then save it here. Saving checks the code without running it. ${DESCRIPTION_RISK}`,
+      description: `Use to save a completed task as a reusable TypeScript workflow or update an existing one. Type-checks the code against the SDK before storing it.`,
       inputSchema: {
-        name: z.string().min(1).describe("the test's name, as the recording's (never a path)"),
-        code: z.string().min(1).describe("Editable *.sap.ts. In async ({ sap, input }), read input('order'). Assert with await expect(sap).toHaveTitle(...) and await expect(sap.field(id)).toHaveValue(order)."),
-        workflow: workflowSpec.optional().describe("Embed this discoverable contract in the file. inputs maps required string names to descriptions."),
+        name: z.string().min(1).describe("Workflow name (never a path). An existing name updates that workflow."),
+        code: z.string().min(1).describe("Editable .sap.ts module. Example: import { test, expect } from \"sap-ui-automation/test\"; test('lookup', async ({ sap, input }) => { const order = input('order'); await sap.okcode('/nVA03'); await sap.set('<observed entry field>', order); await sap.key('Enter'); await expect(sap.field('<observed result field>')).toHaveValue(order); });"),
+        workflow: workflowSpec.optional().describe("For input('order'), include description, inputs: {order: 'Sales order number'}, and verifies here or in the @sap-workflow header. Every declared input is a required string."),
         source: z.object({ session: z.string(), lastSteps: z.number().int().positive().max(200), digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional().describe("The source object returned by sap_history or a sap_record draft with lastSteps. Attach the reviewed actions without running SAP."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -528,10 +531,13 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
         const spec = workflowOf(code);
         const check = await checkCode(code, await recordingOf(a.name));
         if (!check.ok) return fail(`Not saved: ${check.problems.length} problem(s).\n${check.problems.map((p) => `- ${p}`).join("\n")}\nChecked: ${check.checked.join(", ")}.`);
+        const { workflowTypeProblems } = await import("./workflow-types.js");
+        const problems = await workflowTypeProblems(a.code, spec && Object.keys(spec.inputs));
+        if (problems.length) return fail(`Not saved. Fix the TypeScript in the submitted code:\n${problems.join("\n")}`);
         await mkdir(recorder.options.dir, { recursive: true });
         if (a.source) {
           const selected = selectedHistory(a.source.session, await history(a.source.session), a.source.lastSteps);
-          if (selected.digest !== a.source.digest) return fail("Recent actions changed. Review a new draft with sap_record before saving its source.");
+          if (selected.digest !== a.source.digest) return fail("Recent actions changed. Review sap_history on the same session and pass its new source reference.");
           const evidence = JSON.stringify(selected, null, 2);
           await ensurePrivateDirectory(stateDir);
           await atomicWrite(workflowRevisionPath(path, code) + "-" + selected.digest + ".actions.json", evidence);
@@ -539,7 +545,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
         await atomicWrite(path, code);
         const inputs = Object.keys(spec?.inputs ?? {});
         const run = { name: a.name, ...(inputs.length ? { variables: Object.fromEntries(inputs.map(key => [key, `<${key}>`])) } : {}) };
-        return text(`Saved ${path}. Checked: ${check.checked.join(", ")}. Not type-checked against the SDK. Run it with sap_workflow_run ${JSON.stringify(run)}.`);
+        return text(`Saved ${path}. Checked: ${check.checked.join(", ")}. Type-checked against the SDK. Run it with sap_workflow_run ${JSON.stringify(run)}.`);
       }),
   );
 
@@ -547,10 +553,10 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
     "sap_workflow_run",
     {
       title: "Run a saved SAP workflow",
-      description: `Use to run a workflow chosen from sap_library. Supply its name, the target session and the required string inputs in variables. Runs under the server’s SAP write policy. Returns pass or fail with diagnostics on failure. ${DESCRIPTION_RISK}`,
+      description: `Use to run a saved workflow with new inputs. Reports pass or fail. SAP actions follow the configured write policy. ${DESCRIPTION_RISK}`,
       inputSchema: {
-        name: z.string().min(1).describe("the test's name, as saved"),
-        variables: z.record(z.string(), z.string()).optional(),
+        name: z.string().min(1).describe("Saved workflow name from sap_library."),
+        variables: z.record(z.string(), z.string()).optional().describe("Supply every required input listed by sap_library as a string. Preserve leading zeros."),
         session: z.string().optional().describe("session from sap_sessions; default: the active one"),
       },
       annotations: { readOnlyHint: false, destructiveHint: mayDestroy(policy), openWorldHint: false },

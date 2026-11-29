@@ -114,6 +114,8 @@ describe("code lines", () => {
     bunExpect(codeOf({ do: "set", id: "grid", row: 0, col: "X", value: "1" })).toBe('await sap.set("grid", "1", {"row":0,"col":"X"});');
     bunExpect(codeOf({ do: "check", id: "c", value: false })).toBe('await sap.check("c", false);');
     bunExpect(codeOf({ do: "check", id: "c", value: true })).toBe('await sap.check("c");');
+    bunExpect(codeOf({ do: "check", id: "c", timeout: 30 })).toBe('await sap.check("c", true, {"timeout":30});');
+    bunExpect(codeOf({ do: "combo", id: "c", key: 1 })).toBe('await sap.act({"do":"combo","id":"c","key":1});');
     bunExpect(callOf({ do: "grid", id: "g", row: 1, col: "VBELN", how: "double" })).toBe('sap.act({"do":"grid","id":"g","row":1,"col":"VBELN","how":"double"})');
     bunExpect(codeOf({ do: "key", key: "Enter" })).toBe('await sap.key("Enter");');
   });

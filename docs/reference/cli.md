@@ -67,7 +67,7 @@ Sets up the coding agents on this machine, the way `npx skills add` does
 for skills, but with both parts:
 
 - the MCP server, as `sap-ui-automation`, in each agent's MCP config;
-- the skills `sap-ui-automation` and `sap-ui-automation-cli`, in each
+- the skills `sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup` and `sap-ui-workflow-authoring`, in each
   agent's skills folder, so the agent uses one when a task matches it.
 
 In a terminal it asks which agents to set up: the ones found come first,

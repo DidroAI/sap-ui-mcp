@@ -6,7 +6,19 @@ change the tools or the view format.
 
 ## Unreleased
 
+### Added
+
+- `sap_history` shows recent actions and their observed outcomes. Request
+  `includeSdk` to see the corresponding TypeScript statement for each action.
+- Workflow saves check SDK types and named inputs before replacing a library
+  entry. The new workflow authoring skill shows how to turn a successful run
+  into an editable, parameterized test.
+
 ### Changed
+
+- Discover editable workflows with `sap_library`, save with `sap_workflow_save`
+  and execute with `sap_workflow_run`. Existing clients can use the previous tool names.
+- Installation and connection troubleshooting have a dedicated setup skill.
 
 - The product is now called SAP UI MCP, and the repository is
   DidroAI/sap-ui-mcp. The npm package, the commands, the skills and the MCP

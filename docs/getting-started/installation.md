@@ -28,7 +28,7 @@ Pick your client below. Each one names the server `sap-ui-automation`.
 Desktop, Cursor, Windsurf, VS Code, GitHub Copilot CLI, Gemini CLI, OpenCode,
 Kiro, Zed, Goose, Amp and [more](../reference/cli.md#the-agents)), asks
 which to set up (the ones found are ticked), and gives each one the server
-and the skills `sap-ui-automation` and `sap-ui-automation-cli`. It never
+and the skills `sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup` and `sap-ui-workflow-authoring`. It never
 replaces an existing `sap-ui-automation` entry (with `--extension` it only
 adds `SAP_BROWSER=extension` to it).
 
@@ -101,9 +101,8 @@ to the current project only. Check it with `claude mcp get sap-ui-automation`, o
 in a session. Claude Code asks in interactive sessions; in `claude -p` a
 write under `confirm` does not run unless a hook answers.
 
-The **plugin** brings the server and two skills: `sap-ui-automation`, which teaches
-the agent how to work in SAP transactions with the tools, and `sap-ui-automation-cli`,
-the same work from the shell with the CLI. From your shell, the same is
+The **plugin** includes the server and four skills. Use `sap-ui-automation` for MCP screen work,
+`sap-ui-automation-cli` for terminal work, `sap-ui-automation-setup` for installation and connection diagnostics, and `sap-ui-workflow-authoring` to write or repair reusable scripts. From your shell, the same is
 `claude plugin marketplace add DidroAI/sap-ui-mcp` then
 `claude plugin install sap-ui-automation@sap-ui-automation`. The plugin starts the
 server with `SAP_WRITE` from your environment (default `confirm`). Its files:

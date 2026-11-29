@@ -376,7 +376,7 @@ describe("the skills: one copy, links elsewhere", () => {
     // a new version: the copy is updated in place, the links stay
     writeFileSync(join(canonical(), "sap-ui-automation", "SKILL.md"), "older version");
     const update = setup({ verbose: true, dryRun: false, cwd, onPath: (c) => c === "claude", claude }, {}, "linux", home);
-    expect(update.lines).toContain(`✓ Claude Code: server already configured (claude mcp get sap-ui-automation); skill sap-ui-automation updated in ${sk(".claude", "skills")} (linked); skill sap-ui-automation-cli up to date in ${sk(".claude", "skills")} (linked).`);
+    expect(update.lines).toContain(`✓ Claude Code: server already configured (claude mcp get sap-ui-automation); skill sap-ui-automation updated in ${sk(".claude", "skills")} (linked); skills sap-ui-automation-cli, sap-ui-automation-setup, sap-ui-workflow-authoring up to date in ${sk(".claude", "skills")} (linked).`);
     expect(read(join(home, ".claude", "skills", "sap-ui-automation", "SKILL.md"))).toBe(shipped("sap-ui-automation"));
     expect(update.lines).toContain("  1. Restart your agent apps (a new Codex session).");
   });
@@ -387,7 +387,7 @@ describe("the skills: one copy, links elsewhere", () => {
     };
     const dir = join(home, ".kiro", "skills");
     const rs = setupSharedSkills([dir], { canonical: canonical(), dryRun: false, platform: "win32", link: fail });
-    expect(rs[1]?.states).toEqual({ "sap-ui-automation": "copied", "sap-ui-automation-cli": "copied" });
+    expect(rs[1]?.states).toEqual({ "sap-ui-automation": "copied", "sap-ui-automation-cli": "copied", "sap-ui-automation-setup": "copied", "sap-ui-workflow-authoring": "copied" });
     expect(lstatSync(join(dir, "sap-ui-automation")).isSymbolicLink()).toBe(false);
     expect(existsSync(join(dir, "sap-ui-automation", ".sap-ui-automation"))).toBe(true);
     mk(".kiro");
@@ -404,7 +404,7 @@ describe("the skills: one copy, links elsewhere", () => {
     writeFileSync(join(root, "mine", "sap-ui-automation-cli", "SKILL.md"), "---\nname: other\n---\n");
     symlinkSync(join(root, "mine", "sap-ui-automation-cli"), join(dir, "sap-ui-automation-cli"));
     const rs = setupSharedSkills([dir], { canonical: canonical(), dryRun: false, platform: "linux" });
-    expect(rs[1]?.states).toEqual({ "sap-ui-automation": "linked", "sap-ui-automation-cli": "left" });
+    expect(rs[1]?.states).toEqual({ "sap-ui-automation": "linked", "sap-ui-automation-cli": "left", "sap-ui-automation-setup": "linked", "sap-ui-workflow-authoring": "linked" });
     expect(lstatSync(join(dir, "sap-ui-automation")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(dir, "sap-ui-automation-cli"))).toBe(join(root, "mine", "sap-ui-automation-cli"));
     // removing a link never touches what it points to

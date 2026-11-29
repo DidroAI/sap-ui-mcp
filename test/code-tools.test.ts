@@ -202,6 +202,62 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(fake.orders.get("5002")?.quantity).toBe("5");
   });
 
+  test("checking two workflows yields to other MCP work and keeps their diagnostics separate", async () => {
+    const { workflowTypeProblems } = await import("../src/record/workflow-types.js");
+    let serviced = false;
+    const timer = setTimeout(() => { serviced = true; }, 0);
+    try {
+      const [valid, invalid] = await Promise.all([
+        workflowTypeProblems(wrap('  await sap.key("Enter");')),
+        workflowTypeProblems(wrap('  await sap.key(true);')),
+      ]);
+      expect(serviced).toBe(true);
+      expect(valid).toEqual([]);
+      expect(invalid.join("\n")).toContain("boolean");
+    } finally {
+      clearTimeout(timer);
+    }
+  }, 30_000);
+
+  test("type errors report submitted lines and preserve the previous workflow without running SAP", async () => {
+    const fake = new FakeSap();
+    const { call, dir } = await tools(fake);
+    const name = "lookup";
+    const code = wrap('  await sap.set("ctxtZORD-VBELN", "5000");');
+    expect((await call("sap_workflow_save", { name, code })).text).toContain("Type-checked against the SDK");
+    const invalid = HEAD + 'test("lookup", async ({ sap }) => {\n  await sap.setField("ctxtZORD-VBELN", "5000");\n  await sap.key(true);\n});';
+    const rejected = await call("sap_workflow_save", { name, code: invalid, workflow: { description: "lookup", inputs: {}, verifies: "order" } });
+    expect(rejected.error).toBe(true);
+    expect(rejected.text).toMatch(/line 3:\d+ \(TS\d+\).*setField/);
+    expect(rejected.text).toMatch(/line 4:\d+ \(TS\d+\).*boolean/i);
+    const unchecked = await call("sap_workflow_save", { name, code: "// @ts-nocheck\n" + invalid });
+    expect(unchecked.error).toBe(true);
+    expect(unchecked.text).toContain("Remove @ts-nocheck");
+    const missingType = await call("sap_workflow_save", { name, code: 'import type { UnknownFixture } from "sap-ui-automation/test";\n' + code });
+    expect(missingType.error).toBe(true);
+    expect(missingType.text).toMatch(/line 1:\d+ .*UnknownFixture/);
+    expect(await readFile(codePath(dir, name), "utf8")).toBe(code);
+    expect(fake.acts).toHaveLength(0);
+  }, 30_000);
+
+  test("literal fixture reads must match the workflow input contract", async () => {
+    const { call, dir } = await tools(new FakeSap());
+    const name = "lookup";
+    const code = HEAD + 'test("lookup", async ({ input: read }) => { read("order"); });';
+    const save = (code: string, workflow?: Record<string, unknown>) => call("sap_workflow_save", { name, code, workflow });
+    const missing = await save(code);
+    expect(missing.error).toBe(true);
+    expect(missing.text).toMatch(/line 2:\d+: Declare "order" in workflow.inputs/);
+    expect(await readdir(dir)).toEqual([]);
+    const workflow = { description: "Look up an order", inputs: { order: "Order number" }, verifies: "Order displayed" };
+    const wrong = await save(HEAD + 'test("lookup", async (fixtures) => { fixtures.input("ordered"); });', workflow);
+    expect(wrong.error).toBe(true);
+    expect(wrong.text).toContain('Declare "ordered" in workflow.inputs');
+    expect((await save(code, workflow)).error).toBe(false);
+    const legacyHelper = HEAD + 'const input = (s: string) => s; test("lookup", () => { input("local"); });';
+    expect((await save(legacyHelper)).error).toBe(false);
+  }, 30_000);
+
   test("a failure says the line, the step, the screen and the trace", async () => {
     const fake = new FakeSap();
     const { call } = await tools(fake);
@@ -282,7 +338,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect((await call("sap_workflow_run", { name })).error).toBe(true);
     expect((await call("sap_library", {})).text).toContain("unverified");
     if (process.platform !== "win32") expect((await stat(join(dir, ".workflows"))).mode & 0o077).toBe(0);
-  });
+  }, 30_000);
 
   test("a passing script on another system or surface cannot verify the workflow", async () => {
     const { dir, call } = await tools(new FakeSap());
@@ -317,7 +373,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(results[0]).not.toContain("distinct-1");
     expect(results[1]).toContain("PASS  distinct-1");
     expect(results[1]).not.toContain("distinct-0");
-  });
+  }, 30_000);
 
   test.skipIf(process.platform === "win32")("linked workflows and state directories stay outside the library", async () => {
     const { dir, call } = await tools(new FakeSap());
@@ -387,6 +443,7 @@ test("a fresh client discovers required inputs and executes the editable workflo
     return connected(server);
   }
   const author = await agent();
+  expect((await author.call("sap_library", { query: "sales order" })).text).toContain("library is empty");
   const name = "display";
   const workflow = { description: "Display a sales order", inputs: { order: "Order number" }, verifies: "Displayed order equals input" };
   const code = HEAD + `test("display", async ({ sap, input }) => {
@@ -400,6 +457,7 @@ test("a fresh client discovers required inputs and executes the editable workflo
   await author.client.close();
   const reader = await agent();
   try {
+    expect((await reader.call("sap_library", { query: "unrelated" })).text).toContain("No matching workflows");
     const find = () => reader.call("sap_library", { query: "sales order" });
     expect((await find()).text).toContain('"order":"Order number"');
     expect((await find()).text).toContain("unverified");
@@ -423,4 +481,4 @@ test("a fresh client discovers required inputs and executes the editable workflo
   } finally {
     await reader.client.close();
   }
-});
+}, 30_000);

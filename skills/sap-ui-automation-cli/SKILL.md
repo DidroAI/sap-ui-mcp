@@ -1,6 +1,6 @@
 ---
 name: sap-ui-automation-cli
-description: Works in SAP from the shell with the sap-ui-automation CLI (look, act, okcode, sessions). Opens transactions, reads and fills screens, reads ALV lists, looks up, creates or changes documents, in SAP GUI for Windows, Web GUI (SAP GUI for HTML) and Fiori, on ECC or S/4HANA. Use this skill whenever the user wants something looked up, checked, created or changed in SAP and there are no sap_* tools in your tool list but you can run shell commands, or when the user asks for the sap-ui-automation CLI. It applies even if the user names no tool or says only a transaction code (VA03, ME23N, MM03, FB03, MIGO) or a business object (sales order, purchase order, material, customer, vendor, invoice, delivery, goods receipt, Fiori app).
+description: Drives SAP screens from a shell using the sap-ui-automation CLI. Use when the user requests terminal commands or needs to perform a live SAP task through the CLI because MCP tools are unavailable.
 ---
 
 # Driving SAP screens with the `sap-ui-automation` CLI
@@ -44,7 +44,7 @@ find an id, read values or see a list.
    new screen or `CHANGED n of m lines` (`~` changed, `+` new, `-` gone,
    `=` context). `Ran k of n actions. Stopped: ...` means the list ended
    early: go on from the screen it shows with the actions that did not run.
-4. **Read the `STATUS` line.** `E`: nothing went through, correct the field
+4. **Read the `STATUS` line.** `E`: inspect the reported error and correct the field
    it names. `W`: Enter accepts it, when the warning is acceptable for the
    task. `A`: an abort. Success is the status bar line (`sbar  status  S: ...`).
 5. **Report** what you read or saved, with the document number from the
@@ -70,8 +70,8 @@ sap-ui-automation look [--full] [--diff]         the screen (file); --print prin
 sap-ui-automation look --id <id> [--rows 100-150] [--cols VBELN,NETWR]   one control whole, a range of rows
 sap-ui-automation look --id mbar | --id 'menu[2]'   the menus and their entries; one menu whole
 sap-ui-automation act '<json>' [--full]          one action (below); '[...]' one screen's actions (20 at most)
-sap-ui-automation okcode </nVA03>                same as act okcode: starts a transaction (no Enter after it)
-sap-ui-automation open <'#Intent-action'>        same as act open: a Fiori launchpad app
+sap-ui-automation okcode /nVA03                same as act okcode: starts a transaction (no Enter after it)
+sap-ui-automation open '#Intent-action'        same as act open: a Fiori launchpad app
 sap-ui-automation screenshot                     a PNG (charts, HTML panels the text cannot show)
 sap-ui-automation record start "<name>" | assert '<json>' | stop | list | status   a repeatable test
 sap-ui-automation replay <file>                  run a recorded test again, no model
@@ -149,8 +149,7 @@ user's `SAP_WRITE` setting decides what happens:
   have saved and whether the document may be locked. Discard only your own
   disposable input or edits the user authorized you to discard.
 - **on**: the action runs, and the user's approval of your command is the
-  check. Before a save the user has not asked for, describe it in plain
-  words. Afterwards say what you saved, with the document number.
+  check. Only perform a save the user requested. Afterwards say what you saved, with the document number.
 
 Save with `sap-ui-automation act key 11` on every surface (in Web GUI the CLI presses
 the toolbar's Save button for it).

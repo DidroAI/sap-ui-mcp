@@ -1,0 +1,9 @@
+# MCPB excludes declarations by default. Workflow saves type-check against
+# the installed SDK, its public dependencies, and the compiler's standard lib.
+!*.d.ts
+
+# The runtime uses the compiler API. Skip its CLI, language server and locales.
+node_modules/typescript/bin/
+node_modules/typescript/lib/*
+!node_modules/typescript/lib/typescript.js
+!node_modules/typescript/lib/lib*.d.ts

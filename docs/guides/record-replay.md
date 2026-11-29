@@ -234,8 +234,11 @@ What `sap_workflow_save` checks:
 
 - **Name, not path.** A `/`, `\`, `..`, a leading `.` or a drive letter is
   refused; the file name is the slug of the name.
-- **Syntax.** The code must parse once its TypeScript types are stripped.
-  It is not type-checked against the SDK.
+- **TypeScript.** Saving checks the workflow against the installed SDK types.
+  The checker runs in a temporary worker. A diagnostic identifies the line and
+  column in the submitted code. Each literal fixture read such as `input("order")`
+  needs a matching entry in `workflow.inputs`. Correct the code or its input
+  declaration and save again.
 - **Imports.** Static, named imports only: `expect`, `test` and
   `ExpectError` from `"sap-ui-automation/test"`, or `expect`,
   `ExpectError` and `Refused` from `"sap-ui-automation"`, plus `type`
@@ -251,7 +254,7 @@ What `sap_workflow_save` checks:
   the same name has a write. This is read from the text; the guard at run
   time is what holds.
 
-`sap_workflow_run` runs the same checks on the file as it is, then runs a copy
+`sap_workflow_run` repeats the syntax, import, forbidden-code and write checks on the current file, then runs a copy
 of it under the server's session, `SAP_WRITE`, `SAP_ALLOW_TCODES` and
 `SAP_BLOCK_TCODES`: a test cannot widen them. Every action goes through the
 guard as in any script. The answer is `PASS` or `FAILED` per test; on a

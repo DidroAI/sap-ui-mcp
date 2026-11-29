@@ -87,7 +87,7 @@ in `surfacesFromEnv`.
 | `src/server.ts`, `src/surfaces.ts` | the MCP tools, and which surfaces run on this machine |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
 | `src/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
-| `skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`) |
+| `skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`) |
 | `docs/` | the documentation site (VitePress); the markdown also ships in the npm package |
 | `examples/` | client configurations, prompts and a recorded test |
 

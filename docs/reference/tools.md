@@ -382,7 +382,9 @@ Windows the window must not be minimized.
 
 After a task, call `sap_history {"session":"<id>"}` on the MCP server that performed it.
 Review up to 200 recent actions alongside the resulting screens, SAP messages and
-errors. Use `lastSteps` to limit the result. Pass its optional evidence reference
+errors. Set `includeSdk: true` to include the equivalent TypeScript statement
+in each entry’s `sdk` field, including attempted actions that failed.
+Use `lastSteps` to limit the result. Pass its optional evidence reference
 (`source`) to `sap_workflow_save` when saving the reviewed workflow.
 
 ## sap_record
@@ -513,11 +515,11 @@ Listed only with `SAP_CODE_TOOLS=on`. Checks a test written with the
 | `workflow` | object | no | `description`, `inputs` (required string names mapped to descriptions), and `verifies`. Saved as a first-line JSON comment in the editable script |
 | `source` | object | no | Copy the `session`, `lastSteps` and `digest` object returned by `sap_history` or in the draft’s first comment. Save those reviewed actions from this server in the library’s private `.workflows/` directory. Evidence includes the original typed values |
 
-Returns: `Saved <path>` with what was checked, or `Not saved: N
-problem(s)` with each problem (`isError`). The checks: syntax, imports
+A successful save returns `Saved <path>` with the checks performed. A rejected save returns
+`isError` with diagnostics and preserves the previous file. The checks: syntax, imports
 (only `expect` and `test`), forbidden words, computed member access, and
 commit parity (a call that may write only when the recording of the same
-name has a write). The code is not type-checked. Details and the risk:
+name has a write). Save also checks the workflow against the installed SDK types. Details and the risk:
 [Code tools](../guides/record-replay.md#code-tools-sap-workflow-save-and-sap-workflow-run).
 
 <span id="sap-code-test"></span>
@@ -537,7 +539,7 @@ Returns: `PASS` or `FAILED` per test with its time; on a failure the error,
 the line of the saved file, the `sap.step` it was in, the trace file and
 the screen after the run (`isError`).
 
-- The checks of `sap_workflow_save` run again on the file as it is.
+- Save type-checks the submitted code. Run reads the current file and repeats the syntax, import and write checks before execution.
 - Workflows saved with input metadata are verified against a lock for that script revision in `.workflows/`. For older scripts the lock is `<name>.sap.lock.json`, which its first
   pass writes. Where SAP answers otherwise, it fails with `Drift`: the
   step, the action and the screen. Fix the code with `sap_workflow_save` if

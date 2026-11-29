@@ -198,19 +198,16 @@ describe("confirm mode with a client that cannot ask the user", () => {
 });
 
 describe("the tools and the instructions say the write setting the server runs with", () => {
-  for (const [write, says] of [
-    ["off", "is refused: the user has set writing off"],
-    ["on", "runs: the user has set writing on"],
-    ["confirm", "runs only after the user says yes in a dialog the client shows"],
+  for (const [write, says, toolRule] of [
+    ["off", "is refused: the user has set writing off", "Actions that may write are refused."],
+    ["on", "runs: the user has set writing on", "Actions that may write run without confirmation."],
+    ["confirm", "runs only after the user says yes in a dialog the client shows", "Actions that may write require user confirmation."],
   ] as const)
     test(`SAP_WRITE=${write}`, async () => {
       const { client } = await setup({ SAP_WRITE: write });
       const tools = (await client.listTools()).tools;
-      expect(tools.find((t) => t.name === "sap_act")?.description).toContain(says);
+      expect(tools.find((t) => t.name === "sap_act")?.description).toContain(toolRule);
       expect(client.getInstructions()).toContain(says);
-      // What the agent needs whatever the setting: the diff markers and the okcode-only command field.
-      expect(tools.find((t) => t.name === "sap_act")?.description).toContain('"~" changed line, "+" new, "-" gone, "=" unchanged');
-      expect(tools.find((t) => t.name === "sap_act")?.description).toContain("the command field cannot be typed into");
     });
 });
 

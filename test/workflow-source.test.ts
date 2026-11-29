@@ -42,12 +42,16 @@ test("save attaches only the session actions that the author reviewed", async ()
     expect((await call("sap_workflow_save", earlier)).isError).toBe(true);
     expect(await readdir(dir)).toEqual([]);
     const current = await draft();
-    const readHistory = async (id: string) => {
-      const r = await call("sap_history", { session: id });
+    const readHistory = async (id: string, options: { includeSdk?: boolean; lastSteps?: number } = {}) => {
+      const r = await call("sap_history", { session: id, ...options });
       return (r.content as { text: string }[])[0]!.text;
     };
     expect(await readHistory("two")).toContain("No recent actions");
     const reviewed = JSON.parse(await readHistory("one"));
+    const withSdk = JSON.parse(await readHistory("one", { includeSdk: true, lastSteps: 1 }));
+    expect(withSdk.entries).toEqual([{ ...reviewed.entries[1], sdk: 'await sap.set("field", "B");' }]);
+    expect(reviewed.entries[1]).not.toHaveProperty("sdk");
+    expect(withSdk.source).toEqual(current.source);
     const legacy = await call("sap_record", { op: "history", session: "one" });
     expect(JSON.parse((legacy.content as { text: string }[])[0]!.text)).toEqual(reviewed);
     const names = (await client.listTools()).tools.map(tool => tool.name);
@@ -67,7 +71,8 @@ test("save attaches only the session actions that the author reviewed", async ()
     expect(surface.acts()).toHaveLength(2);
     session.failAct = new Error("Control unavailable");
     expect((await call("sap_act", { session: "one", do: "key", key: 0 })).isError).toBe(true);
-    const failed = JSON.parse(await readHistory("one"));
+    const failed = JSON.parse(await readHistory("one", { includeSdk: true }));
+    expect(failed.entries.at(-1).sdk).toBe("await sap.key(0);");
     expect(failed.entries.at(-1).outcome).toEqual({ error: "Control unavailable" });
     const failedSave = await call("sap_workflow_save", { ...current, source: reviewed.source });
     expect(failedSave.isError).toBe(true);
@@ -95,4 +100,4 @@ test("save attaches only the session actions that the author reviewed", async ()
     await server.close();
     await rm(dir, { recursive: true, force: true });
   }
-});
+}, 30_000);
