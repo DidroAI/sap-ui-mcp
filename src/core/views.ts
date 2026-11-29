@@ -7,7 +7,7 @@
  * closed leads back to the screen below it, which the agent saw before the
  * popup: the changes are then counted from that view, and the header says so.
  */
-import { diffViews, isFioriView, popupOver, sameScreen } from "./diff.js";
+import { diagColumns, diffViews, isFioriView, popupOver, sameScreen } from "./diff.js";
 
 export type ViewMode = "diff" | "full";
 
@@ -127,6 +127,11 @@ export function legendsOf(prev: string, view: string): string {
   const inline = new Map<string, string>();
   let table = "";
   for (const line of prev.replace(/^[~+=-] /gm, "").split("\n")) {
+    const diag = diagColumns(line);
+    if (diag) {
+      if (diag.legend !== LISTED) inline.set(`diag ${id(line)}`, diag.legend);
+      continue;
+    }
     if (head.test(line)) {
       table = id(line);
       const cols = /; columns: (.+?)(?: {2}\(.*\))?$/.exec(line)?.[1];
@@ -139,6 +144,11 @@ export function legendsOf(prev: string, view: string): string {
   return view
     .split("\n")
     .map((line) => {
+      const diag = diagColumns(line);
+      if (diag) {
+        const cols = diag.legend === LISTED ? inline.get(`diag ${id(line)}`) : undefined;
+        return cols ? `${diag.head}${cols}` : line;
+      }
       if (head.test(line)) {
         table = id(line);
         const cols = inline.get(table);
@@ -151,11 +161,15 @@ export function legendsOf(prev: string, view: string): string {
     .join("\n");
 }
 
+/** What a table's or a grid's columns become when they were listed before on the same visit to a screen. */
+const LISTED = "as listed before";
+
 /**
  * The compact view with its long hints said once per visit to a screen: a
  * list's explanation of its row numbers (480 characters), and the columns
- * of a table or grid (700 characters), which a diff repeated with every
- * change of the line (live 2026-11-23). After the first time the list keeps
+ * of a table or grid (700 characters; inline in the line on DIAG, 2,200 for
+ * VA03's items), which a diff repeated with every change of the line (live
+ * 2026-11-23). After the first time the list keeps
  * what changes (the cell id of row N, the columns of rows without braces);
  * a table's or grid's columns, while they are the same, are "as listed
  * before". Another screen, and the hints come again.
@@ -192,6 +206,12 @@ export function hintsOnce(text: string, memory: { screen: string; seen: Set<stri
         const numbered = hint.startsWith("rows numbered") ? "rows numbered in the whole list" : hint.startsWith("rows here") ? "screen rows" : "";
         const parts = [numbered, at ? `row N is ${at}` : cells ? `cell ${cells}` : "", cols ? `cells in columns ${cols}` : ""].filter(Boolean);
         return `${list[1]}  (${parts.join("; ")}; as explained before)`;
+      }
+      // DIAG: the columns inline in the table's or grid's line (diagColumns).
+      const diag = diagColumns(line);
+      if (diag && diag.legend.length > 120) {
+        if (first(`columns ${line.split("  ")[0]} ${diag.legend}`)) return line;
+        return `${diag.head}${LISTED}`;
       }
       const grid = /^(\S+ {2}(?:table|grid) {2}.*?; columns: )(.+?)( {2}\(.*\))?$/.exec(line);
       if (grid && (grid[2] ?? "").length > 120) {

@@ -73,7 +73,35 @@ function rowKey(row: string): string {
  * left out; it can be long (100 columns), and it did not change.
  */
 function contextHead(head: string): string {
-  return / {2}(grid|tree) {2}/.test(head) ? head.replace(/; columns: .*$/, "; columns as before") : head;
+  if (/ {2}(grid|tree) {2}/.test(head)) return head.replace(/; columns: .*$/, "; columns as before");
+  // DIAG (src/diag/view.ts): a table's or grid's columns inline after its counts, a tree's after its nodes.
+  const diag = diagColumns(head);
+  if (diag) return `${diag.head.slice(0, -2)} as before`;
+  return /^(?:r\d+ {2})?tree \S/.test(head) ? head.replace(/; columns: .*$/, "; columns as before") : head;
+}
+
+/**
+ * A DIAG table control's or grid's line (src/diag/view.ts), its columns
+ * inline after the counts: `r16  table NAME "All items"  2 rows (2 with data
+ * on show), 109 columns: Item VBAP-POSNR | ...`, `r3  grid X (shell 7)  52
+ * rows, 12 columns: ...`. `head` ends with "columns: ". Found with indexOf: a
+ * lazy regex is slow on a line of 2,000 characters.
+ */
+export function diagColumns(line: string): { head: string; legend: string } | undefined {
+  if (!/^(?:r\d+ {2})?(?:table|grid) \S/.test(line)) return undefined;
+  const at = line.indexOf(" columns: ");
+  if (at < 0 || !/, \d+$/.test(line.slice(0, at))) return undefined;
+  return { head: line.slice(0, at + 10), legend: line.slice(at + 10) };
+}
+
+/**
+ * A DIAG table's or grid's line that changed (its row counts) while its
+ * columns did not: those are "as before", as on a line given for context.
+ */
+function changedHead(old: string, head: string): string {
+  const a = diagColumns(old);
+  const b = diagColumns(head);
+  return a && b && a.legend === b.legend && b.legend.length > 120 ? `${b.head.slice(0, -2)} as before` : head;
 }
 
 /** The lines that say where the agent is: the header and the windows (a Fiori view: its page and popups). */
@@ -180,7 +208,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
     if (rowsSame) {
       const flip = inputFlip(old.head, b.head);
       if (flip) (flip === "closed" ? closed : opened).push({ at: out.length, id: b.key });
-      out.push(`~ ${b.head}`);
+      out.push(`~ ${changedHead(old.head, b.head)}`);
       changed++;
       continue;
     }
@@ -205,11 +233,11 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
     rowChanges += gone.length;
     if (rowChanges * 2 > Math.max(b.rows.length, 1) + 1) {
       // Most rows changed (a scroll, a new list): the control as it is now.
-      out.push(`~ ${b.head}`, ...b.rows.map((r) => `  ${r}`));
+      out.push(`~ ${changedHead(old.head, b.head)}`, ...b.rows.map((r) => `  ${r}`));
       changed += 1 + b.rows.length;
       continue;
     }
-    out.push(headChanged ? `~ ${b.head}` : `= ${contextHead(b.head)}`, ...rowLines, ...gone.map((r) => `- ${r}`));
+    out.push(headChanged ? `~ ${changedHead(old.head, b.head)}` : `= ${contextHead(b.head)}`, ...rowLines, ...gone.map((r) => `- ${r}`));
     changed += rowChanges + (headChanged ? 1 : 0);
   }
   for (const [k, b] of before)
