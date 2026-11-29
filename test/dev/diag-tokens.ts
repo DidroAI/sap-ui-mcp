@@ -375,6 +375,35 @@ const FLOWS: Flow[] = [
       [6, "Enter G/L Account Document"],
     ],
   },
+  {
+    name: "fb50-agent-ids",
+    task: "FB50 (synthetic): the first batch with the cell ids agents wrote live (FIN-01, FIN-07: the column's or the structure's field name)",
+    write: "off",
+    start: [fb50()],
+    sap: [fb50({ items: 1 })],
+    calls: [
+      { phase: "read", tool: "sap_look", args: {} },
+      {
+        phase: "input",
+        tool: "sap_act",
+        args: {
+          actions: [
+            { do: "set", id: "ACGL_HEAD-BLDAT", value: "26.11.2026" },
+            { do: "set", id: "ACGL_HEAD-BKTXT", value: "ZTEST-0001" },
+            { do: "set", id: "ACGL_ITEM-HKONT", row: 0, col: "G/L acct", value: "476000" },
+            { do: "set", id: "ACGL_ITEM", row: 0, col: "SHKZG", value: "S" },
+            { do: "set", id: "ACGL_ITEM", row: 0, col: "WRBTR", value: "125,40" },
+            { do: "key", key: 0 },
+          ],
+        },
+      },
+    ],
+    facts: [
+      [1, "Enter G/L Account Document"],
+      [2, "Ran 6 actions"],
+      [2, "Office supplies"],
+    ],
+  },
 ];
 
 interface Measured {

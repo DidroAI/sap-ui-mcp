@@ -455,15 +455,31 @@ export function tableCell(s: DiagScreen, action: Action): Action {
     const { row, ...rest } = action;
     return { ...rest, id: `${column.name}[${row}]` };
   }
-  const t = w.tables.find((x) => same(x.name, raw, true) || same(x.name, last, true) || same(`tbl${x.program}${x.name}`, last, true));
-  if (!t) return action;
   const want = clean(String(action.col));
-  const cols = [...t.columns].sort((a, b) => a.position - b.position);
   const tail = (n: string) => n.slice(n.lastIndexOf("-") + 1);
-  const byTitle = cols.filter((c) => clean(c.title || c.tooltip).toLowerCase() === want.toLowerCase());
-  const c = /^\d+$/.test(want) ? cols[Number(want)] : (cols.find((x) => same(x.name, want, true)) ?? cols.find((x) => same(tail(x.name), want, true)) ?? (byTitle.length === 1 ? byTitle[0] : undefined));
-  if (!c) throw new ActionError(`The table ${t.name} has no column "${want}": ${cols.map((x) => `${clean(x.title || x.tooltip)} ${x.name}`.trim()).join(", ")}.`);
+  const columnOf = (t: DiagTable) => {
+    const cols = [...t.columns].sort((a, b) => a.position - b.position);
+    const byTitle = cols.filter((c) => clean(c.title || c.tooltip).toLowerCase() === want.toLowerCase());
+    return /^\d+$/.test(want) ? cols[Number(want)] : (cols.find((x) => same(x.name, want, true)) ?? cols.find((x) => same(tail(x.name), want, true)) ?? (byTitle.length === 1 ? byTitle[0] : undefined));
+  };
+  const named = (t: DiagTable) => same(t.name, raw, true) || same(t.name, last, true) || same(`tbl${t.program}${t.name}`, last, true);
+  // Agents also name the table by its columns' field names (live 2026-11-26, FB50, FIN-01 and FIN-07: each a batch
+  // stopped, then two looks for the id): the common part of them ("ACGL_ITEM" with "col":"HKONT"), or one column's
+  // own name with "col" naming that column again ("ACGL_ITEM-HKONT" with "col":"G/L acct").
+  const prefix = (t: DiagTable) => t.columns.some((c) => c.name.toUpperCase().startsWith(`${last.toUpperCase()}-`));
+  const owners = w.tables.filter(named).length ? w.tables.filter(named) : w.tables.filter(prefix).length === 1 ? w.tables.filter(prefix) : [];
+  const t = owners[0];
   const { row, col: _col, ...rest } = action;
+  if (!t) {
+    const own = w.tables.flatMap((x) => x.columns.filter((c) => same(c.name, last, true)).map((c) => ({ table: x, column: c })));
+    const only = own.length === 1 ? own[0] : undefined;
+    if (!only || w.elements.some((e) => same(e.name, last, true))) return action;
+    if (columnOf(only.table) !== only.column)
+      throw new ActionError(`"${last}" is a column of the table ${only.table.name}, and "col" names another one ("${want}"). Send the table's id with row and col ({"id":"${only.table.name}","row":${row},"col":"${want}"}), or the column's own name with row alone ({"id":"${only.column.name}","row":${row}}).`);
+    return { ...rest, id: `${only.column.name}[${row}]` };
+  }
+  const c = columnOf(t);
+  if (!c) throw new ActionError(`The table ${t.name} has no column "${want}": ${[...t.columns].sort((a, b) => a.position - b.position).map((x) => `${clean(x.title || x.tooltip)} ${x.name}`.trim()).join(", ")}.`);
   return { ...rest, id: `${c.name}[${row}]` };
 }
 
