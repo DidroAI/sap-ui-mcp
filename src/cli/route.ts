@@ -1,0 +1,340 @@
+/**
+ * How far a route is from a first verified read, for `doctor` and `setup`.
+ * A route is the way the server reaches SAP: the SAP window it starts, your
+ * own Chrome over CDP, the Chrome extension, or SAP GUI scripting. Each route
+ * is at one of four stages, and each stage has one next action:
+ *
+ *   1 installed            the server cannot reach the browser or SAP GUI yet
+ *   2 waiting for sign-in  it reaches them, but no logged-on SAP screen is there
+ *   3 attached             it holds a logged-on session, but reading its screen failed
+ *   4 first screen read    a real read returned the screen's transaction and title
+ *
+ * The probe opens nothing (no SAP window, no Chrome) and never logs on. With
+ * `quick` (setup) it also asks and waits for nothing: a route that would have
+ * to (your Chrome asks "Allow remote debugging?", the extension may take 30 s
+ * to wake) stays at installed, and doctor finds out the rest.
+ *
+ * The DIAG network reader is not a route here yet: its router and who owns it
+ * are being rewritten (PR #47).
+ */
+import { disconnectChrome, extensionMode } from "../browser/chrome.js";
+import { STORE_URL } from "../browser/extension/native.js";
+import { browserMode, sapWindowStatus } from "../browser/launch.js";
+import { CONFIRM_REMOVED, type Policy, policyFromEnv, systemAllowed } from "../core/guard.js";
+import { type DoctorCheck, NotOpenYet, type SessionInfo, type Surface } from "../core/types.js";
+import { isLogonScreen } from "../core/words.js";
+import { fioriSurface } from "../fiori/index.js";
+import { sapguiSurface } from "../sapgui/index.js";
+import { webguiSurface } from "../webgui/index.js";
+
+type Env = Record<string, string | undefined>;
+
+export type RouteId = "launch" | "attach" | "extension" | "scripting";
+export const STAGES = ["installed", "waiting for sign-in", "attached", "first screen read"] as const;
+export type Stage = 1 | 2 | 3 | 4;
+
+export interface RouteState {
+  route: RouteId;
+  /** "SAP window (SAP_BROWSER=launch)": which route, as the user set it. */
+  label: string;
+  stage: Stage;
+  /** What was found, one short clause: the screen read, the tab at its logon, what failed. */
+  found?: string;
+  /** The one thing to do next. */
+  next: string;
+  /** Time to the first screen read, in milliseconds (stage 4). */
+  ms?: number;
+}
+
+const PACKAGE = "sap-ui-automation";
+export const ASK_AGENT = "Ask your agent to look at your SAP screen.";
+export const PAIR_STEP = `In Chrome: add the extension (${STORE_URL}), click its icon → Pair, add your SAP systems.`;
+const READ_TIMEOUT_MS = 20_000;
+/** At most this many sessions are read, the first ones listed (the one the user is in comes first). */
+const MAX_READS = 4;
+
+/**
+ * Checks that say the server does not reach the browser or SAP GUI at all (src/browser/chrome.ts,
+ * src/browser/extension/index.ts, src/sapgui/index.ts): when one failed, the route is at installed
+ * and its fix is the next action. Others (the extension's helper, SAP GUI's notices) do not keep a read from working.
+ */
+const REACH_CHECKS = new Set(["Chrome", "Chrome extension", "PowerShell may run the host", "PowerShell host", "SAP GUI is running", "Scripting is on in SAP GUI"]);
+/** Checks whose fix is the step to a session the route can see (the extension shows only tabs of the systems it knows). */
+const SIGN_IN_CHECKS = new Set(["SAP systems"]);
+/** Checks that say why the sessions could not be listed (the SAP system does not allow scripting). */
+const LIST_CHECKS = new Set(["Scripting is allowed on the SAP system"]);
+const CDP_STEP = "Start that Chrome with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP.";
+
+/** The browser route the environment selects; `extension`: setup --extension, whatever the environment says. */
+export function browserRoute(env: Env, extension = false): RouteId {
+  if (extension) return "extension";
+  if (env.SAP_CHROME_CDP?.trim()) return "attach";
+  if (extensionMode(env)) return "extension";
+  try {
+    return browserMode(env) === "attach" ? "attach" : "launch";
+  } catch {
+    return "launch"; // a SAP_BROWSER the server refuses: probeRoute says so
+  }
+}
+
+export function routeLabel(route: RouteId, env: Env): string {
+  if (route === "launch") return "SAP window (SAP_BROWSER=launch)";
+  if (route === "extension") return "Chrome extension (SAP_BROWSER=extension)";
+  if (route === "scripting") return "SAP GUI scripting";
+  return env.SAP_CHROME_CDP?.trim() ? "your Chrome at SAP_CHROME_CDP" : "your Chrome (SAP_BROWSER=attach)";
+}
+
+/** The routes these surfaces serve: SAP GUI scripting first (Windows), then the browser's. */
+export function routesOf(surfaces: Surface[], env: Env, extension = false): RouteId[] {
+  const out: RouteId[] = [];
+  if (surfaces.some((s) => s.name === "sapgui" && !s.method)) out.push("scripting");
+  if (surfaces.some((s) => s.name === "webgui" || s.name === "fiori")) out.push(browserRoute(env, extension));
+  return out;
+}
+
+/** The surfaces a route reads through. */
+export const surfacesOf = (route: RouteId, surfaces: Surface[]): Surface[] => surfaces.filter((s) => (route === "scripting" ? s.name === "sapgui" && !s.method : s.name === "webgui" || s.name === "fiori"));
+
+/** A sentence that ends with a period and starts with a capital. */
+function sentence(text: string): string {
+  const t = text.trim().replace(/[.;:,]+$/, "");
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}.`;
+}
+
+/** The first sentence of an error: what went wrong, for `found`. */
+const firstSentence = (text: string) => (text.split(/(?<=\.) /)[0] ?? text).replace(/\.$/, "");
+
+/** What to do about a failed check: its fix, else the instruction after the colon of its detail. */
+function checkStep(c: DoctorCheck): string {
+  if (c.check === "SAP GUI is running") return "Start SAP Logon.";
+  if (c.fix) return sentence(c.fix);
+  const at = c.detail.indexOf(": ");
+  return sentence(at > 0 ? c.detail.slice(at + 2) : c.detail);
+}
+
+/** An error that says what is wrong, then what to do: the two apart; one with no step gets the route's. */
+function errorStep(route: RouteId, env: Env, message: string): { found: string; next: string } {
+  const [first = message, ...rest] = message.split(/(?<=\.) /);
+  const found = first.replace(/\.$/, "");
+  if (rest.length) return { found, next: sentence(rest.join(" ")) };
+  if (route === "attach" && env.SAP_CHROME_CDP?.trim()) return { found, next: CDP_STEP };
+  return { found, next: sentence(message) };
+}
+
+/** What a failed check found, without the instruction checkStep took from it. */
+function checkFound(c: DoctorCheck): string {
+  const at = c.detail.indexOf(": ");
+  return `${c.check}: ${c.fix || at < 0 ? firstSentence(c.detail) : c.detail.slice(0, at)}`;
+}
+
+/** Where to log on, by route. */
+function signInStep(route: RouteId): string {
+  if (route === "launch") return "Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on.";
+  if (route === "attach") return "Open your SAP address (Web GUI or Fiori launchpad) in that Chrome and log on.";
+  if (route === "extension") return "Open a SAP system the extension knows in Chrome and log on (to add one: its icon → Add This SAP Page).";
+  return "Log on to a system in SAP Logon.";
+}
+
+/** A route that cannot be reached without asking or waiting, in quick mode: what the user does first. */
+function firstStep(route: RouteId): string {
+  if (route === "extension") return PAIR_STEP;
+  return `Run npx -y ${PACKAGE} doctor; click Allow when Chrome asks.`;
+}
+
+export interface ScreenRead {
+  kind: "read" | "logon" | "unread";
+  transaction?: string;
+  title?: string;
+  /** unread: why not, in a few words. */
+  why?: string;
+}
+
+/**
+ * What one look (compact) at a session shows: a screen with its transaction and title, SAP's logon
+ * screen, or a screen that does not say what it is. SAP GUI and Web GUI views start with
+ * `TRANSACTION x  PROGRAM y  SCREEN z` and a `WINDOW wnd[0]  "title"` line; Fiori's with `FIORI <app>`
+ * and a `PAGE <title>` line.
+ */
+export function readOf(view: string, info: Pick<SessionInfo, "title">): ScreenRead {
+  const lines = view.split("\n");
+  const head = lines[0] ?? "";
+  const note = lines.find((l) => l.startsWith("NOTE "))?.slice(5);
+  const gui = /^TRANSACTION (\S*)\s+PROGRAM (\S*)\s+SCREEN (\S*)/.exec(head);
+  if (gui) {
+    const [, transaction = "", program = "", screen = ""] = gui;
+    if (isLogonScreen(program, screen) || /SAP logon screen/.test(note ?? "")) return { kind: "logon" };
+    const title = lines.map((l) => /^WINDOW wnd\[0\]\s+"(.*)"/.exec(l)?.[1]).find((t) => t !== undefined) ?? info.title ?? "";
+    if (transaction && title) return { kind: "read", transaction, title };
+    return { kind: "unread", why: note ? firstSentence(note) : transaction ? "the screen has no title" : "the screen shows no transaction" };
+  }
+  if (/^FIORI\b/.test(head)) {
+    const pending = lines.find((l) => l.startsWith("[This tab is at a launchpad address"));
+    if (head.includes("(no launchpad in this tab)")) {
+      if (/asks for a password/.test(pending ?? "")) return { kind: "logon" };
+      return { kind: "unread", why: /, but (.*?)\. /.exec(pending ?? "")?.[1] ?? "no launchpad in this tab" };
+    }
+    const app = head.split(/ {2,}/)[1] ?? "";
+    const transaction = /^(system|client|user) /.test(app) ? "" : app;
+    const title = (lines.map((l) => /^PAGE (.*)/.exec(l)?.[1]).find(Boolean) ?? info.title ?? "").replace(/\s*\(#[^)]*\)$/, "");
+    if (transaction && title) return { kind: "read", transaction, title };
+    return { kind: "unread", why: transaction ? "the page has no title" : "the launchpad shows no app" };
+  }
+  return { kind: "unread", why: "the view does not name a transaction" };
+}
+
+function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)} s`)), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+export interface ProbeOptions {
+  env: Env;
+  /** Doctor's checks of the route's surfaces, when it ran them: a failed one that keeps the route from SAP gives the next action. */
+  checks?: DoctorCheck[];
+  /** Setup: ask nothing and wait for nothing. */
+  quick?: boolean;
+  /** Milliseconds already spent on this route (doctor's checks reach Chrome first): counted into the time to the first read. */
+  spentMs?: number;
+  /** Is Chrome installed, does the SAP window run (tests replace it). */
+  windowStatus?: (env: Env) => Promise<{ exe?: string; problem?: string }>;
+  now?: () => number;
+}
+
+/** How far `route` is, through these surfaces (all of them: the route's own are picked). */
+export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOptions): Promise<RouteState> {
+  const now = o.now ?? Date.now;
+  const start = now() - (o.spentMs ?? 0);
+  const label = routeLabel(route, o.env);
+  const at = (stage: Stage, next: string, found?: string, ms?: number): RouteState => ({ route, label, stage, next, ...(found ? { found } : {}), ...(ms !== undefined ? { ms } : {}) });
+
+  let policy: Policy;
+  try {
+    policy = policyFromEnv(o.env);
+    if (route !== "scripting") browserMode(o.env);
+  } catch (e) {
+    return at(1, sentence(`Fix the setting: ${(e as Error).message}`), "the server does not start with this setting");
+  }
+  const mine = surfacesOf(route, surfaces);
+  let checks = o.checks;
+  // Setup has no doctor checks: SAP GUI's own tell whether SAP GUI runs, which its session list does not.
+  if (!checks && route === "scripting") checks = (await Promise.all(mine.map((s) => s.doctor().catch((e: Error) => [{ ok: false, check: "PowerShell host", detail: e.message }])))).flat();
+  const blocked = (checks ?? []).find((c) => !c.ok && REACH_CHECKS.has(c.check));
+  if (blocked) return at(1, checkStep(blocked), checkFound(blocked));
+  if (o.quick && (route === "extension" || (route === "attach" && !o.env.SAP_CHROME_CDP?.trim()))) return at(1, firstStep(route));
+
+  // 1. Reach the browser or SAP GUI, and list its sessions; nothing is opened.
+  const listed = await Promise.allSettled(mine.map((s) => s.discover({ quiet: true })));
+  const failures = listed.flatMap((r) => (r.status === "rejected" ? [r.reason as Error] : []));
+  if (failures.length === listed.length) {
+    if (route === "launch" && failures.some((e) => e instanceof NotOpenYet)) {
+      const status = await (o.windowStatus ?? sapWindowStatus)(o.env).catch(() => ({}) as { exe?: string; problem?: string });
+      if (!status.exe) {
+        const e = errorStep(route, o.env, status.problem ?? "Google Chrome was not found. Install Google Chrome, or set SAP_CHROME_PATH.");
+        return at(1, e.next, e.found);
+      }
+      return at(1, `Run npx -y ${PACKAGE} browser: it opens the SAP window.`, "the SAP window is not open");
+    }
+    const listing = (checks ?? []).find((c) => !c.ok && LIST_CHECKS.has(c.check));
+    if (listing) return at(1, checkStep(listing), checkFound(listing));
+    const e = errorStep(route, o.env, failures[0]?.message ?? "No answer.");
+    return at(1, e.next, e.found);
+  }
+  const sessions = listed.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const allowed = sessions.filter((s) => systemAllowed(policy, s));
+
+  // 2. No session of a system the server may touch: the user logs on.
+  if (!allowed.length) {
+    if (sessions.length)
+      return at(2, `Log on to ${policy.allowSystems.join(", ")} (SAP_ALLOW_SYSTEMS), or add the system to SAP_ALLOW_SYSTEMS.`, `${sessions.length} session(s), none of a system in SAP_ALLOW_SYSTEMS`);
+    const known = (checks ?? []).find((c) => !c.ok && SIGN_IN_CHECKS.has(c.check));
+    return at(2, known ? checkStep(known) : signInStep(route), route === "scripting" ? "SAP GUI runs, no system is logged on" : route === "launch" ? "no SAP tab in the SAP window" : "no SAP tab");
+  }
+
+  // 3. Read the screen of each session in turn, until one names its transaction and title.
+  let logon: SessionInfo | undefined;
+  let unread: { info: SessionInfo; why: string } | undefined;
+  for (const info of allowed.slice(0, MAX_READS)) {
+    const surface = mine.find((s) => s.name === info.surface && s.method === info.method) ?? mine.find((s) => s.name === info.surface);
+    if (!surface) continue;
+    let view: string;
+    let fresh = info;
+    try {
+      // As the agent's first look goes (core/registry.ts): open the session, check it is still there, read it.
+      const driver = await within(surface.open(info), READ_TIMEOUT_MS, info.where);
+      try {
+        fresh = await within(driver.refresh(), READ_TIMEOUT_MS, info.where);
+        view = await within(driver.look({ compact: true }), READ_TIMEOUT_MS, info.where);
+      } finally {
+        await driver.close().catch(() => {});
+      }
+    } catch (e) {
+      unread ??= { info, why: firstSentence((e as Error).message) };
+      continue;
+    }
+    const r = readOf(view, fresh);
+    if (r.kind === "read") {
+      const system = fresh.system ? ` on ${fresh.system}${fresh.client ? `/${fresh.client}` : ""}` : "";
+      return at(4, ASK_AGENT, `${r.transaction} "${r.title}"${system}`, Math.max(0, now() - start));
+    }
+    if (r.kind === "logon") logon ??= info;
+    else unread ??= { info, why: r.why ?? "" };
+  }
+  if (unread)
+    return at(
+      3,
+      route === "scripting" ? "Bring that session to a screen with a transaction (no dialog in front), then run doctor again." : "Bring that tab to a SAP screen (a transaction open, no dialog in front), then run doctor again.",
+      `${unread.info.where}: ${unread.why}`,
+    );
+  return at(2, route === "scripting" ? "Log on in the SAP GUI window that shows the logon screen." : "Log on to SAP in that tab.", `${logon?.where ?? "a session"} shows SAP's logon screen`);
+}
+
+/**
+ * Setup's look at the routes, right after it set the agents up: quick (asks and waits for nothing),
+ * through surfaces of its own that it closes again. SAP GUI's DIAG reader is left out: making one
+ * starts its router.
+ */
+export async function setupRoutes(env: Env, extension: boolean, platform: NodeJS.Platform = process.platform): Promise<RouteState[]> {
+  const e = extension ? { ...env, SAP_BROWSER: "extension" } : env;
+  const named = (env.SAP_SURFACES ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const want = (n: string) => !named.length || named.includes(n);
+  const surfaces: Surface[] = [];
+  if (platform === "win32" && want("sapgui") && (env.SAP_GUI_METHOD ?? "").trim().toLowerCase() !== "diag") surfaces.push(sapguiSurface(e));
+  if (want("webgui")) surfaces.push(webguiSurface(e));
+  if (want("fiori")) surfaces.push(fioriSurface(e));
+  try {
+    return await Promise.all(routesOf(surfaces, e, extension).map((r) => probeRoute(r, surfaces, { env: e, quick: true })));
+  } finally {
+    for (const s of surfaces) await s.close?.().catch(() => {});
+    await disconnectChrome().catch(() => {});
+  }
+}
+
+/** `Writes: on, the default: ...`: what happens to an action that may write, under this environment (SAP_WRITE). */
+export function writeMode(env: Env): string {
+  const raw = env.SAP_WRITE?.trim() ?? "";
+  try {
+    const p = policyFromEnv({ SAP_WRITE: env.SAP_WRITE });
+    if (p.confirmRemoved) return `off: ${CONFIRM_REMOVED}`;
+    if (p.write === "off") return "off (SAP_WRITE=off): every action that may write is refused";
+    return raw ? "on (SAP_WRITE=on): actions that may write run" : "on, the default: actions that may write run (SAP_WRITE=off: read-only)";
+  } catch (e) {
+    return `${(e as Error).message}: the server does not start. Set SAP_WRITE=on or off`;
+  }
+}
+
+/** The stage, as doctor and setup show it: "2/4 waiting for sign-in". */
+export const stageText = (s: RouteState) => `${s.stage}/4 ${STAGES[s.stage - 1]}`;
+
+const duration = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+/** One route's line: label, stage, what was found (and the time to the read). */
+export function routeLine(s: RouteState): string {
+  const found = s.found ? `: ${s.found}` : "";
+  return `${s.label}: ${stageText(s)}${s.stage === 4 && s.ms !== undefined ? ` in ${duration(s.ms)}` : ""}${found}`;
+}
+
+/** The route furthest along (the first listed of those): the one whose next action setup gives. */
+export const furthest = (states: RouteState[]): RouteState | undefined => states.reduce<RouteState | undefined>((best, s) => (!best || s.stage > best.stage ? s : best), undefined);

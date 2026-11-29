@@ -2,9 +2,11 @@
  * `doctor`: what the server can reach on this machine, as a short report a
  * person can act on. One block per area (Chrome serves Web GUI and Fiori, so
  * its checks appear once), a mark per check, and the one thing to do when a
- * check fails.
+ * check fails. Then the route: how far it is from a first verified read of
+ * the SAP screen (src/cli/route.ts), its one next action, and the write mode.
  */
 import type { DoctorCheck, Surface } from "../core/types.js";
+import { ASK_AGENT, probeRoute, type RouteState, routeLine, routesOf, surfacesOf, writeMode } from "./route.js";
 
 const AREAS: Record<string, string> = {
   webgui: "Chrome: Web GUI and Fiori",
@@ -31,22 +33,45 @@ function wrap(text: string, indent: string, width: number): string {
 export interface DoctorReport {
   text: string;
   ok: boolean;
+  /** Each route's stage and next action. */
+  routes: RouteState[];
 }
 
-export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, width = Math.min(process.stdout.columns || 88, 100)): Promise<DoctorReport> {
+export interface DoctorOptions {
+  /** The environment the routes and the write mode are read from. Default: process.env. */
+  env?: Record<string, string | undefined>;
+  /** Passed to each route's probe (tests). */
+  windowStatus?: Parameters<typeof probeRoute>[2]["windowStatus"];
+}
+
+/** Stage 4 in doctor: the agent may not have the server yet. */
+const ASK = "Ask your agent to look at your SAP screen (no SAP tools in it? npx -y sap-ui-automation setup, then restart it).";
+
+export async function doctorReport(
+  surfaces: Surface[],
+  version: string,
+  platform: NodeJS.Platform = process.platform,
+  width = Math.min(process.stdout.columns || 88, 100),
+  options: DoctorOptions = {},
+): Promise<DoctorReport> {
+  const env = options.env ?? process.env;
   const areas = new Map<string, DoctorCheck[]>();
   const seen = new Set<string>();
+  /** Each surface's checks and the time they took (they reach Chrome or SAP GUI first). */
+  const ran = new Map<Surface, { checks: DoctorCheck[]; ms: number }>();
   for (const s of surfaces) {
     const key = s.method ? `${s.name} (${s.method})` : s.name;
     const area = AREAS[key] ?? key;
     const list = areas.get(area) ?? [];
     areas.set(area, list);
     let checks: DoctorCheck[];
+    const t0 = Date.now();
     try {
       checks = await s.doctor();
     } catch (e) {
       checks = [{ ok: false, check: s.name, detail: (e as Error).message }];
     }
+    ran.set(s, { checks, ms: Date.now() - t0 });
     for (const c of checks) {
       const key = `${area}|${c.check}|${c.detail}`;
       if (seen.has(key)) continue;
@@ -76,6 +101,20 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
     out.push("");
   }
   if (platform !== "win32" && !areas.has(AREAS.sapgui ?? "")) out.push("SAP GUI for Windows", "  – not checked: it runs only on Windows. On this machine, use Web GUI or Fiori in Chrome.", "");
-  out.push(ok ? "Ready. Ask your agent to look at your SAP screen; for Web GUI and Fiori, log on in the Chrome window the server opens. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)" : "Not ready yet: fix the ✗ above, then run doctor again.");
-  return { text: out.join("\n"), ok };
+
+  // The route: one real read of the SAP screen, through the surfaces just checked.
+  const routes: RouteState[] = [];
+  for (const route of routesOf(surfaces, env)) {
+    const mine = surfacesOf(route, surfaces);
+    const checks = mine.flatMap((s) => ran.get(s)?.checks ?? []);
+    const spentMs = mine.reduce((n, s) => n + (ran.get(s)?.ms ?? 0), 0);
+    routes.push(await probeRoute(route, surfaces, { env, checks, spentMs, ...(options.windowStatus ? { windowStatus: options.windowStatus } : {}) }));
+  }
+  if (routes.length) out.push(routes.length > 1 ? "Routes" : "Route");
+  for (const r of routes) {
+    out.push(`  ${wrap(routeLine(r), "    ", width).slice(4)}`);
+    out.push(wrap(`→ ${r.next === ASK_AGENT ? ASK : r.next}`, "    ", width));
+  }
+  out.push(wrap(`Writes: ${writeMode(env)}`, "  ", width).slice(routes.length ? 0 : 2));
+  return { text: out.join("\n"), ok, routes };
 }

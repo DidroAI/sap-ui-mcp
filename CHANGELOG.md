@@ -15,6 +15,12 @@ change the tools or the view format.
 - Workflow saves check SDK types and named inputs before replacing a library
   entry. The new workflow authoring skill shows how to turn a successful run
   into an editable, parameterized test.
+- `doctor` and `setup` end with the route (the SAP window, your Chrome over
+  CDP, the extension, SAP GUI scripting) at one of four stages: installed,
+  waiting for sign-in, attached, or first screen read (a real read that names
+  the transaction and title, with the time it took). Each stage gives one next
+  step. Both also show the write mode (`SAP_WRITE`). `doctor --extension`
+  checks the route `setup --extension` set up.
 
 ### Changed
 

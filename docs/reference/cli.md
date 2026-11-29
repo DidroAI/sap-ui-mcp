@@ -201,13 +201,19 @@ is wrapped in `cmd /c`.
 ## doctor
 
 ```sh
-sap-ui-automation doctor
+sap-ui-automation doctor [--extension]
 ```
 
 Checks what the server can reach on this machine, one block per area, a
 mark per check (`✓` or `✗`), and the one thing to do when a check fails.
-It ends with `Ready.` or `Not ready yet: fix the ✗ above, then run doctor
-again.`
+It ends with the route (the SAP window, your Chrome over CDP, the
+extension, SAP GUI scripting): one read of the current SAP screen puts it
+at `1/4 installed`, `2/4 waiting for sign-in`, `3/4 attached` or
+`4/4 first screen read` (with the transaction, the title and the time it
+took), each with one next step; then the write mode (`SAP_WRITE`).
+Doctor opens nothing and never logs on. `--extension` checks the route
+`setup --extension` set up. `setup` ends with the same route line, looked
+at without waiting, and its next step.
 
 | Area | Checks |
 | --- | --- |

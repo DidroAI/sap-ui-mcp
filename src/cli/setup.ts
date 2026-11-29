@@ -15,6 +15,8 @@
  *
  * The output is a short summary, the agents grouped by what they got; --verbose gives one line
  * per agent with its paths. What the user has to do by hand comes under "Needs your attention".
+ * Then the route (src/cli/route.ts): how far it is from a first read of the SAP screen, whose one
+ * next action is a step under "Next", and the write mode.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -24,6 +26,7 @@ import { type InstallResult, installNativeHost, STORE_URL } from "../browser/ext
 import { type Agent, AGENT_IDS, AGENTS, type Ctx, detectAgents, type Env, type McpTarget, selectAgents, sharedSkills } from "./agents.js";
 import { addToGoose, addToJson, type Edit, type EnvEdit, jsonEntry, NAME, OLD_NAMES, setJsonEnv } from "./mcp-config.js";
 import { type Choice, multiSelect } from "./prompt.js";
+import { furthest, PAIR_STEP, type RouteState, routeLine, writeMode } from "./route.js";
 import { type FolderResult, type SkillState, setupSharedSkills } from "./skills.js";
 import { type Style, style } from "./style.js";
 
@@ -170,6 +173,8 @@ export interface SetupOptions {
   claude?: RunClaude | undefined;
   /** Makes a skill link (tests make it fail). */
   link?: ((target: string, path: string) => void) | undefined;
+  /** Where each route stands (setupCommand looks); none: the steps do not depend on it. */
+  routes?: RouteState[] | undefined;
 }
 
 /** Every agent id setup knows. */
@@ -551,8 +556,9 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
       `or add this command to your agent's MCP settings by hand: ${command.join(" ")}`,
       `Skills for other agents: npx skills add DidroAI/sap-ui-mcp`,
     );
+  lines.push(...routeLines(dry ? undefined : opts.routes, env, s));
   lines.push(...attentionLines(rows, folders, helper, { show, s }));
-  lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s }));
+  lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : furthest(opts.routes ?? []) }));
   return { lines, changed };
 }
 
@@ -688,8 +694,14 @@ function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o:
   return out.length ? ["", s.bold("Needs your attention"), ...out] : [];
 }
 
-/** Short numbered steps. */
-function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dry: boolean; s: Style }): string[] {
+/** Where each route stands, and what an action that may write does. */
+function routeLines(routes: RouteState[] | undefined, env: Env, s: Style): string[] {
+  const row = (mark: string, label: string, text: string) => `${mark} ${label.padEnd(17)}  ${text}`;
+  return [...(routes ?? []).map((r) => row(r.stage === 4 ? s.green("✓") : "•", "Route", routeLine(r))), row("•", "Writes", writeMode(env))];
+}
+
+/** Short numbered steps; with a route, its one next action, then doctor to see the next one. */
+function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dry: boolean; s: Style; route?: RouteState | undefined }): string[] {
   const steps: string[] = [];
   if (o.dry) steps.push("Run it again without --dry-run to make these changes.");
   else {
@@ -704,10 +716,17 @@ function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dr
       ];
       steps.push(`Restart your agent apps${special.length ? ` (${special.join("; ")})` : ""}.`);
     }
-    if (o.extension)
-      steps.push(`In Chrome: add the extension (${STORE_URL}),${helper?.status === "ok" ? " restart Chrome," : ""} click its icon → Pair, add your SAP systems.`);
-    steps.push(`Ask your agent to look at your SAP screen.${o.extension ? "" : " For Web GUI and Fiori, log on once in the Chrome window it opens."}`);
-    steps.push(`Not working? npx -y ${PACKAGE} doctor`);
+    const pair = `In Chrome: add the extension (${STORE_URL}),${helper?.status === "ok" ? " restart Chrome," : ""} click its icon → Pair, add your SAP systems.`;
+    const r = o.route;
+    if (r) {
+      steps.push(r.next === PAIR_STEP ? pair : r.next);
+      if (r.stage === 4) steps.push(`Not working? npx -y ${PACKAGE} doctor`);
+      else if (!r.next.includes(" doctor")) steps.push(`Then: npx -y ${PACKAGE} doctor${r.route === "extension" ? " --extension" : ""} reads your SAP screen and gives the next step.`);
+    } else {
+      if (o.extension) steps.push(pair);
+      steps.push(`Ask your agent to look at your SAP screen.${o.extension ? "" : " For Web GUI and Fiori, log on once in the Chrome window it opens."}`);
+      steps.push(`Not working? npx -y ${PACKAGE} doctor`);
+    }
   }
   return ["", o.s.bold("Next"), ...steps.map((t, i) => `  ${i + 1}. ${t}`)];
 }
@@ -758,6 +777,8 @@ export interface SetupCommandIo {
   pick?: ((choices: Choice[], initial: string[]) => Promise<string[] | undefined>) | undefined;
   /** Passed through to setup (tests). */
   options?: Partial<SetupOptions>;
+  /** Looks where each route stands once the agents are set up (cli.ts: setupRoutes); none: setup does not look. */
+  route?: ((extension: boolean) => Promise<RouteState[]>) | undefined;
   env?: Env;
   platform?: NodeJS.Platform;
   home?: string;
@@ -810,7 +831,9 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
     else io.out(`Agents found: ${detected.length ? names(detected) : "none"}.`);
   }
   io.out("");
-  const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids }, env, platform, home);
+  // Where the route stands is looked at first (a moment at most: it waits for nothing), so the steps can name it.
+  const routes = p.dryRun || !io.route ? undefined : await io.route(p.extension).catch(() => undefined);
+  const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids, routes }, env, platform, home);
   for (const l of r.lines) io.out(l);
   return 0;
 }

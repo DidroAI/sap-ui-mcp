@@ -52,12 +52,14 @@ describe("setup", () => {
 describe("doctor report", () => {
   test("Chrome's checks appear once for Web GUI and Fiori, with the fix", async () => {
     const chrome = { ok: false, check: "Chrome", detail: "no Chrome with remote debugging allowed is running", fix: "open chrome://inspect" };
-    const r = await doctorReport([surface("webgui", [chrome]), surface("fiori", [chrome])], "0.0.0", "darwin", 100);
+    const r = await doctorReport([surface("webgui", [chrome]), surface("fiori", [chrome])], "0.0.0", "darwin", 100, { env: {} });
     expect(r.ok).toBe(false);
     expect(r.text.match(/✗ Chrome:/g)?.length).toBe(1);
     expect(r.text).toContain("→ open chrome://inspect");
     expect(r.text).toContain("SAP GUI for Windows");
-    expect(r.text).toContain("Not ready yet");
+    // The route stays at installed, and the failed check's fix is its one next action.
+    expect(r.routes).toEqual([{ route: "launch", label: "SAP window (SAP_BROWSER=launch)", stage: 1, found: "Chrome: no Chrome with remote debugging allowed is running", next: "Open chrome://inspect." }]);
+    expect(r.text).toContain("  SAP window (SAP_BROWSER=launch): 1/4 installed: Chrome: no Chrome with remote debugging allowed\n    is running\n    → Open chrome://inspect.\n");
   });
   test("SAP GUI read both ways: one that works is enough, either one", async () => {
     const sapgui = (ok: boolean, method?: string) => ({ ...surface("sapgui", [{ ok, check: method ?? "scripting", detail: ok ? "on" : "off" }]), ...(method ? { method } : {}) });
@@ -69,10 +71,16 @@ describe("doctor report", () => {
     expect((await doctorReport([sapgui(false), sapgui(false, "diag")], "0.0.0", "win32", 100)).ok).toBe(false);
     expect((await doctorReport([sapgui(false)], "0.0.0", "win32", 100)).ok).toBe(false);
   });
-  test("all good says Ready", async () => {
-    const r = await doctorReport([surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }])], "0.0.0", "linux", 100);
+  test("all checks good is not yet a read: the route says how far it is, and the write mode", async () => {
+    const r = await doctorReport([surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }])], "0.0.0", "linux", 100, { env: {} });
     expect(r.ok).toBe(true);
-    expect(r.text).toContain("Ready.");
+    expect(r.text).not.toContain("Ready.");
+    expect(r.text.split("\n").slice(-4)).toEqual([
+      "Route",
+      "  SAP window (SAP_BROWSER=launch): 2/4 waiting for sign-in: no SAP tab in the SAP window",
+      "    → Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on.",
+      "  Writes: on, the default: actions that may write run (SAP_WRITE=off: read-only)",
+    ]);
   });
 });
 

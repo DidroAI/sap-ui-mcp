@@ -454,7 +454,7 @@ describe("dry run", () => {
     const was = before();
     const r = setup({ verbose: true, dryRun: true, cwd, onPath: none, extension: true, installHelper: () => { throw new Error("must not run"); } }, {}, "linux", home);
     expect(before()).toEqual(was);
-    const agentLines = r.lines.filter((l) => /^[•✓✗] /.test(l) && !l.includes("Chrome"));
+    const agentLines = r.lines.filter((l) => /^[•✓✗] /.test(l) && !l.includes("Chrome") && !l.startsWith("• Writes"));
     expect(agentLines.length).toBe(15);
     expect(agentLines.every((l) => l.startsWith("• "))).toBe(true);
     expect(r.lines).toContain(`• Roo Code: skills would be linked in ${sk(".roo", "skills")} → ${sk(".agents", "skills")}.`);
@@ -477,11 +477,12 @@ describe("the summary", () => {
       "✓ Skills only        Roo Code, Crush, Continue, Trae",
       "  Server added for 5 agents",
       `  Skills installed in ${sk(".agents", "skills")}, linked for 6 agents`,
-      "",
+      "• Writes             on, the default: actions that may write run (SAP_WRITE=off: read-only)",
     ]);
     // no per-agent paths, no "Command for MCP clients", no "Needs your attention" when nothing needs it
     expect(r.lines.some((l) => l.includes("config.toml") || l.includes("Command for MCP clients") || l.includes("Needs your attention"))).toBe(false);
     expect(r.lines.slice(5)).toEqual([
+      "",
       "Next",
       "  1. Restart your agent apps (a new Codex session; Cursor and Windsurf: reload MCP servers).",
       "  2. Ask your agent to look at your SAP screen. For Web GUI and Fiori, log on once in the Chrome window it opens.",

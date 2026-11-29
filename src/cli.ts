@@ -14,6 +14,7 @@ import { disconnectChrome, extensionMode, openSapWindow } from "./browser/chrome
 import { browserMode } from "./browser/launch.js";
 import { AGENT_COMMANDS, AGENT_HELP, agentCommand, daemonRunning } from "./cli/agent.js";
 import { doctorReport } from "./cli/doctor.js";
+import { setupRoutes } from "./cli/route.js";
 import { EXTENSION_HELP, extensionCommand } from "./cli/extension.js";
 import { init } from "./cli/init.js";
 import { AGENT_IDS } from "./cli/agents.js";
@@ -62,7 +63,10 @@ ${wrap(AGENT_IDS.join(", "), 32, 118)}
   sap-ui-automation install --skills [--target claude|codex|cursor|all] [--global] [--dry-run]
                                 copy the bundled agent skills to .claude/skills, .agents/skills, .cursor/rules
                                 (--global: ~/.claude/skills, ~/.agents/skills)
-  sap-ui-automation doctor     check SAP GUI scripting and Chrome access on this machine
+  sap-ui-automation doctor [--extension]
+                                check SAP GUI scripting and Chrome access on this machine, then read the SAP screen
+                                once: the route is installed, waiting for sign-in, attached or has read a first
+                                screen, with the one next step. --extension: the route of setup --extension
   sap-ui-automation sessions   list the SAP sessions found now
 ${EXTENSION_HELP}
   sap-ui-automation browser    open the SAP window: the Chrome window the server starts for Web GUI and Fiori.
@@ -111,22 +115,26 @@ async function main(argv: string[]): Promise<number> {
   if (AGENT_COMMANDS.has(cmd)) return agentCommand(argv, agent);
   // With a daemon running, the agent CLI's list: the same numbers, and * on its active session.
   if (cmd === "sessions" && (await daemonRunning(agent))) return agentCommand(argv, agent);
-  const surfaces = surfacesFromEnv();
   if (cmd === "doctor") {
-    const attaching = !process.env.SAP_CHROME_CDP?.trim() && browserMode(process.env) === "attach";
+    // --extension: the route setup --extension chose, whatever this shell's SAP_BROWSER says.
+    const env = argv.includes("--extension") ? { ...process.env, SAP_BROWSER: "extension" } : process.env;
+    const surfaces = surfacesFromEnv(env);
+    const attaching = !env.SAP_CHROME_CDP?.trim() && browserMode(env) === "attach";
     if (surfaces.some((s) => s.name !== "sapgui"))
       console.error(
-        extensionMode(process.env)
+        extensionMode(env)
           ? "Checking… (waiting up to 35 s for the sap-ui-automation extension in Chrome)\n"
           : attaching
             ? "Checking… (if Chrome asks whether to allow remote debugging, click Allow)\n"
             : "Checking…\n",
       );
-    const report = await doctorReport(surfaces, SERVER_VERSION);
+    const report = await doctorReport(surfaces, SERVER_VERSION, process.platform, undefined, { env });
     console.log(report.text);
     return report.ok ? 0 : 1;
   }
-  if (cmd === "setup") return setupCommand(argv.slice(1), { out: (l) => console.log(l), tty: !!process.stdin.isTTY && !!process.stdout.isTTY, color: useColor(process.stdout) });
+  const surfaces = surfacesFromEnv();
+  if (cmd === "setup")
+    return setupCommand(argv.slice(1), { out: (l) => console.log(l), tty: !!process.stdin.isTTY && !!process.stdout.isTTY, color: useColor(process.stdout), route: (extension) => setupRoutes(process.env, extension) });
   if (cmd === "browser") {
     try {
       const w = await openSapWindow(process.env);
