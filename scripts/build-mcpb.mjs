@@ -5,13 +5,11 @@
 // Stages dist/, package.json, LICENSE, README.md, assets/icon.png and mcpb/manifest.json (its version
 // set from package.json) in a temporary folder, installs the production dependencies
 // there, then validates, packs and tests the extracted bundle.
-import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { join, relative, resolve, sep } from "node:path";
+import ts from "typescript";
 
 const MCPB_CLI = "@anthropic-ai/mcpb@2.1.2";
 const root = resolve(import.meta.dirname, "..");
@@ -39,12 +37,28 @@ try {
   const { scripts: _scripts, devDependencies: _dev, ...runtime } = pkg;
   writeFileSync(join(stage, "package.json"), `${JSON.stringify(runtime, null, 2)}\n`);
 
-  cpSync(join(root, "mcpb", ".mcpbignore"), join(stage, ".mcpbignore"));
   const manifest = JSON.parse(readFileSync(join(root, "mcpb", "manifest.json"), "utf8"));
   manifest.version = pkg.version;
   writeFileSync(join(stage, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 
   run("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"], stage);
+
+  // MCPB normally strips declarations. Restore the transitive types used by
+  // the two public SDK entries from this install, plus our private ES library.
+  const publicTypes = ["dist/index.d.ts", "dist/runner/index.d.ts"].map(file => join(stage, file));
+  const sdk = ts.createProgram(publicTypes, {
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    types: ["node"],
+    typeRoots: [join(stage, "node_modules/@types")],
+    skipLibCheck: true,
+  });
+  const declarations = sdk.getSourceFiles()
+    .filter(file => file.isDeclarationFile)
+    .map(file => relative(stage, file.fileName).split(sep).join("/"))
+    .filter(file => file.startsWith("dist/") || file.startsWith("node_modules/"));
+  const includes = ["!dist/record/compiler/*.d.ts", ...declarations.map(file => `!${file}`)];
+  writeFileSync(join(stage, ".mcpbignore"), includes.join("\n") + "\n");
 
   run("npx", ["-y", MCPB_CLI, "validate", join(stage, "manifest.json")], stage);
   rmSync(out, { force: true });
@@ -53,24 +67,10 @@ try {
   // through the staging install. No live SAP session is needed for a save.
   const extracted = join(work, "extracted");
   run("npx", ["-y", MCPB_CLI, "unpack", out, extracted], stage);
-  const client = new Client({ name: "mcpb-install-test", version: "1" });
-  try {
-    await client.connect(new StdioClientTransport({
-      command: process.execPath,
-      args: [join(extracted, manifest.server.entry_point)],
-      cwd: extracted,
-      env: { SAP_CODE_TOOLS: "on", SAP_WRITE: "off", SAP_RECORD_DIR: join(work, "library") },
-    }));
-    const save = code => client.callTool({ name: "sap_workflow_save", arguments: { name: "bundle-check", code } });
-    const code = 'import { test } from "sap-ui-automation/test";\ntest("check", async ({ sap }) => { await sap.key("Enter"); });';
-    const valid = await save(code);
-    assert.ok(!valid.isError, JSON.stringify(valid.content));
-    const invalid = await save(code.replace("sap.key(", "sap.missingMethod("));
-    assert.equal(invalid.isError, true);
-    assert.match(JSON.stringify(invalid.content), /TS2339.*missingMethod/);
-  } finally {
-    await client.close();
+  for (const file of declarations) {
+    if (!existsSync(join(extracted, file))) throw new Error(`Desktop bundle is missing SDK declaration: ${file}`);
   }
+  execFileSync(process.execPath, [join(root, "scripts/check-packed-workflow.mjs"), join(extracted, manifest.server.entry_point)], { stdio: "inherit" });
   console.log(`\n${out} (${(statSync(out).size / 1024 / 1024).toFixed(1)} MB)`);
 } finally {
   rmSync(work, { recursive: true, force: true });

@@ -33,6 +33,11 @@ node dist/cli.js --help
 `bunfig.toml` refuses packages published less than seven days ago. Pin new
 dependencies to an exact version at least that old.
 
+The build packages the workflow checker from the pinned TypeScript compiler API,
+its ES declarations and license notices. When updating the checker, test a
+production npm tarball and the extracted Claude Desktop bundle. Both should
+type-check workflow saves offline on plain Node.
+
 ## How it fits together
 
 ```

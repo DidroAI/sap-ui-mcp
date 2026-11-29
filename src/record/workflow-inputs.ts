@@ -1,10 +1,11 @@
-import ts from "typescript";
+import type { Node, SourceFile, TypeChecker } from "typescript";
+import { ts } from "./workflow-compiler.js";
 
 /** Literal reads of the SDK input fixture must have a corresponding library input.
  * Resolve the signature so renamed fixtures work and unrelated input helpers are left alone. */
-export function undeclaredWorkflowInputs(file: ts.SourceFile, checker: ts.TypeChecker, fixtures: ts.SourceFile | undefined, names: readonly string[] = []): string[] {
+export function undeclaredWorkflowInputs(file: SourceFile, checker: TypeChecker, fixtures: SourceFile | undefined, names: readonly string[] = []): string[] {
   const problems: string[] = [];
-  function inspect(node: ts.Node): void {
+  function inspect(node: Node): void {
     if (ts.isCallExpression(node)) {
       const key = node.arguments[0];
       if (key && ts.isStringLiteralLike(key) && !names.includes(key.text)) {

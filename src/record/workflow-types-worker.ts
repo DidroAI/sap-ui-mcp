@@ -4,13 +4,14 @@ import { parentPort, workerData } from "node:worker_threads";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import type { CompilerOptions } from "typescript";
+import { ts } from "./workflow-compiler.js";
 import { undeclaredWorkflowInputs } from "./workflow-inputs.js";
 
 const sourceTree = import.meta.url.endsWith(".ts");
 const sdkFile = (entry: string) => fileURLToPath(new URL(`../${entry}${sourceTree ? ".ts" : ".d.ts"}`, import.meta.url));
 const virtualFile = fileURLToPath(new URL("./__workflow__.mts", import.meta.url)).replaceAll("\\", "/");
-const options: ts.CompilerOptions = {
+const options: CompilerOptions = {
   strict: true,
   noEmit: true,
   skipLibCheck: true,
