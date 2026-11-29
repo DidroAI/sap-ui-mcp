@@ -652,6 +652,25 @@ describe("the NUMBERS line on screens that do not show the notation (P1)", () =>
     expect(acted[2]).toStartWith("TRANSACTION MB51");
     expect(acted[3]).toStartWith("NUMBERS 1.234,56");
   });
+  test("whole once per session, then in brief while it stays the same; a new date format, or another session, whole again", async () => {
+    const { surface, call } = await setup();
+    const s = surface.add({ id: "chrome:1", system: "ABA", transaction: "MB51" }, { view: VA03.replace(/\nNUMBERS .*\n/, "\n").replace(/\nctxtVBAK-AUDAT.*$/, "") });
+    const whole = 'NUMBERS 1.234,56  (decimal comma: "1.000" is one thousand, "1,000" is one, "312,000" is 312; as seen on an earlier screen)';
+    expect((await call("sap_look")).text.split("\n")[1]).toBe(whole);
+    s.view = MB51;
+    expect((await call("sap_look")).text.split("\n")[1]).toBe("NUMBERS 1.234,56  (decimal comma)");
+    // An act's answer too: the notation is in it, its examples are not.
+    s.onAct = (_a, x) => (x.view = MB51.replace("1.000", "2.000"));
+    expect((await call("sap_act", { do: "key", key: 0 })).text.split("\n")[3]).toBe("NUMBERS 1.234,56  (decimal comma)");
+    // A date: the notation the session knows has changed, and is said whole.
+    s.view = VA03;
+    await call("sap_look");
+    s.view = MB51;
+    expect((await call("sap_look")).text.split("\n")[1]).toBe(`${whole.slice(0, -1)}; dates DD.MM.YYYY)`);
+    expect((await call("sap_look")).text.split("\n")[1]).toBe("NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)");
+    surface.add({ id: "chrome:2", system: "XYZ", transaction: "MB51" }, { view: VA03.replace(/\nNUMBERS .*\n/, "\n").replace(/\nctxtVBAK-AUDAT.*$/, "") });
+    expect((await call("sap_look", { session: "chrome:2" })).text.split("\n")[1]).toBe(whole);
+  });
   test("a session of the same logon (an /o session) takes the notation its sibling learnt; another user's does not", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA", client: "800", user: "U1", transaction: "VA03" }, { view: VA03 });

@@ -16,7 +16,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
-import { dateFormatOf, type Notation, notationIn, withNumbers } from "./core/notation.js";
+import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
@@ -427,10 +427,17 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     }
     return undefined;
   }
+  /** Per session: the NUMBERS line it was given whole last; the same notation again is said in brief. */
+  const numbersSaid = new Map<string, string>();
   /** `answer` (which shows `view`, or part of it) with the session's NUMBERS line where it needs one. */
   async function said(d: Driver, session: string, view: string, answer: string): Promise<string> {
     await learn(d, session, view).catch(() => {});
-    return withNumbers(answer, notations.get(session));
+    const n = notations.get(session);
+    const whole = notationLine(n);
+    const brief = numbersSaid.get(session) === whole;
+    const out = withNumbers(answer, n, brief);
+    if (!brief && out !== answer && n?.sign) numbersSaid.set(session, whole);
+    return out;
   }
 
   /** The queue a call on `ref` waits in: the session's id, found without opening it. */
