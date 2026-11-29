@@ -342,12 +342,13 @@ you configured. Details: [Security and data handling](security.md).
 
 ### Can the agent save or post documents?
 
-Under the default `SAP_WRITE=confirm`, the server requests approval from your MCP client for flagged writes. Codex Full Access can accept automatically. A client without elicitation gets
-it refused. With `SAP_WRITE=off` every such action is refused (read-only);
-`SAP_WRITE=on` lets it run. The rule fails closed, so some harmless
-buttons are asked about or refused too (for example "Continue" on a popup
-the server does not know as safe). See
-[Safety model](concepts/safety.md).
+Yes, by default (`SAP_WRITE=on`), as far as your SAP authorisations allow.
+Your MCP client's own approval of each `sap_act` call is the only question
+before a write. With `SAP_WRITE=off` every action that may write is refused
+(read-only). The rule fails closed, so some harmless buttons are refused
+too under `off` (for example "Continue" on a popup the server does not
+know as safe). For read-only work on production, use an SAP user with
+display authorisations only. See [Safety model](concepts/safety.md).
 
 ### Web GUI is slow in a background tab
 
@@ -389,9 +390,11 @@ Not as text: scripting cannot reach HTML panels inside SAP GUI. Use
 Words that may write (Save, Post, Delete...) are known in English, German,
 French, Spanish, Portuguese, Italian and Dutch. Words known to be safe are
 known in English, German, French and Spanish. In another logon language
-only ids, keys and function codes count as safe, so more actions are held.
+only ids, keys and function codes count as safe, so more actions count as
+writes.
 
 ### A replay fails on a step that writes
 
-A replay cannot ask for each step: a step that may write needs
-`SAP_WRITE=on`. See [Recording and replay](guides/record-replay.md).
+Under `SAP_WRITE=off` a step that may write is refused, and the replay
+fails there. It needs `SAP_WRITE=on`, the default. See
+[Recording and replay](guides/record-replay.md).

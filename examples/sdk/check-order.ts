@@ -4,13 +4,13 @@
 //   node examples/sdk/check-order.ts 4711
 //
 // Needs the SDK (connect, expect), new in this version, and Node 22.6+
-// (type stripping). Writes stay refused: under SAP_WRITE=confirm, the default, a
-// script without an onConfirm callback has nobody to ask.
+// (type stripping). write: "off" keeps it read-only: an action that may
+// write throws Refused instead of running.
 import { connect, expect } from "sap-ui-automation";
 
 const order = process.argv[2] ?? "4711";
 
-await using sap = await connect({ surface: "webgui" });
+await using sap = await connect({ surface: "webgui", write: "off" });
 
 await sap.okcode("/nVA03");
 await sap.set("VBAK-VBELN", order);

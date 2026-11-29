@@ -133,8 +133,7 @@ async function guarded(driver: Driver, policy: Policy, action: NormalizedAction,
   if (here && !leavesTransaction(policy, action)) throw new GuardRefusal(`refused: ${here}`);
   // `rated`: a repair's own, stricter rating of the action (a confirmation that completes a write is that write).
   const verdict = decide(policy, action, rated ?? (await driver.assess(action)));
-  if (!verdict.run)
-    throw new GuardRefusal("refused" in verdict ? `refused: ${verdict.refused}` : `refused: this step may write to SAP (${verdict.confirm}). A replay cannot ask for each step: run it with SAP_WRITE=on, on a system where the test may write.`);
+  if (!verdict.run) throw new GuardRefusal(`refused: ${verdict.refused}`);
   return driver.act(action);
 }
 

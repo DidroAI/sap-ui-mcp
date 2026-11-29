@@ -52,7 +52,7 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
   sap-ui-automation record <op> ['<json>']           start <name>, assert '{"check":"status","contains":"saved"}', stop, list, ...
   sap-ui-automation daemon status|stop               the background process that keeps the SAP connection
   look, act, okcode, open, new-session, screenshot and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
-  Writes need SAP_WRITE=on here: the CLI cannot ask the user, so confirm refuses them; your own command approval is the confirmation.
+  Writes run unless SAP_WRITE=off; your own command approval is the only question before one.
   SAP_CLI_DIR=dir       where answers go (default .sap-gui/screens); SAP_CLI_IDLE=30  minutes before the daemon exits
   SAP_CLI_SESSION=name  one daemon for every directory that sets this name (default: one per directory)`;
 
@@ -481,7 +481,7 @@ async function daemonCommand(argv: string[], ctx: AgentContext): Promise<number>
     if (!r) return ctx.out("No sap-ui-automation daemon runs for this directory."), 0;
     if (!r.ok || !("status" in r)) return ctx.err(r.ok ? "Unexpected answer." : r.error), 1;
     const s = r.status;
-    const settings = Object.entries(shownSettings(s.settings)).map(([k, v]) => `${k}=${v}`).join(" ") || "(no SAP_* setting: SAP_WRITE is confirm, the default; the CLI cannot ask, so writes are refused)";
+    const settings = Object.entries(shownSettings(s.settings)).map(([k, v]) => `${k}=${v}`).join(" ") || "(no SAP_* setting: SAP_WRITE is on, the default)";
     ctx.out(`sap-ui-automation daemon ${s.version}, pid ${s.pid}, for ${s.cwd}; since ${s.startedAt}, ${s.calls} call(s), last ${s.lastCallAt}; exits after ${s.idleExitMinutes} min without a call.`);
     ctx.out(`settings: ${settings}`);
     return 0;

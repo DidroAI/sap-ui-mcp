@@ -47,8 +47,7 @@ sap_record {"op":"stop"}
 ```
 
 - From `start` on, every `sap_act` that works on that session is a step. An
-  action that failed, was refused, or was held and not confirmed is not
-  recorded.
+  action that failed or was refused is not recorded.
 - `{"op":"undo"}` drops the last step from the recording. SAP is not
   undone.
 - `{"op":"status"}` shows the steps so far, and `{"op":"help"}` every op
@@ -118,8 +117,8 @@ sap_replay {"session":"<test-session-id>","name":"VA03 display order","variables
 - It uses no model: the same actions on the same ids, through the same
   driver and **the same guard** as `sap_act`. `SAP_WRITE`, the system list
   and the transaction lists apply to every step.
-- A step that may write needs `SAP_WRITE=on`. With `off` or `confirm` it
-  fails with that reason: a replay cannot stop to ask at each step.
+- A step that may write runs under `SAP_WRITE=on`, the default, and fails
+  with that reason under `off`.
 - Each step checks that SAP showed no error, that the screen is the recorded
   one, and that every check and capture holds. The first failing step stops
   the run, and the result shows the screen there.
@@ -345,9 +344,8 @@ recorded session:
 
 Rules:
 
-- **Only actions that worked are steps.** An action that failed, was refused
-  by the guard, or was held for confirmation and not confirmed is not
-  recorded. A confirmed action is.
+- **Only actions that worked are steps.** An action that failed or was
+  refused by the guard is not recorded.
 - **Recording never breaks the action.** If a screen cannot be read, the step
   has a gap; the action's answer is unchanged.
 - **The file is written after every change**, so a crash loses nothing.
@@ -593,9 +591,9 @@ label, and acting on the wrong one is worse than failing.
   with `/n` (unsaved input is dropped; nothing is saved), so the next test
   starts from a known place; `--stay` keeps the failing screen. `sap_replay`
   always stays on the failing screen, because the agent will want to look.
-- **Writes:** a step that may write needs `SAP_WRITE=on`. With `off` or
-  `confirm` it fails with that reason. A replay cannot stop to ask at each
-  step, and a confirmation for the whole run is an open question.
+- **Writes:** a step that may write runs under `SAP_WRITE=on`, the
+  default, and fails with that reason under `off`. A replay of a test that
+  saves saves again: replay it on a test system.
 
 What replay does not do: create the data a test needs (a customer, stock, an
 open period), or restore the system afterwards. A test that needs a document
@@ -873,19 +871,16 @@ Not run:
    screen. Today that is a failure (or a note with `--loose`). Optional
    steps ("if this popup, press Enter") would handle it, at the price of a
    format that starts to be a language. Wait for real cases.
-2. **Confirming a replay that writes.** `SAP_WRITE=on` for the whole server
-   is coarse. A single confirmation that lists the test's writing steps, for
-   one replay, fits the existing confirm mode; not built.
-3. **Trimming.** An agent explores; the recording keeps every action that
+2. **Trimming.** An agent explores; the recording keeps every action that
    worked. `undo` and editing the file are the tools today. Should `stop`
    propose the steps that changed nothing?
-4. **Dates and other computed values.** `${today}` and the like are not
+3. **Dates and other computed values.** `${today}` and the like are not
    variables yet; a recorded date is a fixed value.
-5. **Checks on tables and lists.** A cell is checked by position (`[1,0]`).
+4. **Checks on tables and lists.** A cell is checked by position (`[1,0]`).
    "The row whose material is M-08" needs a way to name a row.
-6. **Fiori.** Field checks need the reader of this file to understand the
+5. **Fiori.** Field checks need the reader of this file to understand the
    Fiori view, or the Fiori view to move towards the common format.
-7. **Format of the view.** Replay reads facts from the text view
+6. **Format of the view.** Replay reads facts from the text view
    ([`src/record/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/screen.ts)). If the view changes, that file changes. A
    structured screen from the drivers would be firmer, and is a larger
    change to the `Driver` contract.

@@ -190,7 +190,7 @@ installs the same skills.
 - A file it cannot read safely is left alone, with the entry to add by hand.
 - It names an entry left under the server's old names (`sap-gui-mcp-server`,
   `sap-gui`) and says how to remove it.
-- It adds no settings: the server starts with `SAP_WRITE=confirm`, the
+- It adds no settings: the server starts with `SAP_WRITE=on`, the
   default. Add variables in the agent's configuration.
 
 The command it writes depends on how it was started: `npx -y
@@ -287,7 +287,7 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
 
-A step that may write needs `SAP_WRITE=on`. Guide:
+Under `SAP_WRITE=off` a step that may write is refused. Guide:
 [Recording and replay](../guides/record-replay.md).
 
 ## export

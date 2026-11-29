@@ -424,27 +424,28 @@ describe("projects", () => {
 });
 
 describe("what test.use may set (review, 2026-11-24)", () => {
-  test("onConfirm, allowLogoff and env do not reach connect: under a clamp a save is still refused", async () => {
+  test("write, allowLogoff and env from a test do not undo the clamp: under a clamp of off a save is still refused", async () => {
     const dir = await project({
-      "a.sap.ts": `${head}test.use({ write: "confirm", onConfirm: () => true, allowLogoff: true, env: { SAP_WRITE: "on" } } as never);\ntest("saves", async ({ sap }) => { await sap.okcode("/nZA03"); await sap.key(11); });`,
+      "a.sap.ts": `${head}test.use({ write: "on", allowLogoff: true, env: { SAP_WRITE: "on" } } as never);\ntest("saves", async ({ sap }) => { await sap.okcode("/nZA03"); await sap.key(11); });`,
     });
     const fake = new FakeSap();
-    const r = await runTests({ config: await configFor(dir), surfaces: [fake], clamp: { write: "confirm" } });
+    const r = await runTests({ config: await configFor(dir), surfaces: [fake], clamp: { write: "off" } });
     expect(r.tests.map((t) => t.status)).toEqual(["failed"]);
-    expect(r.tests[0]?.error?.message).toMatch(/Refused|refused|confirm/);
+    expect(r.tests[0]?.error?.message).toContain("writes are off");
     expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
   });
-  test("by default (SAP_WRITE unset: confirm) a test's save is refused; write: on lets it run", async () => {
+  test("by default (SAP_WRITE unset: on) a test's save runs; write: off refuses it", async () => {
     const saved = process.env.SAP_WRITE;
     delete process.env.SAP_WRITE;
     try {
       const dir = await project({
-        "a.sap.ts": `${head}test("refused", async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });\ntest("saves", { use: { write: "on" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });`,
+        "a.sap.ts": `${head}test("refused", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });\ntest("saves", async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });`,
       });
       const fake = new FakeSap();
       const r = await runTests({ config: await configFor(dir), surfaces: [fake] });
       expect(r.tests.map((t) => t.status)).toEqual(["failed", "passed"]);
-      expect(r.tests[0]?.error?.message).toContain('write is "confirm", the default');
+      expect(r.tests[0]?.error?.message).toContain("writes are off");
+      expect(fake.orders.size).toBe(2);
     } finally {
       if (saved === undefined) delete process.env.SAP_WRITE;
       else process.env.SAP_WRITE = saved;

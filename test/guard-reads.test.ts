@@ -75,9 +75,9 @@ describe("refusal text: firm for writes, not a dead end for what the server coul
     expect(text).toContain("a key that has a button there");
     expect(text).not.toContain("another way");
   });
-  test("confirm mode still asks for it", () => {
+  test("with writes on it runs: the server's rating only refuses under off", () => {
     const a: Assessment = { risk: "commit", reason: "key 26 has no button on this screen, so what it does is unknown" };
-    expect(decide(policyFromEnv({ SAP_WRITE: "confirm" }), normalizeAction({ do: "key", key: 26 }), a)).toEqual({ run: false, confirm: a.reason });
+    expect(decide(policyFromEnv({ SAP_WRITE: "on" }), normalizeAction({ do: "key", key: 26 }), a)).toEqual({ run: true });
   });
 });
 

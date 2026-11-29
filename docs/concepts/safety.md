@@ -1,14 +1,16 @@
 ---
 title: "Safety model: what the agent may do in SAP"
-description: "The rules the server enforces whatever the agent decides: no logon, no password fields, writes held for your yes, allowed systems and transactions."
+description: "The rules the server enforces whatever the agent decides: no logon, no password fields, a read-only setting, allowed systems and transactions."
 ---
 
 # Safety model
 
-What stops an agent from saving something wrong in SAP? By default, each
-flagged write requires an affirmative client response, and settings can make the server
-read-only or limit it to some systems and transactions. The server enforces
-these rules whatever the agent decides. They are a
+What stops an agent from saving something wrong in SAP? First, your SAP
+authorisations and the system you point it at: a test system is the normal
+place to let it write, and for read-only work on production the real answer
+is an SAP user with display authorisations only. On top of that, settings
+can make the server read-only or limit it to some systems and transactions.
+The server enforces these rules whatever the agent decides. They are a
 safety net for an agent that makes mistakes, not a security boundary: see
 [Security and data handling](../security.md) for what they do not protect
 against.
@@ -23,9 +25,8 @@ you registered, with a password it keeps; the server never sees it.)
 
 | Setting | Effect |
 | --- | --- |
-| `SAP_WRITE=confirm` (default) | your MCP client receives a request for each flagged write (Save, Post, Delete, Release, Approve, "Yes" on a save popup); refused without elicitation; Codex Full Access can accept automatically (see [Confirm mode](confirm-mode.md)) |
-| `SAP_WRITE=off` | read-only: every such action is refused |
-| `SAP_WRITE=on` | such actions run |
+| `SAP_WRITE=on` (default) | actions that may write (Save, Post, Delete, Release, Approve, "Yes" on a save popup) run. Your MCP client's tool approval is the only question before them ([below](#approval-in-the-client)) |
+| `SAP_WRITE=off` | read-only: every such action is refused. Navigation, display transactions, reports, filling fields and value help still run |
 | `SAP_ALLOW_SYSTEMS=ABA/800,S4H` | only these systems, optionally with a client, are visible and usable. Checked on every tool, each time: a session that moves to another system is refused from then on |
 | `SAP_ALLOW_ORIGINS=https://myhost:44300` | only browser tabs of these origins are looked at |
 | `SAP_ALLOW_TCODES=VA03,MM03` | the agent may open and work in only these transactions |
@@ -35,6 +36,20 @@ you registered, with a password it keeps; the server never sees it.)
 Lists are separated by commas (or spaces) and are not case-sensitive. A
 value of `SAP_WRITE` or `SAP_ALLOW_LOGOFF` the server does not know stops
 it at start. Every setting: [Configuration](../reference/configuration.md).
+
+## Approval in the client
+
+With `SAP_WRITE=on` the server asks nothing itself. `sap_act`, `sap_replay`
+and `sap_workflow_run` are marked destructive (`destructiveHint`), so a
+client that asks before each destructive call (Codex) asks before each of
+them. Under `off` they are not, unless `SAP_ALLOW_LOGOFF=on`. That approval
+covers every call, not only the ones that write.
+
+- **Claude Code:** leave `mcp__sap-ui-automation__sap_act` (as the plugin:
+  `mcp__plugin_sap-ui-automation_sap-ui-automation__sap_act`) out of
+  `permissions.allow`, or put it in `ask`.
+- **Codex:** set `approval_mode = "prompt"` for that tool. In Full Access
+  mode Codex asks nothing.
 
 ## Systems
 
@@ -118,23 +133,22 @@ Commit words (save, post, delete, release, approve...) are known in
 English, German, French, Spanish, Portuguese, Italian and Dutch. Safe words
 (Display, Find, Refresh, Next, Back...) are known in English, German,
 French and Spanish. In another logon language, only ids, keys and function
-codes count as safe, so more actions are held. The lists are in
+codes count as safe, so more actions count as writes. The lists are in
 [`src/core/words.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/core/words.ts),
 one table for all surfaces.
 
 ### The cost of failing closed
 
 Some harmless buttons count as commits too (for example "Continue" on a
-popup whose text the server does not know as safe): with `SAP_WRITE=confirm`
-you are asked about them, with `off` they are refused. The agent is told
-why, and can tell you.
+popup whose text the server does not know as safe): with `SAP_WRITE=off`
+they are refused. The agent is told why, and can tell you.
 
 ### A screen that only displays (Web GUI)
 
 When the title of the main window says "Display ..." and the system toolbar
 has no Save, the transaction's own buttons and menu entries count as
 navigate (item conditions, schedule lines, a list of orders). SAP offers no
-way to save there. Still held: anything named with a commit word, functions
+way to save there. Still commits: anything named with a commit word, functions
 that act beyond the screen (print, issue output, start, execute...), the
 System and Help menus, and the toolbar buttons of grids and trees.
 
@@ -180,7 +194,7 @@ screen was shown there is nothing to compare, and the write runs.
 
 ## After a write that did not run
 
-A refused or declined write leaves the transaction as the agent left it,
+A write that did not run leaves the transaction as the agent left it,
 often with a document open for change, and SAP keeps that document locked
 for everyone else. Tell the user about the edits and the lock. Leaving with
 `/n` or choosing SAP's discard answer can lose earlier work on the same

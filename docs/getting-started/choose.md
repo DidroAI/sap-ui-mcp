@@ -67,9 +67,8 @@ With `SAP_BROWSER=extension`, run `setup --extension` instead of `setup`.
    ([what each ✗ means](../faq.md)).
 2. Restart your agent, open an SAP screen, log on, and ask: *"Look at my
    SAP screen and tell me which fields are required."*
-3. Check your write mode. Under the default, flagged writes require a
-   client response. Codex Full Access can accept automatically.
-   [Your first session](first-session.md).
+3. Check your write setting. Writes are on by default; `SAP_WRITE=off`
+   makes the server read-only. [Your first session](first-session.md).
 
 Stuck? Open a [setup problem](https://github.com/DidroAI/sap-ui-mcp/issues/new?template=setup_problem.yml)
 with the output of `doctor`.

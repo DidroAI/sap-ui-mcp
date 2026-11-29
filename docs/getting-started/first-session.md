@@ -6,7 +6,7 @@ description: "Log on to SAP yourself, ask the agent to look at the screen, and c
 # Your first session
 
 Your first session goes in four steps: log on to SAP, ask the agent in
-plain words, watch it work with a few tools, and check how your client handles writes. This page assumes the server is added to your MCP client
+plain words, watch it work with a few tools, and check your write setting. This page assumes the server is added to your MCP client
 ([Install in your client](installation.md)) and that
 `npx -y sap-ui-automation doctor` says Ready.
 
@@ -72,19 +72,15 @@ clean session or when the user has authorized discarding the input.
 
 ## 4. Check your write settings
 
-With the default `SAP_WRITE=confirm`, the server requests approval for
-actions it identifies as possible writes. An interactive client can show you
-the request. A client without elicitation gets a refusal. Codex Full Access
-can accept automatically. [Client-specific behavior](../concepts/confirm-mode.md)
+Writes are on by default (`SAP_WRITE=on`): an action that may save, post
+or delete runs, under your SAP authorisations. The server asks nothing
+itself; your client's own approval of each `sap_act` call is the only
+question before a write ([Approval in the client](../concepts/safety.md#approval-in-the-client)).
+Point the agent at a test system when it should write.
 
-To change this, set `SAP_WRITE` in the server's environment:
-
-- `SAP_WRITE=off`: read-only. Every such action is refused, without a
-  question. Use it to be sure nothing is saved, and in Codex's Full Access
-  mode, which accepts the question without showing it to you.
-- `SAP_WRITE=on`: such actions run. With a client that cannot ask, on a
-  test system, together with the client's own approval of each `sap_act`
-  call.
+To make the server read-only, set `SAP_WRITE=off` in its environment.
+Navigation, display transactions, reports, filling fields and value help
+still run; every action that may write is refused.
 
 For example, in Claude Code:
 

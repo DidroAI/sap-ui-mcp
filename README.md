@@ -81,7 +81,7 @@ Rules: never type, ask for or store an SAP password, and never log on to SAP for
 3. Run npx -y sap-ui-automation setup --extension --dry-run, show me the result, then run it without --dry-run. Tell me to restart Chrome once, then to click the extension's icon, click Pair and add my SAP systems, and wait.
 4. From here on, run commands with the environment variable SAP_BROWSER=extension (in the syntax of my shell). Run npx -y sap-ui-automation doctor. For each ✗, tell me what to do (the → line says it), wait, and run it again.
 5. Ask me to open an SAP screen, then run npx -y sap-ui-automation sessions. Verify the intended session with me if several match. Run npx -y sap-ui-automation look --session "<verified-id>" --print with its actual ID, and describe the screen in three lines.
-6. Report in at most ten lines: the version, the agents setup changed, each doctor area (✓ or ✗) and what is left for me, whether I must restart an agent, and the effective write setting. Explain whether this client can display or automatically accept confirmation requests (including Codex Full Access).
+6. Report in at most ten lines: the version, the agents setup changed, each doctor area (✓ or ✗) and what is left for me, whether I must restart an agent, and the effective write setting.
 ```
 
 The longer version, also for SAP GUI for Windows:
@@ -146,19 +146,18 @@ harness and raw results are not public yet.
 
 ## Features
 
-<img src="assets/side-panel.png" alt="The extension's side panel: the agent's steps in SAP, and a save waiting for the user's yes" width="400" align="right">
+<img src="assets/side-panel.png" alt="The extension's side panel: the agent's steps in SAP, one after another" width="400" align="right">
 
 - **Reads SAP's own screen model.** Ids, labels, values and what is
   editable, then only what changed after each action.
-- **Configurable write controls.** Under `SAP_WRITE=confirm`, flagged actions
-  require an affirmative MCP client response. Codex Full Access can accept
-  automatically. Use `off` to refuse flagged writes.
-  [Confirm mode](docs/concepts/confirm-mode.md)
+- **Your authorisations decide.** It acts as you, under your SAP
+  authorisations, in the system you point it at; your MCP client's tool
+  approval is the only question before a write. `SAP_WRITE=off` makes it
+  read-only. [Safety model](docs/concepts/safety.md)
 - **No credentials for the agent.** Passwords stay in the OS keychain and
   the extension logs on; the agent never sees one.
 - **Parallel sessions** across systems and users.
-- **A side panel** shows each step the agent takes, and what waits for
-  you.
+- **A side panel** shows each step the agent takes.
 - **Record and replay.** Record a run, replay it as a test with no model
   ([guide](docs/guides/record-replay.md)).
 - **Any MCP client**, plus a [CLI](docs/guides/cli-for-agents.md) for
@@ -208,7 +207,7 @@ read them offline.
 [Getting started](docs/getting-started/index.md) ·
 [Chrome: Web GUI and Fiori](docs/guides/chrome.md) ·
 [SAP GUI for Windows](docs/guides/sap-gui-windows.md) ·
-[Confirm mode](docs/concepts/confirm-mode.md) ·
+[Safety model](docs/concepts/safety.md) ·
 [MCP tools](docs/reference/tools.md) ·
 [Configuration](docs/reference/configuration.md) ·
 [CLI](docs/reference/cli.md) ·

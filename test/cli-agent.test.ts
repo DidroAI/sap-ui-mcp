@@ -212,26 +212,25 @@ describe("act", () => {
   });
 });
 
-describe("confirm", () => {
-  test("the CLI cannot ask the user: under confirm a write is refused (exit 1), and the first look says so", async () => {
+describe("writes in the CLI", () => {
+  test("SAP_WRITE=confirm, removed: read as off, a write is refused (exit 1), and the first look says so", async () => {
     const { surface, run } = setup({ SAP_WRITE: "confirm" });
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: SCREEN, assess });
     const look = await run(["look"]);
     expect(look.code).toBe(0);
-    expect(look.lines[0]).toStartWith("NOTE: writing is set to confirm, and the sap-ui-automation CLI cannot ask the user");
+    expect(look.lines[0]).toStartWith("NOTE: SAP_WRITE=confirm was removed and now means off.");
     const r = await run(["act", "key", "11"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("cannot ask the user");
+    expect(r.err).toContain("SAP_WRITE=on to allow writes");
     expect(surface.acts()).toEqual([]);
   });
 
-  test("confirm is the default, and the CLI still refuses a write without SAP_WRITE=on", async () => {
+  test("on is the default: a write runs (the user's command approval is the only question)", async () => {
     const { surface, run } = setup({});
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: SCREEN, assess });
     const r = await run(["act", "key", "11"]);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("cannot ask the user");
-    expect(surface.acts()).toEqual([]);
+    expect(r.code).toBe(0);
+    expect(surface.acts()).toEqual([{ do: "key", key: 11 }]);
   });
 });
 

@@ -61,30 +61,39 @@ describe("acting and asserting", () => {
     await bunExpect(sap.key(11)).rejects.toBeInstanceOf(Refused);
     bunExpect(fake.orders.size).toBe(1);
   });
-  test("write confirm asks onConfirm; no callback is no", async () => {
-    const asked: string[] = [];
+  test("by default (no write, SAP_WRITE unset) a script's save runs, once", async () => {
     const fake = new FakeSap();
-    const sap = await connect({ surfaces: [fake], write: "confirm", onConfirm: ({ reason }) => (asked.push(reason), true) });
+    const sap = await connect({ surfaces: [fake], env: {} });
+    bunExpect(sap.policy.write).toBe("on");
     await sap.okcode("/nZA01");
     await sap.set("ctxtZORD-KUNNR", "2200");
     await sap.key(0);
     await sap.key(11);
-    bunExpect(asked).toEqual(["key 11: Save"]);
     await expect(sap.status()).toContainText("has been saved");
-    const other = await connect({ surfaces: [new FakeSap()], write: "confirm" });
-    await other.okcode("/nZA01");
-    await other.set("ctxtZORD-KUNNR", "1");
-    await other.key(0);
-    await bunExpect(other.key(11)).rejects.toThrow(/needs an onConfirm/);
+    bunExpect(fake.orders.size).toBe(2);
+    bunExpect(fake.acts.filter((a) => a.do === "key" && a.key === 11)).toHaveLength(1);
   });
-  test("by default (no write, SAP_WRITE unset) a script is in confirm: without onConfirm a save is refused", async () => {
+  test("SAP_WRITE=confirm in the environment: read as off, and the refusal says confirm was removed", async () => {
     const fake = new FakeSap();
-    const sap = await connect({ surfaces: [fake], env: {} });
+    const sap = await connect({ surfaces: [fake], env: { SAP_WRITE: "confirm" } });
     await sap.okcode("/nZA01");
     await sap.set("ctxtZORD-KUNNR", "2200");
     await sap.key(0);
-    await bunExpect(sap.key(11)).rejects.toThrow(/write is "confirm", the default: a script needs an onConfirm callback.*write: "on"/);
+    const e = await sap.key(11).catch((x: Error) => x);
+    bunExpect(e).toBeInstanceOf(Refused);
+    bunExpect((e as Error).message).toContain("SAP_WRITE=confirm was removed and now means off");
     bunExpect(fake.orders.size).toBe(1);
+    // A write set in code wins over the environment, and says nothing of confirm.
+    const on = await connect({ surfaces: [new FakeSap()], env: { SAP_WRITE: "confirm" }, write: "on" });
+    bunExpect(on.policy).toMatchObject({ write: "on" });
+    bunExpect(on.policy.confirmRemoved).toBeUndefined();
+  });
+  test("code that still asks for confirm mode is told at connect, before anything runs", async () => {
+    const fake = new FakeSap();
+    await bunExpect(connect({ surfaces: [fake], onConfirm: () => true } as never)).rejects.toThrow('onConfirm was removed with confirm mode: writes follow write, "on" (the default) or "off"');
+    await bunExpect(connect({ surfaces: [fake], write: "confirm" } as never)).rejects.toThrow('write must be "on" or "off" (got "confirm"): confirm mode was removed');
+    await bunExpect(connect({ surfaces: [fake], write: "yes" } as never)).rejects.toThrow('write must be "on" or "off" (got "yes").');
+    bunExpect(fake.acts).toEqual([]);
   });
   test("blocked transactions are refused", async () => {
     const sap = await connect({ surfaces: [new FakeSap()], blockTcodes: ["ZA01"] });

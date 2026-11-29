@@ -56,11 +56,11 @@ ask the user before a call; the server's own guard does not read them.
 
 An empty cell means the tool does not set that hint. `destructiveHint` on
 `sap_act`, `sap_replay` and `sap_workflow_run` follows the settings: true with
-`SAP_WRITE=on` or `SAP_ALLOW_LOGOFF=on`, where a write or a log off can run
-without the server asking; false otherwise. Under `SAP_WRITE=confirm` (the
-default) the server asks before each write itself, and under `off` it
-refuses them. Clients that ask before each call of a destructive tool
-(Codex, for one) then do not ask before every navigation. `sap_use` is
+`SAP_WRITE=on` (the default) or `SAP_ALLOW_LOGOFF=on`, where a write or a
+log off can run; false under `off` without `SAP_ALLOW_LOGOFF=on`, where
+the server refuses them. Clients that ask before each call of a
+destructive tool (Codex, for one) then ask before each call of these
+tools; the server asks nothing itself. `sap_use` is
 read-only for SAP: it changes only which session the other tools use by
 default. `openWorldHint` is false because the tools work in one closed SAP
 system, not the open web.
@@ -253,12 +253,6 @@ Other answers:
   only on the screen the server last showed the agent; sent again, it runs
   ([Safety model](../concepts/safety.md#a-write-goes-only-to-the-screen-the-agent-saw)).
   This also holds for the first write of a batch.
-- **Asked** (with `SAP_WRITE=confirm`, the default): the client asks the user through
-  MCP elicitation, and the answer is the result once they accept, or
-  `Not run: the user declined ...`, which tells the agent to stop and not
-  retry. A client without elicitation gets `Refused: ... this client cannot
-  ask the user ...` (`isError`), and the first answer of the session opens
-  with a `NOTE:` line saying so ([Confirm mode](../concepts/confirm-mode.md)).
 - **Failed:** the reason, a `Next: ...` line when a field is closed or a
   control does not scroll, then where the session is: one line when the
   screen is as the agent saw it last, otherwise the screen.
@@ -305,7 +299,6 @@ as it is then, as if it were sent alone. The batch holds the session: no
 other call runs in between. It ends before the next action when:
 
 - an action fails or is refused;
-- an action may write and the user is asked about it (it is asked alone);
 - a popup opened;
 - the status bar shows an error, a warning or a termination (a `set`,
   `check` or `focus` does not end it on a message that was there before);
@@ -356,10 +349,7 @@ STATUS E: Fill in all required fields  (error: correct the input it names, then 
 - While recording: `code:` and one SDK line per action.
 - Then the status line and the screen, once.
 
-A batch is an error result when an action failed or was refused. Under
-`SAP_WRITE=confirm`, the write that ends the batch is asked about on its
-own; the answer is then that action's result, or `Not run: the user
-declined ...`.
+A batch is an error result when an action failed or was refused.
 While a recording is on, each action of a batch is its own step.
 
 When the client sends a `progressToken`, each action that ran is a
@@ -485,8 +475,8 @@ there; the session stays on it. The answer ends with how to go on (`from`,
 replay is returned with `isError: true`. With `format: "json"`: the steps,
 the phase of a failure, the full screen and the proposed test.
 
-Refused while a recording is on: stop it first. A step that may write needs
-`SAP_WRITE=on`.
+Refused while a recording is on: stop it first. Under `SAP_WRITE=off` a
+step that may write is refused.
 
 <span id="sap-code-library"></span>
 
@@ -556,10 +546,7 @@ the screen after the run (`isError`).
 
 Answers are text. Code that reads them without `SAP_STRUCTURED=on` can rely
 on this order for `sap_act`, top to bottom (each line only
-when it applies). Under `SAP_WRITE=confirm` (the default) with a client without MCP
-elicitation, the first `sap_look` or `sap_act` answer of the server starts
-with one more line before these: `NOTE: writing is set to confirm, and this
-client cannot ask the user ...`.
+when it applies).
 
 1. `(This call waited N s for the call before it on this session ...)`:
    another call on the same session ran first.
@@ -600,6 +587,6 @@ default should not cost tokens.
 | `sap_workflow_run` | `{outputs: {name: "value"}}` on success, empty outputs for workflows without declared results |
 
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
-`failed`, `refused`, `unseen`, `held`, `transaction`, `declined`. A single
+`failed`, `refused`, `unseen`, `transaction`, `cancelled`. A single
 action that fails or is refused carries no structured content; a batch
 carries it on a failure too.

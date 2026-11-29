@@ -27,8 +27,8 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
 ## Rules
 
 - The guard is the product: no change may let an action that may write run
-  under `SAP_WRITE=off`, or without the user's yes under `confirm`. Add a test
-  for any change near `src/core/guard.ts`, the assess functions or `decide`.
+  under `SAP_WRITE=off`. Add a test for any change near `src/core/guard.ts`,
+  the assess functions or `decide`.
 - Errors the agent reads say what was wrong and what to do instead.
 - Tool descriptions and answers are read by models on every call: keep them short.
 - Never commit SAP passwords, system names of real customers, or captures.

@@ -53,8 +53,7 @@ await sap.close();
 | `surface` | `SAP_SURFACES`, else every surface this machine can serve | `"sapgui"`, `"webgui"`, `"fiori"`, or a list |
 | `system` | any | `"ABA"` or `"ABA/800"`: the first session of that system |
 | `session` | the first that fits | an explicit reference must resolve and satisfy the filters. Use the exact id for targeted work. Accepted references include a list number, an id, a transaction, part of a title |
-| `write` | `SAP_WRITE`, else `confirm` | `confirm` (refused without `onConfirm`; a test has none), `off` or `on` |
-| `onConfirm` | none | called for each action that may write when `write` is `confirm`; only `true` is yes, and without it such an action is refused. After the yes the session is read again: if SAP moved meanwhile (another screen, popup, title or rating, or another action of the script), nothing is sent and the action throws `Refused` |
+| `write` | `SAP_WRITE`, else `on` | `on` (actions that may write run) or `off` (they throw `Refused`) |
 | `allowSystems`, `allowTcodes`, `blockTcodes` | the environment's | override `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` |
 | `timeout` | `5000` | default timeout of `expect` and `waitFor`, in ms |
 | `trace` | off | `{ dir, name, screenshots? }`: record the run as a trace (see [Trace viewer](trace-viewer.md)) |
@@ -328,5 +327,5 @@ trace goes to `sap-results/<test>/`; open it with the
 example test to start from ([CLI](../reference/cli.md)).
 
 In CI, the machine running the tests needs an SAP session open (a Web GUI
-tab in Chrome, or SAP GUI on a Windows runner). Keep `write` at `off` unless
-the test system is meant to be changed.
+tab in Chrome, or SAP GUI on a Windows runner). Tests write by default:
+set `write` to `off` unless the test system is meant to be changed.

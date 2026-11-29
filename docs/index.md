@@ -22,8 +22,8 @@ features:
     details: Finds your SAP GUI, Web GUI and Fiori sessions and works in them as you, under your SAP authorisations. It never sees a password. You log on, or the Chrome extension types the password itself.
   - title: A compact, complete view
     details: One line per control with SAP's own ids, labels, values and whether they can be edited. After an action on the same screen, only what changed.
-  - title: Configurable write controls
-    details: The default requests client approval for flagged writes. Codex Full Access can accept automatically. SAP_WRITE=off refuses flagged writes.
+  - title: Your authorisations, your choice of system
+    details: It acts under your SAP authorisations, in the system you point it at. SAP_WRITE=off makes it read-only; allow lists limit the systems and transactions.
   - title: Runs locally, no telemetry
     details: Nothing leaves your machine except what your MCP client sends to the model provider you chose.
   - title: Record a run, replay it as a test

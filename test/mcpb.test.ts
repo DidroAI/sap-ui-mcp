@@ -57,7 +57,7 @@ describe("Claude Desktop extension manifest", () => {
 
   test("settings left blank mean the same as unset", () => {
     const env = envFor();
-    expect(env.SAP_WRITE).toBe("confirm");
+    expect(env.SAP_WRITE).toBe("on");
     expect(policyFromEnv(env)).toEqual(policyFromEnv({}));
     expect(surfacesFromEnv(env).map((s) => s.name)).toEqual(surfacesFromEnv({}).map((s) => s.name));
     expect(allowedOrigins(env)).toBeUndefined();
@@ -65,17 +65,18 @@ describe("Claude Desktop extension manifest", () => {
     expect(downloadDir(env, "/w")).toBe(downloadDir({}, "/w"));
   });
 
-  test("an empty SAP_WRITE is the default (confirm), not an error", () => {
-    expect(policyFromEnv({ SAP_WRITE: "" }).write).toBe("confirm");
-    expect(policyFromEnv({ SAP_WRITE: " " }).write).toBe("confirm");
+  test("an empty SAP_WRITE is the default (on), not an error", () => {
+    expect(policyFromEnv({ SAP_WRITE: "" }).write).toBe("on");
+    expect(policyFromEnv({ SAP_WRITE: " " }).write).toBe("on");
     expect(policyFromEnv({ SAP_ALLOW_LOGOFF: "" }).allowLogoff).toBe(false);
     expect(() => policyFromEnv({ SAP_WRITE: "yes" })).toThrow(/SAP_WRITE/);
   });
 
-  test("values set in Claude Desktop reach the server", () => {
-    const env = envFor({ SAP_WRITE: "confirm", SAP_ALLOW_SYSTEMS: "ABA/800, S4H", SAP_BLOCK_TCODES: "SE38" });
+  test("values set in Claude Desktop reach the server; a stored confirm (removed) starts read-only", () => {
+    expect(policyFromEnv(envFor({ SAP_WRITE: "confirm" }))).toMatchObject({ write: "off", confirmRemoved: true });
+    const env = envFor({ SAP_WRITE: "off", SAP_ALLOW_SYSTEMS: "ABA/800, S4H", SAP_BLOCK_TCODES: "SE38" });
     const p = policyFromEnv(env);
-    expect(p.write).toBe("confirm");
+    expect(p.write).toBe("off");
     expect(p.allowSystems).toEqual(["ABA/800", "S4H"]);
     expect(p.blockTcodes).toEqual(["SE38"]);
   });

@@ -77,11 +77,10 @@ failed or was refused exits 1.
 The daemon keeps the `SAP_*` settings it started with. A later command with
 different settings is refused: run `sap-ui-automation daemon stop` first.
 
-The same settings apply as for the MCP server: writes stay refused
-unless `SAP_WRITE` allows them ([configuration](../reference/configuration.md)).
-The CLI cannot ask you, so `SAP_WRITE=confirm`, the default, refuses writes here: a
-write needs `SAP_WRITE=on`, and your approval of each command is then the
-confirmation. The settings are yours: the bundled skill tells the agent
+The same settings apply as for the MCP server: writes run unless
+`SAP_WRITE=off` ([configuration](../reference/configuration.md)). The CLI
+asks nothing itself: your approval of each command is the only question
+before a write. The settings are yours: the bundled skill tells the agent
 never to set `SAP_*` itself, but an agent with a shell could put
 `SAP_WRITE=on` in front of a command, and only your command approval stops
 that ([Security](../security.md#what-the-agent-can-do)).
@@ -103,7 +102,7 @@ setting.
 ## MCP or CLI?
 
 Use MCP when the client supports it: the answers arrive as tool results and
-the client can ask you to confirm writes. Use the CLI when the agent has
+the client can ask you before each `sap_act`. Use the CLI when the agent has
 only a shell, or when you want the agent to write SDK scripts and tests
 from what it did (while a recording is on, every action also prints its
 SDK line, see [Writing tests](sdk-tests.md)).

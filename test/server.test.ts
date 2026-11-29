@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { policyFromEnv } from "../src/core/guard.js";
+import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import { agentName, createServer, labelOn, statusTop, UNCHANGED, withStatus } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
@@ -10,20 +10,16 @@ import { FakeSurface } from "./fakes.js";
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
 
-interface Ask {
-  message: string;
-}
-
-async function setup(env: Record<string, string> = {}, elicit?: (ask: Ask) => "accept" | "decline" | "cancel" | Promise<"accept" | "decline" | "cancel">) {
+/** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` counts it). */
+async function setup(env: Record<string, string> = {}, canAsk = false) {
   const surface = new FakeSurface("webgui");
   const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface] });
-  const client = new Client({ name: "test", version: "0" }, { capabilities: elicit ? { elicitation: {} } : {} });
-  const asked: Ask[] = [];
-  if (elicit)
+  const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
+  const asked: unknown[] = [];
+  if (canAsk)
     client.setRequestHandler(ElicitRequestSchema, async (request) => {
-      const ask = { message: (request.params as { message: string }).message };
-      asked.push(ask);
-      return { action: await elicit(ask) };
+      asked.push(request.params);
+      return { action: "accept" as const };
     });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -180,17 +176,15 @@ describe("systems on every tool", () => {
   });
 });
 
-describe("confirm mode with a client that cannot ask the user", () => {
+describe("SAP_WRITE=confirm, a removed mode: read as off", () => {
   const env = { SAP_WRITE: "confirm" };
-  test("a write is refused: nothing runs, and the answer says what the user can do", async () => {
+  test("a write is refused, nothing runs, and the answer says confirm was removed and how to allow writes", async () => {
     const { surface, call } = await setup(env);
     surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02", title: "Change Order 4711" }, { assess });
     const r = await call("sap_act", { action: { do: "key", value: 11 } });
     expect(r.error).toBe(true);
-    expect(r.text).toStartWith("Refused: this action may write to SAP (key 11: Save) and writing is set to confirm");
-    expect(r.text).toContain("this client cannot ask the user");
-    expect(r.text).toContain("SAP_WRITE=on");
-    expect(r.text).not.toContain("token");
+    expect(r.text).toContain("Refused: this action may write to SAP (key 11: Save) and writes are off");
+    expect(r.text).toContain(CONFIRM_REMOVED);
     expect(surface.acts()).toEqual([]);
   });
   test("what does not write still runs", async () => {
@@ -199,38 +193,44 @@ describe("confirm mode with a client that cannot ask the user", () => {
     expect((await call("sap_act", { action: { do: "key", key: 0 } })).error).toBe(false);
     expect(surface.acts()).toEqual([{ do: "key", key: 0 }]);
   });
-  test("the first answer says it once; a client that asks gets no such note", async () => {
+  test("the first answer says it once; off and on have nothing to say", async () => {
     const { surface, call } = await setup(env);
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     const first = await call("sap_look");
-    expect(first.text).toStartWith("NOTE: writing is set to confirm, and this client cannot ask the user");
+    expect(first.text).toStartWith(`NOTE: ${CONFIRM_REMOVED}`);
     expect((await call("sap_look")).text).not.toContain("NOTE:");
-    const asks = await setup(env, () => "accept");
-    asks.surface.add({ id: "chrome:1", system: "ABA" }, { assess });
-    expect((await asks.call("sap_look")).text).not.toContain("NOTE:");
-    // Writing off or on: nothing to say.
-    const off = await setup({ SAP_WRITE: "on" });
-    off.surface.add({ id: "chrome:1", system: "ABA" }, { assess });
-    expect((await off.call("sap_look")).text).not.toContain("NOTE:");
+    for (const write of ["off", "on", ""]) {
+      const other = await setup({ SAP_WRITE: write });
+      other.surface.add({ id: "chrome:1", system: "ABA" }, { assess });
+      expect((await other.call("sap_look")).text).not.toContain("NOTE:");
+    }
   });
-  test("there is no sap_confirm tool in any mode", async () => {
-    for (const write of ["off", "confirm", "on"]) {
-      const { client } = await setup({ SAP_WRITE: write });
+  test("the server never asks the client (no MCP elicitation), in any mode", async () => {
+    for (const write of ["off", "confirm", "on", ""]) {
+      const { surface, call, client, asked } = await setup({ SAP_WRITE: write }, true);
+      surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02" }, { assess });
+      await call("sap_act", { action: { do: "key", key: 11 } });
+      await call("sap_act", { actions: [{ do: "set", id: "a", value: "1" }, { do: "key", key: 11 }] });
+      expect(asked).toEqual([]);
       expect((await client.listTools()).tools.some((t) => t.name === "sap_confirm")).toBe(false);
+      // Off or confirm (read as off): no Save reached SAP. On: both ran.
+      expect(surface.acts().filter((a) => a.do === "key").length).toBe(write === "on" || write === "" ? 2 : 0);
     }
   });
 });
 
 describe("the tools and the instructions say the write setting the server runs with", () => {
-  for (const [write, says, toolRule] of [
-    ["off", "is refused: the user has set writing off", "Actions that may write are refused."],
-    ["on", "runs: the user has set writing on", "Actions that may write run without confirmation."],
-    ["confirm", "runs only after the user says yes in a dialog the client shows", "Actions that may write require user confirmation."],
+  for (const [write, says, toolRule, destructive] of [
+    ["off", "is refused: the user has set writing off", "Actions that may write are refused.", false],
+    ["confirm", "is refused: the user has set writing off", "Actions that may write are refused.", false],
+    ["on", "runs: writing is on", "Actions that may write run.", true],
+    ["", "runs: writing is on", "Actions that may write run.", true],
   ] as const)
-    test(`SAP_WRITE=${write}`, async () => {
+    test(`SAP_WRITE=${write || "(unset: on)"}`, async () => {
       const { client } = await setup({ SAP_WRITE: write });
-      const tools = (await client.listTools()).tools;
-      expect(tools.find((t) => t.name === "sap_act")?.description).toContain(toolRule);
+      const act = (await client.listTools()).tools.find((t) => t.name === "sap_act");
+      expect(act?.description).toContain(toolRule);
+      expect(act?.annotations?.destructiveHint).toBe(destructive);
       expect(client.getInstructions()).toContain(says);
     });
 });
@@ -276,7 +276,7 @@ describe("a new logon in the same session id starts afresh (review, 2026-11-24)"
     s.info = { ...s.info, system: "PRD", client: "100" };
     const r = await call("sap_act", { action: { do: "key", key: 11 } });
     expect(r.error).toBe(true);
-    expect(r.text).toContain("SAP_WRITE=confirm or on");
+    expect(r.text).toContain("Only the user can allow writes (SAP_WRITE=on)");
   });
 });
 
@@ -307,120 +307,6 @@ describe("progress and cancellation of a batch (agent-practice review, 2026-11-2
     await call;
     await new Promise((r) => setTimeout(r, 200));
     expect(surface.acts().map((a) => a.id)).toEqual(["a"]);
-  });
-});
-
-describe("confirm mode with elicitation", () => {
-  const env = { SAP_WRITE: "confirm" };
-  test("the user accepts in the client: the action runs", async () => {
-    const { surface, call, asked } = await setup(env, () => "accept");
-    surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02", title: "Change Order 4711" }, { assess });
-    const r = await call("sap_act", { action: { do: "key", key: 11 } });
-    expect(r.error).toBe(false);
-    expect(r.text).toContain("did key");
-    // The agent never sees the dialog: the answer says the user said yes, and to what.
-    expect(r.text).toStartWith("The user confirmed this action in the client (key 11: Save");
-    expect(r.text).not.toContain("token");
-    expect(surface.acts()).toEqual([{ do: "key", key: 11 }]);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]?.message).toContain("key 11: Save");
-    expect(asked[0]?.message).toContain("ABA/800, VA02");
-    expect(asked[0]?.message).toContain('{"do":"key","key":11}');
-  });
-  test("the user declines or dismisses: nothing runs", async () => {
-    for (const answer of ["decline", "cancel"] as const) {
-      const { surface, call } = await setup(env, () => answer);
-      surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02" }, { assess });
-      const r = await call("sap_act", { action: { do: "key", key: 11 } });
-      expect(r.text).toContain("Not run");
-      // A dismissal may come from a client with nobody to ask (claude -p answers "cancel" at once): not said to be the user's no.
-      expect(r.text).toContain(answer === "decline" ? "the user declined" : "the client could not show it");
-      expect(surface.acts()).toEqual([]);
-    }
-  });
-  test("the screen changes while the user reads: nothing runs", async () => {
-    const box: { s?: ReturnType<FakeSurface["add"]> } = {};
-    const { surface, call } = await setup(env, () => {
-      box.s!.info = { ...box.s!.info, transaction: "VA01" };
-      return "accept";
-    });
-    box.s = surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02" }, { assess });
-    const r = await call("sap_act", { action: { do: "key", key: 11 } });
-    expect(r.error).toBe(true);
-    expect(r.text).toContain('transaction was "VA02", is now "VA01"');
-    expect(surface.acts()).toEqual([]);
-  });
-  for (const [what, change, says] of [
-    ["window title", { title: "Change Order 9999" }, 'window title was "Change Order 4711", is now "Change Order 9999"'],
-    ["system", { system: "ABB" }, 'system was "ABA", is now "ABB"'],
-    ["client", { client: "100" }, 'client was "800", is now "100"'],
-  ] as const)
-    test(`a ${what} changed while the user reads: nothing runs`, async () => {
-      const box: { s?: ReturnType<FakeSurface["add"]> } = {};
-      const { surface, call } = await setup(env, () => {
-        box.s!.info = { ...box.s!.info, ...change };
-        return "accept";
-      });
-      box.s = surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02", title: "Change Order 4711" }, { assess });
-      const r = await call("sap_act", { action: { do: "key", key: 11 } });
-      expect(r.error).toBe(true);
-      expect(r.text).toContain(says);
-      expect(surface.acts()).toEqual([]);
-    });
-  test("an assessment changed while the user reads: nothing runs", async () => {
-    const box: { s?: ReturnType<FakeSurface["add"]> } = {};
-    const { surface, call } = await setup(env, () => {
-      // Same screen title, but a popup now makes the key mean something else.
-      box.s!.assess = () => ({ risk: "commit", reason: 'key 11: button "Delete"' });
-      return "accept";
-    });
-    box.s = surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02", title: "T" }, { assess });
-    const r = await call("sap_act", { action: { do: "key", key: 11 } });
-    expect(r.error).toBe(true);
-    expect(r.text).toContain("what the action does");
-    expect(surface.acts()).toEqual([]);
-  });
-  test("another call that acts in the session while the user reads: nothing runs (review, 2026-11-24)", async () => {
-    const box: { set?: () => Promise<unknown> } = {};
-    const { surface, call } = await setup(env, async () => {
-      await box.set!();
-      return "accept" as const;
-    });
-    surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02", title: "T" }, { assess });
-    box.set = () => call("sap_act", { action: { do: "set", id: "ctxtA", value: "99" } });
-    const r = await call("sap_act", { action: { do: "key", key: 11 } });
-    expect(r.error).toBe(true);
-    expect(r.text).toContain("1 other action(s) ran in this session while the user was asked");
-    expect(surface.acts()).toEqual([{ do: "set", id: "ctxtA", value: "99" }]);
-  });
-  test("the confirmed action runs on its session, whichever became active meanwhile", async () => {
-    const box: { use?: () => Promise<unknown> } = {};
-    const { surface, call } = await setup(env, async () => {
-      await box.use!();
-      return "accept" as const;
-    });
-    surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02", title: "One" }, { assess });
-    surface.add({ id: "chrome:2", system: "ABA", transaction: "VA02", title: "Two" }, { assess });
-    box.use = () => call("sap_use", { session: "chrome:2" });
-    expect((await call("sap_act", { action: { do: "key", key: 11 }, session: "chrome:1" })).error).toBe(false);
-    expect(surface.acts()).toEqual([{ do: "key", key: 11 }]);
-  });
-  test("a session gone while the user reads runs nothing", async () => {
-    const box: { other?: ReturnType<FakeSurface["add"]> } = {};
-    const { surface, call } = await setup(env, () => {
-      surface.sessions = [box.other!];
-      return "accept";
-    });
-    surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02" }, { assess });
-    box.other = surface.add({ id: "chrome:2", system: "ABA", transaction: "VA02" }, { assess });
-    expect((await call("sap_act", { action: { do: "key", key: 11 }, session: "chrome:1" })).error).toBe(true);
-    expect(surface.acts()).toEqual([]);
-  });
-  test("actions that need no confirmation do not ask", async () => {
-    const { surface, call, asked } = await setup(env, () => "decline");
-    surface.add({ id: "chrome:1", system: "ABA" }, { assess });
-    expect((await call("sap_act", { action: { do: "key", key: 0 } })).error).toBe(false);
-    expect(asked).toEqual([]);
   });
 });
 
@@ -550,23 +436,6 @@ describe("one call at a time per session", () => {
     delete s.failAct;
     expect((await call("sap_act", { action: { do: "key", key: 0 } })).error).toBe(false);
   });
-
-  test("while the user is asked to confirm, the session is not held", async () => {
-    let release!: () => void;
-    const answered = new Promise<"accept">((r) => {
-      release = () => r("accept");
-    });
-    const { surface, call } = await setup({ SAP_WRITE: "confirm" }, () => answered);
-    surface.add({ id: "chrome:1", system: "ABA", transaction: "VA02" }, { assess });
-    await call("sap_look");
-    const save = call("sap_act", { action: { do: "key", key: 11 } });
-    await new Promise((r) => setTimeout(r, 50));
-    const look = await call("sap_look");
-    expect(look.error).toBe(false);
-    release();
-    expect((await save).error).toBe(false);
-    expect(surface.acts()).toEqual([{ do: "key", key: 11 }]);
-  });
 });
 
 describe("the answer to an action", () => {
@@ -626,10 +495,10 @@ describe("the SDK line in the answer", () => {
   /** The note block: the lines before the first empty one. */
   const noteOf = (text: string) => text.split("\n\n")[0]?.split("\n") ?? [];
 
-  test("with SAP_CODE=on, an action that ran ends its note with the line that repeats it; a refusal or a hold has none", async () => {
+  test("with SAP_CODE=on, an action that ran ends its note with the line that repeats it; a refusal has none", async () => {
     const was = process.env.SAP_CODE;
     process.env.SAP_CODE = "on";
-    const { surface, call } = await setup({ SAP_WRITE: "confirm" }, () => "accept").finally(() => {
+    const { surface, call } = await setup({ SAP_WRITE: "on" }).finally(() => {
       if (was === undefined) delete process.env.SAP_CODE;
       else process.env.SAP_CODE = was;
     });
@@ -638,8 +507,8 @@ describe("the SDK line in the answer", () => {
     expect(noteOf(set.text).at(-1)).toBe('code: await sap.set("VBAK-VBELN", "4711");');
     const done = await call("sap_act", { action: { do: "key", key: 11 } });
     expect(noteOf(done.text).at(-1)).toBe("code: await sap.key(11);");
-    // Not confirmed (this client cannot ask): no line.
-    const no = await setup({ SAP_WRITE: "confirm" });
+    // Refused (writes off): no line.
+    const no = await setup({ SAP_WRITE: "off" });
     no.surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02" }, { assess });
     expect((await no.call("sap_act", { action: { do: "key", key: 11 } })).text).not.toContain("code:");
     const refused = await call("sap_act", { action: { do: "set", id: "okcd", value: "/nSE38" } });
@@ -821,27 +690,27 @@ describe("the extension's side panel", () => {
     expect(labelOn(undefined, "x")).toBe("");
   });
 
-  test("the panel hears the agent's name and policy, then each step: ran, waiting for the user's yes, declined", async () => {
-    const panels: Record<string, unknown>[] = [];
-    const steps: Record<string, unknown>[] = [];
-    const surface = new FakeSurface("webgui");
-    const systems = { list: async () => [], logon: async () => ({}) as never, panel: (p: Record<string, unknown>) => panels.push(p), activity: (e: Record<string, unknown>) => steps.push(e) };
-    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "confirm", SAP_BLOCK_TCODES: "SE38" }), surfaces: [surface], systems });
-    const client = new Client({ name: "codex-mcp-client", version: "0" }, { capabilities: { elicitation: { form: {} } } });
-    client.setRequestHandler(ElicitRequestSchema, async () => ({ action: "decline" }));
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(a), client.connect(b)]);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(panels.at(-1)).toMatchObject({ agent: "Codex", policy: { write: "confirm", blocked: ["SE38"] } });
-    surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02" }, { assess });
-    await client.callTool({ name: "sap_act", arguments: { action: { do: "set", id: "ctxtA", value: "OR" } } });
-    await client.callTool({ name: "sap_act", arguments: { action: { do: "key", key: 11 } } });
-    expect(steps.map((s) => [s.state, s.do, s.value])).toEqual([
-      ["ran", "set", "OR"],
-      ["waiting", "key", "11"],
-      ["declined", "key", "11"],
-    ]);
-    expect(steps[0]).toMatchObject({ agent: "Codex", system: "ABA", client: "800", transaction: "VA02" });
+  test("the panel hears the agent's name and policy, then each step: ran or refused", async () => {
+    for (const write of ["on", "off"] as const) {
+      const panels: Record<string, unknown>[] = [];
+      const steps: Record<string, unknown>[] = [];
+      const surface = new FakeSurface("webgui");
+      const systems = { list: async () => [], logon: async () => ({}) as never, panel: (p: Record<string, unknown>) => panels.push(p), activity: (e: Record<string, unknown>) => steps.push(e) };
+      const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write, SAP_BLOCK_TCODES: "SE38" }), surfaces: [surface], systems });
+      const client = new Client({ name: "codex-mcp-client", version: "0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(a), client.connect(b)]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(panels.at(-1)).toMatchObject({ agent: "Codex", policy: { write, blocked: ["SE38"] } });
+      surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02" }, { assess });
+      await client.callTool({ name: "sap_act", arguments: { action: { do: "set", id: "ctxtA", value: "OR" } } });
+      await client.callTool({ name: "sap_act", arguments: { action: { do: "key", key: 11 } } });
+      expect(steps.map((s) => [s.state, s.do, s.value])).toEqual([
+        ["ran", "set", "OR"],
+        [write === "on" ? "ran" : "refused", "key", "11"],
+      ]);
+      expect(steps[0]).toMatchObject({ agent: "Codex", system: "ABA", client: "800", transaction: "VA02" });
+    }
   });
 });
 

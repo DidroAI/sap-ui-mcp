@@ -19,9 +19,9 @@ import { type Client, CLIENTS, detectClients, setup } from "./setup.js";
 import { installSkills, readIfThere, type SkillTarget } from "./skills.js";
 
 type Env = Record<string, string | undefined>;
-type WriteMode = "off" | "confirm" | "on";
+type WriteMode = "off" | "on";
 const SURFACES: SurfaceName[] = ["sapgui", "webgui", "fiori"];
-const WRITES: WriteMode[] = ["off", "confirm", "on"];
+const WRITES: WriteMode[] = ["off", "on"];
 
 export interface InitAnswers {
   surfaces: SurfaceName[];
@@ -65,8 +65,7 @@ export default defineConfig({
   outputDir: "sap-results",
   use: {
     surface: ${surface},
-${a.system ? `    system: ${q(a.system)},\n` : `    // system: "ABA/800",  // default: the first SAP session found\n`}    // Actions that may save in SAP: "off" refuses them, "on" runs them. "confirm" (the default) refuses
-    // them too here: a test has nobody to ask.
+${a.system ? `    system: ${q(a.system)},\n` : `    // system: "ABA/800",  // default: the first SAP session found\n`}    // Actions that may save in SAP: "off" refuses them, "on" (the default when unset) runs them.
     write: ${q(a.write)},
     // allowTcodes: ["VA03", "SU3"],
     // blockTcodes: ["SE38", "SM30"],

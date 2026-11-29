@@ -36,10 +36,11 @@ To report a vulnerability, see
   and types them into SAP's logon page itself; the server and the agent
   never see them
   ([extension/PRIVACY.md](https://github.com/DidroAI/sap-ui-mcp/blob/main/extension/PRIVACY.md)).
-- **The default requests MCP client approval.** A flagged write
-  runs only after the client accepts it
-  (`SAP_WRITE=confirm`), and is refused where the client cannot ask.
-  Codex Full Access can accept automatically. `SAP_WRITE=off` refuses flagged writes.
+- **SAP's authorisations are the limit.** Writes are on by default
+  (`SAP_WRITE=on`): the agent can change what the SAP user may change, and
+  the MCP client's own tool approval is the only question before a write.
+  `SAP_WRITE=off` refuses every action that may write. For read-only work
+  on production, use an SAP user with display authorisations only.
 - **Files are written only to local folders**, named by environment
   variables (with defaults in the working directory), and only when a
   recording, saved test code, a download or a debug capture is asked for.
@@ -106,9 +107,8 @@ scrolling), **navigate** (typing, Enter, tabs, Back, Execute F8) or
 
 | `SAP_WRITE` | Read and navigate | Commit (Save, Post, Delete, Release, Yes on a save popup, unknown buttons) |
 | --- | --- | --- |
-| `confirm` (default) | allowed | run only after the MCP client accepts that exact action; refused when the client cannot ask |
+| `on` (default) | allowed | allowed, after the MCP client's own tool approval where it asks |
 | `off` (read-only) | allowed | refused |
-| `on` | allowed | allowed |
 
 Under every setting:
 
@@ -136,29 +136,28 @@ Turn it on only where you would let the agent's author run scripts on that
 machine. See
 [Code tools](guides/record-replay.md#code-tools-sap-workflow-save-and-sap-workflow-run).
 
-With `confirm`, the MCP client asks the user (MCP elicitation), so the
-agent cannot answer for them. A client without elicitation cannot ask, and
-every write is refused. Codex in Full Access mode (approvals set to never)
-accepts the question without showing it: there use `off`. With such a client, `SAP_WRITE=on` plus the
-client's own approval of each `sap_act` call is the alternative; that
-approval is then the only check on writes. The agent CLI cannot ask either.
-See
-[Confirm mode](concepts/confirm-mode.md).
+With `on`, the server adds no question of its own: the MCP client's
+approval of each `sap_act` call is the only one, and it covers every call,
+not only the ones that write. A client set to approve everything (Codex
+Full Access, an allow rule in Claude Code) asks nothing
+([Approval in the client](concepts/safety.md#approval-in-the-client)).
+`off` is a safety net for agent mistakes, not a security boundary: the SAP
+user's authorisations and the system the agent works in are.
 
-**The agent CLI and a shell.** The settings are environment variables. An
+**The agent CLI and a shell.** The agent CLI follows the same
+`SAP_WRITE`: with `on` it writes, and your approval of each command is the
+only question before a write. The settings are environment variables. An
 agent that can run shell commands (Bash in Claude Code, Codex, Cursor) can
-start the agent CLI with `SAP_WRITE=on` in front of the command itself.
+put `SAP_WRITE=on` in front of a command and undo your `off`.
 The CLI cannot tell who set it. The bundled skills tell the agent never to
 set `SAP_*` itself, but only your approval of each command actually stops
 it: do not auto-approve `sap-ui-automation` commands, or shell commands in general,
 when the agent works on a system where writes matter. The same applies to
 an agent that can edit its MCP client's configuration.
 
-**Not tried on a live system yet:** confirm mode on Fiori and on SAP GUI
-for Windows (it was tried on Web GUI through interactive Claude Code: the
-question, a decline, and a screen that changed before the yes), and confirm
-in clients other than Claude Code. Writes through the network reader have
-run on test systems only ([Network reader](guides/network-reader.md#limits)).
+**Not tried on a live system yet:** writes through the network reader,
+which have run on test systems only
+([Network reader](guides/network-reader.md#limits)).
 
 More in the [safety model](concepts/safety.md) and the
 [configuration reference](reference/configuration.md).
@@ -170,8 +169,9 @@ Start with a test or sandbox system. For a production system:
 - **A dedicated SAP user with display authorisations only.** The server
   cannot exceed what the user may do; this is the control that holds when
   everything else fails.
-- **`SAP_WRITE=off`** (read-only; the default is `confirm`). Use `confirm`
-  only on systems where a wrong save can be reversed.
+- **`SAP_WRITE=off`** (read-only; the default is `on`), as a safety net
+  for agent mistakes on top of the display-only user. Leave writes on only
+  on systems where a wrong save can be reversed.
 - **`SAP_ALLOW_SYSTEMS=PRD/100`**: name the systems and clients the agent
   may see. Sessions on others are hidden.
 - **`SAP_ALLOW_TCODES`** with the transactions the task needs, or at least
@@ -213,11 +213,11 @@ an SAP screen; other programs on the same machine, which can reach the
 browser's DevTools endpoint and the network reader's local port; anyone who
 gets a recording or a capture.
 
-**Mitigations:** each write asked about by default (or refused, with
-`SAP_WRITE=off`), failing closed; allow lists of
+**Mitigations:** every action rated before it runs, failing closed, and
+writes refused with `SAP_WRITE=off`; the client's own approval of each
+`sap_act` call; allow lists of
 systems, transactions and browser origins on every call; the command field
-only through `okcode`; no logon, no passwords; confirmations bound to one
-action and the screen it was asked on; a write runs only on the screen the
+only through `okcode`; no logon, no passwords; a write runs only on the screen the
 agent was last shown; the network reader bound to `127.0.0.1`; DIAG
 captures readable by their owner only; recordings confined to one folder.
 
