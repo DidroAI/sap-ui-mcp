@@ -161,11 +161,11 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
   // target (plan.ts planPlain), and a click on a push button, a toolbar key or a box with a function code presses it.
   const onRowOrNode = (action.row !== undefined || action.node !== undefined) && !!namedControl(s, action.id);
   // A double-click that reaches SAP as F2 (plan.ts) is judged as F2 first, as {"do":"key","key":2} is: SAP GUI takes
-  // one on a field, a button, a table cell or a list line as F2, and a grid's row is opened with F2. A value help's
-  // hit list (a grid with no place of its own) takes the value help's Enter, a tree node gets Enter inside its tree,
-  // a table row a click on its selector, a toolbar key and a tab are pressed.
+  // one on a field, a button, a table cell or a list line as F2, and a grid's row is opened with F2 (by "press" on
+  // GRID[n] too: planPlain). A value help's hit list (a grid with no place of its own) takes the value help's Enter,
+  // a tree node gets Enter inside its tree, a table row a click on its selector, a toolbar key and a tab are pressed.
   const sendsF2 = (): boolean => {
-    if (action.do !== "grid" && action.do !== "dblclick") return false;
+    if (action.do !== "grid" && action.do !== "dblclick" && !(action.do === "press" && target?.kind === "gridrow")) return false;
     const n = namedControl(s, action.id);
     const hitList = n?.kind === "grid" && !n.control.area;
     if (action.do === "grid") return String(action.how ?? "double").toLowerCase() === "double" && !hitList;

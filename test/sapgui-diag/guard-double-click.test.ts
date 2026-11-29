@@ -10,6 +10,7 @@ import type { DiagControl, DiagElement, DiagKey, DiagScreen, DiagTable, DiagWind
 import { parseTest } from "../../src/record/format.js";
 import { replay } from "../../src/record/replay.js";
 import { assessDiag, resolveTarget, tableCell } from "../../src/sapgui-diag/index.js";
+import { type Geometry, planPlain } from "../../src/sapgui-diag/plan.js";
 import { FakeDiagSap } from "../diag-record-fakes.js";
 
 const key = (vkey: number, k: string, text: string): DiagKey => ({ vkey, key: k, text, tooltip: "", icon: "", enabled: true });
@@ -78,6 +79,8 @@ const SENDS_F2: [string, Action][] = [
   ["a double-click on a list line", { do: "dblclick", id: "@20,2" }],
   ["a double-click on a grid's row", { do: "dblclick", id: "GRID[0]" }],
   ["a double-click on a grid's row, by row", { do: "dblclick", id: "GRID", row: 0 }],
+  // planPlain opens a grid's row on "press" as on "dblclick": planGrid with how double, F2.
+  ["a press on a grid's row", { do: "press", id: "GRID[0]" }],
   ['"grid" on a grid\'s row', { do: "grid", id: "GRID", row: 0, col: "BELNR" }],
 ];
 
@@ -110,10 +113,19 @@ describe("DIAG: a double-click is F2", () => {
     expect(rate(POST, { do: "grid", id: "GRID", row: 0, how: "cell" }).risk).toBe("navigate");
   });
 
+  test("every plain verb whose plan on a grid's row sends F2 is rated as F2", () => {
+    const geo: Geometry = { at: (_w, row, col) => [col * 8, row * 16], cells: { cw: 8, ch: 16, x0: 0, y0: 0, source: "env" }, controls: [{ cls: "SAPALVGrid", rect: [0, 128, 480, 80] }] };
+    for (const verb of ["dblclick", "press", "click", "select", "focus"]) {
+      const action = { do: verb, id: "GRID[0]" } as Action;
+      const f2 = planPlain(POST, action, resolveTarget(POST, action), geo).steps.some((x) => x.do === "key" && x.key === 2);
+      expect([verb, rate(POST, action).risk === "commit"]).toEqual([verb, f2]);
+    }
+  });
+
   test("a value help's hit list takes its own Enter: the F2 of the screen behind it is not asked", () => {
     const s = items(key(2, "F2", "Post"));
     s.windows.push(win({ index: 1, modal: true, title: "Document (1) 1 Entry found", program: "SAPLSDH4", dynpro: "0100", toolbar: [key(0, "Enter", "Copy")], keys: [key(12, "F12", "Cancel")], controls: [grid(9, undefined)] }));
-    for (const action of [{ do: "dblclick", id: "value-help[0]" }, { do: "grid", id: "value-help", row: 0 }] as Action[]) expect(rate(s, action).risk).toBe("navigate");
+    for (const action of [{ do: "dblclick", id: "value-help[0]" }, { do: "press", id: "value-help[0]" }, { do: "grid", id: "value-help", row: 0 }] as Action[]) expect(rate(s, action).risk).toBe("navigate");
   });
 });
 

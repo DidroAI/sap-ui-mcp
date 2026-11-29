@@ -730,7 +730,7 @@ function sendsF2(action: Action, control: ViewControl | undefined): boolean {
   if (/(^|\/)html\[\d+\]$/.test(String(action.id ?? "").trim())) return false;
   if (action.do === "dblclick") return action.node === undefined;
   const how = action.how ?? "double";
-  return action.do === "grid" && action.row !== undefined && (kind === "list" ? how !== "cell" : !["select", "cell", "expand", "collapse"].includes(how));
+  return action.do === "grid" && action.row !== undefined && (kind === "list" ? how !== "cell" : how !== "select" && how !== "cell");
 }
 
 /** A double-click (sendsF2), judged as F2 first: its rating when F2 is a commit on this screen, else undefined. */
@@ -759,8 +759,11 @@ export function assessAction(action: Action, view: string, menus: MenuEntry[], c
     case "key":
       return assessKey(action.key ?? action.value, scene, `key ${String(action.key ?? action.value)}`, ctx);
     case "tree":
-    case "grid":
-      return doubleClick(action, findControl(windows, id), scene, ctx) ?? (action.how === "expand" || action.how === "collapse" ? READ : NAVIGATE);
+    case "grid": {
+      const control = findControl(windows, id);
+      // expand and collapse only open or close a node; on a table control's cell the reader double-clicks for them (sendsF2).
+      return doubleClick(action, control, scene, ctx) ?? ((action.how === "expand" || action.how === "collapse") && !sendsF2(action, control) ? READ : NAVIGATE);
+    }
     case "toolbar": {
       const button = String(action.button ?? "");
       if (safeCode(button)) return NAVIGATE;

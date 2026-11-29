@@ -52,6 +52,9 @@ const SENDS_F2: [string, Action, string][] = [
   ["a double-click on a table control's cell, by its id", { do: "dblclick", id: `${TABLE}/txtZITEM-POSNR[0,0]` }, POST],
   ["a double-click on a table control's cell, by row and column", { do: "dblclick", id: TABLE, row: 0, col: "Item" }, POST],
   ['"grid" on a table control\'s cell', { do: "grid", id: TABLE, row: 0, col: "Item" }, POST],
+  // reader.ts rowCellAction double-clicks a table control's cell for every "how" but select and cell.
+  ['"grid" with how expand on a table control\'s cell', { do: "grid", id: TABLE, row: 0, col: "Item", how: "expand" }, POST],
+  ['"grid" with how collapse on a table control\'s cell', { do: "grid", id: TABLE, row: 0, col: "Item", how: "collapse" }, POST],
   ["a double-click on a list line", { do: "dblclick", id: "wnd[0]/usr/lbl[1,1]" }, LIST],
   ["a double-click on a list's row", { do: "dblclick", id: "usr", row: 1 }, LIST],
   ['"grid" on a list\'s row', { do: "grid", id: "usr", row: 1 }, LIST],
