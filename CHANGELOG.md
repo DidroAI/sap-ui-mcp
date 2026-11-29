@@ -62,6 +62,8 @@ change the tools or the view format.
   folder. Recordings, trace screenshots, reporter pages and exports never
   write through a link, and `sap_replay` reads a recording only from a
   regular file.
+- `sap_workflow_run` refuses a `sap-results` folder that is a link, so a
+  shared recordings folder cannot send its traces and screenshots elsewhere.
 - An export no longer replaces a file of its name, such as a workflow saved
   with `sap_workflow_save` or an edited export, unless you pass
   `"replace": true` (`sap_record`) or `--force` (`export`).

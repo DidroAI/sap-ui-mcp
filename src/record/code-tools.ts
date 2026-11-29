@@ -394,6 +394,15 @@ async function ensurePrivateDirectory(path: string): Promise<void> {
   if (!(await lstat(path)).isDirectory()) throw new Error(`Choose a recordings directory without a linked state directory: ${path}.`);
 }
 
+/** The runner writes traces (and screenshots) under this folder: a linked one would put them outside the library. */
+async function ensureResultsDirectory(path: string): Promise<void> {
+  const made = await mkdir(path, { recursive: true }).then(() => undefined, (e: unknown) => e);
+  const entry = await lstat(path).catch(() => undefined);
+  if (entry?.isSymbolicLink()) throw new Error(`${path} is a link: sap_workflow_run writes traces only into a real folder. Remove the link.`);
+  if (entry && !entry.isDirectory()) throw new Error(`${path} is not a folder: sap_workflow_run writes traces there. Move the file away.`);
+  if (!entry) throw made instanceof Error ? made : new Error(`Could not create ${path} for the workflow's traces.`);
+}
+
 async function atomicWrite(path: string, value: string): Promise<void> {
   const temp = join(dirname(path), "." + randomUUID() + ".tmp");
   try {
@@ -605,6 +614,8 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
           const { code, ext } = await runnable(src, spec ? undefined : a.variables);
           const runs = join(recorder.options.dir, ".sap-code-runs");
           await ensurePrivateDirectory(runs);
+          const results = join(recorder.options.dir, "sap-results");
+          await ensureResultsDirectory(results);
           // Check all test entries before the first test can act on this session.
           const lockFile = spec ? workflowRevisionPath(path, src) + ".sap.lock.json" : lockPathFor(path);
           if (spec) {
@@ -619,7 +630,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
           await writeFile(copy, code, { flag: "wx", mode: 0o600 });
           let outcome: z.infer<typeof attemptStatus> = "failed";
           try {
-            const config = resolveConfig({ outputDir: "sap-results", timeout: 120_000 }, recorder.options.dir);
+            const config = resolveConfig({ outputDir: results, timeout: 120_000 }, recorder.options.dir);
             const options = {
               config,
               files: [copy],

@@ -1,6 +1,6 @@
 /** record/code-tools.ts: the checks on code an agent saves, the gate, and running it through the runner. */
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -499,6 +499,30 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect((await call("sap_workflow_run", { name: "display" })).error).toBe(true);
     expect(await readdir(outside)).toEqual(["elsewhere.sap.ts"]);
   });
+
+  test.skipIf(process.platform === "win32")("a linked sap-results folder gets no trace and no screenshot", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    await symlink(outside, join(dir, "sap-results"), "dir");
+    const code = `${HEAD}\ntest.use({ screenshots: true });\n\ntest("look", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
+    expect((await call("sap_workflow_save", { name: "look", code })).error).toBe(false);
+    const linked = await call("sap_workflow_run", { name: "look" });
+    expect(linked.error).toBe(true);
+    expect(linked.text).toBe(`${join(dir, "sap-results")} is a link: sap_workflow_run writes traces only into a real folder. Remove the link.`);
+    expect(fake.acts).toHaveLength(0);
+    expect(await readdir(outside)).toEqual([]);
+    await rm(join(dir, "sap-results"));
+    await writeFile(join(dir, "sap-results"), "");
+    const file = await call("sap_workflow_run", { name: "look" });
+    expect(file.error).toBe(true);
+    expect(file.text).toContain("sap-results is not a folder");
+    expect(fake.acts).toHaveLength(0);
+    await rm(join(dir, "sap-results"));
+    expect((await call("sap_workflow_run", { name: "look" })).error).toBe(false);
+    expect(fake.acts).toHaveLength(1);
+    expect((await readdir(join(dir, "sap-results"), { recursive: true })).some(f => f.endsWith("step-1.png"))).toBe(true);
+  }, 30_000);
 
   test("the server's write policy holds, whatever the test asks for", async () => {
     const fake = new FakeSap();
