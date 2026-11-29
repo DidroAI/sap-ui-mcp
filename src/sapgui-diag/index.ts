@@ -463,23 +463,39 @@ export function tableCell(s: DiagScreen, action: Action): Action {
     return /^\d+$/.test(want) ? cols[Number(want)] : (cols.find((x) => same(x.name, want, true)) ?? cols.find((x) => same(tail(x.name), want, true)) ?? (byTitle.length === 1 ? byTitle[0] : undefined));
   };
   const named = (t: DiagTable) => same(t.name, raw, true) || same(t.name, last, true) || same(`tbl${t.program}${t.name}`, last, true);
+  const { row, col: _col, ...rest } = action;
+  const table = w.tables.find(named);
+  if (table) {
+    const c = columnOf(table);
+    if (!c) throw new ActionError(`The table ${table.name} has no column "${want}": ${[...table.columns].sort((a, b) => a.position - b.position).map((x) => `${clean(x.title || x.tooltip)} ${x.name}`.trim()).join(", ")}.`);
+    return { ...rest, id: `${c.name}[${row}]` };
+  }
   // Agents also name the table by its columns' field names (live 2026-11-26, FB50, FIN-01 and FIN-07: each a batch
   // stopped, then two looks for the id): the common part of them ("ACGL_ITEM" with "col":"HKONT"), or one column's
-  // own name with "col" naming that column again ("ACGL_ITEM-HKONT" with "col":"G/L acct").
-  const prefix = (t: DiagTable) => t.columns.some((c) => c.name.toUpperCase().startsWith(`${last.toUpperCase()}-`));
-  const owners = w.tables.filter(named).length ? w.tables.filter(named) : w.tables.filter(prefix).length === 1 ? w.tables.filter(prefix) : [];
-  const t = owners[0];
-  const { row, col: _col, ...rest } = action;
-  if (!t) {
-    const own = w.tables.flatMap((x) => x.columns.filter((c) => same(c.name, last, true)).map((c) => ({ table: x, column: c })));
-    const only = own.length === 1 ? own[0] : undefined;
-    if (!only || w.elements.some((e) => same(e.name, last, true))) return action;
-    if (columnOf(only.table) !== only.column)
-      throw new ActionError(`"${last}" is a column of the table ${only.table.name}, and "col" names another one ("${want}"). Send the table's id with row and col ({"id":"${only.table.name}","row":${row},"col":"${want}"}), or the column's own name with row alone ({"id":"${only.column.name}","row":${row}}).`);
-    return { ...rest, id: `${only.column.name}[${row}]` };
+  // own name with "col" naming that column again ("ACGL_ITEM-HKONT" with "col":"G/L acct"). The column is the one
+  // named: the structure's own first ("ACGL_ITEM-HKONT"), a last part only when one column has it.
+  const structure = `${last.toUpperCase()}-`;
+  const owners = w.tables.filter((t) => t.columns.some((c) => c.name.toUpperCase().startsWith(structure)));
+  if (owners.length === 1) {
+    const t = owners[0] as DiagTable;
+    const cols = [...t.columns].sort((a, b) => a.position - b.position);
+    const tails = cols.filter((x) => same(tail(x.name), want, true));
+    const byTitle = cols.filter((x) => clean(x.title || x.tooltip).toLowerCase() === want.toLowerCase());
+    const c = cols.find((x) => same(x.name, `${last}-${want}`, true)) ?? cols.find((x) => same(x.name, want, true)) ?? (tails.length === 1 ? tails[0] : undefined) ?? (byTitle.length === 1 ? byTitle[0] : undefined) ?? (/^\d+$/.test(want) ? cols[Number(want)] : undefined);
+    if (!c && tails.length > 1) throw new ActionError(`"${want}" is the last part of ${tails.length} columns of the table ${t.name}: ${tails.map((x) => x.name).join(", ")}. Name the one you mean in "col" ({"id":"${t.name}","row":${row},"col":"${tails[0]?.name}"}).`);
+    if (!c) throw new ActionError(`The table ${t.name} has no column "${want}": ${cols.map((x) => `${clean(x.title || x.tooltip)} ${x.name}`.trim()).join(", ")}.`);
+    return { ...rest, id: `${c.name}[${row}]` };
   }
-  const c = columnOf(t);
-  if (!c) throw new ActionError(`The table ${t.name} has no column "${want}": ${[...t.columns].sort((a, b) => a.position - b.position).map((x) => `${clean(x.title || x.tooltip)} ${x.name}`.trim()).join(", ")}.`);
+  if (owners.length > 1) return action;
+  const own = w.tables.flatMap((x) => x.columns.filter((c) => same(c.name, last, true)).map((c) => ({ table: x, column: c })));
+  const only = own.length === 1 ? own[0] : undefined;
+  if (!only || w.elements.some((e) => same(e.name, last, true))) return action;
+  // "col" names this same column: by its name, its last part, its title or its place.
+  const c = only.column;
+  const place = [...only.table.columns].sort((a, b) => a.position - b.position).indexOf(c);
+  const itself = same(c.name, want, true) || same(tail(c.name), want, true) || clean(c.title || c.tooltip).toLowerCase() === want.toLowerCase() || (/^\d+$/.test(want) && Number(want) === place);
+  if (!itself)
+    throw new ActionError(`"${last}" is a column of the table ${only.table.name}, and "col" names another one ("${want}"). Send the table's id with row and col ({"id":"${only.table.name}","row":${row},"col":"${want}"}), or the column's own name with row alone ({"id":"${c.name}","row":${row}}).`);
   return { ...rest, id: `${c.name}[${row}]` };
 }
 

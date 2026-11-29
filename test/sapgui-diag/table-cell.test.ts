@@ -113,6 +113,49 @@ describe("a table cell by its columns' field names", () => {
     expect(press.id).toBe("ZITEM-DELETE[1]");
     expect(assessDiag(b, press, resolveTarget(b, press)).risk).toBe("commit");
     const again = tableCell(b, { do: "click", id: "ZITEM-DELETE", row: 0, col: "Delete" });
+    expect(again.id).toBe("ZITEM-DELETE[0]");
+    expect(resolveTarget(b, again)).toMatchObject({ kind: "cell", table: "TC_ITEMS", index: 0, cellKind: "button" });
     expect(assessDiag(b, again, resolveTarget(b, again)).risk).toBe("commit");
+    // A field cell reached the same way is input, not a write: the commit above comes from the button it reached.
+    const field = tableCell(b, { do: "set", id: "ZITEM-HKONT", row: 0, col: "G/L acct", value: "1" });
+    expect(resolveTarget(b, field)).toMatchObject({ kind: "cell", cellKind: "field" });
+    expect(assessDiag(b, field, resolveTarget(b, field)).risk).toBe("navigate");
+  });
+  test("two structures with the same field name: the cell of the structure named", () => {
+    const col = (index: number, name: string, title: string) => ({ index, position: index, name, title, width: 10, col: 4 + 12 * index, visible: true });
+    const items = {
+      ...TABLE,
+      name: "TCTRL_ITEMS",
+      columns: [col(0, "RV45A-KWMENG", "Order Quantity"), col(1, "VBAP-KWMENG", "Cum qty"), col(2, "VBAP-MATNR", "Material")],
+      rows: TABLE.rows.map((r) => ({ ...r, cells: [cell(0, ""), cell(1, ""), cell(2, "")] })),
+    } as DiagTable;
+    const v = { ...s, windows: [{ ...w, tables: [items] }] } as DiagScreen;
+    const id = (a: Record<string, unknown>) => tableCell(v, { do: "set", row: 0, value: "5", ...a }).id;
+    expect(id({ id: "VBAP", col: "KWMENG" })).toBe("VBAP-KWMENG[0]");
+    expect(id({ id: "RV45A", col: "KWMENG" })).toBe("RV45A-KWMENG[0]");
+    expect(id({ id: "VBAP", col: "Cum qty" })).toBe("VBAP-KWMENG[0]");
+    expect(id({ id: "VBAP-KWMENG", col: "KWMENG" })).toBe("VBAP-KWMENG[0]");
+    expect(id({ id: "VBAP-KWMENG", col: "Cum qty" })).toBe("VBAP-KWMENG[0]");
+    expect(() => id({ id: "VBAP-KWMENG", col: "Order Quantity" })).toThrow('"VBAP-KWMENG" is a column of the table TCTRL_ITEMS, and "col" names another one ("Order Quantity")');
+    // A last part two other structures have, and the structure named has not: neither is guessed.
+    expect(() => id({ id: "VBAP", col: "KWMENG2" })).toThrow('The table TCTRL_ITEMS has no column "KWMENG2"');
+    const other = { ...items, columns: [col(0, "RV45A-MENGE", "Qty"), col(1, "VBEP-MENGE", "Confirmed"), col(2, "VBAP-MATNR", "Material")] } as DiagTable;
+    const u = { ...s, windows: [{ ...w, tables: [other] }] } as DiagScreen;
+    expect(() => tableCell(u, { do: "set", id: "VBAP", row: 0, col: "MENGE", value: "5" })).toThrow('"MENGE" is the last part of 2 columns of the table TCTRL_ITEMS: RV45A-MENGE, VBEP-MENGE');
+  });
+  test("a checkbox and a push button with the same field name: the checkbox the agent named", () => {
+    const col = (index: number, name: string, title: string) => ({ index, position: index, name, title, width: 4, col: 4 + 6 * index, visible: true });
+    const t = {
+      ...TABLE,
+      name: "TC_ITEMS",
+      columns: [col(0, "RV45A-DELETE", "Delete"), col(1, "ZITEM-DELETE", "Mark")],
+      rows: TABLE.rows.map((r) => ({ ...r, empty: false, cells: [{ column: 0, text: "Delete", kind: "button" as const, input: true, hidden: false }, { column: 1, text: "", kind: "checkbox" as const, input: true, hidden: false, checked: false }] })),
+    } as DiagTable;
+    const v = { ...s, windows: [{ ...w, tables: [t] }] } as DiagScreen;
+    for (const a of [{ do: "check", id: "ZITEM", row: 0, col: "DELETE", value: true }, { do: "check", id: "ZITEM-DELETE", row: 0, col: "DELETE", value: true }]) {
+      const c = tableCell(v, a);
+      expect(c.id).toBe("ZITEM-DELETE[0]");
+      expect(resolveTarget(v, c)).toMatchObject({ kind: "cell", cellKind: "checkbox" });
+    }
   });
 });
