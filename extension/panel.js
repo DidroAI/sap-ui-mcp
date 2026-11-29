@@ -106,7 +106,6 @@ $("back").addEventListener("click", () => {
 // ---------------------------------------------------------------- status
 
 const RECENT_MS = 60 * 1000;
-const WAIT_MS = 6 * 60 * 1000;
 
 function agentOf(s) {
   return (s.agentInfo && s.agentInfo.agent) || "Your agent";
@@ -116,12 +115,11 @@ function placeOf(s, e) {
   return (s.agent && s.agent.system) || (e && e.system) || "SAP";
 }
 const WRITE_LINE = {
-  confirm: (a) => `Saves wait for your yes in ${a}.`,
   off: () => "Saves are off: the agent only reads and fills in.",
   on: () => "Saves run without asking.",
 };
 
-function setStatus({ dot = "", title, detail = "", step = null, tone = "", shimmer = false, help = false, actions = [] }) {
+function setStatus({ dot = "", title, detail = "", tone = "", shimmer = false, help = false, actions = [] }) {
   $("status").className = `status ${tone}`;
   const d = $("status-dot");
   d.className = `dot ${dot}`;
@@ -131,9 +129,6 @@ function setStatus({ dot = "", title, detail = "", step = null, tone = "", shimm
   $("status-title").classList.toggle("shimmer", shimmer);
   $("status-detail").textContent = detail;
   $("status-detail").hidden = !detail;
-  const st = $("status-step");
-  st.hidden = !step;
-  st.replaceChildren(...(step || []));
   $("help").hidden = !help;
   $("status-actions").replaceChildren(...actions);
 }
@@ -184,16 +179,6 @@ function renderStatus(s) {
   if (loggingOn) {
     return setStatus({ dot: "spin", title: `Logging on to ${loggingOn.name}`, detail: "The extension fills in SAP's logon page. Your agent sees the tab once you're logged on." });
   }
-  if (connected && last && last.state === "waiting" && Date.now() - last.at < WAIT_MS) {
-    const what = last.do === "key" ? objectText(last) : [verbOf({ ...last, state: "ran" }), objectText(last)].filter(Boolean).join(" ");
-    return setStatus({
-      dot: "accent pulse",
-      tone: "accent",
-      title: `${agent} wants to save in ${placeOf(s, last)}`,
-      detail: `Answer in ${agent}. Nothing is saved until you say yes.`,
-      step: [last.transaction ? el("code", {}, last.transaction) : null, last.transaction ? "  " : null, what].filter(Boolean),
-    });
-  }
   if (connected && last && Date.now() - last.at < RECENT_MS) {
     return setStatus({ dot: "accent", title: `${agent} is working in ${placeOf(s, last)}`, shimmer: true, detail: write ? write(agent) : "" });
   }
@@ -211,7 +196,6 @@ function renderStatus(s) {
 
 const KEY_NAME = { 0: "Enter", 2: "F2", 3: "Back", 4: "Value help", 8: "Execute", 11: "Save", 12: "Cancel", 15: "Exit" };
 function verbOf(e) {
-  if (e.state === "waiting") return "Save";
   switch (e.do) {
     case "set":
       return "Entered";
@@ -250,15 +234,8 @@ function objectNode(e) {
 }
 
 /** One step on one line; a click shows where and when. */
-function stepRow(e, agent, open) {
-  const text =
-    e.state === "waiting"
-      ? [el("b", {}, "Save"), ` waits for your answer in ${agent}`]
-      : e.state === "refused"
-        ? [el("b", {}, "Blocked: "), `${verbOf(e)} ${objectText(e)}`]
-        : e.state === "declined"
-          ? [`Not saved: ${verbOf({ ...e, state: "ran" })} ${objectText(e)}`]
-          : [`${verbOf(e)} `, el("b", {}, objectText(e))];
+function stepRow(e, open) {
+  const text = e.state === "refused" ? [el("b", {}, "Blocked: "), `${verbOf(e)} ${objectText(e)}`] : [`${verbOf(e)} `, el("b", {}, objectText(e))];
   const id = `${e.at}-${e.do}`;
   const row = el(
     "li",
@@ -299,15 +276,14 @@ function toggleStep(id) {
 let activityDrawn = "";
 function renderActivity(s) {
   const list = s.activity || [];
-  const agent = agentOf(s);
-  const key = JSON.stringify([activityAll, list.length, list.length && list[list.length - 1].at, list.length && list[list.length - 1].state, agent, Math.floor(Date.now() / 30000)]);
+  const key = JSON.stringify([activityAll, list.length, list.length && list[list.length - 1].at, list.length && list[list.length - 1].state, Math.floor(Date.now() / 30000)]);
   if (key === activityDrawn) return;
   activityDrawn = key;
   $("activity").hidden = list.length === 0;
   // The newest first; a few unless the user asked for all.
   const LIMIT = 6;
   const shown = list.slice().reverse().slice(0, activityAll ? list.length : LIMIT);
-  $("activity-list").replaceChildren(...shown.map((e) => stepRow(e, agent, openSteps.has(`${e.at}-${e.do}`))));
+  $("activity-list").replaceChildren(...shown.map((e) => stepRow(e, openSteps.has(`${e.at}-${e.do}`))));
   const more = $("activity-more");
   more.hidden = list.length <= LIMIT;
   more.textContent = activityAll ? "Show fewer" : `Show all ${list.length} steps`;
@@ -837,7 +813,7 @@ $("edit-view").addEventListener("submit", (e) => {
 
 // ---------------------------------------------------------------- settings
 
-const WRITE_SETTING = { confirm: "ask you first", off: "are off: the agent only reads", on: "run without asking" };
+const WRITE_SETTING = { off: "are off: the agent only reads", on: "run without asking" };
 const fact = (...parts) => el("li", {}, ...parts);
 const tags = (list) => list.map((t) => el("span", { class: "tag mono" }, t));
 

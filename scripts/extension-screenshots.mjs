@@ -2,7 +2,8 @@
 // The Chrome Web Store screenshots (1280×800) and the small promo tile (440×280) of the
 // extension, written to store-assets/. The panel is the real panel.html, fed made-up
 // systems on sap.example.com through a stand-in for chrome.runtime: never a real SAP
-// system, never SAP's logo (extension/STORE.md, "Assets").
+// system, never SAP's logo (extension/STORE.md, "Assets"). store-assets/side-panel.png
+// is the README's picture: copy it to assets/side-panel.png.
 //
 //   SAP_TEST_CHROME=/path/to/chrome node scripts/extension-screenshots.mjs
 import { mkdirSync, readFileSync } from "node:fs";
@@ -41,7 +42,7 @@ const base = {
   managedOrigins: [],
   shared: [],
   agent: null,
-  agentInfo: { agent: "Codex", policy: { write: "confirm", systems: [], transactions: [], blocked: ["SE38", "SM30", "SU01"], logoff: false } },
+  agentInfo: { agent: "Codex", policy: { write: "on", systems: [], transactions: [], blocked: ["SE38", "SM30", "SU01"], logoff: false } },
   activity: [],
   currentTab: null,
   version,
@@ -70,12 +71,6 @@ const SCENES = [
     title: "See what your agent does in SAP",
     text: "A column beside your SAP tabs: each step, in SAP's own words, as the agent takes it.",
     state: { ...base, systems: [ecc({ open: true }), sys("s4", "S/4HANA Sandbox", "fiori"), sys("qas", "QAS Finance", "webgui", { passwordIn: null, client: "200" })], agent: { tabId: 7, title: "Change Sales Order", system: "ECC Sales" }, activity: VA02 },
-  },
-  {
-    file: "2-asking",
-    title: "Saves wait for your yes",
-    text: "Before the agent saves, your agent app asks you. The panel shows what waits.",
-    state: { ...base, systems: [ecc({ open: true }), sys("s4", "S/4HANA Sandbox", "fiori")], agent: { tabId: 7, title: "Change Sales Order", system: "ECC Sales" }, activity: [...VA02, step(2, "key", "Save", "11", { state: "waiting" })] },
   },
   {
     file: "3-logon",
@@ -117,6 +112,18 @@ const SCENES = [
   { extra: true, file: "x-paused", title: "Sharing stopped", text: "", view: "step", state: { ...base, paused: true, systems: [ecc({ open: true })], activity: [...VA02, step(5, "key", "Save", "11", { state: "refused" })] } },
 ];
 
+// The README's picture: the agent at work, and the same with saves off, where the save is blocked.
+const README = [
+  SCENES.find((x) => x.file === "1-working").state,
+  {
+    ...base,
+    agentInfo: { ...base.agentInfo, policy: { ...base.agentInfo.policy, write: "off" } },
+    systems: [ecc({ open: true }), sys("s4", "S/4HANA Sandbox", "fiori")],
+    agent: { tabId: 7, title: "Change Sales Order", system: "ECC Sales" },
+    activity: [...VA02, step(2, "key", "Save", "11", { state: "refused" })],
+  },
+];
+
 // The stand-in for the extension APIs the panel calls; the scene's state comes from the page address.
 const STUB = `(() => {
   const scene = new URLSearchParams(location.search).get("s");
@@ -138,6 +145,15 @@ const STUB = `(() => {
 const TYPES = { ".woff2": "font/woff2", ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json" };
 const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  if (path === "/readme.html") {
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><meta charset="utf-8"><style>
+    html, body { margin: 0; background: transparent; }
+    body { display: flex; gap: 20px; padding: 10px; }
+    iframe { display: block; width: 380px; height: 670px; border: 1px solid #d9d4c7; border-radius: 14px; }
+    </style>${README.map((st) => `<iframe src="/panel.html?s=${encodeURIComponent(encodeURIComponent(JSON.stringify(st)))}"></iframe>`).join("")}`);
+    return;
+  }
   if (path === "/frame.html") {
     const q = new URL(req.url, "http://x").searchParams;
     res.setHeader("content-type", "text/html");
@@ -193,6 +209,14 @@ try {
     await page.screenshot({ path: file });
     console.log(file);
   }
+  // The README's picture: two panels side by side on a transparent background.
+  const readme = await browser.newPage({ viewport: { width: 804, height: 692 }, colorScheme: "light" });
+  await readme.addInitScript(STUB);
+  await readme.goto(`http://127.0.0.1:${port}/readme.html`);
+  await readme.evaluate(() => document.fonts.ready);
+  await readme.waitForTimeout(800);
+  await readme.screenshot({ path: join(out, "side-panel.png"), omitBackground: true });
+  console.log(join(out, "side-panel.png"));
   // The small promo tile: the extension's own icon and the name, on a flat background.
   const tile = await browser.newPage({ viewport: { width: 440, height: 280 } });
   await tile.goto(`http://127.0.0.1:${port}/frame.html?tile=1`);

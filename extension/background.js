@@ -1043,15 +1043,16 @@ function onServerNote(m) {
     const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 50).map((x) => x.slice(0, 40)) : []);
     panelInfo = {
       agent: str(m.agent, 40),
-      policy: { write: ["off", "confirm", "on"].includes(p.write) ? p.write : "", systems: list(p.systems), transactions: list(p.transactions), blocked: list(p.blocked), logoff: !!p.logoff },
+      policy: { write: ["off", "on"].includes(p.write) ? p.write : "", systems: list(p.systems), transactions: list(p.transactions), blocked: list(p.blocked), logoff: !!p.logoff },
       at: Date.now(),
     };
     chrome.storage.session.set({ panelInfo }).catch(() => {});
     return;
   }
-  if (m.type === "activity") {
+  // Only what ran or was refused; a step in any other state (an older server's) is not shown as done.
+  if (m.type === "activity" && ["ran", "refused"].includes(m.state)) {
     const e = {
-      state: ["ran", "waiting", "refused", "declined"].includes(m.state) ? m.state : "ran",
+      state: m.state,
       do: str(m.do, 20),
       label: str(m.label, 80),
       value: str(m.value, 80),
@@ -1062,9 +1063,6 @@ function onServerNote(m) {
       agent: str(m.agent, 40),
       at: Date.now(),
     };
-    // The yes the agent waited for came: the waiting line gives way to what happened.
-    const last = activity[activity.length - 1];
-    if (last && last.state === "waiting" && e.state !== "waiting" && last.do === e.do && last.label === e.label) activity.pop();
     activity.push(e);
     if (activity.length > ACTIVITY_MAX) activity = activity.slice(-ACTIVITY_MAX);
     if (e.agent && panelInfo) panelInfo.agent = e.agent;
