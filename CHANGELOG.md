@@ -30,6 +30,15 @@ change the tools or the view format.
 - Docs, CLI help and agent skills use `sap-ui-automation` for shell commands.
 - Chrome extension 0.4.4: named SAP UI MCP, with the new icon.
 
+### Fixed
+
+- SDK: a yes from `onConfirm` holds only for the screen it was asked on, as
+  `sap_act`'s confirmation does. After the yes the session is read again,
+  and the action runs only if the session, its transaction, title, screen
+  and popups, what the action does, and the actions run so far are still
+  what was asked about; otherwise nothing is sent and it throws `Refused`.
+  Only `true` from `onConfirm` is a yes.
+
 ## 0.5.1
 
 ### Fixed

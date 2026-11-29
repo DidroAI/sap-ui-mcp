@@ -13,13 +13,14 @@
  * action goes through the same guard (core/guard.ts): with SAP_WRITE=off a
  * save is refused in a script exactly as it is for an agent. A script has
  * nobody to ask, so `write: "confirm"` (the default) refuses unless
- * `onConfirm` says yes.
+ * `onConfirm` says yes, and the screen is still the one it was asked about.
  *
  * Waits: the drivers already wait for SAP after each action (the round trip,
  * busy indicators, a page that redraws). Assertions (`expect`) retry on top
  * of that until their timeout.
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
+import { changedSince, placeOf, shownOf } from "../core/confirm.js";
 import { checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
@@ -45,6 +46,9 @@ export function isAt(screen: ParsedScreen, place: Place): boolean {
   if (p.transaction && (screen.transaction ?? "").toUpperCase() !== p.transaction.toUpperCase()) return false;
   return !!(p.program || p.screen || p.transaction);
 }
+
+/** The screen as it is once SAP has answered (a compact read, as sap_act compares screens). */
+const settledOn = (driver: Driver) => readSettled(() => driver.look({ compact: true }));
 
 /** Errors already named with their step: an error that leaves nested steps is named once, by the innermost. */
 const named = new WeakSet<object>();
@@ -80,7 +84,11 @@ export interface ConnectOptions {
   /** Default: SAP_ALLOW_SYSTEMS. */
   allowSystems?: string[];
   allowLogoff?: boolean;
-  /** Asked for each action that may write when `write` is "confirm"; no answer is no. */
+  /**
+   * Asked for each action that may write when `write` is "confirm"; only `true` is yes. The yes is for
+   * the screen it was asked on: when SAP moved meanwhile (another screen, popup, document or rating, or
+   * another action of this script), nothing is sent and the action throws `Refused`.
+   */
   onConfirm?: (request: ConfirmRequest) => boolean | Promise<boolean>;
   /** Default timeout of `expect` and `waitFor`, in ms. Default 5000. */
   timeout?: number;
@@ -314,21 +322,28 @@ export class Sap {
     }
   }
 
+  /** Actions this object sent to a driver: a yes is void when another one ran while onConfirm decided. */
+  private acts = 0;
+
   /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. */
   private async perform(action: NormalizedAction, rated?: Assessment): Promise<Performed> {
     const field = commandFieldRefusal(action);
     if (field) throw new Refused(field);
-    const { driver, info } = await this.registry.session(this.sessionId);
-    this.driverInfo = info;
-    const here = sessionRefusal(this.policy, info);
+    const first = await this.registry.session(this.sessionId);
+    this.driverInfo = first.info;
+    const here = sessionRefusal(this.policy, first.info);
     if (here && !leavesTransaction(this.policy, action)) throw new Refused(`this session is in a transaction scripts may not work in: ${here}`);
-    if (action.do === "open" && info.surface !== "fiori") throw new ActionError('open works in a Fiori launchpad tab only; elsewhere use okcode("/n<transaction>").');
-    const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false })) : undefined;
-    const assessment = rated ?? (await driver.assess(action));
-    await this.allowed(action, assessment, info);
+    if (action.do === "open" && first.info.surface !== "fiori") throw new ActionError('open works in a Fiori launchpad tab only; elsewhere use okcode("/n<transaction>").');
+    const before = this.verifier && !this.recorder && first.info.surface === "webgui" ? await readSettled(() => first.driver.look({ compact: false })) : undefined;
+    // After a yes, what runs is the session as it was read again then (`allowed`).
+    const cleared = await this.allowed(action, rated ?? (await first.driver.assess(action)), first.info, first.driver, rated);
+    const { driver, assessment } = cleared;
     const t0 = Date.now();
     const run = () => {
       this.options.signal?.throwIfAborted();
+      // Checked with no await before the driver: nothing else acts between the check after the yes and this.
+      if (cleared.acts !== undefined && this.acts !== cleared.acts) throw new Refused(`${actionText(action)} was confirmed, but did not run: another action ran in this session after the yes. Nothing was sent.`);
+      this.acts++;
       return driver.act(action);
     };
     if (this.recorder) this.recorder.last = undefined;
@@ -340,6 +355,7 @@ export class Sap {
     if (after) this.driverInfo = after;
     const landed = after && sessionRefusal(this.policy, after);
     if (landed) {
+      this.acts++;
       await driver.act(normalizeAction({ do: "okcode", value: "/n" })).catch(() => {});
       throw new Refused(`${note}: this led to a transaction scripts may not work in (${landed}); left it with /n.`);
     }
@@ -448,12 +464,40 @@ export class Sap {
     return true;
   }
 
-  private async allowed(action: NormalizedAction, assessment: Assessment, session: SessionInfo): Promise<void> {
+  /**
+   * The guard on one assessed action: what to run it on, or `Refused`. Under write "confirm" it asks
+   * `onConfirm`. A yes is for this action on this screen (core/confirm.ts, as sap_act's): after it the
+   * session is read again, and the action runs only if the session, the screen, what the action does and
+   * the actions run so far are what was asked about. `acts`: the count the driver call must still see.
+   */
+  private async allowed(action: NormalizedAction, assessment: Assessment, info: SessionInfo, driver: Driver, rated?: Assessment): Promise<{ driver: Driver; assessment: Assessment; acts?: number }> {
     const verdict = decide(this.policy, action, assessment);
-    if (verdict.run) return;
+    if (verdict.run) return { driver, assessment };
     if ("refused" in verdict) throw new Refused(`${actionText(action)}: ${verdict.refused}`);
-    const yes = this.options.onConfirm ? await this.options.onConfirm({ action, reason: verdict.confirm, session }) : false;
-    if (!yes) throw new Refused(`${actionText(action)} may write to SAP (${verdict.confirm}) and was not confirmed${this.options.onConfirm ? "" : ' (write is "confirm", the default: a script needs an onConfirm callback to ask; on a test system, write: "on" lets it run; write: "off" refuses every write)'}.`);
+    const ask = this.options.onConfirm;
+    if (!ask) throw new Refused(`${actionText(action)} may write to SAP (${verdict.confirm}) and was not confirmed (write is "confirm", the default: a script needs an onConfirm callback to ask; on a test system, write: "on" lets it run; write: "off" refuses every write).`);
+    const shown = shownOf(info, action, assessment, this.acts, placeOf(await settledOn(driver)));
+    // Only true is yes: a truthy string or an object from untyped code is not.
+    if ((await ask({ action, reason: verdict.confirm, session: info })) !== true) throw new Refused(`${actionText(action)} may write to SAP (${verdict.confirm}) and was not confirmed.`);
+    const no = (why: string) => new Refused(`${actionText(action)} was confirmed, but did not run: ${why}. Nothing was sent. Read the screen again; run the action again if it is still wanted there (onConfirm is asked again).`);
+    let now: { driver: Driver; info: SessionInfo };
+    let place: string;
+    try {
+      now = await this.registry.session(this.sessionId);
+      place = placeOf(await settledOn(now.driver));
+    } catch (e) {
+      throw no(`the session could not be read again (${(e as Error).message.split("\n")[0]})`);
+    }
+    this.driverInfo = now.info;
+    const here = sessionRefusal(this.policy, now.info);
+    if (here && !leavesTransaction(this.policy, action)) throw no(`this session is now in a transaction scripts may not work in: ${here}`);
+    // A repair's own rating is of the screen it was made on, which the comparison below holds to.
+    const fresh = rated ?? (await now.driver.assess(action));
+    const again = decide(this.policy, action, fresh);
+    if (!again.run && "refused" in again) throw no(again.refused);
+    const changed = changedSince(shown, shownOf(now.info, action, fresh, this.acts, place), "onConfirm decided");
+    if (changed.length) throw no(`SAP changed while onConfirm decided (${changed.join("; ")})`);
+    return { driver: now.driver, assessment: fresh, acts: this.acts };
   }
 
   /** Types a command into the command field: "/nVA03", "/n", "/11". */
