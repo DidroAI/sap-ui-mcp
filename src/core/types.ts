@@ -6,7 +6,8 @@
  * scripting) plugs in without touching the server.
  */
 
-export type SurfaceName = "sapgui" | "webgui" | "fiori";
+/** "demo": the synthetic SAP of src/demo, only with SAP_SURFACES=demo, never next to a real surface. */
+export type SurfaceName = "sapgui" | "webgui" | "fiori" | "demo";
 
 /** One SAP session the user has open, as discovery found it. */
 export interface SessionInfo {

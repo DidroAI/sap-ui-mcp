@@ -8,6 +8,15 @@ change the tools or the view format.
 
 ### Added
 
+- A demo SAP in memory, `SAP_SURFACES=demo` (or `connect({ surface: "demo" })`):
+  one synthetic session (surface `demo`, system DEMO, client 100) with a
+  create and a display transaction, for trying the server, the CLI and the
+  SDK with no SAP system and no credentials. It is never on by default and
+  runs alone: naming it beside another surface is an error. It says it is
+  synthetic in the session list, every screen's header and SAP Easy Access,
+  opens no connection, writes no file, and its guard fails closed like a
+  real surface's.
+
 - `sap_history` shows recent actions and their observed outcomes. Request
   `includeSdk` to see the corresponding TypeScript statement for each action.
 - Workflows can return named string outputs. The library lists the outputs, the

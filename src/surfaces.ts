@@ -1,5 +1,6 @@
 /** The surfaces this machine can serve, from SAP_SURFACES (default: all that apply here). */
 import type { Surface, SurfaceName } from "./core/types.js";
+import { demoSurface } from "./demo/index.js";
 import { fioriSurface } from "./fiori/index.js";
 import { sapguiSurface } from "./sapgui/index.js";
 import { sapguiDiagSurface } from "./sapgui-diag/index.js";
@@ -17,6 +18,8 @@ export function surfacesFromEnv(env: Record<string, string | undefined> = proces
   // Any case, spaces and empty entries ignored, each once: "WebGUI, fiori," is webgui and fiori.
   const named = [...new Set((env.SAP_SURFACES ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))] as SurfaceName[];
   const wanted = named.length ? named : all;
+  // The demo is synthetic: it runs alone, so that no list holds it next to a real session.
+  if (wanted.includes("demo") && wanted.length > 1) throw new Error(`SAP_SURFACES names demo with ${wanted.filter((n) => n !== "demo").join(", ")}: the demo SAP is synthetic and runs alone. Use SAP_SURFACES=demo, or leave demo out to work in real SAP sessions.`);
   const method = (env.SAP_GUI_METHOD ?? "").trim().toLowerCase() || "auto";
   if (!(GUI_METHODS as readonly string[]).includes(method)) throw new Error(`SAP_GUI_METHOD must be auto, scripting or diag (got "${env.SAP_GUI_METHOD}")`);
   const out: Surface[] = [];
@@ -27,7 +30,9 @@ export function surfacesFromEnv(env: Record<string, string | undefined> = proces
     }
     else if (n === "webgui") out.push(webguiSurface(env));
     else if (n === "fiori") out.push(fioriSurface(env));
-    else throw new Error(`Unknown surface "${n}" in SAP_SURFACES (sapgui, webgui, fiori)`);
+    // A synthetic SAP in memory, for the tutorial: only when named, never by default.
+    else if (n === "demo") out.push(demoSurface());
+    else throw new Error(`Unknown surface "${n}" in SAP_SURFACES (sapgui, webgui, fiori, demo)`);
   }
   return out;
 }

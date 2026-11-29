@@ -100,7 +100,8 @@ export interface Done {
   step?: string;
 }
 
-const SURFACES: SurfaceName[] = ["sapgui", "webgui", "fiori"];
+/** Any surface there is: the demo is among them only when it was named, and then alone (surfaces.ts). */
+const SURFACES: SurfaceName[] = ["sapgui", "webgui", "fiori", "demo"];
 
 /**
  * The policy of a script: the environment's, with what the options say on top. Confirm mode was removed:

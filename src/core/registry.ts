@@ -5,7 +5,7 @@
 import { systemAllowed, type Policy } from "./guard.js";
 import { type Driver, NotOpenYet, type SessionInfo, type Surface, type SurfaceName } from "./types.js";
 
-const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "fiori"] satisfies SurfaceName[];
+const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "fiori", "demo"] satisfies SurfaceName[];
 
 /** A Web GUI tab and a Fiori tab can carry the same id (the Chrome target): the surface is part of the key. */
 /** A surface and the way it is read ("sapgui (diag)"): SAP GUI can be read two ways at once, and each fails on its own. */

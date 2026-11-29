@@ -791,6 +791,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
   async function openRequestedSession(ref: string | undefined, transaction: string): Promise<CallToolResult> {
     const source = await registry.target(ref);
     if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
+    if (source.surface === "demo") return fail(`The demo SAP has one session, "${source.id}": newSession does not apply. Go on in that session.`);
     if (source.surface === "webgui") {
       const tab = await queue.run(source.id, "open Web GUI tab", async () => {
         const { driver, info } = await attach(source.id);
