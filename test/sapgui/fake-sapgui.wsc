@@ -53,7 +53,7 @@ function control(node, ses, index) {
     o.Children = coll(kids);
   }
   var say = function (what) { ses.say(what + " " + o.Id.substr(ses.Id.length + 1)); };
-  o.PressBroken = function () { say("Press"); }; // THROWAWAY: the fake no longer has Press; reverted next
+  o.Press = function () { say("Press"); };
   o.Select = function () { say("Select"); };
   o.SetFocus = function () { ses.focus = o.Id.substr(ses.Id.length + 1); };
   if (o.Type == "GuiMainWindow" || o.Type == "GuiModalWindow") {
