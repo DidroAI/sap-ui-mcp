@@ -14,6 +14,8 @@ captures/
 !assets/icon.png
 !assets/readme-icon.png
 !docs/public/icon.png
+!docs/public/og-image.png
+!docs/public/assets/side-panel.png
 # The README's side panel: made by scripts/extension-screenshots.mjs from made-up systems on sap.example.com.
 !assets/side-panel.png
 # Recordings made while developing hold what was typed: they stay out of this repository.

@@ -148,8 +148,8 @@ A few rules an agent needs, from the
 - **Don't guess codes.** For a field that wants a code (order type, plant,
   company code), open its value help with `f4` and pick from the list.
 - **Transactions:** `/nVA03` leaves the current transaction (unsaved input
-  is lost) and starts another; `/oVA03` opens it in a new session (SAP
-  GUI), which becomes the active one.
+  is lost) and starts another; `/oVA03` opens it in a new session (SAP GUI
+  and Web GUI), which becomes the active one.
 - **Popups** are their own windows (`wnd[1]`, `wnd[2]`). Answer them first:
   the screen below does not react while a popup is open. Enter on a
   question popup (Yes, No, Cancel in its body) is refused with the answers

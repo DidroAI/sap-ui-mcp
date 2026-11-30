@@ -32,6 +32,7 @@ Web GUI and Fiori run in Google Chrome. Pick a browser mode
 | nothing to set up in Chrome | `launch` (the default) | log on to SAP in the Chrome window the server opens ([guide](../guides/chrome.md#the-sap-window-launch-the-default)) |
 | your everyday Chrome, with its single sign-on, and only your SAP tabs shared | `extension` | install the SAP UI MCP extension, pair it, register your systems ([guide](../guides/chrome.md#use-your-everyday-chrome-with-the-extension)) |
 | your everyday Chrome or Edge, without an extension | `attach` | allow remote debugging in `chrome://inspect` ([guide](../guides/chrome.md#your-chrome-with-remote-debugging-attach)) |
+| no Node.js or local Chrome on your machine, or a containerised run | Docker | run `ghcr.io/didroai/sap-ui-mcp` with headless Chromium and log on through `chrome://inspect` ([guide](../guides/docker.md)) |
 
 Then go to [Which agent?](#which-agent).
 
@@ -80,6 +81,6 @@ with the output of `doctor`.
 | Surface | Windows | macOS | Linux | Method |
 | --- | --- | --- | --- | --- |
 | SAP GUI for Windows | yes | no | no | SAP GUI scripting and the network reader (experimental), both by default |
-| Web GUI | yes | yes | yes | Chrome: `launch`, `attach` or `extension` |
-| Fiori | yes | yes | yes | Chrome: `launch`, `attach` or `extension` |
+| Web GUI | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker |
+| Fiori | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker |
 | SAP GUI for Java | no | no | no | not supported |

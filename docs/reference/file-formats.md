@@ -37,7 +37,7 @@ check its sold-to party (system and numbers are samples).
   "format": "sap-gui-test/1",
   "name": "display order",
   "description": "Display a sales order and check its sold-to party",
-  "recorded": { "at": "2026-11-30T09:00:00.000Z", "by": "sap-ui-automation 0.5.1 (cli)", "surface": "sapgui", "system": "DEV", "client": "100" },
+  "recorded": { "at": "2026-11-30T09:00:00.000Z", "by": "sap-ui-automation 0.6.0 (cli)", "surface": "sapgui", "system": "DEV", "client": "100" },
   "start": { "transaction": "SMEN", "program": "SAPLSMTR_NAVIGATION", "screen": "101", "title": "SAP Easy Access" },
   "variables": { "order": { "value": "12345", "description": "a sales order that exists" }, "soldTo": { "value": "100001" } },
   "steps": [

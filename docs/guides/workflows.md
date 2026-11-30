@@ -148,10 +148,10 @@ and its verification status. Then `sap_workflow_run`:
 - The run checks the current file again (syntax, imports, words, writes)
   and the inputs: a missing or unknown input fails before the runner
   connects.
-- Its SDK actions run under the server's `SAP_WRITE`, `SAP_ALLOW_TCODES`
-  and `SAP_BLOCK_TCODES`, on the session it names: the code cannot widen
-  them through the SDK. What it does outside the SDK is not guarded (see
-  the warning above).
+- Its SDK actions run under the server's `SAP_WRITE`, `SAP_ALLOW_SYSTEMS`,
+  `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and `SAP_ALLOW_LOGOFF`, on the
+  session it names: the code cannot widen them through the SDK. What it does
+  outside the SDK is not guarded (see the warning above).
 - Each run has its own worker and 120 seconds for loading, its tests and
   cleanup. Runs on different sessions can overlap.
 - A passing run answers `PASS` per test and the outputs as JSON

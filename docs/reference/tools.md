@@ -229,8 +229,8 @@ Other answers:
 - **Failed:** the reason, a `Next: ...` line when a field is closed or a
   control does not scroll, then where the session is: one line when the
   screen is as the agent saw it last, otherwise the screen.
-- **`/o<transaction>` on SAP GUI:** the new session becomes the active one,
-  and the answer says so.
+- **`/o<transaction>` on SAP GUI and Web GUI:** the new session becomes the
+  active one, and the answer says so.
 - **Landed in a refused transaction** (through a menu, a favourite or a
   tree): the server leaves it with `/n` and says so (`isError`).
 
@@ -533,10 +533,10 @@ Listed only with `SAP_CODE_TOOLS=on`. Checks a test written with the
 
 A successful save returns `Saved <path>` with the checks performed. A rejected save returns
 `isError` with diagnostics and preserves the previous file. The checks: syntax, imports
-(only `expect` and `test`), forbidden words, computed member access, and
+(`expect`, `test`, `ExpectError`, `Refused`, and `type` imports from `sap-ui-automation/test`), forbidden words, computed member access, and
 commit parity (a call that may write only when the recording of the same
 name has a write). Save also checks the workflow against the installed SDK types. Details and the risk:
-[Code tools](../guides/record-replay.md#code-tools-sap-workflow-save-and-sap-workflow-run).
+[Reusable workflows](../guides/workflows.md).
 
 <span id="sap-code-test"></span>
 
@@ -564,8 +564,9 @@ the screen after the run (`isError`).
   pass writes. Where SAP answers otherwise, it fails with `Drift`: the
   step, the action and the screen. Fix the code with `sap_workflow_save` if
   SAP changed ([Lock files](../guides/sdk-tests.md#lock-files)).
-- The test runs under the server's `SAP_WRITE`, `SAP_ALLOW_TCODES` and
-  `SAP_BLOCK_TCODES`, on the server's session. A test cannot widen them.
+- The test runs under the server's `SAP_WRITE`, `SAP_ALLOW_SYSTEMS`,
+  `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and `SAP_ALLOW_LOGOFF`, on the
+  server's session. A test cannot widen them.
 - Refused while a recording is on.
 
 ## Reading answers from code
@@ -607,7 +608,7 @@ default should not cost tokens.
 | Tool | `structuredContent` |
 | --- | --- |
 | `sap_sessions` | `{sessions: [{n, active, id, surface, system, client, user, transaction, title, where}]}` |
-| `sap_act` | `{ran, total, stopped?: {why, text}, screen: {transaction, program, number, title, popup}, status?: {type, text}}` |
+| `sap_act` | `{ran, total, stopped?: {why, text}, screen: {transaction, program, number, title, popup}, status?: {type, text}, sessionOpen?: boolean}` |
 | `sap_replay` | `{passed, steps: [{n, outcome, ms, failures}], variables}` |
 | `sap_record` | `{recording, name?, steps?}`, after every op |
 | `sap_workflow_run` | `{outputs: {name: "value"}}` on success, empty outputs for workflows without declared results |

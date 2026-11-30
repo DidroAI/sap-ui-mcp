@@ -7,8 +7,8 @@ import { faqJsonLd, softwareJsonLd, writeLlmsTxt } from "./seo.mts";
 //
 // For search engines and agents: each page has a title and description (frontmatter), Open Graph
 // and Twitter tags, JSON-LD on the home page (SoftwareApplication) and the FAQ (FAQPage), and the
-// build writes llms.txt and llms-full.txt. Canonical links and sitemap.xml need the address the
-// site is served at: set DOCS_SITE_URL (for example https://example.com/sap-ui-automation) to get them.
+// build writes clean .md mirrors, llms.txt and llms-full.txt. Canonical links and sitemap.xml need
+// the address the site is served at: set DOCS_SITE_URL (for example https://docs.didro.ai/sap-ui-automation).
 const SITE = process.env.DOCS_SITE_URL?.replace(/\/+$/, "");
 const BASE = process.env.DOCS_BASE ? `/${process.env.DOCS_BASE.replace(/^\/+|\/+$/g, "")}/` : "/";
 const NAME = "SAP UI MCP";
@@ -33,7 +33,7 @@ export default defineConfig({
     ["meta", { name: "robots", content: "index,follow" }],
     ["link", { rel: "icon", type: "image/png", href: `${BASE}icon.png` }],
     ["meta", { property: "og:site_name", content: NAME }],
-    ["meta", { name: "twitter:card", content: "summary" }],
+    ["meta", { name: "twitter:card", content: "summary_large_image" }],
   ],
   transformHead({ pageData, title, description }) {
     const home = pageData.relativePath === "index.md";
@@ -46,9 +46,20 @@ export default defineConfig({
     ];
     if (SITE) {
       const url = pageUrl(pageData.relativePath);
-      head.push(["link", { rel: "canonical", href: url }], ["meta", { property: "og:url", content: url }], ["meta", { property: "og:image", content: `${SITE}/icon.png` }]);
+      const mdUrl = `${SITE}/${pageData.relativePath}`;
+      const ogImage = `${SITE}/og-image.png`;
+      head.push(
+        ["link", { rel: "canonical", href: url }],
+        ["link", { rel: "alternate", type: "text/markdown", title: "Markdown", href: mdUrl }],
+        ["link", { rel: "alternate", type: "text/plain", title: "llms.txt", href: `${SITE}/llms.txt` }],
+        ["meta", { property: "og:url", content: url }],
+        ["meta", { property: "og:image", content: ogImage }],
+        ["meta", { property: "og:image:width", content: "1200" }],
+        ["meta", { property: "og:image:height", content: "630" }],
+        ["meta", { name: "twitter:image", content: ogImage }],
+      );
     }
-    if (home) head.push(["script", { type: "application/ld+json" }, JSON.stringify(softwareJsonLd(VERSION, DESCRIPTION))]);
+    if (home) head.push(["script", { type: "application/ld+json" }, JSON.stringify(softwareJsonLd(VERSION, DESCRIPTION, SITE || undefined))]);
     if (pageData.relativePath === "faq.md") {
       const faq = faqJsonLd(readFileSync(new URL("../faq.md", import.meta.url), "utf8"));
       if (faq) head.push(["script", { type: "application/ld+json" }, JSON.stringify(faq)]);
@@ -134,7 +145,7 @@ export default defineConfig({
     socialLinks: [{ icon: "github", link: "https://github.com/DidroAI/sap-ui-mcp" }],
     editLink: { pattern: "https://github.com/DidroAI/sap-ui-mcp/edit/main/docs/:path" },
     footer: {
-      message: "MIT licence. Not affiliated with, endorsed by or sponsored by SAP SE. SAP and other SAP products are trademarks of SAP SE.",
+      message: "MIT licence. Independent open-source project, not affiliated with, endorsed by or sponsored by SAP SE. SAP and other SAP products are trademarks of SAP SE.",
     },
   },
 });

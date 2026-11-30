@@ -226,7 +226,7 @@ Run on an SAP ERP 6.0 demo system through Web GUI in Chrome, read-only
   values). With `order=99999999` it fails at step 3 with SAP's message ("SD
   document 99999999 is not in the database or has been archived"), skips the
   rest, shows the screen, exits 1 and leaves the transaction.
-- **Export:** all five targets written from that recording.
+- **Export:** all six targets written from that recording.
 - **The Playwright spec was run** with `@playwright/test` 1.65 against the
   same ECC: it passes in 9 s, and fails with SAP's message for
   `SAP_VAR_ORDER=99999999`. It ran in the browser that was already logged

@@ -342,6 +342,7 @@ pure function from the recording to a text file.
 | `playwright-sap` | `.psap.spec.ts` | the same with playwright-sap's `locateSID` |
 | `sap-ts` | `.sap.ts` | a test for this package's runner, written with its scripting API |
 | `gherkin` | `.feature` | a step list in Given / When / Then |
+
 ### SAP Cloud ALM
 
 **Manual test cases.** Cloud ALM's test management API creates a manual test
@@ -386,6 +387,7 @@ contract was not read (it is on SAP Business Accelerator Hub); sources:
 [SAP expert portal, Test Management](https://support.sap.com/en/alm/sap-cloud-alm/implementation/sap-cloud-alm-implementation-expert-portal/testmanagement.html),
 [SAP blog on the test automation tool](https://blogs.sap.com/2021/08/16/integrating-sap-cloud-alm-and-the-test-automation-tool-for-sap-s-4-hana-cloud/),
 [UiPath Test Manager and SAP Cloud ALM](https://docs.uipath.com/test-manager/automation-cloud/latest/user-guide/sap-cloud-alm).
+
 ### SAP GUI scripting (VBS)
 
 Runs outside the guard and outside `SAP_WRITE` ([above](#export)).
@@ -411,6 +413,7 @@ each check, `Capture` for each capture, exit code 1 at the first failure.
 
 A Web GUI recording exports to VBS as well, because Web GUI carries the same
 scripting ids. A Fiori recording does not.
+
 ### Playwright
 
 Runs outside the guard and outside `SAP_WRITE` ([above](#export)).
@@ -447,6 +450,7 @@ because it works on both `lsdata` forms and needs no fork.
 
 A Fiori recording is written with UI5 id suffixes (`[id$="..."]`). That
 output is a starting point and has not been run.
+
 ### sap-ts: the scripting API
 
 `sap-ts` writes the recording as a `*.sap.ts` test that imports
@@ -468,6 +472,7 @@ the recording marked.
 
 `sap_record {"op":"code"}` gives the same file for the recording that is on,
 or, with none on, a draft of every action the server ran on the session.
+
 ### Gherkin, and Tosca-like tools
 
 `gherkin` writes a `Scenario Outline` with the variables as `Examples`. It

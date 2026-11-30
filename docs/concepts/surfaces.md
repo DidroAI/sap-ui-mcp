@@ -71,7 +71,8 @@ The view and the actions are the same; a few things belong to one surface:
   on Fiori (and SAP GUI) as another name for `press`.
 - The menu bar lists every entry with `sap_look` and `id: "mbar"` on Web GUI
   and with the `diag` method.
-- `/oVA03` opens a new SAP GUI session, and the server follows it there.
+- `/oVA03` opens a new session on SAP GUI and Web GUI, and the server
+  follows it there.
 - Fiori reports messages as toasts and popovers, SAP GUI and Web GUI in the
   status bar line.
 
