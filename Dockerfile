@@ -8,9 +8,9 @@
 # Dependabot updates them (.github/dependabot.yml).
 
 # Bun builds the package (scripts/package-workflow-compiler.mjs); only its binary is used.
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS bun
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun
 
-FROM --platform=$BUILDPLATFORM node:22.23.4-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS build
+FROM --platform=$BUILDPLATFORM node:26.13.0-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68 AS build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml tsconfig.json tsconfig.build.json ./
@@ -22,7 +22,7 @@ RUN bun run build \
  && rm -rf node_modules \
  && bun install --frozen-lockfile --production --ignore-scripts
 
-FROM node:22.23.4-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d
+FROM node:26.13.0-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68
 
 LABEL org.opencontainers.image.title="SAP UI MCP" \
       org.opencontainers.image.description="MCP server that lets AI agents see and drive SAP Web GUI and SAP Fiori screens, in a headless Chromium." \
