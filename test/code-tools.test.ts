@@ -549,6 +549,43 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(w.text).toContain("Session history alone cannot establish a recorded write. Never repeat a completed posting just to record it.");
     expect((await call("sap_workflow_run", { name: "nothing" })).text).toContain('No test "nothing"');
   });
+
+  test("a recording of the name that is there but refused is not taken for none: the answer says why", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake);
+    const file = join(dir, "unmarked-create.saptest.json");
+    const t = await unmarkedRun();
+    await writeFile(file, serializeTest(t));
+    const code = `${HEAD}\ntest("t", async ({ sap }) => {\n  await sap.okcode("/nZA01");\n  await sap.save();\n});\n`;
+    expect((await call("sap_workflow_save", { name: "unmarked create", code })).error).toBe(false);
+    // The target says Back on a press of Save: parseTest refuses the recording.
+    const n = t.steps.findIndex((s) => s.risk === "commit") + 1;
+    const back = { ...t, steps: t.steps.map((s, i) => (i === n - 1 ? { ...s, action: { do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, target: { id: "wnd[0]/tbar[0]/btn[3]" } } : s)) };
+    await writeFile(file, serializeTest(back));
+    const why = `line 5: sap.save(): may write to SAP, and the recording of this name could not be read to compare with: ${file}: step ${n}: target "wnd[0]/tbar[0]/btn[3]" is not the control the action acts on ("wnd[0]/tbar[0]/btn[11]"). Correct target.id or remove target.`;
+    for (const r of [await call("sap_workflow_save", { name: "unmarked create", code }), await call("sap_workflow_run", { name: "unmarked create" })]) {
+      expect(r.error).toBe(true);
+      expect(r.text).toBe(why);
+    }
+    expect(fake.acts).toHaveLength(0);
+    // Code that does not write needs no recording to compare with.
+    expect((await call("sap_workflow_save", { name: "unmarked create", code: wrap('  await sap.okcode("/nZA03");') })).error).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32")("a linked recording of the name is refused as a link, and the answer does not name its target", async () => {
+    const { dir, call } = await tools(new FakeSap());
+    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const real = join(outside, "real.saptest.json");
+    await writeFile(real, serializeTest(await unmarkedRun()));
+    const link = join(dir, "unmarked-create.saptest.json");
+    await symlink(real, link);
+    const save = () => call("sap_workflow_save", { name: "unmarked create", code: wrap("  await sap.save();") });
+    for (const r of [await save(), await rm(real).then(save)]) {
+      expect(r.error).toBe(true);
+      expect(r.text).toContain(`could not be read to compare with: ${link} is a link or not a regular file: recordings are read from regular files only. Put the recording itself there.`);
+      expect(r.text).not.toContain(outside);
+    }
+  });
 });
 
 describe("sap_record code with tidy", () => {

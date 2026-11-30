@@ -30,7 +30,8 @@ export async function readRegularBytes(path: string, maxBytes: number): Promise<
   let file;
   try {
     // O_NOFOLLOW: a link as the last part of the path fails (ELOOP; EMLINK on FreeBSD). O_NONBLOCK: a FIFO does not hang the open.
-    file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    // No O_CREAT, so the mode is never used; CodeQL takes an open() without one for a file creation.
+    file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
   } catch (e) {
     if (code(e) === "ENOENT") return undefined;
     if (code(e) === "ELOOP" || code(e) === "EMLINK" || code(e) === "EISDIR") throw new NotRegularFile(path);

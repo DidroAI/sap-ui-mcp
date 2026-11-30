@@ -39,6 +39,14 @@ change the tools or the view format.
   server id keep the name `sap-ui-automation`, so existing setups keep working.
 - Docs, CLI help and agent skills use `sap-ui-automation` for shell commands.
 - Chrome extension 0.4.4: named SAP UI MCP, with the new icon.
+- `export` fails when its file is there, such as a workflow saved with
+  `sap_workflow_save` or an edited export: pass `--force` (CLI) or
+  `"replace": true` (`sap_record`) to write over it.
+- `sap_workflow_run` refuses a `sap-results` folder that is a link, so a
+  shared recordings folder cannot send its traces and screenshots elsewhere.
+- A recording whose step names another control as its target than the one
+  its action acts on is refused when it is read: correct `target.id` or
+  remove `target`.
 
 ### Removed
 
@@ -62,13 +70,6 @@ change the tools or the view format.
   folder. Recordings, trace screenshots, reporter pages and exports never
   write through a link, and `sap_replay` reads a recording only from a
   regular file.
-- `sap_workflow_run` refuses a `sap-results` folder that is a link, so a
-  shared recordings folder cannot send its traces and screenshots elsewhere.
-- An export no longer replaces a file of its name, such as a workflow saved
-  with `sap_workflow_save` or an edited export, unless you pass
-  `"replace": true` (`sap_record`) or `--force` (`export`).
-- A recording whose step names another control as its target than the one
-  its action acts on is refused when it is read.
 - The agent CLI writes `.sap-gui/.gitignore` (`*`) before its first answer
   file, so git leaves the saved screens out. A folder set with
   `SAP_CLI_DIR` gets none.
