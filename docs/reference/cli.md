@@ -23,6 +23,7 @@ sap-ui-automation <command> [options]
 | [`browser`](#browser) | opens the SAP window (the Chrome the server starts for Web GUI and Fiori) | 0; 1 when Chrome could not start |
 | [`extension`](#extension) | installs, pairs or removes the Chrome extension | 0 |
 | [`sessions`](#sessions) | lists the SAP sessions found now | 0; 1 when every surface failed |
+| [`diag-router`](#diag-router) | the network reader's router (SAP GUI without scripting): `status`, `start`, `stop`, `run` | 0; 1 when it cannot listen or answers an error; 2 for an unknown subcommand |
 | [`replay`](#replay) | runs recorded tests on an open session, with no model | 0 all passed, 1 otherwise |
 | [`export`](#export) | writes a recorded test in another format | 0 |
 | `--help`, `-h`, `help` | the usage and the main settings | 0 |
@@ -285,6 +286,29 @@ Lists the SAP sessions the server finds now, in the format of the
 Problems of a surface (SAP GUI scripting off, no Chrome) go to stderr. It
 exits with 1 only when every surface failed: that is a setup problem, not
 "nothing open".
+
+## diag-router
+
+```sh
+sap-ui-automation diag-router status|start|stop|run
+```
+
+The network reader's DIAG router: the local SAProuter on `127.0.0.1:3298`
+(`SAP_DIAG_PORT`) that a routed SAP Logon entry goes through. It is a
+background process of its own, one per user and port, shared by every
+server, the CLI daemon and `doctor`; the first of them that needs it starts
+it. See [The router's lifetime](../guides/network-reader.md#the-router-s-lifetime).
+
+| Subcommand | Does | Exit code |
+| --- | --- | --- |
+| `status` | who owns the router (pid, version, start time, who started it), the readers attached, the transport (DIAG; SNC is relayed, not read), each connection with its system, client, user and sessions, how the decoding went, and the idle policy. With no router it says so, and on a Remote Desktop, Citrix or SSH session why servers do not start one | 0; 1 when the router answers an error |
+| `start` | starts the router when none runs, with this shell's `SAP_DIAG_PORT`, `SAP_DIAG_CAPTURE` and `SAP_DIAG_IDLE`, then prints its status. On a Remote Desktop, Citrix or SSH session without `SAP_DIAG_PORT` it warns that other users' routed entries reach it | 0 when it listens; 1 when it cannot (the port is taken) |
+| `stop` | stops it: the SAP GUI logons through it drop. The next reader that needs a router starts a new one; then log on again | 0; 1 when the router answers an error |
+| `run` | runs the router in this terminal, its messages on stderr, until Ctrl+C | 0 when stopped, or when one runs already |
+
+`SAP_DIAG_PORT` names the router's port (default 3298): set it as the
+server that reads through it does. A port that is not a number, and an
+unknown subcommand, exit with 2.
 
 ## replay
 
