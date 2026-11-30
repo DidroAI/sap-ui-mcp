@@ -10,8 +10,9 @@
  *   sap-ui-automation test       runs *.sap.ts tests (src/runner)
  *   sap-ui-automation extension  unpacks and pairs the Chrome extension (src/cli/extension.ts)
  */
-import { disconnectChrome, extensionMode, openSapWindow } from "./browser/chrome.js";
-import { browserMode } from "./browser/launch.js";
+import { disconnectChrome, extensionMode, openSapWindow, wantInspect } from "./browser/chrome.js";
+import { inspectStatus } from "./browser/inspect.js";
+import { browserMode, chromeHeadless } from "./browser/launch.js";
 import { AGENT_COMMANDS, AGENT_HELP, agentCommand, daemonRunning } from "./cli/agent.js";
 import { doctorReport } from "./cli/doctor.js";
 import { EXTENSION_HELP, extensionCommand } from "./cli/extension.js";
@@ -65,8 +66,10 @@ ${wrap(AGENT_IDS.join(", "), 32, 118)}
   sap-ui-automation doctor     check SAP GUI scripting and Chrome access on this machine
   sap-ui-automation sessions   list the SAP sessions found now
 ${EXTENSION_HELP}
-  sap-ui-automation browser    open the SAP window: the Chrome window the server starts for Web GUI and Fiori.
+  sap-ui-automation browser [--wait]
+                                open the SAP window: the Chrome window the server starts for Web GUI and Fiori.
                                 Log on to SAP there once; the agent opens it by itself when it needs SAP.
+                                --wait: stay until stopped (a container that keeps the SAP window, docs/guides/docker.md)
 ${RECORD_HELP}
 ${TRACE_HELP}
 ${TEST_HELP}
@@ -86,6 +89,9 @@ Environment:
                                         your everyday Chrome through the sap-ui-automation extension (see extension pair).
   SAP_CHROME_PATH=/path/to/chrome       the Chrome to start, when the server does not find it
   SAP_START_URL=https://myhost/sap/...  the address a new SAP window opens on (after its first use: the last SAP address)
+  SAP_CHROME_HEADLESS=on                start the SAP window headless: a machine or container with no screen
+  SAP_CHROME_INSPECT=9222               while the server runs, the SAP window's DevTools on this [address:]port, for
+                                        chrome://inspect in your own Chrome: how you log on in a headless window
   SAP_CHROME_CDP=http://127.0.0.1:9222  a Chrome DevTools endpoint to attach to; it wins over SAP_BROWSER. A Chrome started
                                         with --remote-debugging-port is used only when named here; Chrome 136+ opens that
                                         port only together with --user-data-dir.
@@ -128,11 +134,26 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === "setup") return setupCommand(argv.slice(1), { out: (l) => console.log(l), tty: !!process.stdin.isTTY && !!process.stdout.isTTY, color: useColor(process.stdout) });
   if (cmd === "browser") {
+    // --wait: stay until stopped, relaying SAP_CHROME_INSPECT: the main process of a container that keeps the SAP window.
+    const wait = argv.includes("--wait");
+    if (wait) wantInspect();
     try {
       const w = await openSapWindow(process.env);
       console.log(w.started ? `Opened the SAP window (Chrome ${w.version}).` : `The SAP window is already open (Chrome ${w.version}), ${w.tabs.length} tab(s).`);
-      console.log("Open your SAP system there (Web GUI or Fiori launchpad address) and log on. The agent works on the SAP screen in that window.");
+      const inspect = inspectStatus();
+      if (inspect?.listening)
+        console.log(`It runs headless: open chrome://inspect in your own Chrome, add localhost:${inspect.address.port} (or the host port you published) under Discover network targets, click inspect under the page and log on there.`);
+      else if (chromeHeadless(process.env)) console.log("It runs headless: set SAP_CHROME_INSPECT and run browser --wait to log on in it through chrome://inspect (docs/guides/docker.md).");
+      else console.log("Open your SAP system there (Web GUI or Fiori launchpad address) and log on. The agent works on the SAP screen in that window.");
+      if (inspect?.error) console.error(`SAP_CHROME_INSPECT: ${inspect.error}`);
       console.log(`Profile: ${w.profileDir}`);
+      if (wait) {
+        console.log("Waiting; Ctrl+C (or docker stop) ends this command and, in a container, the SAP window.");
+        await new Promise<void>((resolve) => {
+          process.once("SIGINT", resolve);
+          process.once("SIGTERM", resolve);
+        });
+      }
       return 0;
     } finally {
       await disconnectChrome().catch(() => {});

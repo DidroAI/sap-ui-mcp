@@ -322,6 +322,26 @@ To skip the `npx` download at each start, install it once with
 `npm i -g sap-ui-automation` and use `sap-ui-automation` as the command,
 with no arguments.
 
+## Docker
+
+Without Node.js on the machine, the client can start the server in a
+container, for Web GUI and Fiori (SAP GUI for Windows cannot run in one):
+
+```json
+{
+  "mcpServers": {
+    "sap-ui-automation": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "--init", "-p", "127.0.0.1:9222:9222", "-e", "SAP_CHROME_INSPECT=0.0.0.0:9222", "ghcr.io/didroai/sap-ui-mcp"]
+    }
+  }
+}
+```
+
+The container's Chromium is headless: you log on through `chrome://inspect`
+in your own Chrome, or let the server work in your Chrome instead. Client
+commands, the logon and volumes: [Docker](../guides/docker.md).
+
 ## Check it
 
 1. Run `npx -y sap-ui-automation doctor`. It checks SAP GUI scripting (on
