@@ -122,6 +122,10 @@ jobs:
           node --input-type=module -e 'await import("sap-ui-automation"); console.log("library entry imports")'
           node --input-type=module -e 'await import("sap-ui-automation/test"); console.log("test entry imports")'
           echo "::endgroup::"
+          # The docs' TypeScript compiles against the packed package's types.
+          echo "::group::the docs' TypeScript against the packed package"
+          node "$GITHUB_WORKSPACE/scripts/check-doc-snippets.ts" "$GITHUB_WORKSPACE" node_modules/typescript/bin/tsc
+          echo "::endgroup::"
           # npm init writes "type": "commonjs": the TypeScript config and tests must still load.
           echo "::group::init --yes, then the runner lists the example test"
           npx --no-install sap-ui-automation init --yes

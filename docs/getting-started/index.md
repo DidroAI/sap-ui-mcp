@@ -92,5 +92,7 @@ CHANGED 1 of 18 lines (same screen; sap_look shows all of it):
   Codex, Claude Desktop, Cursor, Windsurf or VS Code.
 - [Set up with your agent](setup-prompt.md): a prompt that has your agent
   install and check everything for you.
+- [Tutorial](tutorial.md): look, act, check, record, replay, break and fix
+  a test on your own SAP, in VA03 with writes off.
 - [Your first session](first-session.md): open SAP, ask, and see what the
   agent does.

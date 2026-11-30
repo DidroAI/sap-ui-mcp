@@ -63,10 +63,12 @@ With `SAP_BROWSER=extension`, run `setup --extension` instead of `setup`.
 
 ## Then
 
-1. `npx -y sap-ui-automation doctor` until it says `Ready.`
+1. `npx -y sap-ui-automation doctor`: do the `→` step it gives, and run
+   it again until it says `Ready.` That comes once it has read an SAP
+   screen, so the steps take you to opening SAP and logging on
    ([what each ✗ means](../faq.md)).
-2. Restart your agent, open an SAP screen, log on, and ask: *"Look at my
-   SAP screen and tell me which fields are required."*
+2. Restart your agent and ask, with that SAP screen still open: *"Look at
+   my SAP screen and tell me which fields are required."*
 3. Check your write setting. Writes are on by default; `SAP_WRITE=off`
    makes the server read-only. [Your first session](first-session.md).
 

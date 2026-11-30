@@ -5,11 +5,11 @@ description: "Every tool of the sap-ui-automation MCP server, what it does and w
 
 # MCP tools
 
-The server gives an agent seven tools by default, under the server name
-`sap-ui-automation`. Five work on the open SAP sessions and two turn a
-session into a repeatable test. Two more list and log on to the systems
-registered in the Chrome extension (`SAP_BROWSER=extension`), and two
-save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
+The server's tools, under the server name `sap-ui-automation`. Most are
+always listed: they find the open SAP sessions, read and act on them, and
+turn what the agent did into a test. Two more list and log on to the
+systems registered in the Chrome extension (`SAP_BROWSER=extension`), and
+three save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
 [Configuration](configuration.md#recording-and-files)).
 
 | Tool | Does | Listed |
@@ -19,11 +19,11 @@ save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
 | [`sap_look`](#sap-look) | the screen as text | always |
 | [`sap_act`](#sap-act) | one action, or several (`actions`), then the new screen | always |
 | [`sap_screenshot`](#sap-screenshot) | a PNG of the window or tab | always |
-| `sap_systems` | lists the SAP systems registered in the Chrome extension (name, address, client, user, how it logs on) | `SAP_BROWSER=extension` |
-| `sap_logon` | opens a registered system and logs on; the extension fills SAP's logon page, the server never sees the password; `newSession: true` opens another session in a new window | `SAP_BROWSER=extension` |
-| [`sap_history`](#sap-history) | review a session’s recent actions and outcomes | always |
+| [`sap_history`](#sap-history) | the session's recent actions and what each led to | always |
 | [`sap_record`](#sap-record) | records the run as a test | always |
 | [`sap_replay`](#sap-replay) | runs a recorded test again, with no model | always |
+| [`sap_systems`](#sap-systems) | lists the SAP systems registered in the Chrome extension | `SAP_BROWSER=extension` |
+| [`sap_logon`](#sap-logon) | opens a registered system and logs on; the server never sees the password | `SAP_BROWSER=extension` |
 | [`sap_library`](#sap-library) | find workflows or read their editable TypeScript | `SAP_CODE_TOOLS=on` |
 | [`sap_workflow_save`](#sap-workflow-save) | checks and saves a `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
 | [`sap_workflow_run`](#sap-workflow-run) | runs a saved `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
@@ -31,7 +31,13 @@ save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
 Source: [`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts),
 [`src/record/tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tools.ts)
 and [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/code-tools.ts).
-The parameter tables below follow the tools' input schemas.
+The parameter tables below are the tools' input schemas: a test
+([`test/docs-reference.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/docs-reference.test.ts))
+compares this page with what the server lists over MCP, by default, with
+the extension and with `SAP_CODE_TOOLS=on`. Older clients can still call
+`sap_code_library`, `sap_code_save` and `sap_code_test`: they are the
+same tools as `sap_library`, `sap_workflow_save` and `sap_workflow_run`,
+and are not listed.
 
 ## Annotations
 
@@ -103,44 +109,11 @@ It also says when no session was found, how many sessions of systems
 outside `SAP_ALLOW_SYSTEMS` are hidden, and the reason a surface could not
 be searched (for example, SAP GUI scripting is off).
 
-Several sessions can work at the same time: give each task its own session
-and pass its `session` on every call. Calls on different sessions run at
-once; calls on the same session wait their turn, and keep to that session
-even if another one becomes the active one meanwhile. To get more sessions:
-
-- `sap_act {"newSession":"VA03","session":"<source-id>"}` opens a fresh Web GUI start tab in launched or attached Chrome and navigates it to VA03. On desktop it opens a window of the same logon using `/oVA03`. It returns the source and verified child IDs. Pass an ID on each subsequent call. If the child cannot be identified, list sessions before retrying. With structured output, `sessionOpen` includes `source`, `outcome` and the `child` ID whenever the server can identify the new session;
-- with the Chrome extension, `sap_logon` with `newSession: true` opens a
-  system in a new window and logs on there, even when it is open already,
-  for the same system or another one. SAP may ask about the user's other
-  logons; the agent asks the user, as for any logon. Its answer says
-  whether the session is `new` or `reused`, its id, and whether SAP shows
-  the logon's system, client and user (`verified`).
-
-Keep the full IDs returned by the open call. When reconnecting to the same
-running Chrome browser after an MCP restart, list sessions and read the
-expected order or document in each surviving tab by ID. If the screen is
-still loading, repeat the read before sending another action. A closed tab's
-ID expires. Give its replacement a new ID in your task state.
-
-If Web GUI returns `needs_attention`, the tab already exists. Inspect the
-returned child ID and resolve sign-in or navigation there before opening
-another. If desktop returns `limit`, stop opening windows on that logon.
-Reuse an idle session assigned to your task or close one you own when its
-work is complete. Capacity depends on the SAP system and connection method.
-
-SAP GUI for Windows exposes the logon a new window belongs to. It does
-not identify the window that opened it. MCP processes on the same desktop
-coordinate their open requests across scripting and DIAG. If another
-process is already opening a window, wait for it to finish before retrying.
-When someone is also opening windows manually or through another tool,
-coordinate opens with them. If several new windows appear, list sessions
-and verify the intended window before continuing.
-
-A Web GUI tab where SAP shows no system yet (still loading, or a popup) is
-marked "not verified" in the list: it is not one to work in yet. On some Web GUI systems, SAP refuses `/o` even from a single tab.
-Dismiss the information popup and open the system’s usual Web GUI start URL
-in a separate tab. Verify the resulting ID with `sap_sessions`. Browser tab
-count alone cannot predict this SAP response. [SAP KBA 2525757](https://userapps.support.sap.com/sap/support/knowledge/en/2525757)
+Several sessions can work at once: give each task its own session and
+pass its id as `session` on every call. `sap_act` with `newSession` opens
+another session of the same logon, and with the extension `sap_logon`
+with `newSession: true` logs on in a new window. How, and what to do when
+an id expires: [Several sessions at once](../guides/sessions.md).
 
 ## sap_use
 
@@ -177,7 +150,7 @@ Returns: text.
   saw last" does not change.
 - `rows` or `cols` without `id` is an error.
 - On Fiori, `id` reads one control whole, including the part of a table
-  below the fold; `rows` is not used there.
+  below the fold; with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
 
 ## sap_act
 
@@ -193,7 +166,7 @@ The action's fields go at the top level of the call:
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
-| `do` | one of `set`, `press`, `click`, `key`, `select`, `check`, `combo`, `okcode`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar`, `scroll`, `open` | the verb. Needed for one action; left out with `actions` |
+| `do` | one of `set`, `press`, `click`, `key`, `select`, `check`, `combo`, `okcode`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar`, `scroll`, `open`, `look` | the verb. Needed for one action; left out with `actions`. `look` is not an action: the answer is the screen |
 | `id` | string | the control, from the view |
 | `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row` |
 | `key` | number or string | `key`, `combo` |
@@ -204,7 +177,7 @@ The action's fields go at the top level of the call:
 | `button` | string | `toolbar` |
 | `to` | number or string | `scroll` |
 | `app` | string | `open` (Fiori) |
-| `timeout` | number | seconds the step may take, up to 600 (SAP GUI and Web GUI; default 180) |
+| `timeout` | number | seconds the step may take, up to 600 (SAP GUI and Web GUI; default 180, and 60 with the network reader) |
 | `newSession` | transaction code | open another SAP GUI or Web GUI session of the source logon, e.g. `VA03`. Send separately from other actions. |
 | `actions` | list of actions, at most 20 | several actions in one call, in place of `do` and its fields ([below](#several-actions-in-one-call)) |
 | `session` | string | the session; default the active one |
@@ -370,12 +343,24 @@ Windows the window must not be minimized.
 
 ## sap_history
 
-After a task, call `sap_history {"session":"<id>"}` on the MCP server that performed it.
-Review up to 200 recent actions alongside the resulting screens, SAP messages and
-errors. Set `includeSdk: true` to include the equivalent TypeScript statement
-in each entry’s `sdk` field, including attempted actions that failed.
-Use `lastSteps` to limit the result. Pass its optional evidence reference
-(`source`) to `sap_workflow_save` when saving the reviewed workflow.
+The session's recent actions on this server, oldest first, each with what
+it led to: the screen and SAP's message, or the error. For an agent that
+finished a task and wants to keep the steps that worked
+([Reusable workflows](../guides/workflows.md)).
+
+| Parameter | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `session` | string | no | the session; default the active one |
+| `lastSteps` | integer, 1–200 | no | only the last N actions; default all this server kept, up to 200 |
+| `includeSdk` | boolean | no | add to each entry, in `sdk`, the SDK statement that repeats it, failed attempts included |
+
+Returns: JSON text, `{"entries": [...], "source": {"session", "lastSteps",
+"digest"}}`. Each entry pairs the action with the screen and SAP status it
+led to, a dispatch error, or a note that the screen could not be read.
+Typed values are in it, as typed; a password never is. Pass `source` to
+`sap_workflow_save` to keep the reviewed actions with the workflow. The
+history is this server's: another server, or this one after a restart,
+has none.
 
 ## sap_record
 
@@ -478,17 +463,58 @@ the phase of a failure, the full screen and the proposed test.
 Refused while a recording is on: stop it first. Under `SAP_WRITE=off` a
 step that may write is refused.
 
+## sap_systems
+
+Listed only with `SAP_BROWSER=extension`. The SAP systems registered in
+the Chrome extension, one per line: name, address, client, saved user and
+whether a password is saved for it. A system whose address is outside
+`SAP_ALLOW_ORIGINS` says so.
+
+Parameters: none.
+
+Returns: text. With no system registered, it says how the user registers
+one (the extension's side panel, Add this SAP page). It never asks for a
+password.
+
+## sap_logon
+
+Listed only with `SAP_BROWSER=extension`. Opens a registered system in
+Chrome and logs on: the extension fills SAP's logon page with the password
+it keeps in the keychain, or SAP logs on by itself (single sign-on). The
+server never sees the password.
+
+| Parameter | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `system` | string | yes | the system's name, as `sap_systems` lists it |
+| `otherLogons` | `keep` | no | only after the user said so: SAP asks whether to end the user's other logons, and `keep` goes on without ending them |
+| `newSession` | boolean | no | `true`: another session in a new window, even when one is open |
+
+Returns: text. Logged on, open already, logged on by single sign-on, or
+"ask the user to log on" when no password is saved; then the session's id,
+whether it is `new` or `reused`, whether SAP shows the logon's system,
+client and user (`verified`), and the session list. A rejected password is
+left to the user. With `newSession`, an extension too old to open a new
+window answers an error that says to update it.
+
 <span id="sap-code-library"></span>
 
 ## sap_library
 
-Existing clients can still call `sap_code_library`, `sap_code_save` and `sap_code_test`. New clients discover `sap_library`, `sap_workflow_save` and `sap_workflow_run`.
+Listed only with `SAP_CODE_TOOLS=on`. Finds the workflows saved in
+`SAP_RECORD_DIR`, or shows one.
 
-With `SAP_CODE_TOOLS=on`, search the scripts in `SAP_RECORD_DIR` using
-`{"query":"sales order"}`, or omit the query to list them. The result includes
-each workflow’s purpose, required string inputs, declared success check and
-latest completed MCP attempt alongside the last passing run of that exact source. Failures and drift remain visible until the next execution. Requests rejected before execution, such as missing inputs or a mismatched target, leave the status unchanged. Older scripts appear by name.
-Use `{"name":"display-sales-order"}` to inspect the script. The first text block is the exact editable source. The second gives the verification status for that revision.
+| Parameter | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `query` | string | no | keywords, searched in the names and the workflow headers. Omit it to list all |
+| `name` | string | no | one workflow, by its exact name: its source and verification status |
+
+Returns: text. A list: one line per workflow with its purpose, required
+string inputs, what it verifies, the latest MCP attempt and the last
+passing run of that exact source. Failures and drift stay visible until
+the next run; a request refused before it ran (a missing input, a target
+that does not match the lock) leaves the status as it was. Scripts without
+a header appear by name. With `name`: the first text block is the exact
+editable source, the second the verification status of that revision.
 
 <span id="sap-code-save"></span>
 

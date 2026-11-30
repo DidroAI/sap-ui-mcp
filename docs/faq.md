@@ -14,16 +14,18 @@ npx -y sap-ui-automation doctor
 ```
 
 The first part of this page has one entry per check `doctor` can fail
-(`✗`), in the order it prints them. The second part answers common
-questions.
+(`✗`), in the order it prints them. What to do is on a `→` line: under the
+`✗`, or, when that check holds a route back, under the route in the
+`Route` block (`Routes` on Windows), said once. The second part answers
+common questions.
 
 ## Troubleshooting: SAP GUI for Windows (scripting)
 
 ### PowerShell may run the host: Constrained Language mode
 
-**Symptom.** `✗ PowerShell may run the host: PowerShell runs in Constrained
-Language mode: a Windows policy (AppLocker or App Control) restricts
-scripts.`
+**Symptom.** `✗ PowerShell may run the host: no, PowerShell runs in
+Constrained Language mode: a Windows policy (AppLocker or App Control)
+restricts scripts`.
 
 **Cause.** The server talks to SAP GUI through a Windows PowerShell script
 that calls SAP GUI's COM objects. That needs PowerShell's Full Language
@@ -35,8 +37,9 @@ use Web GUI or Fiori in Chrome, which need no PowerShell.
 
 ### PowerShell may run the host: Windows blocked powershell.exe
 
-**Symptom.** `✗ PowerShell may run the host: Windows blocked powershell.exe
-(...)`.
+**Symptom.** `✗ PowerShell may run the host: no, Windows blocked
+powershell.exe (...): AppLocker or a software restriction policy stops
+it`.
 
 **Cause.** AppLocker or a software restriction policy stops
 `powershell.exe` from starting.
@@ -45,9 +48,9 @@ use Web GUI or Fiori in Chrome, which need no PowerShell.
 
 ### PowerShell host
 
-**Symptom.** `✗ PowerShell host: <error>. The server talks to SAP GUI
-through Windows PowerShell 5.1 (powershell.exe); it must be allowed to
-run.`
+**Symptom.** `✗ PowerShell host: <error>`, with the step `→ Allow Windows
+PowerShell 5.1 (powershell.exe) to run: the server talks to SAP GUI through
+it.`
 
 **Cause.** The PowerShell process did not start or did not answer within
 30 seconds.
@@ -57,8 +60,8 @@ from the Start menu). The server looks for it under `%SystemRoot%\System32\Windo
 
 ### SAP GUI is running
 
-**Symptom.** `✗ SAP GUI is running: not running: start SAP Logon and log on
-to a system`.
+**Symptom.** `✗ SAP GUI is running: no`, and the SAP GUI scripting route's
+step `→ Start SAP Logon.`
 
 **Cause.** No SAP GUI process was found.
 
@@ -66,8 +69,8 @@ to a system`.
 
 ### Scripting is on in SAP GUI
 
-**Symptom.** `✗ Scripting is on in SAP GUI: off: tick "Enable scripting"
-...`, or `SAP GUI does not offer its scripting object (...)`.
+**Symptom.** `✗ Scripting is on in SAP GUI: no, it is off`, or `no, SAP GUI
+offers no scripting object (...)`.
 
 **Cause.** Scripting is switched off in SAP GUI's options, possibly for the
 whole machine by an administrator. Or SAP GUI runs as another Windows user,
@@ -77,13 +80,13 @@ its scripting object.
 **Fix.** In SAP Logon > Options > Accessibility & Scripting > Scripting,
 tick *Enable scripting*, then restart SAP Logon. Run the server as the same
 Windows user, in the same desktop session as SAP GUI, not as administrator.
-When `doctor` says the setting is "set for the whole machine by an
-administrator", ask your IT team.
+When `doctor` says the setting is "set machine-wide by an administrator",
+ask your IT team.
 
 ### Scripting is allowed on the SAP system
 
-**Symptom.** `✗ Scripting is allowed on the SAP system: <connection>: no
-session is visible to scripting.` Or `no SAP system is logged on`.
+**Symptom.** `✗ Scripting is allowed on the SAP system: no, scripting sees
+no session on <connection>`. Or `no SAP system is logged on`.
 
 **Cause.** The SAP system does not allow scripting: profile parameter
 `sapgui/user_scripting` is not `TRUE`. Test and QA systems often allow it;
@@ -96,9 +99,9 @@ or Web GUI in Chrome. If no system is logged on, log on in SAP Logon.
 
 ### Notice "a script is attaching" is off / "a script opens a connection" is off
 
-**Symptom.** `✗ Notice "a script is attaching" is off: on: SAP GUI then
-shows a dialog and waits for a click each time.` (The same for "a script
-opens a connection".)
+**Symptom.** `✗ Notice "a script is attaching" is off: no, it is on (SAP
+GUI's default), so SAP GUI asks for a click each time`. (The same for "a
+script opens a connection".)
 
 **Cause.** SAP GUI asks you to confirm each time a script attaches or opens
 a connection. The server would wait on that dialog.
@@ -319,7 +322,8 @@ those origins are looked at.
 
 ### The agent does not list the sap-ui-automation tools
 
-**Symptom.** `doctor` says `Ready.`, but the agent has no `sap_` tools.
+**Symptom.** `doctor` ends with `Ready.` (a route has read your SAP
+screen), but the agent has no `sap_` tools.
 
 **Fix.** Run `sap-ui-automation setup`, then restart the agent. See
 [Install in your client](getting-started/installation.md).

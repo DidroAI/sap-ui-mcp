@@ -69,8 +69,11 @@ The transaction lists apply to commands (`/nSE38`, `/oSE38`, `/*SE38`, or
 `SE38` alone) and to the transaction the session is in. A menu entry, a
 favourite or a double-click in a tree can open a transaction without a
 command: the server reads the transaction before and after each action. If
-an action lands in a transaction the lists refuse, the server says so and
-leaves it with `/n`. If the session is already in one, only a command that
+an action of `sap_act` lands in a transaction the lists refuse, the server
+says so and leaves it with `/n`. A replay judges each step by the same
+lists; when a replay fails, `sap_replay` stays on the failing screen so
+that the agent can look, and `sap-ui-automation replay` leaves the
+transaction with `/n` unless `--stay` (not on Fiori). If the session is already in one, only a command that
 leaves it is accepted. With `SAP_ALLOW_TCODES` set, a session may still sit
 on the start screens (`SESSION_MANAGER`, `SMEN`, `S000`, the launchpad
 home).
