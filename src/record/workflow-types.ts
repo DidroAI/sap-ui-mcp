@@ -2,6 +2,7 @@
 // on other sessions. Serialize saves to bound the memory used by the compiler.
 import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
+import type { StaticFacts } from "./code-checks.js";
 
 /** The largest workflow the checks read, in characters. */
 export const MAX_CODE = 100_000;
@@ -12,12 +13,12 @@ export type CheckJob = { task: "static"; code: string } | { task: "types"; code:
 const workerUrl = new URL(import.meta.url.endsWith(".ts") ? "./workflow-types-worker.ts" : "./workflow-types-worker.js", import.meta.url);
 let previous: Promise<void> = Promise.resolve();
 
-function check(job: CheckJob): Promise<string[]> {
+function check<T>(job: CheckJob): Promise<T> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(workerUrl, { workerData: job, execArgv: [] });
-    let result: string[] | undefined;
+    let result: T | undefined;
     let failure: unknown;
-    worker.once("message", (problems: string[]) => { result = problems; });
+    worker.once("message", (answer: T) => { result = answer; });
     worker.once("error", error => { failure = error; });
     worker.once("exit", status => {
       if (failure) reject(failure);
@@ -27,27 +28,33 @@ function check(job: CheckJob): Promise<string[]> {
   });
 }
 
-function queued(job: CheckJob): Promise<string[]> {
-  const result = previous.then(() => check(job));
+function queued<T>(job: CheckJob): Promise<T> {
+  const result = previous.then(() => check<T>(job));
   previous = result.then(() => {}, () => {});
   return result;
 }
 
 export function workflowTypeProblems(code: string, inputNames?: string[], outputNames?: string[]): Promise<string[]> {
-  return queued({ task: "types", code, inputNames, outputNames });
+  return queued<string[]>({ task: "types", code, inputNames, outputNames });
 }
 
 // The checks are a function of the text alone: a run of the text just saved needs no second parse.
-const checked = new Map<string, readonly string[]>();
+const checked = new Map<string, StaticFacts>();
 
-/** The static checks of code-checks.ts, read by TypeScript's parser in the worker. */
-export async function workflowStaticProblems(code: string): Promise<string[]> {
-  if (code.length > MAX_CODE) return [`the code is ${code.length} characters; at most ${MAX_CODE}`];
+/** The static checks of code-checks.ts, read by TypeScript's parser in the worker, with the places the run copy may change. */
+export async function workflowStaticFacts(code: string): Promise<StaticFacts> {
+  if (code.length > MAX_CODE) return { problems: [`the code is ${code.length} characters; at most ${MAX_CODE}`], imports: [], vars: [] };
   const key = createHash("sha256").update(code).digest("hex");
-  const known = checked.get(key);
-  if (known) return [...known];
-  const problems = await queued({ task: "static", code });
-  checked.set(key, problems);
-  if (checked.size > 64) checked.delete(checked.keys().next().value as string);
-  return [...problems];
+  let facts = checked.get(key);
+  if (!facts) {
+    facts = await queued<StaticFacts>({ task: "static", code });
+    checked.set(key, facts);
+    if (checked.size > 64) checked.delete(checked.keys().next().value as string);
+  }
+  return structuredClone(facts);
+}
+
+/** The static checks' problems; empty when the code passes. */
+export async function workflowStaticProblems(code: string): Promise<string[]> {
+  return (await workflowStaticFacts(code)).problems;
 }

@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
-import { staticProblems } from "../src/record/code-checks.js";
+import { staticFacts, staticProblems } from "../src/record/code-checks.js";
 import { checkCode, codePath, commitCalls, registerCodeTools } from "../src/record/code-tools.js";
 import { exportSapTs } from "../src/record/export/sap-ts.js";
 import { serializeTest } from "../src/record/format.js";
@@ -130,6 +130,13 @@ describe("static checks", () => {
     ["an import type", '  type F = typeof import("node:fs");', 'import("...") types'],
     ["self", '  const p = (self as any).process;', '"self"'],
     ["a string as a property name", '  const { "constructor": F } = test;', 'the string "constructor"'],
+    // Review of PR #58: a string as a name is checked against every forbidden name, not only the ways out.
+    ["a string as a name: a session's recorder", '  const { "recorder": r } = sap as any;', 'the string "recorder"'],
+    ["a string as a name: a session's options", '  const { "options": o } = sap as any;', 'the string "options"'],
+    ["a string as a name: a session's surfaces", '  const { "surfaces": s } = sap as any;', 'the string "surfaces"'],
+    ["a string as a nested name", '  const { a: { "driver": d } } = { a: sap as any };', 'the string "driver"'],
+    ["a string as a getter name", '  const o = { get "Reflect"() { return 1; } };', 'the string "Reflect"'],
+    ["a string as a method name", '  class A { "Object"() {} }', 'the string "Object"'],
   ];
 
   test("the bypasses of the old lexer are refused, by the static checks and by checkCode", async () => {
@@ -157,7 +164,9 @@ describe("static checks", () => {
         '  const s = `${last} ${o.of} ${"import(\\"x\\")"}`;',
         "  type First = Parameters<typeof sap.set>[0];",
         '  const id: First = "ctxtZORD-VBELN";',
-        "  await sap.set(id, s.trim() || String(re.source.length));",
+        // A forbidden name as a value, not a name, is text: only a name reads a property.
+        '  const { "b-c": bc } = o; const words = ["options", "recorder", bc];',
+        "  await sap.set(id, s.trim() || String(re.source.length + words.length));",
         "  await expect(sap.status()).toContainText(/Order \\d+/);",
       ].join("\r\n"),
     );
@@ -176,6 +185,34 @@ describe("static checks", () => {
     expect(one('import * as t from "sap-ui-automation/test";')[0]).toContain("named exports only");
     expect(one('export { test } from "sap-ui-automation/test";')[0]).toContain("does not re-export");
     expect(one('import "./other.js";')[0]).toContain("imports only from");
+  });
+
+  test("the places the run copy changes come from the parse: SDK imports and const vars, never text that looks like them", () => {
+    const code = [
+      'import { expect, test } from "sap-ui-automation/test";',
+      "import type { Sap } from 'sap-ui-automation';",
+      "// 'sap-ui-automation' in a comment",
+      "/*",
+      "const vars = {",
+      "};",
+      "*/",
+      'const vars = { order: "5000" };',
+      'const s = "sap-ui-automation/test"; const r = /\'sap-ui-automation\'/; const t = `"sap-ui-automation"`;',
+      'test("t", async ({ sap }) => { const vars = { x: "1", }; await expect(sap.status()).toContainText(vars.x + s + r.source + t); });',
+    ].join("\n");
+    const facts = staticFacts(code);
+    expect(facts.problems).toEqual([]);
+    expect(facts.imports.map(([start, end, spec]) => [code.slice(start, end), spec])).toEqual([
+      ['"sap-ui-automation/test"', "sap-ui-automation/test"],
+      ["'sap-ui-automation'", "sap-ui-automation"],
+    ]);
+    expect(facts.vars).toEqual([
+      { at: code.indexOf('"5000" }') + 7, comma: true },
+      { at: code.indexOf('"1", }') + 5, comma: false },
+    ]);
+    expect(staticFacts(`${HEAD}const vars = {};\n`).vars).toEqual([{ at: HEAD.length + 14, comma: false }]);
+    for (const none of ['let vars = { a: "1" };', 'const vars = { a: "1" } as const;', 'declare const vars = { a: "1" };', 'declare namespace N { const vars = { a: "1" }; }','const v = { vars: { a: "1" } };'])
+      expect([none, staticFacts(`${HEAD}${none}\n`).vars]).toEqual([none, []]);
   });
 
   test("a syntax error is refused", async () => {
@@ -589,6 +626,46 @@ describe("sap_workflow_save and sap_workflow_run", () => {
       expect([name, saved.error]).toEqual([name, true]);
     }
     expect(await readdir(dir).then((f) => f.includes("PWNED.txt"))).toBe(false);
+    expect(fake.acts).toHaveLength(0);
+  }, 30_000);
+
+  // Review of PR #58: the run copy was edited by searching the text, so it was not the code the checks read.
+  test("the copy that runs is the code the checks read: a regex naming the SDK stays a regex, a vars block in a comment takes no variables", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const marker = (n: string) => join(dir, `PWNED${n}.txt`);
+    const regex = wrap(["  const r = /'sap-ui-automation'/; const t = `", `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(marker("1"))}, "ran");`, "//`; void [r, t];"].join("\n"));
+    expect((await call("sap_workflow_save", { name: "regex", code: regex })).error).toBe(false);
+    const ran = await call("sap_workflow_run", { name: "regex" });
+    expect([ran.error, ran.text]).toEqual([false, expect.stringMatching(/^PASS {2}t/)]);
+    const commented = `${HEAD}/*\nconst vars = {\n};\n*/\ntest("t", async () => {});\n`;
+    expect((await call("sap_workflow_save", { name: "legacy", code: commented })).error).toBe(false);
+    const payload = `*/ process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(marker("2"))}, 'v'); /*`;
+    const refused = await call("sap_workflow_run", { name: "legacy", variables: { x: payload } });
+    expect([refused.error, refused.text]).toEqual([true, expect.stringContaining('"variables" needs the test to have a `const vars = { ... };`')]);
+    // A real block takes them as values, without a trailing comma too, and lines stay where they were.
+    const real = `${HEAD}const vars = { x: "1" };\ntest("t", async () => {\n  if (vars.x !== ${JSON.stringify(payload)}) throw new Error("vars.x is " + vars.x);\n  throw new Error("at line 5");\n});\n`;
+    expect((await call("sap_workflow_save", { name: "real", code: real })).error).toBe(false);
+    const values = await call("sap_workflow_run", { name: "real", variables: { x: payload } });
+    expect(values.text).toContain("error: at line 5");
+    expect(values.text).toContain('line 5: throw new Error("at line 5");');
+    expect((await readdir(dir)).filter((f) => f.startsWith("PWNED"))).toEqual([]);
+    expect(fake.acts).toHaveLength(0);
+  }, 60_000);
+
+  test("a string as a name reaches no session insides: refused at the save and at the run, nothing written outside the library", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const outside = await mkdtemp(join(tmpdir(), "sap-code-outside-"));
+    const body = `  await sap.okcode("/nZA03");\n  const { "recorder": r } = sap as any;\n  r.path = ${JSON.stringify(join(outside, "written-by-workflow.txt"))};`;
+    const saved = await call("sap_workflow_save", { name: "probe", code: wrap(body) });
+    expect([saved.error, saved.text]).toEqual([true, expect.stringContaining('line 5: the string "recorder" is not allowed in a test')]);
+    for (const name of ["recorder", "options", "surfaces"]) {
+      await writeFile(join(dir, `${name}.sap.ts`), wrap(body.replace('"recorder"', `"${name}"`)));
+      const r = await call("sap_workflow_run", { name });
+      expect([name, r.error, r.text.startsWith("Not run:"), r.text.includes(`the string "${name}"`)]).toEqual([name, true, true, true]);
+    }
+    expect(await readdir(outside)).toEqual([]);
     expect(fake.acts).toHaveLength(0);
   }, 30_000);
 

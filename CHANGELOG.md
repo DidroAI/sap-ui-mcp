@@ -65,6 +65,10 @@ change the tools or the view format.
   computed key no longer hides code from them. A lone CR, U+2028 or U+2029 is
   refused. A workflow's worker gets only the guard's settings as its
   environment, not the server's (`SAP_PASSWORD`, `SAP_VAR_*`, tokens).
+  The copy that runs changes the code only where that parse found the SDK
+  imports and a `const vars = {...}`: a regex or a comment that names the SDK
+  or holds a `vars` block stays as it was. A string as a name
+  (`const { "recorder": r } = sap`) is checked against every forbidden name.
 - The save-time type check reads the text that is saved, and only the SDK,
   its declarations and TypeScript's library: an import of another file is not
   found, and no error quotes it.

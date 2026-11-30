@@ -2,6 +2,8 @@
  * The static checks on a workflow's code (record/code-tools.ts), read with TypeScript's own parser: they
  * see the code as the engine runs it. A lone \r ends a `//` comment there, and so it does here; a
  * hand-written lexer that disagreed with the engine once let code through as a comment (G3 audit, fix 4).
+ * The copy that runs differs from the checked text only at the places this parse found (`StaticFacts`):
+ * the SDK imports' module names and the end of each `const vars = {...}`, never by searching the text.
  *
  * Loaded in the type-check worker (workflow-types.ts), never on the server's thread.
  *
@@ -11,11 +13,12 @@
  *     `driver`); a name spelled with `\u` escapes;
  *   - `import()`, `import.meta`, and imports other than `expect`, `test` (and types) from the SDK;
  *   - a name built at run time: `x[k]` (only a number in brackets) and every computed key `{ [k]: v }`;
- *   - a string that is one of those names;
+ *   - a string as a name that is one of those names (`const { "recorder": r } = sap`), and any string
+ *     that is one of the ways out (`"constructor"`, `"process"`...);
  *   - a line break other than \n and \r\n.
  * Only the actions a workflow sends through the SDK go through the guard.
  */
-import type { Diagnostic, ImportDeclaration, Node } from "typescript";
+import type { Diagnostic, ImportDeclaration, Node, StringLiteral } from "typescript";
 import { ts } from "./workflow-compiler.js";
 import { MAX_CODE } from "./workflow-types.js";
 
@@ -31,7 +34,7 @@ export const FORBIDDEN = [
 ];
 const FORBIDDEN_NAMES = new Set(FORBIDDEN);
 
-/** Strings that name what the checks refuse: a way to reach it anyway. */
+/** Strings anywhere that name a way out. A string as a name (`{ "recorder": r }`) is checked against all of FORBIDDEN. */
 export const FORBIDDEN_STRINGS = new Set(["constructor", "prototype", "__proto__", "eval", "Function", "globalThis", "self", "process", "require", "child_process", "registry", "policy", "driver"]);
 
 /** What each allowed module may give. Types (`import type`, `type X`) are always allowed. */
@@ -50,10 +53,37 @@ const brief = (text: string) => {
   return one.length > 40 ? `${one.slice(0, 39)}…` : one;
 };
 
+/** What the checks found, read from one parse of the code. Positions are offsets in the code (UTF-16). */
+export interface StaticFacts {
+  /** Empty when the code passes. */
+  problems: string[];
+  /** The module name of each import from the SDK, its quotes included: [start, end, module]. */
+  imports: [number, number, string][];
+  /** The closing brace of each `const vars = {...}` (exported code has one in its test), and whether the last property before it lacks a comma. */
+  vars: { at: number; comma: boolean }[];
+}
+
+/** A string as the name of a property, method, binding or export: `const { "recorder": r } = sap` reads `.recorder`. */
+const isName = (n: StringLiteral): boolean => {
+  const p = n.parent as { name?: Node; propertyName?: Node };
+  return p.name === n || p.propertyName === n;
+};
+
+/** In a `declare`: types only, no code that runs. */
+const declared = (n: Node): boolean => {
+  for (let p: Node | undefined = n; p; p = p.parent) if (ts.canHaveModifiers(p) && ts.getModifiers(p)?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return true;
+  return false;
+};
+
 /** The problems of the code's imports, names and line breaks; empty when it passes. */
-export function staticProblems(src: string): string[] {
-  if (src.length > MAX_CODE) return [`the code is ${src.length} characters; at most ${MAX_CODE}`];
+export const staticProblems = (src: string): string[] => staticFacts(src).problems;
+
+/** The static checks, and the places the run copy may change. */
+export function staticFacts(src: string): StaticFacts {
+  if (src.length > MAX_CODE) return { problems: [`the code is ${src.length} characters; at most ${MAX_CODE}`], imports: [], vars: [] };
   const problems: string[] = [];
+  const imports: StaticFacts["imports"] = [];
+  const vars: StaticFacts["vars"] = [];
   // Lines as the saved file and the run's error lines count them: by \n.
   const starts = [0];
   for (let i = src.indexOf("\n"); i >= 0; i = src.indexOf("\n", i + 1)) starts.push(i + 1);
@@ -81,6 +111,7 @@ export function staticProblems(src: string): string[] {
     const spec = ts.isStringLiteral(n.moduleSpecifier) ? n.moduleSpecifier.text : undefined;
     const names = spec === undefined ? undefined : ALLOWED.get(spec);
     if (!names) return at(n, `imports only from ${FROM}${spec === undefined ? "" : ` (not "${brief(spec)}")`}`);
+    imports.push([n.moduleSpecifier.getStart(file), n.moduleSpecifier.end, spec as string]);
     const clause = n.importClause;
     if (clause?.phaseModifier === ts.SyntaxKind.TypeKeyword) return;
     const bindings = clause?.namedBindings;
@@ -99,7 +130,8 @@ export function staticProblems(src: string): string[] {
       // "\u0070rocess" is the name "process".
       if (n.getText(file) !== n.text) at(n, "a \\u escape in a name is not allowed in a test");
     } else if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
-      if (FORBIDDEN_STRINGS.has(n.text.trim())) at(n, `the string "${n.text.trim()}" is not allowed in a test`);
+      if (ts.isStringLiteral(n) && isName(n) && FORBIDDEN_NAMES.has(n.text)) at(n, `the string "${n.text}" is not allowed in a test`);
+      else if (FORBIDDEN_STRINGS.has(n.text.trim())) at(n, `the string "${n.text.trim()}" is not allowed in a test`);
     } else if (ts.isElementAccessExpression(n)) {
       // A name built at run time reaches anything: only a number in brackets.
       if (!ts.isNumericLiteral(n.argumentExpression)) at(n, `x[${brief(n.argumentExpression.getText(file))}] is not allowed: only a number in brackets (use .at(i) for an array)`);
@@ -122,9 +154,14 @@ export function staticProblems(src: string): string[] {
       at(n, `"with" is not allowed in a test`);
     } else if (n.kind === ts.SyntaxKind.DebuggerStatement) {
       at(n, `"debugger" is not allowed in a test`);
+    } else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === "vars" && n.initializer && ts.isObjectLiteralExpression(n.initializer)) {
+      // Where run-time variables go (code-tools.ts): code that runs, so not in a `declare`.
+      const o = n.initializer;
+      if ((n.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const && !declared(n) && src[o.end - 1] === "}")
+        vars.push({ at: o.end - 1, comma: o.properties.length > 0 && !o.properties.hasTrailingComma });
     }
     ts.forEachChild(n, visit);
   };
   visit(file);
-  return [...new Set(problems)];
+  return { problems: [...new Set(problems)], imports, vars };
 }

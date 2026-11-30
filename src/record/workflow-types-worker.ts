@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CompilerOptions } from "typescript";
-import { staticProblems } from "./code-checks.js";
+import { staticFacts } from "./code-checks.js";
 import { ts } from "./workflow-compiler.js";
 import { workflowDiagnostics } from "./workflow-diagnostics.js";
 import type { CheckJob } from "./workflow-types.js";
@@ -98,4 +98,4 @@ function workflowTypeProblems(code: string, inputNames?: string[], outputNames?:
 }
 
 const job = workerData as CheckJob;
-parentPort!.postMessage(job.task === "static" ? staticProblems(job.code) : workflowTypeProblems(job.code, job.inputNames, job.outputNames));
+parentPort!.postMessage(job.task === "static" ? staticFacts(job.code) : workflowTypeProblems(job.code, job.inputNames, job.outputNames));

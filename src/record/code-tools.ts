@@ -20,6 +20,8 @@
  *     or key but `x[0]`; no line break but \n and \r\n;
  *   - commit parity: a call that may write (a save, key 11, a Save button)
  *     is refused unless the recording of the same name has a write.
+ * The copy that runs differs from the checked text only where that parse found
+ * the SDK imports' module names and each `const vars = {...}`.
  * At run time the runner's guard applies to the actions sent through the
  * SDK, with the session, SAP_WRITE and the transaction lists clamped to the
  * server's: a test cannot ask for more (`test.use`, a test's own `use`). The
@@ -50,7 +52,7 @@ import { selectedHistory, type History } from "./history.js";
 import { type SapTest, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import type { Serial } from "./tools.js";
-import { MAX_CODE, workflowStaticProblems, workflowTypeProblems } from "./workflow-types.js";
+import { MAX_CODE, workflowStaticFacts, workflowStaticProblems, workflowTypeProblems } from "./workflow-types.js";
 
 export const CODE_SUFFIX = ".sap.ts";
 
@@ -218,20 +220,28 @@ function entry(rel: string): string {
 }
 
 /**
+ * Code text for a value: JSON with every `/` escaped and no line break, so it opens no comment and moves no line,
+ * wherever an engine might read it.
+ */
+const codeText = (value: unknown): string => JSON.stringify(value).replace(/[/\u2028\u2029]/g, (c) => (c === "/" ? "\\/" : `\\u${c.charCodeAt(0).toString(16)}`));
+
+/**
  * The copy of a test that runs: its imports pointed at this installation (the
  * recordings directory has no node_modules), its `vars` overridden on the
- * same line (line numbers stay), types stripped where Node runs it.
+ * same line (line numbers stay), types stripped where Node runs it. Changed only
+ * at the places the checks' parse found (code-checks.ts): the SDK imports' module
+ * names and the closing brace of each `const vars = {...}`.
  */
 async function runnable(src: string, variables: Record<string, string> | undefined): Promise<{ code: string; ext: string }> {
-  let code = src.replace(/(["'])sap-ui-automation\/test\1/g, JSON.stringify(entry("../runner/index.js"))).replace(/(["'])sap-ui-automation\1/g, JSON.stringify(entry("../index.js")));
+  const facts = await workflowStaticFacts(src);
+  if (facts.problems.length) throw new Error(`Not run: ${facts.problems.map((p) => `\n- ${p}`).join("")}`);
+  const edits: [number, number, string][] = facts.imports.map(([start, end, spec]) => [start, end, codeText(entry(spec === "sap-ui-automation/test" ? "../runner/index.js" : "../index.js"))]);
   if (variables && Object.keys(variables).length) {
-    const lines = code.split("\n");
-    const open = lines.findIndex((l) => /^\s*const vars = \{\s*$/.test(l));
-    const close = open < 0 ? -1 : lines.findIndex((l, i) => i > open && /^\s*\};\s*$/.test(l));
-    if (close < 0) throw new Error('"variables" needs the test to have a `const vars = {` ... `};` block (as exported code has).');
-    lines[close] = (lines[close] as string).replace("};", `...${JSON.stringify(variables)}};`);
-    code = lines.join("\n");
+    if (!facts.vars.length) throw new Error('"variables" needs the test to have a `const vars = { ... };` in its code (as exported code has). Add one, or run without "variables".');
+    for (const v of facts.vars) edits.push([v.at, v.at, `${v.comma ? ", " : ""}...${codeText(variables)}`]);
   }
+  let code = src;
+  for (const [start, end, text] of edits.sort((a, b) => b[0] - a[0])) code = code.slice(0, start) + text + code.slice(end);
   const mod = (await import("node:module")) as { stripTypeScriptTypes?: (code: string) => string };
   if (typeof mod.stripTypeScriptTypes === "function" && !(globalThis as { Bun?: unknown }).Bun) return { code: mod.stripTypeScriptTypes(code), ext: ".mjs" };
   return { code, ext: ".ts" };
