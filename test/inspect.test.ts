@@ -82,6 +82,7 @@ async function freePort(): Promise<number> {
   await new Promise<void>((r) => s.close(() => r()));
   return port;
 }
+/** What a client gets: the answer, "closed" (taken, then dropped: macOS and Windows reset the connection), or "refused" (nothing listens). */
 function ask(port: number, line: string): Promise<string> {
   return new Promise((resolve) => {
     const s = connect(port, "127.0.0.1");
@@ -90,7 +91,7 @@ function ask(port: number, line: string): Promise<string> {
       got += d;
       s.end();
     });
-    s.on("error", () => resolve("refused"));
+    s.on("error", (e: NodeJS.ErrnoException) => resolve(e.code === "ECONNREFUSED" ? "refused" : got || "closed"));
     s.on("close", () => resolve(got || "closed"));
     s.write(line);
   });
@@ -158,6 +159,7 @@ describe("the relay", () => {
     try {
       await startInspect({ SAP_CHROME_INSPECT: String(port) }, () => a.port);
       const s = connect(port, "127.0.0.1");
+      s.on("error", () => {}); // a reset, on macOS and Windows
       const closed = new Promise<void>((r) => s.on("close", () => r()));
       await new Promise<void>((r) => s.on("connect", () => r()));
       await stopInspect();
