@@ -236,3 +236,34 @@ describe("links between pages", () => {
     expect(broken).toEqual([]);
   });
 });
+
+describe("docs/faq.md: the SAP GUI symptoms are what doctor prints", () => {
+  const code = readFileSync(resolve(import.meta.dir, "../src/sapgui/index.ts"), "utf8");
+  const section = sections(page("faq.md"), 2).get("Troubleshooting: SAP GUI for Windows (scripting)") ?? "";
+  /** Every `✗ <check>: <detail>` the section quotes, its line breaks undone. */
+  const quoted = [...section.replace(/\s*\n\s*/g, " ").matchAll(/`✗ ([^:`]+): ([^`]+)`/g)].map((m) => ({ check: m[1] ?? "", detail: m[2] ?? "" }));
+  test("the section quotes the checks", () => {
+    expect(quoted.length).toBeGreaterThanOrEqual(8);
+  });
+  test("each check is one doctor has, and each detail starts as the code writes it", () => {
+    // The fixed start of a detail: up to a placeholder (<...>, (...), ...) the page puts where the text varies.
+    const start = (d: string) => (d.split(/<|\(|\.\.\./)[0] ?? "").trim();
+    // The code's strings, each cut into the fixed pieces around its ${...} parts.
+    const strings = [...code.matchAll(/`((?:[^`\\]|\\.)*)`|"((?:[^"\\]|\\.)*)"/g)].map((m) => (m[1] ?? m[2] ?? "").split(/\$\{[^}]*\}/));
+    // A detail fits a string that it equals, or that it begins as far as the string is fixed.
+    const fits = (d: string) =>
+      strings.some((pieces) => {
+        const head = pieces[0] ?? "";
+        if (pieces.length === 1) return head === d;
+        return head.trim().length > 0 && (d.startsWith(head) || (head.startsWith(d) && d.length >= 12));
+      });
+    // A detail that starts with a placeholder (`<error>`): the fixed text after it must be in one of the strings.
+    const after = (d: string) => (d.replace(/^<[^>]*>/, "").split(/<|\(|\.\.\./)[0] ?? "").trim();
+    const ok = (d: string) => (start(d) ? fits(start(d)) : !after(d) || strings.some((pieces) => pieces.some((p) => p.includes(after(d)))));
+    const wrong = [
+      ...quoted.filter((q) => !code.includes(`"${q.check}"`) && !code.includes(`'${q.check}'`)).map((q) => `check "${q.check}"`),
+      ...quoted.filter((q) => !ok(q.detail)).map((q) => `${q.check}: "${start(q.detail) || after(q.detail)}"`),
+    ];
+    expect(wrong).toEqual([]);
+  });
+});

@@ -75,8 +75,8 @@ Then check what the package finds:
 npx sap-ui-automation doctor
 ```
 
-`doctor` checks each kind of session and, for anything missing, says what
-to change.
+`doctor` checks each kind of session and ends with `Ready.` once it has
+read your SAP screen. Until then, its `→` step says what to do next.
 
 ## 2. Look
 
