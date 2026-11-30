@@ -69,6 +69,18 @@ change the tools or the view format.
 
 - In extension mode, the side panel learns the agent's name when the client
   connects: the server log's confirm note no longer replaced that handler.
+- `sap.grid()` reads the rows of a DIAG table control and of a Fiori table.
+  It read none, and on DIAG took "Item VBAP-POSNR" for a column title. A
+  Fiori table gives its rows for a range: `cell()` and `state({ from, to })`
+  read them, also for a labelled table or one without a row count. A cell
+  text that holds "; " stays whole.
+- The DIAG view names the cells of a column without a title (an icon) by its
+  tooltip, as its head does. They were named "(VBAP-MATNR)", which neither
+  `sap.grid()` nor a recording read. A title that only a column left out of
+  the head shares no longer makes the cells "Title(NAME)".
+- `expect(grid).toHaveRowCount(n)` fails, saying the count is unknown, on a
+  table that gives no row count and no rows read alone (a Fiori table whose
+  binding gives no length): it passed for 0.
 - A link in a shared recordings or trace folder no longer leads reads and
   writes out of it. `show-trace` refuses to write its page through a link,
   and a trace page inlines only regular image files inside the trace's
