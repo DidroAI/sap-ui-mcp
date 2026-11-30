@@ -68,7 +68,7 @@ describe("the network reader on a machine several people log on to (G3)", () => 
     await Promise.all(all.map((s) => s.close?.()));
     return all.map((s) => s.method ?? "scripting");
   };
-  const scripting = { name: "sapgui", doctor: async () => [{ ok: true, check: "SAP GUI scripting", detail: "on" }] } as unknown as Surface;
+  const scripting = { name: "sapgui", doctor: async () => [{ ok: true, check: "SAP GUI scripting", detail: "on" }], discover: async () => [] } as unknown as Surface;
 
   test("started without SESSIONNAME, as MCP clients do: Windows is asked, and a remote session gets no reader", async () => {
     let asked = 0;

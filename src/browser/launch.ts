@@ -76,7 +76,7 @@ export function chromeCandidates(platform: NodeJS.Platform, env: Env, home: stri
 export function findChrome(platform: NodeJS.Platform, env: Env, home: string = homedir(), exists: (path: string) => boolean = existsSync): string {
   const named = env.SAP_CHROME_PATH?.trim();
   if (named) {
-    if (!exists(named)) throw new Error(`SAP_CHROME_PATH names ${named}, which does not exist. Set it to the Chrome program file, or unset it to let the server find Google Chrome.`);
+    if (!exists(named)) throw new Error(`SAP_CHROME_PATH names ${named}, which does not exist. Set SAP_CHROME_PATH to the Chrome program file, or unset it to let the server find Google Chrome.`);
     return named;
   }
   const found = chromeCandidates(platform, env, home).find(exists);

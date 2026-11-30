@@ -15,6 +15,8 @@
  *
  * The output is a short summary, the agents grouped by what they got; --verbose gives one line
  * per agent with its paths. What the user has to do by hand comes under "Needs your attention".
+ * Then the Route and Writes blocks doctor prints too (src/cli/route.ts): how far each route is from a
+ * first read of the SAP screen (its one next action is a step under "Next"), and each entry's write mode.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -24,6 +26,7 @@ import { type InstallResult, installNativeHost, STORE_URL } from "../browser/ext
 import { type Agent, AGENT_IDS, AGENTS, type Ctx, detectAgents, type Env, type McpTarget, selectAgents, sharedSkills } from "./agents.js";
 import { addToGoose, addToJson, type Edit, type EnvEdit, jsonEntry, NAME, OLD_NAMES, setJsonEnv } from "./mcp-config.js";
 import { type Choice, multiSelect } from "./prompt.js";
+import { chosenRoute, PAIR_STEP, type RouteState, routeBlock, type WriteMode, writeMode, writesBlock } from "./route.js";
 import { type FolderResult, type SkillState, setupSharedSkills } from "./skills.js";
 import { type Style, style } from "./style.js";
 
@@ -170,6 +173,8 @@ export interface SetupOptions {
   claude?: RunClaude | undefined;
   /** Makes a skill link (tests make it fail). */
   link?: ((target: string, path: string) => void) | undefined;
+  /** Where each route stands (setupCommand looks); none: the steps do not depend on it. */
+  routes?: RouteState[] | undefined;
 }
 
 /** Every agent id setup knows. */
@@ -202,7 +207,14 @@ interface McpOutcome {
   old: OldEntry[];
   /** The entry is there without SAP_BROWSER=extension and setup did not add it: what to do. */
   env?: string | undefined;
+  /** The SAP_WRITE of the entry: "" when it sets none (every entry setup writes), null when setup could not read it. */
+  write?: string | null | undefined;
 }
+
+/** A value no entry has: asked to set SAP_WRITE to it, an env editor reports the entry's own value as a conflict. */
+const PROBE = "\u0000";
+/** The entry's SAP_WRITE, from an env edit asked for PROBE: its value, "" when it has none, null when the entry could not be read. */
+const writeOf = (e: EnvEdit): string | null => (e.kind === "conflict" ? e.value : e.kind === "set" ? "" : null);
 
 /**
  * Adds `vars` to the env of Codex's `[mcp_servers.sap-ui-automation]` table: into its
@@ -336,12 +348,12 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
     if (got.status === 0) {
       const info = claudeEntry(got.stdout ?? "");
       const lacks = Object.entries(vars).some(([k, v]) => info?.env[k] !== v);
-      return { status: "present", text: `server already configured (claude mcp get ${NAME})`, more: [], old, env: lacks ? claudeEnvFix(info, vars, platform) : undefined };
+      return { status: "present", text: `server already configured (claude mcp get ${NAME})`, more: [], old, env: lacks ? claudeEnvFix(info, vars, platform) : undefined, write: info ? (info.env.SAP_WRITE ?? "") : null };
     }
     const args = ["mcp", "add", NAME, "--scope", "user", ...envArgs, "--", ...command];
-    if (opts.dryRun) return { status: "would", text: `would run claude ${args.join(" ")}`, more: [], old };
+    if (opts.dryRun) return { status: "would", text: `would run claude ${args.join(" ")}`, more: [], old, write: "" };
     const r = run(args);
-    if (r.status === 0) return { status: "added", text: "server added for your user", more: [], old };
+    if (r.status === 0) return { status: "added", text: "server added for your user", more: [], old, write: "" };
     return { status: "failed", text: `claude mcp add failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`, more: [], old };
   }
 
@@ -352,20 +364,21 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
     const present = codexHas(text);
     const table = codexTable(command, vars);
     if (present === "yes") {
+      const has = writeOf(codexSetEnv(text, { SAP_WRITE: PROBE }));
       const e = Object.keys(vars).length ? codexSetEnv(text, vars) : ({ kind: "same" } as const);
-      if (e.kind === "set") return { ...write(file, e.text, switched, wouldSwitch), old };
+      if (e.kind === "set") return { ...write(file, e.text, switched, wouldSwitch), old, write: has };
       const env =
         e.kind === "conflict"
           ? `its entry sets ${e.key}="${e.value}"; set it to "${vars[e.key]}" in ${show(file)}`
           : e.kind === "error"
             ? `${show(file)} ${e.reason}; add ${Object.entries(vars).map(([k, v]) => `${k} = "${v}"`).join(", ")} to its env by hand`
             : undefined;
-      return { status: "present", text: `server already in ${show(file)}`, more: [], old, env };
+      return { status: "present", text: `server already in ${show(file)}`, more: [], old, env, write: has };
     }
     if (present === "unsure") return { status: "failed", text: `${show(file)} names "${NAME}" in a form setup does not read; check it, or add this table by hand:`, more: table.trim().split("\n").map((l) => `    ${l}`), old };
-    if (opts.dryRun) return { status: "would", text: `would add the server to ${show(file)}`, more: table.trim().split("\n").map((l) => `    ${l}`), old };
+    if (opts.dryRun) return { status: "would", text: `would add the server to ${show(file)}`, more: table.trim().split("\n").map((l) => `    ${l}`), old, write: "" };
     writeAtomic(file, text + table);
-    return { status: "added", text: `server added to ${show(file)}`, more: [], old };
+    return { status: "added", text: `server added to ${show(file)}`, more: [], old, write: "" };
   }
 
   const file = target.file;
@@ -391,11 +404,13 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
   const where = target.kind === "yaml" ? "extensions" : (target.key.at(-1) ?? "mcpServers");
   const old = edit.old.map((n) => ({ name: n, how: `delete "${n}" under "${where}" in ${show(file)}` }));
   if (edit.kind === "present") {
+    // Goose's YAML is not read for it: its SAP_WRITE is "not read".
+    const has = target.kind === "json" ? writeOf(setJsonEnv(text, target.key, { SAP_WRITE: PROBE }, target.comments, { envKey, opencode: target.shape === "opencode" })) : null;
     let env: string | undefined;
     if (edit.missingEnv.length) {
       const wanted = Object.fromEntries(edit.missingEnv);
       const e = target.kind === "json" ? setJsonEnv(text, target.key, wanted, target.comments, { envKey, opencode: target.shape === "opencode" }) : undefined;
-      if (e?.kind === "set") return { ...write(file, e.text, switched, wouldSwitch), old };
+      if (e?.kind === "set") return { ...write(file, e.text, switched, wouldSwitch), old, write: has };
       const add = target.kind === "yaml" ? edit.missingEnv.map(([k, v]) => `${k}: ${v}`).join(", ") : edit.missingEnv.map(([k, v]) => `"${k}": "${v}"`).join(", ");
       env =
         e?.kind === "conflict"
@@ -404,11 +419,11 @@ function installMcp(target: McpTarget, command: string[], vars: Record<string, s
             ? `${show(file)} ${e.reason}; add ${add} to its "${envKey}" by hand`
             : `add ${add} under ${envKey} in ${show(file)}`;
     }
-    return { status: "present", text: `server already in ${show(file)}`, more: [], old, env };
+    return { status: "present", text: `server already in ${show(file)}`, more: [], old, env, write: has };
   }
-  if (opts.dryRun) return { status: "would", text: `would add the server to ${show(file)}`, more: [], old };
+  if (opts.dryRun) return { status: "would", text: `would add the server to ${show(file)}`, more: [], old, write: "" };
   writeAtomic(file, edit.text);
-  return { status: "added", text: `server added to ${show(file)}`, more: [], old };
+  return { status: "added", text: `server added to ${show(file)}`, more: [], old, write: "" };
 }
 
 /** The skills part of an agent's line, from what was done in its folder. */
@@ -552,7 +567,8 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
       `Skills for other agents: npx skills add DidroAI/sap-ui-mcp`,
     );
   lines.push(...attentionLines(rows, folders, helper, { show, s }));
-  lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s }));
+  lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
+  lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
   return { lines, changed };
 }
 
@@ -688,8 +704,28 @@ function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o:
   return out.length ? ["", s.bold("Needs your attention"), ...out] : [];
 }
 
-/** Short numbered steps. */
-function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dry: boolean; s: Style }): string[] {
+/**
+ * The Route block (the route whose step comes under "Next" first), then the Writes block: what an
+ * action that may write does in each agent's server, from the SAP_WRITE of its entry, which is what
+ * its server gets (Codex, for one, passes no variable of the shell). Without an entry: this shell's.
+ */
+function routeLines(routes: RouteState[] | undefined, rows: Row[], env: Env, s: Style, extension: boolean): string[] {
+  const first = chosenRoute(routes ?? [], env, extension);
+  const ordered = first ? [first, ...(routes ?? []).filter((r) => r !== first)] : [];
+  const groups = new Map<string, { mode: WriteMode; names: string[] }>();
+  for (const r of rows) {
+    if (!r.m || r.m.status === "failed") continue;
+    const mode = writeMode(r.m.write ?? null);
+    const g = groups.get(mode.text) ?? { mode, names: [] };
+    g.names.push(r.agent.short ?? r.agent.name);
+    groups.set(mode.text, g);
+  }
+  const writes = groups.size ? [...groups.values()].map((g) => ({ label: fitNames(g.names, 40), mode: g.mode })) : [{ label: "this shell", mode: writeMode(env.SAP_WRITE) }];
+  return [...(ordered.length ? ["", ...routeBlock(ordered, { style: s })] : []), "", ...writesBlock(writes, s)];
+}
+
+/** Short numbered steps; with a route, its one next action, then doctor to see the next one. */
+function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dry: boolean; s: Style; route?: RouteState | undefined }): string[] {
   const steps: string[] = [];
   if (o.dry) steps.push("Run it again without --dry-run to make these changes.");
   else {
@@ -704,10 +740,17 @@ function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dr
       ];
       steps.push(`Restart your agent apps${special.length ? ` (${special.join("; ")})` : ""}.`);
     }
-    if (o.extension)
-      steps.push(`In Chrome: add the extension (${STORE_URL}),${helper?.status === "ok" ? " restart Chrome," : ""} click its icon → Pair, add your SAP systems.`);
-    steps.push(`Ask your agent to look at your SAP screen.${o.extension ? "" : " For Web GUI and Fiori, log on once in the Chrome window it opens."}`);
-    steps.push(`Not working? npx -y ${PACKAGE} doctor`);
+    const pair = `In Chrome: add the extension (${STORE_URL}),${helper?.status === "ok" ? " restart Chrome," : ""} click its icon, Pair, and add your SAP systems.`;
+    const r = o.route;
+    if (r) {
+      steps.push(r.next === PAIR_STEP ? pair : r.next);
+      if (r.stage === 4) steps.push(`Not working? npx -y ${PACKAGE} doctor`);
+      else if (!r.next.includes(" doctor")) steps.push(`Run npx -y ${PACKAGE} doctor${r.route === "extension" ? " --extension" : ""}: it reads your SAP screen and gives the next step.`);
+    } else {
+      if (o.extension) steps.push(pair);
+      steps.push(`Ask your agent to look at your SAP screen.${o.extension ? "" : " For Web GUI and Fiori, log on once in the Chrome window it opens."}`);
+      steps.push(`Not working? npx -y ${PACKAGE} doctor`);
+    }
   }
   return ["", o.s.bold("Next"), ...steps.map((t, i) => `  ${i + 1}. ${t}`)];
 }
@@ -758,6 +801,8 @@ export interface SetupCommandIo {
   pick?: ((choices: Choice[], initial: string[]) => Promise<string[] | undefined>) | undefined;
   /** Passed through to setup (tests). */
   options?: Partial<SetupOptions>;
+  /** Looks where each route stands once the agents are set up (cli.ts: setupRoutes); none: setup does not look. */
+  route?: ((extension: boolean) => Promise<RouteState[]>) | undefined;
   env?: Env;
   platform?: NodeJS.Platform;
   home?: string;
@@ -810,7 +855,9 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
     else io.out(`Agents found: ${detected.length ? names(detected) : "none"}.`);
   }
   io.out("");
-  const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids }, env, platform, home);
+  // Where the route stands is looked at first (a moment at most: it waits for nothing), so the steps can name it.
+  const routes = p.dryRun || !io.route ? undefined : await io.route(p.extension).catch(() => undefined);
+  const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids, routes }, env, platform, home);
   for (const l of r.lines) io.out(l);
   return 0;
 }

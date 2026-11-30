@@ -307,14 +307,15 @@ async function markerChrome(): Promise<{ exe: string; ran: () => boolean; profil
 }
 
 describe("what starts no Chrome", () => {
-  test("doctor: it says that the window is not running yet, and how it opens", async () => {
+  test("doctor: it says that the window is not open, and where its profile is", async () => {
     const m = await markerChrome();
     const env = { SAP_CHROME_PATH: m.exe, SAP_CHROME_PROFILE: m.profile };
     const checks = await chromeDoctor(env);
     expect(checks.every((c) => c.ok)).toBe(true);
     expect(checks[0]?.detail).toBe(`found at ${m.exe}`);
     expect(checks[1]?.check).toBe("SAP window");
-    expect(checks[1]?.detail).toContain("not running yet: it opens the first time the agent needs SAP, or run npx -y sap-ui-automation browser");
+    // Not open is no failure; doctor's route says how to open it.
+    expect(checks[1]?.detail).toBe(`not open (profile ${m.profile})`);
     expect(m.ran()).toBe(false);
     expect(existsSync(m.profile)).toBe(false);
     expect((await sapWindowStatus(env)).running).toBeUndefined();
@@ -326,7 +327,7 @@ describe("what starts no Chrome", () => {
     expect(checks).toHaveLength(1);
     expect(checks[0]?.ok).toBe(false);
     expect(checks[0]?.detail).toContain("which does not exist");
-    expect(checks[0]?.fix).toContain("Set it to the Chrome program file");
+    expect(checks[0]?.fix).toContain("Set SAP_CHROME_PATH to the Chrome program file");
   });
 
   test("SAP_CHROME_CDP wins over launch mode and is tried alone", async () => {
@@ -434,7 +435,7 @@ describe.skipIf(!exe)("a real Chrome", () => {
       await end();
     });
 
-    expect((await chromeDoctor(env))[1]?.detail).toContain("not running yet");
+    expect((await chromeDoctor(env))[1]?.detail).toStartWith("not open (profile ");
     expect(await runningSapWindow(profile)).toBeUndefined();
 
     // 1. The first call starts Chrome, on the start address.
