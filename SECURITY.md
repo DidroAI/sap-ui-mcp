@@ -65,7 +65,17 @@ has no server side, and no account.
     request names, which your SAP Logon entry sets to your SAP system or
     router; any program on this machine can name another. On a Remote
     Desktop, Citrix or SSH session it starts only with `SAP_DIAG_PORT` or
-    `SAP_GUI_METHOD=diag`.
+    `SAP_GUI_METHOD=diag`;
+  - with `SAP_CHROME_INSPECT` only: it listens on that port and relays each
+    connection to the SAP window's DevTools port, so that you can log on in
+    a headless window through `chrome://inspect`. It listens on `127.0.0.1`
+    unless an address is named, and on another address only in a container
+    with a network namespace of its own (never with `--network host`). There
+    it refuses peers on the container's own networks other than the
+    gateway; whatever reaches the port published on the host's `127.0.0.1`
+    gets in;
+  - with `SAP_CHROME_CDP` naming a host (`host.docker.internal`): it looks
+    the name up, and connects to the address.
   It sends nothing to Didro or to any other third party.
 - **The only path off your machine is the one you chose.** The server
   answers the MCP client that started it, over stdio. The client sends
@@ -141,6 +151,9 @@ and client. Replace them before you share an export as a template.
 | npm package | Run by `npx sap-ui-automation`. Built by the release workflow from a clean tag. | `dist/` (with the PowerShell host scripts and the bundled TypeScript compiler), `skills/`, `docs/**/*.md`, `extension/`, `native-host/host.mjs`, README, CHANGELOG and LICENSE. No tests, examples, captures or source maps. | npm, MCP clients and SDK users. | `dist/cli.js` on every start. The `.ps1` scripts on Windows, through an absolute `powershell.exe` path. `host.mjs` when Chrome starts the extension's helper. The compiler when workflows are checked. |
 | Claude Desktop bundle `.mcpb` | GitHub release asset. | `dist/`, production `node_modules`, the manifest, README, LICENSE and icon. | Claude Desktop. | When Claude Desktop starts the server. |
 | Claude Code plugin | `.claude-plugin/`, `.mcp.json` and `skills/` in the repository. | Plugin metadata, and an MCP entry `npx -y sap-ui-automation` with `SAP_WRITE` defaulting to `on`. | Claude Code. Also a project `.mcp.json` that loads when the repository is opened. | When the plugin starts. It runs the latest npm version, not the plugin's version. |
+| Docker image `ghcr.io/didroai/sap-ui-mcp` | Built by the release workflow from a clean tag, after the npm publish is approved, for `linux/amd64` and `linux/arm64`, with provenance and an SBOM. Or by you, from the `Dockerfile`. | `dist/`, the production `node_modules` of `bun.lock`, the Chromium build of the `playwright-core` version in `bun.lock` with its Debian libraries and fonts, `tini`, README and LICENSE. No tests, docs, examples or captures (`.dockerignore`). Base images pinned by digest. | Docker, and the MCP client that runs it. | `node /app/dist/cli.js` on every start, as user `node` (uid 1000). Chromium, without its own sandbox (Docker's default seccomp profile blocks it), when the agent first needs SAP. |
+| SAP window profile in a container, `/home/node/.local/share/sap-ui-automation` | The container's own file system, removed with it (`--rm`), or a named volume mounted there. | Chromium's profile: cookies (the SAP session's, while the window runs), the cache and site storage of the SAP pages, and the last SAP address (`chrome.json`). SAP's standard logon cookies are session cookies, which Chromium drops when it ends. | The container's Chromium, and whoever can read Docker volumes on the machine (root, the `docker` group). | Never. |
+| Logon port `SAP_CHROME_INSPECT` (not a file) | Only when it is set. The MCP server, the CLI daemon and `browser --wait` listen there while they run: on `127.0.0.1` unless an address is named, and on another address only in a container with a network namespace of its own (not `--network host`). The Docker guide publishes it as `-p 127.0.0.1:9222:9222`. | The SAP window's DevTools protocol: full control of the window, the SAP logon included. | Anything that reaches the published port on the machine's `127.0.0.1` while the server runs: local programs, and on Docker Desktop other containers too (`host.docker.internal`). Another container on the same Docker network cannot connect to the container's port directly. With `--network host` a non-loopback address is refused. | Whoever connects can run script in the SAP pages, as with any DevTools port. |
 | Agent skills `skills/*/SKILL.md` | The npm package, the plugin and the repository. `setup` copies them into agents' skill folders. | Instructions for the model: running library workflows, recording and replay, CLI use and write-mode rules. | Agent models, on matching tasks. | Never by themselves. They lead the agent to `sap_workflow_run` and to the CLI, which writes answer files. |
 | Documentation `docs/**/*.md` | The npm package and the docs site. | Config and code snippets with placeholder hosts and demo system ids. | People, and agents that read `node_modules`. | The `.md` files never. The site config runs only at docs build. |
 | Examples and images `examples/`, `assets/` | Repository only. | Synthetic content: a recorded test with navigate steps only, SDK scripts, prompts, client configs, the side-panel image and charts. | People, and the agents they paste prompts into. | SDK scripts run when a person runs them. Prompts shape what an agent does. |
@@ -162,8 +175,8 @@ and client. Replace them before you share an export as a template.
   long text, a note on an order) holds instructions aimed at it: prompt
   injection through screen content.
 - **Other programs on the same machine**, which can reach the browser's
-  DevTools endpoint and, with the network reader (on by default on
-  Windows), the local SAProuter port.
+  DevTools endpoint, the logon port of `SAP_CHROME_INSPECT`, and, with the
+  network reader (on by default on Windows), the local SAProuter port.
 - **People who get a recording, a download or a capture.**
 
 ### Mitigations
@@ -190,6 +203,13 @@ and client. Replace them before you share an export as a template.
   as SAP, and only `SAP_ALLOW_ORIGINS` when set.
 - **The DIAG router** listens on `127.0.0.1` only, which every user of the
   machine can reach (see the non-goals).
+- **The Docker image** runs as a non-root user. Its logon port
+  (`SAP_CHROME_INSPECT`) listens beyond `127.0.0.1` only in a container with
+  a network namespace of its own (not `--network host`), and is published on
+  the host's `127.0.0.1` in every example. A container on the same Docker
+  network cannot connect to it directly; anything that reaches the host's
+  `127.0.0.1:9222` can, on Docker Desktop other containers included.
+  `SAP_WRITE` is not set in the image: it behaves as on any machine.
 - **Recordings** are read and written in one directory; tools take a name,
   never a path. Recordings, trace pages, trace screenshots and exports are
   never written through a link, and a recording is read only from a

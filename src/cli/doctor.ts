@@ -80,6 +80,9 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   // Left out on a machine several people use (surfaces.ts), decided the same way: said, so that nobody looks for it.
   const skipped = platform === "win32" && areas.has(gui) && !areas.has(diag) ? diagNotStarted(o.env ?? process.env, { platform, ...(o.session ? { session: o.session } : {}) }) : undefined;
   if (skipped) out.push(diag, wrap(`– not started: ${skipped}`, "  ", width), "");
-  out.push(ok ? "Ready. Ask your agent to look at your SAP screen; for Web GUI and Fiori, log on in the Chrome window the server opens. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)" : "Not ready yet: fix the ✗ above, then run doctor again.");
+  // A headless SAP window (SAP_CHROME_HEADLESS) has no window to log on in: its check says how instead.
+  const headless = [...areas.values()].some((checks) => checks.some((c) => c.check === "SAP window logon"));
+  const logon = headless ? "log on through chrome://inspect, as SAP window logon says" : "log on in the Chrome window the server opens";
+  out.push(ok ? `Ready. Ask your agent to look at your SAP screen; for Web GUI and Fiori, ${logon}. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)` : "Not ready yet: fix the ✗ above, then run doctor again.");
   return { text: out.join("\n"), ok };
 }

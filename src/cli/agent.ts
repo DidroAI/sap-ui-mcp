@@ -22,6 +22,7 @@ import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, wri
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { disconnectChrome } from "../browser/chrome.js";
+import { listHint } from "../core/views.js";
 import { surfacesFromEnv } from "../surfaces.js";
 import {
   type DaemonAddress,
@@ -403,7 +404,18 @@ export function actLines(text: string): string[] {
   const lines = text.split("\n");
   const blank = lines.indexOf("");
   if (blank <= 0) return lines;
-  return [...lines.slice(0, blank + 1), ...lines.slice(blank + 1).map(cut)];
+  return [...lines.slice(0, blank + 1), ...lines.slice(blank + 1).map(listShort).map(cut)];
+}
+
+/**
+ * A list's line too long to print, in short: its explanation of the row numbers puts what a scroll changes ("row
+ * N is usr/lbl[col,N-4]", the columns of rows without braces) past MAX_LINE. The screen file has it whole.
+ */
+function listShort(line: string): string {
+  if (line.length <= MAX_LINE) return line;
+  const mark = /^[~+=-] /.exec(line)?.[0] ?? "";
+  const list = listHint(line.slice(mark.length));
+  return list ? `${mark}${list.head}  (${[...list.parts, "whole in the screen file"].join("; ")})` : line;
 }
 
 /** The first line of sap_look's answer when the screen is the one the last act answered with (server.ts UNCHANGED). */

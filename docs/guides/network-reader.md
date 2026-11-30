@@ -161,7 +161,11 @@ counts both.
   prints it. A row not on show is scrolled to first; if it does not come on
   show, nothing is done. The other surfaces' forms work too: the table's
   id with `row` and `col` (a column's SAP name, title or place), or the
-  column's field name with `row`.
+  column's field name with `row`. The part the columns' field names share
+  stands for the table too (`{"id":"ACGL_ITEM","row":0,"col":"HKONT"}` in
+  FB50), when one table has it: the cell is that structure's column
+  (`ACGL_ITEM-HKONT`), and a last part several columns share is refused with
+  their names.
 - A grid cell for `set`: the grid's id with `row` and `col`.
 - A position: `@row,col`.
 - Grids and trees go by their container name.

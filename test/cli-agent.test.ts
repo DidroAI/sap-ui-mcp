@@ -74,6 +74,64 @@ function setup(env: Env = {}, idleMs = 60_000) {
 
 const pathOf = (out: string) => /(?:screen|full answer|screenshot): (\S+)$/m.exec(out)?.[1] ?? "";
 
+/** A screen as the network reader (DIAG) writes it: its menu, keys, toolbar and a table's columns are long. */
+const DIAG_SCREEN = [
+  "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
+  'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
+  'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")',
+  "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)",
+  "toolbar: Display document flow (F5) | Status overview (Ctrl+F12) | Display sales summary (Shift+F7) | Display sold-to party (F6)",
+  'r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="2.880.000,00"',
+  `r16  table TCTRL_ITEMS "All items"  1 rows (1 with data on show), 30 columns: ${Array.from({ length: 30 }, (_, i) => `Title ${i} VBAP-F${i}`).join(" | ")}`,
+  "  row 0 r18: Title 0=10; Title 1=WIDGET-1",
+  "sbar  status  S: Ready",
+].join("\n");
+
+describe("the screen files are whole (the agent opens a file only when it needs it)", () => {
+  test("a DIAG screen's menu, keys, toolbar and columns in each look file and in an act's whole answer, never as listed before", async () => {
+    const { surface, run, read } = setup({ SAP_WRITE: "off" });
+    // The fake surface is Web GUI's; the hints go by the view's lines, which are DIAG's here. Enter opens a popup over the screen.
+    const popup = `${DIAG_SCREEN}\nWINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80\nr0  SPOP-TEXTLINE1@6="Partners"`;
+    surface.add({ id: "chrome:1", system: "XYZ", transaction: "VA03" }, { view: DIAG_SCREEN, onAct: (_a, x) => (x.view = popup) });
+    const whole = DIAG_SCREEN.split("\n").slice(2, 7);
+    for (const argv of [["look"], ["look"], ["act", '{"do":"key","key":0}'], ["look"]]) {
+      const r = await run(argv);
+      expect({ argv, code: r.code, err: r.err }).toEqual({ argv, code: 0, err: "" });
+      const file = read(pathOf(r.out));
+      expect(file).not.toContain("as listed before");
+      for (const line of whole) expect(file).toContain(line);
+      // The NUMBERS line too: whole in every file.
+      expect(file).toContain('NUMBERS 1.234,56  (decimal comma: "1.000" is one thousand');
+    }
+  });
+});
+
+describe("act prints a long list line in short, with what a scroll changes", () => {
+  // A Web GUI list (synthetic): its explanation of the row numbers puts the cell id of row N past the cut.
+  const list = (first: number) =>
+    [
+      "TRANSACTION FBL5N  PROGRAM RFITEMAR  SCREEN 1000  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Customer Line Item Display"',
+      `usr  list  201 rows (visible 6, first ${first}, below 2 title rows; scroll for the others)  (rows numbered in the whole list below its 2 title rows: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N${first ? `-${first - 2}` : "+2"}] now, col in braces; rows without braces have their cells in columns 1,3; a checkbox is chk[col,...])`,
+      ...Array.from({ length: 6 }, (_, i) => `  row ${first + i}: ${4711 + first + i} | 1.000,00`),
+      "sbar  status  S: Ready",
+    ].join("\n");
+  test("the cell id of row N and the columns of rows without braces in each act's printed lines", async () => {
+    const { surface, run } = setup({ SAP_WRITE: "off" });
+    let at = 0;
+    surface.add({ id: "chrome:1", system: "XYZ", transaction: "FBL5N" }, { view: list(0), onAct: (_a, x) => (x.view = list((at += 6))) });
+    await run(["look"]);
+    for (const offset of ["-4", "-10"]) {
+      const r = await run(["act", '{"do":"scroll","id":"usr","to":"next"}']);
+      expect(r.code).toBe(0);
+      const line = r.lines.find((l) => /usr {2}list/.test(l)) ?? "";
+      expect(line).toContain(`row N is usr/lbl[col,N${offset}]`);
+      expect(line).toContain("cells in columns 1,3");
+      expect(line.length).toBeLessThanOrEqual(240);
+    }
+  });
+});
+
 describe("look", () => {
   test("prints the header line and the file that holds the screen", async () => {
     const { surface, run, read } = setup({ SAP_WRITE: "off" });

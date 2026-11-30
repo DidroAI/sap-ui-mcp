@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { headlessLogon } from "../src/browser/chrome.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
-import type { Action, Assessment } from "../src/core/types.js";
+import { ActionError, type Action, type Assessment } from "../src/core/types.js";
+import { LOGON_REFUSAL } from "../src/core/words.js";
 import { agentName, createServer, labelOn, statusTop, UNCHANGED, withStatus } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -632,6 +634,41 @@ describe("sap_act without an action to run", () => {
   });
 });
 
+describe("a failed action says where the session is, compared with the screen as the driver reads it", () => {
+  // DIAG's menu, keys and toolbar are long: an act's answer that comes whole says the screen below's as listed before.
+  const base = [
+    "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
+    'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
+    'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")',
+    "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)",
+    'r0  Order  VBAK-VBELN@17="4711"',
+  ].join("\n");
+  const popup = `${base}\nWINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80\nr0  SPOP-TEXTLINE1@6="Partners"`;
+  test("after sap_look full the next answer gives the columns, menu and keys whole: the agent holds the full view", async () => {
+    const { surface, call } = await setup();
+    const grid = `r3  grid CONTAINER (shell 7)  3 rows, 30 columns: ${Array.from({ length: 30 }, (_, i) => `F${i}=Title ${i}`).join(" | ")}`;
+    const view = `${base}\n${grid}\n  row 0: a | b`;
+    surface.add({ id: "chrome:1", system: "XYZ", transaction: "VA03" }, { view, onAct: (_a, x) => (x.view = `${view}\nWINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80\nr0  SPOP-TEXTLINE1@6="Partners"`) });
+    await call("sap_look");
+    expect((await call("sap_look", { full: true })).text).toStartWith("FULL ");
+    const opened = (await call("sap_act", { action: { do: "key", key: 0 } })).text;
+    expect(opened).toContain(grid);
+    expect(opened).toContain(base.split("\n")[2] as string);
+    expect(opened).not.toContain("as listed before");
+  });
+  test("the screen the agent was given, though its answer said the menu as listed before, is as last seen", async () => {
+    const { surface, call } = await setup();
+    const s = surface.add({ id: "chrome:1", system: "XYZ", transaction: "VA03" }, { view: base, onAct: (_a, x) => (x.view = popup) });
+    await call("sap_look");
+    const opened = await call("sap_act", { action: { do: "key", key: 0 } });
+    expect(opened.text).toContain("menu: as listed before");
+    s.failAct = new ActionError('No control "X" on this screen.');
+    const r = await call("sap_act", { action: { do: "set", id: "X", value: "1" } });
+    expect(r.error).toBe(true);
+    expect(r.text.split("\n")).toEqual(['No control "X" on this screen.', `The screen is as you last saw it: ${base.split("\n")[0]}  WINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80`]);
+  });
+});
+
 describe("the NUMBERS line on screens that do not show the notation (P1)", () => {
   const VA03 = 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001\nNUMBERS 1.234,56  (decimal comma: "1.000" is one thousand, "1,000" is one, "312,000" is 312)\ntxtVBAK-NETWR  field  Net Value = "1.250,00"  (read-only)\nctxtVBAK-AUDAT  field  Doc. Date = "31.05.2018"  (read-only)';
   const MB51 = 'TRANSACTION MB51  PROGRAM RM07DOCS  SCREEN 120\ncntlGRID1/shell  grid  2 rows; columns: BWART=MvT | MENGE=Qty\n  row 0: 561 | 1.000\n  row 1: 561 | 1-';
@@ -651,6 +688,29 @@ describe("the NUMBERS line on screens that do not show the notation (P1)", () =>
     const acted = (await call("sap_act", { do: "key", key: 0 })).text.split("\n");
     expect(acted[2]).toStartWith("TRANSACTION MB51");
     expect(acted[3]).toStartWith("NUMBERS 1.234,56");
+  });
+  test("whole once per session, then in brief while it stays the same; a new date format, or another session, whole again", async () => {
+    const { surface, call } = await setup();
+    const s = surface.add({ id: "chrome:1", system: "ABA", transaction: "MB51" }, { view: VA03.replace(/\nNUMBERS .*\n/, "\n").replace(/\nctxtVBAK-AUDAT.*$/, "") });
+    const whole = 'NUMBERS 1.234,56  (decimal comma: "1.000" is one thousand, "1,000" is one, "312,000" is 312; as seen on an earlier screen)';
+    expect((await call("sap_look")).text.split("\n")[1]).toBe(whole);
+    s.view = MB51;
+    expect((await call("sap_look")).text.split("\n")[1]).toBe("NUMBERS 1.234,56  (decimal comma)");
+    // An act's answer too: the notation is in it, its examples are not.
+    s.onAct = (_a, x) => (x.view = MB51.replace("1.000", "2.000"));
+    expect((await call("sap_act", { do: "key", key: 0 })).text.split("\n")[3]).toBe("NUMBERS 1.234,56  (decimal comma)");
+    // A date: the notation the session knows has changed, and is said whole.
+    s.view = VA03;
+    await call("sap_look");
+    s.view = MB51;
+    expect((await call("sap_look")).text.split("\n")[1]).toBe(`${whole.slice(0, -1)}; dates DD.MM.YYYY)`);
+    expect((await call("sap_look")).text.split("\n")[1]).toBe("NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)");
+    surface.add({ id: "chrome:2", system: "XYZ", transaction: "MB51" }, { view: VA03.replace(/\nNUMBERS .*\n/, "\n").replace(/\nctxtVBAK-AUDAT.*$/, "") });
+    expect((await call("sap_look", { session: "chrome:2" })).text.split("\n")[1]).toBe(whole);
+    // The same session id with another logon is a new session: whole again.
+    s.info.user = "OTHER";
+    s.view = VA03.replace(/\nNUMBERS .*\n/, "\n");
+    expect((await call("sap_look", { session: "chrome:1" })).text.split("\n")[1]).toBe(`${whole.slice(0, -1)}; dates DD.MM.YYYY)`);
   });
   test("a session of the same logon (an /o session) takes the notation its sibling learnt; another user's does not", async () => {
     const { surface, call } = await setup();
@@ -914,5 +974,62 @@ describe("parallel sessions", () => {
     await acting;
     // The waiting look still reads session 1, the one it queued for.
     expect((await looking).text).toContain("VA01");
+  });
+});
+
+describe("a headless SAP window (SAP_CHROME_HEADLESS, the Docker image): where the user logs on", () => {
+  const NOTE = "The SAP window runs headless: when SAP shows its logon page, ask the user to open chrome://inspect";
+  async function headless(logon: string | undefined) {
+    const surface = new FakeSurface("webgui");
+    const { server } = createServer({ policy: policyFromEnv({}), surfaces: [surface], logon });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const sessions = async () => ((await client.callTool({ name: "sap_sessions", arguments: {} })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
+    return { surface, client, sessions };
+  }
+
+  test("headlessLogon: the note names the port; without SAP_CHROME_INSPECT it says nobody can log on; a window that shows needs none", () => {
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => undefined })).toContain(`${NOTE} in their own Chrome, add localhost:9222`);
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "9222" })).toContain(`${NOTE} in their own Chrome, add localhost:9222`);
+    // --network host with 0.0.0.0: the agent learns that nobody can log on, and why.
+    const hostNet = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => "its network link enp3s0 is one of the machine's own" });
+    expect(hostNet).toContain("nobody can log on in it: SAP_CHROME_INSPECT=0.0.0.0:9222 would open the SAP window to other machines");
+    expect(hostNet).toContain("Set SAP_CHROME_INSPECT=9222");
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on" })).toContain("nobody can log on in it. Ask the user to set SAP_CHROME_INSPECT");
+    expect(headlessLogon({})).toBeUndefined();
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_CDP: "http://127.0.0.1:9333" })).toBeUndefined();
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_BROWSER: "attach" })).toBeUndefined();
+  });
+
+  test("the instructions say it, and sap_sessions repeats it under a tab on SAP's logon page only", async () => {
+    const note = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => undefined });
+    const { surface, client, sessions } = await headless(note);
+    expect(client.getInstructions()).toContain(note!);
+    surface.add({ id: "chrome:1", title: "Logon" });
+    expect(await sessions()).toContain(note!);
+    surface.sessions = [];
+    surface.add({ id: "chrome:2", system: "XYZ", client: "100", transaction: "VA03" });
+    expect(await sessions()).not.toContain(note!);
+  });
+
+  test("an action refused on SAP's logon page says it too, alone and in a batch", async () => {
+    const note = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => undefined })!;
+    const { surface, client } = await headless(note);
+    surface.add({ id: "chrome:1", title: "Logon" }, { failAct: new ActionError(LOGON_REFUSAL) });
+    const act = async (args: Record<string, unknown>) => ((await client.callTool({ name: "sap_act", arguments: args })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
+    const one = await act({ do: "okcode", value: "/nVA03" });
+    expect(one).toContain(LOGON_REFUSAL);
+    expect(one).toContain(note);
+    const batch = await act({ actions: [{ do: "set", id: "a", value: "1" }, { do: "key", key: "Enter" }] });
+    expect(batch).toContain(LOGON_REFUSAL);
+    expect(batch).toContain(note);
+  });
+
+  test("without a headless window, nothing is added", async () => {
+    const { surface, client, sessions } = await headless(undefined);
+    expect(client.getInstructions()).not.toContain("headless");
+    surface.add({ id: "chrome:1", title: "Logon" });
+    expect(await sessions()).not.toContain("headless");
   });
 });
