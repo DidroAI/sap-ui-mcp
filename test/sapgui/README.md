@@ -54,9 +54,13 @@ sees what reached it.
 The fake grid shows twenty rows from its `FirstVisibleRow`, and the fake
 table control has a `VerticalScrollbar`, so `e2e.mjs` also scrolls a grid,
 reads a range of rows and lists a dropdown's entries through the shipped
-host. Those checks, and the host's scroll code they exercise, were written
-on Linux and have not been run on Windows yet: run `node test/sapgui/e2e.mjs`
-there before relying on them.
+host.
+
+CI runs `e2e.mjs` on the Windows runners (Node 22 and 24), and a failed
+check fails the build. It runs the server with `SAP_WRITE=off`, because
+some checks are off's refusals. An action's answer shows only what changed
+since the view before, so a check on an answer must look for lines that
+changed. Rows that were already in view are not repeated.
 
 What the fake cannot show: how the real SAP GUI objects behave (timing,
 errors, the `HardCopy` image format). That is what `--real` is for.

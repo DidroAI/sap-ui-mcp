@@ -10,13 +10,14 @@
  *
  * The file is written after every change, so a recording survives a crash.
  */
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tailHandle } from "../core/ids.js";
 import { codeOf } from "../sdk/code.js";
 import type { NormalizedAction } from "../core/action.js";
 import type { Driver, SessionInfo } from "../core/types.js";
 import { captureValue, evaluate } from "./checks.js";
+import { atomicWrite, NotRegularFile, readRegular } from "./files.js";
 import { type Capture, type Check, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable } from "./format.js";
 import { detour } from "./replay.js";
 import { locate, type ParsedScreen, readSettled, refOf } from "./screen.js";
@@ -140,23 +141,26 @@ export class Recorder {
     return join(this.options.dir, `${slug(name.replace(/\.saptest\.json$/i, ""))}${FILE_SUFFIX}`);
   }
 
+  /** Reads a recording by name: the file itself only, never through a link (files.ts). */
   async load(name: string): Promise<SapTest> {
     const p = this.pathOf(name);
-    let text: string;
+    let text: string | undefined;
     try {
-      text = await readFile(p, "utf8");
-    } catch {
-      throw new Error(`No recording "${name}" in ${this.options.dir} (looked for ${p}).`);
+      text = await readRegular(p);
+    } catch (e) {
+      // Never the link's target: the answer goes to the agent.
+      if (e instanceof NotRegularFile) throw new Error(`${p} is a link or not a regular file: recordings are read from regular files only. Put the recording itself there.`);
+      throw new Error(`Could not read the recording "${name}" (${p}): ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}.`);
     }
+    if (text === undefined) throw new Error(`No recording "${name}" in ${this.options.dir} (looked for ${p}).`);
     return parseTest(text);
   }
 
+  /** Writes the recording in one step; a link at its path is replaced, never written through. */
   private async save(): Promise<void> {
     if (!this.test || !this.path) return;
     await mkdir(this.options.dir, { recursive: true });
-    const tmp = `${this.path}.tmp`;
-    await writeFile(tmp, serializeTest(this.test), "utf8");
-    await rename(tmp, this.path);
+    await atomicWrite(this.path, serializeTest(this.test));
   }
 
   private need(): SapTest {
@@ -171,7 +175,7 @@ export class Recorder {
   async start(driver: Driver, info: SessionInfo, name: string, description?: string, replace = false): Promise<string> {
     if (this.test) throw new Error(`A recording is already on ("${this.test.name}", ${this.test.steps.length} steps). Stop it first with {"op":"stop"}.`);
     const path = this.pathOf(name);
-    if (!replace && (await readFile(path, "utf8").then(() => true, () => false))) throw new Error(`${path} exists. Choose another name, or pass replace=true to record over it.`);
+    if (!replace && (await lstat(path).then(() => true, () => false))) throw new Error(`${path} exists. Choose another name, or pass replace=true to record over it.`);
     const screen = await screenOf(driver);
     if (screen.logon) throw new Error("The session is on the logon screen: log on first.");
     this.test = {
@@ -261,7 +265,9 @@ export class Recorder {
     if (!png) return;
     const dir = `${this.path.replace(/\.saptest\.json$/, "")}.trace`;
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, `step-${n}.png`), png);
+    // A linked folder would put the screenshots elsewhere: no screenshot then.
+    if (!(await lstat(dir)).isDirectory()) return;
+    await atomicWrite(join(dir, `step-${n}.png`), png);
     step.shot = `${basename(dir)}/step-${n}.png`;
   }
 

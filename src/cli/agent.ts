@@ -18,7 +18,7 @@
  * the MCP server's state between them.
  */
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { disconnectChrome } from "../browser/chrome.js";
@@ -301,9 +301,22 @@ async function request(address: DaemonAddress, make: (token: string) => Request,
   }
 }
 
-/** The directory answers go to. */
+/**
+ * The directory answers go to. The default is in the project folder: its
+ * `.sap-gui/.gitignore` (`*`) keeps the screens out of git. A folder the
+ * user chose with SAP_CLI_DIR gets none.
+ */
 function screensDir(ctx: AgentContext): string {
-  return resolve(ctx.cwd, ctx.env.SAP_CLI_DIR || join(".sap-gui", "screens"));
+  if (ctx.env.SAP_CLI_DIR) return resolve(ctx.cwd, ctx.env.SAP_CLI_DIR);
+  const base = resolve(ctx.cwd, ".sap-gui");
+  mkdirSync(base, { recursive: true });
+  try {
+    writeFileSync(join(base, ".gitignore"), "*\n", { flag: "wx" });
+  } catch (e) {
+    // One there already (perhaps the user's own) stays as it is.
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+  return join(base, "screens");
 }
 
 /** Answers kept in the directory; older ones go. */

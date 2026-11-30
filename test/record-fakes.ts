@@ -11,6 +11,9 @@ import type { Action, Assessment, Driver, SessionInfo, Surface, SurfaceName } fr
 import { ActionError } from "../src/core/types.js";
 import { vkeyNumber } from "../src/sapgui/keys.js";
 
+/** What the fake's screenshot holds: the PNG signature, then "png". The trace page inlines only files that start as an image. */
+export const FAKE_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("png")]);
+
 /** A key action with its key as SAP's virtual key number ("Enter" -> 0, "Control+S" -> 11), as SAP GUI takes it. */
 const vkeyed = (a: Action): Action => (a.do === "key" ? { ...a, key: vkeyNumber(a.key ?? a.value) ?? (a.key as number) } : a);
 
@@ -239,7 +242,7 @@ export class FakeSap implements Surface {
         if (this.lag) this.stale = { view, left: this.lag };
         return note;
       },
-      screenshot: async () => Buffer.from("png"),
+      screenshot: async () => FAKE_PNG,
       close: async () => {},
     };
   }

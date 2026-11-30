@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -472,6 +473,40 @@ describe("screenshot and record", () => {
     expect((await run(["record", "assert", '{"check":"text","contains":"Order"}'])).code).toBe(0);
     const bad = await run(["record", "assert", "status"]);
     expect(bad.code).toBe(2);
+  });
+});
+
+describe("answers stay out of git", () => {
+  /** A state folder outside the project: git sees only what the CLI writes into it. */
+  function project(env: Env = {}) {
+    const state = mkdtempSync(join(tmpdir(), "sapcli-state-"));
+    cleanups.push(() => rmSync(state, { recursive: true, force: true }));
+    const s = setup({ SAP_CLI_STATE_DIR: state, SAP_RECORD_DIR: join(state, "tests"), ...env });
+    s.surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: SCREEN });
+    return s;
+  }
+  test("in a git repository, look and screenshot leave git status empty: .sap-gui/.gitignore holds *", async () => {
+    const { dir, run, read } = project();
+    const git = (...args: string[]) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    // No git on this machine: nothing to check.
+    if (git("init", "-q").status !== 0) return;
+    expect((await run(["look"])).code).toBe(0);
+    expect((await run(["screenshot"])).code).toBe(0);
+    expect(readdirSync(join(dir, ".sap-gui", "screens")).sort()).toEqual(["1-look.txt", "2-screenshot.png"]);
+    expect(git("status", "--porcelain", "--untracked-files=all").stdout).toBe("");
+    expect(read(".sap-gui/.gitignore")).toBe("*\n");
+  });
+  test("a .gitignore already there is kept; a folder chosen with SAP_CLI_DIR gets none", async () => {
+    const { dir, run, read } = project();
+    mkdirSync(join(dir, ".sap-gui"));
+    writeFileSync(join(dir, ".sap-gui", ".gitignore"), "screens/\n");
+    await run(["look"]);
+    expect(read(".sap-gui/.gitignore")).toBe("screens/\n");
+    const other = project({ SAP_CLI_DIR: "elsewhere" });
+    const r = await other.run(["look"]);
+    expect(r.lines.at(-1)).toBe("screen: elsewhere/1-look.txt");
+    expect(readdirSync(join(other.dir, "elsewhere"))).toEqual(["1-look.txt"]);
+    expect(existsSync(join(other.dir, ".sap-gui"))).toBe(false);
   });
 });
 

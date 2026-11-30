@@ -317,6 +317,9 @@ describe("a batch and the guard: each action has its own decision", () => {
     for (const [bad, why] of [
       [{ do: "set", id: "okcd", value: "/nZA03" }, "command field"],
       [{ do: "okcode", value: "/nZA03" }, "ZA03 is blocked"],
+      // The transaction a launchpad's Shell-startGUI would start, too.
+      [{ do: "okcode", value: "#Shell-startGUI?sap-ui2-tcode=ZA03" }, "ZA03 is blocked"],
+      [{ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=/n%20ZA03" }, "ZA03 is blocked"],
       [{ do: "okcode", value: "/oZA01" }, "opens a new session"],
       [{ do: "key", key: 0, expect: { screeen: "1" } }, '"expect" has no "screeen"'],
     ] as const) {

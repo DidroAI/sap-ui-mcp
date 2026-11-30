@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseTest } from "../src/record/format.js";
 import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, Refused } from "../src/sdk/index.js";
-import { FakeSap } from "./record-fakes.js";
+import { FAKE_PNG, FakeSap } from "./record-fakes.js";
 
 const quick = { timeout: 300 };
 
@@ -112,7 +112,7 @@ describe("acting and asserting", () => {
     bunExpect(typeof t.steps[0]?.ms).toBe("number");
     bunExpect(t.steps[1]?.screen).toContain("ZORD-VBELN");
     bunExpect(t.steps[1]?.shot).toBe("trace-one.trace/step-2.png");
-    bunExpect(await readFile(join(dir, "trace-one.trace/step-2.png"), "utf8")).toBe("png");
+    bunExpect(await readFile(join(dir, "trace-one.trace/step-2.png"))).toEqual(FAKE_PNG);
   });
 });
 

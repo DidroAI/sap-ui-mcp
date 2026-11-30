@@ -19,12 +19,13 @@
  * recording marked, as a hand-written test would.
  */
 import type { NormalizedAction } from "../../core/action.js";
-import { codeOf, draftTest } from "../../sdk/code.js";
+import { codeOf, draftTest, literal, templateSafe } from "../../sdk/code.js";
 import type { Capture, Check, SapTest, Step } from "../format.js";
 import { inputsOf } from "../format.js";
 import { exportTidy } from "./sap-ts-tidy.js";
+import { oneLine } from "./words.js";
 
-const q = (v: unknown) => JSON.stringify(v);
+const q = literal;
 export const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 export const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
 /** Names a capture cannot be a `const` under: the test's own names and the words of the language. */
@@ -49,7 +50,7 @@ export function str(text: string, refs: Refs): string {
       used = true;
       return `\${${ref}}`;
     });
-  return used ? `\`${body}\`` : q(text);
+  return used ? `\`${templateSafe(body)}\`` : q(text);
 }
 
 /** The string literals of a line with variables in them, rewritten: `"${order}"` -> `order`. */
@@ -61,10 +62,24 @@ export function withRefs(line: string, refs: Refs): string {
   });
 }
 
-/** A regular expression as TypeScript: a literal, or `new RegExp(...)` when it holds variables or line breaks. */
+/**
+ * Can this pattern be written as a `/.../` literal? Only a valid expression on one line: `/` + `*` opens a
+ * comment, a line break ends the literal, and an invalid one may close early. Recording text comes from anyone.
+ */
+function literalSafe(pattern: string): boolean {
+  if (!pattern || pattern.startsWith("*") || /[\x00-\x1f\x7f\u2028\u2029]/.test(pattern)) return false;
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A regular expression as TypeScript: a literal, or `new RegExp("...")` when it holds variables or cannot be a literal. */
 export function regex(pattern: string, refs: Refs): string {
   VAR.lastIndex = 0;
-  if (VAR.test(pattern) || /[\n\r\u2028\u2029]/.test(pattern) || !pattern) return `new RegExp(${str(pattern, refs)})`;
+  if (VAR.test(pattern) || !literalSafe(pattern)) return `new RegExp(${str(pattern, refs)})`;
   let out = "";
   let inClass = false;
   for (let i = 0; i < pattern.length; i++) {
@@ -138,10 +153,11 @@ function actionLines(s: Step, refs: Refs): string[] {
   if (!s.on?.message || !s.on.popup) return [line];
   const id = typeof s.action.id === "string" ? s.action.id : "";
   const there = id.startsWith(`${s.on.popup}/`) ? `await sap.control(${q(id)}).exists()` : `(await sap.screen()).windows.some((w) => w.id === ${q(s.on.popup)})`;
-  return [`// a popup that only informs${s.on.title ? ` ("${s.on.title.replace(/[\r\n\u2028\u2029]+/g, " ")}")` : ""}: SAP may not show it again`, `if (${there}) ${line}`];
+  return [`// a popup that only informs${s.on.title ? ` ("${oneLine(s.on.title)}")` : ""}: SAP may not show it again`, `if (${there}) ${line}`];
 }
 
-export const comment = (text: string) => text.split(/\r?\n/).map((l) => `// ${l}`.trimEnd());
+/** Text as `//` lines: one per line of the text, broken where a parser would break it. */
+export const comment = (text: string) => text.split(/\r\n|[\r\n\u2028\u2029]/).map((l) => `// ${oneLine(l)}`.trimEnd());
 
 export interface SapTsOptions {
   /** Where the test imports from; default the package's test entry. */
@@ -168,7 +184,7 @@ export function exportSapTs(test: SapTest, options: SapTsOptions = {}): string {
   const first = test.steps[0]?.action;
   const t = test.start.transaction;
   if (!(first?.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && t && !HOME.has(t.toUpperCase()) && test.recorded.surface !== "fiori")
-    lines.push(`await sap.okcode(${q(`/n${t}`)}); // the recording started in ${t}`);
+    lines.push(`await sap.okcode(${q(`/n${t}`)}); // the recording started in ${oneLine(t)}`);
   for (const s of test.steps) {
     if (s.note) lines.push(...comment(s.note));
     lines.push(...actionLines(s, refs));
@@ -182,6 +198,6 @@ export function exportSapTs(test: SapTest, options: SapTsOptions = {}): string {
 
   const r = test.recorded;
   const where = `${r.surface}${r.method ? ` (${r.method})` : ""}${r.system ? ` ${r.system}${r.client ? `/${r.client}` : ""}` : ""}`;
-  const head = [`// Recorded on ${where}${r.at ? `, ${r.at.slice(0, 10)}` : ""}.`, ...(test.description ? comment(test.description) : [])];
+  const head = [oneLine(`// Recorded on ${where}${r.at ? `, ${r.at.slice(0, 10)}` : ""}.`), ...(test.description ? comment(test.description) : [])];
   return `${head.join("\n")}\n${draftTest({ name: test.name, lines, ...(options.from ? { from: options.from } : {}) })}`;
 }

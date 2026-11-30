@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { normalizeAction, type NormalizedAction } from "../core/action.js";
 import type { Action } from "../core/types.js";
+import { locate, type ParsedScreen } from "./screen.js";
 
 export const FORMAT = "sap-gui-test/1";
 export const FILE_SUFFIX = ".saptest.json";
@@ -132,17 +133,34 @@ export function parseTest(json: string): SapTest {
     const i = r.error.issues[0];
     throw new Error(`not a ${FORMAT} file: ${i ? `${i.path.join(".") || "(root)"}: ${i.message}` : "invalid"}`);
   }
-  // Every action must be one the server accepts today.
   r.data.steps.forEach((s, n) => {
-    if (!s.action) return;
-    try {
-      normalizeAction(s.action);
-    } catch (e) {
-      throw new Error(`step ${n + 1}: ${(e as Error).message}`);
+    // Every action must be one the server accepts today.
+    if (s.action)
+      try {
+        normalizeAction(s.action);
+      } catch (e) {
+        throw new Error(`step ${n + 1}: ${(e as Error).message}`);
+      }
+    // The target is what exports and pages show for the step: it must be the control the action acts on.
+    if (s.target) {
+      const id = s.action?.id;
+      if (typeof id !== "string") throw new Error(`step ${n + 1}: target "${s.target.id}" names a control, and the step's action names none. Remove target.`);
+      if (!sameControl(s.target.id, id)) throw new Error(`step ${n + 1}: target "${s.target.id}" is not the control the action acts on ("${id}"). Correct target.id or remove target.`);
     }
   });
   return r.data;
 }
+
+/** A screen of one control: what locate() finds on it is that control. */
+const only = (id: string): ParsedScreen => ({ windows: [], controls: [{ id, type: "", rest: "", label: "", value: "", window: "" }], logon: false, text: "" });
+
+/**
+ * Whether two ids name one control by the rules locate() finds a control by
+ * (screen.ts): the same id, one a tail of the other after "/", the same last
+ * named segment, or the same field name. A numbered control (btn[3]) only by
+ * the same id or a tail.
+ */
+export const sameControl = (a: string, b: string): boolean => !!locate(only(a), b) || !!locate(only(b), a);
 
 /** A duration, short: "812 ms", "2.4 s". */
 export const duration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);

@@ -30,9 +30,23 @@ export type WorkerMessage =
 
 const workerUrl = new URL(import.meta.url.endsWith(".ts") ? "./workflow-worker.ts" : "./workflow-worker.js", import.meta.url);
 
+/**
+ * The workflow's environment: the guard's settings and nothing else. Not the server's, which holds
+ * SAP_PASSWORD, SAP_VAR_*, tokens and whatever the MCP client passed: workflow code reads its own process.env.
+ */
+export function workflowEnv(policy: Policy): Record<string, string> {
+  return {
+    SAP_WRITE: policy.write,
+    SAP_ALLOW_LOGOFF: policy.allowLogoff ? "on" : "off",
+    SAP_ALLOW_SYSTEMS: policy.allowSystems.join(","),
+    SAP_ALLOW_TCODES: policy.allowTcodes.join(","),
+    SAP_BLOCK_TCODES: policy.blockTcodes.join(","),
+  };
+}
+
 export function runIsolatedWorkflow(job: WorkflowJob, registry: Registry, policy: Policy, hold?: (operation: Promise<unknown>) => void): Promise<IsolatedResult> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(workerUrl, { workerData: job, execArgv: [] });
+    const worker = new Worker(workerUrl, { workerData: job, execArgv: [], env: workflowEnv(policy) });
     const stop = new AbortController();
     const target = job.session.id;
     const sap = new Sap(registry, target, policy, { signal: stop.signal });
