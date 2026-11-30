@@ -12,6 +12,9 @@ hero:
       text: Choose your setup
       link: /getting-started/choose
     - theme: alt
+      text: "Tutorial: your first test"
+      link: /getting-started/tutorial
+    - theme: alt
       text: Install in your client
       link: /getting-started/installation
     - theme: alt

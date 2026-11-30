@@ -264,7 +264,7 @@ so in a popup, and the answer holds it.
 - `key` `Back` presses the launchpad's back button and never leaves the
   launchpad.
 - `sap_look` with an `id` reads that one control whole, also the part of a
-  table below the fold; `rows` is not used on Fiori.
+  table below the fold; with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
 - `scroll` scrolls a table or the page when the view ends with `SCROLL`.
 - SAP's messages appear as toasts and popovers, not in a status bar.
 - A Web GUI app opened inside the launchpad is read and driven like Web

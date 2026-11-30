@@ -155,7 +155,7 @@ Limits of long lists:
 - Web GUI draws only the tree nodes in view; a node further down is reached
   by scrolling the tree first.
 - On Fiori, `sap_look` with an `id` reads that one control whole (also the
-  part of a table below the fold); `rows` is not used there.
+  part of a table below the fold); with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
 - On SAP GUI for Windows (scripting), long lists were run on SAP GUI 8.00
   against ECC 6.0: an ALV grid of 162 rows and a classic list of 501 lines
   ([SAP GUI for Windows](../guides/sap-gui-windows.md#limits)).

@@ -32,7 +32,7 @@ Rules for the whole task:
 2. Run: npx -y sap-ui-automation setup --dry-run
    Show me which agents it would set up. If I want only some of them, use their ids (for example: setup claude-code). Then run the same command without --dry-run.
 3. Run: npx -y sap-ui-automation doctor
-   For each line marked ✗, tell me in plain words what to do (the → line under it says it), wait for me to do it, then run doctor again. Typical steps:
+   For each → line, tell me in plain words what to do, wait for me to do it, then run doctor again, until its last line starts with Ready. (it does once it has read an SAP screen). A → line is under a check marked ✗, or, for the check that holds a route back, under that route in the Route or Routes block. The marks: ✓ a check passed or a route is at 4/4; ✗ a check failed, or SAP_WRITE has a value the server does not start with; – not checked; • a route before 4/4, or a write mode. Typical steps:
    - Web GUI or Fiori in Chrome: if doctor says Chrome was not found, I have to install Google Chrome (or you set SAP_CHROME_PATH to its program file). Then run: npx -y sap-ui-automation browser
      A Chrome window opens (the SAP window). Ask me to open my SAP address there and log on, and wait until I say it is done.
    - SAP GUI for Windows: ask me to open SAP GUI options, Accessibility & Scripting > Scripting, tick "Enable scripting", untick the two "Notify when a script..." boxes, and restart SAP Logon. If doctor says scripting is not allowed on the SAP system, tell me that my SAP Basis team has to set sapgui/user_scripting = TRUE, and go on.

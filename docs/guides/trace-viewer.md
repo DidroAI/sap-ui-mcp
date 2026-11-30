@@ -20,21 +20,29 @@ trust it with more.
   replay](record-replay.md)).
 
 A trace is a `.saptest.json` file (format `sap-gui-test/1`), the same as a
-recording. Each step can carry:
+recording: every step has `ms` (how long it took) and `at` (when it
+started), as a recording's steps do. A trace's steps also carry:
 
 | Field | Holds |
 | --- | --- |
-| `ms` | how long the step took |
-| `at` | when it started (ISO time) |
 | `screen` | the compact screen after the step |
 | `code` | the SDK line that repeats it |
 | `shot` | the path of a screenshot, `<name>.trace/step-N.png` |
 
+Every field: [File formats](../reference/file-formats.md#recordings-saptest-json).
+
 ## Opening it
 
 ```sh
-npx sap-ui-automation show-trace sap-results/order-4711/trace.saptest.json --open
+npx sap-ui-automation show-trace sap-results/sap-tests-display-order-display-order/display-order.saptest.json --open
 ```
+
+The runner names each test's folder after its file and its title, and the
+trace after its title: the test "display order" in
+`sap-tests/display-order.sap.ts` writes
+`sap-results/sap-tests-display-order-display-order/display-order.saptest.json`.
+The [tutorial](../getting-started/tutorial.md#_9-open-the-trace) makes
+that one.
 
 `show-trace` writes one self-contained HTML file next to the JSON (or to
 `--out <file>`) and, with `--open`, opens it in your browser. The page has

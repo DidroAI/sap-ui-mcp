@@ -36,7 +36,7 @@ level of the call, beside `session` and `full`:
 | `button` | string | `toolbar` |
 | `app` | string | `open` |
 | `to` | whole number or string | `scroll` |
-| `timeout` | number, in seconds | any action on SAP GUI for Windows and Web GUI: how long to wait for SAP (default 180), up to 600 |
+| `timeout` | number, in seconds | any action on SAP GUI for Windows and Web GUI: how long to wait for SAP (default 180, and 60 with the network reader), up to 600 |
 | `timing` | boolean | any action: add a line that says where the time went (also `SAP_TIMINGS=on`). Not part of the action, and not in the schema |
 
 Before anything reads it, the server brings the action to one shape
@@ -222,7 +222,7 @@ Runs a command in the command field. The only way to use the command field.
 - `/n<tcode>` leaves the transaction (unsaved input is lost) and starts
   another. `/o<tcode>` asks SAP to open a new session on the same logon.
   For a second workspace, use `sap_act {"newSession":"VA03"}` and keep
-  both session IDs. See [Working with several sessions](./tools.md#sap_sessions).
+  both session IDs. See [Working with several sessions](./tools.md#sap-sessions).
 - `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` are checked against the command.
 - `/nex`, `/nend` and `/i` end sessions or the logon: refused unless
   `SAP_ALLOW_LOGOFF=on`.
@@ -359,19 +359,22 @@ address after `#`, with parameters if needed.
 | `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes |
 | `check` | yes | checkboxes, radio buttons | yes, also rows | yes |
 | `combo` | yes | by the text shown | yes | yes |
-| `okcode` | yes | yes | yes | in a Web GUI app inside the launchpad |
+| `okcode` | yes | yes | yes | in a Web GUI app inside the launchpad; elsewhere `/n<intent>` opens that app and `/n` the home page |
 | `f4` | yes | fields | fields, dropdowns | yes |
 | `focus` | yes | fields, grid rows, tree nodes | yes | no |
 | `dblclick` | yes (F2) | yes | yes | yes |
 | `tree` | yes | yes | yes | in a Web GUI app inside the launchpad |
-| `grid` | `double`, `select`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad |
+| `grid` | `double`, `select`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad |
 | `scroll` | up and down | up and down | up, down, sideways | tables and the page |
 | `open` | no | no | no | yes |
 
 Fiori hands `okcode`, `tree`, `grid` and `toolbar` to the Web GUI screen
-when a Web GUI app is open inside the launchpad; otherwise they are
-refused with the verbs Fiori takes.
+when a Web GUI app is open inside the launchpad. Without one, an `okcode`
+that names an app (`/nPurchaseOrder-manage`) opens it, `/n` opens the
+launchpad's home page, and a `grid` action on a row selects or presses
+that row of the table; anything else is refused with the verbs Fiori
+takes.
 
 ### What the network reader refuses
 

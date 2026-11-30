@@ -60,6 +60,7 @@ export default defineConfig({
     search: { provider: "local" },
     nav: [
       { text: "Get started", link: "/getting-started/choose" },
+      { text: "Tutorial", link: "/getting-started/tutorial" },
       { text: "Concepts", link: "/concepts/surfaces" },
       { text: "Guides", link: "/guides/chrome" },
       { text: "Reference", link: "/reference/tools" },
@@ -74,6 +75,7 @@ export default defineConfig({
           { text: "Install in your client", link: "/getting-started/installation" },
           { text: "Set up with your agent", link: "/getting-started/setup-prompt" },
           { text: "Setup steps for agents", link: "/agent-setup" },
+          { text: "Tutorial: your first test", link: "/getting-started/tutorial" },
           { text: "Your first session", link: "/getting-started/first-session" },
         ],
       },
@@ -85,6 +87,7 @@ export default defineConfig({
           { text: "Ids and handles", link: "/concepts/ids" },
           { text: "Actions", link: "/concepts/actions" },
           { text: "Safety model", link: "/concepts/safety" },
+          { text: "How recording and replay work", link: "/concepts/recording" },
         ],
       },
       {
@@ -95,9 +98,12 @@ export default defineConfig({
           { text: "SAP GUI for Windows (scripting)", link: "/guides/sap-gui-windows" },
           { text: "SAP GUI for Windows: network reader (experimental)", link: "/guides/network-reader" },
           { text: "CLI for coding agents", link: "/guides/cli-for-agents" },
-          { text: "Writing tests with the SDK", link: "/guides/sdk-tests" },
+          { text: "Several sessions at once", link: "/guides/sessions" },
           { text: "Recording and replay", link: "/guides/record-replay" },
+          { text: "Writing tests with the SDK", link: "/guides/sdk-tests" },
+          { text: "Reusable workflows", link: "/guides/workflows" },
           { text: "Trace viewer", link: "/guides/trace-viewer" },
+          { text: "Running in CI", link: "/guides/ci" },
         ],
       },
       {
@@ -105,6 +111,10 @@ export default defineConfig({
         items: [
           { text: "MCP tools", link: "/reference/tools" },
           { text: "Actions", link: "/reference/actions" },
+          { text: "Capabilities by method", link: "/reference/capabilities" },
+          { text: "SDK API", link: "/reference/sdk" },
+          { text: "Test runner", link: "/reference/test-runner" },
+          { text: "File formats", link: "/reference/file-formats" },
           { text: "Configuration", link: "/reference/configuration" },
           { text: "CLI commands", link: "/reference/cli" },
         ],

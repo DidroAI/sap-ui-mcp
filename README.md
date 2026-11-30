@@ -201,6 +201,10 @@ npx sap-ui-automation test
 
 Recordings export to Playwright, VBScript, Gherkin or SAP Cloud ALM.
 
+New to it? The [tutorial](docs/getting-started/tutorial.md) displays a
+sales order in VA03 with writes off, records that as a test, replays it on
+another order, breaks it on purpose and fixes it.
+
 ## Documentation
 
 [docs.didro.ai/sap-ui-automation](https://docs.didro.ai/sap-ui-automation/),
@@ -209,10 +213,13 @@ ship in the npm package under [`docs/`](docs/index.md), so an agent can
 read them offline.
 
 [Getting started](docs/getting-started/index.md) ·
+[Tutorial](docs/getting-started/tutorial.md) ·
 [Chrome: Web GUI and Fiori](docs/guides/chrome.md) ·
 [SAP GUI for Windows](docs/guides/sap-gui-windows.md) ·
 [Safety model](docs/concepts/safety.md) ·
 [MCP tools](docs/reference/tools.md) ·
+[Capabilities by method](docs/reference/capabilities.md) ·
+[SDK API](docs/reference/sdk.md) ·
 [Configuration](docs/reference/configuration.md) ·
 [CLI](docs/reference/cli.md) ·
 [FAQ](docs/faq.md) ·
