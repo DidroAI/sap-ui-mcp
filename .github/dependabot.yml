@@ -12,6 +12,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     # typescript stays on 6.x for the in-process JS compiler API used by workflow checks;
     # typescript-build tracks TypeScript 7 for tsc builds.
