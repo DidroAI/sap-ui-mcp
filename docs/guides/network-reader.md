@@ -220,9 +220,10 @@ the traffic, so SAP GUI's window must be on the screen.
 Each refusal says what to do instead.
 
 - `focus`, `f4`, `set` and `check` where their first click would press,
-  tick or open something: on a push button, a toolbar button, a tab, a
-  dropdown, a list line, or an element the reader cannot classify (`check`
-  only on checkboxes and radio buttons, `set` only on fields).
+  tick or open something: on a push button, a toolbar button, a tab, a list
+  line, or an element the reader cannot classify (`focus`, `f4` and `check`
+  are also refused on dropdowns; `check` works only on checkboxes and radio
+  buttons; `set` works on fields, editable cells, and dropdowns).
 - `scroll`, and `sap_look` with `rows` that would scroll, while values
   typed with `set` or boxes ticked with `check` have not reached SAP: a
   page key would send them. The view marks them `(typed, …)` and

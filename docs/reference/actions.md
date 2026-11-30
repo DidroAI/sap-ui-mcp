@@ -342,8 +342,10 @@ address after `#`, with parameters if needed.
 - Never a URL: the server sets the launchpad's hash, so the tab stays on
   its launchpad and its logon.
 - Navigation for the guard. `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` are
-  checked against the intent. An intent that carries a function code for a
-  transaction (`DYNP_OKCODE`) counts as a write.
+  checked against the intent (and, for `#Shell-startGUI?sap-ui2-tcode=...`,
+  against the decoded transaction code as well). An intent that carries a
+  function code or skip-first-screen parameter (`DYNP_OKCODE`, `okcode`,
+  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write.
 - When the user may not open the app, the answer holds the launchpad's
   error popup.
 - On any other surface it is refused: open a transaction with `okcode`.
@@ -358,13 +360,13 @@ address after `#`, with parameters if needed.
 | `key` | yes | yes | yes | its own key list |
 | `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes |
 | `check` | yes | checkboxes, radio buttons | yes, also rows | yes |
-| `combo` | yes | by the text shown | yes | yes |
+| `combo` | yes | cached value list by key or text (types when uncached) | yes | yes |
 | `okcode` | yes | yes | yes | in a Web GUI app inside the launchpad; elsewhere `/n<intent>` opens that app and `/n` the home page |
 | `f4` | yes | fields | fields, dropdowns | yes |
 | `focus` | yes | fields, grid rows, tree nodes | yes | no |
 | `dblclick` | yes (F2) | yes | yes | yes |
 | `tree` | yes | yes | yes | in a Web GUI app inside the launchpad |
-| `grid` | `double`, `select`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed |
+| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad |
 | `scroll` | up and down | up and down | up, down, sideways | tables and the page |
 | `open` | no | no | no | yes |
@@ -383,9 +385,10 @@ keyboard and the mouse, and refuses an action when it cannot be sure what
 the input does. Each refusal says what to do instead.
 
 - `focus`, `f4`, `set` and `check` where their first click would press,
-  tick or open something: on a push button, a toolbar button, a tab, a
-  dropdown, a list line, or an element the reader cannot classify. `check`
-  works only on checkboxes and radio buttons, `set` only on fields.
+  tick or open something: on a push button, a toolbar button, a tab, a list
+  line, or an element the reader cannot classify (`focus`, `f4` and `check`
+  are also refused on dropdowns; `check` works only on checkboxes and radio
+  buttons; `set` works on fields, editable cells, and dropdowns).
 - `scroll`, and `sap_look` with `rows` that would scroll, while values typed
   with `set` or boxes ticked with `check` have not reached SAP: a page key
   would send them.

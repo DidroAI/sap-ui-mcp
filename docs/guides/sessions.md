@@ -94,8 +94,8 @@ number of tabs open does not tell whether SAP will refuse
 - How many sessions a logon may have is SAP's setting, often six; a
   browser's tab count does not tell.
 - Fiori has no `newSession`.
-- With the network reader, every connection goes through the server's
-  local SAProuter; a second session of a logon comes with `/o`
+- With the network reader, every connection goes through the shared
+  background DIAG router; a second session of a logon comes with `/o`
   ([Network reader](network-reader.md)).
 - What each method supports, with the tests and dated checks behind it:
   [Capabilities by method](../reference/capabilities.md#new-sessions).

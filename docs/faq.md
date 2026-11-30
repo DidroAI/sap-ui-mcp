@@ -233,8 +233,11 @@ or a container), or the Chrome binary cannot run there (on Ubuntu 23.10 and
 later, a Chromium that is not installed as a package may refuse to start
 without a sandbox profile).
 
-**Fix.** Run the command it prints to see Chrome's own error. Use a
-machine with a desktop, or a Chrome installed from Google's package.
+**Fix.** Run the command it prints to see Chrome's own error. On a machine
+without a desktop (a server or container), set `SAP_CHROME_HEADLESS=on` and
+`SAP_CHROME_INSPECT` so Chromium runs headless and you can log on through
+`chrome://inspect` ([Docker](guides/docker.md#log-on)), or use a Chrome
+installed from Google's package on a desktop.
 
 ### Chrome extension: no extension connected
 

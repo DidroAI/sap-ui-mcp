@@ -41,14 +41,17 @@ agent it finds. To limit it, pass `--agent <ids>` (see
 [CLI commands](reference/cli.md)). Its "Next" lines say which apps to
 restart; pass them on.
 
-If the user works in their everyday Chrome through the UI Automation for
-SAP extension, run `npx -y sap-ui-automation setup --extension` instead.
+If the user works in their everyday Chrome through the SAP UI MCP
+extension, run `npx -y sap-ui-automation setup --extension` instead.
 
 ## 3. Run doctor
 
 ```sh
 npx -y sap-ui-automation doctor
 ```
+
+(Pass `--extension` when checking the Chrome extension route:
+`npx -y sap-ui-automation doctor --extension`.)
 
 It prints one block per area, with a line per check (`✓` passed, `✗`
 failed, `–` not checked). Then the `Route` block (`Routes` on Windows): how

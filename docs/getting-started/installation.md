@@ -106,7 +106,9 @@ server with `SAP_WRITE` from your environment (default `on`). Its files:
 [`.claude-plugin/plugin.json`](https://github.com/DidroAI/sap-ui-mcp/blob/main/.claude-plugin/plugin.json),
 [`.mcp.json`](https://github.com/DidroAI/sap-ui-mcp/blob/main/.mcp.json),
 [`skills/sap-ui-automation`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation/SKILL.md),
-[`skills/sap-ui-automation-cli`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation-cli/SKILL.md).
+[`skills/sap-ui-automation-cli`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation-cli/SKILL.md),
+[`skills/sap-ui-automation-setup`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-automation-setup/SKILL.md),
+[`skills/sap-ui-workflow-authoring`](https://github.com/DidroAI/sap-ui-mcp/blob/main/skills/sap-ui-workflow-authoring/SKILL.md).
 
 ## Claude Desktop
 
@@ -192,9 +194,9 @@ destructive, so Codex asks before each call.
 
 ## Cursor
 
-<a href="https://cursor.com/install-mcp?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19%3D%3D"><img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Add sap-ui-automation MCP server to Cursor" height="32"></a>
+**[Add `sap-ui-automation` to Cursor ↗](https://cursor.com/install-mcp?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19%3D%3D)**
 
-The button opens Cursor and asks you to confirm. Its link is
+The link opens Cursor and asks you to confirm. Its deeplink is
 `cursor://anysphere.cursor-deeplink/mcp/install?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19==`,
 where `config` is the base64 of `{"command":"npx","args":["-y","sap-ui-automation"]}`.
 
@@ -220,10 +222,9 @@ installs the server with the default, `on`.
 
 ## VS Code (GitHub Copilot)
 
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_sap--ui--automation-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522sap-ui-automation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522sap-ui-automation%2522%255D%257D)
-[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_sap--ui--automation-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522sap-ui-automation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522sap-ui-automation%2522%255D%257D)
+**[Install in VS Code ↗](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522sap-ui-automation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522sap-ui-automation%2522%255D%257D)** · **[Install in VS Code Insiders ↗](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522sap-ui-automation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522sap-ui-automation%2522%255D%257D)**
 
-The button opens the server's details in VS Code to review before you
+The link opens the server's details in VS Code to review before you
 install. Recent VS Code versions recommend the **Copilot user file** for a
 server you want in every workspace: `~/.copilot/mcp-config.json` (or
 `$COPILOT_HOME/mcp-config.json`), which the Copilot CLI reads too. For a
@@ -354,16 +355,3 @@ commands, the logon and volumes: [Docker](../guides/docker.md).
 Next: [Your first session](first-session.md). Ready-made snippets and example
 prompts for each client are in
 [examples/clients](https://github.com/DidroAI/sap-ui-mcp/tree/main/examples/clients).
-
-## Badges for the README
-
-```md
-[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19%3D%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_sap--ui--automation-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522sap-ui-automation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522sap-ui-automation%2522%255D%257D)
-[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_sap--ui--automation-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522sap-ui-automation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522sap-ui-automation%2522%255D%257D)
-[![Claude Desktop extension](https://img.shields.io/badge/Claude_Desktop-Download_.mcpb-D97757?style=flat-square&logo=claude&logoColor=white)](https://github.com/DidroAI/sap-ui-mcp/releases/latest/download/sap-ui-automation.mcpb)
-```
-
-GitHub does not follow `cursor://` or `vscode:` links in a README, so the
-badges use the HTTPS forms: `cursor.com/install-mcp` and VS Code's
-`vscode.dev/redirect` wrapper, both of which hand over to the editor.

@@ -198,8 +198,7 @@ actions it sends through the SDK go through the guard, under the server's
 `SAP_WRITE` and transaction lists. Text on an SAP screen can try to steer
 what the agent writes.
 Turn it on only where you would let the agent's author run scripts on that
-machine. See
-[Code tools](guides/record-replay.md#code-tools-sap-workflow-save-and-sap-workflow-run).
+machine. See [Reusable workflows](guides/workflows.md).
 
 With `on`, the server adds no question of its own: the MCP client's
 approval of each `sap_act` call is the only one, and it covers every call,

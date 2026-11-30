@@ -79,7 +79,7 @@ Rules: never type, ask for or store an SAP password, and never log on to SAP for
 1. Check node -v is 22 or later; if not, tell me how to install it and stop.
 2. Ask me to add the SAP UI MCP extension to Chrome: https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn and wait.
 3. Run npx -y sap-ui-automation setup --extension --dry-run, show me the result, then run it without --dry-run. Tell me to restart Chrome once, then to click the extension's icon, click Pair and add my SAP systems, and wait.
-4. From here on, run commands with the environment variable SAP_BROWSER=extension (in the syntax of my shell). Run npx -y sap-ui-automation doctor. For each ✗, tell me what to do (the → line says it), wait, and run it again.
+4. Run `npx -y sap-ui-automation doctor --extension`. For each ✗, tell me what to do (the → line says it), wait, and run it again.
 5. Ask me to open an SAP screen, then run npx -y sap-ui-automation sessions. Verify the intended session with me if several match. Run npx -y sap-ui-automation look --session "<verified-id>" --print with its actual ID, and describe the screen in three lines.
 6. Report in at most ten lines: the version, the agents setup changed, each doctor area (✓ or ✗) and what is left for me, whether I must restart an agent, and the effective write setting.
 ```
@@ -159,8 +159,10 @@ harness and raw results are not public yet.
   the extension logs on; the agent never sees one.
 - **Parallel sessions** across systems and users.
 - **A side panel** shows each step the agent takes.
-- **Record and replay.** Record a run, replay it as a test with no model
-  ([guide](docs/guides/record-replay.md)).
+- **Record, replay and reusable workflows.** Record a run, replay it as a
+  test with no model ([guide](docs/guides/record-replay.md)), or save
+  reviewed runs as parameterised TypeScript workflows
+  ([workflows](docs/guides/workflows.md)).
 - **Any MCP client**, plus a [CLI](docs/guides/cli-for-agents.md) for
   agents without MCP and an [SDK](docs/guides/sdk-tests.md) for tests.
 - **SAP GUI for Windows** by scripting, on par with Web GUI, and an
@@ -182,10 +184,10 @@ harness and raw results are not public yet.
 Web GUI and Fiori also run in [Docker](docs/guides/docker.md), with a
 headless Chromium.
 
-Version 0.5: it works on real ECC and S/4HANA systems, but parts are
-young. Record and replay are checked live on Web GUI only. Not supported:
-SAP GUI for Java, Firefox, Safari, SNC-encrypted connections with the
-network reader.
+Version 0.6: it works on real ECC and S/4HANA systems, but parts are
+young. Record and replay are checked live on Web GUI and SAP GUI for Windows
+(scripting and network reader). Not supported: SAP GUI for Java, Firefox,
+Safari, SNC-encrypted connections with the network reader.
 
 ## Without MCP, and for tests
 
@@ -215,7 +217,9 @@ read them offline.
 [Getting started](docs/getting-started/index.md) ·
 [Tutorial](docs/getting-started/tutorial.md) ·
 [Chrome: Web GUI and Fiori](docs/guides/chrome.md) ·
+[Docker](docs/guides/docker.md) ·
 [SAP GUI for Windows](docs/guides/sap-gui-windows.md) ·
+[Reusable workflows](docs/guides/workflows.md) ·
 [Safety model](docs/concepts/safety.md) ·
 [MCP tools](docs/reference/tools.md) ·
 [Capabilities by method](docs/reference/capabilities.md) ·

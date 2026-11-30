@@ -117,8 +117,9 @@ args = ["run", "-i", "--rm", "--init",
 code --add-mcp '{"name":"sap-ui-automation","type":"stdio","command":"docker","args":["run","-i","--rm","--init","-p","127.0.0.1:9222:9222","-e","SAP_CHROME_INSPECT=0.0.0.0:9222","-e","SAP_START_URL=https://sap.example.com/sap/bc/gui/sap/its/webgui","ghcr.io/didroai/sap-ui-mcp"]}'
 ```
 
-Or in `.vscode/mcp.json`, under `"servers"`, the same entry with
-`"type": "stdio"`.
+Or add the same `docker` entry to `~/.copilot/mcp-config.json` under
+`"mcpServers"` (recommended for new setups) or `.vscode/mcp.json` under
+`"servers"`, with `"type": "stdio"`.
 
 ### Two agents at once
 

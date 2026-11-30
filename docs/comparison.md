@@ -78,7 +78,9 @@ What this server does that these READMEs do not describe, in one place:
 What some of them do that this server does not: log on to SAP GUI for
 Windows from credentials in a file or environment variables (Hochfrequenz,
 jduncan8142, mario-andreschak, sapient-mcp, piyushsteelcase-design), run
-agent-written scripts in one call (Hochfrequenz `sap_run_script`),
+unreviewed agent scripts in one call by default (Hochfrequenz `sap_run_script`;
+this server keeps reusable TypeScript workflows off by default behind
+`SAP_CODE_TOOLS=on` and checks them before saving and running),
 transaction-specific tools (Hochfrequenz), an audit log (kts982), Robot
 Framework output (sapient-mcp).
 
@@ -90,8 +92,9 @@ list keeps a wider catalogue of SAP MCP servers.
 These are a different category: test-automation suites for test teams,
 with their own test repositories, scanners or recorders, test data
 management and reporting, most of them licensed. This server is an MCP
-server for an agent working in open SAP sessions; its record and replay is
-a prototype that overlaps with a small part of what these suites do.
+server for an agent working in open SAP sessions, paired with recording,
+replay, a TypeScript SDK, a test runner and exports that cover a focused
+slice of what these suites do.
 
 | Tool | What it is (from its public docs) | Overlap with this server |
 | --- | --- | --- |

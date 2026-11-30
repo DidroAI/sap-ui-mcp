@@ -82,8 +82,12 @@ home).
 `SAP_ALLOW_LOGOFF` decides on them.
 
 On Fiori the "transaction" is the app's intent (such as
-`SalesOrder-display`), and the lists compare against that; a Web GUI app
-inside the launchpad is not checked by its transaction code.
+`SalesOrder-display`), and the lists compare against that. When `open`
+starts a Web GUI transaction through `#Shell-startGUI?sap-ui2-tcode=...`,
+the lists also check the decoded transaction code (an allow list must allow
+both `Shell-startGUI` and the transaction). Once a Web GUI app is already
+open inside the launchpad, its inner screen transaction is not reported to
+the lists separately.
 
 ## The command field
 

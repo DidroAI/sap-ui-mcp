@@ -161,7 +161,7 @@ install` again and click the reload arrow on the extension's card.
    and names the ones it cannot change (Claude Code's, Goose's) with what
    to do ([details](../reference/cli.md#extension-and-an-entry-that-is-already-there)).
    Then restart the agent app.
-4. Check: `SAP_BROWSER=extension npx -y sap-ui-automation doctor`. It waits
+4. Check: `npx -y sap-ui-automation doctor --extension`. It waits
    up to 35 seconds for the extension to connect.
 
 The agent then also has `sap_systems` (your registered systems) and
@@ -173,6 +173,8 @@ The side panel shows what the agent does in SAP, step by step. While the
 server works in a tab, Chrome shows
 "SAP UI MCP started debugging this browser". Clicking **Cancel**
 there stops the sharing until you click **Share again** in the side panel.
+
+![The SAP UI MCP Chrome extension side panel showing live actions and the read-only guard](/assets/side-panel.png)
 `npx -y sap-ui-automation extension uninstall` removes the helper, the
 saved passwords and the copied folder. See
 [extension/README.md](https://github.com/DidroAI/sap-ui-mcp/blob/main/extension/README.md)
@@ -269,7 +271,10 @@ so in a popup, and the answer holds it.
 - SAP's messages appear as toasts and popovers, not in a status bar.
 - A Web GUI app opened inside the launchpad is read and driven like Web
   GUI, inside the Fiori tab; `okcode`, `tree`, `grid` and `toolbar` work
-  there. The transaction lists do not check it by its transaction code.
+  there. Starting one with `open` (`#Shell-startGUI?sap-ui2-tcode=...`) is
+  checked by both `Shell-startGUI` and the transaction code; once open, its
+  inner screen transaction is not reported to the transaction lists
+  separately.
 - In a draft-enabled app, typing into a field saves the draft on the
   server at once. The guard does not count that as a write; activating the
   draft (Save, Create) is one.

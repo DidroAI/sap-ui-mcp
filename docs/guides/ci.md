@@ -26,8 +26,8 @@ attach to an SAP session that is open and logged on. A CI runner needs
 one:
 
 - **Web GUI or Fiori:** a Chrome with an SAP tab, logged on, that the
-  server can reach: the SAP window it starts (`SAP_BROWSER=launch`, on a
-  runner where someone logged on once and the profile keeps the logon), or
+  server can reach: the SAP window it starts (`SAP_BROWSER=launch`, kept
+  open or on a runner whose SSO logs on automatically), or
   a Chrome started with a debugging port (`SAP_CHROME_CDP`, see
   [Chrome](chrome.md#a-chrome-started-with-a-debugging-port)). On a runner
   with no screen, the SAP window runs headless (`SAP_CHROME_HEADLESS=on`)
