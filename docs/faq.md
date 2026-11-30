@@ -124,40 +124,69 @@ use Web GUI or Fiori in Chrome, which work everywhere.
 ## Troubleshooting: the network reader
 
 On Windows the network reader runs next to SAP GUI scripting by default.
-`doctor` checks both and is ready when one of them works: a ✗ here does
-not matter while scripting sees your session, unless you set
-`SAP_GUI_METHOD=diag`.
+On a Remote Desktop, Citrix or SSH session it starts only with `SAP_DIAG_PORT`
+or `SAP_GUI_METHOD=diag`, and `doctor` says so. `doctor` checks both and
+is ready when one of them works: a ✗ here does not matter while scripting
+sees your session and no SAP Logon entry is routed to the router's port,
+unless you set `SAP_GUI_METHOD=diag`.
 
 ### DIAG router
 
-**Symptom.** `✗ DIAG router: <error>` with `→ Port 3298 is taken: set
-SAP_DIAG_PORT to a free port.`
+**Symptom.** `✗ DIAG router: <error>` with `→ Port 3298 is taken by
+another program or another user's server: …`
 
-**Cause.** Another program, or another copy of the server, listens on the
-router's port.
+**Cause.** Another program, or another user's server, listens on the
+router's port. Servers of the same user share one router and never compete
+for it. It matters once a SAP Logon entry is routed to `127.0.0.1:3298`:
+SAP GUI's traffic, logon included, then goes to that program.
 
 **Fix.** Set `SAP_DIAG_PORT` to a free port, and use that port in the SAP
-Logon entry. Only one server at a time can own the port: an MCP client and
-`doctor` started side by side compete for it.
+Logon entry before you log on.
+
+### DIAG router: the shared router is not running
+
+**Symptom.** `✗ DIAG router: the shared router is not running: ...`.
+
+**Cause.** The router process could not start (it runs as a background
+process of its own).
+
+**Fix.** Run `npx -y sap-ui-automation diag-router run` in a terminal to
+see why, and read its log (the path is in the message). As a workaround,
+`SAP_DIAG_ROUTER=process` runs the router inside the server; its logons
+then end with the server.
 
 ### SAP GUI connections: none through the router yet
 
 **Symptom.** `✗ SAP GUI connections: none through the router yet`.
 
-**Cause.** No SAP GUI connection goes through the server's router. The
-connection entry does not name it, or you logged on before the server was
-running.
+**Cause.** No SAP GUI connection goes through the DIAG router. The
+connection entry does not name it, or you logged on before the router was
+running (it starts with the first server, or with
+`sap-ui-automation diag-router start`; on a Remote Desktop, Citrix or SSH
+session, servers in `auto` start it only with `SAP_DIAG_PORT` set).
 
 **Fix.** In SAP Logon, edit the connection entry: put
 `/H/127.0.0.1/S/3298` (or your `SAP_DIAG_PORT`) at the start of its
 SAProuter string, before your company's router if there is one. Start the
-server first, then log on again. Connections encrypted with SNC cannot be
-read.
+server (or the router) first, then log on again. Connections encrypted with
+SNC cannot be read.
+
+### SAP GUI connections to read
+
+**Symptom.** `✗ SAP GUI connections to read: connection N ...: more than 64
+MB of traffic since its logon`.
+
+**Cause.** The router keeps the last 64 MB of each connection for readers
+that attach later. A reader needs a connection from its logon on, so a
+server started after that much traffic cannot read it. Servers attached
+before go on reading it.
+
+**Fix.** Log on again in SAP GUI.
 
 ### DIAG decoding: SNC
 
 **Symptom.** `✗ DIAG decoding: ...` with `→ The connection is encrypted
-with SNC, which the DIAG method cannot read.`
+with SNC, which the DIAG method cannot read (not supported).`
 
 **Cause.** The connection uses SNC encryption.
 
@@ -172,7 +201,7 @@ read are listed on this line too; they do not fail the check.
 **Cause.** A route was refused (the connection entry's SAProuter string
 does not lead on from this router), or the capture folder
 (`SAP_DIAG_CAPTURE`) cannot be written. The same messages go to the
-server's log (stderr).
+router's log and to the log (stderr) of each server reading through it.
 
 **Fix.** Check the SAProuter string of the connection entry, or the
 capture folder. SAP GUI's connection is kept even when the reader fails.

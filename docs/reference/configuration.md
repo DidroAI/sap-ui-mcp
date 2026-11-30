@@ -37,7 +37,7 @@ Lists are separated by commas or spaces and are not case-sensitive.
 | Variable | Default | Values | Effect |
 | --- | --- | --- | --- |
 | `SAP_SURFACES` | `sapgui,webgui,fiori` on Windows, `webgui,fiori` elsewhere | any of `sapgui`, `webgui`, `fiori` | which kinds of session to look for, in any case |
-| `SAP_GUI_METHOD` | `auto` | `auto`, `scripting`, `diag` | how SAP GUI for Windows is read. `auto`: both SAP GUI scripting and the network reader (experimental) run, and the agent works in whichever session it needs. `scripting` or `diag`: only that one, for setups where nobody watches the agent. Any other value is an error at start. See [Network reader](../guides/network-reader.md) |
+| `SAP_GUI_METHOD` | `auto` | `auto`, `scripting`, `diag` | how SAP GUI for Windows is read. `auto`: both SAP GUI scripting and the network reader (experimental) run, and the agent works in whichever session it needs; on a Remote Desktop, Citrix or SSH session the network reader runs only with `SAP_DIAG_PORT` set. `scripting` or `diag`: only that one, for setups where nobody watches the agent. Any other value is an error at start. See [Network reader](../guides/network-reader.md) |
 | `SAP_CHROME_CDP` | none | `http://127.0.0.1:9333` | a Chrome DevTools endpoint (`http`, `https`, `ws` or `wss`). When set, it wins over `SAP_BROWSER` and nothing else is tried. An `http` or `ws` endpoint named by a host name (`http://host.docker.internal:9333`) is looked up and asked at its address, since Chrome answers only to an IP address or `localhost`. See [Chrome](../guides/chrome.md#a-chrome-started-with-a-debugging-port) |
 | `SAP_BROWSER` | `launch` | `launch`, `attach`, `extension` | `launch`: the server starts Google Chrome with a profile of its own (the SAP window) and looks only at its tabs. `attach`: your running Chrome or Edge, with remote debugging allowed in `chrome://inspect`. `extension`: your everyday Chrome through the SAP UI MCP extension. `SAP_CHROME_CDP` wins over it. See [Choose a browser mode](../guides/chrome.md#choose-a-browser-mode) |
 | `SAP_CHROME_PATH` | found: Google Chrome in the usual places (on Linux also Chromium) | a program file | `launch`: the Chrome to start |
@@ -53,11 +53,14 @@ Lists are separated by commas or spaces and are not case-sensitive.
 ## Network reader
 
 These apply when the network reader runs: with `SAP_GUI_METHOD` unset
-(`auto`) or `diag`, on Windows.
+(`auto`) or `diag`, on Windows. On a machine several people log on to, give
+each user their own `SAP_DIAG_PORT`.
 
 | Variable | Default | Values | Effect |
 | --- | --- | --- | --- |
 | `SAP_DIAG_PORT` | `3298` | a port | where the local SAProuter listens, on `127.0.0.1`. Put `/H/127.0.0.1/S/<port>` at the start of the connection's SAProuter string in SAP Logon |
+| `SAP_DIAG_IDLE` | `30` | minutes, `0` | how long the shared DIAG router waits with no SAP GUI connection and no reader before it exits. It never exits while a connection goes through it. `0`: it never exits by itself |
+| `SAP_DIAG_ROUTER` | `shared` | `shared`, `process` | `shared`: one router per user and port, a background process that outlives the servers that read through it (`sap-ui-automation diag-router status\|start\|stop`). `process`: the router runs inside the server, and its logons end with the server |
 | `SAP_DIAG_CELL` | from the traffic | `cw,ch[,x0,y0]` | the pixel size of SAP GUI's character cell, and the offset of the first one in the screen area. Set it when clicks miss on a theme or a display scaling. `cw` at least 3, `ch` at least 6 |
 | `SAP_DIAG_REQUEST_MS` | `3000` | milliseconds | how long to wait for SAP GUI to send a request after a key or a click, before the answer says the input may have missed |
 | `SAP_DIAG_QUIET_MS` | `60` | milliseconds | how long the traffic must be quiet after SAP's answer before an action ends |

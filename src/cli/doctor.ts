@@ -11,6 +11,7 @@
 import { homedir } from "node:os";
 import type { DoctorCheck, Surface } from "../core/types.js";
 import { probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMode, writesBlock } from "./route.js";
+import { diagNotStarted, type SessionProbe } from "../sapgui-diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
   webgui: "Chrome: Web GUI and Fiori",
@@ -33,6 +34,8 @@ export interface DoctorOptions {
   windowStatus?: Parameters<typeof probeRoute>[2]["windowStatus"];
   /** Shown as ~ in paths. Default: the user's home folder. */
   home?: string;
+  /** How this process's Windows session is told (tests). Default: tasklist. */
+  session?: SessionProbe;
 }
 
 /**
@@ -105,6 +108,9 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
     out.push("");
   }
   if (platform !== "win32" && !areas.has(gui)) out.push(gui, "  – not checked: it runs only on Windows (Web GUI and Fiori work here)", "");
+  // Left out on a machine several people use (surfaces.ts), decided the same way: said, so that nobody looks for it.
+  const skipped = platform === "win32" && areas.has(gui) && !areas.has(diag) ? diagNotStarted(env, { platform, ...(options.session ? { session: options.session } : {}) }) : undefined;
+  if (skipped) out.push(diag, `  – not started: ${skipped}`, "");
 
   if (routes.length) out.push(...routeBlock(routes.map((r) => ({ ...r, next: short(r.next), ...(r.found ? { found: short(r.found) } : {}) })), { steps: true, shown }), "");
   // This process's environment: an agent's MCP entry (or its client) sets its own.

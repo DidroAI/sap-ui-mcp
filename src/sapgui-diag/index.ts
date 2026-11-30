@@ -27,11 +27,7 @@
  * The actions are planned in plan.ts and wait for SAP's answer in the
  * traffic (traffic.ts); pixels and windows are in geometry.ts.
  */
-import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import type { Server } from "node:net";
-import { userInfo } from "node:os";
-import { join } from "node:path";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { actWord, CLOSES_SESSIONS, commitCode, commitWord, displayScreen, isLogonScreen, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
@@ -42,12 +38,17 @@ import type { Transport } from "../sapgui/facts.js";
 import { vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
 import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarKey, untypedKey } from "./plan.js";
-import { type Hop, startRouter } from "./router.js";
+import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
+import { diagPort, listenFix } from "./port.js";
+import type { Hop, Tap } from "./router.js";
+import { askRouter, clientName, healthLine, routerAddress, routerChecks, routerIdleMs, type RouterLink, RouterLink as Link, routerMode, type RouterStatus, SNC_FIX, type SpawnRouter } from "./shared.js";
 import { lookControl } from "./rows.js";
 import { MAYBE_REQUEST_MS, Traffic, type WaitOptions, waitNote, waitOptions } from "./traffic.js";
 import { fileURLToPath } from "node:url";
 
 export { cellPoint } from "./geometry.js";
+export { CAPTURE_WARNING, Capture } from "./hub.js";
+export { diagPort } from "./port.js";
 
 const PREFIX = "sapgui:diag:";
 export const INPUT_SCRIPT = fileURLToPath(new URL("./ps/input-host.ps1", import.meta.url));
@@ -1340,19 +1341,12 @@ function describe(c: Connection, mode: number, s: DiagScreen): SessionInfo {
 /** What the decoders of the open connections could not read: lost traffic, encrypted messages, unknown items. Undefined when there is no connection. */
 export function decodingCheck(conns: { decoder: DiagDecoder }[]): DoctorCheck | undefined {
   if (!conns.length) return undefined;
-  let lost = 0;
-  let losses = 0;
-  const notes = new Map<string, number>();
-  for (const c of conns) {
-    lost += c.decoder.lostBytes;
-    losses += c.decoder.losses;
-    for (const [k, n] of c.decoder.notes) notes.set(k, (notes.get(k) ?? 0) + n);
-  }
-  const top = [...notes].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${k} (${n})`);
-  const parts = [losses ? `${lost} bytes lost or garbled in transit, ${losses} time(s): the decoder found its place again` : "no traffic lost", notes.size ? `${[...notes.values()].reduce((a, b) => a + b, 0)} note(s) on what was not read: ${top.join("; ")}${notes.size > 5 ? "; …" : ""}` : "everything read"];
-  const snc = [...notes.keys()].some((k) => k.startsWith("encrypted message"));
-  if (snc) return { ok: false, check: "DIAG decoding", detail: parts.join("; "), fix: "The connection is encrypted with SNC, which the DIAG method cannot read. Use a connection entry without SNC, or another method." };
-  return { ok: true, check: "DIAG decoding", detail: parts.join("; ") };
+  return healthCheck(healthOf(conns.map((c) => c.decoder)));
+}
+
+function healthCheck(h: DecodeHealth): DoctorCheck {
+  const detail = healthLine(h);
+  return h.snc ? { ok: false, check: "DIAG decoding", detail, fix: SNC_FIX } : { ok: true, check: "DIAG decoding", detail };
 }
 
 export interface DiagSurfaceOptions {
@@ -1360,96 +1354,36 @@ export interface DiagSurfaceOptions {
   transport?: Transport;
   /** Where the router's messages go (a route refused, reading the traffic failed); stderr when not given. */
   log?: (m: string) => void;
+  /** The shared router (default; SAP_DIAG_ROUTER), or one in this process ("process"), whose logons end with it. */
+  router?: "shared" | "process";
+  /** The shared router: this reader's name in its status (default: from the command line). */
+  client?: string;
+  /** The shared router: how to start it when none runs (default: detached, router-main). */
+  spawn?: SpawnRouter;
+  /** The shared router: how long it may take to start. */
+  startTimeoutMs?: number;
 }
+
+/** The DIAG surface: `router` is the router of this process ("process"), `link` the link to the shared one. */
+export type DiagSurface = Surface & { router?: Promise<Server>; link?: RouterLink };
 
 /** The server's log: stderr, since stdout carries the MCP protocol. */
 const stderrLog = (m: string): void => {
   process.stderr.write(`sap-ui-automation DIAG router: ${m}\n`);
 };
 
-/** The most router messages doctor shows. */
-const KEPT_EVENTS = 5;
+/** The longest a look waits for the shared router's connections to be read whole (a long logon is a lot of traffic). */
+const SYNC_MS = 20_000;
 
-/** Said whenever a capture is on: the files hold the logon. */
-export const CAPTURE_WARNING = "SAP_DIAG_CAPTURE is on: its files hold the raw SAP traffic, including the logon (user and password). Keep them private, delete them when done, and unset SAP_DIAG_CAPTURE.";
-
-/** Windows ignores the file mode: gives the file to the current user alone with icacls. */
-function restrictOnWindows(file: string): void {
-  if (process.platform !== "win32") return;
-  execFileSync("icacls", [file, "/inheritance:r", "/grant:r", `${userInfo().username}:F`], { stdio: "ignore", timeout: 10_000, windowsHide: true });
+/** Resolves with p, or after ms. */
+function within(p: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise((r) => (timer = setTimeout(r, ms)))]).then(() => clearTimeout(timer));
 }
 
-/**
- * SAP_DIAG_CAPTURE=<folder>: a copy of the raw traffic, to debug the
- * decoder. Opt-in; it holds SAP data and the logon, so the file is made
- * readable by its owner only: mode 0600, and on Windows an icacls grant to
- * the current user alone. If that fails the capture goes on and `warning`
- * says so. A capture that fails is stopped and said (`failed`), never the
- * decoding nor the logon.
- */
-export class Capture {
-  failed: string | undefined;
-  warning: string | undefined;
-  private file: string | undefined;
+const MB = (n: number) => `${Math.round(n / (1 << 20))} MB`;
 
-  constructor(folder: string | undefined, name: string, restrict: (file: string) => void = restrictOnWindows) {
-    if (!folder) return;
-    try {
-      mkdirSync(folder, { recursive: true });
-      this.file = join(folder, name);
-      writeFileSync(this.file, Buffer.alloc(0), { mode: 0o600, flag: "wx" });
-    } catch (e) {
-      this.stop(e);
-      return;
-    }
-    try {
-      restrict(this.file);
-    } catch (e) {
-      this.warning = `the capture file ${this.file} could not be made private to this user (${(e as Error).message}): other users of this machine may read the logon in it`;
-    }
-  }
-
-  get on(): boolean {
-    return this.file !== undefined;
-  }
-
-  write(dir: 0 | 1, chunk: Buffer): void {
-    if (!this.file) return;
-    try {
-      const head = Buffer.alloc(13);
-      head[0] = dir;
-      head.writeDoubleLE(Date.now() / 1000, 1);
-      head.writeUInt32LE(chunk.length, 9);
-      appendFileSync(this.file, Buffer.concat([head, chunk]), { mode: 0o600 });
-    } catch (e) {
-      this.stop(e);
-    }
-  }
-
-  private stop(e: unknown): void {
-    this.failed = `the capture (SAP_DIAG_CAPTURE) failed and was stopped; reading goes on: ${(e as Error).message}`;
-    this.file = undefined;
-  }
-}
-
-/** SAP_DIAG_PORT as a port number. Unset or empty is 3298. */
-export function diagPort(value: string | undefined): number {
-  const v = (value ?? "").trim();
-  if (!v) return 3298;
-  const n = Number(v);
-  if (!/^\d+$/.test(v) || n < 1 || n > 65535) throw new Error(`SAP_DIAG_PORT is "${value}": it must be a port number from 1 to 65535`);
-  return n;
-}
-
-/** What to do about a router that could not listen. */
-function listenFix(e: unknown, port: number): string {
-  const code = (e as NodeJS.ErrnoException).code;
-  if (code === "EADDRINUSE") return `Port ${port} is taken: set SAP_DIAG_PORT to a free port.`;
-  if (code === "EACCES") return `Port ${port} is not allowed for this user: set SAP_DIAG_PORT to another port.`;
-  return "Set SAP_DIAG_PORT to a free port number from 1 to 65535 (default 3298).";
-}
-
-export function sapguiDiagSurface(env: Record<string, string | undefined>, options: DiagSurfaceOptions = {}): Surface & { router: Promise<Server> } {
+export function sapguiDiagSurface(env: Record<string, string | undefined>, options: DiagSurfaceOptions = {}): DiagSurface {
   let port = 3298;
   let badPort: Error | undefined;
   try {
@@ -1457,74 +1391,132 @@ export function sapguiDiagSurface(env: Record<string, string | undefined>, optio
   } catch (e) {
     badPort = e as Error;
   }
+  const mode = options.router ?? routerMode(env);
   const conns: Connection[] = [];
   let n = 0;
-  // What the router said that went wrong (route refused, reading failed, capture failed), for doctor.
-  const events: string[] = [];
   const say = options.log ?? stderrLog;
-  const log = (m: string) => {
-    if (!m.startsWith("routed to ")) {
-      events.push(m);
-      if (events.length > KEPT_EVENTS) events.shift();
-    }
+  const tell = (m: string) => {
     try {
       say(m);
     } catch {
       // a log that fails never stops the traffic
     }
   };
-  if (env.SAP_DIAG_CAPTURE) log(CAPTURE_WARNING);
-  const router = badPort ? Promise.reject(badPort) : startRouter({
-    port,
-    log,
-    onConnection(target) {
-      const c: Connection = { n: n++, target, decoder: new DiagDecoder(), open: true, traffic: new Traffic(), steps: new Map(), typed: new Map(), messages: new Map() };
-      c.decoder.onScreen = (screen, mode) => {
-        c.steps.set(mode, (c.steps.get(mode) ?? 0) + 1);
-        if (screen.message?.text) {
-          const kept = (c.messages?.get(mode) ?? []).slice(-9);
-          kept.push({ step: c.steps.get(mode) ?? 0, line: statusLine(screen.message) });
-          c.messages?.set(mode, kept);
-        }
-        c.traffic.screen(mode);
-      };
-      c.decoder.onTrouble = (mode) => c.traffic.trouble(mode);
-      c.decoder.onServerMessage = (mode) => c.traffic.serverMessage(mode);
-      conns.push(c);
-      const capture = new Capture(env.SAP_DIAG_CAPTURE, `diag-${Date.now()}-${c.n}.bin`);
-      let said = false;
-      if (capture.warning) log(capture.warning);
-      const sayCapture = () => {
-        if (capture.failed && !said) {
-          said = true;
-          log(capture.failed);
-        }
-      };
-      sayCapture();
-      return {
-        data: (dir, chunk) => {
-          if (capture.on) {
-            capture.write(dir, chunk);
-            sayCapture();
-          }
-          // The tracker sees SAP GUI's requests before the decoder, and SAP's bytes before the screen they make.
-          if (dir === 0) c.traffic.client(chunk);
-          else c.traffic.server();
-          const t = performance.now();
-          c.decoder.push(dir, chunk);
-          c.traffic.decodeMs += performance.now() - t;
-        },
-        close: () => {
-          c.open = false;
-          c.traffic.closed();
-          // A closed connection is never listed again: let its screens go, so that memory does not grow with every logon.
-          const at = conns.indexOf(c);
-          if (at >= 0) conns.splice(at, 1);
-        },
-      };
+
+  /** A reader of one connection: its decoder and the waits' traffic. */
+  const reader = (target: Hop): Tap => {
+    const c: Connection = { n: n++, target, decoder: new DiagDecoder(), open: true, traffic: new Traffic(), steps: new Map(), typed: new Map(), messages: new Map() };
+    c.decoder.onScreen = (screen, mode) => {
+      c.steps.set(mode, (c.steps.get(mode) ?? 0) + 1);
+      if (screen.message?.text) {
+        const kept = (c.messages?.get(mode) ?? []).slice(-9);
+        kept.push({ step: c.steps.get(mode) ?? 0, line: statusLine(screen.message) });
+        c.messages?.set(mode, kept);
+      }
+      c.traffic.screen(mode);
+    };
+    c.decoder.onTrouble = (mode) => c.traffic.trouble(mode);
+    c.decoder.onServerMessage = (mode) => c.traffic.serverMessage(mode);
+    conns.push(c);
+    return {
+      data: (dir, chunk) => {
+        // The tracker sees SAP GUI's requests before the decoder, and SAP's bytes before the screen they make.
+        if (dir === 0) c.traffic.client(chunk);
+        else c.traffic.server();
+        const t = performance.now();
+        c.decoder.push(dir, chunk);
+        c.traffic.decodeMs += performance.now() - t;
+      },
+      close: () => {
+        c.open = false;
+        c.traffic.closed();
+        // A closed connection is never listed again: let its screens go, so that memory does not grow with every logon.
+        const at = conns.indexOf(c);
+        if (at >= 0) conns.splice(at, 1);
+      },
+    };
+  };
+
+  /** The readers, by the router's connection id; and what the shared router cannot give whole. */
+  const readers = new Map<number, Tap>();
+  const unreadable = new Map<number, HubOpen>();
+  /** Connections whose reading failed once: said once, as the router's relay does. */
+  const failed = new Set<number>();
+  const sub: HubSubscriber = {
+    open: (o) => {
+      if (o.replayable) readers.set(o.id, reader({ host: o.target.host, service: o.target.service, password: "" }));
+      else unreadable.set(o.id, o);
     },
-  });
-  router.catch(() => {});
+    data: (id, dir, chunk) => {
+      try {
+        readers.get(id)?.data(dir, chunk);
+      } catch (e) {
+        // A reader that fails loses that chunk, never the others' nor the link.
+        if (!failed.has(id)) tell(`reading the traffic failed (the connection goes on): ${(e as Error).message}`);
+        failed.add(id);
+      }
+    },
+    close: (id) => {
+      unreadable.delete(id);
+      failed.delete(id);
+      const r = readers.get(id);
+      if (!r) return;
+      readers.delete(id);
+      r.close();
+    },
+    ready: () => {},
+    lost: (id) => sub.close(id),
+    // In this process the hub logs itself; the shared router's messages are said here.
+    event: (m) => mode === "shared" && tell(m),
+    stopped: () => {
+      for (const id of [...readers.keys(), ...unreadable.keys()]) sub.close(id);
+    },
+  };
+
+  let hub: RouterHub | undefined;
+  let router: Promise<Server> | undefined;
+  let link: Link | undefined;
+  let address: ReturnType<typeof routerAddress> | undefined;
+  let noRouter: Error | undefined;
+  if (mode === "process") {
+    // Its one reader follows from the start: no history to keep.
+    hub = new RouterHub({ port, env, log: tell, historyLimit: 0 });
+    router = badPort ? Promise.reject(badPort) : hub.listen();
+    router.catch(() => {});
+    hub.subscribe(sub);
+  } else if (!badPort) {
+    try {
+      // A bad SAP_DIAG_IDLE is said here, not as a router that never starts.
+      routerIdleMs(env);
+      address = routerAddress(env, port);
+    } catch (e) {
+      noRouter = e as Error;
+    }
+    if (address) {
+      let warned = false;
+      link = new Link({
+        address,
+        env,
+        client: { name: options.client ?? clientName(), pid: process.pid },
+        handlers: {
+          ...sub,
+          attached: (s: RouterStatus) => {
+            // The router says again which connections it cannot give whole.
+            unreadable.clear();
+            if (s.capture && !warned) {
+              warned = true;
+              tell(CAPTURE_WARNING);
+            }
+          },
+        },
+        ...(options.spawn ? { spawn: options.spawn } : {}),
+        ...(options.startTimeoutMs ? { startTimeoutMs: options.startTimeoutMs } : {}),
+      });
+      // Started now, as a router in the server was: SAP GUI can log on before the first call.
+      void link.connect();
+    }
+  }
+
   let host: Transport | undefined = options.transport;
   const shared: DriverShared = {
     bound: new Map(),
@@ -1537,12 +1529,79 @@ export function sapguiDiagSurface(env: Record<string, string | undefined>, optio
     env,
   };
   const input = () => (host ??= new PsHost(env, { command: powershellExe(env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", INPUT_SCRIPT] }));
+
+  const connectionsFix = `In SAP Logon, edit the connection entry: put /H/127.0.0.1/S/${port} at the start of its SAProuter string, then log on again. Connections encrypted with SNC cannot be read.`;
+  const messagesFix = "A refused route is a connection entry whose SAProuter string does not lead on from this router; a failed capture is a folder that cannot be written (SAP_DIAG_CAPTURE).";
+
+  /** doctor with the router in this process. */
+  async function processChecks(): Promise<DoctorCheck[]> {
+    const checks: DoctorCheck[] = [];
+    try {
+      await router;
+      checks.push({ ok: true, check: "DIAG router", detail: `listening on 127.0.0.1:${port}, in this process (SAP_DIAG_ROUTER=process): its logons end with it` });
+    } catch (e) {
+      checks.push({ ok: false, check: "DIAG router", detail: (e as Error).message, fix: listenFix(e, port) });
+    }
+    const live = conns.filter((c) => c.open).length;
+    checks.push(live ? { ok: true, check: "SAP GUI connections", detail: `${live} through the router` } : { ok: false, check: "SAP GUI connections", detail: "none through the router yet", fix: connectionsFix });
+    const reading = decodingCheck(conns.filter((c) => c.open));
+    if (reading) checks.push(reading);
+    if (hub?.events.length) checks.push({ ok: false, check: "DIAG router messages", detail: hub.events.join("; "), fix: messagesFix });
+    return checks;
+  }
+
+  /** doctor with the shared router: its own status, so what other processes hold is seen too. */
+  async function sharedChecks(): Promise<DoctorCheck[]> {
+    if (badPort) return [{ ok: false, check: "DIAG router", detail: badPort.message, fix: listenFix(badPort, port) }];
+    if (!link || !address) return [{ ok: false, check: "DIAG router", detail: noRouter?.message ?? "no state directory", fix: /SAP_DIAG_IDLE/.test(noRouter?.message ?? "") ? "Set SAP_DIAG_IDLE to minutes (0: the router never exits by itself), or unset it (30)." : "Set SAP_CLI_STATE_DIR to a folder of your own, or SAP_DIAG_ROUTER=process to run the router inside the server (its logons then end with the server)." }];
+    await link.connect();
+    let status: RouterStatus | undefined;
+    let why = link.error;
+    try {
+      const r = await askRouter(address, { op: "status" });
+      if (r?.ok && "status" in r) status = r.status;
+      else if (r && !r.ok) why = r.error;
+    } catch (e) {
+      why = (e as Error).message;
+    }
+    if (!status)
+      return [
+        {
+          ok: false,
+          check: "DIAG router",
+          detail: `the shared router is not running: ${why ?? "it did not answer"}`,
+          fix: `Run "sap-ui-automation diag-router run" to see why it does not start (its log: ${address.logFile}). Or set SAP_DIAG_ROUTER=process to run the router inside the server; its logons then end with the server.`,
+        },
+      ];
+    const checks = routerChecks(status, { env, address });
+    const live = status.connections;
+    checks.push(
+      live.length
+        ? { ok: true, check: "SAP GUI connections", detail: `${live.length} through the router: ${live.map((c) => `${c.target}${c.system ? ` (${c.system}${c.client ? `/${c.client}` : ""})` : ""}`).join(", ")}` }
+        : { ok: false, check: "SAP GUI connections", detail: "none through the router yet", fix: connectionsFix },
+    );
+    const old = live.filter((c) => !c.replayable);
+    if (old.length)
+      checks.push({
+        ok: false,
+        check: "SAP GUI connections to read",
+        detail: `${old.map((c) => `connection ${c.id} to ${c.target}`).join(", ")}: more than ${MB(status.historyLimit)} of traffic since its logon, so a server that attaches now cannot read it (one attached before goes on)`,
+        fix: "Log on again in SAP GUI to read that logon from a new server.",
+      });
+    const health = live.flatMap((c) => (c.decoding ? [c.decoding] : []));
+    if (health.length) checks.push(healthCheck(mergeHealth(health)));
+    if (status.events.length) checks.push({ ok: false, check: "DIAG router messages", detail: status.events.join("; "), fix: messagesFix });
+    return checks;
+  }
+
   return {
     name: "sapgui",
     method: "diag",
-    router,
+    ...(router ? { router } : {}),
+    ...(link ? { link } : {}),
     async discover() {
-      await router.catch(() => undefined);
+      if (link) await within(link.connect(), SYNC_MS);
+      else await router?.catch(() => undefined);
       const out: SessionInfo[] = [];
       for (const c of conns) {
         if (!c.open) continue;
@@ -1556,29 +1615,16 @@ export function sapguiDiagSurface(env: Record<string, string | undefined>, optio
       if (!m || !c) throw new ActionError("This SAP GUI session is gone. Call sap_sessions to see what is open.");
       return new DiagDriver(info, c, Number(m[2]), input(), shared);
     },
-    async doctor(): Promise<DoctorCheck[]> {
-      const checks: DoctorCheck[] = [];
-      try {
-        await router;
-        checks.push({ ok: true, check: "DIAG router", detail: `listening on 127.0.0.1:${port}` });
-      } catch (e) {
-        checks.push({ ok: false, check: "DIAG router", detail: (e as Error).message, fix: listenFix(e, port) });
-      }
-      const live = conns.filter((c) => c.open).length;
-      checks.push(
-        live
-          ? { ok: true, check: "SAP GUI connections", detail: `${live} through the router` }
-          : { ok: false, check: "SAP GUI connections", detail: "none through the router yet", fix: `In SAP Logon, edit the connection entry: put /H/127.0.0.1/S/${port} at the start of its SAProuter string, then log on again. Connections encrypted with SNC cannot be read.` },
-      );
-      const reading = decodingCheck(conns.filter((c) => c.open));
-      if (reading) checks.push(reading);
-      if (events.length) checks.push({ ok: false, check: "DIAG router messages", detail: events.join("; "), fix: "A refused route is a connection entry whose SAProuter string does not lead on from this router; a failed capture is a folder that cannot be written (SAP_DIAG_CAPTURE)." });
-      return checks;
+    whenEmpty() {
+      if (link?.state === "failed") return `The DIAG router could not start (${link.error}). Run sap-ui-automation doctor.`;
+      if (unreadable.size) return `${unreadable.size} SAP GUI connection(s) go through the DIAG router but began too long ago for this server to read: log on again in SAP GUI.`;
+      return undefined;
     },
+    doctor: () => (mode === "process" ? processChecks() : sharedChecks()),
     async close() {
-      // Stops listening; the routed connections end with the process.
-      const server = await router.catch(() => undefined);
-      server?.close();
+      // The shared router and its logons go on; the router in this process stops listening, and its connections end with the process.
+      link?.close();
+      await hub?.close();
       await host?.close();
     },
   };

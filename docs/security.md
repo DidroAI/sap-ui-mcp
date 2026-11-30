@@ -56,17 +56,31 @@ To report a vulnerability, see
      │                       │                                   │
      │                       ├──▶ Chrome / Edge (DevTools, local)│──▶ SAP system (as today)
      │                       │                                   │
-     │                       └──▶ 127.0.0.1:3298 router ─────────│──▶ SAP system (diag method only)
+     │                       └──▶ DIAG router, 127.0.0.1:3298 ───│──▶ SAP system (Windows, unless SAP_GUI_METHOD=scripting)
      │                                                           │
      └──────────── screen content, screenshots ──────────────────│──▶ model provider chosen by the user
 ```
 
 The connection from SAP GUI or the browser to the SAP system is the one the
 user already has. The server adds no new path to SAP, except that SAP GUI's traffic passes
-through a relay inside the server on its way when a connection entry routes
-through it (the network reader). On Windows that relay listens on
-`127.0.0.1:3298` unless `SAP_GUI_METHOD=scripting`; it accepts connections
-from this machine only.
+through a relay on its way when a connection entry routes through it (the
+network reader). The relay, the DIAG router, is a background process of the
+user's own that the first server needing it starts; it outlives the servers
+so that a logon through it does not drop with a chat. On Windows it listens
+on `127.0.0.1:3298` unless `SAP_GUI_METHOD=scripting`; it accepts
+connections from this machine only, from any user or program on it, and
+relays to the next hop the route request names. On a Remote Desktop, Citrix
+or SSH session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag`.
+**Not protected against:** on a machine several people log on to,
+another user's SAP Logon entry routed to `127.0.0.1:3298` reaches whichever
+user's router holds the port, which reads that traffic, logon included.
+Give each user their own `SAP_DIAG_PORT` and SAP Logon entry, or use
+`SAP_GUI_METHOD=scripting`. Servers read through it over a local
+socket in the user's private state folder (on Windows a named pipe of a
+random name), with a token in a file only the user can read. That file also
+says where the router listens, so no other user can take its place. The router
+keeps up to 64 MB of each connection's traffic in memory, logon included,
+for a server that attaches later; it writes none of it to disk.
 
 ## Data flows
 
@@ -76,7 +90,8 @@ from this machine only.
 | Chrome or Edge | server | the content of SAP tabs (Web GUI, Fiori) | Chrome DevTools protocol on the local endpoint the browser announces, or the one named in `SAP_CHROME_CDP` | no |
 | Chrome extension | server | the DevTools protocol of the tabs of registered systems only (`SAP_BROWSER=extension`) | a WebSocket to the server on `127.0.0.1` (ports 47823 to 47830), after pairing | no |
 | the user's Chrome | the SAP window in a container (`SAP_CHROME_INSPECT`) | the user's logon, typed in DevTools, and the picture of the page | the DevTools protocol, through the server's relay, on a port published on `127.0.0.1` | no |
-| SAP GUI | server, then SAP | SAP GUI's DIAG traffic (network reader only) | a SAProuter on `127.0.0.1` that relays to the next hop of the route | only to the SAP system or router, as before |
+| SAP GUI | DIAG router, then SAP | SAP GUI's DIAG traffic (network reader only) | a SAProuter on `127.0.0.1` that relays to the next hop of the route | only to the SAP system or router, as before |
+| DIAG router | server | a copy of that traffic, logon included, for the server to decode | a local socket or named pipe, after the router's token | no |
 | server | MCP client | the screen as text, action results, screenshots | stdio | no |
 | MCP client | model provider | what the client puts in the model's context | the client's own connection | **yes**, to the provider the user configured |
 | server, CLI, SDK | disk | recordings, traces, exports, downloads, CLI answers, debug captures | local files (below) | no |
@@ -119,11 +134,12 @@ and client. Replace them before you share an export as a template.
 | Type-check input (not a file) | Memory of the type-check worker. | The submitted code. | The TypeScript compiler. It reads the SDK, `@types/node`, the lib files and the files the code's imports name. | Never runs workflow code. |
 | Workflow worker environment (not a file) | The worker's `process.env`, a copy of the server's. | `SAP_USER`, `SAP_PASSWORD`, `SAP_VAR_*`, `SAP_EXTENSION_CODE`, `SAP_CHROME_CDP` and any token the MCP client passes. | Any workflow code that gets past the checks. | Not applicable. |
 | Downloads | `SAP_DOWNLOAD_DIR` (default `downloads` in `SAP_RECORD_DIR` when set, else `./sap-downloads`). | Files Web GUI exports "to a local file", and browser downloads: whatever SAP exported. | People, and the agent: the action's answer names the file. | Never by the server. |
-| DIAG router `127.0.0.1:3298` (`SAP_DIAG_PORT`), not a file | On Windows, unless `SAP_GUI_METHOD=scripting`. It starts in the MCP server, `doctor`, the CLI daemon, SDK `connect()` and `test`. | The traffic of every SAP GUI connection routed to it. That traffic becomes sessions and screens for this server's agent. | Any local program can connect to it. On Remote Desktop or Citrix hosts, so can any other user. | On each route request it dials the host and port the request names. Its sessions decide which SAP GUI window the input host acts on. |
-| DIAG capture `diag-<epoch ms>-<n>.bin` | The `SAP_DIAG_CAPTURE` folder, only when that variable is set. A relative path resolves against the working directory. The folder gets default permissions. The file is mode 0600 on POSIX; on Windows `icacls` limits it to the user. | Every byte in both directions after the route request. That includes the logon with the user and password (compressed, so a text search finds nothing), every screen, table, grid and tree, file uploads and downloads, and other sessions on that connection. It does not hold the route request's hop passwords. On a shared host it can hold other users' traffic. | No shipped code. The dev scripts in `scripts/diag-dev/` read it, and so does anyone who can read the folder. | Never as data. Creating it on Windows runs `icacls`. |
+| DIAG router `127.0.0.1:3298` (`SAP_DIAG_PORT`), not a file | On Windows, unless `SAP_GUI_METHOD=scripting`. A background process of the user's own, one per port: the first MCP server, `doctor`, CLI daemon, SDK `connect()` or `test` that needs it starts it (or `diag-router start`), the others attach, and it outlives them all. On a Remote Desktop, Citrix or SSH session, servers in `auto` start it only with `SAP_DIAG_PORT` set. It exits after `SAP_DIAG_IDLE` minutes with no connection and no reader, or on `diag-router stop`. | The traffic of every SAP GUI connection routed to it. It keeps up to 64 MB of each connection's traffic in memory, logon included, for a server that attaches later, and writes none of it to disk. That traffic becomes sessions and screens for each attached server's agent. | Any local program can connect to it. On Remote Desktop or Citrix hosts, so can any other user. Servers read through its control socket (below), after its token. | On each route request it dials the host and port the request names. Its sessions decide which SAP GUI window the input host acts on. |
+| DIAG capture `diag-<epoch ms>-<n>.bin` | The `SAP_DIAG_CAPTURE` folder, only when that variable is set. The DIAG router writes it; a relative path resolves against the working directory of the server that started the router. The folder gets default permissions. The file is mode 0600 on POSIX; on Windows `icacls` limits it to the user. | Every byte in both directions after the route request. That includes the logon with the user and password (compressed, so a text search finds nothing), every screen, table, grid and tree, file uploads and downloads, and other sessions on that connection. It does not hold the route request's hop passwords. On a shared host it can hold other users' traffic. | No shipped code. The dev scripts in `scripts/diag-dev/` read it, and so does anyone who can read the folder. | Never as data. Creating it on Windows runs `icacls`. |
 | DIAG dev replay output | Written by `scripts/diag-dev/replay.ts` (not shipped). With no outdir it uses a temp folder (0700); a given outdir gets default permissions. | Full views, and the whole decoded model as JSON, hidden table-cell text included. | A developer. | Never. |
-| Logs and doctor output | The MCP server's stderr, the CLI daemon log `<stateDir>/<key>.log` (0600), and `doctor`. | Capture warnings and the capture path, `routed to <host>:<port>` lines, and refused routes with SAP host names. The DIAG decoding check names RFC functions and tables, with no field values. | The user, and bug reports. The issue template asks people to replace host and user names. | Never. |
+| Logs and doctor output | The MCP server's stderr, the CLI daemon log `<stateDir>/<key>.log` (0600), the DIAG router's log `<stateDir>/diag-<port>.log` (0600), and `doctor`. | Capture warnings and the capture path, `routed to <host>:<port>` lines, and refused routes with SAP host names. The DIAG decoding check names RFC functions and tables, with no field values. | The user, and bug reports. The issue template asks people to replace host and user names. | Never. |
 | CLI daemon state `<key>.sock`, `<key>.token` | `SAP_CLI_STATE_DIR`, else a folder of the user under `XDG_RUNTIME_DIR` or the temp folder (0700), or `%LOCALAPPDATA%\sap-ui-automation\daemons` on Windows (a named pipe there). | The daemon's socket and the token a call must send. | The agent CLI and its daemon. | Never. |
+| DIAG router state `diag-<port>.sock`, `.token`, `.lock` | The same folder as the CLI daemon's (on Windows a named pipe of a random name). | The router's control socket; the token a reader must send, which also says where the router listens, so no other user can take its place (0600); the start lock (0600) while one starts. | Servers, `doctor`, the CLI daemon and `diag-router`. | Never. |
 | Screens in answers | Tool answers and the sessions list. | Screen content, the SAP user, system and client, and (for DIAG) the SAP host and port. The view leaves out hidden fields, but the DIAG in-memory model still holds hidden table-cell text. | The agent and its model provider. | Never. |
 | SAP GUI value-list cache (read only) | `%LOCALAPPDATA%\SAP\SAP GUI\Cache\…\DataP_sapvalueset*`. | Dropdown keys and texts. | The input host, for `combo`. The list id must be 32 hex digits. | Never. |
 | Agent CLI answers `.sap-gui/screens/<n>-<tag>.txt` or `.png` | `SAP_CLI_DIR` (default `./.sap-gui/screens` in the working directory), mode 0600. The last 200 are kept. With the default, the CLI first writes `.sap-gui/.gitignore` holding `*`, so git leaves the folder out; a folder named in `SAP_CLI_DIR` gets none. | The whole screen of every `look`, `act`, `okcode` and `open`, and every screenshot. | The agent, by reading the files. Anyone with the project folder. | Never. |

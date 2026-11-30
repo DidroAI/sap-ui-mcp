@@ -9,11 +9,13 @@
  *   sap-ui-automation browser    opens the SAP window (the Chrome the server starts for Web GUI and Fiori)
  *   sap-ui-automation test       runs *.sap.ts tests (src/runner)
  *   sap-ui-automation extension  unpacks and pairs the Chrome extension (src/cli/extension.ts)
+ *   sap-ui-automation diag-router  the shared DIAG router: status, start, stop, run (src/cli/diag-router.ts)
  */
 import { disconnectChrome, extensionMode, openSapWindow, wantInspect } from "./browser/chrome.js";
 import { inspectStatus } from "./browser/inspect.js";
 import { browserMode, chromeHeadless } from "./browser/launch.js";
 import { AGENT_COMMANDS, AGENT_HELP, agentCommand, daemonRunning } from "./cli/agent.js";
+import { DIAG_ROUTER_HELP, diagRouterCommand } from "./cli/diag-router.js";
 import { doctorReport } from "./cli/doctor.js";
 import { setupRoutes } from "./cli/route.js";
 import { EXTENSION_HELP, extensionCommand } from "./cli/extension.js";
@@ -69,6 +71,7 @@ ${wrap(AGENT_IDS.join(", "), 32, 118)}
                                 once: the route is installed, waiting for sign-in, attached or has read a first
                                 screen, with the one next step. --extension: the route of setup --extension
   sap-ui-automation sessions   list the SAP sessions found now
+${DIAG_ROUTER_HELP}
 ${EXTENSION_HELP}
   sap-ui-automation browser [--wait]
                                 open the SAP window: the Chrome window the server starts for Web GUI and Fiori.
@@ -117,14 +120,18 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "install") return installCommand(argv.slice(1));
   if (cmd === "test") return testCommand(argv.slice(1));
   if (cmd === "extension") return extensionCommand(argv.slice(1));
+  if (cmd === "diag-router") return diagRouterCommand(argv.slice(1), { env: process.env, out: (l) => console.log(l), err: (l) => console.error(l) });
   const agent = { env: process.env, cwd: process.cwd(), out: (l: string) => console.log(l), err: (l: string) => console.error(l) };
   if (AGENT_COMMANDS.has(cmd)) return agentCommand(argv, agent);
   // With a daemon running, the agent CLI's list: the same numbers, and * on its active session.
   if (cmd === "sessions" && (await daemonRunning(agent))) return agentCommand(argv, agent);
+  // Built only for the commands that read SAP: on Windows the DIAG reader starts the shared router.
+  // doctor --extension: the route setup --extension chose, whatever this shell's SAP_BROWSER says.
+  const env = cmd === "doctor" && argv.includes("--extension") ? { ...process.env, SAP_BROWSER: "extension" } : process.env;
+  let built: ReturnType<typeof surfacesFromEnv> | undefined;
+  const surfacesOf = () => (built ??= surfacesFromEnv(env));
   if (cmd === "doctor") {
-    // --extension: the route setup --extension chose, whatever this shell's SAP_BROWSER says.
-    const env = argv.includes("--extension") ? { ...process.env, SAP_BROWSER: "extension" } : process.env;
-    const surfaces = surfacesFromEnv(env);
+    const surfaces = surfacesOf();
     const attaching = !env.SAP_CHROME_CDP?.trim() && browserMode(env) === "attach";
     if (surfaces.some((s) => s.name !== "sapgui"))
       console.error(
@@ -138,7 +145,6 @@ async function main(argv: string[]): Promise<number> {
     console.log(report.text);
     return report.ok ? 0 : 1;
   }
-  const surfaces = surfacesFromEnv();
   if (cmd === "setup")
     return setupCommand(argv.slice(1), { out: (l) => console.log(l), tty: !!process.stdin.isTTY && !!process.stdout.isTTY, color: useColor(process.stdout), route: (extension) => setupRoutes(process.env, extension) });
   if (cmd === "browser") {
@@ -168,7 +174,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   if (cmd === "sessions") {
-    const r = new Registry(surfaces, policyFromEnv());
+    const r = new Registry(surfacesOf(), policyFromEnv());
     const { sessions, hidden, errors, allFailed, hint } = await r.discover();
     sessions.forEach((s, i) => console.log(sessionLine(s, i, false)));
     if (hidden) console.log(`${hidden} session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.`);
@@ -181,7 +187,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === "replay") {
     try {
-      return await replayCommand(argv.slice(1), surfaces, policyFromEnv());
+      return await replayCommand(argv.slice(1), surfacesOf(), policyFromEnv());
     } finally {
       await disconnectChrome().catch(() => {});
     }

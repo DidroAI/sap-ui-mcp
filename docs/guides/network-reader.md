@@ -16,21 +16,65 @@ when SAP GUI scripting is off, on your PC or on the SAP system. It reads
 the traffic between SAP GUI and the SAP system (SAP's DIAG protocol), and
 acts with the keyboard and, where SAP GUI has no key, the mouse. On Windows
 it runs next to scripting by default (`SAP_GUI_METHOD` unset, `auto`); you
-only route a connection entry through it.
+only route a connection entry through it. On a Remote Desktop, Citrix or SSH
+session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag` (see
+[Limits](#limits)).
 
 ## How it works
 
-The server runs a SAProuter on your PC. You point SAP GUI's connection
-entry at it; the server passes SAP GUI's traffic on to the SAP system and
-decodes a copy: the screen as SAP sent it, with SAP's field names, every
-row of tables, grids and lists, and tree nodes.
+A SAProuter runs on your PC: the DIAG router. You point SAP GUI's
+connection entry at it; it passes SAP GUI's traffic on to the SAP system,
+and the server decodes a copy: the screen as SAP sent it, with SAP's field
+names, every row of tables, grids and lists, and tree nodes.
 
 - The bytes go on as they came, except the route request when another
   SAProuter follows, which is passed on one hop further.
 - Nothing is loaded into SAP GUI.
-- It cannot read connections encrypted with SNC.
-- The server must be running before you log on, since SAP GUI connects
-  through it.
+- It cannot read connections encrypted with SNC: they are relayed, but not
+  read (not supported).
+- The router must be running before you log on, since SAP GUI connects
+  through it. It starts with the first server that needs it; see
+  [The router's lifetime](#the-router-s-lifetime).
+
+### The router's lifetime
+
+The router is a background process of its own, one per user and port. It
+belongs to no chat and no server:
+
+- The first reader that needs it starts it: an MCP server, the CLI daemon,
+  `doctor`, `sessions`, or `sap-ui-automation diag-router start`. On a
+  Remote Desktop, Citrix or SSH session, readers in `auto` start it only with
+  `SAP_DIAG_PORT` set (see [Limits](#limits)).
+- Every other reader attaches to the router that runs, and reads each
+  connection from its logon on. Two chats, or a chat and the agent CLI,
+  see the same SAP GUI logon.
+- When a chat ends and its server exits, the logon stays, and the other
+  readers keep reading it.
+- It never exits while a SAP GUI connection goes through it. With no
+  connection and no reader, it exits after `SAP_DIAG_IDLE` minutes (30;
+  `0` keeps it running).
+- `sap-ui-automation diag-router stop` stops it on purpose. The logons
+  through it drop and SAP GUI says the connection was lost. The next
+  reader that needs a router starts a new one; then log on again.
+
+```sh
+npx -y sap-ui-automation diag-router status
+```
+
+`status` says who owns the router (its process, its version, who started
+it), the readers attached, each connection with its system and sessions,
+what it can read (DIAG without SNC), how the reading went, and the idle
+policy. The router runs with the `SAP_DIAG_PORT`, `SAP_DIAG_CAPTURE` and
+`SAP_DIAG_IDLE` of the reader that started it. `doctor` says when yours
+differ. Its log is in the state directory (`%LOCALAPPDATA%\sap-ui-automation\daemons\diag-3298.log`).
+
+The router keeps the traffic of each connection in memory, up to 64 MB, for
+readers that attach later. A reader that attaches after more than that has
+passed since the logon cannot read that connection: log on again. Readers
+attached before go on.
+
+`SAP_DIAG_ROUTER=process` runs the router inside the server instead: its
+logons then end when the server exits.
 
 ## Setup
 
@@ -61,23 +105,21 @@ apart, and is ready when one of them works:
 npx -y sap-ui-automation doctor
 ```
 
-It checks that the router listens, how many SAP GUI connections go through
-it, whether the reader could read what SAP sent, and what the router
-reported as going wrong (a refused route, a reader or capture that failed).
-A refused route is a connection entry whose SAProuter string does not lead
-on from this router.
-
-`doctor` runs in a process of its own, with a router of its own. While your
-MCP client's server runs and holds the port, `doctor` reports the port as
-taken and cannot see that server's connections: what that server's router
-reports goes to its log (stderr).
+It asks the router itself, so it sees the connections every server
+reads: who owns the router and who reads through it, that it listens, its
+lifetime, the transport it reads, how many SAP GUI connections go through
+it, whether they were read well, and what the router reported as going
+wrong (a refused route, a capture that failed). A refused route is a
+connection entry whose SAProuter string does not lead on from this router.
 
 ### Settings
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `SAP_GUI_METHOD` | `auto` | `auto`: scripting and the network reader both run; `diag`: the network reader alone; `scripting`: no router |
+| `SAP_GUI_METHOD` | `auto` | `auto`: scripting and the network reader both run (on a Remote Desktop, Citrix or SSH session, the reader only with `SAP_DIAG_PORT` set); `diag`: the network reader alone; `scripting`: no router |
 | `SAP_DIAG_PORT` | `3298` | port of the local SAProuter |
+| `SAP_DIAG_IDLE` | `30` | minutes with no SAP GUI connection and no reader before the router exits; `0`: never |
+| `SAP_DIAG_ROUTER` | `shared` | `process`: the router runs inside the server, and its logons end with it |
 | `SAP_DIAG_CELL` | from the traffic | `cw,ch[,x0,y0]`: the pixel size of SAP GUI's character cell (and the offset of the first one in the screen area), if clicks miss on a theme or scaling |
 | `SAP_DIAG_REQUEST_MS` | `3000` | how long to wait for SAP GUI to send a request after a key or a click, before saying the input may have missed |
 | `SAP_DIAG_QUIET_MS` | `60` | how long the traffic must be quiet after SAP's answer before an action ends |
@@ -270,9 +312,10 @@ See [Recording and replay](record-replay.md).
 Lost or garbled bytes do not blind the connection: the decoder finds its
 place again and marks the screens that may miss parts. A compressed block
 that says it holds more than 64 MB is not read. The router keeps SAP GUI's
-connection even if the reader fails, and writes what went wrong (a refused
-route, a reader or capture that failed) to the server's log (stderr) and
-to `doctor`.
+connection even if a reader fails, and writes what went wrong (a refused
+route, a reader or capture that failed) to its log, to the readers' logs
+(stderr) and to `doctor`. A reader whose link to the router breaks
+attaches again and goes on where it was.
 
 ## Capture
 
@@ -283,6 +326,11 @@ decoder (off by default).
 The file holds everything SAP GUI sent and received, your logon included.
 Keep it local and delete it after use.
 :::
+
+The router writes the capture, one file per connection, so the setting
+counts where the router was started: with a router already running, run
+`sap-ui-automation diag-router stop` (it ends the logons through it), set
+the variable, and start the server again.
 
 The file is made readable by its owner only where the system allows it. A
 capture that cannot be written is stopped and reported; reading and the
@@ -350,13 +398,31 @@ logon go on.
 - **Small trees are shown whole.** A tree of up to 40 nodes shows the nodes
   in closed folders too, marked `(in a closed folder)`: SAP sends them, and
   MMBE's stock levels can be read without opening the folders.
-- **The router lives and dies with the server.** SAP GUI connects through
-  the server's router, so when the server stops, SAP GUI's connection
-  drops and you must log on again. Most MCP clients start the server per
-  conversation and stop it when the conversation ends, which logs SAP GUI
-  off each time. Keep one long-lived server process for this method: for
-  example the [agent CLI](cli-for-agents.md), whose daemon stays up between
-  calls (raise `SAP_CLI_IDLE`, in minutes, default 30).
+- **The router outlives the servers, not its own process or your Windows
+  session.** Stopping it (`diag-router stop`, ending its process) drops the
+  logons through it, and so does signing out of Windows; after the next
+  sign-in, the first reader starts a new one. Over SSH it ends with the SSH
+  session. Tried on Windows Server 2025 with SAP GUI 8.00: the router and
+  the logon stay when the MCP client quits and its server ends with it,
+  when the client ends its server's whole process tree (`taskkill /T`), and
+  with the server under Electron and `ELECTRON_RUN_AS_NODE`, as Claude
+  Desktop runs an MCPB server. A client that holds its server in a Windows
+  job object that ends every process in it and lets none leave, as the MCP
+  Python SDK's stdio client does, ends the router with it. With such a
+  client, start the router first in a terminal (`sap-ui-automation
+  diag-router start`): its servers attach to that router, and it stays.
+- **A machine several people log on to shares its `127.0.0.1`.** On a
+  Remote Desktop or Citrix host, another user's SAP Logon entry routed to
+  `127.0.0.1:3298` reaches whichever user's router holds that port, which
+  reads that traffic, logon included. Give each user their own
+  `SAP_DIAG_PORT` and SAP Logon entry, or use `SAP_GUI_METHOD=scripting`.
+  In `auto`, the router does not start on such a session unless
+  `SAP_DIAG_PORT` is set. The server asks Windows which session it runs in
+  (`tasklist`), since an MCP client may start it without `SESSIONNAME`;
+  `SESSIONNAME` counts too. A session named `RDP-…` or `ICA-…`, session 0
+  (`Services`: SSH, a remote shell or a service, which has no SAP GUI of
+  its own), a disconnected session, or one that neither names counts as
+  shared.
 - **The view is bounded by SAP GUI's window.** SAP sends a screen sized to
   the window, so a small window gives a short, narrow view, and lists are
   cut at its width. Maximise SAP GUI.

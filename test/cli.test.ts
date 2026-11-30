@@ -115,6 +115,12 @@ describe("doctor report", () => {
     expect((await doctorReport([sapgui(false), sapgui(true, "diag")], "0.0.0", "win32", 100)).ok).toBe(true);
     expect((await doctorReport([sapgui(false), sapgui(false, "diag")], "0.0.0", "win32", 100)).ok).toBe(false);
     expect((await doctorReport([sapgui(false)], "0.0.0", "win32", 100)).ok).toBe(false);
+    // Left out on a Remote Desktop session (G3): doctor says why, and how to have it.
+    const rdp = await doctorReport([sapgui(true)], "0.0.0", "win32", 100, { env: { SESSIONNAME: "RDP-Tcp#3" } });
+    expect(rdp.ok).toBe(true);
+    expect(rdp.text).toContain("SAP GUI for Windows: network reader (DIAG)\n  – not started: this is a Remote Desktop or Citrix session (RDP-Tcp#3)");
+    expect(rdp.text).toContain("set SAP_DIAG_PORT to a port of your own");
+    expect((await doctorReport([sapgui(true)], "0.0.0", "win32", 100, { env: { SESSIONNAME: "Console" }, session: () => "Console" })).text).not.toContain("not started");
   });
   test("a check that could not run is marked –, and still counts as not passed", async () => {
     const r = await doctorReport([surface("sapgui", [{ ok: false, check: "Scripting is allowed on the SAP system", detail: "not checked (SAP GUI scripting is not reachable)" }])], "0.0.0", "win32", 100, { env: {} });

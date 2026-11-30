@@ -14,9 +14,8 @@
  * and exits after SAP_CLI_IDLE minutes without a call (default 30).
  */
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
-import { connect, createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -27,8 +26,9 @@ import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
 import { extensionMode, headlessLogon, wantInspect } from "../browser/chrome.js";
+import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock, userTag } from "./local.js";
 
-export type Env = Record<string, string | undefined>;
+export { DaemonUnreachable, type Env, underLock };
 
 /** Where a daemon listens, and the files that go with it. */
 export interface DaemonAddress {
@@ -66,9 +66,11 @@ export const SETTINGS = [
   "SAP_DIAG_CAPTURE",
   "SAP_DIAG_CELL",
   "SAP_DIAG_COMBO",
+  "SAP_DIAG_IDLE",
   "SAP_DIAG_PORT",
   "SAP_DIAG_QUIET_MS",
   "SAP_DIAG_REQUEST_MS",
+  "SAP_DIAG_ROUTER",
   "SAP_DOWNLOAD_DIR",
   "SAP_EXTENSION_CODE",
   "SAP_EXTENSION_PORT",
@@ -118,26 +120,6 @@ export function settingsDiff(daemon: Record<string, string>, call: Record<string
   return names.filter((n) => daemon[n] !== call[n]).map((n) => `${n}: daemon ${said(n, daemon[n])}, this call ${said(n, call[n])}`);
 }
 
-function userTag(): string {
-  try {
-    return userInfo().username.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 32) || "user";
-  } catch {
-    return "user";
-  }
-}
-
-/** A directory only this user can use (Unix: refused when someone else owns it or it is a link). */
-function privateDir(dir: string, platform: NodeJS.Platform): string {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (platform !== "win32") {
-    const st = lstatSync(dir);
-    const uid = process.getuid?.();
-    if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) throw new Error(`${dir} is not a directory of this user: the sap-ui-automation daemon will not use it.`);
-    if ((st.mode & 0o077) !== 0) chmodSync(dir, 0o700);
-  }
-  return dir;
-}
-
 /**
  * The daemon for this user and directory (or SAP_CLI_SESSION). The state
  * directory is SAP_CLI_STATE_DIR when set (tests), else under
@@ -147,15 +129,10 @@ export function daemonAddress(env: Env, cwd: string, platform: NodeJS.Platform =
   const user = userTag();
   const scope = env.SAP_CLI_SESSION ? `session:${env.SAP_CLI_SESSION}` : `cwd:${platform === "win32" ? resolve(cwd).toLowerCase() : resolve(cwd)}`;
   const key = createHash("sha256").update(`${user}\n${scope}`).digest("hex").slice(0, 16);
-  const base =
-    env.SAP_CLI_STATE_DIR ??
-    (platform === "win32"
-      ? join(env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "sap-ui-automation", "daemons")
-      : join(env.XDG_RUNTIME_DIR ?? tmpdir(), `sap-gui-${process.getuid?.() ?? user}`));
-  const stateDir = privateDir(base, platform);
+  const dir = stateDir(env, platform);
   // A Unix socket path must stay under ~104 bytes: the key keeps it short.
-  const path = platform === "win32" ? `\\\\.\\pipe\\sap-gui-${user}-${key}` : join(stateDir, `${key}.sock`);
-  return { key, path, tokenFile: join(stateDir, `${key}.token`), logFile: join(stateDir, `${key}.log`), stateDir };
+  const path = platform === "win32" ? `\\\\.\\pipe\\sap-gui-${user}-${key}` : join(dir, `${key}.sock`);
+  return { key, path, tokenFile: join(dir, `${key}.token`), logFile: join(dir, `${key}.log`), stateDir: dir };
 }
 
 /** What a CLI call sends: one line of JSON. */
@@ -396,98 +373,11 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   return { close, closed, status };
 }
 
-/** Is this process alive? */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/**
- * Runs fn holding a lock file (created with O_EXCL). A lock whose process is
- * gone, or that is older than a minute, is taken over. No file: no lock.
- */
-export async function underLock<T>(file: string | undefined, fn: () => Promise<T>, waitMs = 10_000): Promise<T> {
-  if (!file) return fn();
-  const until = Date.now() + waitMs;
-  for (;;) {
-    try {
-      const fd = openSync(file, "wx", 0o600);
-      writeSync(fd, String(process.pid));
-      closeSync(fd);
-      break;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      let stale = false;
-      try {
-        // Read and dated through one descriptor: the lock looked at is the lock judged.
-        const fd = openSync(file, "r");
-        try {
-          const pid = Number(readFileSync(fd, "utf8"));
-          stale = (pid > 0 && !alive(pid)) || Date.now() - fstatSync(fd).mtimeMs > 60_000;
-        } finally {
-          closeSync(fd);
-        }
-      } catch {}
-      if (stale) rmSync(file, { force: true });
-      else if (Date.now() > until) throw new Error(`${file} is held by another daemon that is starting.`);
-      else await new Promise((r) => setTimeout(r, 25));
-    }
-  }
-  try {
-    return await fn();
-  } finally {
-    rmSync(file, { force: true });
-  }
-}
-
-/** Does something answer on this socket or pipe? */
-function answers(path: string): Promise<boolean> {
-  return new Promise((r) => {
-    const s = connect(path);
-    s.once("connect", () => (s.destroy(), r(true)));
-    s.once("error", () => r(false));
-  });
-}
-
-export class DaemonUnreachable extends Error {}
-
 /** Sends one request and reads the one answer. Rejects with DaemonUnreachable when nothing listens. */
 export function send(path: string, req: Request): Promise<Response> {
-  return new Promise((resolveIt, reject) => {
-    const s = connect(path);
-    let buf = "";
-    let connected = false;
-    s.setEncoding("utf8");
-    s.once("connect", () => {
-      connected = true;
-      s.write(`${JSON.stringify(req)}\n`);
-    });
-    s.on("data", (c: string) => (buf += c));
-    s.once("error", (e: NodeJS.ErrnoException) => {
-      if (!connected) reject(new DaemonUnreachable(e.code ?? e.message));
-      else reject(new Error(`The sap-ui-automation daemon broke off the call (${e.message}).`));
-    });
-    s.once("close", () => {
-      if (!connected) return;
-      const line = buf.split("\n")[0] ?? "";
-      if (!line) return reject(new Error("The sap-ui-automation daemon closed without answering (it may have been stopped during the call)."));
-      try {
-        resolveIt(JSON.parse(line) as Response);
-      } catch {
-        reject(new Error("The sap-ui-automation daemon answered something that is not JSON."));
-      }
-    });
-  });
+  return sendLine<Request, Response>(path, req);
 }
 
 export function readToken(address: DaemonAddress): string | undefined {
-  try {
-    return readFileSync(address.tokenFile, "utf8").trim() || undefined;
-  } catch {
-    return undefined;
-  }
+  return readTokenFile(address.tokenFile);
 }

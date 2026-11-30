@@ -34,6 +34,17 @@ change the tools or the view format.
   refusal on SAP's logon page say where the user logs on.
 - `sap-ui-automation browser --wait` keeps running with the SAP window: a
   container that holds the logon between agent sessions (`docker exec`).
+- The network reader's DIAG router runs as a background process of its
+  own, one per user and port, so a SAP GUI logon through it no longer drops
+  when the chat or server that started it ends. Servers, the CLI daemon and
+  `doctor` attach to it and read each connection from its logon on.
+  `sap-ui-automation diag-router status|start|stop|run` shows who owns it,
+  its readers, connections, decoding and idle policy, and stops it on
+  purpose. `SAP_DIAG_IDLE` (minutes, default 30) is how long it waits with
+  no connection and no reader before it exits; `SAP_DIAG_ROUTER=process`
+  keeps the router inside the server. The router is started through a
+  process that exits at once, so a client that ends its server's whole
+  process tree (`taskkill /T`) does not end it.
 - `sap_history` shows recent actions and their observed outcomes. Request
   `includeSdk` to see the corresponding TypeScript statement for each action.
 - Workflows can return named string outputs. The library lists the outputs, the
@@ -53,6 +64,15 @@ change the tools or the view format.
 
 ### Changed
 
+- On a Remote Desktop, Citrix or SSH session (session 0) and in a
+  disconnected one, `auto` no longer starts the network reader's router
+  unless `SAP_DIAG_PORT` is set (or `SAP_GUI_METHOD=diag`): its router
+  would serve the SAP GUI of other sessions, and other users of the machine
+  share its `127.0.0.1`. The server asks Windows which session it runs
+  in, so this holds when an MCP client starts it without `SESSIONNAME`.
+  `doctor` and `diag-router status` say so, and `diag-router start` warns.
+  A port taken now tells you that a SAP Logon entry routed to it sends
+  your SAP GUI traffic to that program.
 - **`SAP_WRITE=on` is the default**: actions that may write run unless you set
   `off` (read-only). The test runner, `sap_replay` and MCP workflow runs follow
   it, so they write by default too. `sap_act`, `sap_replay` and

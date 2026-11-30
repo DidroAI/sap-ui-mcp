@@ -59,10 +59,13 @@ has no server side, and no account.
     first free port of 47823–47830, or `SAP_EXTENSION_PORT`) for the UI
     Automation for SAP extension, which must prove the pairing code before
     it is used;
-  - with `SAP_GUI_METHOD=diag` only: it listens on `127.0.0.1` (port 3298,
-    or `SAP_DIAG_PORT`) and relays SAP GUI's traffic to the next hop of the
-    SAProuter string in your SAP Logon entry, which is your SAP system or
-    router;
+  - on Windows, unless `SAP_GUI_METHOD=scripting` (also for `doctor`, the
+    CLI daemon and SDK runs): it listens on `127.0.0.1` (port 3298, or
+    `SAP_DIAG_PORT`) and relays SAP GUI's traffic to the next hop the route
+    request names, which your SAP Logon entry sets to your SAP system or
+    router; any program on this machine can name another. On a Remote
+    Desktop, Citrix or SSH session it starts only with `SAP_DIAG_PORT` or
+    `SAP_GUI_METHOD=diag`;
   - with `SAP_CHROME_INSPECT` only: it listens on that port and relays each
     connection to the SAP window's DevTools port, so that you can log on in
     a headless window through `chrome://inspect`. It listens on `127.0.0.1`
@@ -173,7 +176,7 @@ and client. Replace them before you share an export as a template.
   injection through screen content.
 - **Other programs on the same machine**, which can reach the browser's
   DevTools endpoint, the logon port of `SAP_CHROME_INSPECT`, and, with the
-  `diag` method, the local SAProuter port.
+  network reader (on by default on Windows), the local SAProuter port.
 - **People who get a recording, a download or a capture.**
 
 ### Mitigations
@@ -198,7 +201,8 @@ and client. Replace them before you share an export as a template.
   debugging in its own profile, or to the endpoint you name. It does not
   try port 9222 on its own. It lists only http and https tabs it recognises
   as SAP, and only `SAP_ALLOW_ORIGINS` when set.
-- **The `diag` router** listens on `127.0.0.1` only.
+- **The DIAG router** listens on `127.0.0.1` only, which every user of the
+  machine can reach (see the non-goals).
 - **The Docker image** runs as a non-root user. Its logon port
   (`SAP_CHROME_INSPECT`) listens beyond `127.0.0.1` only in a container with
   a network namespace of its own (not `--network host`), and is published on
@@ -258,6 +262,12 @@ SAP's own authorisations.
   router and pass traffic to the next hop of a route. `SAP_DIAG_CAPTURE`
   writes that traffic to disk, logon included: use it only to debug, on
   your own machine, and delete the files afterwards.
+- **A machine several people log on to shares its `127.0.0.1`.** On a
+  Remote Desktop or Citrix host, another user's SAP Logon entry routed to
+  `127.0.0.1:3298` reaches whichever user's router holds that port. That
+  router reads their SAP GUI traffic, logon included, and captures it when
+  `SAP_DIAG_CAPTURE` is set. Give each user their own `SAP_DIAG_PORT` and
+  SAP Logon entry, or use `SAP_GUI_METHOD=scripting`.
 - **Recordings hold what was typed.** Treat `SAP_RECORD_DIR` and
   `SAP_DOWNLOAD_DIR` like the system's data.
 - **The server process runs as you.** On Windows it starts Windows
