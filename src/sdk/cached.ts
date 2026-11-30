@@ -19,9 +19,10 @@
  * that works is written into a new version of the recording, so the next run
  * is model-free again.
  */
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { atomicWrite } from "../record/files.js";
 import { parseTest, type SapTest, serializeTest, type Step } from "../record/format.js";
 import type { Phase, Repair } from "../record/repair.js";
 import { replay, type ReplayResult, type StepResult } from "../record/replay.js";
@@ -263,8 +264,8 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
   if (out.repaired && out.passed && options.save) {
     const target = typeof options.save === "string" ? options.save : path;
     if (target) {
-      await writeFile(`${target}.tmp`, serializeTest(out.repaired), "utf8");
-      await rename(`${target}.tmp`, target);
+      // In one step, and never through a link at the target (record/files.ts).
+      await atomicWrite(target, serializeTest(out.repaired));
       out.saved = target;
     }
   }

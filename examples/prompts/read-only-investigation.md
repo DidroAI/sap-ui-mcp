@@ -1,8 +1,9 @@
 # Read-only investigation
 
-**Settings:** `SAP_WRITE=off` (read-only; the default, `on`, lets writes run). Optional:
-`SAP_ALLOW_TCODES=VA03,VL03N,VF03,MMBE` to keep the agent to these
-transactions.
+**Settings:** `SAP_WRITE=off` (read-only; the default, `on`, lets writes
+run), and on production an SAP user with display authorisations only.
+Optional: `SAP_ALLOW_TCODES=VA03,VL03N,VF03,MMBE` to keep the agent to
+these transactions.
 
 **Before:** log on to SAP GUI, Web GUI or Fiori yourself.
 
@@ -25,5 +26,7 @@ transactions.
 ## What to expect
 
 The agent opens each transaction with `okcode`, reads the screens with
-`sap_look`, and answers. With writes off, any action that might save is
-refused by the server, whatever the agent tries.
+`sap_look`, and answers. With writes off, the server refuses every action
+it rates as a possible write. It is a safety net, not a guarantee (see
+[What it does not catch](../../docs/concepts/safety.md#what-it-does-not-catch)):
+on production, use an SAP user with display authorisations only.

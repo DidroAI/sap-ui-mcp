@@ -12,7 +12,9 @@ Screens, recordings, DIAG captures and logs from a real system hold your
 company's data, and DIAG captures can hold a logon. Before you paste a
 view or attach a file, replace names, numbers, texts, host names and user
 names with made-up ones. Test fixtures in this repository are synthetic,
-and must stay so.
+and must stay so, with one exception: the DIAG capture frames in
+`test/fixtures/diag` come from SAP's CAL/IDES trial system and hold no
+logon. Captures of any other system are never committed.
 
 ## Set up
 

@@ -8,9 +8,10 @@
  * network. Every text from the file (screen text comes from SAP) is escaped;
  * nothing from it reaches the page's script.
  */
-import { readFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { diffViews, sameScreen } from "../core/diff.js";
+import { readRegularBytes } from "../record/files.js";
 import type { SapTest, Step } from "../record/format.js";
 import type { ReplayResult, StepResult } from "../record/replay.js";
 import { formatMs, screenLabel, stepCode, traceSummary } from "./summary.js";
@@ -28,16 +29,38 @@ const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"
 /** Text for HTML content and attribute values. */
 export const esc = (s: unknown): string => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
 
-const IMAGE: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
+const IMAGE = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+/** The most a screenshot may weigh: a SAP window as PNG is far less. */
+const MAX_SHOT = 16 * 1024 * 1024;
 
-/** A screenshot as a data: URI; only an image file inside baseDir (a trace cannot pull in other files). */
+/** The image type its first bytes say: PNG, JPEG, GIF or WebP; else undefined. */
+function imageType(data: Buffer): string | undefined {
+  if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return "image/jpeg";
+  const head = data.subarray(0, 6).toString("latin1");
+  if (head === "GIF87a" || head === "GIF89a") return "image/gif";
+  if (data.subarray(0, 4).toString("latin1") === "RIFF" && data.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  return undefined;
+}
+
+/**
+ * A screenshot as a data: URI. Only a regular file (no link) whose real path
+ * is inside baseDir (no linked folder on the way), under MAX_SHOT, that
+ * starts as an image: a shared trace cannot pull another file into the page.
+ */
 async function shotUri(baseDir: string, shot: string): Promise<string | undefined> {
   const root = resolve(baseDir);
   const file = resolve(root, shot);
-  const type = IMAGE[extname(file).toLowerCase()];
-  if (!type || !file.startsWith(root + sep)) return undefined;
-  const data = await readFile(file).catch(() => undefined);
-  return data ? `data:${type};base64,${data.toString("base64")}` : undefined;
+  if (!IMAGE.has(extname(file).toLowerCase()) || !file.startsWith(root + sep)) return undefined;
+  try {
+    const [realRoot, realFile] = await Promise.all([realpath(root), realpath(file)]);
+    if (!realFile.startsWith(realRoot + sep)) return undefined;
+    const data = await readRegularBytes(file, MAX_SHOT);
+    const type = data && imageType(data);
+    return type ? `data:${type};base64,${(data as Buffer).toString("base64")}` : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Replay is slower than recorded: more than twice the time, and more than a second more. */

@@ -293,7 +293,7 @@ Under `SAP_WRITE=off` a step that may write is refused. Guide:
 ## export
 
 ```sh
-sap-ui-automation export <file> --to <target> [--out <file>]
+sap-ui-automation export <file> --to <target> [--out <file>] [--force]
 ```
 
 Writes one recording in another format.
@@ -311,5 +311,6 @@ Writes one recording in another format.
 | --- | --- |
 | `--to <target>` | required: one of the targets above |
 | `--out <file>` | where to write. `-` prints to stdout. Default: next to the recording, with the target's suffix in place of `.saptest.json` |
+| `--force` | write over a file that is there (an earlier export, perhaps edited, or a workflow). Without it the export fails and the file is kept |
 
 It prints the path written.

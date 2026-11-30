@@ -28,6 +28,11 @@ change the tools or the view format.
   refusal say how to allow writes (`on`) or drop the note (`off`).
 - SDK code that passes `onConfirm` or `write: "confirm"` gets an error from
   `connect()` that says what to use instead.
+- `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` also check the transaction a Fiori
+  `#Shell-startGUI?sap-ui2-tcode=...` address starts, read decoded and without
+  a leading `*`, `/n` or `/o`. An allow list must name both `Shell-startGUI`
+  and that transaction. While a list is set, such an address that does not
+  decode is refused.
 - MCP workflows on separate sessions can run concurrently. A host-enforced
   120-second deadline covers module loading, execution and teardown.
 - Discover editable workflows with `sap_library`, save with `sap_workflow_save`
@@ -39,6 +44,14 @@ change the tools or the view format.
   server id keep the name `sap-ui-automation`, so existing setups keep working.
 - Docs, CLI help and agent skills use `sap-ui-automation` for shell commands.
 - Chrome extension 0.4.4: named SAP UI MCP, with the new icon.
+- `export` fails when its file is there, such as a workflow saved with
+  `sap_workflow_save` or an edited export: pass `--force` (CLI) or
+  `"replace": true` (`sap_record`) to write over it.
+- `sap_workflow_run` refuses a `sap-results` folder that is a link, so a
+  shared recordings folder cannot send its traces and screenshots elsewhere.
+- A recording whose step names another control as its target than the one
+  its action acts on is refused when it is read: correct `target.id` or
+  remove `target`.
 
 ### Removed
 
@@ -68,6 +81,32 @@ change the tools or the view format.
 - `expect(grid).toHaveRowCount(n)` fails, saying the count is unknown, on a
   table that gives no row count and no rows read alone (a Fiori table whose
   binding gives no length): it passed for 0.
+- A link in a shared recordings or trace folder no longer leads reads and
+  writes out of it. `show-trace` refuses to write its page through a link,
+  and a trace page inlines only regular image files inside the trace's
+  folder. Recordings, trace screenshots, reporter pages and exports never
+  write through a link, and `sap_replay` reads a recording only from a
+  regular file.
+- The agent CLI writes `.sap-gui/.gitignore` (`*`) before its first answer
+  file, so git leaves the saved screens out. A folder set with
+  `SAP_CLI_DIR` gets none.
+- Exports quote recording text. A note, name, id or value with a lone CR,
+  U+2028 or a quote, or a capture pattern that opens a comment, no longer
+  becomes a statement of the `.sap.ts`, `.spec.ts` or `.vbs` file. A pattern
+  that cannot be a `/.../` literal is written `new RegExp("...")`.
+- Workflow code checks read the code with TypeScript's parser, at the save and
+  again before each run: a CR in a comment, a division after `n++` or a
+  computed key no longer hides code from them. A lone CR, U+2028 or U+2029 is
+  refused. A workflow's worker gets only the guard's settings as its
+  environment, not the server's (`SAP_PASSWORD`, `SAP_VAR_*`, tokens).
+  The copy that runs changes the code only where that parse found the SDK
+  imports and the first `const vars = {...}`: a regex or a comment that names
+  the SDK or holds a `vars` block stays as it was, and so does a helper's own
+  `vars` further on. A string as a name
+  (`const { "recorder": r } = sap`) is checked against every forbidden name.
+- The save-time type check reads the text that is saved, and only the SDK,
+  its declarations and TypeScript's library: an import of another file is not
+  found, and no error quotes it.
 
 ## 0.5.1
 

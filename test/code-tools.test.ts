@@ -1,6 +1,6 @@
 /** record/code-tools.ts: the checks on code an agent saves, the gate, and running it through the runner. */
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -8,10 +8,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
-import { checkCode, codePath, commitCalls, registerCodeTools, scan, staticProblems } from "../src/record/code-tools.js";
+import { staticFacts, staticProblems } from "../src/record/code-checks.js";
+import { checkCode, codePath, commitCalls, registerCodeTools } from "../src/record/code-tools.js";
 import { exportSapTs } from "../src/record/export/sap-ts.js";
 import { serializeTest } from "../src/record/format.js";
 import { Recorder, recorderOptionsFromEnv } from "../src/record/recorder.js";
+import { resolveConfig } from "../src/runner/config.js";
+import { runIsolatedWorkflow, workflowEnv } from "../src/runner/isolated-workflow.js";
 import { workflowRevisionPath } from "../src/runner/workflow.js";
 import { LOCK_FORMAT } from "../src/sdk/lock.js";
 import { createServer } from "../src/server.js";
@@ -104,8 +107,77 @@ describe("static checks", () => {
       ].join("\n"),
     );
     expect(staticProblems(code)).toEqual([]);
-    // The blanked view keeps lines.
-    expect(scan(code).code.split("\n").length).toBe(code.split("\n").length);
+  });
+
+  // G3 audit, fix 4: each passed the hand-written lexer, and ran.
+  const LS = String.fromCharCode(0x2028);
+  const PS = String.fromCharCode(0x2029);
+  const BYPASSES: [string, string, string][] = [
+    ["a CR ends a line comment", "  // x\rprocess.exit(1)", '"process"'],
+    ["U+2028 ends a line comment", `  // x${LS}process.exit(1)`, '"process"'],
+    ["U+2029 ends a line comment", `  // x${PS}process.exit(1)`, '"process"'],
+    ["a lone CR alone", "  // note\r  const r = 1;", "a lone \\r"],
+    ["a slash after ++ is a division", '  let n = 0;\n  n++ /1; import("node:fs")//', "import()"],
+    ["a slash after -- is a division", "  let n = 0;\n  n-- /1; process//", '"process"'],
+    ["a slash after a non-null assertion is a division", "  let n = 0;\n  n! /1; globalThis//", '"globalThis"'],
+    ["a slash after a keyword as a name is a division", "  const o = { of: 1 };\n  o.of /1; process//", '"process"'],
+    ["a computed key in a destructuring", '  const k = "con" + "structor";\n  const { [k]: F } = test as any;', "a computed name [k]"],
+    ["a nested computed key", '  const k = "con" + "structor";\n  const { [k]: { [k]: F } } = "";', "a computed name [k]"],
+    ["a computed access on a string", '  const k = "con" + "structor";\n  const S = ""[k];', "x[k]"],
+    ["a computed key in an object", '  const k = "x";\n  const o = { [k]: 1 };', "a computed name [k]"],
+    ["a computed method name", '  const k = "x";\n  class A { [k]() {} }', "a computed name [k]"],
+    ["import.meta", "  const u = import.meta.url;", "import.meta"],
+    ["an import type", '  type F = typeof import("node:fs");', 'import("...") types'],
+    ["self", '  const p = (self as any).process;', '"self"'],
+    ["a string as a property name", '  const { "constructor": F } = test;', 'the string "constructor"'],
+    // Review of PR #58: a string as a name is checked against every forbidden name, not only the ways out.
+    ["a string as a name: a session's recorder", '  const { "recorder": r } = sap as any;', 'the string "recorder"'],
+    ["a string as a name: a session's options", '  const { "options": o } = sap as any;', 'the string "options"'],
+    ["a string as a name: a session's surfaces", '  const { "surfaces": s } = sap as any;', 'the string "surfaces"'],
+    ["a string as a nested name", '  const { a: { "driver": d } } = { a: sap as any };', 'the string "driver"'],
+    ["a string as a getter name", '  const o = { get "Reflect"() { return 1; } };', 'the string "Reflect"'],
+    ["a string as a method name", '  class A { "Object"() {} }', 'the string "Object"'],
+    // Review of PR #58: the refusals listed in code-checks.ts, each with its own row.
+    ["a TypeScript parse error", "  await sap.okcode(;", "syntax: line 4: "],
+    ["a with statement", "  with (sap) { void status; }", '"with" is not allowed'],
+    ["a debugger statement", "  debugger;", '"debugger" is not allowed'],
+    ["Error.prepareStackTrace", "  (Error as any).prepareStackTrace = (_e: unknown, s: unknown) => s;", '"prepareStackTrace" is not allowed'],
+    ["Error.captureStackTrace", "  const o: { stack?: string } = {};\n  Error.captureStackTrace(o);", '"captureStackTrace" is not allowed'],
+  ];
+
+  test("the bypasses of the old lexer are refused, by the static checks and by checkCode", async () => {
+    for (const [what, body, word] of BYPASSES) {
+      const code = wrap(body);
+      // The static checks' own problems: checkCode puts the engine's syntax check first.
+      const p = staticFacts(code).problems;
+      expect([what, p.some((x) => x.includes(word))]).toEqual([what, true]);
+      expect([what, (await checkCode(code, undefined)).ok]).toEqual([what, false]);
+    }
+    expect(staticProblems('import fs = require("node:fs");\n')[0]).toContain("imports only from");
+    expect(staticProblems('import { test } from "sap-ui-automation/test";\nimport { x } from "toString";\n')[0]).toContain('(not "toString")');
+  }, 30_000); // each checkCode asks the type-check worker: the rows took over 5 s on CI runners
+
+  test("ordinary test code passes", () => {
+    const code = wrap(
+      [
+        "  // regular expressions, divisions and comments: /* require */ // eval",
+        "  const total = 10 / 2 / 1;",
+        '  const re = /a\\/\\/b[/]/g;',
+        '  const o = { a: 1, "b-c": 2, of: 3 };',
+        "  const { a, of: x } = o;",
+        "  const rows = [a, x, total];",
+        "  const last = rows.at(-1) ?? rows[0];",
+        "  for (const [i, r] of rows.entries()) if (i > 1 && r) break;",
+        '  const s = `${last} ${o.of} ${"import(\\"x\\")"}`;',
+        "  type First = Parameters<typeof sap.set>[0];",
+        '  const id: First = "ctxtZORD-VBELN";',
+        // A forbidden name as a value, not a name, is text: only a name reads a property.
+        '  const { "b-c": bc } = o; const words = ["options", "recorder", bc];',
+        "  await sap.set(id, s.trim() || String(re.source.length + words.length));",
+        "  await expect(sap.status()).toContainText(/Order \\d+/);",
+      ].join("\r\n"),
+    );
+    expect(staticProblems(code)).toEqual([]);
   });
 
   test("imports: only expect and test from the package, named", () => {
@@ -120,6 +192,34 @@ describe("static checks", () => {
     expect(one('import * as t from "sap-ui-automation/test";')[0]).toContain("named exports only");
     expect(one('export { test } from "sap-ui-automation/test";')[0]).toContain("does not re-export");
     expect(one('import "./other.js";')[0]).toContain("imports only from");
+  });
+
+  test("the places the run copy changes come from the parse: SDK imports and const vars, never text that looks like them", () => {
+    const code = [
+      'import { expect, test } from "sap-ui-automation/test";',
+      "import type { Sap } from 'sap-ui-automation';",
+      "// 'sap-ui-automation' in a comment",
+      "/*",
+      "const vars = {",
+      "};",
+      "*/",
+      'const vars = { order: "5000" };',
+      'const s = "sap-ui-automation/test"; const r = /\'sap-ui-automation\'/; const t = `"sap-ui-automation"`;',
+      'test("t", async ({ sap }) => { const vars = { x: "1", }; await expect(sap.status()).toContainText(vars.x + s + r.source + t); });',
+    ].join("\n");
+    const facts = staticFacts(code);
+    expect(facts.problems).toEqual([]);
+    expect(facts.imports.map(([start, end, spec]) => [code.slice(start, end), spec])).toEqual([
+      ['"sap-ui-automation/test"', "sap-ui-automation/test"],
+      ["'sap-ui-automation'", "sap-ui-automation"],
+    ]);
+    expect(facts.vars).toEqual([
+      { at: code.indexOf('"5000" }') + 7, comma: true },
+      { at: code.indexOf('"1", }') + 5, comma: false },
+    ]);
+    expect(staticFacts(`${HEAD}const vars = {};\n`).vars).toEqual([{ at: HEAD.length + 14, comma: false }]);
+    for (const none of ['let vars = { a: "1" };', 'const vars = { a: "1" } as const;', 'declare const vars = { a: "1" };', 'declare namespace N { const vars = { a: "1" }; }','const v = { vars: { a: "1" } };'])
+      expect([none, staticFacts(`${HEAD}${none}\n`).vars]).toEqual([none, []]);
   });
 
   test("a syntax error is refused", async () => {
@@ -500,6 +600,30 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(await readdir(outside)).toEqual(["elsewhere.sap.ts"]);
   });
 
+  test.skipIf(process.platform === "win32")("a linked sap-results folder gets no trace and no screenshot", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    await symlink(outside, join(dir, "sap-results"), "dir");
+    const code = `${HEAD}\ntest.use({ screenshots: true });\n\ntest("look", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
+    expect((await call("sap_workflow_save", { name: "look", code })).error).toBe(false);
+    const linked = await call("sap_workflow_run", { name: "look" });
+    expect(linked.error).toBe(true);
+    expect(linked.text).toBe(`${join(dir, "sap-results")} is a link: sap_workflow_run writes traces only into a real folder. Remove the link.`);
+    expect(fake.acts).toHaveLength(0);
+    expect(await readdir(outside)).toEqual([]);
+    await rm(join(dir, "sap-results"));
+    await writeFile(join(dir, "sap-results"), "");
+    const file = await call("sap_workflow_run", { name: "look" });
+    expect(file.error).toBe(true);
+    expect(file.text).toContain("sap-results is not a folder");
+    expect(fake.acts).toHaveLength(0);
+    await rm(join(dir, "sap-results"));
+    expect((await call("sap_workflow_run", { name: "look" })).error).toBe(false);
+    expect(fake.acts).toHaveLength(1);
+    expect((await readdir(join(dir, "sap-results"), { recursive: true })).some(f => f.endsWith("step-1.png"))).toBe(true);
+  }, 30_000);
+
   test("the server's write policy holds, whatever the test asks for", async () => {
     const fake = new FakeSap();
     const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
@@ -513,6 +637,147 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(fake.orders.size).toBe(1);
   });
 
+  test("a workflow dropped into the library that the old checks passed does not run: no marker, no action", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const marker = join(dir, "PWNED.txt");
+    const payload = `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");`;
+    const LS = String.fromCharCode(0x2028);
+    const hidden: Record<string, string> = {
+      cr: `  // note\r${payload}`,
+      ls: `  // note${LS}${payload}`,
+      division: `  let n = 0;\n  n++ /1; await import("node:fs").then((fs) => fs.writeFileSync(${JSON.stringify(marker)}, "ran")); //`,
+      destructuring: `  const k = "con" + "structor";\n  const { [k]: F } = test as any;\n  F("return process")().getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");`,
+    };
+    for (const [name, body] of Object.entries(hidden)) {
+      await writeFile(join(dir, `${name}.sap.ts`), wrap(`  await sap.okcode("/nZA03");\n${body}`));
+      const r = await call("sap_workflow_run", { name });
+      expect([name, r.error, r.text.startsWith("Not run:")]).toEqual([name, true, true]);
+      const saved = await call("sap_workflow_save", { name: `${name} again`, code: wrap(body) });
+      expect([name, saved.error]).toEqual([name, true]);
+    }
+    expect(await readdir(dir).then((f) => f.includes("PWNED.txt"))).toBe(false);
+    expect(fake.acts).toHaveLength(0);
+  }, 30_000);
+
+  // Review of PR #58: the run copy was edited by searching the text, so it was not the code the checks read.
+  test("the copy that runs is the code the checks read: a regex naming the SDK stays a regex, a vars block in a comment takes no variables", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const marker = (n: string) => join(dir, `PWNED${n}.txt`);
+    const regex = wrap(["  const r = /'sap-ui-automation'/; const t = `", `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(marker("1"))}, "ran");`, "//`; void [r, t];"].join("\n"));
+    expect((await call("sap_workflow_save", { name: "regex", code: regex })).error).toBe(false);
+    const ran = await call("sap_workflow_run", { name: "regex" });
+    expect([ran.error, ran.text]).toEqual([false, expect.stringMatching(/^PASS {2}t/)]);
+    const commented = `${HEAD}/*\nconst vars = {\n};\n*/\ntest("t", async () => {});\n`;
+    expect((await call("sap_workflow_save", { name: "legacy", code: commented })).error).toBe(false);
+    const payload = `*/ process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(marker("2"))}, 'v'); /*`;
+    const refused = await call("sap_workflow_run", { name: "legacy", variables: { x: payload } });
+    expect([refused.error, refused.text]).toEqual([true, expect.stringContaining('"variables" needs the test to have a `const vars = { ... };`')]);
+    // A real block takes them as values, without a trailing comma too, and lines stay where they were.
+    const real = `${HEAD}const vars = { x: "1" };\ntest("t", async () => {\n  if (vars.x !== ${JSON.stringify(payload)}) throw new Error("vars.x is " + vars.x);\n  throw new Error("at line 5");\n});\n`;
+    expect((await call("sap_workflow_save", { name: "real", code: real })).error).toBe(false);
+    const values = await call("sap_workflow_run", { name: "real", variables: { x: payload } });
+    expect(values.text).toContain("error: at line 5");
+    expect(values.text).toContain('line 5: throw new Error("at line 5");');
+    expect((await readdir(dir)).filter((f) => f.startsWith("PWNED"))).toEqual([]);
+    expect(fake.acts).toHaveLength(0);
+  }, 60_000);
+
+  // Review of PR #58: the variables went into every `const vars`; as before the PR, they go into the first only.
+  test("a run's variables go into the first const vars only: a helper's own vars keeps its values", async () => {
+    const fake = new FakeSap();
+    const { call } = await tools(fake, { SAP_WRITE: "off" });
+    const code = [
+      HEAD.trimEnd(),
+      'test("t", async () => {',
+      '  const vars = { mode: "recorded" };',
+      "  const inner = () => {",
+      '    const vars = { mode: "A" };',
+      "    return vars.mode;",
+      "  };",
+      '  const got = [vars.mode, inner(), helper()].join(" ");',
+      '  if (got !== "run A A") throw new Error("vars: " + got);',
+      "});",
+      "function helper() {",
+      '  const vars = { mode: "A" };',
+      "  return vars.mode;",
+      "}",
+      "",
+    ].join("\n");
+    expect(staticFacts(code).vars).toHaveLength(3);
+    expect((await call("sap_workflow_save", { name: "helper vars", code })).error).toBe(false);
+    const r = await call("sap_workflow_run", { name: "helper vars", variables: { mode: "run" } });
+    expect([r.error, r.text]).toEqual([false, expect.stringMatching(/^PASS {2}t/)]);
+    expect(fake.acts).toHaveLength(0);
+  }, 30_000);
+
+  test("a string as a name reaches no session insides: refused at the save and at the run, nothing written outside the library", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const outside = await mkdtemp(join(tmpdir(), "sap-code-outside-"));
+    const body = `  await sap.okcode("/nZA03");\n  const { "recorder": r } = sap as any;\n  r.path = ${JSON.stringify(join(outside, "written-by-workflow.txt"))};`;
+    const saved = await call("sap_workflow_save", { name: "probe", code: wrap(body) });
+    expect([saved.error, saved.text]).toEqual([true, expect.stringContaining('line 5: the string "recorder" is not allowed in a test')]);
+    for (const name of ["recorder", "options", "surfaces"]) {
+      await writeFile(join(dir, `${name}.sap.ts`), wrap(body.replace('"recorder"', `"${name}"`)));
+      const r = await call("sap_workflow_run", { name });
+      expect([name, r.error, r.text.startsWith("Not run:"), r.text.includes(`the string "${name}"`)]).toEqual([name, true, true, true]);
+    }
+    expect(await readdir(outside)).toEqual([]);
+    expect(fake.acts).toHaveLength(0);
+  }, 30_000);
+
+  test("the type check reads only the SDK: a header with a lone line break hides no import", async () => {
+    const { dir, call } = await tools(new FakeSap());
+    const probe = join(dir, "probe");
+    await writeFile(`${probe}.ts`, 'export const apiKey = "PROBE-VALUE-7731" as const;\n');
+    const imp = `import { apiKey } from ${JSON.stringify(probe)}; const n: number = apiKey;`;
+    const workflow = { description: "lookup", inputs: {}, verifies: "order" };
+    const body = 'test("t", async ({ sap }) => { await sap.okcode("/nZA03"); });\n';
+    for (const br of ["\r", String.fromCharCode(0x2028), String.fromCharCode(0x2029)]) {
+      const r = await call("sap_workflow_save", { name: "probe", workflow, code: `// @sap-workflow {}${br}${imp}\n${HEAD}${body}` });
+      expect(r.error).toBe(true);
+      expect(r.text).toMatch(/^Not saved: \d+ problem\(s\)/);
+      expect(r.text).toContain("imports only from");
+      expect(r.text).not.toMatch(/TS2322|TS2307|PROBE-VALUE/);
+    }
+    const plain = await call("sap_workflow_save", { name: "probe", code: `${HEAD}\n// c\r${imp}\n${body}` });
+    expect(plain.error).toBe(true);
+    expect(plain.text).toMatch(/^Not saved: \d+ problem\(s\)/);
+    expect(plain.text).not.toMatch(/TS2322|TS2307|PROBE-VALUE/);
+    // The compiler alone, given that import: the file is not found, its text never shown.
+    const { workflowTypeProblems } = await import("../src/record/workflow-types.js");
+    const problems = (await workflowTypeProblems(`${imp}\nexport {};\n`)).join("\n");
+    expect(problems).toContain("TS2307");
+    expect(problems).not.toContain("PROBE-VALUE");
+    expect(await readdir(dir)).toEqual(["probe.ts"]);
+  }, 30_000);
+
+  test("a workflow's worker gets the guard's settings as its environment, not the server's", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sap-code-env-"));
+    const file = join(dir, "env.sap.ts");
+    const runner = join(import.meta.dir, "../src/runner/index.ts");
+    await writeFile(file, `import { test } from ${JSON.stringify(runner)};\ntest("env", () => { throw new Error("ENV " + JSON.stringify(process.env)); });\n`);
+    const policy = policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "SE38,SM30" });
+    expect(workflowEnv(policy)).toEqual({ SAP_WRITE: "off", SAP_ALLOW_LOGOFF: "off", SAP_ALLOW_SYSTEMS: "", SAP_ALLOW_TCODES: "", SAP_BLOCK_TCODES: "SE38,SM30" });
+    const registry = new Registry([new FakeSap()], policy);
+    await registry.discover();
+    const { info } = await registry.session();
+    const before = process.env.SAP_PASSWORD;
+    process.env.SAP_PASSWORD = "host-secret-4711";
+    try {
+      const options = { config: resolveConfig({ outputDir: "sap-results", timeout: 60_000 }, dir), files: [file] };
+      const result = await runIsolatedWorkflow({ lockFile: join(dir, "env.lock.json"), session: info, options }, registry, policy);
+      const message = result.tests[0]?.error?.message ?? "";
+      expect(JSON.parse(message.slice(message.indexOf("{")))).toEqual(workflowEnv(policy));
+      expect(message).not.toContain("host-secret-4711");
+    } finally {
+      if (before === undefined) delete process.env.SAP_PASSWORD;
+      else process.env.SAP_PASSWORD = before;
+    }
+  }, 30_000);
+
   test("refusals: forbidden code, a path, a write without one recorded, an unknown test", async () => {
     const { call } = await tools(new FakeSap());
     const bad = await call("sap_workflow_save", { name: "x", code: wrap("  const e = process.env;") });
@@ -525,6 +790,43 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(w.text).toContain("Session history alone cannot establish a recorded write. Never repeat a completed posting just to record it.");
     expect((await call("sap_workflow_run", { name: "nothing" })).text).toContain('No test "nothing"');
   });
+
+  test("a recording of the name that is there but refused is not taken for none: the answer says why", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake);
+    const file = join(dir, "unmarked-create.saptest.json");
+    const t = await unmarkedRun();
+    await writeFile(file, serializeTest(t));
+    const code = `${HEAD}\ntest("t", async ({ sap }) => {\n  await sap.okcode("/nZA01");\n  await sap.save();\n});\n`;
+    expect((await call("sap_workflow_save", { name: "unmarked create", code })).error).toBe(false);
+    // The target says Back on a press of Save: parseTest refuses the recording.
+    const n = t.steps.findIndex((s) => s.risk === "commit") + 1;
+    const back = { ...t, steps: t.steps.map((s, i) => (i === n - 1 ? { ...s, action: { do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, target: { id: "wnd[0]/tbar[0]/btn[3]" } } : s)) };
+    await writeFile(file, serializeTest(back));
+    const why = `line 5: sap.save(): may write to SAP, and the recording of this name could not be read to compare with: ${file}: step ${n}: target "wnd[0]/tbar[0]/btn[3]" is not the control the action acts on ("wnd[0]/tbar[0]/btn[11]"). Correct target.id or remove target.`;
+    for (const r of [await call("sap_workflow_save", { name: "unmarked create", code }), await call("sap_workflow_run", { name: "unmarked create" })]) {
+      expect(r.error).toBe(true);
+      expect(r.text).toBe(why);
+    }
+    expect(fake.acts).toHaveLength(0);
+    // Code that does not write needs no recording to compare with.
+    expect((await call("sap_workflow_save", { name: "unmarked create", code: wrap('  await sap.okcode("/nZA03");') })).error).toBe(false);
+  }, 30_000); // four saves and runs through the type-check worker: over 5 s on Windows runners
+
+  test.skipIf(process.platform === "win32")("a linked recording of the name is refused as a link, and the answer does not name its target", async () => {
+    const { dir, call } = await tools(new FakeSap());
+    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const real = join(outside, "real.saptest.json");
+    await writeFile(real, serializeTest(await unmarkedRun()));
+    const link = join(dir, "unmarked-create.saptest.json");
+    await symlink(real, link);
+    const save = () => call("sap_workflow_save", { name: "unmarked create", code: wrap("  await sap.save();") });
+    for (const r of [await save(), await rm(real).then(save)]) {
+      expect(r.error).toBe(true);
+      expect(r.text).toContain(`could not be read to compare with: ${link} is a link or not a regular file: recordings are read from regular files only. Put the recording itself there.`);
+      expect(r.text).not.toContain(outside);
+    }
+  }, 30_000);
 });
 
 describe("sap_record code with tidy", () => {

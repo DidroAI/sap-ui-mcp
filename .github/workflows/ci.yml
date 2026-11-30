@@ -128,11 +128,10 @@ jobs:
           npx --no-install sap-ui-automation test --list | tee "$RUNNER_TEMP/list.txt"
           grep -q "SU3 shows my user" "$RUNNER_TEMP/list.txt"
           echo "::endgroup::"
-      # The built server against the fake SAP GUI (COM, through Windows PowerShell).
-      # Not yet run on a CI runner: kept non-blocking until it has passed once.
+      # The built server against the fake SAP GUI (COM, through Windows PowerShell): a broken
+      # host, COM call or fake fails the build. See test/sapgui/README.md.
       - name: SAP GUI surface end to end, against the fake SAP GUI
         if: matrix.os == 'windows-latest'
-        continue-on-error: true
         run: node test/sapgui/e2e.mjs
 
   docs:

@@ -14,13 +14,14 @@
 import type { NormalizedAction } from "../../core/action.js";
 import { numberedSegment } from "../../core/ids.js";
 import { vkeyNumber } from "../../sapgui/keys.js";
-import { codeOf, draftTest } from "../../sdk/code.js";
+import { codeOf, draftTest, literal } from "../../sdk/code.js";
 import { bareLabel } from "../../sdk/locators.js";
 import { type Capture, inputsOf, type SapTest, type Step } from "../format.js";
 import { acknowledgesWarning, confirmsInfo, isSave, optionalScreen, tidy, type TidyResult } from "../tidy.js";
 import { checkLine, comment, groups, HOME, reading, type Refs, regex, str, TAKEN, withRefs } from "./sap-ts.js";
+import { oneLine } from "./words.js";
 
-const q = (v: unknown) => JSON.stringify(v);
+const q = literal;
 
 /** A virtual key as the name code reads ("Enter", "F8", "Control+S"); the number when it has none. */
 export function keyName(key: unknown): string | number | undefined {
@@ -60,7 +61,7 @@ export function exportTidy(original: SapTest, options: { from?: string } = {}): 
   if (kept.length) lines.push("const vars = {", ...kept.map(([k, v]) => `  ${k}: ${q(v.value)},`), "};");
   const first = steps[0];
   const t = test.start.transaction;
-  if (!(first && opens(first)) && t && !HOME.has(t.toUpperCase()) && test.recorded.surface !== "fiori") lines.push(`await sap.okcode(${q(`/n${t}`)}); // the recording started in ${t}`);
+  if (!(first && opens(first)) && t && !HOME.has(t.toUpperCase()) && test.recorded.surface !== "fiori") lines.push(`await sap.okcode(${q(`/n${t}`)}); // the recording started in ${oneLine(t)}`);
 
   // Blocks: the steps done on one screen. A popup, a screen SAP shows for some data only and the
   // Enter that acknowledges a save's warning stay in the block they interrupt.
@@ -91,12 +92,12 @@ export function exportTidy(original: SapTest, options: { from?: string } = {}): 
     if (!a) {
       // a step that only checks
     } else if (isSave(s) && steps[i + 1] && acknowledgesWarning(s, steps[i + 1] as Step)) {
-      out.push(`await sap.save({ acceptWarnings: true }); // SAP may answer with a warning first ("${s.after?.status?.text ?? ""}"): Enter acknowledges it`);
+      out.push(`await sap.save({ acceptWarnings: true }); // SAP may answer with a warning first ("${oneLine(s.after?.status?.text ?? "")}"): Enter acknowledges it`);
       used = 2;
     } else if (isSave(s) && a.do === "key") out.push("await sap.save();");
-    else if (confirmsInfo(s)) out.push(`await sap.dismissInfo(); // the popup "${s.on?.title ?? ""}" only informs; SAP shows it for some data only`);
+    else if (confirmsInfo(s)) out.push(`await sap.dismissInfo(); // the popup "${oneLine(s.on?.title ?? "")}" only informs; SAP shows it for some data only`);
     else if (o && a.do === "press" && o.button.test(s.target?.label ?? "") && s.on?.program)
-      out.push(`if (await sap.at(${q(`${s.on.program}${s.on.screen ? `/${s.on.screen}` : ""}`)})) await sap.button(${q(label)}).press(); // ${o.what}: SAP shows it for some data only`);
+      out.push(`if (await sap.at(${q(`${s.on.program}${s.on.screen ? `/${s.on.screen}` : ""}`)})) await sap.button(${q(label)}).press(); // ${oneLine(o.what)}: SAP shows it for some data only`);
     else if (a.do === "press" && typeof a.id === "string" && numbered(a.id) && label) out.push(`await sap.button(${q(label)}).press();`);
     else if (a.do === "key" && Object.keys(a).every((k) => k === "do" || k === "key")) out.push(`await sap.key(${q(keyName(a.key))});`);
     else out.push(withRefs(codeOf(a as NormalizedAction), refs));
@@ -131,7 +132,7 @@ export function exportTidy(original: SapTest, options: { from?: string } = {}): 
   const r = test.recorded;
   const where = `${r.surface}${r.method ? ` (${r.method})` : ""}${r.system ? ` ${r.system}${r.client ? `/${r.client}` : ""}` : ""}`;
   const head = [
-    `// Recorded on ${where}${r.at ? `, ${r.at.slice(0, 10)}` : ""}; tidied from ${original.steps.length} recorded steps to ${steps.length}.`,
+    oneLine(`// Recorded on ${where}${r.at ? `, ${r.at.slice(0, 10)}` : ""}; tidied from ${original.steps.length} recorded steps to ${steps.length}.`),
     ...(test.description ? comment(test.description) : []),
     ...(tidied.todo.length ? ["// TODO:", ...tidied.todo.flatMap((x) => comment(`  - ${x}`))] : []),
   ];

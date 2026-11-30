@@ -13,7 +13,16 @@
  */
 import type { Action } from "../core/types.js";
 
-const q = (v: unknown): string => JSON.stringify(v);
+/**
+ * A value as a TypeScript literal. JSON leaves U+2028 and U+2029 raw: valid in a string, but a line
+ * break to editors and to line-based tools, so they are escaped too.
+ */
+export const literal = (v: unknown): string => (JSON.stringify(v) ?? "undefined").replace(/[\u2028\u2029]/g, (c) => (c === "\u2028" ? "\\u2028" : "\\u2029"));
+
+/** Text inside a template literal: every control character and line separator escaped, so the literal stays on its line and keeps its value. */
+export const templateSafe = (body: string): string => body.replace(/[\x00-\x1f\x7f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+const q = literal;
 
 /** The keys of an action other than `do` and the ones a shorthand already wrote. */
 function rest(a: Action, used: string[]): Record<string, unknown> {
