@@ -1,0 +1,12 @@
+#!/bin/sh
+# The Chromium the server starts in this image: it finds "chromium" on PATH. The image sets
+# SAP_CHROME_HEADLESS=on, so the server adds --headless itself.
+#
+# --no-sandbox, and why it is here rather than in SAP_CHROME_ARGS (which stays free for the user):
+# Chrome's sandbox needs user namespaces, which Docker's default seccomp profile does not allow, and
+# this Chromium has no setuid helper to fall back on. With the sandbox on, Chrome stops at once with
+# "No usable sandbox!". --security-opt seccomp=unconfined would allow it, but drops the syscall filter
+# for the whole container. The container is the boundary instead: a non-root user in namespaces of
+# its own, holding only the SAP window. A renderer that a page takes over runs as that same user;
+# docs/guides/docker.md recommends --cap-drop=ALL --security-opt=no-new-privileges on top.
+exec /opt/chromium/chrome --no-sandbox "$@"

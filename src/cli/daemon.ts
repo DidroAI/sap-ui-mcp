@@ -26,7 +26,7 @@ import type { Surface } from "../core/types.js";
 import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
-import { extensionMode } from "../browser/chrome.js";
+import { extensionMode, headlessLogon, wantInspect } from "../browser/chrome.js";
 
 export type Env = Record<string, string | undefined>;
 
@@ -57,6 +57,8 @@ export const SETTINGS = [
   "SAP_BROWSER",
   "SAP_CHROME_ARGS",
   "SAP_CHROME_CDP",
+  "SAP_CHROME_HEADLESS",
+  "SAP_CHROME_INSPECT",
   "SAP_CHROME_PATH",
   "SAP_CHROME_PROFILE",
   "SAP_CODE",
@@ -220,12 +222,17 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const token = randomBytes(24).toString("hex");
   // SAP_BROWSER=extension: the systems registered in the extension (sap_systems, sap_logon).
   const systems = extensionMode(o.env) ? (await import("../browser/extension/index.js")).systemsAccess : undefined;
+  // SAP_CHROME_INSPECT, as in the MCP server: the user can log on in a headless SAP window while the daemon runs.
+  wantInspect();
   const { server, registry } = createServer({
     policy: policyFromEnv(o.env),
     surfaces: o.surfaces,
     view: viewModeFromEnv(o.env),
     record: recorderOptionsFromEnv(o.env, `${SERVER_NAME} ${SERVER_VERSION} (cli)`, o.cwd),
     ...(systems ? { systems: systems(o.env) } : {}),
+    logon: headlessLogon(o.env),
+    // Each screen goes to a file the agent opens when it needs it: whole, never "as listed before".
+    hints: false,
   });
   const client = new Client({ name: "sap-gui-cli", version: SERVER_VERSION });
   const [a, b] = InMemoryTransport.createLinkedPair();

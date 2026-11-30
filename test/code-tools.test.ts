@@ -811,7 +811,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(fake.acts).toHaveLength(0);
     // Code that does not write needs no recording to compare with.
     expect((await call("sap_workflow_save", { name: "unmarked create", code: wrap('  await sap.okcode("/nZA03");') })).error).toBe(false);
-  });
+  }, 30_000); // four saves and runs through the type-check worker: over 5 s on Windows runners
 
   test.skipIf(process.platform === "win32")("a linked recording of the name is refused as a link, and the answer does not name its target", async () => {
     const { dir, call } = await tools(new FakeSap());
@@ -826,7 +826,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
       expect(r.text).toContain(`could not be read to compare with: ${link} is a link or not a regular file: recordings are read from regular files only. Put the recording itself there.`);
       expect(r.text).not.toContain(outside);
     }
-  });
+  }, 30_000);
 });
 
 describe("sap_record code with tidy", () => {

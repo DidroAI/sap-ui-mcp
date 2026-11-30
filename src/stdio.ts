@@ -1,5 +1,5 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { disconnectChrome, extensionMode } from "./browser/chrome.js";
+import { disconnectChrome, extensionMode, headlessLogon, wantInspect } from "./browser/chrome.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "./core/guard.js";
 import { viewModeFromEnv } from "./core/views.js";
 import { createServer, SERVER_NAME } from "./server.js";
@@ -18,11 +18,14 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
   // SAP_BROWSER=extension: the systems registered in the extension, for sap_systems and sap_logon.
   const systems = extensionMode(env) ? (await import("./browser/extension/index.js")).systemsAccess : undefined;
   const surfaces = surfacesFromEnv(env);
+  // SAP_CHROME_INSPECT: while the server runs, the user can log on in a headless SAP window through chrome://inspect.
+  wantInspect();
   const { server, registry } = createServer({
     policy: policyFromEnv(env),
     surfaces,
     view: viewModeFromEnv(env),
     ...(systems ? { systems: systems(env) } : {}),
+    logon: headlessLogon(env),
   });
   // Runs once, and gives up after 3 s: a host that hangs never keeps the server alive.
   let closing: Promise<void> | undefined;

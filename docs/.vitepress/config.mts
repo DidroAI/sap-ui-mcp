@@ -94,6 +94,7 @@ export default defineConfig({
         text: "Guides",
         items: [
           { text: "Chrome: Web GUI and Fiori", link: "/guides/chrome" },
+          { text: "Docker: Web GUI and Fiori", link: "/guides/docker" },
           { text: "SAP GUI for Windows (scripting)", link: "/guides/sap-gui-windows" },
           { text: "SAP GUI for Windows: network reader (experimental)", link: "/guides/network-reader" },
           { text: "CLI for coding agents", link: "/guides/cli-for-agents" },
