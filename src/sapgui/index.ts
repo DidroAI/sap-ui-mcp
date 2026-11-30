@@ -530,16 +530,17 @@ const POLICY_HELP =
 export function policyCheck(p: PowershellPolicy): DoctorCheck | undefined {
   const check = "PowerShell may run the host";
   const locker = p.appLocker ? "; AppLocker is active on this machine (its service AppIDSvc is running)" : "";
-  if (p.languageMode === "FullLanguage") return { ok: true, check, detail: `Full Language mode${p.appLocker ? "; AppLocker is active and allows it" : ""}` };
-  if (p.languageMode) return { ok: false, check, detail: `PowerShell runs in ${p.languageMode.replace(/Language$/, " Language")} mode: a Windows policy (AppLocker or App Control) restricts scripts${locker}`, fix: `${POLICY_HELP}.` };
+  if (p.languageMode === "FullLanguage") return { ok: true, check, detail: `yes, in Full Language mode${p.appLocker ? "; AppLocker is active and allows it" : ""}` };
+  if (p.languageMode) return { ok: false, check, detail: `no, PowerShell runs in ${p.languageMode.replace(/Language$/, " Language")} mode: a Windows policy (AppLocker or App Control) restricts scripts${locker}`, fix: `${POLICY_HELP}.` };
   if (/blocked by group policy|AppLocker|Software Restriction|EPERM|EACCES|Access is denied/i.test(p.error ?? ""))
-    return { ok: false, check, detail: `Windows blocked powershell.exe (${p.error?.replace(/\.$/, "")}): AppLocker or a software restriction policy stops it`, fix: `${POLICY_HELP}.` };
+    return { ok: false, check, detail: `no, Windows blocked powershell.exe (${p.error?.replace(/\.$/, "")}): AppLocker or a software restriction policy stops it`, fix: `${POLICY_HELP}.` };
   return undefined;
 }
 
 /**
  * SAP GUI's checks, one line each: `detail` says what was found, `fix` what to do about a failed one
- * (doctor prints it after a →). The check names are what docs/faq.md lists them by.
+ * (doctor prints it after a →). The check names are what docs/faq.md lists them by; a name that is a
+ * statement ("SAP GUI is running") gets an answer ("yes", "no, …") so the line reads as one sentence.
  */
 export async function doctor(host: Transport, policy: () => Promise<PowershellPolicy | undefined> = async () => undefined): Promise<DoctorCheck[]> {
   const out: DoctorCheck[] = [];
@@ -556,9 +557,9 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
     return [...out, { ok: false, check: "PowerShell host", detail: (e as Error).message.replace(/\.$/, ""), fix: "Allow Windows PowerShell 5.1 (powershell.exe) to run: the server talks to SAP GUI through it." }];
   }
   if (!allowed && local.languageMode && local.languageMode !== "FullLanguage")
-    out.push({ ok: false, check: "PowerShell may run the host", detail: `PowerShell runs in ${local.languageMode} mode`, fix: `${POLICY_HELP}.` });
+    out.push({ ok: false, check: "PowerShell may run the host", detail: `no, PowerShell runs in ${local.languageMode} mode`, fix: `${POLICY_HELP}.` });
   const running = local.processes.length > 0;
-  out.push(running ? { ok: true, check: "SAP GUI is running", detail: local.processes.join(", ") } : { ok: false, check: "SAP GUI is running", detail: "not running", fix: "Start SAP Logon and log on to a system." });
+  out.push(running ? { ok: true, check: "SAP GUI is running", detail: `yes (${local.processes.join(", ")})` } : { ok: false, check: "SAP GUI is running", detail: "no", fix: "Start SAP Logon and log on to a system." });
 
   const scripting = setting(local, "UserScripting");
   const attach = setting(local, "WarnOnAttach");
@@ -577,35 +578,34 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
   const enable = `Tick "Enable scripting" in ${OPTIONS}, then restart SAP Logon`;
   out.push(
     scripting.value === 0
-      ? { ok: false, check, detail: `off${scripting.where}`, fix: `${enable}.` }
+      ? { ok: false, check, detail: `no, it is off${scripting.where}`, fix: `${enable}.` }
       : !running
-        ? { ok: true, check, detail: `on${scripting.where} (not checked in SAP GUI: it does not run)` }
+        ? { ok: true, check, detail: `yes in its settings${scripting.where} (SAP GUI does not run, so it is not checked there)` }
         : engine?.engine
-          ? { ok: true, check, detail: `on${scripting.where}` }
-          : { ok: false, check, detail: `SAP GUI offers no scripting object (${(engineError || engine?.error || "no reason given").replace(/\.$/, "")})`, fix: `${enable}; run this server as the same Windows user, in the same desktop session, not as administrator.` },
+          ? { ok: true, check, detail: `yes${scripting.where}` }
+          : { ok: false, check, detail: `no, SAP GUI offers no scripting object (${(engineError || engine?.error || "no reason given").replace(/\.$/, "")})`, fix: `${enable}; run this server as the same Windows user, in the same desktop session, not as administrator.` },
   );
 
+  // As discovery goes (sapguiSurface): one system whose sessions scripting sees is enough to read; the others are named.
   const cons = engine?.connections ?? [];
-  const visible = cons.reduce((n, c) => n + c.sessions, 0);
-  const blocked = cons.filter((c) => c.disabledByServer || c.sessions === 0);
+  const name = (c: { description: string }) => c.description || "a connection";
+  const open = cons.filter((c) => !c.disabledByServer && c.sessions > 0);
+  const blocked = cons.filter((c) => !open.includes(c));
+  const visible = open.reduce((n, c) => n + c.sessions, 0);
   const system = "Scripting is allowed on the SAP system";
+  const param = (names: string) => `Set profile parameter sapgui/user_scripting = TRUE on ${names} (transaction RZ11, and the default profile to keep it), then log on again.`;
   out.push(
     !engine?.engine
       ? { ok: false, check: system, detail: "not checked (SAP GUI scripting is not reachable)" }
       : !cons.length
         ? { ok: false, check: system, detail: "no SAP system is logged on", fix: "Log on to a system in SAP Logon." }
-        : blocked.length
-          ? {
-              ok: false,
-              check: system,
-              detail: `${blocked.map((c) => c.description || "a connection").join(", ")}: no session is visible to scripting`,
-              fix: "Set profile parameter sapgui/user_scripting = TRUE on that system (transaction RZ11, and the default profile to keep it), then log on again.",
-            }
-          : { ok: visible > 0, check: system, detail: `${visible} session(s) on ${cons.map((c) => c.description || "a connection").join(", ")}` },
+        : open.length
+          ? { ok: true, check: system, detail: `yes, ${visible} session(s) on ${open.map(name).join(", ")}${blocked.length ? `; none visible on ${blocked.map(name).join(", ")}` : ""}` }
+          : { ok: false, check: system, detail: `no, scripting sees no session on ${blocked.map(name).join(", ")}`, fix: param(blocked.map(name).join(", ")) },
   );
 
   const notice = (s: { value: number | undefined; where: string }, check: string, box: string) =>
-    out.push(s.value === 0 ? { ok: true, check, detail: `off${s.where}` } : { ok: false, check, detail: `on${s.where}: SAP GUI asks for a click each time`, fix: `Untick "${box}" in ${OPTIONS}.` });
+    out.push(s.value === 0 ? { ok: true, check, detail: `yes${s.where}` } : { ok: false, check, detail: `no, it is on${s.where}, so SAP GUI asks for a click each time`, fix: `Untick "${box}" in ${OPTIONS}.` });
   notice(attach, 'Notice "a script is attaching" is off', "Notify when a script attaches to SAP GUI");
   notice(connection, 'Notice "a script opens a connection" is off', "Notify when a script opens a connection");
   return out;

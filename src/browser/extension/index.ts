@@ -207,13 +207,13 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
   try {
     r = await extensionRelay(env);
   } catch (e) {
-    return [{ ok: false, check, detail: (e as Error).message, fix: "Close the other program on these ports, or set SAP_EXTENSION_PORT and the same port in the extension's options." }];
+    return [{ ok: false, check, detail: (e as Error).message, fix: "Close the other program on the extension's port, or set SAP_EXTENSION_PORT and the same port in the extension's options." }];
   }
   const left = Math.max(MIN_WAIT_MS, startedAt + waitMs - Date.now());
   if (!(await connected(r, Math.min(waitMs, left), true))) {
     const info = r.extensionInfo();
-    if (info.lastRefusal === "code") return [{ ok: false, check, detail: "the extension is installed but holds another pairing code", fix: 'Click its icon and Pair again (or run `npx -y sap-ui-automation extension pair` and paste the code it prints).' }];
-    if (info.attempts > 0) return [{ ok: false, check, detail: "the extension is installed but not paired with this server", fix: PAIR }];
+    if (info.lastRefusal === "code") return [{ ok: false, check, detail: "the extension is installed but holds another pairing code", fix: 'Click the extension\'s icon and Pair again (or run `npx -y sap-ui-automation extension pair` and paste the code it prints).' }];
+    if (info.attempts > 0) return [{ ok: false, check, detail: "the extension is installed but not paired with this server", fix: PAIR.replace(/^Pair it:/, "Pair the extension:") }];
     return [{ ok: false, check, detail: `no SAP UI MCP extension connected to port ${r.port} within ${Math.round(waitMs / 1000)} s`, fix: `Add the SAP UI MCP extension from the Chrome Web Store (${STORE_URL}), run \`npx -y sap-ui-automation setup --extension\`, restart Chrome, then click the extension's icon and Pair.` }];
   }
   const info = r.extensionInfo();

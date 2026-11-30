@@ -37,6 +37,10 @@ change the tools or the view format.
   refusal say how to allow writes (`on`) or drop the note (`off`).
 - SDK code that passes `onConfirm` or `write: "confirm"` gets an error from
   `connect()` that says what to use instead.
+- `doctor`'s "Scripting is allowed on the SAP system" passes when scripting
+  sees a session on one system, as discovery does, and names the systems
+  where it sees none. SAP GUI's checks answer their name ("SAP GUI is
+  running: no") and put what to do on a `→` line.
 - `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` also check the transaction a Fiori
   `#Shell-startGUI?sap-ui2-tcode=...` address starts, read decoded and without
   a leading `*`, `/n` or `/o`. An allow list must name both `Shell-startGUI`

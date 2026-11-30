@@ -525,7 +525,7 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
     const blocked = e instanceof NoChromeError ? e.blocked : [];
     if (extensionMode(env)) return [{ ok: false, check, detail: message }];
     if (env.SAP_CHROME_CDP)
-      return [{ ok: false, check, detail: firstSentence(message), fix: "Check that this Chrome runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome." }];
+      return [{ ok: false, check, detail: firstSentence(message), fix: "Check that the Chrome at SAP_CHROME_CDP runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome." }];
     if (usesSapWindow(env)) return [{ ok: false, check, detail: message, fix: "Close the SAP window (the Chrome that this server opened), then run npx -y sap-ui-automation browser." }];
     if (blocked.length)
       return [
@@ -545,7 +545,7 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
           ? "something listens on 127.0.0.1:9222, but no Chrome has written its DevToolsActivePort file, so the server cannot tell it is your Chrome"
           : "no Chrome with remote debugging allowed is running (looked for Chrome, Chrome Beta and Edge)",
         fix: busy
-          ? `If it is your Chrome: quit Chrome completely and open it again, then run doctor again. If it is a Chrome you started for testing: set SAP_CHROME_CDP=http://127.0.0.1:9222.`
+          ? `If the program on 127.0.0.1:9222 is your Chrome: quit Chrome completely and open it again, then run doctor again. If it is a Chrome you started for testing: set SAP_CHROME_CDP=http://127.0.0.1:9222.`
           : `In Chrome ${MIN_CHROME_AUTO_CONNECT} or later, open chrome://inspect/#remote-debugging and tick "Allow remote debugging for this browser instance". Then run doctor again and click Allow when Chrome asks.`,
       },
     ];

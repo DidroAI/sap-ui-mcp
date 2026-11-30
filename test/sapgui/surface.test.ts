@@ -341,7 +341,7 @@ describe("sapgui doctor", () => {
 
     const full = await doctor(good, async () => ({ languageMode: "FullLanguage", appLocker: true }));
     expect(full.map((c) => c.ok)).toEqual([true, true, true, true, true, true]);
-    expect(full[0]?.detail).toBe("Full Language mode; AppLocker is active and allows it");
+    expect(full[0]?.detail).toBe("yes, in Full Language mode; AppLocker is active and allows it");
 
     // PowerShell could not be asked for another reason: the host's own failure says why.
     expect(policyCheck({ languageMode: "", appLocker: false, error: "spawn powershell.exe ENOENT" })).toBeUndefined();
@@ -362,12 +362,13 @@ describe("sapgui doctor", () => {
 
   test("SAP GUI not running", async () => {
     const checks = await doctor(host({ processes: [], settings: { UserScripting: null, WarnOnAttach: null, WarnOnConnection: null } }, { engine: false, connections: [] }));
-    expect(checks[0]).toEqual({ ok: false, check: "SAP GUI is running", detail: "not running", fix: "Start SAP Logon and log on to a system." });
+    // A check named as a statement is answered: the line reads "SAP GUI is running: no".
+    expect(checks[0]).toEqual({ ok: false, check: "SAP GUI is running", detail: "no", fix: "Start SAP Logon and log on to a system." });
   });
 
   test("scripting off in the client", async () => {
     const checks = await doctor(host({ processes: ["saplogon"], settings: { UserScripting: off, WarnOnAttach: off, WarnOnConnection: off } }, { engine: false, error: "no engine", connections: [] }));
-    expect(checks[1]).toMatchObject({ ok: false, detail: "off" });
+    expect(checks[1]).toMatchObject({ ok: false, detail: "no, it is off" });
     expect(checks[1]?.fix).toContain("Enable scripting");
   });
 
@@ -378,8 +379,18 @@ describe("sapgui doctor", () => {
         { engine: true, connections: [{ description: "PRD", disabledByServer: true, sessions: 0 }] },
       ),
     );
-    expect(checks[2]).toMatchObject({ ok: false, detail: "PRD: no session is visible to scripting" });
-    expect(checks[2]?.fix).toContain("sapgui/user_scripting = TRUE");
+    expect(checks[2]).toMatchObject({ ok: false, detail: "no, scripting sees no session on PRD" });
+    expect(checks[2]?.fix).toStartWith("Set profile parameter sapgui/user_scripting = TRUE on PRD ");
+  });
+
+  test("one system scripting sees is enough, as for discovery: the others are named, the check passes", async () => {
+    const checks = await doctor(
+      host(
+        { processes: ["saplogon"], settings: { UserScripting: on, WarnOnAttach: off, WarnOnConnection: off } },
+        { engine: true, connections: [{ description: "DEM", disabledByServer: false, sessions: 2 }, { description: "PRD", disabledByServer: true, sessions: 0 }] },
+      ),
+    );
+    expect(checks[2]).toEqual({ ok: true, check: "Scripting is allowed on the SAP system", detail: "yes, 2 session(s) on DEM; none visible on PRD" });
   });
 
   test("notices on", async () => {
@@ -389,7 +400,7 @@ describe("sapgui doctor", () => {
         { engine: true, connections: [{ description: "DEM", disabledByServer: false, sessions: 1 }] },
       ),
     );
-    expect(checks[3]).toMatchObject({ ok: false, detail: "on (SAP GUI's default): SAP GUI asks for a click each time" });
+    expect(checks[3]).toMatchObject({ ok: false, detail: "no, it is on (SAP GUI's default), so SAP GUI asks for a click each time" });
     expect(checks[3]?.fix).toContain("Notify when a script attaches");
     expect(checks[4]?.ok).toBe(false);
     expect(checks[4]?.detail).toContain("administrator");

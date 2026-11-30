@@ -68,7 +68,7 @@ const REACH_CHECKS = new Set(["Chrome", "Chrome extension", "PowerShell may run 
 const SIGN_IN_CHECKS = new Set(["SAP systems"]);
 /** Checks that say why the sessions could not be listed (the SAP system does not allow scripting). */
 const LIST_CHECKS = new Set(["Scripting is allowed on the SAP system"]);
-const CDP_STEP = "Start that Chrome with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP.";
+const CDP_STEP = "Start the Chrome at SAP_CHROME_CDP with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP.";
 
 /** The browser route the environment selects; `extension`: setup --extension, whatever the environment says. */
 export function browserRoute(env: Env, extension = false): RouteId {
@@ -136,16 +136,24 @@ function errorStep(route: RouteId, env: Env, message: string): { found: string; 
   return { found, next: sentence(message) };
 }
 
-/** What a failed check found, without the instruction checkStep took from it. */
+/**
+ * What a failed check found, as a clause that stands on its own (setup prints it without the check):
+ * "SAP GUI is not running", not "SAP GUI is running: no". Without a fix, the instruction checkStep took is left out.
+ */
 function checkFound(c: DoctorCheck): string {
   const at = c.detail.indexOf(": ");
-  return `${c.check}: ${c.fix || at < 0 ? firstSentence(c.detail) : c.detail.slice(0, at)}`;
+  const d = c.fix || at < 0 ? firstSentence(c.detail) : c.detail.slice(0, at);
+  if (c.check === "SAP GUI is running") return "SAP GUI is not running";
+  if (c.check === "SAP systems") return "no SAP system is registered in the extension";
+  if (c.check === "PowerShell host") return `the PowerShell host does not start: ${d}`;
+  if (c.check === "Scripting is on in SAP GUI" && d.startsWith("no, it is off")) return `scripting is off in SAP GUI${d.slice("no, it is off".length)}`;
+  return d.replace(/^no, /, "");
 }
 
 /** Where to log on, by route. */
-function signInStep(route: RouteId): string {
+function signInStep(route: RouteId, env: Env): string {
   if (route === "launch") return "Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on.";
-  if (route === "attach") return "Open your SAP address (Web GUI or Fiori launchpad) in that Chrome and log on.";
+  if (route === "attach") return `Open your SAP address (Web GUI or Fiori launchpad) in ${env.SAP_CHROME_CDP?.trim() ? "the Chrome at SAP_CHROME_CDP" : "your Chrome"} and log on.`;
   if (route === "extension") return "Open a SAP system the extension knows in Chrome and log on (to add one: its icon, Add This SAP Page).";
   return "Log on to a system in SAP Logon.";
 }
@@ -268,8 +276,11 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
 
   // 2. No session of a system the server may touch: the user logs on.
   if (!allowed.length) {
-    if (sessions.length)
-      return at(2, `Log on to ${policy.allowSystems.join(", ")} (SAP_ALLOW_SYSTEMS), or add the system to SAP_ALLOW_SYSTEMS.`, `${sessions.length} session(s), none of a system in SAP_ALLOW_SYSTEMS`);
+    if (sessions.length) {
+      const systems = [...new Set(sessions.map((x) => (x.system ? `${x.system}${x.client ? `/${x.client}` : ""}` : "")).filter(Boolean))];
+      const add = systems.length ? `add ${systems.join(", ")} to SAP_ALLOW_SYSTEMS` : "add their system to SAP_ALLOW_SYSTEMS";
+      return at(2, `Log on to ${policy.allowSystems.join(", ")} (SAP_ALLOW_SYSTEMS), or ${add}.`, `${sessions.length} session(s), none of a system in SAP_ALLOW_SYSTEMS`);
+    }
     const origins = route === "scripting" ? undefined : allowedOrigins(o.env);
     if (origins) {
       // Discovery looks only at these origins: SAP tabs elsewhere are not "no SAP tab".
@@ -279,7 +290,7 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
     }
     const known = (checks ?? []).find((c) => !c.ok && SIGN_IN_CHECKS.has(c.check));
     if (known) return by(2, known);
-    return at(2, signInStep(route), route === "scripting" ? "SAP GUI runs, no system is logged on" : route === "launch" ? "no SAP tab in the SAP window" : "no SAP tab");
+    return at(2, signInStep(route, o.env), route === "scripting" ? "SAP GUI runs, no system is logged on" : route === "launch" ? "no SAP tab in the SAP window" : "no SAP tab");
   }
 
   // 3. Read the screen of each session in turn, until one names its transaction and title.
@@ -317,12 +328,13 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
   if (unread)
     return at(
       3,
-      route === "scripting" ? "Bring that session to a screen with a transaction (no dialog in front), then run doctor again." : "Bring that tab to a SAP screen (a transaction open, no dialog in front), then run doctor again.",
+      // The step names the tab or session: setup prints it under Next, away from the route's line.
+      route === "scripting" ? `Bring ${unread.info.where} to a screen with a transaction (no dialog in front), then run doctor again.` : `Bring ${unread.info.where} to a SAP screen (a transaction open, no dialog in front), then run doctor again.`,
       `${unread.info.where}: ${unread.why}`,
     );
   const where = logon?.info.where ?? "a session";
-  if (logon?.ended) return at(2, "Log on to SAP again in that tab (reload it, or open your SAP address there).", `${where}: the SAP session ended (logged off or timed out)`);
-  return at(2, route === "scripting" ? "Log on in the SAP GUI window that shows the logon screen." : "Log on to SAP in that tab.", `${where} shows SAP's logon screen`);
+  if (logon?.ended) return at(2, `Log on to SAP again in ${where} (reload it, or open your SAP address there).`, `${where}: the SAP session ended (logged off or timed out)`);
+  return at(2, route === "scripting" ? `Log on in ${where}, which shows SAP's logon screen.` : `Log on to SAP in ${where}.`, `${where} shows SAP's logon screen`);
 }
 
 /** The origins of SAP tabs (Web GUI, a launchpad address, a UI5 launchpad) that SAP_ALLOW_ORIGINS leaves out. Opens nothing. */
@@ -367,7 +379,7 @@ export interface WriteMode {
 /** The write mode of a SAP_WRITE value: of this shell, or of an agent's MCP entry (undefined or "": none set; null: the entry could not be read). */
 export function writeMode(value: string | null | undefined): WriteMode {
   if (value === null) return { ok: true, text: "not read: see SAP_WRITE in its entry" };
-  if (!value?.trim()) return { ok: true, text: "on, the default (SAP_WRITE=off: read-only)" };
+  if (!value?.trim()) return { ok: true, text: "on (default; SAP_WRITE=off for read-only)" };
   try {
     const p = policyFromEnv({ SAP_WRITE: value });
     if (p.confirmRemoved) return { ok: true, text: "off: SAP_WRITE=confirm was removed and reads as off" };

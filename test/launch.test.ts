@@ -327,7 +327,7 @@ describe("what starts no Chrome", () => {
     expect(checks).toHaveLength(1);
     expect(checks[0]?.ok).toBe(false);
     expect(checks[0]?.detail).toContain("which does not exist");
-    expect(checks[0]?.fix).toContain("Set it to the Chrome program file");
+    expect(checks[0]?.fix).toContain("Set SAP_CHROME_PATH to the Chrome program file");
   });
 
   test("SAP_CHROME_CDP wins over launch mode and is tried alone", async () => {

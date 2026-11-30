@@ -47,12 +47,12 @@ describe("installed, without a browser", () => {
     const env = { SAP_CHROME_CDP: `http://127.0.0.1:${await freePort()}` };
     cleanups.push(() => disconnectChrome());
     const r = await doctor(env);
-    expect(r).toMatchObject({ route: "attach", stage: 1, next: "Check that this Chrome runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome." });
-    expect(r?.found).toStartWith(`Chrome: No Chrome answers at SAP_CHROME_CDP=${env.SAP_CHROME_CDP}`);
+    expect(r).toMatchObject({ route: "attach", stage: 1, next: "Check that the Chrome at SAP_CHROME_CDP runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome." });
+    expect(r?.found).toStartWith(`No Chrome answers at SAP_CHROME_CDP=${env.SAP_CHROME_CDP}`);
   }, 30_000); // Windows takes about 2 s to refuse a connection to a closed port, and doctor asks twice
   test("the SAP window: the Chrome named is not there", async () => {
     const env = { SAP_CHROME_PATH: "/nowhere/chrome", SAP_CHROME_PROFILE: join(tmpdir(), "sap-route-no-profile") };
-    expect(await doctor(env)).toMatchObject({ route: "launch", stage: 1, next: "Set it to the Chrome program file, or unset it to let the server find Google Chrome." });
+    expect(await doctor(env)).toMatchObject({ route: "launch", stage: 1, next: "Set SAP_CHROME_PATH to the Chrome program file, or unset it to let the server find Google Chrome." });
   });
   test("the extension does not connect: install and pair it", async () => {
     const env = { SAP_BROWSER: "extension", SAP_EXTENSION_PORT: String(await freePort()), SAP_EXTENSION_CODE: CODE, SAP_EXTENSION_WAIT: "0" };
@@ -60,7 +60,7 @@ describe("installed, without a browser", () => {
     // Doctor gives the extension 35 s to wake; its own checks, with the shortest wait, are what it gets.
     const r = await probeRoute("extension", browserSurfaces(env), { env, checks: await extensionDoctor(env, 0) });
     expect(r).toMatchObject({ route: "extension", stage: 1 });
-    expect(r?.found).toStartWith(`Chrome extension: no SAP UI MCP extension connected to port ${env.SAP_EXTENSION_PORT}`);
+    expect(r?.found).toStartWith(`no SAP UI MCP extension connected to port ${env.SAP_EXTENSION_PORT}`);
     expect(r?.next).toStartWith("Add the SAP UI MCP extension from the Chrome Web Store (https://chromewebstore.google.com/");
     expect(r?.next).toEndWith("restart Chrome, then click the extension's icon and Pair.");
   }, 15_000);
@@ -122,7 +122,7 @@ describe.skipIf(!exe)("in a real Chrome", () => {
     };
     const p = await tab();
     await p.waitForLoadState();
-    expect(await doctor(env)).toMatchObject({ stage: 2, found: expect.stringContaining("shows SAP's logon screen"), next: "Log on to SAP in that tab." });
+    expect(await doctor(env)).toMatchObject({ stage: 2, found: expect.stringContaining("shows SAP's logon screen"), next: expect.stringMatching(/^Log on to SAP in Chrome tab '.*'\.$/) });
 
     // 3. Logged on, but the screen does not name its transaction.
     page.html = screenPage("");
@@ -156,7 +156,7 @@ describe.skipIf(!exe)("in a real Chrome", () => {
     const ext = await FakeExtension.connect(await extensionRelay(env), [real.tab]);
     real.serve(ext);
 
-    expect(await probeRoute("extension", browserSurfaces(env), { env })).toMatchObject({ route: "extension", stage: 2, found: expect.stringContaining("shows SAP's logon screen"), next: "Log on to SAP in that tab." });
+    expect(await probeRoute("extension", browserSurfaces(env), { env })).toMatchObject({ route: "extension", stage: 2, found: expect.stringContaining("shows SAP's logon screen"), next: expect.stringMatching(/^Log on to SAP in Chrome tab '.*'\.$/) });
     page.html = screenPage("VA03");
     await p.reload();
     expect(await probeRoute("extension", browserSurfaces(env), { env })).toMatchObject({ stage: 4, found: 'VA03 "Display Sales Order: Initial Screen" on ABA/800' });
@@ -174,7 +174,7 @@ describe.skipIf(!exe)("in a real Chrome", () => {
     const env = { SAP_CHROME_CDP: `http://127.0.0.1:${port}` };
     const p = context.pages()[0] ?? (await context.newPage());
     await p.goto("data:text/html,<title>Not SAP</title>");
-    expect(await doctor(env)).toMatchObject({ route: "attach", stage: 2, found: "no SAP tab", next: "Open your SAP address (Web GUI or Fiori launchpad) in that Chrome and log on." });
+    expect(await doctor(env)).toMatchObject({ route: "attach", stage: 2, found: "no SAP tab", next: "Open your SAP address (Web GUI or Fiori launchpad) in the Chrome at SAP_CHROME_CDP and log on." });
 
     const { url, page } = site();
     page.html = screenPage("VA03");

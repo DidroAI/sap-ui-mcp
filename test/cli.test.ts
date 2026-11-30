@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { doctorReport } from "../src/cli/doctor.js";
 import { cmdArg, cmdLine, codexHas, codexTable, launchCommand } from "../src/cli/setup.js";
 import { NotOpenYet, type Surface } from "../src/core/types.js";
@@ -54,7 +55,7 @@ describe("doctor report", () => {
     const chrome = { ok: false, check: "Chrome", detail: "no Chrome with remote debugging allowed is running", fix: "open chrome://inspect" };
     const r = await doctorReport([surface("webgui", [chrome]), surface("fiori", [chrome])], "0.0.0", "darwin", 100, { env: {} });
     expect(r.ok).toBe(false);
-    expect(r.routes).toEqual([{ route: "launch", label: "SAP window", stage: 1, found: "Chrome: no Chrome with remote debugging allowed is running", check: "Chrome", next: "Open chrome://inspect." }]);
+    expect(r.routes).toEqual([{ route: "launch", label: "SAP window", stage: 1, found: "no Chrome with remote debugging allowed is running", check: "Chrome", next: "Open chrome://inspect." }]);
     // One line per item, nothing wrapped, the fix said once.
     expect(r.text).toBe(
       [
@@ -71,30 +72,40 @@ describe("doctor report", () => {
         "    → Open chrome://inspect.",
         "",
         "Writes",
-        "  • this shell  on, the default (SAP_WRITE=off: read-only); MCP entries set their own",
+        "  • this shell  on (default; SAP_WRITE=off for read-only). Each agent's MCP entry sets its own.",
         "",
         "Not ready yet: do the → step above, then run doctor again.",
       ].join("\n"),
     );
   });
   test("a failed check that holds no route back keeps its fix under it; paths in the home folder are shown with ~", async () => {
+    // A home and paths the platform's way (C:\Users\u\… on Windows).
+    const home = process.platform === "win32" ? "C:\\Users\\u" : "/home/u";
     const checks = [
-      { ok: true, check: "Chrome", detail: "found at /home/u/chrome/chrome" },
-      { ok: true, check: "SAP window", detail: "not open (profile /home/u/.local/share/sap-ui-automation/chrome)" },
+      { ok: true, check: "Chrome", detail: `found at ${join(home, "chrome", "chrome")}` },
+      { ok: true, check: "SAP window", detail: `not open (profile ${join(home, ".local", "share", "sap-ui-automation", "chrome")})` },
       { ok: false, check: "Extension helper", detail: "not installed", fix: "Run x." },
     ];
     // The SAP window is not open: discovery would have to open it.
     const closed = { ...surface("webgui", checks), discover: async () => Promise.reject(new NotOpenYet("The SAP window is not running.")) };
-    const r = await doctorReport([closed], "0.0.0", "linux", 100, { env: {}, home: "/home/u", windowStatus: async () => ({ exe: "/home/u/chrome/chrome" }) });
+    const r = await doctorReport([closed], "0.0.0", "linux", 100, { env: {}, home, windowStatus: async () => ({ exe: join(home, "chrome", "chrome") }) });
     const lines = r.text.split("\n");
     expect(lines.slice(2, 7)).toEqual([
       "Chrome: Web GUI and Fiori",
-      "  ✓ Chrome: found at ~/chrome/chrome",
-      "  ✓ SAP window: not open (profile ~/.local/share/sap-ui-automation/chrome)",
+      `  ✓ Chrome: found at ${join("~", "chrome", "chrome")}`,
+      `  ✓ SAP window: not open (profile ${join("~", ".local", "share", "sap-ui-automation", "chrome")})`,
       "  ✗ Extension helper: not installed",
       "    → Run x.",
     ]);
     expect(lines.filter((l) => l.startsWith("  • SAP window") || l.startsWith("    → Run npx"))).toEqual(['  • SAP window  1/4 installed (see "SAP window" above)', "    → Run npx -y sap-ui-automation browser: it opens the SAP window."]);
+  });
+  test("~ for the home folder with either separator, wherever doctor runs; not for a path that only starts like it", async () => {
+    const checks = [
+      { ok: true, check: "Chrome", detail: "found at C:\\Users\\u\\chrome\\chrome.exe" },
+      { ok: true, check: "Profile", detail: "C:\\Users\\u/profile, C:\\Users\\u2\\other" },
+    ];
+    const r = await doctorReport([surface("webgui", checks)], "0.0.0", "win32", 100, { env: {}, home: "C:\\Users\\u" });
+    expect(r.text).toContain("\n  ✓ Chrome: found at ~\\chrome\\chrome.exe\n  ✓ Profile: ~/profile, C:\\Users\\u2\\other\n");
   });
   test("SAP GUI read both ways: one that works is enough, either one", async () => {
     const sapgui = (ok: boolean, method?: string) => ({ ...surface("sapgui", [{ ok, check: method ?? "scripting", detail: ok ? "on" : "off" }]), ...(method ? { method } : {}) });
@@ -120,7 +131,7 @@ describe("doctor report", () => {
       "    → Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on.",
       "",
       "Writes",
-      "  • this shell  on, the default (SAP_WRITE=off: read-only); MCP entries set their own",
+      "  • this shell  on (default; SAP_WRITE=off for read-only). Each agent's MCP entry sets its own.",
       "",
     ]);
     // The last line, which agents and the docs wait for: Ready only once a screen was read.

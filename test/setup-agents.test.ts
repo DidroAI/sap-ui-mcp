@@ -141,7 +141,7 @@ describe("choosing the agents", () => {
     expect(out.filter((l) => l.includes("Codex, Kiro"))).toEqual([
       "Agents found: Codex, Kiro.",
       "✓ Server and skills  Codex, Kiro",
-      "  • Codex, Kiro  on, the default (SAP_WRITE=off: read-only)",
+      "  • Codex, Kiro  on (default; SAP_WRITE=off for read-only)",
     ]);
     expect(existsSync(join(home, ".kiro", "settings", "mcp.json"))).toBe(true);
     expect(out).toContain("  1. Restart your agent apps (a new Codex session).");
@@ -484,7 +484,7 @@ describe("the summary", () => {
       "",
       "Writes",
       // The agents whose entries give the same mode share a row.
-      "  • Codex, Cursor, Windsurf, … (5)  on, the default (SAP_WRITE=off: read-only)",
+      "  • Codex, Cursor, Windsurf, … (5)  on (default; SAP_WRITE=off for read-only)",
     ]);
     // no per-agent paths, no "Command for MCP clients", no "Needs your attention" when nothing needs it
     expect(r.lines.some((l) => l.includes("config.toml") || l.includes("Command for MCP clients") || l.includes("Needs your attention"))).toBe(false);

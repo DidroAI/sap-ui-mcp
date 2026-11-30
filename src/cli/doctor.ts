@@ -9,7 +9,6 @@
  * and the docs wait for it).
  */
 import { homedir } from "node:os";
-import { sep } from "node:path";
 import type { DoctorCheck, Surface } from "../core/types.js";
 import { probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMode, writesBlock } from "./route.js";
 
@@ -43,7 +42,8 @@ const READY = "Ready. Ask your agent to look at your SAP screen (no SAP tools in
 export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, _width?: number, options: DoctorOptions = {}): Promise<DoctorReport> {
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();
-  const short = (text: string) => (home.length > 1 ? text.split(home + sep).join(`~${sep}`) : text);
+  // Either separator: on Windows, a path may come with / (from a setting or another tool) as well as \.
+  const short = (text: string) => (home.length > 1 ? ["/", "\\"].reduce((t, s) => t.split(home + s).join(`~${s}`), text) : text);
   const areas = new Map<string, DoctorCheck[]>();
   const seen = new Set<string>();
   /** Each surface's checks and the time they took (they reach Chrome or SAP GUI first). */
@@ -106,7 +106,7 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   if (routes.length) out.push(...routeBlock(routes.map((r) => ({ ...r, next: short(r.next), ...(r.found ? { found: short(r.found) } : {}) })), { steps: true, shown }), "");
   // This process's environment: an agent's MCP entry (or its client) sets its own.
   const mode = writeMode(env.SAP_WRITE);
-  out.push(...writesBlock([{ label: "this shell", mode: { ...mode, text: `${mode.text}; MCP entries set their own` } }]), "");
+  out.push(...writesBlock([{ label: "this shell", mode: { ...mode, text: `${mode.text}. Each agent's MCP entry sets its own.` } }]), "");
   const waiting = routes.filter((r) => r.stage < 4).length;
   if (routes.some((r) => r.stage === 4)) out.push(READY);
   else if (waiting) out.push(`Not ready yet: do ${waiting > 1 ? "one of the → steps" : "the → step"} above, then run doctor again.`);
