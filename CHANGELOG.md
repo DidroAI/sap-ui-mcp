@@ -28,6 +28,11 @@ change the tools or the view format.
   refusal say how to allow writes (`on`) or drop the note (`off`).
 - SDK code that passes `onConfirm` or `write: "confirm"` gets an error from
   `connect()` that says what to use instead.
+- `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` also check the transaction a Fiori
+  `#Shell-startGUI?sap-ui2-tcode=...` address starts, read decoded and without
+  a leading `*`, `/n` or `/o`. An allow list must name both `Shell-startGUI`
+  and that transaction. While a list is set, such an address that does not
+  decode is refused.
 - MCP workflows on separate sessions can run concurrently. A host-enforced
   120-second deadline covers module loading, execution and teardown.
 - Discover editable workflows with `sap_library`, save with `sap_workflow_save`
