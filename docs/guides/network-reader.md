@@ -394,11 +394,19 @@ logon go on.
 - **Small trees are shown whole.** A tree of up to 40 nodes shows the nodes
   in closed folders too, marked `(in a closed folder)`: SAP sends them, and
   MMBE's stock levels can be read without opening the folders.
-- **The router outlives the servers, not its own process.** Stopping it
-  (`diag-router stop`, signing out of Windows, ending its process) drops
-  the logons through it. Not tried yet on Windows: a router left running
-  after the MCP client that started it closed (tested with local processes
-  and a fake SAP).
+- **The router outlives the servers, not its own process or your Windows
+  session.** Stopping it (`diag-router stop`, ending its process) drops the
+  logons through it, and so does signing out of Windows; after the next
+  sign-in, the first reader starts a new one. Over SSH it ends with the SSH
+  session. Tried on Windows Server 2025 with SAP GUI 8.00: the router and
+  the logon stay when the MCP client quits and its server ends with it,
+  when the client ends its server's whole process tree (`taskkill /T`), and
+  with the server under Electron and `ELECTRON_RUN_AS_NODE`, as Claude
+  Desktop runs an MCPB server. A client that holds its server in a Windows
+  job object that ends every process in it and lets none leave, as the MCP
+  Python SDK's stdio client does, ends the router with it. With such a
+  client, start the router first in a terminal (`sap-ui-automation
+  diag-router start`): its servers attach to that router, and it stays.
 - **A machine several people log on to shares its `127.0.0.1`.** On a
   Remote Desktop or Citrix host, another user's SAP Logon entry routed to
   `127.0.0.1:3298` reaches whichever user's router holds that port, which
