@@ -137,12 +137,19 @@ describe("static checks", () => {
     ["a string as a nested name", '  const { a: { "driver": d } } = { a: sap as any };', 'the string "driver"'],
     ["a string as a getter name", '  const o = { get "Reflect"() { return 1; } };', 'the string "Reflect"'],
     ["a string as a method name", '  class A { "Object"() {} }', 'the string "Object"'],
+    // Review of PR #58: the refusals listed in code-checks.ts, each with its own row.
+    ["a TypeScript parse error", "  await sap.okcode(;", "syntax: line 4: "],
+    ["a with statement", "  with (sap) { void status; }", '"with" is not allowed'],
+    ["a debugger statement", "  debugger;", '"debugger" is not allowed'],
+    ["Error.prepareStackTrace", "  (Error as any).prepareStackTrace = (_e: unknown, s: unknown) => s;", '"prepareStackTrace" is not allowed'],
+    ["Error.captureStackTrace", "  const o: { stack?: string } = {};\n  Error.captureStackTrace(o);", '"captureStackTrace" is not allowed'],
   ];
 
   test("the bypasses of the old lexer are refused, by the static checks and by checkCode", async () => {
     for (const [what, body, word] of BYPASSES) {
       const code = wrap(body);
-      const p = staticProblems(code);
+      // The static checks' own problems: checkCode puts the engine's syntax check first.
+      const p = staticFacts(code).problems;
       expect([what, p.some((x) => x.includes(word))]).toEqual([what, true]);
       expect([what, (await checkCode(code, undefined)).ok]).toEqual([what, false]);
     }
@@ -652,6 +659,34 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect((await readdir(dir)).filter((f) => f.startsWith("PWNED"))).toEqual([]);
     expect(fake.acts).toHaveLength(0);
   }, 60_000);
+
+  // Review of PR #58: the variables went into every `const vars`; as before the PR, they go into the first only.
+  test("a run's variables go into the first const vars only: a helper's own vars keeps its values", async () => {
+    const fake = new FakeSap();
+    const { call } = await tools(fake, { SAP_WRITE: "off" });
+    const code = [
+      HEAD.trimEnd(),
+      'test("t", async () => {',
+      '  const vars = { mode: "recorded" };',
+      "  const inner = () => {",
+      '    const vars = { mode: "A" };',
+      "    return vars.mode;",
+      "  };",
+      '  const got = [vars.mode, inner(), helper()].join(" ");',
+      '  if (got !== "run A A") throw new Error("vars: " + got);',
+      "});",
+      "function helper() {",
+      '  const vars = { mode: "A" };',
+      "  return vars.mode;",
+      "}",
+      "",
+    ].join("\n");
+    expect(staticFacts(code).vars).toHaveLength(3);
+    expect((await call("sap_workflow_save", { name: "helper vars", code })).error).toBe(false);
+    const r = await call("sap_workflow_run", { name: "helper vars", variables: { mode: "run" } });
+    expect([r.error, r.text]).toEqual([false, expect.stringMatching(/^PASS {2}t/)]);
+    expect(fake.acts).toHaveLength(0);
+  }, 30_000);
 
   test("a string as a name reaches no session insides: refused at the save and at the run, nothing written outside the library", async () => {
     const fake = new FakeSap();

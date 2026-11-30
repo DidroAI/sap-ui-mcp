@@ -3,7 +3,7 @@
  * see the code as the engine runs it. A lone \r ends a `//` comment there, and so it does here; a
  * hand-written lexer that disagreed with the engine once let code through as a comment (G3 audit, fix 4).
  * The copy that runs differs from the checked text only at the places this parse found (`StaticFacts`):
- * the SDK imports' module names and the end of each `const vars = {...}`, never by searching the text.
+ * the SDK imports' module names and the end of the first `const vars = {...}`, never by searching the text.
  *
  * Loaded in the type-check worker (workflow-types.ts), never on the server's thread.
  *
@@ -59,7 +59,10 @@ export interface StaticFacts {
   problems: string[];
   /** The module name of each import from the SDK, its quotes included: [start, end, module]. */
   imports: [number, number, string][];
-  /** The closing brace of each `const vars = {...}` (exported code has one in its test), and whether the last property before it lacks a comma. */
+  /**
+   * The closing brace of each `const vars = {...}`, in the order of the code, and whether the last property before
+   * it lacks a comma. The run copy adds the run's variables to the first only (exported code has it in its test).
+   */
   vars: { at: number; comma: boolean }[];
 }
 

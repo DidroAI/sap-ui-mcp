@@ -60,7 +60,10 @@ function hostile(surface: string): SapTest {
     ],
   };
   // As a shared file would arrive: through the parser the tools use.
-  return parseTest(JSON.stringify(raw));
+  const t = parseTest(JSON.stringify(raw));
+  // The parser refuses an action the server does not know; exportTest, in the SDK, takes a SapTest as it is.
+  t.steps.push({ action: { do: H, id } }, { action: { do: "key", key: H } });
+  return t;
 }
 
 const lineOf = (text: string, pos: number) => text.slice(0, pos).split("\n").length;

@@ -21,7 +21,7 @@
  *   - commit parity: a call that may write (a save, key 11, a Save button)
  *     is refused unless the recording of the same name has a write.
  * The copy that runs differs from the checked text only where that parse found
- * the SDK imports' module names and each `const vars = {...}`.
+ * the SDK imports' module names and the first `const vars = {...}`.
  * At run time the runner's guard applies to the actions sent through the
  * SDK, with the session, SAP_WRITE and the transaction lists clamped to the
  * server's: a test cannot ask for more (`test.use`, a test's own `use`). The
@@ -230,15 +230,17 @@ const codeText = (value: unknown): string => JSON.stringify(value).replace(/[/\u
  * recordings directory has no node_modules), its `vars` overridden on the
  * same line (line numbers stay), types stripped where Node runs it. Changed only
  * at the places the checks' parse found (code-checks.ts): the SDK imports' module
- * names and the closing brace of each `const vars = {...}`.
+ * names and the closing brace of the first `const vars = {...}` (exported code
+ * has it in its test). A helper's own `vars` further on keeps its values.
  */
 async function runnable(src: string, variables: Record<string, string> | undefined): Promise<{ code: string; ext: string }> {
   const facts = await workflowStaticFacts(src);
   if (facts.problems.length) throw new Error(`Not run: ${facts.problems.map((p) => `\n- ${p}`).join("")}`);
   const edits: [number, number, string][] = facts.imports.map(([start, end, spec]) => [start, end, codeText(entry(spec === "sap-ui-automation/test" ? "../runner/index.js" : "../index.js"))]);
   if (variables && Object.keys(variables).length) {
-    if (!facts.vars.length) throw new Error('"variables" needs the test to have a `const vars = { ... };` in its code (as exported code has). Add one, or run without "variables".');
-    for (const v of facts.vars) edits.push([v.at, v.at, `${v.comma ? ", " : ""}...${codeText(variables)}`]);
+    const v = facts.vars[0];
+    if (!v) throw new Error('"variables" needs the test to have a `const vars = { ... };` in its code (as exported code has). Add one, or run without "variables".');
+    edits.push([v.at, v.at, `${v.comma ? ", " : ""}...${codeText(variables)}`]);
   }
   let code = src;
   for (const [start, end, text] of edits.sort((a, b) => b[0] - a[0])) code = code.slice(0, start) + text + code.slice(end);
