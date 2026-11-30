@@ -10,6 +10,7 @@ import { faqJsonLd, softwareJsonLd, writeLlmsTxt } from "./seo.mts";
 // build writes llms.txt and llms-full.txt. Canonical links and sitemap.xml need the address the
 // site is served at: set DOCS_SITE_URL (for example https://example.com/sap-ui-automation) to get them.
 const SITE = process.env.DOCS_SITE_URL?.replace(/\/+$/, "");
+const BASE = process.env.DOCS_BASE ? `/${process.env.DOCS_BASE.replace(/^\/+|\/+$/g, "")}/` : "/";
 const NAME = "SAP UI MCP";
 const DESCRIPTION = "Let an AI agent see and interact with the SAP screens you have open: SAP GUI for Windows, Web GUI and Fiori. Runs on your machine, under your SAP authorisations.";
 const VERSION: string = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
@@ -18,6 +19,7 @@ const VERSION: string = JSON.parse(readFileSync(new URL("../../package.json", im
 const pageUrl = (relativePath: string) => `${SITE}/${relativePath.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "")}`;
 
 export default defineConfig({
+  base: BASE,
   title: NAME,
   description: DESCRIPTION,
   lang: "en",
@@ -29,7 +31,7 @@ export default defineConfig({
   ...(SITE ? { sitemap: { hostname: `${SITE}/` } } : {}),
   head: [
     ["meta", { name: "robots", content: "index,follow" }],
-    ["link", { rel: "icon", type: "image/png", href: "/icon.png" }],
+    ["link", { rel: "icon", type: "image/png", href: `${BASE}icon.png` }],
     ["meta", { property: "og:site_name", content: NAME }],
     ["meta", { name: "twitter:card", content: "summary" }],
   ],
