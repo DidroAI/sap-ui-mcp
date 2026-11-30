@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, withNumbers } from "./core/notation.js";
-import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { Registry } from "./core/registry.js";
@@ -1015,7 +1015,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     for (const [i, s] of steps.entries()) {
       const no =
         commandFieldRefusal(s.action) ??
-        tcodeRefusal(policy, tcodeOf(s.action)) ??
+        listRefusal(policy, s.action) ??
         (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
       if (no) return fail(`Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`);
     }

@@ -28,6 +28,11 @@ change the tools or the view format.
   refusal say how to allow writes (`on`) or drop the note (`off`).
 - SDK code that passes `onConfirm` or `write: "confirm"` gets an error from
   `connect()` that says what to use instead.
+- `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` also check the transaction a Fiori
+  `#Shell-startGUI?sap-ui2-tcode=...` address starts, read decoded and without
+  a leading `*`, `/n` or `/o`. An allow list must name both `Shell-startGUI`
+  and that transaction. While a list is set, such an address that does not
+  decode is refused.
 - MCP workflows on separate sessions can run concurrently. A host-enforced
   120-second deadline covers module loading, execution and teardown.
 - Discover editable workflows with `sap_library`, save with `sap_workflow_save`
@@ -73,6 +78,23 @@ change the tools or the view format.
 - The agent CLI writes `.sap-gui/.gitignore` (`*`) before its first answer
   file, so git leaves the saved screens out. A folder set with
   `SAP_CLI_DIR` gets none.
+- Exports quote recording text. A note, name, id or value with a lone CR,
+  U+2028 or a quote, or a capture pattern that opens a comment, no longer
+  becomes a statement of the `.sap.ts`, `.spec.ts` or `.vbs` file. A pattern
+  that cannot be a `/.../` literal is written `new RegExp("...")`.
+- Workflow code checks read the code with TypeScript's parser, at the save and
+  again before each run: a CR in a comment, a division after `n++` or a
+  computed key no longer hides code from them. A lone CR, U+2028 or U+2029 is
+  refused. A workflow's worker gets only the guard's settings as its
+  environment, not the server's (`SAP_PASSWORD`, `SAP_VAR_*`, tokens).
+  The copy that runs changes the code only where that parse found the SDK
+  imports and the first `const vars = {...}`: a regex or a comment that names
+  the SDK or holds a `vars` block stays as it was, and so does a helper's own
+  `vars` further on. A string as a name
+  (`const { "recorder": r } = sap`) is checked against every forbidden name.
+- The save-time type check reads the text that is saved, and only the SDK,
+  its declarations and TypeScript's library: an import of another file is not
+  found, and no error quotes it.
 
 ## 0.5.1
 

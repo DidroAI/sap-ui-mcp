@@ -160,6 +160,24 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
   // The input decides, not the verb: focus, f4, set, check, click, press... all start with a mouse click at the
   // target (plan.ts planPlain), and a click on a push button, a toolbar key or a box with a function code presses it.
   const onRowOrNode = (action.row !== undefined || action.node !== undefined) && !!namedControl(s, action.id);
+  // A double-click that reaches SAP as F2 (plan.ts) is judged as F2 first, as {"do":"key","key":2} is: SAP GUI takes
+  // one on a field, a button, a table cell or a list line as F2, and a grid's row is opened with F2 (by "press" on
+  // GRID[n] too: planPlain). A value help's hit list (a grid with no place of its own) takes the value help's Enter,
+  // a tree node gets Enter inside its tree, a table row a click on its selector, a toolbar key and a tab are pressed.
+  // Rated by what the driver does: it reads "node" on a tree only, so a grid's row that also names a node is F2.
+  const sendsF2 = (): boolean => {
+    if (action.do !== "grid" && action.do !== "dblclick" && !(action.do === "press" && target?.kind === "gridrow")) return false;
+    const n = namedControl(s, action.id);
+    const hitList = n?.kind === "grid" && !n.control.area;
+    if (action.do === "grid") return String(action.how ?? "double").toLowerCase() === "double" && !hitList;
+    if (onRowOrNode) return n?.kind === "grid" && !hitList;
+    if (target?.kind === "gridrow") return target.row >= 0;
+    return target?.kind === "element" || target?.kind === "cell" || target?.kind === "list";
+  };
+  if (sendsF2()) {
+    const a = assessKey(2, "double-click (F2)");
+    if (a.risk === "commit") return a;
+  }
   if (/^(focus|f4|set|check|press|click|dblclick|select)$/.test(action.do) && !onRowOrNode) {
     if (target?.kind === "key") return assessKey(target.key.vkey, `${action.do} on button "${clean(target.key.text || target.key.tooltip)}"`);
     if (target?.kind === "element") {
@@ -232,9 +250,10 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     case "dblclick":
     case "select": {
       // A row of a table control or a grid, a tree node by "node": selecting or opening it navigates.
-      if ((action.row !== undefined || action.node !== undefined) && namedControl(s, action.id)) {
+      const n = action.row !== undefined || action.node !== undefined ? namedControl(s, action.id) : undefined;
+      if (n) {
         if (action.do === "dblclick" && commitQuestion(s)) return commit("a double-click on a popup that asks to save");
-        return { risk: "navigate", reason: `${action.do} on a ${action.node !== undefined ? "tree node" : "row"}` };
+        return { risk: "navigate", reason: `${action.do} on a ${n.kind === "tree" && action.node !== undefined ? "tree node" : "row"}` };
       }
       if (target?.kind === "key") return assessKey(target.key.vkey, `button "${clean(target.key.text)}"`);
       if (target?.kind === "tab") return { risk: "navigate", reason: `tab "${target.text}"` };

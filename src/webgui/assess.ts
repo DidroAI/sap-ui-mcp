@@ -718,6 +718,29 @@ function assessOkcode(value: string, view: string, scene: Scene, ctx: AssessCont
 }
 
 /**
+ * Does this action reach SAP as F2? SAP takes a double-click on a field, a label, a button, a list line or a
+ * table control's cell as F2, and the reader double-clicks such a cell for "dblclick" and "grid" with "row"
+ * (reader.ts rowCellAction: on a list for every "how" but "cell", on a table for all but "select" and "cell").
+ * A grid's cell and a tree's node have double-click events of their own; a menu entry, a link of an HTML
+ * viewer and the status bar are not SAP fields.
+ */
+function sendsF2(action: Action, control: ViewControl | undefined): boolean {
+  const kind = control?.kind;
+  if (kind === "grid" || kind === "tree" || kind === "menu" || kind === "status") return false;
+  if (/(^|\/)html\[\d+\]$/.test(String(action.id ?? "").trim())) return false;
+  if (action.do === "dblclick") return action.node === undefined;
+  const how = action.how ?? "double";
+  return action.do === "grid" && action.row !== undefined && (kind === "list" ? how !== "cell" : how !== "select" && how !== "cell");
+}
+
+/** A double-click (sendsF2), judged as F2 first: its rating when F2 is a commit on this screen, else undefined. */
+function doubleClick(action: Action, control: ViewControl | undefined, scene: Scene, ctx: AssessContext): Assessment | undefined {
+  if (!sendsF2(action, control)) return undefined;
+  const a = assessKey(2, scene, "double-click (F2)", ctx);
+  return a.risk === "commit" ? a : undefined;
+}
+
+/**
  * The risk of one action on the screen `view` shows. `menus` are the entries
  * of the menu bar (text, shortcut, id); pass [] when they are not known.
  * `ctx` holds the logon language and the focused control; without a language
@@ -736,8 +759,11 @@ export function assessAction(action: Action, view: string, menus: MenuEntry[], c
     case "key":
       return assessKey(action.key ?? action.value, scene, `key ${String(action.key ?? action.value)}`, ctx);
     case "tree":
-    case "grid":
-      return action.how === "expand" || action.how === "collapse" ? READ : NAVIGATE;
+    case "grid": {
+      const control = findControl(windows, id);
+      // expand and collapse only open or close a node; on a table control's cell the reader double-clicks for them (sendsF2).
+      return doubleClick(action, control, scene, ctx) ?? ((action.how === "expand" || action.how === "collapse") && !sendsF2(action, control) ? READ : NAVIGATE);
+    }
     case "toolbar": {
       const button = String(action.button ?? "");
       if (safeCode(button)) return NAVIGATE;
@@ -756,7 +782,7 @@ export function assessAction(action: Action, view: string, menus: MenuEntry[], c
     case "focus": {
       // A dropdown asked for its entries: nothing is chosen.
       if (action.do === "combo" && action.key === undefined && action.value === undefined) return READ;
-      if (action.do === "dblclick" && (action.node !== undefined || action.row !== undefined)) return NAVIGATE;
+      if (action.do === "dblclick" && (action.node !== undefined || action.row !== undefined)) return doubleClick(action, findControl(windows, id), scene, ctx) ?? NAVIGATE;
       const acts = ["press", "select", "click", "dblclick"].includes(action.do);
       const full = menuSid(id);
       if (full) {
@@ -775,6 +801,9 @@ export function assessAction(action: Action, view: string, menus: MenuEntry[], c
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "select" || action.do === "check" || action.do === "focus"))
         return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
+      // A double-click is F2 to SAP (sendsF2): what F2 does on this screen counts first, as for {"do":"key","key":2}.
+      const f2 = doubleClick(action, control, scene, ctx);
+      if (f2) return f2;
       // Fields, tabs, radio buttons, labels and lists hold input or show something: they do not write.
       if (INERT_KINDS.has(control.kind)) return { risk: acts ? "navigate" : (BASE_RISK[action.do] ?? "navigate"), reason: "" };
       // Value help and focus on a button do nothing; typing into one is refused by the reader.
