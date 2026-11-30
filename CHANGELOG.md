@@ -19,8 +19,10 @@ change the tools or the view format.
   CDP, the extension, SAP GUI scripting) at one of four stages: installed,
   waiting for sign-in, attached, or first screen read (a real read that names
   the transaction and title, with the time it took). Each stage gives one next
-  step. Both also show the write mode (`SAP_WRITE`). `doctor --extension`
-  checks the route `setup --extension` set up.
+  step. Doctor's last line is `Ready.` once a route has read a screen. Setup
+  shows the write mode each agent's MCP entry gives (`SAP_WRITE`), doctor the
+  one of its shell. `doctor --extension` checks the route `setup --extension`
+  set up.
 
 ### Changed
 

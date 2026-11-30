@@ -138,7 +138,11 @@ describe("choosing the agents", () => {
     });
     expect(code).toBe(0);
     expect(out[0]).toBe("Agents found: Codex, Kiro.");
-    expect(out.filter((l) => l.includes("Codex, Kiro"))).toEqual(["Agents found: Codex, Kiro.", "✓ Server and skills  Codex, Kiro"]);
+    expect(out.filter((l) => l.includes("Codex, Kiro"))).toEqual([
+      "Agents found: Codex, Kiro.",
+      "✓ Server and skills  Codex, Kiro",
+      "• Writes             Codex, Kiro: on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)",
+    ]);
     expect(existsSync(join(home, ".kiro", "settings", "mcp.json"))).toBe(true);
     expect(out).toContain("  1. Restart your agent apps (a new Codex session).");
   });
@@ -477,7 +481,7 @@ describe("the summary", () => {
       "✓ Skills only        Roo Code, Crush, Continue, Trae",
       "  Server added for 5 agents",
       `  Skills installed in ${sk(".agents", "skills")}, linked for 6 agents`,
-      "• Writes             on, the default: actions that may write run (SAP_WRITE=off: read-only)",
+      "• Writes             Codex, Cursor, Windsurf, … (5): on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)",
     ]);
     // no per-agent paths, no "Command for MCP clients", no "Needs your attention" when nothing needs it
     expect(r.lines.some((l) => l.includes("config.toml") || l.includes("Command for MCP clients") || l.includes("Needs your attention"))).toBe(false);

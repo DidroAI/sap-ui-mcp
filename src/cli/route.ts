@@ -6,6 +6,7 @@
  *
  *   1 installed            the server cannot reach the browser or SAP GUI yet
  *   2 waiting for sign-in  it reaches them, but no logged-on SAP screen is there
+ *                          (none open, one at its logon, one whose session ended)
  *   3 attached             it holds a logged-on session, but reading its screen failed
  *   4 first screen read    a real read returned the screen's transaction and title
  *
@@ -17,7 +18,8 @@
  * The DIAG network reader is not a route here yet: its router and who owns it
  * are being rewritten (PR #47).
  */
-import { disconnectChrome, extensionMode } from "../browser/chrome.js";
+import { chromeTabs, disconnectChrome, extensionMode } from "../browser/chrome.js";
+import { allowedOrigins, classify, isLaunchpadUrl, originAllowed, tabSigns } from "../browser/classify.js";
 import { STORE_URL } from "../browser/extension/native.js";
 import { browserMode, sapWindowStatus } from "../browser/launch.js";
 import { CONFIRM_REMOVED, type Policy, policyFromEnv, systemAllowed } from "../core/guard.js";
@@ -84,12 +86,15 @@ export function routeLabel(route: RouteId, env: Env): string {
   return env.SAP_CHROME_CDP?.trim() ? "your Chrome at SAP_CHROME_CDP" : "your Chrome (SAP_BROWSER=attach)";
 }
 
-/** The routes these surfaces serve: SAP GUI scripting first (Windows), then the browser's. */
+/** The user picked a browser route: setup --extension (doctor --extension), SAP_BROWSER or SAP_CHROME_CDP. */
+export const browserChosen = (env: Env, extension = false): boolean => extension || !!env.SAP_BROWSER?.trim() || !!env.SAP_CHROME_CDP?.trim();
+
+/** The routes these surfaces serve: the browser's first when the user picked it, else SAP GUI scripting (Windows) first. */
 export function routesOf(surfaces: Surface[], env: Env, extension = false): RouteId[] {
   const out: RouteId[] = [];
   if (surfaces.some((s) => s.name === "sapgui" && !s.method)) out.push("scripting");
   if (surfaces.some((s) => s.name === "webgui" || s.name === "fiori")) out.push(browserRoute(env, extension));
-  return out;
+  return browserChosen(env, extension) ? out.reverse() : out;
 }
 
 /** The surfaces a route reads through. */
@@ -101,8 +106,11 @@ function sentence(text: string): string {
   return `${t.charAt(0).toUpperCase()}${t.slice(1)}.`;
 }
 
-/** The first sentence of an error: what went wrong, for `found`. */
-const firstSentence = (text: string) => (text.split(/(?<=\.) /)[0] ?? text).replace(/\.$/, "");
+/** The first sentence of an error, what went wrong, for `found`: never cut inside quoted page text. */
+function firstSentence(text: string): string {
+  for (const m of text.matchAll(/\. /g)) if ((text.slice(0, m.index).match(/"/g) ?? []).length % 2 === 0) return text.slice(0, m.index);
+  return text.replace(/\.$/, "");
+}
 
 /** What to do about a failed check: its fix, else the instruction after the colon of its detail. */
 function checkStep(c: DoctorCheck): string {
@@ -114,9 +122,9 @@ function checkStep(c: DoctorCheck): string {
 
 /** An error that says what is wrong, then what to do: the two apart; one with no step gets the route's. */
 function errorStep(route: RouteId, env: Env, message: string): { found: string; next: string } {
-  const [first = message, ...rest] = message.split(/(?<=\.) /);
-  const found = first.replace(/\.$/, "");
-  if (rest.length) return { found, next: sentence(rest.join(" ")) };
+  const found = firstSentence(message);
+  const rest = message.slice(found.length).replace(/^\.\s*/, "");
+  if (rest) return { found, next: sentence(rest) };
   if (route === "attach" && env.SAP_CHROME_CDP?.trim()) return { found, next: CDP_STEP };
   return { found, next: sentence(message) };
 }
@@ -142,7 +150,8 @@ function firstStep(route: RouteId): string {
 }
 
 export interface ScreenRead {
-  kind: "read" | "logon" | "unread";
+  /** ended: the SAP session in the tab ended (logged off, timed out); the user logs on again. */
+  kind: "read" | "logon" | "ended" | "unread";
   transaction?: string;
   title?: string;
   /** unread: why not, in a few words. */
@@ -163,6 +172,7 @@ export function readOf(view: string, info: Pick<SessionInfo, "title">): ScreenRe
   if (gui) {
     const [, transaction = "", program = "", screen = ""] = gui;
     if (isLogonScreen(program, screen) || /SAP logon screen/.test(note ?? "")) return { kind: "logon" };
+    if (note?.startsWith("The SAP session in this tab has ended")) return { kind: "ended" };
     const title = lines.map((l) => /^WINDOW wnd\[0\]\s+"(.*)"/.exec(l)?.[1]).find((t) => t !== undefined) ?? info.title ?? "";
     if (transaction && title) return { kind: "read", transaction, title };
     return { kind: "unread", why: note ? firstSentence(note) : transaction ? "the screen has no title" : "the screen shows no transaction" };
@@ -200,6 +210,8 @@ export interface ProbeOptions {
   spentMs?: number;
   /** Is Chrome installed, does the SAP window run (tests replace it). */
   windowStatus?: (env: Env) => Promise<{ exe?: string; problem?: string }>;
+  /** With SAP_ALLOW_ORIGINS: the origins of SAP tabs it leaves out (tests replace it). */
+  outsideOrigins?: (env: Env) => Promise<string[]>;
   now?: () => number;
 }
 
@@ -249,12 +261,19 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
   if (!allowed.length) {
     if (sessions.length)
       return at(2, `Log on to ${policy.allowSystems.join(", ")} (SAP_ALLOW_SYSTEMS), or add the system to SAP_ALLOW_SYSTEMS.`, `${sessions.length} session(s), none of a system in SAP_ALLOW_SYSTEMS`);
+    const origins = route === "scripting" ? undefined : allowedOrigins(o.env);
+    if (origins) {
+      // Discovery looks only at these origins: SAP tabs elsewhere are not "no SAP tab".
+      const outside = await (o.outsideOrigins ?? sapTabsOutside)(o.env).catch(() => []);
+      if (outside.length) return at(2, `Add ${outside.join(", ")} to SAP_ALLOW_ORIGINS, or log on to SAP at ${origins.join(", ")}.`, `SAP tabs at ${outside.join(", ")}, outside SAP_ALLOW_ORIGINS`);
+      return at(2, `Open SAP at ${origins.join(", ")} and log on, or add your SAP address's origin to SAP_ALLOW_ORIGINS.`, `no SAP tab at ${origins.join(", ")} (SAP_ALLOW_ORIGINS)`);
+    }
     const known = (checks ?? []).find((c) => !c.ok && SIGN_IN_CHECKS.has(c.check));
     return at(2, known ? checkStep(known) : signInStep(route), route === "scripting" ? "SAP GUI runs, no system is logged on" : route === "launch" ? "no SAP tab in the SAP window" : "no SAP tab");
   }
 
   // 3. Read the screen of each session in turn, until one names its transaction and title.
-  let logon: SessionInfo | undefined;
+  let logon: { info: SessionInfo; ended: boolean } | undefined;
   let unread: { info: SessionInfo; why: string } | undefined;
   for (const info of allowed.slice(0, MAX_READS)) {
     const surface = mine.find((s) => s.name === info.surface && s.method === info.method) ?? mine.find((s) => s.name === info.surface);
@@ -271,7 +290,10 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
         await driver.close().catch(() => {});
       }
     } catch (e) {
-      unread ??= { info, why: firstSentence((e as Error).message) };
+      const message = (e as Error).message;
+      // A launchpad whose logon expired says so (fiori/driver.ts FIORI_LOGGED_OFF): the user logs on again.
+      if (/not logged on to SAP any more/.test(message)) logon ??= { info, ended: true };
+      else unread ??= { info, why: firstSentence(message) };
       continue;
     }
     const r = readOf(view, fresh);
@@ -279,7 +301,7 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
       const system = fresh.system ? ` on ${fresh.system}${fresh.client ? `/${fresh.client}` : ""}` : "";
       return at(4, ASK_AGENT, `${r.transaction} "${r.title}"${system}`, Math.max(0, now() - start));
     }
-    if (r.kind === "logon") logon ??= info;
+    if (r.kind === "logon" || r.kind === "ended") logon ??= { info, ended: r.kind === "ended" };
     else unread ??= { info, why: r.why ?? "" };
   }
   if (unread)
@@ -288,7 +310,21 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
       route === "scripting" ? "Bring that session to a screen with a transaction (no dialog in front), then run doctor again." : "Bring that tab to a SAP screen (a transaction open, no dialog in front), then run doctor again.",
       `${unread.info.where}: ${unread.why}`,
     );
-  return at(2, route === "scripting" ? "Log on in the SAP GUI window that shows the logon screen." : "Log on to SAP in that tab.", `${logon?.where ?? "a session"} shows SAP's logon screen`);
+  const where = logon?.info.where ?? "a session";
+  if (logon?.ended) return at(2, "Log on to SAP again in that tab (reload it, or open your SAP address there).", `${where}: its SAP session has ended (logged off or timed out)`);
+  return at(2, route === "scripting" ? "Log on in the SAP GUI window that shows the logon screen." : "Log on to SAP in that tab.", `${where} shows SAP's logon screen`);
+}
+
+/** The origins of SAP tabs (Web GUI, a launchpad address, a UI5 launchpad) that SAP_ALLOW_ORIGINS leaves out. Opens nothing. */
+async function sapTabsOutside(env: Env): Promise<string[]> {
+  const allowed = allowedOrigins(env);
+  const tabs = await chromeTabs({ ...env, SAP_ALLOW_ORIGINS: undefined }, { quiet: true });
+  const out = new Set<string>();
+  for (const t of tabs) {
+    if (originAllowed(t.url, allowed)) continue;
+    if (isLaunchpadUrl(t.url) || classify(t.url, await tabSigns(t.page)) !== null) out.add(t.origin);
+  }
+  return [...out];
 }
 
 /**
@@ -325,6 +361,19 @@ export function writeMode(env: Env): string {
   }
 }
 
+/** What an agent's MCP entry makes of actions that may write, from its SAP_WRITE ("": the entry sets none; null: not read). */
+export function entryWriteMode(value: string | null): string {
+  if (value === null) return "not read (see SAP_WRITE in its entry)";
+  if (!value.trim()) return "on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)";
+  try {
+    const p = policyFromEnv({ SAP_WRITE: value });
+    if (p.confirmRemoved) return "off (SAP_WRITE=confirm in the entry, read as off)";
+    return p.write === "off" ? "off (SAP_WRITE=off in the entry)" : "on (SAP_WRITE=on in the entry)";
+  } catch {
+    return `SAP_WRITE=${value} in the entry is not on or off: the server does not start`;
+  }
+}
+
 /** The stage, as doctor and setup show it: "2/4 waiting for sign-in". */
 export const stageText = (s: RouteState) => `${s.stage}/4 ${STAGES[s.stage - 1]}`;
 
@@ -336,5 +385,10 @@ export function routeLine(s: RouteState): string {
   return `${s.label}: ${stageText(s)}${s.stage === 4 && s.ms !== undefined ? ` in ${duration(s.ms)}` : ""}${found}`;
 }
 
-/** The route furthest along (the first listed of those): the one whose next action setup gives. */
+/** The route furthest along (the first listed of those). */
 export const furthest = (states: RouteState[]): RouteState | undefined => states.reduce<RouteState | undefined>((best, s) => (!best || s.stage > best.stage ? s : best), undefined);
+
+/** The route whose next action setup gives: the browser route the user picked, else the one furthest along. */
+export function chosenRoute(states: RouteState[], env: Env, extension = false): RouteState | undefined {
+  return (browserChosen(env, extension) ? states.find((s) => s.route !== "scripting") : undefined) ?? furthest(states);
+}

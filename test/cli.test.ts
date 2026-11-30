@@ -71,16 +71,20 @@ describe("doctor report", () => {
     expect((await doctorReport([sapgui(false), sapgui(false, "diag")], "0.0.0", "win32", 100)).ok).toBe(false);
     expect((await doctorReport([sapgui(false)], "0.0.0", "win32", 100)).ok).toBe(false);
   });
-  test("all checks good is not yet a read: the route says how far it is, and the write mode", async () => {
+  test("all checks good is not yet a read: the route says how far it is, the write mode of this shell; Not ready yet", async () => {
     const r = await doctorReport([surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }])], "0.0.0", "linux", 100, { env: {} });
     expect(r.ok).toBe(true);
     expect(r.text).not.toContain("Ready.");
-    expect(r.text.split("\n").slice(-4)).toEqual([
+    expect(r.text.split("\n").slice(-7, -1)).toEqual([
       "Route",
       "  SAP window (SAP_BROWSER=launch): 2/4 waiting for sign-in: no SAP tab in the SAP window",
       "    → Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on.",
-      "  Writes: on, the default: actions that may write run (SAP_WRITE=off: read-only)",
+      "  Writes in this shell: on, the default: actions that may write run (SAP_WRITE=off: read-only). An",
+      "    agent's MCP entry sets its own SAP_WRITE.",
+      "",
     ]);
+    // The last line, which agents and the docs wait for: Ready only once a screen was read.
+    expect(r.text.split("\n").at(-1)).toBe("Not ready yet: do the → step above, then run doctor again.");
   });
 });
 

@@ -3,10 +3,12 @@
  * person can act on. One block per area (Chrome serves Web GUI and Fiori, so
  * its checks appear once), a mark per check, and the one thing to do when a
  * check fails. Then the route: how far it is from a first verified read of
- * the SAP screen (src/cli/route.ts), its one next action, and the write mode.
+ * the SAP screen (src/cli/route.ts), its one next action, and the write mode
+ * of this shell. The last line starts with "Ready." once a route has read a
+ * screen, else "Not ready yet:" (agents and the docs wait for it).
  */
 import type { DoctorCheck, Surface } from "../core/types.js";
-import { ASK_AGENT, probeRoute, type RouteState, routeLine, routesOf, surfacesOf, writeMode } from "./route.js";
+import { probeRoute, type RouteState, routeLine, routesOf, surfacesOf, writeMode } from "./route.js";
 
 const AREAS: Record<string, string> = {
   webgui: "Chrome: Web GUI and Fiori",
@@ -44,8 +46,8 @@ export interface DoctorOptions {
   windowStatus?: Parameters<typeof probeRoute>[2]["windowStatus"];
 }
 
-/** Stage 4 in doctor: the agent may not have the server yet. */
-const ASK = "Ask your agent to look at your SAP screen (no SAP tools in it? npx -y sap-ui-automation setup, then restart it).";
+/** The last line once a route has read a screen: the agent may not have the server yet. */
+const READY = "Ready. Ask your agent to look at your SAP screen (no SAP tools in it? npx -y sap-ui-automation setup, then restart it).";
 
 export async function doctorReport(
   surfaces: Surface[],
@@ -113,8 +115,15 @@ export async function doctorReport(
   if (routes.length) out.push(routes.length > 1 ? "Routes" : "Route");
   for (const r of routes) {
     out.push(`  ${wrap(routeLine(r), "    ", width).slice(4)}`);
-    out.push(wrap(`→ ${r.next === ASK_AGENT ? ASK : r.next}`, "    ", width));
+    // At 4/4 the step is the Ready line's.
+    if (r.stage < 4) out.push(wrap(`→ ${r.next}`, "    ", width));
   }
-  out.push(wrap(`Writes: ${writeMode(env)}`, "  ", width).slice(routes.length ? 0 : 2));
+  // This process's environment: an agent's MCP entry (or its client) sets its own.
+  const writes = wrap(`Writes in this shell: ${writeMode(env)}. An agent's MCP entry sets its own SAP_WRITE.`, "    ", width).slice(4);
+  out.push(routes.length ? `  ${writes}` : writes, "");
+  const waiting = routes.filter((r) => r.stage < 4).length;
+  if (routes.some((r) => r.stage === 4)) out.push(READY);
+  else if (waiting) out.push(`Not ready yet: do ${waiting > 1 ? "one of the → steps" : "the → step"} above, then run doctor again.`);
+  else out.push(ok ? READY : "Not ready yet: fix the ✗ above, then run doctor again.");
   return { text: out.join("\n"), ok, routes };
 }

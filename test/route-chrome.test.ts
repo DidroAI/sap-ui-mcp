@@ -180,6 +180,13 @@ describe.skipIf(!exe)("in a real Chrome", () => {
     page.html = screenPage("VA03");
     await p.goto(url);
     expect(await doctor(env)).toMatchObject({ stage: 4, found: 'VA03 "Display Sales Order: Initial Screen" on ABA/800' });
+    // SAP_ALLOW_ORIGINS that leaves the tab out: not "no SAP tab", the setting and the tab's origin.
+    const origin = new URL(url).origin;
+    expect(await doctor({ ...env, SAP_ALLOW_ORIGINS: "https://sap.example.com" })).toMatchObject({
+      stage: 2,
+      found: `SAP tabs at ${origin}, outside SAP_ALLOW_ORIGINS`,
+      next: `Add ${origin} to SAP_ALLOW_ORIGINS, or log on to SAP at https://sap.example.com.`,
+    });
     await disconnectChrome();
     expect((await setupRoutes(env, false, "linux"))[0]).toMatchObject({ route: "attach", stage: 4 });
   }, 60_000);
