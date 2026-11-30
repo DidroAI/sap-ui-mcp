@@ -295,6 +295,28 @@ describe("deliberate shutdown and reconnect", () => {
     expect(out[0]).toBe("The DIAG router already runs.");
     expect(await diagRouterCommand(["nonsense"], ctx)).toBe(2);
   });
+
+  test("diag-router on a Remote Desktop session: status says no server starts it, start warns (G3)", async () => {
+    const out: string[] = [];
+    // SESSIONNAME counts everywhere; on Windows the session asked of Windows would too.
+    const say = { out: (x: string) => out.push(x), err: (x: string) => out.push(x), session: () => "RDP-Tcp#3" };
+    // No router for the default port in this state folder.
+    const empty = mkdtempSync(join(tmpdir(), "sapdiag-shared-"));
+    cleanups.push(() => rmSync(empty, { recursive: true, force: true }));
+    expect(await diagRouterCommand(["status"], { ...say, env: { SAP_CLI_STATE_DIR: empty, SESSIONNAME: "RDP-Tcp#3" } })).toBe(0);
+    expect(out.join("\n")).toContain("No DIAG router runs for port 3298, and servers do not start it on this session: this is a Remote Desktop or Citrix session (RDP-Tcp#3)");
+    // One that runs for the default port (its SAProuter on a port the system gave): start warns that other users reach it.
+    const l = await lab({ env: { SAP_DIAG_PORT: "3298" } });
+    out.length = 0;
+    expect(await diagRouterCommand(["start"], { ...say, env: { SAP_CLI_STATE_DIR: l.env.SAP_CLI_STATE_DIR as string, SESSIONNAME: "RDP-Tcp#3" }, spawn: l.spawn })).toBe(0);
+    expect(out[1]).toBe(
+      "Careful: this is a Remote Desktop or Citrix session (RDP-Tcp#3). Another user's SAP Logon entry routed to 127.0.0.1:3298 reaches this router. To keep it yours, run sap-ui-automation diag-router stop, set SAP_DIAG_PORT to a port of your own, and route your entry to it.",
+    );
+    // With a port of the user's own, no warning.
+    out.length = 0;
+    expect(await diagRouterCommand(["start"], { ...say, env: { SAP_CLI_STATE_DIR: l.env.SAP_CLI_STATE_DIR as string, SESSIONNAME: "RDP-Tcp#3", SAP_DIAG_PORT: "3298" }, spawn: l.spawn })).toBe(0);
+    expect(out.join("\n")).not.toContain("Careful");
+  });
 });
 
 describe("when attaching fails", () => {

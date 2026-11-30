@@ -159,7 +159,8 @@ then end with the server.
 **Cause.** No SAP GUI connection goes through the DIAG router. The
 connection entry does not name it, or you logged on before the router was
 running (it starts with the first server, or with
-`sap-ui-automation diag-router start`).
+`sap-ui-automation diag-router start`; on a Remote Desktop or Citrix
+session, servers in `auto` start it only with `SAP_DIAG_PORT` set).
 
 **Fix.** In SAP Logon, edit the connection entry: put
 `/H/127.0.0.1/S/3298` (or your `SAP_DIAG_PORT`) at the start of its

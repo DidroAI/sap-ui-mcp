@@ -5,7 +5,7 @@
  * check fails.
  */
 import type { DoctorCheck, Surface } from "../core/types.js";
-import { diagNotStarted } from "../surfaces.js";
+import { diagNotStarted, type SessionProbe } from "../sapgui-diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
   webgui: "Chrome: Web GUI and Fiori",
@@ -34,7 +34,7 @@ export interface DoctorReport {
   ok: boolean;
 }
 
-export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, width = Math.min(process.stdout.columns || 88, 100), env: Record<string, string | undefined> = process.env): Promise<DoctorReport> {
+export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, width = Math.min(process.stdout.columns || 88, 100), o: { env?: Record<string, string | undefined>; session?: SessionProbe } = {}): Promise<DoctorReport> {
   const areas = new Map<string, DoctorCheck[]>();
   const seen = new Set<string>();
   for (const s of surfaces) {
@@ -77,8 +77,8 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
     out.push("");
   }
   if (platform !== "win32" && !areas.has(AREAS.sapgui ?? "")) out.push("SAP GUI for Windows", "  – not checked: it runs only on Windows. On this machine, use Web GUI or Fiori in Chrome.", "");
-  // Left out on a machine several people use (surfaces.ts): said, so that nobody looks for it.
-  const skipped = platform === "win32" && areas.has(gui) && !areas.has(diag) ? diagNotStarted(env) : undefined;
+  // Left out on a machine several people use (surfaces.ts), decided the same way: said, so that nobody looks for it.
+  const skipped = platform === "win32" && areas.has(gui) && !areas.has(diag) ? diagNotStarted(o.env ?? process.env, { platform, ...(o.session ? { session: o.session } : {}) }) : undefined;
   if (skipped) out.push(diag, wrap(`– not started: ${skipped}`, "  ", width), "");
   out.push(ok ? "Ready. Ask your agent to look at your SAP screen; for Web GUI and Fiori, log on in the Chrome window the server opens. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)" : "Not ready yet: fix the ✗ above, then run doctor again.");
   return { text: out.join("\n"), ok };

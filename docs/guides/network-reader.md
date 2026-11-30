@@ -42,7 +42,9 @@ The router is a background process of its own, one per user and port. It
 belongs to no chat and no server:
 
 - The first reader that needs it starts it: an MCP server, the CLI daemon,
-  `doctor`, `sessions`, or `sap-ui-automation diag-router start`.
+  `doctor`, `sessions`, or `sap-ui-automation diag-router start`. On a
+  Remote Desktop or Citrix session, readers in `auto` start it only with
+  `SAP_DIAG_PORT` set (see [Limits](#limits)).
 - Every other reader attaches to the router that runs, and reads each
   connection from its logon on. Two chats, or a chat and the agent CLI,
   see the same SAP GUI logon.
@@ -402,8 +404,11 @@ logon go on.
   `127.0.0.1:3298` reaches whichever user's router holds that port, which
   reads that traffic, logon included. Give each user their own
   `SAP_DIAG_PORT` and SAP Logon entry, or use `SAP_GUI_METHOD=scripting`.
-  In `auto`, the router does not start on such a session (`SESSIONNAME`
-  `RDP-…` or `ICA-…`) unless `SAP_DIAG_PORT` is set.
+  In `auto`, the router does not start on such a session unless
+  `SAP_DIAG_PORT` is set. The server asks Windows which session it runs in
+  (`tasklist`), since an MCP client may start it without `SESSIONNAME`;
+  `SESSIONNAME` counts too. A session named `RDP-…` or `ICA-…`, or one that
+  neither names, counts as shared.
 - **The view is bounded by SAP GUI's window.** SAP sends a screen sized to
   the window, so a small window gives a short, narrow view, and lists are
   cut at its width. Maximise SAP GUI.

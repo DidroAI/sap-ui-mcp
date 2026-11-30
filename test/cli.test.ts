@@ -69,11 +69,11 @@ describe("doctor report", () => {
     expect((await doctorReport([sapgui(false), sapgui(false, "diag")], "0.0.0", "win32", 100)).ok).toBe(false);
     expect((await doctorReport([sapgui(false)], "0.0.0", "win32", 100)).ok).toBe(false);
     // Left out on a Remote Desktop session (G3): doctor says why, and how to have it.
-    const rdp = await doctorReport([sapgui(true)], "0.0.0", "win32", 100, { SESSIONNAME: "RDP-Tcp#3" });
+    const rdp = await doctorReport([sapgui(true)], "0.0.0", "win32", 100, { env: { SESSIONNAME: "RDP-Tcp#3" } });
     expect(rdp.ok).toBe(true);
-    expect(rdp.text).toContain("SAP GUI for Windows: network reader (DIAG)\n  – not started: this is a Remote Desktop or Citrix session (SESSIONNAME=RDP-Tcp#3)");
+    expect(rdp.text).toContain("SAP GUI for Windows: network reader (DIAG)\n  – not started: this is a Remote Desktop or Citrix session (RDP-Tcp#3)");
     expect(rdp.text).toContain("set SAP_DIAG_PORT to a port of your own");
-    expect((await doctorReport([sapgui(true)], "0.0.0", "win32", 100, { SESSIONNAME: "Console" })).text).not.toContain("not started");
+    expect((await doctorReport([sapgui(true)], "0.0.0", "win32", 100, { env: { SESSIONNAME: "Console" }, session: () => "Console" })).text).not.toContain("not started");
   });
   test("all good says Ready", async () => {
     const r = await doctorReport([surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }])], "0.0.0", "linux", 100);
