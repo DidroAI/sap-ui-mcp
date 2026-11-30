@@ -29,7 +29,11 @@ one:
   server can reach: the SAP window it starts (`SAP_BROWSER=launch`, on a
   runner where someone logged on once and the profile keeps the logon), or
   a Chrome started with a debugging port (`SAP_CHROME_CDP`, see
-  [Chrome](chrome.md#a-chrome-started-with-a-debugging-port)). In practice
+  [Chrome](chrome.md#a-chrome-started-with-a-debugging-port)). On a runner
+  with no screen, the SAP window runs headless (`SAP_CHROME_HEADLESS=on`)
+  and you log on in it once through `chrome://inspect`, as with the Docker
+  image ([Docker](docker.md#log-on); mind its
+  [security notes](docker.md#security) on the DevTools port). In practice
   this is a self-hosted runner kept logged on.
 - **SAP GUI for Windows:** a Windows runner with SAP GUI running and
   logged on, scripting allowed ([SAP GUI for Windows](sap-gui-windows.md)),

@@ -227,7 +227,7 @@ Every failed check, its cause and its fix: [FAQ and troubleshooting](../faq.md).
 ## browser
 
 ```sh
-sap-ui-automation browser
+sap-ui-automation browser [--wait]
 ```
 
 Opens the SAP window: the Chrome window the server starts for Web GUI and
@@ -236,6 +236,13 @@ its own. Open your SAP address there and log on once. If the window is
 already open, it says so. The agent opens the same window by itself when
 it needs SAP, so this command is optional. See
 [Chrome](../guides/chrome.md#the-sap-window-launch-the-default).
+
+| Option | Effect |
+| --- | --- |
+| `--wait` | stay running with the SAP window until stopped (Ctrl+C, `docker stop`), serving its DevTools when `SAP_CHROME_INSPECT` is set: a container that keeps the logon between agent sessions. See [Docker](../guides/docker.md#keep-the-logon-between-agent-sessions) |
+
+With `SAP_CHROME_HEADLESS=on` the window has no screen: log on through
+`chrome://inspect` ([Docker](../guides/docker.md#log-on)).
 
 ## extension
 

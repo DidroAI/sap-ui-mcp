@@ -153,6 +153,11 @@ describe("docs/reference/cli.md and the commands", () => {
   test("every command has a row in a table", () => {
     expect(sorted([...top, ...AGENT_COMMANDS]).filter((c) => !mentioned.has(c))).toEqual([]);
   });
+  test("every flag the dispatcher reads itself is on the page", () => {
+    const flags = sorted([...cli.matchAll(/"(--[a-z-]+)"/g)].map((m) => m[1] ?? ""));
+    expect(flags.length).toBeGreaterThan(3);
+    expect(flags.filter((f) => !md.includes(f))).toEqual([]);
+  });
   test("the replay and export sections list every flag their parser takes", () => {
     const parser = readFileSync(resolve(import.meta.dir, "../src/record/cli.ts"), "utf8");
     const flags = sorted([...parser.matchAll(/"(--[a-z-]+)"/g)].map((m) => m[1] ?? ""));
