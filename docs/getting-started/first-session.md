@@ -8,7 +8,8 @@ description: "Log on to SAP yourself, ask the agent to look at the screen, and c
 Your first session goes in four steps: log on to SAP, ask the agent in
 plain words, watch it work with a few tools, and check your write setting. This page assumes the server is added to your MCP client
 ([Install in your client](installation.md)) and that
-`npx -y sap-ui-automation doctor` says Ready.
+`npx -y sap-ui-automation doctor` says Ready. For a first test, step by
+step and read-only, follow the [tutorial](tutorial.md).
 
 ## 1. Open SAP and log on
 

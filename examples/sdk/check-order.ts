@@ -3,10 +3,10 @@
 //
 //   node examples/sdk/check-order.ts 4711
 //
-// Needs Node 22.6+ (type stripping). write: "off" refuses every action it
-// rates as a possible write (it throws Refused instead of running): a
-// safety net, not a guarantee. On production, use an SAP user with display
-// authorisations only.
+// Needs Node 22.18 or later, which runs TypeScript as it is. write: "off"
+// refuses every action it rates as a possible write (it throws Refused
+// instead of running): a safety net, not a guarantee. On production, use an
+// SAP user with display authorisations only.
 import { connect, expect } from "sap-ui-automation";
 
 const order = process.argv[2] ?? "4711";

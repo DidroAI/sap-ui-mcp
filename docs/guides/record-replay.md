@@ -20,10 +20,13 @@ agent run ──record──▶ <name>.saptest.json ──replay──▶ pass /
                                            Playwright spec · Gherkin feature
 ```
 
-Status: a working prototype. Record and replay have been run on Web GUI
-and on SAP GUI for Windows (scripting, and the [network
-reader](network-reader.md#record-and-replay)); not yet on Fiori. Details
-under [What was checked](#what-was-checked).
+Record and replay have been run against real systems on Web GUI and on
+SAP GUI for Windows, by scripting and by the [network
+reader](network-reader.md#record-and-replay). On Fiori they are
+implemented and unit-tested, not run live. What each method supports, with
+the tests and dated checks behind it: [Capabilities by
+method](../reference/capabilities.md#recording-and-replay). For a first
+recording step by step, read-only, follow the [tutorial](../getting-started/tutorial.md).
 
 ::: warning Recordings hold typed values
 A recording holds every value that was typed, as it was typed, and the
@@ -143,351 +146,28 @@ Options:
 Every flag: [CLI commands](../reference/cli.md#replay). Every parameter:
 [MCP tools](../reference/tools.md#sap-replay).
 
-## Export
+## When a replay fails
 
-```sh
-sap-ui-automation export sap-tests/va03-display-order.saptest.json --to calm
-```
+The first failing step stops the run; the steps after it are reported as
+skipped. The result names the step, the phase it failed in, the reason,
+and shows the screen there in the compact view:
 
-or `sap_record {"op":"export","name":"VA03 display order","to":"calm"}`.
-
-| Target | File | For |
+| Phase | Means | Look at |
 | --- | --- | --- |
-| `calm` | `.calm.json` | SAP Cloud ALM manual test case |
-| `vbs` | `.vbs` | SAP GUI scripting, for SAP GUI for Windows |
-| `playwright` | `.spec.ts` | Playwright test for Web GUI |
-| `playwright-sap` | `.psap.spec.ts` | the same with playwright-sap's `locateSID` |
-| `gherkin` | `.feature` | a step list in Given / When / Then |
-| `sap-ts` | `.sap.ts` | a test for `sap-ui-automation test` ([Writing tests with the SDK](sdk-tests.md)) |
+| `act` | the action itself failed: a control that is not on the screen, a closed field | the screen: did SAP show another screen or a popup first? |
+| `landing` | SAP showed an error or an abort, or the step landed on another screen than recorded | the status bar line and the screen header |
+| `check` | the screen is the recorded one, but a check or a capture did not hold | the value on the screen against the check; often test data (a variable) |
+| `refused` | the guard refused the step: writes off, a transaction outside the lists | the reason; never work around it |
 
-The Playwright spec logs on by itself from `SAP_WEBGUI_URL` (or
-`SAP_FIORI_URL`), `SAP_USER` and `SAP_PASSWORD`, and reads variables from
-`SAP_VAR_<NAME>`. It is a file you run; the server never logs on. Details
-of each target under [Export targets](#export-targets).
+`sap_replay` stays on the failing screen, because the agent will want to
+look; the command line leaves the transaction with `/n` unless `--stay`
+(not on Fiori, where nothing is sent after a failure).
+A replay that failed on a step that writes may have written already: look
+at the document before you replay again. The
+[tutorial](../getting-started/tutorial.md#_6-replay-on-another-order-and-read-the-failure) reads a
+failed check and a failed landing line by line.
 
-### Tidy code from a recording
-
-The `sap-ts` export is the recording step for step, with the agent's
-detours, typos and error round trips. The tidied code is the test a person
-would have written:
-
-```
-sap_record {"op":"code","tidy":true,"name":"VA01 create order"}
-```
-
-It takes the recording that is on, or else the one `name` names (default:
-the one last stopped). Each rule logs a line with its reason:
-
-| Rule | What it does |
-| --- | --- |
-| abandoned | drops a `/n<tcode>` visit where nothing was saved, checked, captured or noted, when the next `/n` left it |
-| error | drops a key or button that only raised E (or A) and stayed on the screen, when steps follow |
-| repeat | keeps the last set, check or dropdown of a control, or tab of a tab strip, before any round trip |
-| capture | captures a 5+ digit number of a status bar that later steps type or expect |
-| variable | makes each typed value a variable |
-| status | checks the success message (S) a save led to |
-| title | checks the title a step landed on, when it changed the screen to one not reached before |
-| handle | uses the shortest unique id recorded for each control; numbered controls such as `btn[0]` keep their full id |
-
-The code has one `sap.step(...)` block per screen, key names
-(`sap.key("Enter")`), `sap.save()` for key 11, and conditions for what SAP
-shows for some data only: `sap.dismissInfo()` for an information popup,
-`if (await sap.at("SAPLATP4/0500")) await sap.button("Continue").press()`
-for the availability screen, `sap.save({ acceptWarnings: true })` for a save
-that answered with a warning, and
-`const order = await expect(sap.status()).capture(/Order (\d+)/)`. The
-helpers are in [Writing tests with the SDK](sdk-tests.md#steps-and-screens-sap-shows-for-some-data-only).
-
-The answer ends with the removal log and a TODO list (what tidy could not
-decide). The code is not run: run it before you rely on it. A removal that
-was needed shows up as a failure at the step after it. By default every
-typed value becomes a variable, and `acceptWarnings` accepts any warning:
-read the code before you keep it.
-
-<span id="code-tools-sap-code-save-and-sap-code-test"></span>
-
-### Code tools: `sap_workflow_save` and `sap_workflow_run`
-
-An agent with a file system writes the tidied code to a file and runs it
-with `sap-ui-automation test`. For reuse through MCP, `SAP_CODE_TOOLS=on` enables these
-tools:
-
-| Tool | Input | Does |
-| --- | --- | --- |
-| `sap_library` | `{"query"?, "name"?}` | browse workflows, search by task, or inspect one by name |
-| `sap_workflow_save` | `{"name","code"}` | checks the code, then writes `<name>.sap.ts` in `SAP_RECORD_DIR` |
-| `sap_workflow_run` | `{"name","variables"?,"session"?}` | checks it again, runs it through the test runner on the session, answers pass or fail |
-
-::: danger The agent writes code that runs on your machine
-These tools let an agent write code that the server then runs on the
-user's machine, with the user's rights. The agent reads SAP screens, and
-text on a screen (a long text, a material description, a workflow note)
-can carry instructions meant for it. Such text can reach the code the agent
-writes. The checks below make the obvious ways out of a test fail, but they
-are defence in depth, not a sandbox: the code runs in the server's own
-process. Turn the tools on only where you would let the agent's author run
-scripts on that machine.
-:::
-
-What `sap_workflow_save` checks:
-
-- **Name, not path.** A `/`, `\`, `..`, a leading `.` or a drive letter is
-  refused; the file name is the slug of the name.
-- **TypeScript.** Saving checks the workflow against the installed SDK types.
-  The checker runs in a temporary worker. A diagnostic identifies the line and
-  column in the submitted code. Each literal fixture read such as `input("order")`
-  needs a matching entry in `workflow.inputs`. Correct the code or its input
-  declaration and save again.
-- **Imports.** Static, named imports only: `expect`, `test` and
-  `ExpectError` from `"sap-ui-automation/test"`, or `expect`,
-  `ExpectError` and `Refused` from `"sap-ui-automation"`, plus `type`
-  imports. No `connect`, no `import()`, no re-exports.
-- **Words.** Outside strings and comments, no `process`, `require`, `eval`,
-  `Function`, `globalThis`, `fetch`, `Bun`, `Deno`, `child_process`,
-  `constructor`, `Reflect`, `Object` and the like, and none of a session's
-  insides (`registry`, `policy`, `driver`, `recorder`, `options`,
-  `surfaces`).
-- **Computed member access.** Only a number in brackets (`rows[0]`).
-- **Commit parity.** A call that may write (`sap.save()`, key 11, a Save
-  button, `btn[11]`, `okcode("/11")`) is refused unless the recording of
-  the same name has a write. This is read from the text; the guard at run
-  time is what holds.
-
-`sap_workflow_run` repeats the syntax, import, forbidden-code and write checks on the current file, then runs a copy
-of it under the server's session, `SAP_WRITE`, `SAP_ALLOW_TCODES` and
-`SAP_BLOCK_TCODES`: a test cannot widen them. Every action goes through the
-guard as in any script. The answer is `PASS` or `FAILED` per test; on a
-failure, the line, the `sap.step` it was in, the trace file and the screen.
-It is refused while a recording is on.
-
-## In CI
-
-`replay` exits with 0 when every test passed and 1 otherwise, and writes
-JUnit XML with `--junit`, which CI servers read:
-
-```sh
-sap-ui-automation replay sap-tests/*.saptest.json --junit report.xml
-```
-
-It needs a machine where an SAP session is open and logged on: a Chrome
-with a Web GUI tab the server can reach (the SAP window it starts, or a
-Chrome reached with `SAP_BROWSER=attach` or `SAP_CHROME_CDP`), or a
-Windows desktop with SAP GUI. It does not create the data a test needs
-or restore the system afterwards: run it on a test system. For a runner
-that logs on by itself, export to Playwright.
-
-## With the network reader
-
-Recordings made on a session the network reader reads name controls the way that
-method's actions do, and record the method, so they are replayed with the
-same method and are not exported to VBS. Information popups are passed with
-their Enter key. A recorded Enter on a popup that only informed is not sent
-when SAP does not show that popup this time (its checks still run); the
-recorded answer to a question (Yes, Save, any button of a popup that asks)
-is never skipped: if SAP does not show the question, or shows another popup
-in its place, the step fails. A screen damaged in transit is never judged:
-the replay waits for a whole one, or fails the step with "screen damaged in
-transit". Record and replay through the network reader were run against
-SAP GUI for Windows 8.00 on ECC 6.0, read-only
-([Network reader](network-reader.md#limits)).
-
-## File format and design
-
-The rest of this page is the design: what is recorded and why, the file
-format, how replay finds controls and repairs a step, each export target,
-what was tested, and open questions.
-
-### Record
-
-#### Where the recording lives
-
-A tool, `sap_record`, with an environment variable for the directory and for
-"record everything".
-
-| | |
-| --- | --- |
-| `sap_record {"op":"start","name":"..."}` | starts a recording on the active session; off until then |
-| `SAP_RECORD_DIR=./sap-tests` | where recordings and exports are written (default: `sap-tests` in the server's working directory) |
-| `SAP_RECORD=on` | records every session from its first action, named `session <time>`, without `start` |
-
-Why a tool and not only an environment variable:
-
-- A test needs **checks**. Only the agent or the user knows that "the status
-  bar says the order was saved" is the point of the run. Marking it needs a
-  tool call at that moment, on that screen.
-- A session holds exploration that is not part of the test. `start`, `stop`
-  and `undo` let the agent keep the part that is.
-- The variable alone would record everything, always, including typed
-  values, without the user choosing it per run.
-
-`SAP_RECORD=on` stays for the other case: keep a trace of whatever the agent
-did, and decide afterwards.
-
-The tools take a **name**, never a path. Recordings and exports are read and
-written in the one directory, and the name is reduced to letters, digits and
-dashes, so an agent cannot make the server read or write elsewhere. The
-command line takes paths, because the user types them.
-
-#### What is recorded
-
-The server calls the recorder around every action it runs
-([`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts), one line in `perform`). While a recording is on, for the
-recorded session:
-
-1. read the full view of the screen (before);
-2. run the action through the driver, as always;
-3. read the full view again (after);
-4. add a step: the action as it ran, the control it was done on (full SAP id,
-   type, label), the guard's risk class (`read`, `navigate`, `commit`), the
-   screen before (transaction, program, screen number, window title) and the
-   screen and status bar after.
-
-Rules:
-
-- **Only actions that worked are steps.** An action that failed or was
-  refused by the guard is not recorded.
-- **Recording never breaks the action.** If a screen cannot be read, the step
-  has a gap; the action's answer is unchanged.
-- **The file is written after every change**, so a crash loses nothing.
-- **One session per recording.** Actions on other sessions run and are
-  counted, not recorded.
-- **Values are recorded as typed.** Passwords cannot be typed through this
-  server at all, but a recording holds business data: treat the file like the
-  system's data.
-
-Cost while recording: two extra reads of the screen per action. On Web GUI
-(an ECC demo system) a full read took 30 to 50 ms; an `okcode` took about 1.2 s with or
-without recording.
-
-#### Marking checks, variables and captures
-
-| Operation | Does |
-| --- | --- |
-| `{"op":"assert","check":"status","contains":"has been saved"}` | the status bar after the last step |
-| `{"op":"assert","check":"field","id":"txtVBAK-NETWR","equals":"2.500,00"}` | a control's value. Without `equals`, `contains` or `matches`: its value now |
-| `{"op":"assert","check":"title","contains":"Overview"}` | also `transaction`, and `text` (anywhere on the screen) |
-| `{"op":"variable","name":"order","value":"19097"}` | a value that changes between runs |
-| `{"op":"capture","name":"order","from":"status","pattern":"Order (\\d+)"}` | a value SAP produced at the last step; also from a `field` or the `title` |
-| `{"op":"note","text":"..."}` | what the last step is for (used by the exports) |
-| `{"op":"undo"}` | drops the last step from the recording; SAP is not undone |
-| `{"op":"status"}`, `{"op":"stop"}`, `{"op":"list"}`, `{"op":"export","to":"..."}` | |
-
-- **A check is tried on the screen as it is now and refused if it does not
-  hold**, with what is there instead. A recording cannot contain a check that
-  was false when it was made.
-- A check or capture belongs to the last step: it describes the screen that
-  step led to. A field check stores the control's full SAP id and its label.
-- **A variable** is written `${name}` wherever its value stands alone: in what
-  was typed, in what is expected, in the recorded status bar and titles, in
-  steps already recorded and in later ones. "Alone" means not inside a longer
-  word or number: `19097` is replaced in `Order 19097 saved`, not in `219097`.
-- **A capture** is a variable whose value is read from the screen at every
-  replay. From the step that captures it on, its recorded value is the
-  variable; the step that produced it still types what it typed.
-- `stop` answers with hints: typed values that are still fixed, a document
-  number in a status bar that later steps reuse without a capture, no check
-  at all.
-
-### File format
-
-One JSON file per run, `<name>.saptest.json`, format id `sap-gui-test/1`.
-
-JSON, not YAML: the server has no YAML dependency, the actions inside are
-already JSON (the same objects `sap_act` takes, so a step can be pasted into
-a tool call), and SAP ids contain `\`, `[`, `:` and `#`, which YAML quotes in
-ways people get wrong. The file is validated with a schema on every load, and
-every action in it must be one the server accepts today.
-
-```json
-{
-  "format": "sap-gui-test/1",
-  "name": "Create and display",
-  "recorded": { "at": "2026-01-02T03:04:05.000Z", "by": "sap-ui-automation 0.1.0", "surface": "webgui", "system": "ABA", "client": "800" },
-  "start": { "transaction": "SMEN", "program": "SAPLSMTR_NAVIGATION", "screen": "100", "title": "SAP Easy Access" },
-  "variables": {
-    "customer": { "value": "2200", "description": "a customer of sales area 1000" },
-    "order": { "value": "5001", "description": "read from the status bar after step 5" }
-  },
-  "steps": [
-    { "action": { "do": "okcode", "value": "/nZA01" }, "risk": "navigate",
-      "after": { "transaction": "ZA01", "program": "SAPMZA01", "screen": "100", "title": "Create Order: Initial Screen" } },
-    { "action": { "do": "set", "id": "ctxtZORD-KUNNR", "value": "${customer}" },
-      "target": { "id": "wnd[0]/usr/ctxtZORD-KUNNR", "type": "field", "label": "Customer" },
-      "risk": "navigate",
-      "on": { "transaction": "ZA01", "program": "SAPMZA01", "screen": "100", "title": "Create Order: Initial Screen" },
-      "after": { "transaction": "ZA01", "program": "SAPMZA01", "screen": "100", "title": "Create Order: Initial Screen" } },
-    { "action": { "do": "key", "key": 11 }, "risk": "commit",
-      "after": { "transaction": "ZA01", "program": "SAPMZA01", "screen": "100",
-                 "status": { "type": "S", "text": "Order ${order} has been saved" } },
-      "expect": [ { "check": "status", "op": "contains", "value": "has been saved" } ],
-      "capture": [ { "var": "order", "from": "status", "pattern": "Order (\\d+)" } ] },
-    { "action": { "do": "set", "id": "ctxtZORD-VBELN", "value": "${order}" },
-      "target": { "id": "wnd[0]/usr/ctxtZORD-VBELN", "type": "field", "label": "Order" } }
-  ]
-}
-```
-
-(The example is the synthetic system of the unit tests, shortened.)
-
-| Field | Meaning |
-| --- | --- |
-| `recorded` | when, by which server version, on which surface, system and client. No user name |
-| `start` | the screen the recording started on |
-| `variables` | name → the value it had in the recording (the default at replay), and a description |
-| `steps[].action` | the action as `sap_act` takes it; absent for a step that only checks |
-| `steps[].target` | the control: full SAP id, type and label when recorded |
-| `steps[].risk` | `read`, `navigate` or `commit`, as the surface classified it then |
-| `steps[].on`, `steps[].after` | transaction, program, screen number, window title; `after.status` is the status bar (type S, I, W, E or A, and text) |
-| `steps[].expect[]` | `check` (status, field, title, transaction, text), `op` (equals, contains, matches), `value`; for a field, its `id`, `label`, `type` |
-| `steps[].capture[]` | `var`, `from` (status, field, title), `id` for a field, `pattern` (first group is the value) |
-| `steps[].note` | what the step is for |
-
-The file is meant to be edited by hand: delete a step, change a default, add
-a check.
-
-### Replay
-
-```sh
-sap-ui-automation replay sap-tests/va03-display-order.saptest.json --var order=4711 --junit report.xml
-```
-
-or, from an agent, `sap_replay {"session":"<test-session-id>","name":"VA03 display order","variables":{"order":"4711"}}`.
-
-Replay uses no model. It runs on a session the user has open (it never logs
-on), through the same driver as `sap_act` and **the same guard**: the write
-setting, the system list and the transaction lists apply to every step.
-
-For each step:
-
-1. fill in the variables. A variable without a value stops the run before
-   the first step; it is never an empty string;
-2. find the control (below);
-3. ask the guard, then run the action;
-4. read the screen and check it:
-   - the status bar shows no error (`E`) or abort (`A`) message, unless the
-     recording did at that step;
-   - the screen is the recorded one: same transaction, program and screen
-     number. `--loose` (`"screens":"loose"`) makes this a note, for a system
-     where screen numbers differ;
-   - every capture finds its value; then every check holds. Captures first,
-     so a check may use a value captured at the same step.
-
-A window SAP shows after a step that the recording does not have there is
-handled by what it asks:
-
-- a popup that only informs (text and Continue, no question, no input): the
-  replay confirms it and notes it on the step;
-- a screen that offers a choice (availability control: complete delivery,
-  delivery proposal, continue without confirming): the step fails and names
-  the ways on, and nothing is pressed, because the choice decides what is
-  saved. `--continue` (`"choices":"continue"`) makes the replay press the
-  neutral Continue instead, and say so;
-- a question or a window that takes input: the step fails.
-
-When the replay did anything the recording does not have, the first line of
-the result says `PASS ... WITH NOTES` and names the steps.
-
-#### Repairing one step and going on
+### Repairing one step and going on
 
 A replay that fails says where the step failed (`failed (act)`, `(landing)`,
 `(check)`, `(refused)`) and leaves the session on that screen. Whoever ran
@@ -548,69 +228,107 @@ they would only repeat the failure. The result holds, per step, pass, fail or
 skipped, the time, what held, what failed and why, and **the screen at the
 failure** in the compact view an agent or a person can read.
 
-#### Robust to small screen changes
+## Export
 
-Steps address controls by SAP scripting id, which SAP keeps stable. The id is
-a path, and only its last segment names the control:
-
-```
-wnd[0]/usr/subSUBSCREEN_HEADER:SAPMV45A:4021/txtVBAK-NETWR
-           └ the subscreen it sits in ─────┘ └ the field ─┘
+```sh
+sap-ui-automation export sap-tests/va03-display-order.saptest.json --to calm
 ```
 
-A support package, an enhancement or the move to S/4HANA can change the
-subscreen or the tab around a field without changing the field. So the
-replay looks for the control in this order, and takes a fallback only when
-exactly one control matches:
+or `sap_record {"op":"export","name":"VA03 display order","to":"calm"}`.
 
-1. the recorded id;
-2. the same last segment anywhere on the screen (`txtVBAK-NETWR`);
-3. the same field name with another control type (`ctxtVBAK-NETWR`).
+| Target | File | For |
+| --- | --- | --- |
+| `calm` | `.calm.json` | SAP Cloud ALM manual test case |
+| `vbs` | `.vbs` | SAP GUI scripting, for SAP GUI for Windows |
+| `playwright` | `.spec.ts` | Playwright test for Web GUI |
+| `playwright-sap` | `.psap.spec.ts` | the same with playwright-sap's `locateSID` |
+| `gherkin` | `.feature` | a step list in Given / When / Then |
+| `sap-ts` | `.sap.ts` | a test for `sap-ui-automation test` ([Writing tests with the SDK](sdk-tests.md)) |
 
-A step that used a fallback passes with a note saying which id was found.
-Controls that are numbered, not named (`btn[8]`, `menu[1]`, `lbl[1,13]`,
-`shell`), are never looked for elsewhere: the same number in another toolbar
-is another button. Labels are never used either: two fields can share a
-label, and acting on the wrong one is worse than failing.
+The Playwright spec logs on by itself from `SAP_WEBGUI_URL` (or
+`SAP_FIORI_URL`), `SAP_USER` and `SAP_PASSWORD`, and reads variables from
+`SAP_VAR_<NAME>`. It is a file you run; the server never logs on. Details
+of each target under [Export targets](#export-targets).
 
-#### Data
+::: warning Exported scripts run outside the guard
+The VBS and Playwright exports are programs of their own. Run, they drive
+SAP with your rights, outside the server's guard and outside `SAP_WRITE`,
+`SAP_ALLOW_SYSTEMS` and the transaction lists; the VBS script attaches to
+the first SAP GUI connection it finds, whatever its system. A recording's
+text (labels, notes, typed values) becomes part of them: export only
+recordings you trust, and read the script before you run it. `sap-ts`
+code and `replay` go through the guard.
+:::
 
-- **Values to change:** variables, with the recorded value as default.
-  `--var name=value` or `"variables"`. A name no test has is an error.
-- **Documents created by earlier steps:** captures. The replay of "create an
-  order, then display it" creates a new order and displays that one, not the
-  recorded number.
-- **Tests that build on each other:** `replay a.saptest.json b.saptest.json`
-  runs them in order on one session and hands every variable of `a`,
-  captured ones included, to `b`. It stops at the first test that fails.
-- **A clean start:** a recording that begins with `/n<transaction>` is its
-  own clean start. Otherwise the replay first sends `/n` plus the transaction
-  the recording started in, and stops if that does not open the screen the
-  recording started on. `start` tells the agent to begin with an okcode.
-- **A clean end:** after a failure the command line leaves the transaction
-  with `/n` (unsaved input is dropped; nothing is saved), so the next test
-  starts from a known place; `--stay` keeps the failing screen. `sap_replay`
-  always stays on the failing screen, because the agent will want to look.
-- **Writes:** a step that may write runs under `SAP_WRITE=on`, the
-  default, and fails with that reason under `off`. A replay of a test that
-  saves saves again: replay it on a test system.
+### Tidy code from a recording
 
-What replay does not do: create the data a test needs (a customer, stock, an
-open period), or restore the system afterwards. A test that needs a document
-should create it in an earlier step or an earlier test.
+The `sap-ts` export is the recording step for step, with the agent's
+detours, typos and error round trips. The tidied code is the test a person
+would have written:
 
-#### Output
+```
+sap_record {"op":"code","tidy":true,"name":"VA01 create order"}
+```
 
-Each step says how long it took, and how long it took when recorded (the
-recording keeps `ms` per step). An action that took over twice as long as
-recorded, and over a second more, gets a `slower:` line (in JUnit, the
-case's `<system-out>`); it never fails the step.
+It takes the recording that is on, or else the one `name` names (default:
+the one last stopped). Each rule logs a line with its reason:
 
-Text (above), `--json` (the result objects), `--junit <file>` (JUnit XML, one
-suite per test and one case per step, which CI servers read). Exit code 0
-when every test passed, 1 otherwise.
+| Rule | What it does |
+| --- | --- |
+| abandoned | drops a `/n<tcode>` visit where nothing was saved, checked, captured or noted, when the next `/n` left it |
+| error | drops a key or button that only raised E (or A) and stayed on the screen, when steps follow |
+| repeat | keeps the last set, check or dropdown of a control, or tab of a tab strip, before any round trip |
+| capture | captures a 5+ digit number of a status bar that later steps type or expect |
+| variable | makes each typed value a variable |
+| status | checks the success message (S) a save led to |
+| title | checks the title a step landed on, when it changed the screen to one not reached before |
+| handle | uses the shortest unique id recorded for each control; numbered controls such as `btn[0]` keep their full id |
 
-### Export targets
+The code has one `sap.step(...)` block per screen, key names
+(`sap.key("Enter")`), `sap.save()` for key 11, and conditions for what SAP
+shows for some data only: `sap.dismissInfo()` for an information popup,
+`if (await sap.at("SAPLATP4/0500")) await sap.button("Continue").press()`
+for the availability screen, `sap.save({ acceptWarnings: true })` for a save
+that answered with a warning, and
+`const order = await expect(sap.status()).capture(/Order (\d+)/)`. The
+helpers are in [Writing tests with the SDK](sdk-tests.md#steps-and-screens-sap-shows-for-some-data-only).
+
+The answer ends with the removal log and a TODO list (what tidy could not
+decide). The code is not run: run it before you rely on it. A removal that
+was needed shows up as a failure at the step after it. By default every
+typed value becomes a variable, and `acceptWarnings` accepts any warning:
+read the code before you keep it.
+
+On the fake SAP of the tests, an agent-like run of 23 steps (two wrong
+transactions, a forgotten field, a typo, a checkbox toggled, tabs clicked to
+and fro) becomes 13 steps; its code passes through the runner on a system
+with the availability screen, the save warning and the popup, and on one
+without them. The step-for-step export fails on the second.
+
+`verifyTidy(sapOrDriver, recording)` checks the removals on a system: it
+replays the tidied recording and, when a step fails, puts back the last
+removal before it and runs again (at most 4 runs). Each run is a whole
+replay, writes included when the test writes and the policy allows: use a
+test system. It verifies the tidied *recording*, not the code: a replay has
+no "if", so the conditions above are checked only by running the code.
+
+Once code passes, the runner writes `<name>.sap.lock.json` next to it:
+what each screen looked like, per `sap.step`. Later runs compare each
+action's landing with it and fail with `Drift` where SAP answers otherwise,
+so the code keeps the model-free drift detection of a replay; screens the
+code asks about (`sap.at`, `sap.popup`, `dismissInfo`) are branches, not
+drift. See [Lock files](sdk-tests.md#lock-files).
+
+To save and run such code from an agent without a file system, see
+[Reusable workflows](workflows.md).
+
+While a recording is on, every `sap_act` answer of an
+action that ran ends its note with the same line, e.g.
+`code: await sap.set("VBAK-VBELN", "4711");` (about ten tokens).
+`SAP_CODE=on` adds it without a recording too; `SAP_CODE=off` leaves it out
+even while recording.
+
+## Export targets
 
 `sap-ui-automation export <file> --to <target>` or
 `sap_record {"op":"export","name":"...","to":"<target>"}`. Each exporter is a
@@ -624,8 +342,7 @@ pure function from the recording to a text file.
 | `playwright-sap` | `.psap.spec.ts` | the same with playwright-sap's `locateSID` |
 | `sap-ts` | `.sap.ts` | a test for this package's runner, written with its scripting API |
 | `gherkin` | `.feature` | a step list in Given / When / Then |
-
-#### SAP Cloud ALM
+### SAP Cloud ALM
 
 **Manual test cases.** Cloud ALM's test management API creates a manual test
 case with `POST calm-testmanagement/v1/ManualTestCases`: a title, activities
@@ -669,8 +386,9 @@ contract was not read (it is on SAP Business Accelerator Hub); sources:
 [SAP expert portal, Test Management](https://support.sap.com/en/alm/sap-cloud-alm/implementation/sap-cloud-alm-implementation-expert-portal/testmanagement.html),
 [SAP blog on the test automation tool](https://blogs.sap.com/2021/08/16/integrating-sap-cloud-alm-and-the-test-automation-tool-for-sap-s-4-hana-cloud/),
 [UiPath Test Manager and SAP Cloud ALM](https://docs.uipath.com/test-manager/automation-cloud/latest/user-guide/sap-cloud-alm).
+### SAP GUI scripting (VBS)
 
-#### SAP GUI scripting (VBS)
+Runs outside the guard and outside `SAP_WRITE` ([above](#export)).
 
 A VBScript in the style of SAP GUI's own recorder (Customize Local Layout →
 Script Recording and Playback): the recorder's header that attaches to the
@@ -693,8 +411,9 @@ each check, `Capture` for each capture, exit code 1 at the first failure.
 
 A Web GUI recording exports to VBS as well, because Web GUI carries the same
 scripting ids. A Fiori recording does not.
+### Playwright
 
-#### Playwright
+Runs outside the guard and outside `SAP_WRITE` ([above](#export)).
 
 A stand-alone `@playwright/test` spec for Web GUI. It logs on from
 `SAP_WEBGUI_URL`, `SAP_USER` and `SAP_PASSWORD`, reads variables from
@@ -728,8 +447,7 @@ because it works on both `lsdata` forms and needs no fork.
 
 A Fiori recording is written with UI5 id suffixes (`[id$="..."]`). That
 output is a starting point and has not been run.
-
-#### sap-ts: the scripting API
+### sap-ts: the scripting API
 
 `sap-ts` writes the recording as a `*.sap.ts` test that imports
 `sap-ui-automation/test` and drives the session through the scripting API:
@@ -750,64 +468,7 @@ the recording marked.
 
 `sap_record {"op":"code"}` gives the same file for the recording that is on,
 or, with none on, a draft of every action the server ran on the session.
-
-##### Tidy: the test a person would have written
-
-The export above is the recording step for step: an agent's detours, typos
-and error round trips included. `sap_record {"op":"code","tidy":true}` (with
-`"name"`, or the recording that is on) and `exportSapTs(test, { tidy: true })`
-first tidy it (`src/record/tidy.ts`). Each rule logs one line with its reason:
-
-| Rule | What it does |
-|---|---|
-| abandoned | drops a `/n<tcode>` visit where nothing was saved, checked, captured or noted, when the next `/n` left it |
-| error | drops a key or button that only raised E (or A) and stayed on the screen, when steps follow |
-| repeat | keeps the last set, check or dropdown of a control, or tab of a tab strip, before any round trip (a tab is kept when something was done on it) |
-| capture | captures a 5+ digit number of a status bar that later steps type or expect |
-| variable | makes each typed value a variable |
-| status | checks the success message (S) a save led to |
-| title | checks the title a step landed on, when it changed the screen to one not reached before (not after `/n`, not into a popup or a data-dependent screen) |
-| handle | uses the shortest unique id recorded for each control (`target.handle`); numbered controls such as `btn[0]` keep their full id, because a popup's buttons share those numbers |
-
-The code then has one `sap.step(...)` block per screen, key names
-(`sap.key("Enter")`), `sap.save()` for key 11, and conditions for what SAP
-shows for some data only: `sap.dismissInfo()` for an information popup,
-`if (await sap.at("SAPLATP4/0500")) await sap.button("Continue").press()` for
-the availability screen, `sap.save({ acceptWarnings: true })` for a save that
-answered with a warning, and `const order = await expect(sap.status()).capture(/Order (\d+)/)`.
-A numbered button is pressed by its label. The answer ends with the removal
-log and a TODO list (what tidy could not decide).
-
-On the fake SAP of the tests, an agent-like run of 23 steps (two wrong
-transactions, a forgotten field, a typo, a checkbox toggled, tabs clicked to
-and fro) becomes 13 steps; its code passes through the runner on a system
-with the availability screen, the save warning and the popup, and on one
-without them. The step-for-step export fails on the second.
-
-`verifyTidy(sapOrDriver, recording)` checks the removals on a system: it
-replays the tidied recording and, when a step fails, puts back the last
-removal before it and runs again (at most 4 runs). Each run is a whole
-replay, writes included when the test writes and the policy allows: use a
-test system. It verifies the tidied *recording*, not the code: a replay has
-no "if", so the conditions above are checked only by running the code.
-
-Once code passes, the runner writes `<name>.sap.lock.json` next to it:
-what each screen looked like, per `sap.step`. Later runs compare each
-action's landing with it and fail with `Drift` where SAP answers otherwise,
-so the code keeps the model-free drift detection of a replay; screens the
-code asks about (`sap.at`, `sap.popup`, `dismissInfo`) are branches, not
-drift. See [Lock files](sdk-tests.md#lock-files).
-
-To save and run such code from an agent without a file system, see
-[Code tools](#code-tools-sap-workflow-save-and-sap-workflow-run).
-
-While a recording is on, every `sap_act` answer of an
-action that ran ends its note with the same line, e.g.
-`code: await sap.set("VBAK-VBELN", "4711");` (about ten tokens).
-`SAP_CODE=on` adds it without a recording too; `SAP_CODE=off` leaves it out
-even while recording.
-
-#### Gherkin, and Tosca-like tools
+### Gherkin, and Tosca-like tools
 
 `gherkin` writes a `Scenario Outline` with the variables as `Examples`. It
 is the step list for people and for Cucumber-style tools; its steps are
@@ -819,85 +480,50 @@ file format a recorder can write. What they do take is a step list with
 control ids and data, which the recording already is. A converter for one of
 them is work to do with a client who owns the tool.
 
-### What was checked
+<span id="code-tools-sap-code-save-and-sap-code-test"></span>
+<span id="code-tools-sap-workflow-save-and-sap-workflow-run"></span>
 
-Run on an SAP ERP 6.0 demo system through Web GUI in Chrome, read-only
-(nothing was saved in SAP):
+## Reuse through MCP
 
-- **Record:** through the MCP tools, a five-step VA03 run: `/nVA03`, type
-  order 19097, Enter, open the tab "Item overview", Back. Checks on the net
-  value, the sold-to party, the window title and a table cell; the order as
-  a variable; a deliberately false check, which was refused with the actual
-  value.
-- **Replay:** `sap_replay` and `sap-ui-automation replay` both pass, 5 of 5
-  steps in 4.6 to 4.8 s. With `order=19096` it passes (another order, same
-  values). With `order=99999999` it fails at step 3 with SAP's message ("SD
-  document 99999999 is not in the database or has been archived"), skips the
-  rest, shows the screen, exits 1 and leaves the transaction.
-- **Export:** all five targets written from that recording.
-- **The Playwright spec was run** with `@playwright/test` 1.65 against the
-  same ECC: it passes in 9 s, and fails with SAP's message for
-  `SAP_VAR_ORDER=99999999`. It ran in the browser that was already logged
-  on, with the spec's log-off hook removed. Its own logon from a new browser
-  was not verified: during the check the system sent every new logon of the
-  test user back to the logon page without an error, for this repository's
-  own [`test/dev/webgui-logon.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/dev/webgui-logon.ts) too.
+An agent with a file system writes the tidied code to a file and runs it
+with `sap-ui-automation test`. Without one, `SAP_CODE_TOOLS=on` gives it
+`sap_library`, `sap_workflow_save` and `sap_workflow_run`: it saves the
+code in `SAP_RECORD_DIR`, finds it again and runs it with new inputs. That
+lets the agent write code the server runs on your machine: read
+[Reusable workflows](workflows.md) and its warning before you turn it on.
 
-Unit tests ([`test/record.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record.test.ts), 43 tests when this was checked; 54 in November 2026) run record, replay and the
-exports against a small SAP in memory ([`test/record-fakes.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/record-fakes.ts)), including
-what the live check could not: a document created by one step and used by
-the next, a field moved to another subscreen, a write refused by the guard,
-and two tests in a row.
+## In CI
 
-Not run:
+`replay` exits with 0 when every test passed and 1 otherwise, and writes
+JUnit XML with `--junit`, which CI servers read:
 
-- **The VBS export** was not executed. Record and replay on SAP GUI for
-  Windows were run on SAP GUI 8.00 against ECC 6.0, by scripting
-  ([SAP GUI for Windows](sap-gui-windows.md#limits)) and by the network
-  reader ([Network reader](network-reader.md#limits)), but are not
-  described step by step here.
-- **Fiori.** Actions are recorded and replayed through the Fiori driver;
-  from the Fiori view only the app, the toasts (as the status) and the whole
-  text are read, so field checks do not work there yet. Nothing was run.
-- **A replay that writes** on a real system (`SAP_WRITE=on`).
-- **S/4HANA**, and so the claim that field-name fallbacks carry an ECC
-  recording over.
-- Creating the exported test case in a Cloud ALM tenant.
+```sh
+sap-ui-automation replay sap-tests/*.saptest.json --junit report.xml
+```
 
-### Open questions
+It needs a machine where an SAP session is open and logged on, and it
+does not create the data a test needs or restore the system afterwards:
+run it on a test system. What the machine needs, and the test runner's
+reports: [Running in CI](ci.md).
 
-1. **Screens that differ by data.** A popup that appears only for some
-   customers ("credit limit exceeded") makes the replay land on another
-   screen. Today that is a failure (or a note with `--loose`). Optional
-   steps ("if this popup, press Enter") would handle it, at the price of a
-   format that starts to be a language. Wait for real cases.
-2. **Trimming.** An agent explores; the recording keeps every action that
-   worked. `undo` and editing the file are the tools today. Should `stop`
-   propose the steps that changed nothing?
-3. **Dates and other computed values.** `${today}` and the like are not
-   variables yet; a recorded date is a fixed value.
-4. **Checks on tables and lists.** A cell is checked by position (`[1,0]`).
-   "The row whose material is M-08" needs a way to name a row.
-5. **Fiori.** Field checks need the reader of this file to understand the
-   Fiori view, or the Fiori view to move towards the common format.
-6. **Format of the view.** Replay reads facts from the text view
-   ([`src/record/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/screen.ts)). If the view changes, that file changes. A
-   structured screen from the drivers would be firmer, and is a larger
-   change to the `Driver` contract.
+## With the network reader
 
-### Files
+Recordings made on a session the network reader reads name controls the way that
+method's actions do, and record the method, so they are replayed with the
+same method and are not exported to VBS. Information popups are passed with
+their Enter key. A recorded Enter on a popup that only informed is not sent
+when SAP does not show that popup this time (its checks still run); the
+recorded answer to a question (Yes, Save, any button of a popup that asks)
+is never skipped: if SAP does not show the question, or shows another popup
+in its place, the step fails. A screen damaged in transit is never judged:
+the replay waits for a whole one, or fails the step with "screen damaged in
+transit". Record and replay through the network reader were run against
+SAP GUI for Windows 8.00 on ECC 6.0, read-only
+([Network reader](network-reader.md#limits)).
 
-| | |
-| --- | --- |
-| [`src/record/format.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/format.ts) | the file format, its schema, variables |
-| [`src/record/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/screen.ts) | reads a screen's facts from its text view; finds a control again |
-| [`src/record/checks.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/checks.ts) | evaluates checks and captures |
-| [`src/record/recorder.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/recorder.ts) | the recorder |
-| [`src/record/replay.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/replay.ts) | the replay, its text and JUnit output |
-| [`src/record/repair.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/repair.ts) | a repair of one step: its rules, the capture, the proposed test |
-| [`src/record/tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tools.ts) | `sap_record` and `sap_replay` |
-| [`src/record/tidy.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tidy.ts) | tidy (the rules, the log, the TODO list) and `verifyTidy` |
-| [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/code-tools.ts) | `sap_workflow_save` and `sap_workflow_run` (off unless `SAP_CODE_TOOLS=on`) |
-| [`src/record/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/cli.ts) | `replay` and `export` on the command line |
-| [`src/record/export/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/src/record/export) | `calm.ts`, `vbs.ts`, `playwright.ts`, `sap-ts.ts` (with `sap-ts-tidy.ts`), `gherkin.ts`, and `words.ts` (a step in a tester's words) |
-| [`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts), [`src/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/cli.ts), [`src/index.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/index.ts) | the hook in `perform`, the two commands, the exports of the package |
+## How it works
+
+What is recorded and why, how a replay finds a control again, the rules a
+repair runs under, what was checked on real systems and the open
+questions: [How recording and replay work](../concepts/recording.md). The
+fields of the file: [File formats](../reference/file-formats.md).

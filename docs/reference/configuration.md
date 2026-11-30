@@ -59,6 +59,7 @@ These apply when the network reader runs: with `SAP_GUI_METHOD` unset
 | `SAP_DIAG_CELL` | from the traffic | `cw,ch[,x0,y0]` | the pixel size of SAP GUI's character cell, and the offset of the first one in the screen area. Set it when clicks miss on a theme or a display scaling. `cw` at least 3, `ch` at least 6 |
 | `SAP_DIAG_REQUEST_MS` | `3000` | milliseconds | how long to wait for SAP GUI to send a request after a key or a click, before the answer says the input may have missed |
 | `SAP_DIAG_QUIET_MS` | `60` | milliseconds | how long the traffic must be quiet after SAP's answer before an action ends |
+| `SAP_DIAG_COMBO` | arrows | `type`, `arrows+<n>` | how `combo` picks a dropdown entry. By default it goes to the entry's place in SAP GUI's cached list with the arrow keys (typing the text missed where entries share a first letter), and types the text when the list is not cached. `type`: always type the text. `arrows+1` (a digit 0 to 9): count that many more lines above the cached entries, when the arrows land off by that many |
 | `SAP_DIAG_CAPTURE` | off | a folder | keeps a copy of the raw traffic, to debug the decoder. It holds everything SAP GUI sent and received, your logon included. The file is created readable by its owner only, where the system allows it. Keep it local and delete it after use |
 
 ## Answers and waits
@@ -124,6 +125,7 @@ You do not normally set them for this server.
 | `SAP_TEST_CHROME` | the repository's tests: a Chrome to run browser tests against |
 | `SAP_EXTENSION_CODE` | a fixed pairing code for the extension, for tests and CI; otherwise the code is kept in a file only you can read |
 | `SAP_CLI_STATE_DIR` | where the agent CLI keeps its daemon's state, for tests |
+| `SAP_TEST_STRIP_TYPES` | set by `sap-ui-automation test` itself when it runs again with `--experimental-strip-types` on a Node older than 22.18; do not set it |
 
 `sap-ui-automation --help` lists the commands and the main settings
 ([CLI commands](cli.md)).

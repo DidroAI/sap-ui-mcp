@@ -8,6 +8,15 @@ change the tools or the view format.
 
 ### Added
 
+- Documentation: a tutorial on your own SAP, in VA03 with writes off: look,
+  act, a check, record, replay on another order, a failure read line by
+  line and its fix, the code export and the trace. Capabilities by method,
+  with the test or dated run behind each; references for the SDK, the test
+  runner and the file formats; guides for several sessions, reusable
+  workflows and CI. Tests compare the reference pages with the tools the
+  server lists, the settings, commands, SDK members and file schemas, check
+  that every command and flag the tutorial uses exists, and type-check the
+  docs' TypeScript.
 - `sap_history` shows recent actions and their observed outcomes. Request
   `includeSdk` to see the corresponding TypeScript statement for each action.
 - Workflows can return named string outputs. The library lists the outputs, the
