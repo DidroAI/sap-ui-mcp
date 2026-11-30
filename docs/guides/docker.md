@@ -165,11 +165,22 @@ DevTools window.
 
 `SAP_CHROME_INSPECT` relays the window's DevTools only while the server
 runs. Chrome itself listens on the container's `127.0.0.1`; the relay is
-what makes the port reachable through `-p`. Anyone who can reach that port
-controls the SAP window, your logon included, as with any DevTools port, so:
+what makes the port reachable through `-p`. Anything that can reach your
+machine's `127.0.0.1:9222` controls the SAP window, your logon included, as
+with any DevTools port on your machine. On Docker Desktop that includes
+other containers, through `host.docker.internal`. So:
 
-- publish it on `127.0.0.1` only, as above;
-- other containers on the same Docker network are refused;
+- publish it on `127.0.0.1` only, as above, and only while you need it;
+- another container on the same Docker network cannot connect to the
+  container's port directly, but that is no boundary: see the line above;
+- on Linux, use Docker Engine 28 or later. Older versions let other
+  machines reach container addresses directly, over a route to the bridge;
+- **never combine a non-loopback `SAP_CHROME_INSPECT` with `--network
+  host`** (or another network that puts the container on your machine's or
+  your LAN's network). There the port would be open on every interface and
+  `-p` does nothing. The server refuses it, and says so in `doctor` and in
+  the agent's answers. With `--network host`, `SAP_CHROME_INSPECT=9222`
+  listens on your machine's own `127.0.0.1`, which is what you want there;
 - outside a container, the server listens on `127.0.0.1` only, whatever
   `SAP_CHROME_INSPECT` says.
 
@@ -217,6 +228,9 @@ Docker:
   that address is the Docker bridge, and Chrome does not listen there.
   `--network host` puts the container on your machine's `127.0.0.1`. Do not
   bind Chrome to another address to work around it.
+- With `--network host`, never set `SAP_CHROME_INSPECT` to `0.0.0.0` or
+  another non-loopback address: the container shares your machine's
+  network, so the port would be open to it. The server refuses it.
 - The server sees every tab of that Chrome profile and reads the ones it
   recognises as SAP: keep the profile for SAP, and consider
   `SAP_ALLOW_ORIGINS` ([What remote debugging gives away](chrome.md#what-remote-debugging-gives-away)).
@@ -315,16 +329,33 @@ docker run --rm -e SAP_CHROME_INSPECT=0.0.0.0:9222 ghcr.io/didroai/sap-ui-mcp do
 
 ## Security
 
-- The server and Chromium run as the non-root user `node`, without
-  capabilities.
+- The server and Chromium run as the non-root user `node`, which has no
+  effective capabilities. Docker's default capability set still bounds the
+  container, and the Debian base image has setuid programs (`su`, `mount`,
+  `passwd`). Unless no-new-privileges is set, a process that takes over the
+  container could try them.
 - Chromium runs without its own sandbox (`--no-sandbox`): the sandbox
   needs user namespaces, which Docker's default seccomp profile does not
-  allow, and Chromium does not start with it on. The container is the
-  boundary instead. `--security-opt seccomp=unconfined` would let the
-  sandbox work, but drops Docker's system call filter for the whole
+  allow, and Chromium does not start with it on. A page that took over
+  Chromium's renderer runs as the same user as the server: it could read
+  the window's profile (your SAP session) and the server's settings. The
+  container is the boundary. `--security-opt seccomp=unconfined` would let
+  the sandbox work, but drops Docker's system call filter for the whole
   container.
-- The DevTools port is never published beyond `127.0.0.1` in these
-  examples, and other containers cannot use it.
+- For a tighter container, add `--cap-drop=ALL
+  --security-opt=no-new-privileges` before the image name. The image works
+  with both (the CI smoke test runs it so):
+
+  ```sh
+  docker run -i --rm --init --cap-drop=ALL --security-opt=no-new-privileges \
+    -p 127.0.0.1:9222:9222 -e SAP_CHROME_INSPECT=0.0.0.0:9222 \
+    ghcr.io/didroai/sap-ui-mcp
+  ```
+
+- The DevTools port is published on `127.0.0.1` only in these examples.
+  Anything that reaches your machine's `127.0.0.1` reaches it, other
+  containers on Docker Desktop included
+  ([above](#in-the-container-s-window-through-chrome-inspect)).
 - Pin a version (`ghcr.io/didroai/sap-ui-mcp:<version>`, or its digest) for
   production systems, so that the code that runs is the code you reviewed.
 
@@ -353,3 +384,8 @@ images pinned by digest.
   (`SAP_BROWSER=extension`), which pairs with a Chrome on your machine.
 - **Headless Chromium.** Screenshots and downloads work; a SAP page that
   opens a file in another program does not.
+- **A network of its own.** `SAP_CHROME_INSPECT` on a non-loopback address
+  needs the container's own network namespace, with a veth link (Docker's
+  bridge networks). It is refused with `--network host`, and also in
+  rootless Podman, whose pasta or slirp4netns network is a tap device. There,
+  use the [CDP way](#in-your-own-chrome-over-cdp) instead.

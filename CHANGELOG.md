@@ -19,12 +19,12 @@ change the tools or the view format.
 - `SAP_CHROME_INSPECT=[address:]port` serves the SAP window's DevTools on a
   port while the server runs, for `chrome://inspect`: how you log on in a
   headless window. It listens on `127.0.0.1` unless an address is named;
-  another address only inside a container, where other containers of the
-  same network are refused. The server's instructions, `sap_sessions` and a
+  another address only in a container with a network namespace of its own,
+  never with `--network host`, where `doctor` and the agent's answers say
+  why and what to set. The server's instructions, `sap_sessions` and a
   refusal on SAP's logon page say where the user logs on.
 - `sap-ui-automation browser --wait` keeps running with the SAP window: a
   container that holds the logon between agent sessions (`docker exec`).
-
 - `sap_history` shows recent actions and their observed outcomes. Request
   `includeSdk` to see the corresponding TypeScript statement for each action.
 - Workflows can return named string outputs. The library lists the outputs, the
