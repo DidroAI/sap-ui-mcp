@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FORMAT, parseTest, type SapTest } from "../src/record/format.js";
@@ -7,7 +7,7 @@ import type { ReplayResult } from "../src/record/replay.js";
 import { connect } from "../src/sdk/index.js";
 import { openCommand } from "../src/trace/cli.js";
 import { formatMs, htmlPathFor, renderTraceHtml, showTraceCommand, slower, timings, traceSummary } from "../src/trace/index.js";
-import { FakeSap } from "./record-fakes.js";
+import { FAKE_PNG, FakeSap } from "./record-fakes.js";
 
 /** A trace of a display flow made with the fake: three steps, screenshots on. */
 async function fakeTrace(): Promise<{ dir: string; file: string; test: SapTest }> {
@@ -19,6 +19,30 @@ async function fakeTrace(): Promise<{ dir: string; file: string; test: SapTest }
   const { trace } = await sap.close();
   const file = trace as string;
   return { dir, file, test: parseTest(await readFile(file, "utf8")) };
+}
+
+/** Makes a link; false on Windows without the right to make one (EPERM): the test then has nothing to check. */
+async function linked(target: string, path: string, type?: "dir"): Promise<boolean> {
+  try {
+    await symlink(target, path, type);
+    return true;
+  } catch (e) {
+    if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+    throw e;
+  }
+}
+
+/** Runs show-trace with its output caught. */
+async function showTrace(argv: string[]): Promise<{ code: number; err: string[] }> {
+  const err: string[] = [];
+  const [log, error] = [console.log, console.error];
+  console.log = () => {};
+  console.error = (s: string) => err.push(s);
+  try {
+    return { code: await showTraceCommand(argv, () => {}), err };
+  } finally {
+    [console.log, console.error] = [log, error];
+  }
 }
 
 const bare = (steps: SapTest["steps"]): SapTest => ({
@@ -43,7 +67,7 @@ describe("trace page", () => {
     expect(html).toContain("await sap.okcode(&quot;/nZA03&quot;);");
     expect(html).toContain("ZA03 SAPMZA03/300");
     // Screenshots are data URIs; the page references no other file or host.
-    expect(html).toContain(`src="data:image/png;base64,${Buffer.from("png").toString("base64")}"`);
+    expect(html).toContain(`src="data:image/png;base64,${FAKE_PNG.toString("base64")}"`);
     expect(html).not.toMatch(/(src|href)="(https?:|\/\/|[a-z0-9_-]+\.(png|css|js))/i);
   });
 
@@ -86,6 +110,23 @@ describe("trace page", () => {
     await writeFile(join(dir, "secret.txt"), "secret");
     const html = await renderTraceHtml(bare([{ shot: "../../etc/passwd" }, { shot: "secret.txt" }]), { baseDir: join(dir) });
     expect(html).not.toContain("data:image");
+  });
+
+  test("a linked screenshot, a linked .trace folder or a file that is no image is not inlined", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "trace-"));
+    const away = await mkdtemp(join(tmpdir(), "trace-away-"));
+    await writeFile(join(away, "credentials"), "[default]\nkey=SECRET\n");
+    // A real image outside: through a link it is still not this trace's.
+    await writeFile(join(away, "step-1.png"), FAKE_PNG);
+    await mkdir(join(dir, "order.trace"));
+    if (!(await linked(join(away, "credentials"), join(dir, "order.trace", "step-1.png")))) return;
+    await writeFile(join(dir, "order.trace", "step-2.png"), "not an image");
+    expect(await linked(away, join(dir, "linked.trace"), "dir")).toBe(true);
+    const html = await renderTraceHtml(bare([{ shot: "order.trace/step-1.png" }, { shot: "order.trace/step-2.png" }, { shot: "linked.trace/step-1.png" }]), { baseDir: dir });
+    expect(html).not.toContain("data:image");
+    // The same image as a regular file of the trace is inlined.
+    await writeFile(join(dir, "order.trace", "step-3.png"), FAKE_PNG);
+    expect(await renderTraceHtml(bare([{ shot: "order.trace/step-3.png" }]), { baseDir: dir })).toContain(`data:image/png;base64,${FAKE_PNG.toString("base64")}`);
   });
 
   test("old recordings without times, screens or code still render", async () => {
@@ -194,5 +235,34 @@ describe("show-trace", () => {
       console.error = err;
     }
     expect(await readFile(out, "utf8")).toContain("<!doctype html>");
+  });
+  test("a link where the page goes is refused, never written through: next to the trace or with --out", async () => {
+    const { dir, file } = await fakeTrace();
+    const away = await mkdtemp(join(tmpdir(), "trace-away-"));
+    const outside = join(away, "outside.txt");
+    const before = Buffer.from("# the person's own file\nexport PATH=$PATH\n");
+    await writeFile(outside, before);
+    const page = htmlPathFor(file);
+    if (!(await linked(outside, page))) return;
+    const r = await showTrace([file]);
+    expect(r.code).toBe(1);
+    expect(r.err).toEqual([`${page} is a link: show-trace does not write through links. Pass --out <file.html>.`]);
+    expect(await readFile(outside)).toEqual(before);
+    const out = join(dir, "out.html");
+    await linked(outside, out);
+    expect((await showTrace([file, "--out", out])).code).toBe(1);
+    expect(await readFile(outside)).toEqual(before);
+    // A dangling link: its target is not created either way.
+    const copy = join(dir, "dangling.saptest.json");
+    await writeFile(copy, await readFile(file));
+    await linked(join(away, "made.txt"), htmlPathFor(copy));
+    await linked(join(away, "made-out.txt"), join(dir, "dangling-out.html"));
+    expect((await showTrace([copy])).code).toBe(1);
+    expect((await showTrace([copy, "--out", join(dir, "dangling-out.html")])).code).toBe(1);
+    expect((await readdir(away)).sort()).toEqual(["outside.txt"]);
+    // Another name is written as usual, and no temp file is left.
+    expect((await showTrace([file, "--out", join(dir, "fine.html")])).code).toBe(0);
+    expect(await readFile(join(dir, "fine.html"), "utf8")).toStartWith("<!doctype html>");
+    expect((await readdir(dir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 });

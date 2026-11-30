@@ -44,6 +44,14 @@ change the tools or the view format.
   server id keep the name `sap-ui-automation`, so existing setups keep working.
 - Docs, CLI help and agent skills use `sap-ui-automation` for shell commands.
 - Chrome extension 0.4.4: named SAP UI MCP, with the new icon.
+- `export` fails when its file is there, such as a workflow saved with
+  `sap_workflow_save` or an edited export: pass `--force` (CLI) or
+  `"replace": true` (`sap_record`) to write over it.
+- `sap_workflow_run` refuses a `sap-results` folder that is a link, so a
+  shared recordings folder cannot send its traces and screenshots elsewhere.
+- A recording whose step names another control as its target than the one
+  its action acts on is refused when it is read: correct `target.id` or
+  remove `target`.
 
 ### Removed
 
@@ -61,6 +69,15 @@ change the tools or the view format.
 
 - In extension mode, the side panel learns the agent's name when the client
   connects: the server log's confirm note no longer replaced that handler.
+- A link in a shared recordings or trace folder no longer leads reads and
+  writes out of it. `show-trace` refuses to write its page through a link,
+  and a trace page inlines only regular image files inside the trace's
+  folder. Recordings, trace screenshots, reporter pages and exports never
+  write through a link, and `sap_replay` reads a recording only from a
+  regular file.
+- The agent CLI writes `.sap-gui/.gitignore` (`*`) before its first answer
+  file, so git leaves the saved screens out. A folder set with
+  `SAP_CLI_DIR` gets none.
 - Exports quote recording text. A note, name, id or value with a lone CR,
   U+2028 or a quote, or a capture pattern that opens a comment, no longer
   becomes a statement of the `.sap.ts`, `.spec.ts` or `.vbs` file. A pattern

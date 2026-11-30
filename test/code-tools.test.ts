@@ -1,6 +1,6 @@
 /** record/code-tools.ts: the checks on code an agent saves, the gate, and running it through the runner. */
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -600,6 +600,30 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(await readdir(outside)).toEqual(["elsewhere.sap.ts"]);
   });
 
+  test.skipIf(process.platform === "win32")("a linked sap-results folder gets no trace and no screenshot", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
+    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    await symlink(outside, join(dir, "sap-results"), "dir");
+    const code = `${HEAD}\ntest.use({ screenshots: true });\n\ntest("look", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
+    expect((await call("sap_workflow_save", { name: "look", code })).error).toBe(false);
+    const linked = await call("sap_workflow_run", { name: "look" });
+    expect(linked.error).toBe(true);
+    expect(linked.text).toBe(`${join(dir, "sap-results")} is a link: sap_workflow_run writes traces only into a real folder. Remove the link.`);
+    expect(fake.acts).toHaveLength(0);
+    expect(await readdir(outside)).toEqual([]);
+    await rm(join(dir, "sap-results"));
+    await writeFile(join(dir, "sap-results"), "");
+    const file = await call("sap_workflow_run", { name: "look" });
+    expect(file.error).toBe(true);
+    expect(file.text).toContain("sap-results is not a folder");
+    expect(fake.acts).toHaveLength(0);
+    await rm(join(dir, "sap-results"));
+    expect((await call("sap_workflow_run", { name: "look" })).error).toBe(false);
+    expect(fake.acts).toHaveLength(1);
+    expect((await readdir(join(dir, "sap-results"), { recursive: true })).some(f => f.endsWith("step-1.png"))).toBe(true);
+  }, 30_000);
+
   test("the server's write policy holds, whatever the test asks for", async () => {
     const fake = new FakeSap();
     const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
@@ -765,6 +789,43 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(w.text).toContain('Use sap_record with op "list" to find an existing recording of this task');
     expect(w.text).toContain("Session history alone cannot establish a recorded write. Never repeat a completed posting just to record it.");
     expect((await call("sap_workflow_run", { name: "nothing" })).text).toContain('No test "nothing"');
+  });
+
+  test("a recording of the name that is there but refused is not taken for none: the answer says why", async () => {
+    const fake = new FakeSap();
+    const { dir, call } = await tools(fake);
+    const file = join(dir, "unmarked-create.saptest.json");
+    const t = await unmarkedRun();
+    await writeFile(file, serializeTest(t));
+    const code = `${HEAD}\ntest("t", async ({ sap }) => {\n  await sap.okcode("/nZA01");\n  await sap.save();\n});\n`;
+    expect((await call("sap_workflow_save", { name: "unmarked create", code })).error).toBe(false);
+    // The target says Back on a press of Save: parseTest refuses the recording.
+    const n = t.steps.findIndex((s) => s.risk === "commit") + 1;
+    const back = { ...t, steps: t.steps.map((s, i) => (i === n - 1 ? { ...s, action: { do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, target: { id: "wnd[0]/tbar[0]/btn[3]" } } : s)) };
+    await writeFile(file, serializeTest(back));
+    const why = `line 5: sap.save(): may write to SAP, and the recording of this name could not be read to compare with: ${file}: step ${n}: target "wnd[0]/tbar[0]/btn[3]" is not the control the action acts on ("wnd[0]/tbar[0]/btn[11]"). Correct target.id or remove target.`;
+    for (const r of [await call("sap_workflow_save", { name: "unmarked create", code }), await call("sap_workflow_run", { name: "unmarked create" })]) {
+      expect(r.error).toBe(true);
+      expect(r.text).toBe(why);
+    }
+    expect(fake.acts).toHaveLength(0);
+    // Code that does not write needs no recording to compare with.
+    expect((await call("sap_workflow_save", { name: "unmarked create", code: wrap('  await sap.okcode("/nZA03");') })).error).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32")("a linked recording of the name is refused as a link, and the answer does not name its target", async () => {
+    const { dir, call } = await tools(new FakeSap());
+    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const real = join(outside, "real.saptest.json");
+    await writeFile(real, serializeTest(await unmarkedRun()));
+    const link = join(dir, "unmarked-create.saptest.json");
+    await symlink(real, link);
+    const save = () => call("sap_workflow_save", { name: "unmarked create", code: wrap("  await sap.save();") });
+    for (const r of [await save(), await rm(real).then(save)]) {
+      expect(r.error).toBe(true);
+      expect(r.text).toContain(`could not be read to compare with: ${link} is a link or not a regular file: recordings are read from regular files only. Put the recording itself there.`);
+      expect(r.text).not.toContain(outside);
+    }
   });
 });
 

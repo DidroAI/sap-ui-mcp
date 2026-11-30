@@ -387,7 +387,7 @@ must check. Explicit recording begins with `start`. Recent history is available 
 | `op` | `start`, `stop`, `status`, `assert`, `capture`, `variable`, `note`, `undo`, `history`, `code`, `list`, `export`, `help` | all (required) | the operation |
 | `name` | string | `start`, `export`, `variable`, `capture`, `code` with `tidy` | the recording's name (`start`, `export`, `code`), or the variable's name |
 | `description` | string | `start`, `variable` | a description of the test or the variable |
-| `replace` | boolean | `start` | record over a recording of the same name |
+| `replace` | boolean | `start`, `export` | `start`: record over a recording of the same name; `export`: write over a file of the same name (a saved workflow or an edited export) |
 | `check` | `status`, `field`, `title`, `transaction`, `text` | `assert` | what to check |
 | `id` | string | `assert`, `capture` on a field | the control id from `sap_look` |
 | `equals`, `contains` | string | `assert` | the expected value |

@@ -203,6 +203,15 @@ async function ensurePrivateDirectory(path: string): Promise<void> {
   if (!(await lstat(path)).isDirectory()) throw new Error(`Choose a recordings directory without a linked state directory: ${path}.`);
 }
 
+/** The runner writes traces (and screenshots) under this folder: a linked one would put them outside the library. */
+async function ensureResultsDirectory(path: string): Promise<void> {
+  const made = await mkdir(path, { recursive: true }).then(() => undefined, (e: unknown) => e);
+  const entry = await lstat(path).catch(() => undefined);
+  if (entry?.isSymbolicLink()) throw new Error(`${path} is a link: sap_workflow_run writes traces only into a real folder. Remove the link.`);
+  if (entry && !entry.isDirectory()) throw new Error(`${path} is not a folder: sap_workflow_run writes traces there. Move the file away.`);
+  if (!entry) throw made instanceof Error ? made : new Error(`Could not create ${path} for the workflow's traces.`);
+}
+
 async function atomicWrite(path: string, value: string): Promise<void> {
   const temp = join(dirname(path), "." + randomUUID() + ".tmp");
   try {
@@ -294,7 +303,19 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       return fail((e as Error).message);
     }
   };
-  const recordingOf = (name: string) => recorder.load(name).catch(() => undefined);
+  // The recording commit parity compares `src` with. Only a missing file is none: when one is there but refused
+  // (a link, a target that is not its action's control) and the code may write, the answer says why it was not read.
+  const recordingOf = async (name: string, src: string): Promise<SapTest | undefined> => {
+    try {
+      return await recorder.load(name);
+    } catch (e) {
+      const path = recorder.pathOf(name);
+      const writes = [...new Set(commitCalls(src))];
+      if (!writes.length || !(await lstat(path).catch(() => undefined))) return undefined;
+      const why = (e as Error).message;
+      throw new Error(`${writes.join("; ")}: may write to SAP, and the recording of this name could not be read to compare with: ${why.includes(path) ? why : `${path}: ${why}`}`);
+    }
+  };
 
   const stateDir = join(recorder.options.dir, ".workflows");
 
@@ -376,7 +397,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
           code = workflowPrefix + metadata + "\n" + code;
         }
         const spec = workflowOf(code);
-        const check = await checkCode(code, await recordingOf(a.name));
+        const check = await checkCode(code, await recordingOf(a.name, code));
         if (!check.ok) return fail(`Not saved: ${check.problems.length} problem(s).\n${check.problems.map((p) => `- ${p}`).join("\n")}\nChecked: ${check.checked.join(", ")}.`);
         // Type-check the text just checked, which is the text saved; its lines are counted as submitted.
         const added = code.split("\n").length - a.code.split("\n").length;
@@ -417,7 +438,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
         const src = await readRegular(path);
         if (src === undefined) return fail(`No test "${a.name}" (looked for ${path}). Save it with sap_workflow_save first.`);
         // The file may have changed since it was saved: the checks again.
-        const check = await checkCode(src, await recordingOf(a.name));
+        const check = await checkCode(src, await recordingOf(a.name, src));
         if (!check.ok) return fail(`Not run: ${check.problems.map((p) => `\n- ${p}`).join("")}`);
         const spec = workflowOf(src);
         if (spec) validateInputs(spec, a.variables ?? {});
@@ -426,6 +447,8 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
           const { code, ext } = await runnable(src, spec ? undefined : a.variables);
           const runs = join(recorder.options.dir, ".sap-code-runs");
           await ensurePrivateDirectory(runs);
+          const results = join(recorder.options.dir, "sap-results");
+          await ensureResultsDirectory(results);
           // Check all test entries before the first test can act on this session.
           const lockFile = spec ? workflowRevisionPath(path, src) + ".sap.lock.json" : lockPathFor(path);
           if (spec) {
@@ -440,7 +463,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
           await writeFile(copy, code, { flag: "wx", mode: 0o600 });
           let outcome: z.infer<typeof attemptStatus> = "failed";
           try {
-            const config = resolveConfig({ outputDir: "sap-results", timeout: 120_000 }, recorder.options.dir);
+            const config = resolveConfig({ outputDir: results, timeout: 120_000 }, recorder.options.dir);
             const options = {
               config,
               files: [copy],

@@ -9,6 +9,7 @@
  * junit, json and html write a file (`outputFile`, default in outputDir).
  */
 import { renderTraceHtml } from "../trace/html.js";
+import { atomicWrite } from "../record/files.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { parseTest } from "../record/format.js";
@@ -126,7 +127,8 @@ export const defaultTraceHtml: TraceHtml = async (tracePath) => {
   try {
     const page = await renderTraceHtml(parseTest(await readFile(tracePath, "utf8")), { baseDir: dirname(tracePath) });
     const out = tracePath.replace(/\.json$/i, ".html");
-    await writeFile(out, page);
+    // A link there is replaced, never written through (record/files.ts).
+    await atomicWrite(out, page);
     return out;
   } catch {
     return undefined;

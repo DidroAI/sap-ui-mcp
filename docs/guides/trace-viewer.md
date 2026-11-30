@@ -39,7 +39,11 @@ npx sap-ui-automation show-trace sap-results/order-4711/trace.saptest.json --ope
 `show-trace` writes one self-contained HTML file next to the JSON (or to
 `--out <file>`) and, with `--open`, opens it in your browser. The page has
 no scripts or fonts from the network: you can attach it to a ticket or keep
-it with test results.
+it with test results. It replaces a file of that name, but never writes
+through a link: when the page's path is a link, it stops and asks for
+`--out`. It inlines only screenshots that are regular image files inside
+the trace's folder, so a trace you were sent cannot pull your other files
+into the page.
 
 ::: danger Traces hold business data
 Screens, screenshots and typed values are in the trace. Treat a trace like

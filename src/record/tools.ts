@@ -6,9 +6,10 @@
  *
  * Recordings and exports are read and written in one directory
  * (SAP_RECORD_DIR, default ./sap-tests) and named, never addressed by path:
- * an agent cannot make the server read or write elsewhere.
+ * an agent cannot make the server read or write elsewhere, and a link in
+ * that directory is never read or written through (files.ts).
  */
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -18,6 +19,7 @@ import type { Registry } from "../core/registry.js";
 import { codeOf, draftTest } from "../sdk/code.js";
 import { tidyAnswer } from "./code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
+import { atomicWrite, exists, writeNew } from "./files.js";
 import { FILE_SUFFIX, inputsOf, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import { selectedHistory, type History } from "./history.js";
@@ -108,7 +110,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         op: z.enum(OPS).describe('Start before acting, assert the expected result, then stop to save. Use help for operation examples.'),
         name: z.string().optional().describe("the recording's (start, export) or the variable's (variable, capture)"),
         description: z.string().optional().describe("Purpose of the recording or variable."),
-        replace: z.boolean().optional().describe("start: record over a recording of the same name"),
+        replace: z.boolean().optional().describe("start, export: write over a file of the same name"),
         check: z.enum(["status", "field", "title", "transaction", "text"]).optional(),
         id: z.string().optional().describe("Field ID for a field assertion or capture."),
         equals: z.string().optional().describe("Assert an exact match."),
@@ -200,7 +202,15 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               const out = exportTest(test, a.to);
               const path = join(recorder.options.dir, `${slug(name.replace(/\.saptest\.json$/i, ""))}${out.suffix}`);
               await mkdir(recorder.options.dir, { recursive: true });
-              await writeFile(path, out.text, "utf8");
+              // A file there may be a workflow saved with sap_workflow_save, or an export edited since: never replaced unasked.
+              if (a.replace === true) await atomicWrite(path, out.text);
+              else
+                try {
+                  await writeNew(path, out.text);
+                } catch (e) {
+                  if (!exists(e)) throw e;
+                  return fail(a.to === "sap-ts" ? `${path} exists: a workflow in the library. Update it with sap_workflow_save, or pass "replace": true to write over it.` : `${path} exists and may hold edits. Pass "replace": true to write over it.`);
+                }
               const shown = out.text.length > SHOWN_MAX ? `${out.text.slice(0, SHOWN_MAX)}\n... (${out.text.length - SHOWN_MAX} more characters in the file)` : out.text;
               return text(`Written to ${path}\n\n${shown}`);
             }

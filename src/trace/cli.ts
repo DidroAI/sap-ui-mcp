@@ -3,10 +3,13 @@
  *
  * Writes the trace page next to the file (`<name>.html`) or where --out
  * says, prints its path, and with --open shows it in the default browser.
+ * A link at that path is refused, never written through: a shared trace
+ * folder can hold one that points at another file of the person.
  */
 import { spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, resolve, win32 } from "node:path";
+import { atomicWrite, isLink } from "../record/files.js";
 import { parseTest } from "../record/format.js";
 import { renderTraceHtml } from "./html.js";
 
@@ -58,7 +61,17 @@ export async function showTraceCommand(argv: string[], open: (path: string) => v
     return 1;
   }
   const path = resolve(out ?? htmlPathFor(file));
-  await writeFile(path, html);
+  if (await isLink(path)) {
+    console.error(`${path} is a link: show-trace does not write through links. Pass --out <file.html>.`);
+    return 1;
+  }
+  try {
+    // A new file renamed over the path: a link made meanwhile is replaced, not followed.
+    await atomicWrite(path, html);
+  } catch (e) {
+    console.error(`Could not write ${path}: ${(e as Error).message}. Pass --out <file.html>.`);
+    return 1;
+  }
   console.log(path);
   if (doOpen) open(path);
   return 0;

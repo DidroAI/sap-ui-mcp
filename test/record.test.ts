@@ -1,21 +1,38 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
+import { Registry } from "../src/core/registry.js";
 import { exportCommand, replayCommand } from "../src/record/cli.js";
-import { exportTest, toCalm } from "../src/record/export/index.js";
+import { registerCodeTools } from "../src/record/code-tools.js";
+import { exportSapTs, exportTest, TARGET_NAMES, toCalm } from "../src/record/export/index.js";
 import { tsString } from "../src/record/export/playwright.js";
 import { vbsString, vkeyNumber } from "../src/record/export/vbs.js";
-import { fill, FORMAT, inputsOf, parseTest, type SapTest, slug, withVariable } from "../src/record/format.js";
-import { hints, recorderOptionsFromEnv, stepLine } from "../src/record/recorder.js";
+import { fill, FORMAT, inputsOf, parseTest, type SapTest, sameControl, serializeTest, slug, withVariable } from "../src/record/format.js";
+import { hints, Recorder, recorderOptionsFromEnv, stepLine } from "../src/record/recorder.js";
 import { detour, junit, replay, replayAll, resultText, slowerNote, type StepResult } from "../src/record/replay.js";
 import { locate, parseScreen } from "../src/record/screen.js";
+import { tidy } from "../src/record/tidy.js";
+import { registerRecordTools } from "../src/record/tools.js";
 import { connect } from "../src/sdk/index.js";
 import { createServer } from "../src/server.js";
-import { FakeSap } from "./record-fakes.js";
+import { FAKE_PNG, FakeSap } from "./record-fakes.js";
+import { messyRun } from "./tidy-fixtures.js";
+
+/** Makes a link; false on Windows without the right to make one (EPERM): the test then has nothing to check. */
+async function linked(target: string, path: string, type?: "dir"): Promise<boolean> {
+  try {
+    await symlink(target, path, type);
+    return true;
+  } catch (e) {
+    if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+    throw e;
+  }
+}
 
 const SCREEN = [
   "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800) host",
@@ -118,6 +135,54 @@ describe("variables", () => {
     const t = { format: FORMAT, name: "x", recorded: { at: "now", surface: "webgui" }, start: {}, variables: {}, steps: [{ action: { do: "eval", id: "x" } }] };
     expect(() => parseTest(JSON.stringify(t))).toThrow("step 1");
     expect(() => parseTest("{}")).toThrow(`not a ${FORMAT} file`);
+  });
+});
+
+describe("a step's target", () => {
+  const file = (...steps: unknown[]) => JSON.stringify({ format: FORMAT, name: "x", recorded: { at: "now", surface: "webgui" }, start: {}, variables: {}, steps });
+  test("must be the control the action acts on: a target that says Back on a press of Save is refused", () => {
+    const save = { do: "press", id: "wnd[0]/tbar[0]/btn[11]" };
+    const back = { id: "wnd[0]/tbar[0]/btn[3]", type: "button", label: "Back (F3)" };
+    expect(() => parseTest(file({ action: { do: "okcode", value: "/nZA01" } }, { action: save, target: back }))).toThrow(
+      'step 2: target "wnd[0]/tbar[0]/btn[3]" is not the control the action acts on ("wnd[0]/tbar[0]/btn[11]"). Correct target.id or remove target.',
+    );
+    expect(() => parseTest(file({ action: { do: "press", id: "btn[11]" }, target: back }))).toThrow('target "wnd[0]/tbar[0]/btn[3]" is not the control the action acts on ("btn[11]")');
+    expect(() => parseTest(file({ action: { do: "key", key: 11 }, target: back }))).toThrow('step 1: target "wnd[0]/tbar[0]/btn[3]" names a control, and the step\'s action names none. Remove target.');
+    expect(() => parseTest(file({ target: back }))).toThrow("names a control");
+    expect(parseTest(file({ action: save, label: "x" })).steps[0]?.target).toBeUndefined();
+  });
+  test("by the rules a replay finds a control by: the same id, a tail, the same named segment or field name; a numbered control by its id or a tail only", () => {
+    const same: [string, string][] = [
+      ["wnd[0]/usr/ctxtZORD-VBELN", "wnd[0]/usr/ctxtZORD-VBELN"],
+      ["wnd[0]/usr/subHEAD:SAPMZA03:0301/ctxtZORD-VBELN", "ctxtZORD-VBELN"], // the recorder: a short id typed, the full id found
+      ["wnd[0]/usr/subA:P:1/ctxtX", "wnd[0]/usr/subB:P:2/ctxtX"], // the same last segment
+      ["wnd[0]/usr/ctxtZORD-VBELN", "txtZORD-VBELN"], // the same field name
+      ["wnd[0]/usr/ctxtZORD-VBELN", "ZORD-VBELN"],
+      ["wnd[0]/tbar[1]/btn[8]", "btn[8]"],
+      ["btn[8]", "wnd[0]/tbar[1]/btn[8]"],
+      ["{SPOP1}", "{SPOP1}"],
+    ];
+    for (const [target, id] of same) expect([target, id, sameControl(target, id)]).toEqual([target, id, true]);
+    const other: [string, string][] = [
+      ["wnd[0]/tbar[0]/btn[3]", "wnd[0]/tbar[0]/btn[11]"],
+      ["wnd[0]/tbar[0]/btn[0]", "wnd[1]/tbar[0]/btn[0]"], // the same number in another window
+      ["wnd[0]/usr/ctxtZORD-VBELN", "ctxtZORD-KUNNR"],
+      ["wnd[0]/usr/ctxtX", "ctxtXY"],
+    ];
+    for (const [target, id] of other) expect([target, id, sameControl(target, id)]).toEqual([target, id, false]);
+    const step = (target: string, id: string) => ({ action: { do: "set", id, value: "1" }, target: { id: target } });
+    expect(parseTest(file(step("wnd[0]/usr/subA:P:1/ctxtX", "ctxtX"), step("wnd[0]/usr/ctxtZORD-VBELN", "txtZORD-VBELN"))).steps.length).toBe(2);
+  });
+  test("recordings as the recorder, tidy and the example write them parse as they are, so every export stays the same", async () => {
+    const example = await readFile(join(import.meta.dir, "..", "examples", "recorded-test", "va03-display-order.saptest.json"), "utf8");
+    const { test: made } = await recordCreateAndDisplay();
+    const messy = await messyRun();
+    for (const json of [example, serializeTest(made), serializeTest(messy), serializeTest(tidy(messy).test)]) {
+      const raw = JSON.parse(json) as SapTest;
+      const parsed = parseTest(json);
+      expect(parsed).toEqual(raw);
+      for (const to of TARGET_NAMES) expect(exportTest(parsed, to).text).toBe(exportTest(raw, to).text);
+    }
   });
 });
 
@@ -806,6 +871,140 @@ describe("exports", () => {
     } finally {
       await rm(gen, { recursive: true, force: true });
     }
+  });
+});
+
+// ---- files in a shared recordings folder ---------------------------------------
+
+describe("links in the recordings folder", () => {
+  test("a link at the recording, its temp file or an export is replaced or refused, and its target stays as it was", async () => {
+    const s = await setup({ SAP_WRITE: "on" });
+    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const before = "the person's own file\n";
+    for (const n of ["tmp", "vbs", "json"]) await writeFile(join(away, n), before);
+    if (!(await linked(join(away, "tmp"), join(s.dir, "linked.saptest.json.tmp")))) return;
+    await s.rec("start", { name: "linked" });
+    await s.act({ do: "okcode", value: "/nZA03" });
+    await s.rec("stop");
+    expect((await s.file("linked.saptest.json")).steps.length).toBe(1);
+    // An export over a link: refused unasked; with replace the link is replaced, not followed.
+    await linked(join(away, "vbs"), join(s.dir, "linked.vbs"));
+    const refused = await s.rec("export", { name: "linked", to: "vbs" });
+    expect([refused.error, refused.text]).toEqual([true, `${join(s.dir, "linked.vbs")} exists and may hold edits. Pass "replace": true to write over it.`]);
+    expect((await s.rec("export", { name: "linked", to: "vbs", replace: true })).error).toBe(false);
+    expect((await lstat(join(s.dir, "linked.vbs"))).isFile()).toBe(true);
+    // A recording over a link at its name.
+    await linked(join(away, "json"), join(s.dir, "other.saptest.json"));
+    expect((await s.rec("start", { name: "other" })).text).toContain("exists");
+    await s.rec("start", { name: "other", replace: true });
+    await s.act({ do: "okcode", value: "/nZA03" });
+    await s.rec("stop");
+    expect((await lstat(join(s.dir, "other.saptest.json"))).isFile()).toBe(true);
+    for (const n of ["tmp", "vbs", "json"]) expect([n, await readFile(join(away, n), "utf8")]).toEqual([n, before]);
+    expect((await readdir(away)).sort()).toEqual(["json", "tmp", "vbs"]);
+    expect((await readdir(s.dir)).filter((f) => f.endsWith(".tmp") && f !== "linked.saptest.json.tmp")).toEqual([]);
+  });
+
+  test("sap_replay of a linked recording is refused, and the answer does not name the target", async () => {
+    const { call, dir, sap, test: t } = await recordCreateAndDisplay();
+    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const path = join(dir, "create-and-display.saptest.json");
+    await writeFile(join(away, "elsewhere.saptest.json"), serializeTest(t));
+    await rm(path);
+    if (!(await linked(join(away, "elsewhere.saptest.json"), path))) return;
+    sap.acts = [];
+    const r = await call("sap_replay", { name: "Create and display" });
+    expect([r.error, r.text]).toEqual([true, `${path} is a link or not a regular file: recordings are read from regular files only. Put the recording itself there.`]);
+    expect(r.text).not.toContain(away);
+    expect(sap.acts).toEqual([]);
+  });
+
+  test("a trace whose .trace folder is a link gets no screenshots there", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "saprec-trace-"));
+    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    if (!(await linked(away, join(dir, "linked.trace"), "dir"))) return;
+    const sap = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "linked", screenshots: true } });
+    await sap.okcode("/nZA03");
+    const { trace } = await sap.close();
+    const t = parseTest(await readFile(trace as string, "utf8"));
+    expect(t.steps[0]?.screen).toContain("ZA03");
+    expect(t.steps[0]?.shot).toBeUndefined();
+    expect(await readdir(away)).toEqual([]);
+    // A real folder gets them.
+    const own = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "own", screenshots: true } });
+    await own.okcode("/nZA03");
+    await own.close();
+    expect(await readFile(join(dir, "own.trace", "step-1.png"))).toEqual(FAKE_PNG);
+  });
+});
+
+describe("an export does not replace a file unasked", () => {
+  const recording: SapTest = {
+    format: FORMAT,
+    name: "display order",
+    recorded: { at: "2026-01-02T03:04:05.000Z", surface: "webgui", system: "ABA", client: "800" },
+    start: { transaction: "ZA03", program: "SAPMZA03", screen: "100" },
+    variables: {},
+    steps: [
+      { action: { do: "okcode", value: "/nZA03" }, risk: "navigate" },
+      { action: { do: "set", id: "ctxtZORD-VBELN", value: "5000" }, target: { id: "wnd[0]/usr/ctxtZORD-VBELN", type: "field", label: "Order" }, risk: "navigate" },
+      { action: { do: "key", key: 0 }, risk: "navigate" },
+    ],
+  };
+
+  test("sap-ts: a workflow saved in the library keeps its header; replace:true writes over it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "saprec-lib-"));
+    await writeFile(join(dir, "display-order.saptest.json"), serializeTest(recording));
+    const fake = new FakeSap();
+    const policy = policyFromEnv({ SAP_WRITE: "off" });
+    const registry = new Registry([fake], policy);
+    await registry.discover();
+    const recorder = new Recorder({ dir, auto: false, by: "test" });
+    const server = new McpServer({ name: "t", version: "0" });
+    registerRecordTools(server, registry, policy, recorder);
+    expect(registerCodeTools(server, registry, policy, recorder, undefined, { SAP_CODE_TOOLS: "on" })).toBe(true);
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    const workflow = { description: "Display an order", inputs: {}, verifies: "the order opens" };
+    const saved = await call("sap_workflow_save", { name: "display order", workflow, code: exportSapTs(recording) });
+    expect(saved.error).toBe(false);
+    const path = join(dir, "display-order.sap.ts");
+    const kept = await readFile(path, "utf8");
+    expect(kept).toStartWith("// @sap-workflow ");
+    const refused = await call("sap_record", { op: "export", name: "display order", to: "sap-ts" });
+    expect([refused.error, refused.text]).toEqual([true, `${path} exists: a workflow in the library. Update it with sap_workflow_save, or pass "replace": true to write over it.`]);
+    expect(await readFile(path, "utf8")).toBe(kept);
+    const replaced = await call("sap_record", { op: "export", name: "display order", to: "sap-ts", replace: true });
+    expect(replaced.error).toBe(false);
+    expect(await readFile(path, "utf8")).toBe(exportSapTs(recording));
+  }, 30_000);
+
+  test("vbs: an edited export is kept; the command line writes over it only with --force", async () => {
+    const s = await setup();
+    await writeFile(join(s.dir, "display-order.saptest.json"), serializeTest(recording));
+    expect((await s.rec("export", { name: "display order", to: "vbs" })).error).toBe(false);
+    const path = join(s.dir, "display-order.vbs");
+    const edited = `${await readFile(path, "utf8")}' my edit\r\n`;
+    await writeFile(path, edited);
+    expect((await s.rec("export", { name: "display order", to: "vbs" })).error).toBe(true);
+    expect(await readFile(path, "utf8")).toBe(edited);
+    const file = join(s.dir, "display-order.saptest.json");
+    await expect(exportCommand([file, "--to", "vbs"], () => {})).rejects.toThrow(`${path} exists. Pass --force to write over it, or --out <file> for another file.`);
+    expect(await readFile(path, "utf8")).toBe(edited);
+    expect(await exportCommand([file, "--to", "vbs", "--force"], () => {})).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(exportTest(recording, "vbs").text);
+    // --out to a link: refused, and with --force the link is replaced.
+    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    await writeFile(join(away, "mine.txt"), "mine\n");
+    if (!(await linked(join(away, "mine.txt"), join(s.dir, "out.vbs")))) return;
+    await expect(exportCommand([file, "--to", "vbs", "--out", join(s.dir, "out.vbs")], () => {})).rejects.toThrow("exists");
+    expect(await exportCommand([file, "--to", "vbs", "--out", join(s.dir, "out.vbs"), "--force"], () => {})).toBe(0);
+    expect(await readFile(join(away, "mine.txt"), "utf8")).toBe("mine\n");
   });
 });
 

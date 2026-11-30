@@ -2,7 +2,7 @@
  * The command line of record and replay:
  *
  *   sap-ui-automation replay <file>... [--var name=value]... [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
- *   sap-ui-automation export <file> --to <target> [--out <file>]
+ *   sap-ui-automation export <file> --to <target> [--out <file>] [--force]
  *
  * `replay` runs on a session the user has open, as the server does: it
  * never logs on. Exit code 0 when every test passed, 1 otherwise.
@@ -12,13 +12,14 @@ import type { Policy } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
 import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
+import { atomicWrite, exists, writeNew } from "./files.js";
 import { FILE_SUFFIX, parseTest } from "./format.js";
 import { junit, replayAll, resultText } from "./replay.js";
 
 export const RECORD_HELP = `  sap-ui-automation replay <file>... [--var name=value] [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
                                 run recorded tests (${FILE_SUFFIX}) on an open session, with no model; exit code 1 on a failure
-  sap-ui-automation export <file> --to ${TARGET_NAMES.join("|")} [--out <file>]
-                                write a recorded test in another format`;
+  sap-ui-automation export <file> --to ${TARGET_NAMES.join("|")} [--out <file>] [--force]
+                                write a recorded test in another format; --force writes over a file there`;
 
 interface Args {
   files: string[];
@@ -100,7 +101,15 @@ export async function exportCommand(argv: string[], out: (s: string) => void = c
     return 0;
   }
   const path = dest ?? `${file.endsWith(FILE_SUFFIX) ? file.slice(0, -FILE_SUFFIX.length) : file}${r.suffix}`;
-  await writeFile(path, r.text, "utf8");
+  // Never through a link, and an earlier export (perhaps edited) or a workflow is replaced only with --force.
+  if (flags.has("--force")) await atomicWrite(path, r.text);
+  else
+    try {
+      await writeNew(path, r.text);
+    } catch (e) {
+      if (!exists(e)) throw e;
+      throw new Error(`${path} exists. Pass --force to write over it, or --out <file> for another file.`);
+    }
   out(path);
   return 0;
 }
