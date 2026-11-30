@@ -155,7 +155,7 @@ describe("static checks", () => {
     }
     expect(staticProblems('import fs = require("node:fs");\n')[0]).toContain("imports only from");
     expect(staticProblems('import { test } from "sap-ui-automation/test";\nimport { x } from "toString";\n')[0]).toContain('(not "toString")');
-  });
+  }, 30_000); // each checkCode asks the type-check worker: the rows took over 5 s on CI runners
 
   test("ordinary test code passes", () => {
     const code = wrap(
