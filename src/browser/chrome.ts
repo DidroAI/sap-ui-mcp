@@ -37,7 +37,7 @@ import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { allowedOrigins, classify, originAllowed, originOf, type TabOwner, type TabSigns, tabSigns } from "./classify.js";
-import { inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
+import { bindRefusal, inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
 import { browserMode, chromeHeadless, ensureSapWindow, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
 import { keepFocused, within } from "./tab.js";
 import type { DoctorCheck } from "../core/types.js";
@@ -139,12 +139,12 @@ export async function chromeAddress(url: string, resolve: (host: string) => Prom
     address = await resolve(host);
   } catch {
     throw new Error(
-      `SAP_CHROME_CDP names ${host}, which does not resolve here.${host === "host.docker.internal" ? " In a container on Linux, add --add-host=host.docker.internal:host-gateway to docker run, or use --network host and http://127.0.0.1:<port>." : ""}`,
+      `SAP_CHROME_CDP names ${host}, which does not resolve here.${host === "host.docker.internal" ? " On Linux, where Docker does not define that name and Chrome listens on 127.0.0.1 only, start the container with --network host and use http://127.0.0.1:<port> instead." : ""}`,
     );
   }
   u.hostname = isIP(address) === 6 ? `[${address}]` : address;
-  // URL adds a "/" to a bare origin: keep the endpoint as it was written.
-  return url.endsWith("/") || u.pathname !== "/" ? u.href : u.href.slice(0, -1);
+  // URL writes a bare origin with a "/": leave it out again when that is all there is after the port.
+  return u.pathname === "/" && !u.search && !u.hash && !url.endsWith("/") ? u.href.slice(0, -1) : u.href;
 }
 
 /** The explicit endpoint, when SAP_CHROME_CDP is set. */
@@ -650,10 +650,12 @@ const NO_INSPECT = "Ask the user to set SAP_CHROME_INSPECT and restart the agent
  * headless (SAP_CHROME_HEADLESS=on, as in the Docker image). Undefined when the
  * window shows, or the server works in another Chrome.
  */
-export function headlessLogon(env: Env): string | undefined {
+export function headlessLogon(env: Env, deps: Parameters<typeof bindRefusal>[1] = {}): string | undefined {
   try {
     if (!usesSapWindow(env) || !chromeHeadless(env)) return undefined;
     const address = inspectAddress(env);
+    const refused = address && bindRefusal(address, deps);
+    if (refused) return `The SAP window runs headless and nobody can log on in it: ${refused} Ask the user to change it and restart the agent. This server never logs on.`;
     if (address) return `The SAP window runs headless: when SAP shows its logon page, ${howToInspect(address.port).replace(/^Ask/, "ask")}`;
   } catch {
     // A wrong value is said by doctor and by the first answer that needs Chrome.
@@ -662,7 +664,7 @@ export function headlessLogon(env: Env): string | undefined {
 }
 
 /** Doctor's word on how the user logs on in a headless SAP window: through SAP_CHROME_INSPECT. Undefined for a window that shows. */
-export function headlessLogonCheck(env: Env): DoctorCheck | undefined {
+export function headlessLogonCheck(env: Env, deps: Parameters<typeof bindRefusal>[1] = {}): DoctorCheck | undefined {
   if (!chromeHeadless(env)) return undefined;
   const check = "SAP window logon";
   let address;
@@ -678,6 +680,12 @@ export function headlessLogonCheck(env: Env): DoctorCheck | undefined {
       detail: "the SAP window runs headless (SAP_CHROME_HEADLESS=on) and SAP_CHROME_INSPECT is not set: nobody can log on in it",
       fix: "Set SAP_CHROME_INSPECT (in a container: -e SAP_CHROME_INSPECT=0.0.0.0:9222 -p 127.0.0.1:9222:9222) and log on through chrome://inspect in your Chrome, or set SAP_CHROME_CDP to a Chrome you are logged on in. See docs/guides/docker.md.",
     };
+  // An address the relay would refuse: said here, before the agent finds nobody can log on.
+  const refused = bindRefusal(address, deps);
+  if (refused) {
+    const [detail, fix] = refused.split(/(?<=\.) (?=Set )/);
+    return { ok: false, check, detail: (detail ?? refused).replace(/\.$/, ""), fix: fix ?? "Set SAP_CHROME_INSPECT=9222." };
+  }
   return { ok: true, check, detail: `headless: while the MCP server runs, open chrome://inspect in your own Chrome, add localhost:${address.port} (or the host port you published) under Discover network targets, click inspect under the page and log on there` };
 }
 

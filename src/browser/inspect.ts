@@ -10,16 +10,22 @@
  * `127.0.0.1:<the window's port>`. Chrome itself still checks the Host header
  * of each request: the user's Chrome sends `localhost:<port>`, which it takes.
  *
- * - The address is 127.0.0.1 unless one is named. Any other is refused outside
- *   a container. Inside one (`/.dockerenv`, `/run/.containerenv`) Docker
- *   publishes the port on the host's 127.0.0.1 (`-p 127.0.0.1:9222:9222`).
+ * - The address is 127.0.0.1 unless one is named. Any other is refused unless
+ *   the process runs in a container (`/.dockerenv`, `/run/.containerenv`)
+ *   with a network namespace of its own: then only Docker's published port
+ *   (`-p 127.0.0.1:9222:9222`) leads to it from outside. A container on the
+ *   machine's network (`--network host`) is refused: a port there would be
+ *   open on every interface of the machine, `-p` does not apply.
  * - A connection from another address of the container's own networks is
  *   refused, unless it is the network's gateway, where Docker's published
- *   port arrives: other containers on the same network get nothing.
+ *   port arrives: another container on the same network cannot connect to
+ *   the port directly. This is defence in depth, not a boundary: anything
+ *   that reaches the published port on the machine's 127.0.0.1 gets in, and
+ *   on Docker Desktop other containers can (host.docker.internal).
  * - Whoever reaches the port controls the SAP window, logon included, as with
- *   the window's own DevTools port: it is never meant for another machine.
+ *   any DevTools port on the machine.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { BlockList, connect, createServer, isIP, type Server, type Socket } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 
@@ -64,6 +70,99 @@ function readOr(path: string): string {
   }
 }
 
+function readOrUndefined(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** What ownNetwork reads: Linux's routing tables and network links. Injectable for tests. */
+export interface NetworkProbe {
+  /** /proc/net/route; undefined when it cannot be read. */
+  route(): string | undefined;
+  /** /proc/net/ipv6_route; undefined when there is none (no IPv6). */
+  route6(): string | undefined;
+  /** The links in /sys/class/net; undefined when it cannot be read. */
+  links(): string[] | undefined;
+  /** /sys/class/net/<link>/<file>, trimmed; undefined when it cannot be read. */
+  attr(link: string, file: "iflink" | "ifindex"): string | undefined;
+}
+
+export const systemNetwork: NetworkProbe = {
+  route: () => readOrUndefined("/proc/net/route"),
+  route6: () => readOrUndefined("/proc/net/ipv6_route"),
+  links: () => {
+    try {
+      return readdirSync("/sys/class/net");
+    } catch {
+      return undefined;
+    }
+  },
+  attr: (link, file) => readOrUndefined(`/sys/class/net/${link}/${file}`)?.trim(),
+};
+
+/** The links the default routes go through (IPv4 and IPv6), loopback left out. */
+function defaultRouteLinks(route: string, route6: string): string[] {
+  const out = new Set<string>();
+  for (const line of route.split("\n").slice(1)) {
+    const [link, dest, , , , , , mask] = line.trim().split(/\s+/);
+    if (link && dest === "00000000" && (mask === undefined || mask === "00000000")) out.add(link);
+  }
+  for (const line of route6.split("\n")) {
+    const f = line.trim().split(/\s+/);
+    if (f[0] === "0".repeat(32) && f[1] === "00" && f[9]) out.add(f[9]);
+  }
+  out.delete("lo");
+  return [...out];
+}
+
+/**
+ * Has this process a network namespace of its own, as a container on a
+ * bridge network has? Undefined when it has; else why not, for messages.
+ *
+ * The links of the default routes (every link but loopback when there is
+ * none) must all be one end of a veth pair, or another link whose peer is in
+ * another namespace: its iflink differs from its ifindex. A machine's own
+ * network card, docker0, a bridge, a VPN tunnel (WireGuard, Tailscale) or a
+ * tap device have iflink equal to ifindex: that is the machine's network, as
+ * in a container started with `--network host`. Anything that cannot be read
+ * counts as not: the check fails closed.
+ */
+export function ownNetwork(probe: NetworkProbe = systemNetwork): string | undefined {
+  const route = probe.route();
+  if (route === undefined) return "/proc/net/route cannot be read";
+  const all = probe.links();
+  if (all === undefined) return "/sys/class/net cannot be read";
+  let links = defaultRouteLinks(route, probe.route6() ?? "");
+  if (!links.length) links = all.filter((l) => l !== "lo");
+  if (!links.length) return "it has no network link besides loopback";
+  for (const link of links) {
+    const iflink = probe.attr(link, "iflink");
+    const ifindex = probe.attr(link, "ifindex");
+    if (!iflink || !ifindex) return `/sys/class/net/${link} cannot be read`;
+    if (iflink === ifindex) return `its network link ${link} is one of the machine's own, not a veth pair: it shares the machine's network, as with --network host`;
+  }
+  return undefined;
+}
+
+/**
+ * Why SAP_CHROME_INSPECT may not listen on this address, or undefined when it
+ * may. Loopback always may. Another address only in a container that has a
+ * network namespace of its own (see ownNetwork); `container` and `network`
+ * replace the checks in tests.
+ */
+export function bindRefusal(address: InspectAddress, deps: { container?: boolean; network?: () => string | undefined } = {}): string | undefined {
+  if (isLoopback(address.host)) return undefined;
+  if (!(deps.container ?? inContainer()))
+    return `SAP_CHROME_INSPECT=${shown(address)} would open the SAP window to other machines: outside a container it listens on 127.0.0.1 only. Set SAP_CHROME_INSPECT=${address.port}.`;
+  const why = (deps.network ?? (() => ownNetwork()))();
+  if (why)
+    return `SAP_CHROME_INSPECT=${shown(address)} would open the SAP window to other machines: this container has no network of its own (${why}), so -p does not limit the port. Set SAP_CHROME_INSPECT=${address.port}, which listens on this machine's own 127.0.0.1.`;
+  return undefined;
+}
+
 /** The gateways of the default routes, from /proc/net/route and /proc/net/ipv6_route (Linux; elsewhere none). */
 export function defaultGateways(route = readOr("/proc/net/route"), route6 = readOr("/proc/net/ipv6_route")): string[] {
   const out: string[] = [];
@@ -86,9 +185,12 @@ const family = (address: string): "ipv4" | "ipv6" => (isIP(address) === 6 ? "ipv
 /**
  * Is a connection from `peer` refused? Loopback is let in. A peer in one of
  * the container's own networks is refused unless it is a gateway: it is
- * another container on that network. Any other peer arrived through Docker's
- * published port (Docker Desktop forwards from addresses of its own) and is
- * let in. Anything that is not an IP address is refused.
+ * another container on that network, connecting directly. Any other peer is
+ * let in: Docker's published port arrives from the gateway, or on Docker
+ * Desktop from addresses of its own, which are not known here. Anything that
+ * is not an IP address is refused. Defence in depth only: the gateway is
+ * known by its address alone, and what reaches the published port on the
+ * machine's 127.0.0.1 is not told apart.
  */
 export function peerRefused(peer: string, nets: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(), gateways: string[] = defaultGateways()): boolean {
   const address = peer.replace(/^::ffff:/i, "");
@@ -168,16 +270,21 @@ function listen(address: InspectAddress, target: () => number | undefined): Prom
  * refused or a port in use is said in the status, which doctor and the
  * agent's answers repeat. Undefined when SAP_CHROME_INSPECT is not set.
  */
-export async function startInspect(env: Env, target: () => number | undefined, options: { container?: boolean } = {}): Promise<InspectStatus | undefined> {
+export async function startInspect(env: Env, target: () => number | undefined, options: { container?: boolean; network?: () => string | undefined } = {}): Promise<InspectStatus | undefined> {
   let address: InspectAddress | undefined;
   try {
     address = inspectAddress(env);
   } catch (e) {
-    return { address: { host: "", port: 0 }, listening: false, error: (e as Error).message };
+    await stopInspect();
+    return (refusedStatus = { address: { host: "", port: 0 }, listening: false, error: (e as Error).message });
   }
   if (!address) return undefined;
-  if (!isLoopback(address.host) && !(options.container ?? inContainer()))
-    return { address, listening: false, error: `SAP_CHROME_INSPECT=${shown(address)} would open the SAP window to other machines: outside a container it listens on 127.0.0.1 only. Set SAP_CHROME_INSPECT=${address.port}.` };
+  const refused = bindRefusal(address, options);
+  if (refused) {
+    // A relay that listens already (the environment does not change in a process, but tests change it) is closed too.
+    await stopInspect();
+    return (refusedStatus = { address, listening: false, error: refused });
+  }
   const same = relay && shown(relay.status.address) === shown(address);
   if (relay && same && relay.status.listening) {
     relay.target = target;
@@ -188,13 +295,17 @@ export async function startInspect(env: Env, target: () => number | undefined, o
   return relay.status;
 }
 
-/** The relay's status, when one was started in this process. */
-export const inspectStatus = (): InspectStatus | undefined => relay?.status;
+/** Why the last start did not even try to listen (a wrong value, an address refused). */
+let refusedStatus: InspectStatus | undefined;
+
+/** The relay's status, or why there is none, when a start was asked for in this process. */
+export const inspectStatus = (): InspectStatus | undefined => relay?.status ?? refusedStatus;
 
 /** Closes the relay and the connections through it. */
 export async function stopInspect(): Promise<void> {
   const r = relay;
   relay = undefined;
+  refusedStatus = undefined;
   if (!r) return;
   for (const s of r.sockets) s.destroy();
   if (r.status.listening) await new Promise<void>((resolve) => r.server.close(() => resolve()));

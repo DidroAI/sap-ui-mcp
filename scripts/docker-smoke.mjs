@@ -6,12 +6,17 @@
 // 2. MCP over stdio, as a client starts it (docker run -i --rm --init): initialize, tools/list, and
 //    sap_sessions with no SAP open answers how to log on. Writes are on unless SAP_WRITE=off.
 // 3. SAP_CHROME_INSPECT, published on the host's 127.0.0.1 only: the SAP window's DevTools answer
-//    there, and another container on the same network is refused.
+//    there, and another container on the same network cannot connect to the container's port.
 // 4. SAP_WRITE=off (Linux, --network host): on a made-up Web GUI page served here, Save is refused
 //    and never reaches the page.
+// 5. --network host (Linux): SAP_CHROME_INSPECT=0.0.0.0:<port> is refused, and doctor and the agent
+//    say why; SAP_CHROME_INSPECT=<port> relays on the machine's own 127.0.0.1.
+// 6. The hardening the guide recommends (--cap-drop=ALL --security-opt=no-new-privileges): the
+//    window starts and the server answers.
 // Uses only Node and the docker command.
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const image = process.argv[2] || "sap-ui-mcp:ci";
@@ -119,7 +124,7 @@ try {
     "run", "--rm", "--entrypoint", "node", image, "-e",
     `fetch("http://${ip}:9222/json/version", { signal: AbortSignal.timeout(5000) }).then((r) => console.log("answered " + r.status), () => console.log("refused"))`,
   );
-  check("another container on the same network is refused", sibling === "refused", sibling);
+  check("another container on the same network cannot connect to the container's port", sibling === "refused", sibling);
 } finally {
   const code = await a.close();
   check("the server ends when the client closes stdin", code === 0, `exit ${code}; stderr: ${a.stderr()}`);
@@ -165,6 +170,56 @@ if (process.platform === "linux") {
     await b.close();
     server.close();
   }
+}
+
+/** A port nothing listens on now, on this machine's 127.0.0.1. */
+async function freePort() {
+  const s = createNetServer();
+  await new Promise((resolve) => s.listen(0, "127.0.0.1", resolve));
+  const port = s.address().port;
+  await new Promise((resolve) => s.close(resolve));
+  return port;
+}
+
+// 5. --network host shares the machine's network: a port on 0.0.0.0 there would be open on every interface.
+if (process.platform === "linux") {
+  const port = await freePort();
+  let hostDoctor = "";
+  try {
+    hostDoctor = docker("run", "--rm", "--network", "host", "-e", `SAP_CHROME_INSPECT=0.0.0.0:${port}`, image, "doctor");
+  } catch (e) {
+    hostDoctor = `${e.stdout ?? ""}`;
+  }
+  check("--network host, 0.0.0.0: doctor says the container has no network of its own and what to set", hostDoctor.includes("no network of its own") && hostDoctor.includes(`Set SAP_CHROME_INSPECT=${port}`), hostDoctor);
+  const c = mcp(["--network", "host", "-e", `SAP_CHROME_INSPECT=0.0.0.0:${port}`]);
+  try {
+    const init = await c.start();
+    check("--network host, 0.0.0.0: the instructions say nobody can log on, and why", (init.result?.instructions ?? "").includes("nobody can log on in it: SAP_CHROME_INSPECT=0.0.0.0"), init.result?.instructions);
+    const sessions = await c.call("sap_sessions");
+    check("--network host, 0.0.0.0: sap_sessions says why, and nothing listens", sessions.text.includes("no network of its own") && !(await fetch(`http://127.0.0.1:${port}/json/version`).then(() => true, () => false)), sessions.text);
+  } finally {
+    await c.close();
+  }
+  const d = mcp(["--network", "host", "-e", `SAP_CHROME_INSPECT=${port}`]);
+  try {
+    await d.start();
+    const sessions = await d.call("sap_sessions");
+    const version = await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json(), (e) => ({ error: e.message }));
+    check(`--network host, SAP_CHROME_INSPECT=${port}: the relay answers on the machine's 127.0.0.1`, sessions.text.includes("chrome://inspect") && /HeadlessChrome/.test(version["User-Agent"] ?? ""), `${sessions.text}\n${JSON.stringify(version)}`);
+  } finally {
+    await d.close();
+  }
+}
+
+// 6. Hardened as the guide recommends.
+const h = mcp(["--cap-drop=ALL", "--security-opt=no-new-privileges", "-e", "SAP_CHROME_INSPECT=0.0.0.0:9222"]);
+try {
+  await h.start();
+  const sessions = await h.call("sap_sessions");
+  check("--cap-drop=ALL --security-opt=no-new-privileges: the window starts and sap_sessions answers", sessions.text.includes("No SAP session found") && sessions.text.includes("chrome://inspect"), `${sessions.text}\n${h.stderr()}`);
+} finally {
+  const code = await h.close();
+  check("the hardened server ends when the client closes stdin", code === 0, `exit ${code}`);
 }
 
 console.log(failures ? `\n${failures} check(s) failed.` : "\nAll checks passed.");

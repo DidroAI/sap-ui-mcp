@@ -932,7 +932,12 @@ describe("a headless SAP window (SAP_CHROME_HEADLESS, the Docker image): where t
   }
 
   test("headlessLogon: the note names the port; without SAP_CHROME_INSPECT it says nobody can log on; a window that shows needs none", () => {
-    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" })).toContain(`${NOTE} in their own Chrome, add localhost:9222`);
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => undefined })).toContain(`${NOTE} in their own Chrome, add localhost:9222`);
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "9222" })).toContain(`${NOTE} in their own Chrome, add localhost:9222`);
+    // --network host with 0.0.0.0: the agent learns that nobody can log on, and why.
+    const hostNet = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => "its network link enp3s0 is one of the machine's own" });
+    expect(hostNet).toContain("nobody can log on in it: SAP_CHROME_INSPECT=0.0.0.0:9222 would open the SAP window to other machines");
+    expect(hostNet).toContain("Set SAP_CHROME_INSPECT=9222");
     expect(headlessLogon({ SAP_CHROME_HEADLESS: "on" })).toContain("nobody can log on in it. Ask the user to set SAP_CHROME_INSPECT");
     expect(headlessLogon({})).toBeUndefined();
     expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_CDP: "http://127.0.0.1:9333" })).toBeUndefined();
@@ -940,7 +945,7 @@ describe("a headless SAP window (SAP_CHROME_HEADLESS, the Docker image): where t
   });
 
   test("the instructions say it, and sap_sessions repeats it under a tab on SAP's logon page only", async () => {
-    const note = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" });
+    const note = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => undefined });
     const { surface, client, sessions } = await headless(note);
     expect(client.getInstructions()).toContain(note!);
     surface.add({ id: "chrome:1", title: "Logon" });
@@ -951,7 +956,7 @@ describe("a headless SAP window (SAP_CHROME_HEADLESS, the Docker image): where t
   });
 
   test("an action refused on SAP's logon page says it too, alone and in a batch", async () => {
-    const note = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" })!;
+    const note = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => undefined })!;
     const { surface, client } = await headless(note);
     surface.add({ id: "chrome:1", title: "Logon" }, { failAct: new ActionError(LOGON_REFUSAL) });
     const act = async (args: Record<string, unknown>) => ((await client.callTool({ name: "sap_act", arguments: args })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
