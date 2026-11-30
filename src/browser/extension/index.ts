@@ -214,7 +214,7 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
     const info = r.extensionInfo();
     if (info.lastRefusal === "code") return [{ ok: false, check, detail: "the extension is installed but holds another pairing code", fix: 'Click its icon and Pair again (or run `npx -y sap-ui-automation extension pair` and paste the code it prints).' }];
     if (info.attempts > 0) return [{ ok: false, check, detail: "the extension is installed but not paired with this server", fix: PAIR }];
-    return [{ ok: false, check, detail: `no SAP UI MCP extension connected to port ${r.port} within ${Math.round(waitMs / 1000)} s`, fix: `${INSTALL} Then: ${PAIR}` }];
+    return [{ ok: false, check, detail: `no SAP UI MCP extension connected to port ${r.port} within ${Math.round(waitMs / 1000)} s`, fix: `Add the SAP UI MCP extension from the Chrome Web Store (${STORE_URL}), run \`npx -y sap-ui-automation setup --extension\`, restart Chrome, then click the extension's icon and Pair.` }];
   }
   const info = r.extensionInfo();
   const version = /(?:Chrome|Chromium)\/([\d.]+)/.exec(info.userAgent ?? "")?.[1];
@@ -224,7 +224,7 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
     {
       ok: true,
       check,
-      detail: `extension ${info.extensionVersion || "?"} connected and paired${version ? ` in Chrome ${version}` : ""} (port ${r.port}); ${info.tabs} tab(s) of registered systems open`,
+      detail: `${info.extensionVersion || "?"}, paired${version ? `, in Chrome ${version}` : ""} (port ${r.port}); ${info.tabs} tab(s) of its SAP systems open`,
     },
     systems?.length
       ? { ok: true, check: "SAP systems", detail: systems.map((x) => `${x.name}${x.logon === "password" ? " (logs on by itself)" : x.logon === "sso" ? " (single sign-on)" : ""}`).join(", ") }
@@ -234,7 +234,7 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
   out.push(
     helper.ok
       ? { ok: true, check: "Extension helper", detail: `answers; passwords go to ${helper.keychain ?? "no keychain (none found: the extension saves no password)"}` }
-      : { ok: false, check: "Extension helper", detail: helper.error ?? "not installed", fix: "Run `npx -y sap-ui-automation extension install` (again after changing Node.js), then restart Chrome. Without it the extension saves no password." },
+      : { ok: false, check: "Extension helper", detail: `${helper.error ?? "not installed"} (without it the extension saves no password)`, fix: "Run `npx -y sap-ui-automation extension install`, then restart Chrome (again after changing Node.js)." },
   );
   return out;
 }

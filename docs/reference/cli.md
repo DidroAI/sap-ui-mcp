@@ -204,19 +204,22 @@ is wrapped in `cmd /c`.
 sap-ui-automation doctor [--extension]
 ```
 
-Checks what the server can reach on this machine, one block per area, a
-mark per check (`✓` or `✗`), and the one thing to do when a check fails.
-Then the route (the SAP window, your Chrome over CDP, the extension, SAP
-GUI scripting): one read of the current SAP screen puts it at
-`1/4 installed`, `2/4 waiting for sign-in`, `3/4 attached` or
-`4/4 first screen read` (with the transaction, the title and the time it
-took), each with one `→` next step, and `SAP_WRITE` as this shell sets it.
-The last line is `Ready.` once a route has read a screen, else
+Checks what the server can reach on this machine: one block per area, one
+line per check (`✓` passed, `✗` failed, `–` not checked), and under a failed
+check its fix after `→`. Then the `Route` block (the SAP window, your Chrome
+over CDP, the extension, SAP GUI scripting): one read of the current SAP
+screen puts each route at `1/4 installed`, `2/4 waiting for sign-in`,
+`3/4 attached` or `4/4 first screen read` (with the transaction, the title
+and the time it took). A route before `4/4` has one `→` next step under it;
+when a failed check holds it back, that check's fix is this step, said only
+there. Then the `Writes` block: `SAP_WRITE` as this shell sets it. Nothing is
+wrapped, and paths in your home folder start with `~`. The last line is
+`Ready.` once a route has read a screen, else
 `Not ready yet: do the → step above, then run doctor again.` The exit code
 is 0 when the checks pass. Doctor opens nothing and never logs on.
-`--extension` checks the route `setup --extension` set up. `setup` ends
-with the same route line, looked at without waiting, its next step, and the
-write mode each agent's entry gives.
+`--extension` checks the route `setup --extension` set up. `setup` ends with
+the same `Route` block, looked at without waiting (its next step is under
+`Next`), and a `Writes` block with the mode each agent's MCP entry gives.
 
 | Area | Checks |
 | --- | --- |

@@ -61,8 +61,8 @@ describe("installed, without a browser", () => {
     const r = await probeRoute("extension", browserSurfaces(env), { env, checks: await extensionDoctor(env, 0) });
     expect(r).toMatchObject({ route: "extension", stage: 1 });
     expect(r?.found).toStartWith(`Chrome extension: no SAP UI MCP extension connected to port ${env.SAP_EXTENSION_PORT}`);
-    expect(r?.next).toStartWith("Install the SAP UI MCP extension from the Chrome Web Store");
-    expect(r?.next).toContain("Pair it: click the SAP UI MCP icon");
+    expect(r?.next).toStartWith("Add the SAP UI MCP extension from the Chrome Web Store (https://chromewebstore.google.com/");
+    expect(r?.next).toEndWith("restart Chrome, then click the extension's icon and Pair.");
   }, 15_000);
 });
 

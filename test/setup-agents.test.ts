@@ -141,7 +141,7 @@ describe("choosing the agents", () => {
     expect(out.filter((l) => l.includes("Codex, Kiro"))).toEqual([
       "Agents found: Codex, Kiro.",
       "✓ Server and skills  Codex, Kiro",
-      "• Writes             Codex, Kiro: on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)",
+      "  • Codex, Kiro  on, the default (SAP_WRITE=off: read-only)",
     ]);
     expect(existsSync(join(home, ".kiro", "settings", "mcp.json"))).toBe(true);
     expect(out).toContain("  1. Restart your agent apps (a new Codex session).");
@@ -458,7 +458,7 @@ describe("dry run", () => {
     const was = before();
     const r = setup({ verbose: true, dryRun: true, cwd, onPath: none, extension: true, installHelper: () => { throw new Error("must not run"); } }, {}, "linux", home);
     expect(before()).toEqual(was);
-    const agentLines = r.lines.filter((l) => /^[•✓✗] /.test(l) && !l.includes("Chrome") && !l.startsWith("• Writes"));
+    const agentLines = r.lines.filter((l) => /^[•✓✗] /.test(l) && !l.includes("Chrome"));
     expect(agentLines.length).toBe(15);
     expect(agentLines.every((l) => l.startsWith("• "))).toBe(true);
     expect(r.lines).toContain(`• Roo Code: skills would be linked in ${sk(".roo", "skills")} → ${sk(".agents", "skills")}.`);
@@ -476,16 +476,19 @@ describe("the summary", () => {
     many();
     mk(".codeium", "windsurf");
     const r = setup({ dryRun: false, cwd, onPath: none }, {}, "linux", home);
-    expect(r.lines.slice(0, 5)).toEqual([
+    expect(r.lines.slice(0, 7)).toEqual([
       "✓ Server and skills  Codex, Cursor, Windsurf, Copilot CLI, Kiro",
       "✓ Skills only        Roo Code, Crush, Continue, Trae",
       "  Server added for 5 agents",
       `  Skills installed in ${sk(".agents", "skills")}, linked for 6 agents`,
-      "• Writes             Codex, Cursor, Windsurf, … (5): on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)",
+      "",
+      "Writes",
+      // The agents whose entries give the same mode share a row.
+      "  • Codex, Cursor, Windsurf, … (5)  on, the default (SAP_WRITE=off: read-only)",
     ]);
     // no per-agent paths, no "Command for MCP clients", no "Needs your attention" when nothing needs it
     expect(r.lines.some((l) => l.includes("config.toml") || l.includes("Command for MCP clients") || l.includes("Needs your attention"))).toBe(false);
-    expect(r.lines.slice(5)).toEqual([
+    expect(r.lines.slice(7)).toEqual([
       "",
       "Next",
       "  1. Restart your agent apps (a new Codex session; Cursor and Windsurf: reload MCP servers).",

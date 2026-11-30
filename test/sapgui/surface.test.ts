@@ -328,10 +328,11 @@ describe("sapgui doctor", () => {
     const constrained = await doctor(good, async () => ({ languageMode: "ConstrainedLanguage", appLocker: true }));
     expect(constrained).toHaveLength(1);
     expect(constrained[0]).toMatchObject({ ok: false, check: "PowerShell may run the host" });
+    // What was found, then what to do, apart: doctor prints the fix on its own → line.
     expect(constrained[0]?.detail).toContain("Constrained Language mode");
     expect(constrained[0]?.detail).toContain("AppLocker is active on this machine");
-    expect(constrained[0]?.detail).toContain("Full Language mode");
-    expect(constrained[0]?.detail).toContain("Web GUI or Fiori");
+    expect(constrained[0]?.fix).toContain("Full Language mode");
+    expect(constrained[0]?.fix).toContain("Web GUI or Fiori");
 
     const blocked = await doctor(good, async () => ({ languageMode: "", appLocker: false, error: "This program is blocked by group policy. For more information, contact your system administrator." }));
     expect(blocked).toHaveLength(1);
@@ -361,14 +362,13 @@ describe("sapgui doctor", () => {
 
   test("SAP GUI not running", async () => {
     const checks = await doctor(host({ processes: [], settings: { UserScripting: null, WarnOnAttach: null, WarnOnConnection: null } }, { engine: false, connections: [] }));
-    expect(checks[0]).toMatchObject({ ok: false, check: "SAP GUI is running" });
-    expect(checks[0]?.detail).toContain("start SAP Logon");
+    expect(checks[0]).toEqual({ ok: false, check: "SAP GUI is running", detail: "not running", fix: "Start SAP Logon and log on to a system." });
   });
 
   test("scripting off in the client", async () => {
     const checks = await doctor(host({ processes: ["saplogon"], settings: { UserScripting: off, WarnOnAttach: off, WarnOnConnection: off } }, { engine: false, error: "no engine", connections: [] }));
-    expect(checks[1]?.ok).toBe(false);
-    expect(checks[1]?.detail).toContain("Enable scripting");
+    expect(checks[1]).toMatchObject({ ok: false, detail: "off" });
+    expect(checks[1]?.fix).toContain("Enable scripting");
   });
 
   test("scripting off on the server", async () => {
@@ -378,8 +378,8 @@ describe("sapgui doctor", () => {
         { engine: true, connections: [{ description: "PRD", disabledByServer: true, sessions: 0 }] },
       ),
     );
-    expect(checks[2]?.ok).toBe(false);
-    expect(checks[2]?.detail).toContain("sapgui/user_scripting = TRUE");
+    expect(checks[2]).toMatchObject({ ok: false, detail: "PRD: no session is visible to scripting" });
+    expect(checks[2]?.fix).toContain("sapgui/user_scripting = TRUE");
   });
 
   test("notices on", async () => {
@@ -389,10 +389,12 @@ describe("sapgui doctor", () => {
         { engine: true, connections: [{ description: "DEM", disabledByServer: false, sessions: 1 }] },
       ),
     );
-    expect(checks[3]?.ok).toBe(false);
-    expect(checks[3]?.detail).toContain("Notify when a script attaches");
+    expect(checks[3]).toMatchObject({ ok: false, detail: "on (SAP GUI's default): SAP GUI asks for a click each time" });
+    expect(checks[3]?.fix).toContain("Notify when a script attaches");
     expect(checks[4]?.ok).toBe(false);
     expect(checks[4]?.detail).toContain("administrator");
+    // No check says what to do in its detail: every line doctor prints stays one line.
+    for (const c of checks) expect(c.detail).not.toMatch(/\. [A-Z]/);
   });
 });
 

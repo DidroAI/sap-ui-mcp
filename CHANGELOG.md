@@ -22,7 +22,8 @@ change the tools or the view format.
   step. Doctor's last line is `Ready.` once a route has read a screen. Setup
   shows the write mode each agent's MCP entry gives (`SAP_WRITE`), doctor the
   one of its shell. `doctor --extension` checks the route `setup --extension`
-  set up.
+  set up. Both print one line per item, nothing wrapped, with the same
+  `Route` and `Writes` blocks; a failed check's fix is said once.
 
 ### Changed
 

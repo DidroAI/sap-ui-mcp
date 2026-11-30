@@ -89,6 +89,8 @@ export type CdpHandler = (req: Msg) => Msg | Promise<Msg>;
 export class FakeExtension {
   readonly requests: Msg[] = [];
   tabs: ExtensionTab[];
+  /** The SAP systems registered in it, as its "systems" answer lists them. */
+  systems: { name: string; logon?: string }[] = [];
   onCdp: CdpHandler = () => ({});
   private constructor(
     readonly client: Client,
@@ -115,6 +117,7 @@ export class FakeExtension {
     try {
       let result: Msg;
       if (req.type === "tabs") result = { tabs: this.tabs };
+      else if (req.type === "systems") result = { systems: this.systems };
       else if (req.type === "attach") {
         const tab = this.tabs.find((t) => t.tabId === req.tabId);
         if (!tab) throw new Error("tab not allowed");

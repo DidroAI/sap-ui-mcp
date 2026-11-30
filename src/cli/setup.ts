@@ -15,8 +15,8 @@
  *
  * The output is a short summary, the agents grouped by what they got; --verbose gives one line
  * per agent with its paths. What the user has to do by hand comes under "Needs your attention".
- * Then the route (src/cli/route.ts): how far it is from a first read of the SAP screen, whose one
- * next action is a step under "Next", and the write mode.
+ * Then the Route and Writes blocks doctor prints too (src/cli/route.ts): how far each route is from a
+ * first read of the SAP screen (its one next action is a step under "Next"), and each entry's write mode.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +26,7 @@ import { type InstallResult, installNativeHost, STORE_URL } from "../browser/ext
 import { type Agent, AGENT_IDS, AGENTS, type Ctx, detectAgents, type Env, type McpTarget, selectAgents, sharedSkills } from "./agents.js";
 import { addToGoose, addToJson, type Edit, type EnvEdit, jsonEntry, NAME, OLD_NAMES, setJsonEnv } from "./mcp-config.js";
 import { type Choice, multiSelect } from "./prompt.js";
-import { chosenRoute, entryWriteMode, PAIR_STEP, type RouteState, routeLine, writeMode } from "./route.js";
+import { chosenRoute, PAIR_STEP, type RouteState, routeBlock, type WriteMode, writeMode, writesBlock } from "./route.js";
 import { type FolderResult, type SkillState, setupSharedSkills } from "./skills.js";
 import { type Style, style } from "./style.js";
 
@@ -566,8 +566,8 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
       `or add this command to your agent's MCP settings by hand: ${command.join(" ")}`,
       `Skills for other agents: npx skills add DidroAI/sap-ui-mcp`,
     );
-  lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...attentionLines(rows, folders, helper, { show, s }));
+  lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
   return { lines, changed };
 }
@@ -705,22 +705,23 @@ function attentionLines(rows: Row[], folders: FolderResult[], helper: Helper, o:
 }
 
 /**
- * Where each route stands (the one whose step comes under "Next" first), and what an action that may
- * write does in each agent's server: from the SAP_WRITE of its entry, which is what its server gets
- * (Codex, for one, passes no variable of the shell). Without an entry: this shell's, said so.
+ * The Route block (the route whose step comes under "Next" first), then the Writes block: what an
+ * action that may write does in each agent's server, from the SAP_WRITE of its entry, which is what
+ * its server gets (Codex, for one, passes no variable of the shell). Without an entry: this shell's.
  */
 function routeLines(routes: RouteState[] | undefined, rows: Row[], env: Env, s: Style, extension: boolean): string[] {
-  const row = (mark: string, label: string, text: string) => `${mark} ${label.padEnd(17)}  ${text}`;
   const first = chosenRoute(routes ?? [], env, extension);
   const ordered = first ? [first, ...(routes ?? []).filter((r) => r !== first)] : [];
-  const groups = new Map<string, string[]>();
+  const groups = new Map<string, { mode: WriteMode; names: string[] }>();
   for (const r of rows) {
     if (!r.m || r.m.status === "failed") continue;
-    const mode = entryWriteMode(r.m.write ?? null);
-    groups.set(mode, [...(groups.get(mode) ?? []), r.agent.short ?? r.agent.name]);
+    const mode = writeMode(r.m.write ?? null);
+    const g = groups.get(mode.text) ?? { mode, names: [] };
+    g.names.push(r.agent.short ?? r.agent.name);
+    groups.set(mode.text, g);
   }
-  const writes = groups.size ? [...groups].map(([mode, names]) => `${fitNames(names, 40)}: ${mode}`).join("; ") : `in this shell: ${writeMode(env)}`;
-  return [...ordered.map((r) => row(r.stage === 4 ? s.green("✓") : "•", "Route", routeLine(r))), row("•", "Writes", writes)];
+  const writes = groups.size ? [...groups.values()].map((g) => ({ label: fitNames(g.names, 40), mode: g.mode })) : [{ label: "this shell", mode: writeMode(env.SAP_WRITE) }];
+  return [...(ordered.length ? ["", ...routeBlock(ordered, { style: s })] : []), "", ...writesBlock(writes, s)];
 }
 
 /** Short numbered steps; with a route, its one next action, then doctor to see the next one. */
@@ -739,12 +740,12 @@ function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dr
       ];
       steps.push(`Restart your agent apps${special.length ? ` (${special.join("; ")})` : ""}.`);
     }
-    const pair = `In Chrome: add the extension (${STORE_URL}),${helper?.status === "ok" ? " restart Chrome," : ""} click its icon → Pair, add your SAP systems.`;
+    const pair = `In Chrome: add the extension (${STORE_URL}),${helper?.status === "ok" ? " restart Chrome," : ""} click its icon, Pair, and add your SAP systems.`;
     const r = o.route;
     if (r) {
       steps.push(r.next === PAIR_STEP ? pair : r.next);
       if (r.stage === 4) steps.push(`Not working? npx -y ${PACKAGE} doctor`);
-      else if (!r.next.includes(" doctor")) steps.push(`Then: npx -y ${PACKAGE} doctor${r.route === "extension" ? " --extension" : ""} reads your SAP screen and gives the next step.`);
+      else if (!r.next.includes(" doctor")) steps.push(`Run npx -y ${PACKAGE} doctor${r.route === "extension" ? " --extension" : ""}: it reads your SAP screen and gives the next step.`);
     } else {
       if (o.extension) steps.push(pair);
       steps.push(`Ask your agent to look at your SAP screen.${o.extension ? "" : " For Web GUI and Fiori, log on once in the Chrome window it opens."}`);

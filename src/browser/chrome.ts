@@ -475,6 +475,18 @@ export async function disconnectChrome(): Promise<void> {
   // <<< SAP_BROWSER=extension
 }
 
+/** The first sentence of a message, without its period: never cut inside parentheses (an error quoted in it). */
+function firstSentence(text: string): string {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(") depth++;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if (c === "." && depth === 0 && text[i + 1] === " ") return text.slice(0, i);
+  }
+  return text.replace(/\.$/, "");
+}
+
 /** Doctor gives an asleep extension worker one wake-up (Chrome's alarms fire every 30 s at most). */
 const EXTENSION_DOCTOR_WAIT_MS = 35_000;
 
@@ -501,7 +513,8 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
       }
       return [
         { ok: true, check, detail: `found at ${status.exe}` },
-        { ok: true, check: "SAP window", detail: `not running yet: it opens the first time the agent needs SAP, or run npx -y sap-ui-automation browser. Log on to SAP there once (profile ${status.profileDir})` },
+        // Not open is no failure: it opens the first time the agent needs SAP (doctor's route says how to open it now).
+        { ok: true, check: "SAP window", detail: `not open (profile ${status.profileDir})` },
       ];
     }
   }
@@ -512,7 +525,7 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
     const blocked = e instanceof NoChromeError ? e.blocked : [];
     if (extensionMode(env)) return [{ ok: false, check, detail: message }];
     if (env.SAP_CHROME_CDP)
-      return [{ ok: false, check, detail: message.split(/(?<=\.) /)[0] ?? message, fix: "Check that this Chrome runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome." }];
+      return [{ ok: false, check, detail: firstSentence(message), fix: "Check that this Chrome runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome." }];
     if (usesSapWindow(env)) return [{ ok: false, check, detail: message, fix: "Close the SAP window (the Chrome that this server opened), then run npx -y sap-ui-automation browser." }];
     if (blocked.length)
       return [
@@ -544,12 +557,12 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
     out.push({
       ok: true,
       check: "Chrome version",
-      detail: `Chrome ${major} is older than ${MIN_CHROME_AUTO_CONNECT}: it cannot allow remote debugging from chrome://inspect, so it must be started with --remote-debugging-port (as it is now)${major >= MIN_CHROME_PORT_NEEDS_DATA_DIR ? "" : `; from Chrome ${MIN_CHROME_PORT_NEEDS_DATA_DIR} on, that switch also needs --user-data-dir`}.`,
+      detail: `${major}, older than ${MIN_CHROME_AUTO_CONNECT} (no chrome://inspect switch): keep starting it with --remote-debugging-port${major >= MIN_CHROME_PORT_NEEDS_DATA_DIR ? " and --user-data-dir" : ""}`,
     });
   const origins = allowedOrigins(env);
   if (origins) out.push({ ok: true, check: "Origins", detail: `only tabs of ${origins.join(", ")} are looked at (SAP_ALLOW_ORIGINS)` });
   const tabs = await chromeTabs(env).catch(() => []);
-  out.push({ ok: true, check: "Chrome tabs", detail: tabs.length ? `${tabs.length} web page tab(s) open${origins ? " at these origins" : ""}` : "no web page open yet (Chrome's own pages, such as chrome://inspect, are not counted)" });
+  out.push({ ok: true, check: "Chrome tabs", detail: tabs.length ? `${tabs.length} web page tab(s) open${origins ? " at these origins" : ""}` : "no web page open (chrome:// pages are not counted)" });
   return out;
 }
 

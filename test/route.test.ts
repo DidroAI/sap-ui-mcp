@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doctorReport } from "../src/cli/doctor.js";
-import { ASK_AGENT, browserRoute, chosenRoute, entryWriteMode, PAIR_STEP, probeRoute, readOf, type RouteState, routeLine, routesOf, writeMode } from "../src/cli/route.js";
+import { ASK_AGENT, browserRoute, chosenRoute, PAIR_STEP, probeRoute, readOf, type RouteState, routeBlock, routesOf, routeText, writeMode, writesBlock } from "../src/cli/route.js";
 import { setupCommand } from "../src/cli/setup.js";
 import { NotOpenYet, type Surface } from "../src/core/types.js";
 import type { Screen, SessionsFacts, Transport } from "../src/sapgui/facts.js";
@@ -69,8 +69,8 @@ describe("the route the environment selects", () => {
   });
   test("the route whose step setup gives: the one picked, else the one furthest along", () => {
     const gui = (stage: 1 | 4): RouteState => ({ route: "scripting", label: "SAP GUI scripting", stage, next: stage === 4 ? ASK_AGENT : "Start SAP Logon." });
-    const ext: RouteState = { route: "extension", label: "Chrome extension (SAP_BROWSER=extension)", stage: 1, next: PAIR_STEP };
-    const launch: RouteState = { route: "launch", label: "SAP window (SAP_BROWSER=launch)", stage: 2, next: "x" };
+    const ext: RouteState = { route: "extension", label: "Chrome extension", stage: 1, next: PAIR_STEP };
+    const launch: RouteState = { route: "launch", label: "SAP window", stage: 2, next: "x" };
     expect(chosenRoute([gui(4), ext], {}, true)).toBe(ext);
     expect(chosenRoute([gui(1), ext], {}, true)).toBe(ext);
     expect(chosenRoute([gui(1), launch], {})).toBe(launch);
@@ -98,12 +98,13 @@ describe("the SAP window (launch)", () => {
   test("1 installed: the window is not open; Chrome is not found", async () => {
     const { surfaces } = browser();
     surfaces.forEach(notOpen);
-    expect(await probe("launch", surfaces)).toEqual({ route: "launch", label: "SAP window (SAP_BROWSER=launch)", stage: 1, found: "the SAP window is not open", next: "Run npx -y sap-ui-automation browser: it opens the SAP window." });
+    // Doctor's "SAP window" check says it is not open: doctor names that check instead of saying it again.
+    expect(await probe("launch", surfaces)).toEqual({ route: "launch", label: "SAP window", stage: 1, found: "the SAP window is not open", check: "SAP window", next: "Run npx -y sap-ui-automation browser: it opens the SAP window." });
     const none = await probe("launch", surfaces, {}, { windowStatus: async () => ({ problem: "Google Chrome was not found on this machine. Install Google Chrome (https://www.google.com/chrome/), or set SAP_CHROME_PATH" }) });
     expect(none).toMatchObject({ stage: 1, found: "Google Chrome was not found on this machine", next: "Install Google Chrome (https://www.google.com/chrome/), or set SAP_CHROME_PATH." });
     // Doctor's failed check wins: the route does not reach Chrome, and that check's fix is the step.
     const checked = await probe("launch", surfaces, {}, { checks: [{ ok: false, check: "Chrome", detail: "Google Chrome was not found on this machine", fix: "Install Google Chrome, or set SAP_CHROME_PATH." }] });
-    expect(checked).toMatchObject({ stage: 1, found: "Chrome: Google Chrome was not found on this machine", next: "Install Google Chrome, or set SAP_CHROME_PATH." });
+    expect(checked).toMatchObject({ stage: 1, found: "Chrome: Google Chrome was not found on this machine", check: "Chrome", next: "Install Google Chrome, or set SAP_CHROME_PATH." });
   });
   test("2 waiting for sign-in: no SAP tab; a tab at SAP's logon page", async () => {
     const { webgui, surfaces } = browser();
@@ -114,11 +115,11 @@ describe("the SAP window (launch)", () => {
   test("2 waiting for sign-in: the session in the tab ended; a launchpad whose logon expired", async () => {
     const { webgui, fiori, surfaces } = browser();
     webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "Chrome tab 'Logged off'" }, { view: ENDED });
-    const ended = { stage: 2, found: "Chrome tab 'Logged off': its SAP session has ended (logged off or timed out)", next: "Log on to SAP again in that tab (reload it, or open your SAP address there)." };
+    const ended = { stage: 2, found: "Chrome tab 'Logged off': the SAP session ended (logged off or timed out)", next: "Log on to SAP again in that tab (reload it, or open your SAP address there)." };
     expect(await probe("launch", surfaces)).toMatchObject(ended);
     webgui.sessions = [];
     fiori.add({ id: "chrome:T2", system: "S4H", client: "100", where: "Chrome tab 'Home'" }).broken = FIORI_LOGGED_OFF;
-    expect(await probe("launch", surfaces)).toMatchObject({ ...ended, found: "Chrome tab 'Home': its SAP session has ended (logged off or timed out)" });
+    expect(await probe("launch", surfaces)).toMatchObject({ ...ended, found: "Chrome tab 'Home': the SAP session ended (logged off or timed out)" });
   });
   test("3 attached: the session is held, but its screen cannot be read or does not say what it is", async () => {
     const { webgui, surfaces } = browser();
@@ -133,19 +134,22 @@ describe("the SAP window (launch)", () => {
     s.view = "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 0102";
     expect(await probe("launch", surfaces)).toMatchObject({ stage: 3, found: "Chrome tab 'Display Sales Order': the screen has no title" });
   });
-  test("what was found is never cut inside the page's own quoted text", async () => {
+  test("what was found is never cut inside the page's own quoted text, or inside parentheses", async () => {
     const { webgui, surfaces } = browser();
-    webgui.add({ id: "chrome:T1", where: "Chrome tab" }).broken = 'The page says "Wait. Please." and nothing more. Reload it.';
+    const tab = webgui.add({ id: "chrome:T1", where: "Chrome tab" });
+    tab.broken = 'The page says "Wait. Please." and nothing more. Reload it.';
     expect((await probe("launch", surfaces)).found).toBe('Chrome tab: The page says "Wait. Please." and nothing more');
+    tab.broken = "No answer (ECONNREFUSED: Unable to connect. Is the computer able to access the url?). Start it.";
+    expect((await probe("launch", surfaces)).found).toBe("Chrome tab: No answer (ECONNREFUSED: Unable to connect. Is the computer able to access the url?)");
   });
   test("4 first screen read: transaction and title, and how long it took", async () => {
     const { webgui, surfaces } = browser();
     webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "Chrome tab 'Display Sales Order'" }, { view: VA03 });
     const times = [1000, 1450];
     const r = await probe("launch", surfaces, {}, { spentMs: 300, now: () => times.shift() ?? 0 });
-    expect(r).toEqual({ route: "launch", label: "SAP window (SAP_BROWSER=launch)", stage: 4, found: 'VA03 "Display Sales Order: Initial Screen" on ABA/800', next: ASK_AGENT, ms: 750 });
-    expect(routeLine(r)).toBe('SAP window (SAP_BROWSER=launch): 4/4 first screen read in 750 ms: VA03 "Display Sales Order: Initial Screen" on ABA/800');
-    expect(routeLine({ ...r, ms: 12_345 })).toContain("first screen read in 12.3 s:");
+    expect(r).toEqual({ route: "launch", label: "SAP window", stage: 4, found: 'VA03 "Display Sales Order: Initial Screen" on ABA/800', next: ASK_AGENT, ms: 750 });
+    expect(routeText(r)).toBe('4/4 first screen read in 750 ms: VA03 "Display Sales Order: Initial Screen" on ABA/800');
+    expect(routeText({ ...r, ms: 12_345 })).toContain("first screen read in 12.3 s:");
   });
   test("a tab at its logon does not hide a logged-on one behind it; a failed one neither", async () => {
     const { webgui, fiori, surfaces } = browser();
@@ -163,7 +167,7 @@ describe("your Chrome over CDP (attach)", () => {
     webgui.failWith = fiori.failWith = "No Chrome answers at SAP_CHROME_CDP=http://127.0.0.1:9 (connect ECONNREFUSED). Start it with --remote-debugging-port";
     expect(await probe("attach", surfaces, cdp)).toEqual({
       route: "attach",
-      label: "your Chrome at SAP_CHROME_CDP",
+      label: "Chrome at SAP_CHROME_CDP",
       stage: 1,
       found: "No Chrome answers at SAP_CHROME_CDP=http://127.0.0.1:9 (connect ECONNREFUSED)",
       next: "Start it with --remote-debugging-port.",
@@ -174,7 +178,7 @@ describe("your Chrome over CDP (attach)", () => {
     const fix = "Check that this Chrome runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome.";
     expect((await probe("attach", surfaces, cdp, { checks: [{ ok: false, check: "Chrome", detail: "No Chrome answers", fix }] })).next).toBe(fix);
     // Setup asks nothing: your everyday Chrome would ask "Allow remote debugging?", so it stays at installed.
-    expect(await probe("attach", surfaces, { SAP_BROWSER: "attach" }, { quick: true })).toMatchObject({ label: "your Chrome (SAP_BROWSER=attach)", stage: 1, next: "Run npx -y sap-ui-automation doctor; click Allow when Chrome asks." });
+    expect(await probe("attach", surfaces, { SAP_BROWSER: "attach" }, { quick: true })).toMatchObject({ label: "Your Chrome", stage: 1, next: "Run npx -y sap-ui-automation doctor; click Allow when Chrome asks." });
   });
   test("2 waiting for sign-in, 3 attached, 4 read", async () => {
     const { webgui, surfaces } = browser();
@@ -194,9 +198,10 @@ describe("the Chrome extension", () => {
     const pair = 'Pair it: click the SAP UI MCP icon in Chrome\'s toolbar and Pair in the side panel (or run `npx -y sap-ui-automation extension pair` and paste the code it prints).';
     expect(await probe("extension", surfaces, ext, { checks: [{ ok: false, check: "Chrome extension", detail: "the extension is installed but not paired with this server", fix: pair }] })).toEqual({
       route: "extension",
-      label: "Chrome extension (SAP_BROWSER=extension)",
+      label: "Chrome extension",
       stage: 1,
       found: "Chrome extension: the extension is installed but not paired with this server",
+      check: "Chrome extension",
       next: pair,
     });
     expect(await probe("extension", surfaces, ext, { quick: true })).toMatchObject({ stage: 1, next: PAIR_STEP });
@@ -205,9 +210,9 @@ describe("the Chrome extension", () => {
     const { webgui, surfaces } = browser();
     const none = { ok: false, check: "SAP systems", detail: "none registered in the extension", fix: 'Open your SAP system in Chrome, click the extension\'s icon and "Add This SAP Page".' };
     const helper = { ok: false, check: "Extension helper", detail: "not installed", fix: "Run `npx -y sap-ui-automation extension install`" };
-    expect(await probe("extension", surfaces, ext, { checks: [helper, none] })).toMatchObject({ stage: 2, next: 'Open your SAP system in Chrome, click the extension\'s icon and "Add This SAP Page".' });
+    expect(await probe("extension", surfaces, ext, { checks: [helper, none] })).toMatchObject({ stage: 2, check: "SAP systems", next: 'Open your SAP system in Chrome, click the extension\'s icon and "Add This SAP Page".' });
     // The helper keeps passwords; without it a read still works, so it is not the next step.
-    expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 2, next: "Open a SAP system the extension knows in Chrome and log on (to add one: its icon → Add This SAP Page)." });
+    expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 2, next: "Open a SAP system the extension knows in Chrome and log on (to add one: its icon, Add This SAP Page)." });
     const s = webgui.add({ id: "chrome:5", system: "ABA", client: "800", where: "Chrome tab 5" }, { view: VA03 });
     s.broken = "Chrome tab 5 is not open any more. Call sap_sessions to list the open sessions.";
     expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 3, found: "Chrome tab 5: Chrome tab 5 is not open any more" });
@@ -274,7 +279,7 @@ function gui(o: { running?: boolean; scripting?: boolean; allowed?: boolean; ses
 describe("SAP GUI scripting", () => {
   test("1 installed: SAP GUI does not run; scripting is off; the system does not allow it", async () => {
     // Setup: no doctor checks given, SAP GUI's own are asked.
-    expect(await probe("scripting", gui({ running: false }))).toEqual({ route: "scripting", label: "SAP GUI scripting", stage: 1, found: "SAP GUI is running: not running", next: "Start SAP Logon." });
+    expect(await probe("scripting", gui({ running: false }))).toEqual({ route: "scripting", label: "SAP GUI scripting", stage: 1, found: "SAP GUI is running: not running", check: "SAP GUI is running", next: "Start SAP Logon." });
     expect(await probe("scripting", gui({ scripting: false }))).toMatchObject({
       stage: 1,
       found: "Scripting is on in SAP GUI: off",
@@ -286,8 +291,9 @@ describe("SAP GUI scripting", () => {
     // With SAP GUI's own checks (setup asks them; doctor has them): the one that says why.
     expect(await probe("scripting", gui({ sessions: blocked, allowed: false }))).toMatchObject({
       stage: 1,
-      found: "Scripting is allowed on the SAP system: DEM demo system, Server without scripting",
-      next: "No session is visible to scripting. Set profile parameter sapgui/user_scripting = TRUE on that system (transaction RZ11, and the default profile to keep it), then log on again.",
+      found: "Scripting is allowed on the SAP system: DEM demo system, Server without scripting: no session is visible to scripting",
+      check: "Scripting is allowed on the SAP system",
+      next: "Set profile parameter sapgui/user_scripting = TRUE on that system (transaction RZ11, and the default profile to keep it), then log on again.",
     });
   });
   test("2 waiting for sign-in: SAP Logon has no connection; one at its logon screen", async () => {
@@ -307,18 +313,43 @@ describe("SAP GUI scripting", () => {
 });
 
 describe("the write mode", () => {
-  test("on by default, off, the removed confirm, a value the server refuses", () => {
-    expect(writeMode({})).toBe("on, the default: actions that may write run (SAP_WRITE=off: read-only)");
-    expect(writeMode({ SAP_WRITE: "" })).toBe("on, the default: actions that may write run (SAP_WRITE=off: read-only)");
-    expect(writeMode({ SAP_WRITE: "On" })).toBe("on (SAP_WRITE=on): actions that may write run");
-    expect(writeMode({ SAP_WRITE: "off" })).toBe("off (SAP_WRITE=off): every action that may write is refused");
-    expect(writeMode({ SAP_WRITE: "confirm" })).toBe("off: SAP_WRITE=confirm was removed and now means off. Set SAP_WRITE=on to allow writes, or off to drop this note.");
-    expect(writeMode({ SAP_WRITE: "maybe" })).toBe('SAP_WRITE must be on or off (got "maybe"): the server does not start. Set SAP_WRITE=on or off');
+  test("on by default, off, the removed confirm, a value the server refuses, an entry not read", () => {
+    expect(writeMode(undefined)).toEqual({ ok: true, text: "on, the default (SAP_WRITE=off: read-only)" });
+    expect(writeMode("")).toEqual({ ok: true, text: "on, the default (SAP_WRITE=off: read-only)" });
+    expect(writeMode("On").text).toBe("on (SAP_WRITE=on)");
+    expect(writeMode("OFF").text).toBe("off (SAP_WRITE=off): read-only");
+    expect(writeMode("confirm").text).toBe("off: SAP_WRITE=confirm was removed and reads as off");
+    expect(writeMode("maybe")).toEqual({ ok: false, text: "SAP_WRITE=maybe is not on or off: the server does not start" });
+    expect(writeMode(null).text).toBe("not read: see SAP_WRITE in its entry");
+  });
+  test("the Writes block: a mark, the labels padded, ✗ for a value the server does not start with", () => {
+    expect(writesBlock([{ label: "Codex", mode: writeMode("off") }, { label: "Claude Code", mode: writeMode("maybe") }])).toEqual([
+      "Writes",
+      "  • Codex        off (SAP_WRITE=off): read-only",
+      "  ✗ Claude Code  SAP_WRITE=maybe is not on or off: the server does not start",
+    ]);
+  });
+});
+
+describe("the Route block", () => {
+  const read: RouteState = { route: "scripting", label: "SAP GUI scripting", stage: 4, found: 'VA03 "Display Standard Order 4711: Overview" on DEM/100', next: ASK_AGENT, ms: 2 };
+  const closed: RouteState = { route: "launch", label: "SAP window", stage: 1, found: "the SAP window is not open", check: "SAP window", next: "Run npx -y sap-ui-automation browser: it opens the SAP window." };
+  test("doctor: ✓ at 4/4, • before, with the one → step; the check shown above is named, not said again", () => {
+    expect(routeBlock([read, closed], { steps: true, shown: new Set(["SAP window"]) })).toEqual([
+      "Routes",
+      '  ✓ SAP GUI scripting  4/4 first screen read in 2 ms: VA03 "Display Standard Order 4711: Overview" on DEM/100',
+      '  • SAP window         1/4 installed (see "SAP window" above)',
+      "    → Run npx -y sap-ui-automation browser: it opens the SAP window.",
+    ]);
+  });
+  test("setup: no checks shown, no steps (they are under Next)", () => {
+    expect(routeBlock([closed])).toEqual(["Route", "  • SAP window  1/4 installed: the SAP window is not open"]);
+    expect(routeBlock([])).toEqual([]);
   });
 });
 
 describe("doctor", () => {
-  test("ends with each route, its one next action, and the write mode", async () => {
+  test("ends with the Routes block (the one → step of each route before 4/4), the Writes block, and Ready", async () => {
     const { webgui, surfaces } = browser();
     webgui.add({ id: "chrome:T1", system: "ABA", client: "800" }, { view: VA03 });
     const gui = new FakeSurface("sapgui");
@@ -327,22 +358,33 @@ describe("doctor", () => {
       ["scripting", 2],
       ["launch", 4],
     ]);
-    const tail = r.text.split("\n").slice(-7);
-    expect(tail[0]).toBe("Routes");
-    expect(tail[1]).toBe("  SAP GUI scripting: 2/4 waiting for sign-in: SAP GUI runs, no system is logged on");
-    expect(tail[2]).toBe("    → Log on to a system in SAP Logon.");
-    // At 4/4 the step is the Ready line's.
-    expect(tail[3]).toMatch(/^ {2}SAP window \(SAP_BROWSER=launch\): 4\/4 first screen read in \d+ ms: VA03 "Display Sales Order: Initial Screen" on ABA\/800$/);
-    expect(tail[4]).toBe("  Writes in this shell: off (SAP_WRITE=off): every action that may write is refused. An agent's MCP entry sets its own SAP_WRITE.");
-    expect(tail[5]).toBe("");
-    // The last line, which agents and the docs wait for.
-    expect(tail[6]).toBe("Ready. Ask your agent to look at your SAP screen (no SAP tools in it? npx -y sap-ui-automation setup, then restart it).");
+    const tail = r.text.split("\n").slice(-9);
+    expect(tail).toEqual([
+      "Routes",
+      "  • SAP GUI scripting  2/4 waiting for sign-in: SAP GUI runs, no system is logged on",
+      "    → Log on to a system in SAP Logon.",
+      // At 4/4 the step is the Ready line's.
+      expect.stringMatching(/^ {2}✓ SAP window {9}4\/4 first screen read in \d+ ms: VA03 "Display Sales Order: Initial Screen" on ABA\/800$/),
+      "",
+      "Writes",
+      "  • this shell  off (SAP_WRITE=off): read-only; MCP entries set their own",
+      "",
+      // The last line, which agents and the docs wait for.
+      "Ready. Ask your agent to look at your SAP screen (no SAP tools in it? npx -y sap-ui-automation setup, then restart it).",
+    ]);
   });
-  test("no route read yet: Not ready yet, pointing at the steps", async () => {
+  test("no route read yet: Not ready yet, pointing at the steps; one → per route", async () => {
     const { surfaces } = browser();
     const r = await doctorReport([new FakeSurface("sapgui"), ...surfaces], "0.0.0", "win32", 200, { env: {} });
     expect(r.text.split("\n").at(-1)).toBe("Not ready yet: do one of the → steps above, then run doctor again.");
+    expect(r.text.split("\n").filter((l) => l.startsWith("    → "))).toHaveLength(2);
     expect(r.ok).toBe(true);
+  });
+  test("a SAP_WRITE the server does not start with: the route's step, and ✗ in Writes", async () => {
+    const { surfaces } = browser();
+    const r = await doctorReport(surfaces, "0.0.0", "linux", 200, { env: { SAP_WRITE: "maybe" } });
+    expect(r.text).toContain('\n  • SAP window  1/4 installed: the server does not start with this setting\n    → Fix the setting: SAP_WRITE must be on or off (got "maybe").\n');
+    expect(r.text).toContain("\n  ✗ this shell  SAP_WRITE=maybe is not on or off: the server does not start; MCP entries set their own\n");
   });
 });
 
@@ -371,49 +413,60 @@ describe("setup", () => {
     });
     return { out, asked, home };
   };
-  const at1: RouteState = { route: "launch", label: "SAP window (SAP_BROWSER=launch)", stage: 1, found: "the SAP window is not open", next: "Run npx -y sap-ui-automation browser: it opens the SAP window." };
+  /** The lines of one block: its heading to the blank line after it. */
+  const section = (out: string[], head: string) => {
+    const at = out.indexOf(head);
+    if (at < 0) return [];
+    const end = out.indexOf("", at);
+    return out.slice(at, end < 0 ? undefined : end);
+  };
+  const at1: RouteState = { route: "launch", label: "SAP window", stage: 1, found: "the SAP window is not open", next: "Run npx -y sap-ui-automation browser: it opens the SAP window." };
+  const pairStep = /^ {2}2\. In Chrome: add the extension \(https:\/\/chromewebstore\.google\.com\/\S+\), restart Chrome, click its icon, Pair, and add your SAP systems\.$/;
 
-  test("the route's one next action is the step after the restart; doctor shows the one after", async () => {
+  test("the Route and Writes blocks doctor prints, then the route's one next action after the restart; doctor shows the one after", async () => {
     const { out, asked } = await run([], [at1]);
     expect(asked).toEqual([false]);
-    expect(out).toContain("• Route              SAP window (SAP_BROWSER=launch): 1/4 installed: the SAP window is not open");
-    expect(out).toContain("• Writes             Codex: on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)");
-    expect(out.slice(-4)).toEqual([
+    expect(out).toEqual([
+      "Setting up: Codex.",
+      "",
+      "✓ Server only        Codex",
+      "  Server added for 1 agent",
+      "",
+      "Route",
+      "  • SAP window  1/4 installed: the SAP window is not open",
+      "",
+      "Writes",
+      "  • Codex  on, the default (SAP_WRITE=off: read-only)",
+      "",
       "Next",
       "  1. Restart your agent apps (a new Codex session).",
       "  2. Run npx -y sap-ui-automation browser: it opens the SAP window.",
-      "  3. Then: npx -y sap-ui-automation doctor reads your SAP screen and gives the next step.",
+      "  3. Run npx -y sap-ui-automation doctor: it reads your SAP screen and gives the next step.",
     ]);
   });
   test("read already: ask the agent; the extension's first step keeps its Chrome restart", async () => {
     const read: RouteState = { ...at1, stage: 4, found: 'VA03 "Display Sales Order: Initial Screen" on ABA/800', next: ASK_AGENT, ms: 1200 };
     const done = await run([], [read]);
-    expect(done.out).toContain('✓ Route              SAP window (SAP_BROWSER=launch): 4/4 first screen read in 1.2 s: VA03 "Display Sales Order: Initial Screen" on ABA/800');
+    expect(section(done.out, "Route")).toEqual(["Route", '  ✓ SAP window  4/4 first screen read in 1.2 s: VA03 "Display Sales Order: Initial Screen" on ABA/800']);
     expect(done.out.slice(-2)).toEqual(["  2. Ask your agent to look at your SAP screen.", "  3. Not working? npx -y sap-ui-automation doctor"]);
 
-    const ext = await run(["--extension"], [{ route: "extension", label: "Chrome extension (SAP_BROWSER=extension)", stage: 1, next: PAIR_STEP }]);
+    const ext = await run(["--extension"], [{ route: "extension", label: "Chrome extension", stage: 1, next: PAIR_STEP }]);
     expect(ext.asked).toEqual([true]);
-    expect(ext.out.slice(-2)).toEqual([
-      expect.stringMatching(/^ {2}2\. In Chrome: add the extension \(https:\/\/chromewebstore\.google\.com\/\S+\), restart Chrome, click its icon → Pair, add your SAP systems\.$/),
-      "  3. Then: npx -y sap-ui-automation doctor --extension reads your SAP screen and gives the next step.",
-    ]);
+    expect(ext.out.slice(-2)).toEqual([expect.stringMatching(pairStep), "  3. Run npx -y sap-ui-automation doctor --extension: it reads your SAP screen and gives the next step."]);
   });
   test("a step that is doctor already is not followed by doctor again", async () => {
-    const { out } = await run([], [{ route: "attach", label: "your Chrome (SAP_BROWSER=attach)", stage: 1, next: "Run npx -y sap-ui-automation doctor; click Allow when Chrome asks." }]);
+    const { out } = await run([], [{ route: "attach", label: "Your Chrome", stage: 1, next: "Run npx -y sap-ui-automation doctor; click Allow when Chrome asks." }]);
     expect(out.slice(-2)).toEqual(["  1. Restart your agent apps (a new Codex session).", "  2. Run npx -y sap-ui-automation doctor; click Allow when Chrome asks."]);
   });
-  test("Windows, --extension: the extension's pairing step and doctor --extension, whatever SAP GUI's route says", async () => {
-    const ext: RouteState = { route: "extension", label: "Chrome extension (SAP_BROWSER=extension)", stage: 1, next: PAIR_STEP };
+  test("Windows, --extension: the extension first in Routes, its pairing step and doctor --extension, whatever SAP GUI's route says", async () => {
+    const ext: RouteState = { route: "extension", label: "Chrome extension", stage: 1, next: PAIR_STEP };
     for (const gui of [
-      { route: "scripting", label: "SAP GUI scripting", stage: 1, next: "Start SAP Logon." },
-      { route: "scripting", label: "SAP GUI scripting", stage: 4, found: 'VA03 "Display Standard Order 4711: Overview" on DEM/100', next: ASK_AGENT },
+      { route: "scripting", label: "SAP GUI scripting", stage: 1, found: "SAP GUI is running: not running", check: "SAP GUI is running", next: "Start SAP Logon." },
+      { route: "scripting", label: "SAP GUI scripting", stage: 4, found: 'VA03 "Display Standard Order 4711: Overview" on DEM/100', next: ASK_AGENT, ms: 2 },
     ] satisfies RouteState[]) {
       const { out } = await run(["--extension"], [gui, ext], {}, { platform: "win32" });
-      expect(out.filter((l) => l.startsWith("• Route") || l.startsWith("✓ Route"))[0]).toBe("• Route              Chrome extension (SAP_BROWSER=extension): 1/4 installed");
-      expect(out.slice(-2)).toEqual([
-        expect.stringMatching(/^ {2}2\. In Chrome: add the extension \(https:\/\/chromewebstore\.google\.com\/\S+\), restart Chrome, click its icon → Pair, add your SAP systems\.$/),
-        "  3. Then: npx -y sap-ui-automation doctor --extension reads your SAP screen and gives the next step.",
-      ]);
+      expect(section(out, "Routes")).toEqual(["Routes", "  • Chrome extension   1/4 installed", `  ${gui.stage === 4 ? "✓" : "•"} SAP GUI scripting  ${gui.stage === 4 ? '4/4 first screen read in 2 ms: VA03 "Display Standard Order 4711: Overview" on DEM/100' : "1/4 installed: SAP GUI is running: not running"}`]);
+      expect(out.slice(-2)).toEqual([expect.stringMatching(pairStep), "  3. Run npx -y sap-ui-automation doctor --extension: it reads your SAP screen and gives the next step."]);
     }
   });
   test("the write mode comes from each agent's entry, not from this shell", async () => {
@@ -421,28 +474,20 @@ describe("setup", () => {
     const entry = '[mcp_servers.sap-ui-automation]\ncommand = "npx"\nargs = ["-y", "sap-ui-automation"]\nenv = { SAP_WRITE = "off" }\n';
     const off = await run([], [at1], {}, { codex: entry });
     expect(off.out).toContain("  Server already there for 1");
-    expect(off.out).toContain("• Writes             Codex: off (SAP_WRITE=off in the entry)");
+    expect(section(off.out, "Writes")).toEqual(["Writes", "  • Codex  off (SAP_WRITE=off): read-only"]);
     // The shell sets off; the entry setup writes has no SAP_WRITE, and Codex passes no shell variable to its server.
     const shell = await run([], [at1], { SAP_WRITE: "off" }, { codex: "" });
     expect(readFileSync(join(shell.home, ".codex", "config.toml"), "utf8")).not.toContain("SAP_WRITE");
-    expect(shell.out).toContain("• Writes             Codex: on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)");
+    expect(section(shell.out, "Writes")).toEqual(["Writes", "  • Codex  on, the default (SAP_WRITE=off: read-only)"]);
     // No entry set up (--no-mcp): this shell's, said so.
     const none = await run(["--no-mcp"], undefined, { SAP_WRITE: "off" });
-    expect(none.out).toContain("• Writes             in this shell: off (SAP_WRITE=off): every action that may write is refused");
-  });
-  test("each entry's SAP_WRITE, as the Writes row says it", () => {
-    expect(entryWriteMode("")).toBe("on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)");
-    expect(entryWriteMode("on")).toBe("on (SAP_WRITE=on in the entry)");
-    expect(entryWriteMode("OFF")).toBe("off (SAP_WRITE=off in the entry)");
-    expect(entryWriteMode("confirm")).toBe("off (SAP_WRITE=confirm in the entry, read as off)");
-    expect(entryWriteMode("maybe")).toBe("SAP_WRITE=maybe in the entry is not on or off: the server does not start");
-    expect(entryWriteMode(null)).toBe("not read (see SAP_WRITE in its entry)");
+    expect(section(none.out, "Writes")).toEqual(["Writes", "  • this shell  off (SAP_WRITE=off): read-only"]);
   });
   test("--dry-run looks at no route; the write mode is still said", async () => {
     const { out, asked } = await run(["--dry-run"], [at1]);
     expect(asked).toEqual([]);
     expect(out.some((l) => l.includes("Route"))).toBe(false);
-    expect(out).toContain("• Writes             Codex: on, the default (no SAP_WRITE in the entry; SAP_WRITE=off there: read-only)");
+    expect(section(out, "Writes")).toEqual(["Writes", "  • Codex  on, the default (SAP_WRITE=off: read-only)"]);
   });
 });
 

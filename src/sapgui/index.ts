@@ -20,7 +20,7 @@ import { compact, controlBlock } from "../core/compact.js";
 import { severalText } from "../core/ids.js";
 import { readRows } from "../core/rows.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
+import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
 import { assess } from "./assess.js";
 import type { Control, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
@@ -520,25 +520,29 @@ const OPTIONS = 'SAP Logon > Options > Accessibility & Scripting > Scripting';
 
 function setting(local: DoctorLocal, name: string): { value: number | undefined; where: string } {
   const s = local.settings[name];
-  return { value: s?.value, where: s ? (s.where === "HKLM" ? " (set for the whole machine by an administrator)" : "") : " (not set: SAP GUI's default)" };
+  return { value: s?.value, where: s ? (s.where === "HKLM" ? " (set machine-wide by an administrator)" : "") : " (SAP GUI's default)" };
 }
 
 const POLICY_HELP =
   "The host script calls SAP GUI's COM objects, which needs PowerShell's Full Language mode. Ask your IT team to allow this server's script (an AppLocker or App Control rule for its folder, or for its publisher once it is signed), or use Web GUI or Fiori in Chrome, which need no PowerShell";
 
 /** What a Windows policy does to the PowerShell host, as a doctor line; undefined when PowerShell could not be asked and the host itself must tell. */
-export function policyCheck(p: PowershellPolicy): { ok: boolean; check: string; detail: string } | undefined {
+export function policyCheck(p: PowershellPolicy): DoctorCheck | undefined {
   const check = "PowerShell may run the host";
-  const locker = p.appLocker ? " AppLocker is active on this machine (its service AppIDSvc is running)." : "";
+  const locker = p.appLocker ? "; AppLocker is active on this machine (its service AppIDSvc is running)" : "";
   if (p.languageMode === "FullLanguage") return { ok: true, check, detail: `Full Language mode${p.appLocker ? "; AppLocker is active and allows it" : ""}` };
-  if (p.languageMode) return { ok: false, check, detail: `PowerShell runs in ${p.languageMode.replace(/Language$/, " Language")} mode: a Windows policy (AppLocker or App Control) restricts scripts.${locker} ${POLICY_HELP}` };
+  if (p.languageMode) return { ok: false, check, detail: `PowerShell runs in ${p.languageMode.replace(/Language$/, " Language")} mode: a Windows policy (AppLocker or App Control) restricts scripts${locker}`, fix: `${POLICY_HELP}.` };
   if (/blocked by group policy|AppLocker|Software Restriction|EPERM|EACCES|Access is denied/i.test(p.error ?? ""))
-    return { ok: false, check, detail: `Windows blocked powershell.exe (${p.error}): AppLocker or a software restriction policy stops it. ${POLICY_HELP}` };
+    return { ok: false, check, detail: `Windows blocked powershell.exe (${p.error?.replace(/\.$/, "")}): AppLocker or a software restriction policy stops it`, fix: `${POLICY_HELP}.` };
   return undefined;
 }
 
-export async function doctor(host: Transport, policy: () => Promise<PowershellPolicy | undefined> = async () => undefined): Promise<{ ok: boolean; check: string; detail: string }[]> {
-  const out: { ok: boolean; check: string; detail: string }[] = [];
+/**
+ * SAP GUI's checks, one line each: `detail` says what was found, `fix` what to do about a failed one
+ * (doctor prints it after a →). The check names are what docs/faq.md lists them by.
+ */
+export async function doctor(host: Transport, policy: () => Promise<PowershellPolicy | undefined> = async () => undefined): Promise<DoctorCheck[]> {
+  const out: DoctorCheck[] = [];
   // First what Windows lets PowerShell do: under a restricting policy the host script cannot even start.
   const allowed = await policy()
     .then((p) => (p ? policyCheck(p) : undefined))
@@ -549,16 +553,12 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
   try {
     local = await host.request<DoctorLocal>("doctor-local", {}, 30_000);
   } catch (e) {
-    return [...out, { ok: false, check: "PowerShell host", detail: `${(e as Error).message}. The server talks to SAP GUI through Windows PowerShell 5.1 (powershell.exe); it must be allowed to run.` }];
+    return [...out, { ok: false, check: "PowerShell host", detail: (e as Error).message.replace(/\.$/, ""), fix: "Allow Windows PowerShell 5.1 (powershell.exe) to run: the server talks to SAP GUI through it." }];
   }
   if (!allowed && local.languageMode && local.languageMode !== "FullLanguage")
-    out.push({ ok: false, check: "PowerShell may run the host", detail: `PowerShell runs in ${local.languageMode} mode. ${POLICY_HELP}` });
+    out.push({ ok: false, check: "PowerShell may run the host", detail: `PowerShell runs in ${local.languageMode} mode`, fix: `${POLICY_HELP}.` });
   const running = local.processes.length > 0;
-  out.push({
-    ok: running,
-    check: "SAP GUI is running",
-    detail: running ? local.processes.join(", ") : "not running: start SAP Logon and log on to a system",
-  });
+  out.push(running ? { ok: true, check: "SAP GUI is running", detail: local.processes.join(", ") } : { ok: false, check: "SAP GUI is running", detail: "not running", fix: "Start SAP Logon and log on to a system." });
 
   const scripting = setting(local, "UserScripting");
   const attach = setting(local, "WarnOnAttach");
@@ -573,41 +573,39 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
       engineError = (e as Error).message;
     }
   }
-  const clientOn = scripting.value !== 0 && (!running || engine?.engine === true);
-  out.push({
-    ok: clientOn,
-    check: "Scripting is on in SAP GUI",
-    detail:
-      scripting.value === 0
-        ? `off${scripting.where}: tick "Enable scripting" in ${OPTIONS}, then restart SAP Logon`
-        : !running
-          ? `on${scripting.where}; not checked against SAP GUI, which is not running`
-          : engine?.engine
-            ? `on${scripting.where}`
-            : `SAP GUI does not offer its scripting object (${engineError || engine?.error || "no reason given"}): tick "Enable scripting" in ${OPTIONS}, restart SAP Logon, and run this server as the same Windows user, in the same desktop session, not as administrator`,
-  });
+  const check = "Scripting is on in SAP GUI";
+  const enable = `Tick "Enable scripting" in ${OPTIONS}, then restart SAP Logon`;
+  out.push(
+    scripting.value === 0
+      ? { ok: false, check, detail: `off${scripting.where}`, fix: `${enable}.` }
+      : !running
+        ? { ok: true, check, detail: `on${scripting.where} (not checked in SAP GUI: it does not run)` }
+        : engine?.engine
+          ? { ok: true, check, detail: `on${scripting.where}` }
+          : { ok: false, check, detail: `SAP GUI offers no scripting object (${(engineError || engine?.error || "no reason given").replace(/\.$/, "")})`, fix: `${enable}; run this server as the same Windows user, in the same desktop session, not as administrator.` },
+  );
 
   const cons = engine?.connections ?? [];
   const visible = cons.reduce((n, c) => n + c.sessions, 0);
   const blocked = cons.filter((c) => c.disabledByServer || c.sessions === 0);
-  out.push({
-    ok: visible > 0 && blocked.length === 0,
-    check: "Scripting is allowed on the SAP system",
-    detail: !engine?.engine
-      ? "not checked: SAP GUI scripting is not reachable"
+  const system = "Scripting is allowed on the SAP system";
+  out.push(
+    !engine?.engine
+      ? { ok: false, check: system, detail: "not checked (SAP GUI scripting is not reachable)" }
       : !cons.length
-        ? "no SAP system is logged on: log on in SAP Logon"
+        ? { ok: false, check: system, detail: "no SAP system is logged on", fix: "Log on to a system in SAP Logon." }
         : blocked.length
-          ? `${blocked.map((c) => c.description || "a connection").join(", ")}: no session is visible to scripting. Set profile parameter sapgui/user_scripting = TRUE on that system (transaction RZ11, and the default profile to keep it), then log on again`
-          : `${visible} session(s) on ${cons.map((c) => c.description || "a connection").join(", ")}`,
-  });
+          ? {
+              ok: false,
+              check: system,
+              detail: `${blocked.map((c) => c.description || "a connection").join(", ")}: no session is visible to scripting`,
+              fix: "Set profile parameter sapgui/user_scripting = TRUE on that system (transaction RZ11, and the default profile to keep it), then log on again.",
+            }
+          : { ok: visible > 0, check: system, detail: `${visible} session(s) on ${cons.map((c) => c.description || "a connection").join(", ")}` },
+  );
 
   const notice = (s: { value: number | undefined; where: string }, check: string, box: string) =>
-    out.push({
-      ok: s.value === 0,
-      check,
-      detail: s.value === 0 ? `off${s.where}` : `on${s.where}: SAP GUI then shows a dialog and waits for a click each time. Untick "${box}" in ${OPTIONS}`,
-    });
+    out.push(s.value === 0 ? { ok: true, check, detail: `off${s.where}` } : { ok: false, check, detail: `on${s.where}: SAP GUI asks for a click each time`, fix: `Untick "${box}" in ${OPTIONS}.` });
   notice(attach, 'Notice "a script is attaching" is off', "Notify when a script attaches to SAP GUI");
   notice(connection, 'Notice "a script opens a connection" is off', "Notify when a script opens a connection");
   return out;
@@ -652,7 +650,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
     },
     async doctor() {
       if (!windows)
-        return [{ ok: false, check: "SAP GUI for Windows", detail: "needs Windows: run the server on the Windows machine where SAP GUI is open (Web GUI and Fiori work everywhere)" }];
+        return [{ ok: false, check: "SAP GUI for Windows", detail: "needs Windows", fix: "Run the server on the Windows machine where SAP GUI is open (Web GUI and Fiori work everywhere)." }];
       return doctor(transport(), () => powershellPolicy(env));
     },
     async close() {
