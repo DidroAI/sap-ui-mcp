@@ -28,6 +28,10 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    # The image's Node is the newest major in ci.yml's test matrix: a new major comes with the matrix, by hand.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: deps
     groups:

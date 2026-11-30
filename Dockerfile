@@ -10,7 +10,7 @@
 # Bun builds the package (scripts/package-workflow-compiler.mjs); only its binary is used.
 FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun
 
-FROM --platform=$BUILDPLATFORM node:26.13.0-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68 AS build
+FROM --platform=$BUILDPLATFORM node:24.22.2-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9 AS build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml tsconfig.json tsconfig.build.json ./
@@ -22,7 +22,7 @@ RUN bun run build \
  && rm -rf node_modules \
  && bun install --frozen-lockfile --production --ignore-scripts
 
-FROM node:26.13.0-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68
+FROM node:24.22.2-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
 
 LABEL org.opencontainers.image.title="SAP UI MCP" \
       org.opencontainers.image.description="MCP server that lets AI agents see and drive SAP Web GUI and SAP Fiori screens, in a headless Chromium." \
