@@ -75,6 +75,7 @@ from this machine only.
 | SAP GUI for Windows | server | the screen's controls, texts and values | SAP GUI scripting, through a Windows PowerShell process the server starts | no |
 | Chrome or Edge | server | the content of SAP tabs (Web GUI, Fiori) | Chrome DevTools protocol on the local endpoint the browser announces, or the one named in `SAP_CHROME_CDP` | no |
 | Chrome extension | server | the DevTools protocol of the tabs of registered systems only (`SAP_BROWSER=extension`) | a WebSocket to the server on `127.0.0.1` (ports 47823 to 47830), after pairing | no |
+| the user's Chrome | the SAP window in a container (`SAP_CHROME_INSPECT`) | the user's logon, typed in DevTools, and the picture of the page | the DevTools protocol, through the server's relay, on a port published on `127.0.0.1` | no |
 | SAP GUI | server, then SAP | SAP GUI's DIAG traffic (network reader only) | a SAProuter on `127.0.0.1` that relays to the next hop of the route | only to the SAP system or router, as before |
 | server | MCP client | the screen as text, action results, screenshots | stdio | no |
 | MCP client | model provider | what the client puts in the model's context | the client's own connection | **yes**, to the provider the user configured |
@@ -130,6 +131,9 @@ and client. Replace them before you share an export as a template.
 | npm package | Run by `npx sap-ui-automation`. Built by the release workflow from a clean tag. | `dist/` (with the PowerShell host scripts and the bundled TypeScript compiler), `skills/`, `docs/**/*.md`, `extension/`, `native-host/host.mjs`, README, CHANGELOG and LICENSE. No tests, examples, captures or source maps. | npm, MCP clients and SDK users. | `dist/cli.js` on every start. The `.ps1` scripts on Windows, through an absolute `powershell.exe` path. `host.mjs` when Chrome starts the extension's helper. The compiler when workflows are checked. |
 | Claude Desktop bundle `.mcpb` | GitHub release asset. | `dist/`, production `node_modules`, the manifest, README, LICENSE and icon. | Claude Desktop. | When Claude Desktop starts the server. |
 | Claude Code plugin | `.claude-plugin/`, `.mcp.json` and `skills/` in the repository. | Plugin metadata, and an MCP entry `npx -y sap-ui-automation` with `SAP_WRITE` defaulting to `on`. | Claude Code. Also a project `.mcp.json` that loads when the repository is opened. | When the plugin starts. It runs the latest npm version, not the plugin's version. |
+| Docker image `ghcr.io/didroai/sap-ui-mcp` | Built by the release workflow from a clean tag, after the npm publish is approved, for `linux/amd64` and `linux/arm64`, with provenance and an SBOM. Or by you, from the `Dockerfile`. | `dist/`, the production `node_modules` of `bun.lock`, the Chromium build of the `playwright-core` version in `bun.lock` with its Debian libraries and fonts, `tini`, README and LICENSE. No tests, docs, examples or captures (`.dockerignore`). Base images pinned by digest. | Docker, and the MCP client that runs it. | `node /app/dist/cli.js` on every start, as user `node` (uid 1000). Chromium, without its own sandbox (Docker's default seccomp profile blocks it), when the agent first needs SAP. |
+| SAP window profile in a container, `/home/node/.local/share/sap-ui-automation` | The container's own file system, removed with it (`--rm`), or a named volume mounted there. | Chromium's profile: cookies (the SAP session's, while the window runs), the cache and site storage of the SAP pages, and the last SAP address (`chrome.json`). SAP's standard logon cookies are session cookies, which Chromium drops when it ends. | The container's Chromium, and whoever can read Docker volumes on the machine (root, the `docker` group). | Never. |
+| Logon port `SAP_CHROME_INSPECT` (not a file) | Only when it is set. The MCP server, the CLI daemon and `browser --wait` listen there while they run: on `127.0.0.1` unless an address is named, and on another address only inside a container. The Docker guide publishes it as `-p 127.0.0.1:9222:9222`. | The SAP window's DevTools protocol: full control of the window, the SAP logon included. | Any program on the machine that reaches the published port while the server runs. Other containers of the container's networks are refused. | Whoever connects can run script in the SAP pages, as with any DevTools port. |
 | Agent skills `skills/*/SKILL.md` | The npm package, the plugin and the repository. `setup` copies them into agents' skill folders. | Instructions for the model: running library workflows, recording and replay, CLI use and write-mode rules. | Agent models, on matching tasks. | Never by themselves. They lead the agent to `sap_workflow_run` and to the CLI, which writes answer files. |
 | Documentation `docs/**/*.md` | The npm package and the docs site. | Config and code snippets with placeholder hosts and demo system ids. | People, and agents that read `node_modules`. | The `.md` files never. The site config runs only at docs build. |
 | Examples and images `examples/`, `assets/` | Repository only. | Synthetic content: a recorded test with navigate steps only, SDK scripts, prompts, client configs, the side-panel image and charts. | People, and the agents they paste prompts into. | SDK scripts run when a person runs them. Prompts shape what an agent does. |
@@ -255,15 +259,17 @@ recordings, downloads and captures on disk.
 
 **Actors:** the model or agent, mistaken or prompt-injected through text on
 an SAP screen; other programs on the same machine, which can reach the
-browser's DevTools endpoint and the network reader's local port; anyone who
-gets a recording or a capture.
+browser's DevTools endpoint, the logon port of `SAP_CHROME_INSPECT` and the
+network reader's local port; anyone who gets a recording or a capture.
 
 **Mitigations:** every action rated before it runs, failing closed, and
 writes refused with `SAP_WRITE=off`; the client's own approval of each
 `sap_act` call; allow lists of
 systems, transactions and browser origins on every call; the command field
 only through `okcode`; no logon, no passwords; a write runs only on the screen the
-agent was last shown; the network reader bound to `127.0.0.1`; DIAG
+agent was last shown; the network reader bound to `127.0.0.1`; the logon
+port of `SAP_CHROME_INSPECT` on `127.0.0.1` outside a container, and closed
+to other containers inside one; DIAG
 captures readable by their owner only; recordings confined to one folder;
 recordings, trace pages and exports never written through a link.
 

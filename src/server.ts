@@ -53,11 +53,11 @@ export function writeRule(policy: Policy): string {
  * (Codex), so the first paragraph stands on its own: what this is, in the
  * user's words, and where to start. Routing between the tools follows.
  */
-function instructions(policy: Policy, systems = false): string {
+function instructions(policy: Policy, systems = false, logon?: string): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI and Fiori in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
 Start with sap_look, or directly with sap_act okcode /n<transaction> when the task names it. Each sap_act answer is the new screen: act again from it. Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
-Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}`;
+Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
 
 /**
@@ -88,6 +88,9 @@ function originOf(s: SessionInfo): string | undefined {
     return undefined;
   }
 }
+
+/** A session that is SAP's logon page as far as the list can tell: Web GUI with no system shown yet, or a Fiori tab that asks for a password. */
+const onLogonPage = (s: SessionInfo): boolean => (s.surface === "webgui" && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
 
 export function sessionLine(s: SessionInfo, i: number, active: boolean): string {
   const sys = [s.system && `${s.system}${s.client ? ` (${s.client})` : ""}`, s.user].filter(Boolean).join(" ");
@@ -199,6 +202,11 @@ export interface ServerOptions {
   structured?: boolean;
   /** The systems registered in the Chrome extension (SAP_BROWSER=extension): adds sap_systems and sap_logon. */
   systems?: SystemsAccess;
+  /**
+   * Where the user logs on when nobody can see the SAP window (SAP_CHROME_HEADLESS, chrome.ts headlessLogon):
+   * said in the instructions, and under sap_sessions when a tab shows SAP's logon page.
+   */
+  logon?: string | undefined;
 }
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
@@ -293,7 +301,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon }: ServerOptions) {
   const registry = new Registry(surfaces, policy);
   const views = new Views(view);
   const recorder = new Recorder(record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`));
@@ -305,7 +313,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       description: "See and drive the SAP screens open on this machine (SAP GUI for Windows, Web GUI, Fiori), with guardrails on writes",
       websiteUrl: "https://github.com/DidroAI/sap-ui-mcp",
     },
-    { instructions: instructions(policy, !!systems) });
+    { instructions: instructions(policy, !!systems, logon) });
   // The extension's side panel learns who the agent is once the client said its name.
   const agent = () => agentName(server.server.getClientVersion());
   if (systems?.panel) {
@@ -361,6 +369,9 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     history.set(session, list);
     return entry;
   }
+
+  /** A refusal on SAP's logon page says where the user logs on, when nobody can see the SAP window (`logon`). */
+  const withLogon = (message: string): string => (logon && message.includes(LOGON_REFUSAL) && !message.includes(logon) ? `${message}\n${logon}` : message);
 
   async function runWithHistory(session: string, action: NormalizedAction, perform: () => Promise<string>) {
     let note: string;
@@ -469,6 +480,8 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         const { sessions, hidden, errors, hint } = await registry.discover();
         const lines = sessions.map((s, i) => sessionLine(s, i, s.id === registry.active));
         if (!sessions.length) lines.push(systems ? `No SAP session found. ${await systemsHint()}` : hint ? `No SAP session found. ${hint}` : "No SAP session found.");
+        // A tab on SAP's logon page in a window nobody sees: where the user logs on.
+        else if (logon && sessions.some(onLogonPage)) lines.push(logon);
         if (hidden) lines.push(`${hidden} session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.`);
         for (const e of errors) lines.push(`(${e})`);
         return withData(text(lines.join("\n")), data(() => sessionsData(sessions, registry.active)));
@@ -899,7 +912,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
    * here, and the agent gets the screen it is really on in the same answer.
    */
   async function failedOn(ref: string | undefined, e: unknown): Promise<CallToolResult> {
-    const message = withNextStep((e as Error).message);
+    const message = withLogon(withNextStep((e as Error).message));
     try {
       const { driver, info } = await attach(ref);
       const now = await driver.look({ compact: true });
@@ -1082,7 +1095,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           const d = driver;
           recorded = await runWithHistory(d.info.id, s.action, () => recorder.act(d, s.action, j.assessment.risk, () => d.act(s.action)));
         } catch (e) {
-          end = { why: "failed", text: `${what} failed: ${(e as Error).message}`, error: true, next: n + 1 };
+          end = { why: "failed", text: `${what} failed: ${withLogon((e as Error).message)}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }

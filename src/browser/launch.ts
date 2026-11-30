@@ -20,6 +20,10 @@
  *   small JSON file next to the profile), else on `SAP_START_URL`, else on a
  *   local page that says what to do.
  *
+ * With `SAP_CHROME_HEADLESS=on` the window has no window: on a machine or in
+ * a container with no screen. The user then logs on through `chrome://inspect`
+ * in their own Chrome (`SAP_CHROME_INSPECT`, inspect.ts).
+ *
  * `SAP_BROWSER=attach` is the other mode: the user's everyday Chrome, found
  * as before (see chrome.ts). `SAP_CHROME_CDP`, when set, wins over both.
  *
@@ -197,10 +201,20 @@ export async function runningSapWindow(profileDir: string, platform: NodeJS.Plat
   return { url: `ws://127.0.0.1:${named.port}${named.path}`, port: named.port };
 }
 
+/** `SAP_CHROME_HEADLESS`: start the SAP window without a window (a machine or container with no screen). Off by default. */
+export function chromeHeadless(env: Env): boolean {
+  const raw = (env.SAP_CHROME_HEADLESS ?? "").trim().toLowerCase();
+  if (!raw || raw === "off" || raw === "false" || raw === "0") return false;
+  if (raw === "on" || raw === "true" || raw === "1") return true;
+  throw new Error(`SAP_CHROME_HEADLESS must be on or off (got "${env.SAP_CHROME_HEADLESS}")`);
+}
+
 /** The switches Chrome is started with. No --enable-automation: the window shows no "controlled by automated test software" bar. */
 export function chromeArgs(env: Env, profileDir: string, url: string): string[] {
   const extra = (env.SAP_CHROME_ARGS ?? "").split(/\s+/).filter(Boolean);
-  return [`--user-data-dir=${profileDir}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", ...extra, url];
+  // Headless, the window is 800x600 unless told: Web GUI then draws fewer rows of a list or a tree. SAP_CHROME_ARGS comes after, and wins.
+  const headless = chromeHeadless(env) ? ["--headless", "--window-size=1440,900"] : [];
+  return [`--user-data-dir=${profileDir}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", ...headless, ...extra, url];
 }
 
 /** A started Chrome, as much as the launcher needs of it. */
@@ -285,7 +299,7 @@ export async function ensureSapWindow(env: Env, options: LaunchOptions = {}): Pr
           `Chrome started and ended at once without opening the SAP window's port. A Chrome that this server cannot reach may already use the profile ${profileDir}: close that Chrome window, then try again.`,
         );
       throw new Error(
-        `Chrome ended at once (exit code ${ended.code ?? "none"}) and opened no window. Start it by hand to see why: "${exe}" --user-data-dir="${profileDir}". On a machine without a screen Chrome cannot open a window.`,
+        `Chrome ended at once (exit code ${ended.code ?? "none"}) and opened no window. Start it by hand to see why: "${exe}" --user-data-dir="${profileDir}".${chromeHeadless(env) ? "" : " On a machine without a screen Chrome cannot open a window: set SAP_CHROME_HEADLESS=on there."}`,
       );
     }
     if (Date.now() > deadline) throw new Error(`Chrome was started (${exe}) but did not open the SAP window within ${Math.round(timeoutMs / 1000)} s. Look for a Chrome window that waits for an answer, then try again.`);

@@ -8,6 +8,23 @@ change the tools or the view format.
 
 ### Added
 
+- **Docker image** for Web GUI and Fiori: the MCP server on stdio with a
+  headless Chromium, as `docker run -i --rm --init ghcr.io/didroai/sap-ui-mcp`.
+  It runs as a non-root user; `SAP_WRITE` works as on any machine. Releases
+  push it to `ghcr.io/didroai/sap-ui-mcp` for amd64 and arm64. You log on
+  through `chrome://inspect` in your own Chrome, or the server works in your
+  Chrome over CDP. Guide: `docs/guides/docker.md`.
+- `SAP_CHROME_HEADLESS=on` starts the SAP window headless, for a machine with
+  no screen.
+- `SAP_CHROME_INSPECT=[address:]port` serves the SAP window's DevTools on a
+  port while the server runs, for `chrome://inspect`: how you log on in a
+  headless window. It listens on `127.0.0.1` unless an address is named;
+  another address only inside a container, where other containers of the
+  same network are refused. The server's instructions, `sap_sessions` and a
+  refusal on SAP's logon page say where the user logs on.
+- `sap-ui-automation browser --wait` keeps running with the SAP window: a
+  container that holds the logon between agent sessions (`docker exec`).
+
 - `sap_history` shows recent actions and their observed outcomes. Request
   `includeSdk` to see the corresponding TypeScript statement for each action.
 - Workflows can return named string outputs. The library lists the outputs, the
@@ -67,6 +84,11 @@ change the tools or the view format.
 
 ### Fixed
 
+- `SAP_CHROME_CDP` with a host name (`http://host.docker.internal:9333`):
+  Chrome refuses a Host header that is not an IP address or `localhost`, so
+  the server looks the name up and asks Chrome at the address. When nothing
+  answers at an address other than `127.0.0.1`, the error says that Chrome
+  listens on its own `127.0.0.1` only, and what to use from a container.
 - In extension mode, the side panel learns the agent's name when the client
   connects: the server log's confirm note no longer replaced that handler.
 - A link in a shared recordings or trace folder no longer leads reads and

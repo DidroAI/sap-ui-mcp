@@ -154,6 +154,23 @@ jobs:
       # VitePress fails the build on dead internal links.
       - run: bun run build
 
+  # The Docker image (Web GUI and Fiori in a headless Chromium): it builds, runs as a non-root user,
+  # answers MCP over stdio, runs doctor, publishes its logon port on 127.0.0.1 only, and refuses
+  # Save on a made-up Web GUI page with SAP_WRITE=off. No SAP system; see scripts/docker-smoke.mjs.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: docker build -t sap-ui-mcp:ci .
+      - run: docker image ls sap-ui-mcp:ci
+      - run: node scripts/docker-smoke.mjs sap-ui-mcp:ci
+
   mcpb:
     runs-on: ubuntu-latest
     timeout-minutes: 10

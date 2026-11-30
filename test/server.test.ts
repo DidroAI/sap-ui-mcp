@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { headlessLogon } from "../src/browser/chrome.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
-import type { Action, Assessment } from "../src/core/types.js";
+import { ActionError, type Action, type Assessment } from "../src/core/types.js";
+import { LOGON_REFUSAL } from "../src/core/words.js";
 import { agentName, createServer, labelOn, statusTop, UNCHANGED, withStatus } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -914,5 +916,57 @@ describe("parallel sessions", () => {
     await acting;
     // The waiting look still reads session 1, the one it queued for.
     expect((await looking).text).toContain("VA01");
+  });
+});
+
+describe("a headless SAP window (SAP_CHROME_HEADLESS, the Docker image): where the user logs on", () => {
+  const NOTE = "The SAP window runs headless: when SAP shows its logon page, ask the user to open chrome://inspect";
+  async function headless(logon: string | undefined) {
+    const surface = new FakeSurface("webgui");
+    const { server } = createServer({ policy: policyFromEnv({}), surfaces: [surface], logon });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const sessions = async () => ((await client.callTool({ name: "sap_sessions", arguments: {} })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
+    return { surface, client, sessions };
+  }
+
+  test("headlessLogon: the note names the port; without SAP_CHROME_INSPECT it says nobody can log on; a window that shows needs none", () => {
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" })).toContain(`${NOTE} in their own Chrome, add localhost:9222`);
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on" })).toContain("nobody can log on in it. Ask the user to set SAP_CHROME_INSPECT");
+    expect(headlessLogon({})).toBeUndefined();
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_CDP: "http://127.0.0.1:9333" })).toBeUndefined();
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_BROWSER: "attach" })).toBeUndefined();
+  });
+
+  test("the instructions say it, and sap_sessions repeats it under a tab on SAP's logon page only", async () => {
+    const note = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" });
+    const { surface, client, sessions } = await headless(note);
+    expect(client.getInstructions()).toContain(note!);
+    surface.add({ id: "chrome:1", title: "Logon" });
+    expect(await sessions()).toContain(note!);
+    surface.sessions = [];
+    surface.add({ id: "chrome:2", system: "XYZ", client: "100", transaction: "VA03" });
+    expect(await sessions()).not.toContain(note!);
+  });
+
+  test("an action refused on SAP's logon page says it too, alone and in a batch", async () => {
+    const note = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" })!;
+    const { surface, client } = await headless(note);
+    surface.add({ id: "chrome:1", title: "Logon" }, { failAct: new ActionError(LOGON_REFUSAL) });
+    const act = async (args: Record<string, unknown>) => ((await client.callTool({ name: "sap_act", arguments: args })) as { content: { text?: string }[] }).content.map((c) => c.text ?? "").join("\n");
+    const one = await act({ do: "okcode", value: "/nVA03" });
+    expect(one).toContain(LOGON_REFUSAL);
+    expect(one).toContain(note);
+    const batch = await act({ actions: [{ do: "set", id: "a", value: "1" }, { do: "key", key: "Enter" }] });
+    expect(batch).toContain(LOGON_REFUSAL);
+    expect(batch).toContain(note);
+  });
+
+  test("without a headless window, nothing is added", async () => {
+    const { surface, client, sessions } = await headless(undefined);
+    expect(client.getInstructions()).not.toContain("headless");
+    surface.add({ id: "chrome:1", title: "Logon" });
+    expect(await sessions()).not.toContain("headless");
   });
 });

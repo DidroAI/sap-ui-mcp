@@ -1,0 +1,35 @@
+# The image needs only these files; nothing else is sent to the builder.
+*
+!package.json
+!bun.lock
+!bunfig.toml
+!tsconfig.json
+!tsconfig.build.json
+!scripts/copy-assets.mjs
+!scripts/package-workflow-compiler.mjs
+!src/
+!docker/
+!LICENSE
+!README.md
+
+# Never, even inside the folders above: dependencies, screen captures and recordings (they hold
+# business data), local settings and secrets, and the private folders of a working copy.
+**/node_modules
+**/dist
+**/captures
+**/*.png
+**/*.saptest.json
+**/sap-tests
+**/sap-results
+**/sap-downloads
+**/.workflows
+**/.sap-code-runs
+**/.sap-gui
+**/.env
+**/.env.*
+**/*.mcpb
+**/*.tgz
+bench/
+planning/
+.claude/
+.git/
