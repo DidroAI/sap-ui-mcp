@@ -8,19 +8,24 @@
  * Off unless SAP_CODE_TOOLS=on. They let an agent write code that this
  * server then runs on the user's machine, and an agent reads SAP screens:
  * text on a screen (a note, a material description) can carry instructions
- * that reach the code it writes. The static checks here are defense in
- * depth, not a sandbox:
+ * that reach the code it writes. The static checks here are best effort,
+ * defence in depth, not a sandbox. They run on the text that is saved, at
+ * the save and again before each run:
  *   - a syntax check (TypeScript types stripped: node:module, else Bun's transpiler);
- *   - imports: only `expect`, `test` (and types) from "sap-ui-automation/test" or "sap-ui-automation";
- *   - no `process`, `require`, `import()`, `eval`, `Function`, `globalThis`,
- *     `fetch`, `Bun`, `Deno`, `child_process`, nor the ways around them
- *     (`constructor`, `Reflect`, `Object`, the `registry`/`policy`/`driver`
- *     of a session), and no computed member access but `x[0]`;
+ *   - code-checks.ts, on TypeScript's own parse of the code (in the type-check
+ *     worker): imports only of `expect`, `test` (and types) from the SDK; no
+ *     `process`, `require`, `import()`, `eval`, `Function`, `globalThis`,
+ *     `fetch`, `Bun`, nor the ways around them (`constructor`, `Reflect`,
+ *     `Object`, a session's `registry`/`policy`/`driver`); no computed access
+ *     or key but `x[0]`; no line break but \n and \r\n;
  *   - commit parity: a call that may write (a save, key 11, a Save button)
  *     is refused unless the recording of the same name has a write.
- * At run time the runner's guard applies as for any script, with the
- * session, SAP_WRITE and the transaction lists clamped to the server's: a
- * test cannot ask for more (`test.use`, a test's own `use`).
+ * The copy that runs differs from the checked text only where that parse found
+ * the SDK imports' module names and the first `const vars = {...}`.
+ * At run time the runner's guard applies to the actions sent through the
+ * SDK, with the session, SAP_WRITE and the transaction lists clamped to the
+ * server's: a test cannot ask for more (`test.use`, a test's own `use`). The
+ * workflow's worker gets only the guard's settings as its environment.
  */
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
@@ -47,9 +52,9 @@ import { selectedHistory, type History } from "./history.js";
 import { type SapTest, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import type { Serial } from "./tools.js";
+import { MAX_CODE, workflowStaticFacts, workflowStaticProblems, workflowTypeProblems } from "./workflow-types.js";
 
 export const CODE_SUFFIX = ".sap.ts";
-const MAX_CODE = 100_000;
 
 const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t }] });
 const fail = (t: string): CallToolResult => ({ isError: true, content: [{ type: "text", text: t }] });
@@ -57,206 +62,9 @@ const fail = (t: string): CallToolResult => ({ isError: true, content: [{ type: 
 /** Are the code tools on? SAP_CODE_TOOLS=on; anything else is off. */
 export const codeToolsOn = (env: Record<string, string | undefined> = process.env): boolean => (env.SAP_CODE_TOOLS ?? "off").trim().toLowerCase() === "on";
 
-// ---- reading code ---------------------------------------------------------------
-
-export interface Scanned {
-  /** The code with the inside of strings, template texts, regular expressions and comments blanked (line breaks kept). */
-  code: string;
-  /** Each string literal (and template text part): where it starts in the code, and its text. */
-  strings: { at: number; value: string }[];
-}
-
-/** Separates code from text: what the checks read is never inside a string or a comment. */
-export function scan(src: string): Scanned {
-  const out = src.split("");
-  const strings: Scanned["strings"] = [];
-  const blank = (from: number, to: number) => {
-    for (let k = from; k < to; k++) if (out[k] !== "\n") out[k] = " ";
-  };
-  // Template literals nest: `a ${ f(`b`) } c`. The stack holds the brace depth at which each template expression opened.
-  const templates: number[] = [];
-  let depth = 0;
-  let i = 0;
-  let lastSig = "";
-  const readString = (quote: string): void => {
-    const start = i;
-    i++;
-    let value = "";
-    while (i < src.length && src[i] !== quote && src[i] !== "\n") {
-      if (src[i] === "\\") {
-        value += src[i + 1] ?? "";
-        i += 2;
-      } else value += src[i++];
-    }
-    strings.push({ at: start, value });
-    blank(start + 1, i);
-    i++;
-  };
-  /** Template text from i (just after ` or }) to the closing ` or the next ${. */
-  const readTemplateText = (): void => {
-    const start = i;
-    let value = "";
-    while (i < src.length && src[i] !== "`" && !(src[i] === "$" && src[i + 1] === "{")) {
-      if (src[i] === "\\") {
-        value += src[i + 1] ?? "";
-        i += 2;
-      } else value += src[i++];
-    }
-    strings.push({ at: start, value });
-    blank(start, i);
-    if (src[i] === "`") i++;
-    else if (src[i] === "$") {
-      i += 2;
-      depth++;
-      templates.push(depth);
-    }
-  };
-  const regexAllowed = () => !lastSig || /[(,=:[!&|?{};+\-*%<>~^]$/.test(lastSig) || /^(return|typeof|case|do|else|in|of|void|await|yield)$/.test(lastSig);
-  while (i < src.length) {
-    const c = src[i] as string;
-    const d = src[i + 1];
-    if (c === "/" && d === "/") {
-      const end = src.indexOf("\n", i);
-      blank(i, end < 0 ? src.length : end);
-      i = end < 0 ? src.length : end;
-      continue;
-    }
-    if (c === "/" && d === "*") {
-      const end = src.indexOf("*/", i + 2);
-      blank(i, end < 0 ? src.length : end + 2);
-      i = end < 0 ? src.length : end + 2;
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      readString(c);
-      lastSig = "str";
-      continue;
-    }
-    if (c === "`") {
-      i++;
-      readTemplateText();
-      lastSig = "str";
-      continue;
-    }
-    if (c === "/" && regexAllowed()) {
-      const start = i;
-      i++;
-      let inClass = false;
-      while (i < src.length && src[i] !== "\n") {
-        if (src[i] === "\\") i += 2;
-        else if (src[i] === "[") (inClass = true), i++;
-        else if (src[i] === "]") (inClass = false), i++;
-        else if (src[i] === "/" && !inClass) break;
-        else i++;
-      }
-      blank(start + 1, i);
-      i++;
-      while (i < src.length && /[a-z]/.test(src[i] as string)) i++;
-      lastSig = "re";
-      continue;
-    }
-    if (c === "{") depth++;
-    if (c === "}") {
-      if (templates.at(-1) === depth) {
-        templates.pop();
-        depth--;
-        i++;
-        readTemplateText();
-        lastSig = "str";
-        continue;
-      }
-      depth--;
-    }
-    if (/[A-Za-z_$]/.test(c)) {
-      const m = /^[A-Za-z_$][\w$]*/.exec(src.slice(i)) as RegExpExecArray;
-      lastSig = m[0];
-      i += m[0].length;
-      continue;
-    }
-    if (!/\s/.test(c)) lastSig = c;
-    i++;
-  }
-  return { code: out.join(""), strings };
-}
-
-/** Words code may not hold outside strings: the ways out of a test, and around the checks. */
-export const FORBIDDEN = [
-  "process", "require", "eval", "Function", "globalThis", "global", "window", "fetch", "Bun", "Deno", "child_process", "module", "exports", "__dirname", "__filename",
-  "constructor", "prototype", "__proto__", "Reflect", "Proxy", "Object", "Symbol", "WebAssembly", "Worker", "XMLHttpRequest", "WebSocket", "Atomics", "SharedArrayBuffer",
-  "getPrototypeOf", "setPrototypeOf", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "defineProperty", "__defineGetter__", "__lookupGetter__", "debugger", "with",
-  // A session's insides: its driver acts without the guard, its policy is the guard's.
-  "registry", "policy", "driver", "recorder", "options", "surfaces",
-];
-
-const FORBIDDEN_STRINGS = new Set(["constructor", "prototype", "__proto__", "eval", "Function", "globalThis", "process", "require", "child_process", "registry", "policy", "driver"]);
-/** Words after which `[` opens an array, not a member access. */
-const KEYWORDS_BEFORE_ARRAY = new Set(["return", "await", "of", "in", "case", "typeof", "yield", "else", "do", "void", "throw"]);
-
-/** What each allowed module may give. Types (`import type`, `type X`) are always allowed. */
-const ALLOWED: Record<string, Set<string>> = {
-  "sap-ui-automation/test": new Set(["expect", "test", "ExpectError"]),
-  "sap-ui-automation": new Set(["expect", "ExpectError", "Refused"]),
-};
+// ---- checks (the static ones: code-checks.ts) ------------------------------------
 
 const lineOf = (src: string, at: number) => src.slice(0, at).split("\n").length;
-
-/** The problems of the code's imports and words; empty when it passes. */
-export function staticProblems(src: string): string[] {
-  const problems: string[] = [];
-  if (src.length > MAX_CODE) return [`the code is ${src.length} characters; at most ${MAX_CODE}`];
-  const { code, strings } = scan(src);
-  const stringAt = (from: number) => strings.find((s) => s.at >= from);
-  // "\u0070rocess" is the identifier "process": a word spelled with escapes would pass every check below.
-  for (const m of code.matchAll(/\\u/g)) problems.push(`line ${lineOf(src, m.index ?? 0)}: a \\u escape outside a string is not allowed in a test`);
-  for (const m of code.matchAll(/[A-Za-z_$][\w$]*/g)) {
-    const word = m[0];
-    const at = m.index ?? 0;
-    if (FORBIDDEN.includes(word)) problems.push(`line ${lineOf(src, at)}: "${word}" is not allowed in a test`);
-    if (word === "import" || word === "export") {
-      const next = code.slice(at + word.length).trimStart()[0];
-      if (word === "import" && (next === "(" || next === ".")) {
-        problems.push(`line ${lineOf(src, at)}: import${next === "(" ? "()" : ".meta"} is not allowed: only static imports from ${Object.keys(ALLOWED).join(" or ")}`);
-        continue;
-      }
-      // The statement: up to its module string (import ... from "x", import "x", export ... from "x").
-      const end = code.indexOf(";", at);
-      const stmt = code.slice(at, end < 0 ? undefined : end);
-      if (word === "export" && !/\bfrom\b/.test(stmt)) continue;
-      const lit = stringAt(at);
-      const spec = lit && (end < 0 || lit.at < end) ? lit.value : undefined;
-      const names = ALLOWED[spec ?? ""];
-      if (!spec || !names) {
-        problems.push(`line ${lineOf(src, at)}: imports only from ${Object.keys(ALLOWED).map((x) => `"${x}"`).join(" or ")}${spec ? ` (not "${spec}")` : ""}`);
-        continue;
-      }
-      if (word === "export") {
-        problems.push(`line ${lineOf(src, at)}: a test does not re-export`);
-        continue;
-      }
-      const head = src.slice(at, lit?.at);
-      if (/^import\s+type\b/.test(head)) continue;
-      const braces = /\{([^}]*)\}/.exec(head);
-      if (!braces || /^import\s+[\w$]+\s*,/.test(head) || /\*\s*as\b/.test(head)) {
-        problems.push(`line ${lineOf(src, at)}: import named exports only: import { expect, test } from "${spec}"`);
-        continue;
-      }
-      for (const part of (braces[1] ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
-        if (/^type\s/.test(part)) continue;
-        const name = part.split(/\s+as\s+/)[0]?.trim() ?? "";
-        if (!names.has(name)) problems.push(`line ${lineOf(src, at)}: "${name}" from "${spec}" is not allowed in a test (allowed: ${[...names].join(", ")})`);
-      }
-    }
-  }
-  // Computed member access reaches anything by a name built at run time: only a number in brackets.
-  for (const m of code.matchAll(/([\w$]+|[)\]]|\?\.)\s*\[([^\]]*)\]/g)) {
-    if (KEYWORDS_BEFORE_ARRAY.has(m[1] ?? "")) continue;
-    const inside = (m[2] ?? "").trim();
-    if (inside && !/^\d+$/.test(inside)) problems.push(`line ${lineOf(src, m.index ?? 0)}: x[${inside}] is not allowed: only a number in brackets (use .at(i) for an array)`);
-  }
-  // A string that is one of these names is a way to reach it anyway.
-  for (const s of strings) if (FORBIDDEN_STRINGS.has(s.value.trim())) problems.push(`line ${lineOf(src, s.at)}: the string "${s.value.trim()}" is not allowed in a test`);
-  return [...new Set(problems)];
-}
 
 /**
  * Calls in the code that may write to SAP, as read from its text: what commit parity compares with the recording.
@@ -326,11 +134,12 @@ export interface CodeCheck {
 
 /** Every check of a test's code. `recording`: the recording of the same name, for commit parity (none: a call that may write is refused). */
 export async function checkCode(src: string, recording: SapTest | undefined): Promise<CodeCheck> {
-  const problems = staticProblems(src);
+  let problems = await workflowStaticProblems(src);
   const checked = ["imports", "forbidden words", "computed access"];
   const syntax = await syntaxProblem(src);
-  if (syntax.problem) problems.unshift(`syntax: ${syntax.problem}`);
-  checked.unshift(syntax.by ? `syntax (${syntax.by})` : "syntax: not checked (no TypeScript parser in this runtime)");
+  // The engine's own reading of a syntax error comes first; TypeScript's would say the same.
+  if (syntax.problem) problems = [`syntax: ${syntax.problem}`, ...problems.filter((p) => !p.startsWith("syntax: "))];
+  checked.unshift(syntax.by ? `syntax (${syntax.by})` : "syntax (TypeScript)");
   const written = (recording?.steps ?? []).filter((s) => s.risk === "commit").map((s) => String(s.action?.id ?? "")).filter(Boolean);
   const writes = [...new Set(commitCalls(src, written))];
   const recorded = recording?.steps.some((s) => s.risk === "commit");
@@ -411,20 +220,30 @@ function entry(rel: string): string {
 }
 
 /**
+ * Code text for a value: JSON with every `/` escaped and no line break, so it opens no comment and moves no line,
+ * wherever an engine might read it.
+ */
+const codeText = (value: unknown): string => JSON.stringify(value).replace(/[/\u2028\u2029]/g, (c) => (c === "/" ? "\\/" : `\\u${c.charCodeAt(0).toString(16)}`));
+
+/**
  * The copy of a test that runs: its imports pointed at this installation (the
  * recordings directory has no node_modules), its `vars` overridden on the
- * same line (line numbers stay), types stripped where Node runs it.
+ * same line (line numbers stay), types stripped where Node runs it. Changed only
+ * at the places the checks' parse found (code-checks.ts): the SDK imports' module
+ * names and the closing brace of the first `const vars = {...}` (exported code
+ * has it in its test). A helper's own `vars` further on keeps its values.
  */
 async function runnable(src: string, variables: Record<string, string> | undefined): Promise<{ code: string; ext: string }> {
-  let code = src.replace(/(["'])sap-ui-automation\/test\1/g, JSON.stringify(entry("../runner/index.js"))).replace(/(["'])sap-ui-automation\1/g, JSON.stringify(entry("../index.js")));
+  const facts = await workflowStaticFacts(src);
+  if (facts.problems.length) throw new Error(`Not run: ${facts.problems.map((p) => `\n- ${p}`).join("")}`);
+  const edits: [number, number, string][] = facts.imports.map(([start, end, spec]) => [start, end, codeText(entry(spec === "sap-ui-automation/test" ? "../runner/index.js" : "../index.js"))]);
   if (variables && Object.keys(variables).length) {
-    const lines = code.split("\n");
-    const open = lines.findIndex((l) => /^\s*const vars = \{\s*$/.test(l));
-    const close = open < 0 ? -1 : lines.findIndex((l, i) => i > open && /^\s*\};\s*$/.test(l));
-    if (close < 0) throw new Error('"variables" needs the test to have a `const vars = {` ... `};` block (as exported code has).');
-    lines[close] = (lines[close] as string).replace("};", `...${JSON.stringify(variables)}};`);
-    code = lines.join("\n");
+    const v = facts.vars[0];
+    if (!v) throw new Error('"variables" needs the test to have a `const vars = { ... };` in its code (as exported code has). Add one, or run without "variables".');
+    edits.push([v.at, v.at, `${v.comma ? ", " : ""}...${codeText(variables)}`]);
   }
+  let code = src;
+  for (const [start, end, text] of edits.sort((a, b) => b[0] - a[0])) code = code.slice(0, start) + text + code.slice(end);
   const mod = (await import("node:module")) as { stripTypeScriptTypes?: (code: string) => string };
   if (typeof mod.stripTypeScriptTypes === "function" && !(globalThis as { Bun?: unknown }).Bun) return { code: mod.stripTypeScriptTypes(code), ext: ".mjs" };
   return { code, ext: ".ts" };
@@ -551,15 +370,17 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
         const path = await savedPath(recorder.options.dir, a.name);
         let code = a.code;
         if (a.workflow) {
-          if (code.split("\n", 1)[0]?.trimStart().startsWith(workflowPrefix)) code = code.replace(/^[^\n]*(?:\n|$)/, "");
+          // The old header is one line by every line break the engine knows: what follows it stays code, and is checked.
+          if (code.split("\n", 1)[0]?.trimStart().startsWith(workflowPrefix)) code = code.replace(/^[^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]|$)/, "");
           const metadata = JSON.stringify(a.workflow).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
           code = workflowPrefix + metadata + "\n" + code;
         }
         const spec = workflowOf(code);
         const check = await checkCode(code, await recordingOf(a.name));
         if (!check.ok) return fail(`Not saved: ${check.problems.length} problem(s).\n${check.problems.map((p) => `- ${p}`).join("\n")}\nChecked: ${check.checked.join(", ")}.`);
-        const { workflowTypeProblems } = await import("./workflow-types.js");
-        const problems = await workflowTypeProblems(a.code, spec && Object.keys(spec.inputs), Object.keys(spec?.outputs ?? {}));
+        // Type-check the text just checked, which is the text saved; its lines are counted as submitted.
+        const added = code.split("\n").length - a.code.split("\n").length;
+        const problems = (await workflowTypeProblems(code, spec && Object.keys(spec.inputs), Object.keys(spec?.outputs ?? {}))).map((p) => p.replace(/^line (\d+)/, (_, n: string) => `line ${Math.max(1, Number(n) - added)}`));
         if (problems.length) return fail(`Not saved. Fix the TypeScript in the submitted code:\n${problems.join("\n")}`);
         await mkdir(recorder.options.dir, { recursive: true });
         if (a.source) {
