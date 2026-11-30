@@ -79,6 +79,9 @@ const SENDS_F2: [string, Action][] = [
   ["a double-click on a list line", { do: "dblclick", id: "@20,2" }],
   ["a double-click on a grid's row", { do: "dblclick", id: "GRID[0]" }],
   ["a double-click on a grid's row, by row", { do: "dblclick", id: "GRID", row: 0 }],
+  // The driver reads "node" on a tree only: on a grid it opens the row (planGrid, F2), "node" or not.
+  ["a double-click on a grid's row that also names a node", { do: "dblclick", id: "GRID", row: 0, node: "1" }],
+  ["a double-click on a grid's cell that also names a node", { do: "dblclick", id: "GRID", row: 0, col: "BELNR", node: "" }],
   // planPlain opens a grid's row on "press" as on "dblclick": planGrid with how double, F2.
   ["a press on a grid's row", { do: "press", id: "GRID[0]" }],
   ['"grid" on a grid\'s row', { do: "grid", id: "GRID", row: 0, col: "BELNR" }],
@@ -104,6 +107,11 @@ describe("DIAG: a double-click is F2", () => {
       }
   });
 
+  test('"node" names a tree node on a tree only: elsewhere the reason says row', () => {
+    expect(rate(CHOOSE, { do: "dblclick", id: "GRID", row: 0, node: "1" })).toEqual({ risk: "navigate", reason: "dblclick on a row" });
+    expect(rate(CHOOSE, { do: "dblclick", id: "TREE", node: "1" })).toEqual({ risk: "navigate", reason: "dblclick on a tree node" });
+  });
+
   test("a tree node (Enter in its tree), a table row (its selector) and a toolbar key (pressed) send no F2", () => {
     expect(rate(POST, { do: "dblclick", id: "TREE", node: "1" }).risk).toBe("navigate");
     expect(rate(POST, { do: "tree", id: "TREE", node: "1", how: "double" }).risk).toBe("navigate");
@@ -122,10 +130,19 @@ describe("DIAG: a double-click is F2", () => {
     }
   });
 
-  test("a value help's hit list takes its own Enter: the F2 of the screen behind it is not asked", () => {
+  test("a value help's hit list takes its own Enter: no F2 is asked, not even one that posts", () => {
     const s = items(key(2, "F2", "Post"));
-    s.windows.push(win({ index: 1, modal: true, title: "Document (1) 1 Entry found", program: "SAPLSDH4", dynpro: "0100", toolbar: [key(0, "Enter", "Copy")], keys: [key(12, "F12", "Cancel")], controls: [grid(9, undefined)] }));
-    for (const action of [{ do: "dblclick", id: "value-help[0]" }, { do: "press", id: "value-help[0]" }, { do: "grid", id: "value-help", row: 0 }] as Action[]) expect(rate(s, action).risk).toBe("navigate");
+    // F2 "Post" on the popup itself: were the hit list's double-click rated as F2, it would be a commit.
+    s.windows.push(win({ index: 1, modal: true, title: "Document (1) 1 Entry found", program: "SAPLSDH4", dynpro: "0100", toolbar: [key(0, "Enter", "Copy"), key(2, "F2", "Post")], keys: [key(12, "F12", "Cancel")], controls: [grid(9, undefined)] }));
+    expect(rate(s, { do: "key", key: 2 }).risk).toBe("commit");
+    for (const action of [
+      { do: "dblclick", id: "value-help[0]" },
+      { do: "press", id: "value-help[0]" },
+      { do: "grid", id: "value-help", row: 0 },
+      { do: "dblclick", id: "value-help", row: 0 },
+      { do: "dblclick", id: "value-help", row: 0, node: "1" },
+    ] as Action[])
+      expect([action, rate(s, action).risk]).toEqual([action, "navigate"]);
   });
 });
 

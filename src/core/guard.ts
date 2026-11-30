@@ -133,44 +133,70 @@ export function tcodeOf(action: Action): string | undefined {
 }
 
 /**
- * A launchpad address as SAP reads it: "+" a space, and %-escapes undone until nothing changes (at most 4
- * rounds), so "DYNP_OKCOD%45" is "DYNP_OKCODE". Undefined when it does not decode (a broken escape, or still
- * escaped after 4 rounds): what it runs is then not known.
+ * The %XX escapes of a text that decode undone, the rest kept as written: "100%" stays "100%", "%45%C4" is
+ * "E%C4" (an ASCII escape always decodes, so a stray byte cannot keep a letter of a function code escaped).
  */
-export function decodeIntent(text: string): string | undefined {
-  let s = text;
-  for (let i = 0; i <= 4; i++) {
-    let next: string;
+function undoEscapes(s: string): string {
+  return s.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
     try {
-      next = decodeURIComponent(s.replace(/\+/g, " "));
+      return decodeURIComponent(run);
     } catch {
-      return undefined;
+      return run.replace(/%[0-7][0-9A-Fa-f]/g, (e) => String.fromCharCode(Number.parseInt(e.slice(1), 16)));
     }
-    if (next === s) return s;
-    if (i === 4) return undefined;
-    s = next;
+  });
+}
+
+/**
+ * A launchpad address as SAP may read it, round by round: "+" a space and its escapes undone, as the launchpad
+ * does once; then again while what that gave still holds an escape that decodes, so "DYNP_OKCOD%2545" ends as
+ * "DYNP_OKCODE", and "100%25" as "100%", a literal "%". Undefined when the address does not decode at all (a
+ * "%" without two hex digits, a broken UTF-8 escape) or is still escaped after 4 rounds: what it runs is unknown.
+ */
+export function decodeRounds(text: string): string[] | undefined {
+  let s: string;
+  try {
+    s = decodeURIComponent(text.replace(/\+/g, " "));
+  } catch {
+    return undefined;
   }
-  return undefined;
+  const rounds = [s];
+  for (;;) {
+    const next = undoEscapes(s.replace(/\+/g, " "));
+    if (next === s) return rounds;
+    if (rounds.length === 4) return undefined;
+    s = next;
+    rounds.push(s);
+  }
+}
+
+/** The address as SAP reads it in the end (decodeRounds' last round), or undefined when it does not decode. */
+export function decodeIntent(text: string): string | undefined {
+  return decodeRounds(text)?.at(-1);
 }
 
 /** The launchpad's app that starts a transaction in Web GUI: "#Shell-startGUI?sap-ui2-tcode=VA02". */
 const START_GUI = "SHELL-STARTGUI";
 
+/** What starts a transaction in an okcode: "*" (with its parameters), "/n", "/o" or "/*", and the spaces after it. */
+const START_PREFIX = /^(?:\*|\/[no*])\s*/i;
+/** A namespaced transaction as a whole value ("/OPT/VIM_WP"): read as it is, not as "/o" and "PT/VIM_WP". */
+const NAMESPACED = /^\/[A-Z0-9_]+\/[A-Z0-9_.]+(?=$|[\s;&?#])/i;
+
 /**
  * The transactions a Shell-startGUI address starts, from its decoded text ("sap-ui2-tcode=*VA02%20VBAK-VBELN=1"
- * -> ["VA02"]): the value without its leading "*", up to a space, ";", "&", "?" or "#", and the transaction of a
- * "/n..." value too. Undefined when the address does not decode.
+ * -> ["VA02"]): read as okcodeKind reads an okcode, the value without a leading "*", "/n", "/o" or "/*" and the
+ * spaces after it ("* SE38", "/n SE38" -> "SE38"), up to a space, ";", "&", "?" or "#". Undefined when the
+ * address does not decode.
  */
 export function startGuiTcodes(text: string): string[] | undefined {
   const plain = decodeIntent(text);
   if (plain === undefined) return undefined;
   const out: string[] = [];
   for (const m of plain.matchAll(/[?&]sap-ui2-tcode=([^&#]*)/gi)) {
-    const t = (m[1] ?? "").trim().replace(/^\*+/, "").split(/[\s;&?#]/)[0]?.toUpperCase() ?? "";
-    if (!t) continue;
-    out.push(t);
-    const k = t.startsWith("/") ? okcodeKind(t) : undefined;
-    if (k?.kind === "transaction") out.push(k.tcode);
+    let v = (m[1] ?? "").trim();
+    while (START_PREFIX.test(v) && !NAMESPACED.test(v)) v = v.replace(START_PREFIX, "");
+    const t = v.split(/[\s;&?#]/)[0]?.toUpperCase() ?? "";
+    if (t) out.push(t);
   }
   return out;
 }
@@ -186,7 +212,7 @@ export function listRefusal(policy: Policy, action: Action): string | undefined 
   if (refused || outer !== START_GUI) return refused;
   const inner = startGuiTcodes(String((action.do === "open" ? action.app : action.value) ?? ""));
   if (inner === undefined)
-    return policy.blockTcodes.length || policy.allowTcodes.length ? "the Shell-startGUI address does not decode, so the transaction it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Write it without broken or nested %-escapes." : undefined;
+    return policy.blockTcodes.length || policy.allowTcodes.length ? 'the Shell-startGUI address does not decode, so the transaction it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Write a literal "%" as %25, and escape the address once.' : undefined;
   for (const t of inner) {
     const r = tcodeRefusal(policy, t);
     if (r) return `${r}, and Shell-startGUI would start it`;

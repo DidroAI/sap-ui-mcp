@@ -23,7 +23,7 @@
  * With writes off nothing could be saved from it anyway. Discard Draft and
  * Cancel delete a draft or leave it: they stay allowed.
  */
-import { decodeIntent } from "../core/guard.js";
+import { decodeRounds } from "../core/guard.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
 import { commitWord, discardsInput, endsLogon, removesViewCriterion, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
@@ -262,11 +262,11 @@ export function assessAction(action: Action, facts: ControlFacts | undefined, ct
   if (d === "open") {
     const app = intentOf(action.app);
     if (!app) return { risk: "read", reason: "open without a launchpad intent" };
-    // A transaction started with a function code runs that function: not a plain navigation. Read as SAP reads
-    // the address too, its escapes undone ("DYNP_OKCOD%45"), and fail closed when it does not decode.
-    const plain = decodeIntent(app);
-    if (plain === undefined) return { risk: "commit", reason: `open ${app.slice(0, 80)}: the address does not decode (a broken or nested %-escape), so what it runs is unknown` };
-    if ([app, plain].some((t) => FUNCTION_CODE.test(t))) return { risk: "commit", reason: `open ${app.slice(0, 80)}: the address carries a function code` };
+    // A transaction started with a function code runs that function: not a plain navigation. Read as SAP may read
+    // the address too, in every round of its escapes undone ("DYNP_OKCOD%45"), and fail closed when it does not decode.
+    const rounds = decodeRounds(app);
+    if (rounds === undefined) return { risk: "commit", reason: `open ${app.slice(0, 80)}: the address does not decode (write a literal "%" as %25, and escape the address once), so what it does is unknown` };
+    if ([app, ...rounds].some((t) => FUNCTION_CODE.test(t))) return { risk: "commit", reason: `open ${app.slice(0, 80)}: the address carries a function code` };
     return { risk: "navigate", reason: `open ${app.slice(0, 80)}` };
   }
   if (d === "okcode" || d === "tree" || d === "grid" || d === "toolbar") return { risk: "read", reason: `"${d}" needs a Web GUI screen` };
