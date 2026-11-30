@@ -137,11 +137,17 @@ describe("a table cell by its columns' field names", () => {
     expect(id({ id: "VBAP-KWMENG", col: "KWMENG" })).toBe("VBAP-KWMENG[0]");
     expect(id({ id: "VBAP-KWMENG", col: "Cum qty" })).toBe("VBAP-KWMENG[0]");
     expect(() => id({ id: "VBAP-KWMENG", col: "Order Quantity" })).toThrow('"VBAP-KWMENG" is a column of the table TCTRL_ITEMS, and "col" names another one ("Order Quantity")');
-    // A last part two other structures have, and the structure named has not: neither is guessed.
-    expect(() => id({ id: "VBAP", col: "KWMENG2" })).toThrow('The table TCTRL_ITEMS has no column "KWMENG2"');
+    // A place counts among the structure's own columns; a whole name in "col" is that column.
+    expect(id({ id: "VBAP", col: "0" })).toBe("VBAP-KWMENG[0]");
+    expect(id({ id: "VBAP", col: "RV45A-KWMENG" })).toBe("RV45A-KWMENG[0]");
+    // Another structure's column by its last part or title is not this structure's: refused, with its columns.
+    expect(() => id({ id: "VBAP", col: "Order Quantity" })).toThrow('The table TCTRL_ITEMS has no column "Order Quantity" of VBAP: Cum qty VBAP-KWMENG, Material VBAP-MATNR');
     const other = { ...items, columns: [col(0, "RV45A-MENGE", "Qty"), col(1, "VBEP-MENGE", "Confirmed"), col(2, "VBAP-MATNR", "Material")] } as DiagTable;
     const u = { ...s, windows: [{ ...w, tables: [other] }] } as DiagScreen;
-    expect(() => tableCell(u, { do: "set", id: "VBAP", row: 0, col: "MENGE", value: "5" })).toThrow('"MENGE" is the last part of 2 columns of the table TCTRL_ITEMS: RV45A-MENGE, VBEP-MENGE');
+    expect(() => tableCell(u, { do: "set", id: "VBAP", row: 0, col: "MENGE", value: "5" })).toThrow('no column "MENGE" of VBAP');
+    const two = { ...items, columns: [col(0, "VBAP-MENGE", "Qty"), col(1, "VBAP-X-MENGE", "Other"), col(2, "VBAP-MATNR", "Material")] } as DiagTable;
+    const t2 = { ...s, windows: [{ ...w, tables: [two] }] } as DiagScreen;
+    expect(() => tableCell(t2, { do: "set", id: "VBAP", row: 0, col: "MENGE", value: "5" })).toThrow('"MENGE" is the last part of 2 columns of the table TCTRL_ITEMS: VBAP-MENGE, VBAP-X-MENGE');
   });
   test("a checkbox and a push button with the same field name: the checkbox the agent named", () => {
     const col = (index: number, name: string, title: string) => ({ index, position: index, name, title, width: 4, col: 4 + 6 * index, visible: true });

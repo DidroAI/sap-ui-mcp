@@ -38,9 +38,13 @@ change the tools or the view format.
   was given last on the visit to a screen say `as listed before`
   (`columns as before` in a diff). `sap_look`, `"full": true` and
   `SAP_VIEW=full` stay whole, and the CLI's screen files are whole on every
-  surface. The `NUMBERS` line's examples come once per session. On the six
-  offline DIAG tasks of `test/dev/diag-tokens.ts` that finish on main too,
-  the answers are 4% shorter.
+  surface, the `NUMBERS` line included. The `NUMBERS` line's examples come
+  once per session. On the six offline DIAG tasks of
+  `test/dev/diag-tokens.ts` that finish on main too, the answers are 4%
+  shorter.
+- The CLI's `act` prints a list line too long for it (a Web GUI list's
+  explanation of its row numbers) in short, with the cell id of row N and
+  the columns of rows without braces; the screen file has it whole.
 - On every surface, a diff is weighed against the whole view before its
   hints, and is used only when it is also shorter than the view it would
   replace: a hint no longer turns a shorter diff into a whole view.

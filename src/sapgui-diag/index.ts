@@ -472,18 +472,21 @@ export function tableCell(s: DiagScreen, action: Action): Action {
   }
   // Agents also name the table by its columns' field names (live 2026-11-26, FB50, FIN-01 and FIN-07: each a batch
   // stopped, then two looks for the id): the common part of them ("ACGL_ITEM" with "col":"HKONT"), or one column's
-  // own name with "col" naming that column again ("ACGL_ITEM-HKONT" with "col":"G/L acct"). The column is the one
-  // named: the structure's own first ("ACGL_ITEM-HKONT"), a last part only when one column has it.
+  // own name with "col" naming that column again ("ACGL_ITEM-HKONT" with "col":"G/L acct"). The column is one of
+  // that structure's ("ACGL_ITEM-HKONT"), unless "col" gives a whole name.
   const structure = `${last.toUpperCase()}-`;
   const owners = w.tables.filter((t) => t.columns.some((c) => c.name.toUpperCase().startsWith(structure)));
   if (owners.length === 1) {
     const t = owners[0] as DiagTable;
-    const cols = [...t.columns].sort((a, b) => a.position - b.position);
-    const tails = cols.filter((x) => same(tail(x.name), want, true));
-    const byTitle = cols.filter((x) => clean(x.title || x.tooltip).toLowerCase() === want.toLowerCase());
-    const c = cols.find((x) => same(x.name, `${last}-${want}`, true)) ?? cols.find((x) => same(x.name, want, true)) ?? (tails.length === 1 ? tails[0] : undefined) ?? (byTitle.length === 1 ? byTitle[0] : undefined) ?? (/^\d+$/.test(want) ? cols[Number(want)] : undefined);
+    // The structure's own columns, in the order shown: "col" by its last part, title or place among them.
+    const mine = [...t.columns].sort((a, b) => a.position - b.position).filter((x) => x.name.toUpperCase().startsWith(structure));
+    const tails = mine.filter((x) => same(tail(x.name), want, true));
+    const byTitle = mine.filter((x) => clean(x.title || x.tooltip).toLowerCase() === want.toLowerCase());
+    // A whole column name in "col" is that column, whatever its structure: it says which.
+    const c = t.columns.find((x) => same(x.name, want, true)) ?? (tails.length === 1 ? tails[0] : undefined) ?? (byTitle.length === 1 ? byTitle[0] : undefined) ?? (/^\d+$/.test(want) ? mine[Number(want)] : undefined);
     if (!c && tails.length > 1) throw new ActionError(`"${want}" is the last part of ${tails.length} columns of the table ${t.name}: ${tails.map((x) => x.name).join(", ")}. Name the one you mean in "col" ({"id":"${t.name}","row":${row},"col":"${tails[0]?.name}"}).`);
-    if (!c) throw new ActionError(`The table ${t.name} has no column "${want}": ${cols.map((x) => `${clean(x.title || x.tooltip)} ${x.name}`.trim()).join(", ")}.`);
+    if (!c)
+      throw new ActionError(`The table ${t.name} has no column "${want}" of ${last}: ${mine.map((x) => `${clean(x.title || x.tooltip)} ${x.name}`.trim()).join(", ")}. For a column of another structure, give its whole name in "col" ({"id":"${t.name}","row":${row},"col":"<name>"}).`);
     return { ...rest, id: `${c.name}[${row}]` };
   }
   if (owners.length > 1) return action;

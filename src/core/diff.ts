@@ -72,12 +72,22 @@ function rowKey(row: string): string {
  * agent has it from the view before, so a grid's or tree's column list is
  * left out; it can be long (100 columns), and it did not change.
  */
-function contextHead(head: string): string {
+function contextHead(head: string, o: DiffOptions = {}): string {
   if (/ {2}(grid|tree) {2}/.test(head)) return head.replace(/; columns: .*$/, "; columns as before");
   // DIAG (src/diag/view.ts): a table's or grid's columns inline after its counts, a tree's after its nodes.
+  if (o.wholeHeads) return head;
   const diag = diagColumns(head);
   if (diag) return `${diag.head.slice(0, -2)} as before`;
   return /^(?:r\d+ {2})?tree \S/.test(head) ? head.replace(/; columns: .*$/, "; columns as before") : head;
+}
+
+/** How a diff is written. */
+export interface DiffOptions {
+  /**
+   * The agent's last view was the full one (sap_look full), not the view the diff counts from: a DIAG table's,
+   * grid's or tree's columns are given whole, never "as before" (the full view lists columns the compact leaves out).
+   */
+  wholeHeads?: boolean;
 }
 
 /** What a table's or a grid's columns become when the agent was given them last on the same visit to a screen. */
@@ -105,13 +115,14 @@ export function diagColumns(line: string): { head: string; legend: string; contr
 /**
  * A DIAG table's or grid's line that changed (its row counts) while its
  * columns did not: those are "as before", as on a line given for context.
- * Columns the view says are as listed before are the same thing.
+ * Both lines are as the driver read them (views.ts diagWhole).
  */
-function changedHead(old: string, head: string): string {
+function changedHead(old: string, head: string, o: DiffOptions = {}): string {
   const a = diagColumns(old);
   const b = diagColumns(head);
-  if (!b) return head;
-  return b.legend === LISTED || (a && a.control === b.control && a.legend === b.legend && b.legend.length > 120) ? `${b.head.slice(0, -2)} as before` : head;
+  if (!a || !b || o.wholeHeads) return head;
+  // The same control's, with the same columns: another control at the row (a tab) is given whole.
+  return a.control === b.control && a.legend === b.legend && b.legend.length > 120 ? `${b.head.slice(0, -2)} as before` : head;
 }
 
 /** The lines that say where the agent is: the header and the windows (a Fiori view: its page and popups). */
@@ -188,7 +199,7 @@ export interface ViewDiff {
  * The changes from `prev` to `next`. `since` goes into the header line, for a
  * view that is not the one just before ("since this screen was last shown").
  */
-export function diffViews(prev: string, next: string, since = "", popupsClosed: string[] = []): ViewDiff {
+export function diffViews(prev: string, next: string, since = "", popupsClosed: string[] = [], o: DiffOptions = {}): ViewDiff {
   const total = next.split("\n").length;
   const at = whereLine(next);
   const on = at ? ` on ${at}` : " on the screen";
@@ -218,7 +229,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
     if (rowsSame) {
       const flip = inputFlip(old.head, b.head);
       if (flip) (flip === "closed" ? closed : opened).push({ at: out.length, id: b.key });
-      out.push(`~ ${changedHead(old.head, b.head)}`);
+      out.push(`~ ${changedHead(old.head, b.head, o)}`);
       changed++;
       continue;
     }
@@ -243,11 +254,11 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
     rowChanges += gone.length;
     if (rowChanges * 2 > Math.max(b.rows.length, 1) + 1) {
       // Most rows changed (a scroll, a new list): the control as it is now.
-      out.push(`~ ${changedHead(old.head, b.head)}`, ...b.rows.map((r) => `  ${r}`));
+      out.push(`~ ${changedHead(old.head, b.head, o)}`, ...b.rows.map((r) => `  ${r}`));
       changed += 1 + b.rows.length;
       continue;
     }
-    out.push(headChanged ? `~ ${changedHead(old.head, b.head)}` : `= ${contextHead(b.head)}`, ...rowLines, ...gone.map((r) => `- ${r}`));
+    out.push(headChanged ? `~ ${changedHead(old.head, b.head, o)}` : `= ${contextHead(b.head, o)}`, ...rowLines, ...gone.map((r) => `- ${r}`));
     changed += rowChanges + (headChanged ? 1 : 0);
   }
   for (const [k, b] of before)

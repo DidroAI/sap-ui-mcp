@@ -642,6 +642,18 @@ describe("a failed action says where the session is, compared with the screen as
     'r0  Order  VBAK-VBELN@17="4711"',
   ].join("\n");
   const popup = `${base}\nWINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80\nr0  SPOP-TEXTLINE1@6="Partners"`;
+  test("after sap_look full the next answer gives the columns, menu and keys whole: the agent holds the full view", async () => {
+    const { surface, call } = await setup();
+    const grid = `r3  grid CONTAINER (shell 7)  3 rows, 30 columns: ${Array.from({ length: 30 }, (_, i) => `F${i}=Title ${i}`).join(" | ")}`;
+    const view = `${base}\n${grid}\n  row 0: a | b`;
+    surface.add({ id: "chrome:1", system: "XYZ", transaction: "VA03" }, { view, onAct: (_a, x) => (x.view = `${view}\nWINDOW 1 popup  "Partners"  SAPLV09A 0100  at r6 c25  area 12x80\nr0  SPOP-TEXTLINE1@6="Partners"`) });
+    await call("sap_look");
+    expect((await call("sap_look", { full: true })).text).toStartWith("FULL ");
+    const opened = (await call("sap_act", { action: { do: "key", key: 0 } })).text;
+    expect(opened).toContain(grid);
+    expect(opened).toContain(base.split("\n")[2] as string);
+    expect(opened).not.toContain("as listed before");
+  });
   test("the screen the agent was given, though its answer said the menu as listed before, is as last seen", async () => {
     const { surface, call } = await setup();
     const s = surface.add({ id: "chrome:1", system: "XYZ", transaction: "VA03" }, { view: base, onAct: (_a, x) => (x.view = popup) });

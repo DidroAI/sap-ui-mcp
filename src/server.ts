@@ -439,7 +439,8 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     await learn(d, session, view).catch(() => {});
     const n = notations.get(session);
     const whole = notationLine(n);
-    const brief = numbersSaid.get(session) === whole;
+    // Hints off (the CLI, whose screen files the agent opens when it needs them): every line whole.
+    const brief = hints && numbersSaid.get(session) === whole;
     const out = withNumbers(answer, n, brief);
     if (!brief && out !== answer && n?.sign) numbersSaid.set(session, whole);
     return out;
@@ -643,9 +644,10 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     actShown.delete(info.id);
     if (full) {
       const whole = await driver.look({ compact: false });
-      // The full view holds everything the compact one does: later changes are counted from here.
+      // The full view holds everything the compact one does: later changes are counted from here, and the hints
+      // start over (the agent holds the full view's columns, not the compact one's).
       const c = await driver.look({ compact: true });
-      views.remember(info.id, c);
+      views.shownFull(info.id, c);
       return text(await said(driver, info.id, c, whole));
     }
     const view = await driver.look({ compact: true });
