@@ -21,7 +21,7 @@
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
-import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
+import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, SURFACE_NAMES, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
 import { detour, popupOf } from "../record/replay.js";
 import { type ParsedScreen, parseScreen, readSettled } from "../record/screen.js";
@@ -101,7 +101,7 @@ export interface Done {
 }
 
 /** Any surface there is: the demo is among them only when it was named, and then alone (surfaces.ts). */
-const SURFACES: SurfaceName[] = ["sapgui", "webgui", "fiori", "demo"];
+const SURFACES: readonly SurfaceName[] = SURFACE_NAMES;
 
 /**
  * The policy of a script: the environment's, with what the options say on top. Confirm mode was removed:

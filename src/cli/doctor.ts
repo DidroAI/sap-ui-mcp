@@ -11,6 +11,7 @@ const AREAS: Record<string, string> = {
   fiori: "Chrome: Web GUI and Fiori",
   sapgui: "SAP GUI for Windows",
   "sapgui (diag)": "SAP GUI for Windows: network reader (DIAG)",
+  demo: "Demo SAP (synthetic)",
 };
 
 /** Wraps text to the terminal width, indenting every line. */
@@ -75,7 +76,10 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
     }
     out.push("");
   }
-  if (platform !== "win32" && !areas.has(AREAS.sapgui ?? "")) out.push("SAP GUI for Windows", "  – not checked: it runs only on Windows. On this machine, use Web GUI or Fiori in Chrome.", "");
-  out.push(ok ? "Ready. Ask your agent to look at your SAP screen; for Web GUI and Fiori, log on in the Chrome window the server opens. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)" : "Not ready yet: fix the ✗ above, then run doctor again.");
+  // SAP_SURFACES=demo: nothing real is looked at, and what to do next is the tutorial.
+  const demo = surfaces.length > 0 && surfaces.every((s) => s.name === "demo");
+  if (platform !== "win32" && !demo && !areas.has(AREAS.sapgui ?? "")) out.push("SAP GUI for Windows", "  – not checked: it runs only on Windows. On this machine, use Web GUI or Fiori in Chrome.", "");
+  if (demo && ok) out.push("Ready, on the demo SAP: synthetic data, no SAP system. Follow the tutorial (docs/getting-started/tutorial.md), or leave SAP_SURFACES=demo out to work in your real SAP sessions.");
+  else out.push(ok ? "Ready. Ask your agent to look at your SAP screen; for Web GUI and Fiori, log on in the Chrome window the server opens. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)" : "Not ready yet: fix the ✗ above, then run doctor again.");
   return { text: out.join("\n"), ok };
 }

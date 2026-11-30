@@ -12,7 +12,7 @@
  * view), there is no hint line on SAP Easy Access, a screenshot answers some
  * bytes, and the guard counts only Save (key 11) as a write, so that these
  * tests reach the replay's and the repair's own rules. The demo's guard,
- * which fails closed, has its tests in test/demo.test.ts.
+ * which fails closed, has its tests in test/guard-demo.test.ts.
  */
 import type { Action, Assessment, SurfaceName } from "../src/core/types.js";
 import { DemoSap } from "../src/demo/index.js";

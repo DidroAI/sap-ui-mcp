@@ -12,10 +12,13 @@ change the tools or the view format.
   one synthetic session (surface `demo`, system DEMO, client 100) with a
   create and a display transaction, for trying the server, the CLI and the
   SDK with no SAP system and no credentials. It is never on by default and
-  runs alone: naming it beside another surface is an error. It says it is
-  synthetic in the session list, every screen's header and SAP Easy Access,
-  opens no connection, writes no file, and its guard fails closed like a
-  real surface's.
+  runs alone: naming it beside another surface, or with
+  `SAP_BROWSER=extension`, is an error. It says it is synthetic in the
+  session list, every screen's header, SAP Easy Access, doctor and the
+  Gherkin export, and the exports that drive or describe a real system
+  (Cloud ALM, VBS, Playwright) refuse a demo recording. It opens no
+  connection, writes no file, and its guard fails closed like a real
+  surface's.
 
 - `sap_history` shows recent actions and their observed outcomes. Request
   `includeSdk` to see the corresponding TypeScript statement for each action.

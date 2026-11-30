@@ -6,8 +6,13 @@
  * scripting) plugs in without touching the server.
  */
 
-/** "demo": the synthetic SAP of src/demo, only with SAP_SURFACES=demo, never next to a real surface. */
-export type SurfaceName = "sapgui" | "webgui" | "fiori" | "demo";
+/**
+ * Every kind of session there is, in one list: types, schemas and lookups derive from it, so that a new
+ * surface cannot be left out of one. "demo": the synthetic SAP of src/demo, only with SAP_SURFACES=demo,
+ * never next to a real surface.
+ */
+export const SURFACE_NAMES = ["sapgui", "webgui", "fiori", "demo"] as const;
+export type SurfaceName = (typeof SURFACE_NAMES)[number];
 
 /** One SAP session the user has open, as discovery found it. */
 export interface SessionInfo {

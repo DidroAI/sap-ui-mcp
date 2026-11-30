@@ -224,10 +224,23 @@ export class DemoSap implements Surface {
     }
   }
 
+  /**
+   * The demo's own ways to Save and to go Back, as one key each: the Save and Back buttons it shows, and the
+   * commands /11 and /3. The guard has judged the action as given (assess: Save is a commit) before this.
+   */
+  private asKey(a: Action): Action {
+    if (!this.demo) return a;
+    const id = a.do === "press" ? this.target(a) : undefined;
+    const command = a.do === "okcode" ? /^\/(11|3)$/.exec(String(a.value ?? "").trim())?.[1] : undefined;
+    if (id === "wnd[0]/tbar[0]/btn[11]" || command === "11") return { do: "key", key: 11 };
+    if (id === "wnd[0]/tbar[0]/btn[3]" || command === "3") return { do: "key", key: 3 };
+    return a;
+  }
+
   private run(given: Action): string {
     this.acts.push(given);
-    const a = vkeyed(given);
     const p = this.popups[0];
+    const a = p ? vkeyed(given) : vkeyed(this.asKey(given));
     if (p) {
       // A popup takes the keys and its own buttons; everything else waits behind it.
       if (a.do === "okcode") throw new ActionError("A popup window is open and blocks the command field: answer or close the popup first.");
@@ -247,7 +260,7 @@ export class DemoSap implements Surface {
     if (a.do !== "key" || a.key !== 11) this.warned = false;
     if (a.do === "okcode") {
       const t = /^\/n(\S*)$/i.exec(String(a.value))?.[1]?.toUpperCase();
-      if (t === undefined) throw new ActionError(`unknown command ${String(a.value)}: the demo knows /n<transaction> only`);
+      if (t === undefined) throw new ActionError(`unknown command ${String(a.value)}${this.demo ? ": the demo SAP knows /n<transaction>, /11 (Save) and /3 (Back)" : ""}`);
       if (t && t !== "ZA01" && t !== "ZA03") {
         this.status = `E: Transaction ${t} does not exist`;
         return `okcode ${a.value}`;
@@ -303,7 +316,7 @@ export class DemoSap implements Surface {
       this.tab = seg.replace(/^tabp/, "");
       return `selected ${id}`;
     }
-    throw new ActionError(`cannot ${a.do} ${id}: the demo SAP takes set, check, select, okcode, key and press`);
+    throw new ActionError(`cannot ${a.do} ${id}${this.demo ? ": the demo SAP takes set, check, select, okcode, key, and press on Back, Save and the buttons of popups" : ""}`);
   }
 
   private save(): string {

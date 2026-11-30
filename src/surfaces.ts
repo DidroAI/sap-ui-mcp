@@ -1,4 +1,5 @@
 /** The surfaces this machine can serve, from SAP_SURFACES (default: all that apply here). */
+import { extensionMode } from "./browser/chrome.js";
 import type { Surface, SurfaceName } from "./core/types.js";
 import { demoSurface } from "./demo/index.js";
 import { fioriSurface } from "./fiori/index.js";
@@ -20,6 +21,8 @@ export function surfacesFromEnv(env: Record<string, string | undefined> = proces
   const wanted = named.length ? named : all;
   // The demo is synthetic: it runs alone, so that no list holds it next to a real session.
   if (wanted.includes("demo") && wanted.length > 1) throw new Error(`SAP_SURFACES names demo with ${wanted.filter((n) => n !== "demo").join(", ")}: the demo SAP is synthetic and runs alone. Use SAP_SURFACES=demo, or leave demo out to work in real SAP sessions.`);
+  // Nor beside the extension's systems: sap_systems and sap_logon would offer the user's real systems next to it.
+  if (wanted.includes("demo") && extensionMode(env)) throw new Error("SAP_SURFACES=demo with SAP_BROWSER=extension: the demo SAP is synthetic and runs alone, and the extension would offer your real SAP systems beside it. Give the demo an MCP entry of its own, with SAP_SURFACES=demo and no SAP_BROWSER.");
   const method = (env.SAP_GUI_METHOD ?? "").trim().toLowerCase() || "auto";
   if (!(GUI_METHODS as readonly string[]).includes(method)) throw new Error(`SAP_GUI_METHOD must be auto, scripting or diag (got "${env.SAP_GUI_METHOD}")`);
   const out: Surface[] = [];

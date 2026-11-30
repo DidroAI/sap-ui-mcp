@@ -18,9 +18,14 @@ export const TARGETS = {
 export type Target = keyof typeof TARGETS;
 export const TARGET_NAMES = Object.keys(TARGETS) as Target[];
 
+/** Targets that drive a real SAP or describe one to a tool that keeps real test cases: never for the synthetic demo. */
+const REAL_ONLY: readonly Target[] = ["calm", "vbs", "playwright", "playwright-sap"];
+
 export function exportTest(test: SapTest, to: string): { text: string; suffix: string } {
   const target = TARGETS[to as Target];
   if (!target) throw new Error(`Unknown export target "${to}". Use one of: ${TARGET_NAMES.join(", ")}.`);
+  if (test.recorded.surface === "demo" && REAL_ONLY.includes(to as Target))
+    throw new Error(`"${test.name}" was recorded on the demo SAP, which is synthetic: it is not exported to ${to} (${target.what}), which would drive or describe a real SAP system. Export it to sap-ts or gherkin, or record the test on a real system.`);
   return { text: target.run(test), suffix: target.suffix };
 }
 

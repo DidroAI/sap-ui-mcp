@@ -1,4 +1,5 @@
 /** A recorded step in a tester's words, shared by the exports people read (Cloud ALM, Gherkin) and the comments of the others. */
+import type { SurfaceName } from "../../core/types.js";
 import type { Check, SapTest, Step } from "../format.js";
 
 /** SAP's virtual keys as a tester knows them. */
@@ -93,4 +94,21 @@ export function expected(s: Step): string[] {
 export const human = (text: string) => text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "<$1>");
 
 export const systemOf = (t: SapTest) => `${t.recorded.system ?? "the SAP system"}${t.recorded.client ? `, client ${t.recorded.client}` : ""}`;
-export const surfaceName = (t: SapTest) => (t.recorded.surface === "sapgui" ? "SAP GUI for Windows" : t.recorded.surface === "webgui" ? "SAP GUI for HTML (Web GUI)" : "SAP Fiori");
+/** The surface in a tester's words. A new surface fails the type check here instead of passing for another. */
+export function surfaceName(t: SapTest): string {
+  const surface = t.recorded.surface as SurfaceName;
+  switch (surface) {
+    case "sapgui":
+      return "SAP GUI for Windows";
+    case "webgui":
+      return "SAP GUI for HTML (Web GUI)";
+    case "fiori":
+      return "SAP Fiori";
+    case "demo":
+      return "the demo SAP (synthetic data, SAP_SURFACES=demo)";
+    default: {
+      const unknown: never = surface;
+      return String(unknown);
+    }
+  }
+}

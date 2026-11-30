@@ -15,9 +15,10 @@ export function confirmRemovedLogNote(env: Record<string, string | undefined>): 
 
 /** Runs the server on stdio until the client closes it. */
 export async function serveStdio(env: Record<string, string | undefined> = process.env): Promise<void> {
+  // First: a setting that does not hold (the demo beside the extension, an unknown surface) stops here, before anything listens.
+  const surfaces = surfacesFromEnv(env);
   // SAP_BROWSER=extension: the systems registered in the extension, for sap_systems and sap_logon.
   const systems = extensionMode(env) ? (await import("./browser/extension/index.js")).systemsAccess : undefined;
-  const surfaces = surfacesFromEnv(env);
   const { server, registry } = createServer({
     policy: policyFromEnv(env),
     surfaces,

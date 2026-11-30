@@ -96,7 +96,12 @@ describe("SAP_WRITE=off", () => {
     const on = await server("on", demo);
     await readyToSave(on.call);
     expect((await on.call("sap_act", { do: "key", key: 11 })).text).toContain("W: Delivery date is in the past");
-    expect(demo.assess({ do: "key", key: 0 })).toMatchObject({ risk: "commit" });
+    // The same session, now through a server with writes off: the Enter that would save is refused.
+    const off = await server("off", demo);
+    const r = await off.call("sap_act", { do: "key", key: 0 });
+    expect(r.error).toBe(true);
+    expect(r.text).toStartWith("Refused:");
+    expect(orders(demo)).toEqual(["4900", "5000"]);
     expect(demo.assess({ do: "key", key: 3 })).toMatchObject({ risk: "navigate" });
   });
   test("Yes on a question is a write; No and Continue are not", () => {
@@ -119,6 +124,38 @@ describe("SAP_WRITE=off", () => {
     expect(demo.screen).toBe("200");
     expect((await call("sap_act", { do: "key", key: 3 })).error).toBe(false);
     expect((await call("sap_act", { do: "okcode", value: "/nZA03" })).error).toBe(false);
+  });
+});
+
+describe("SAP_WRITE=on: the Save and Back the screen shows work", () => {
+  test.each<[string, Record<string, unknown>]>([
+    ["key 11", { do: "key", key: 11 }],
+    ["the Save button", { do: "press", id: "btn[11]" }],
+    ["the Save button by its full id", { do: "press", id: "wnd[0]/tbar[0]/btn[11]" }],
+    ["the command /11", { do: "okcode", value: "/11" }],
+  ])("%s saves the order", async (_, action) => {
+    const { demo, call } = await server("on");
+    await readyToSave(call);
+    const r = await call("sap_act", action);
+    expect([r.error, r.text]).toEqual([false, expect.stringContaining("S: Order 5001 has been saved")]);
+    expect(orders(demo)).toEqual(["4900", "5000", "5001"]);
+  });
+  test.each<[string, Record<string, unknown>]>([
+    ["the Back button", { do: "press", id: "btn[3]" }],
+    ["the command /3", { do: "okcode", value: "/3" }],
+  ])("%s goes back without saving", async (_, action) => {
+    const { demo, call } = await server("on");
+    await readyToSave(call);
+    expect((await call("sap_act", action)).error).toBe(false);
+    expect([demo.transaction, demo.screen]).toEqual(["ZA01", "100"]);
+    expect(orders(demo)).toEqual(["4900", "5000"]);
+  });
+  test("a button the demo does not take says which it does", async () => {
+    const { call } = await server("on");
+    await call("sap_act", { do: "okcode", value: "/nZA03" });
+    const r = await call("sap_act", { do: "dblclick", id: "ctxtZORD-VBELN" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("the demo SAP takes set, check, select, okcode, key, and press on Back, Save and the buttons of popups");
   });
 });
 
