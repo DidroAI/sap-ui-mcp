@@ -168,9 +168,14 @@ export function notationIn(text: string): Notation | undefined {
 /** The text has a NUMBERS line of its own (a view's, or a diff's line of it). */
 const hasNumbersLine = (text: string) => /^(?:[~+=] )?NUMBERS /m.test(text);
 
-/** The NUMBERS line for a notation the session knows; the line that says it is unknown, and where to find it, when it does not. */
-export function notationLine(n: Notation | undefined): string {
+/**
+ * The NUMBERS line for a notation the session knows; the line that says it is unknown, and where to find it, when
+ * it does not. `brief`: the notation alone, for a session that was given the whole line before (its examples are
+ * 70 characters, in every answer that shows an amount).
+ */
+export function notationLine(n: Notation | undefined, brief = false): string {
   const dates = n?.date ? `; dates ${n.date}` : "";
+  if (n?.sign && brief) return `NUMBERS ${n.sign === "." ? "1,234.56  (decimal point" : `${n.spaced ? "1 234,56" : "1.234,56"}  (decimal comma`}${dates})`;
   if (n?.sign) {
     const line = numbersLine(n.sign, n.spaced ? "1 234,56" : undefined);
     return `${line.replace(/\)$/, "")}${n.from === "settings" ? "; the user's setting" : "; as seen on an earlier screen"}${dates})`;
@@ -182,12 +187,13 @@ export function notationLine(n: Notation | undefined): string {
  * The answer with a NUMBERS line when it shows a number with a point or a
  * comma and says no notation of its own: under the header (TRANSACTION,
  * FIORI, or the CHANGED line of a diff), else first. `n` is what the session
- * knows; without it the line says the notation is unknown.
+ * knows; without it the line says the notation is unknown. `brief`: the
+ * notation without its examples (notationLine).
  */
-export function withNumbers(answer: string, n: Notation | undefined): string {
+export function withNumbers(answer: string, n: Notation | undefined, brief = false): string {
   if (hasNumbersLine(answer) || !hasPointOrComma(answer)) return answer;
   const lines = answer.split("\n");
   const at = lines.findIndex((l) => /^(TRANSACTION |FIORI\b|CHANGED )/.test(l));
-  lines.splice(at + 1, 0, notationLine(n));
+  lines.splice(at + 1, 0, notationLine(n, brief));
   return lines.join("\n");
 }

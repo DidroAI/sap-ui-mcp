@@ -55,6 +55,21 @@ change the tools or the view format.
 - Discover editable workflows with `sap_library`, save with `sap_workflow_save`
   and execute with `sap_workflow_run`. Existing clients can use the previous tool names.
 - Installation and connection troubleshooting have a dedicated setup skill.
+- Answers to actions on the network reader (DIAG) repeat less: a table's
+  columns and a window's menu, keys and toolbar that are the ones the agent
+  was given last on the visit to a screen say `as listed before`
+  (`columns as before` in a diff). `sap_look`, `"full": true` and
+  `SAP_VIEW=full` stay whole, and the CLI's screen files are whole on every
+  surface, the `NUMBERS` line included. The `NUMBERS` line's examples come
+  once per session. On the six offline DIAG tasks of
+  `test/dev/diag-tokens.ts` that finish on main too, the answers are 4%
+  shorter.
+- The CLI's `act` prints a list line too long for it (a Web GUI list's
+  explanation of its row numbers) in short, with the cell id of row N and
+  the columns of rows without braces; the screen file has it whole.
+- On every surface, a diff is weighed against the whole view before its
+  hints, and is used only when it is also shorter than the view it would
+  replace: a hint no longer turns a shorter diff into a whole view.
 
 - The product is now called SAP UI MCP, and the repository is
   DidroAI/sap-ui-mcp. The npm package, the commands, the skills and the MCP
@@ -91,6 +106,23 @@ change the tools or the view format.
   listens on its own `127.0.0.1` only, and what to use from a container.
 - In extension mode, the side panel learns the agent's name when the client
   connects: the server log's confirm note no longer replaced that handler.
+- Network reader (DIAG): a table cell named by its columns' field names
+  (`{"id":"ACGL_ITEM","row":0,"col":"HKONT"}`, or
+  `{"id":"ACGL_ITEM-HKONT","row":0,"col":"G/L acct"}`) reaches that cell, the
+  named structure's own column first. It stopped FB50 batches at the first
+  item.
+- `sap.grid()` reads the rows of a DIAG table control and of a Fiori table.
+  It read none, and on DIAG took "Item VBAP-POSNR" for a column title. A
+  Fiori table gives its rows for a range: `cell()` and `state({ from, to })`
+  read them, also for a labelled table or one without a row count. A cell
+  text that holds "; " stays whole.
+- The DIAG view names the cells of a column without a title (an icon) by its
+  tooltip, as its head does. They were named "(VBAP-MATNR)", which neither
+  `sap.grid()` nor a recording read. A title that only a column left out of
+  the head shares no longer makes the cells "Title(NAME)".
+- `expect(grid).toHaveRowCount(n)` fails, saying the count is unknown, on a
+  table that gives no row count and no rows read alone (a Fiori table whose
+  binding gives no length): it passed for 0.
 - A link in a shared recordings or trace folder no longer leads reads and
   writes out of it. `show-trace` refuses to write its page through a link,
   and a trace page inlines only regular image files inside the trace's

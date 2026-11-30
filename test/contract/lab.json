@@ -1,0 +1,36 @@
+{
+  "format": "sap-contract-lab/1",
+  "note": "Lab systems the contract's smoke set runs on, by family and layout (never a customer's system name). lastVerified is written by a passing run with SAP_CONTRACT_LAB_RECORD=1; null: not run with this suite yet.",
+  "systems": [
+    {
+      "method": "sapgui",
+      "family": "SAP ECC 6.0",
+      "layout": "SAP GUI for Windows 8.00, Quartz theme",
+      "lastVerified": null
+    },
+    {
+      "method": "diag",
+      "family": "SAP ECC 6.0",
+      "layout": "SAP GUI for Windows 8.00, Quartz theme, network reader",
+      "lastVerified": null
+    },
+    {
+      "method": "webgui",
+      "family": "SAP ECC 6.0",
+      "layout": "SAP GUI for HTML, Belize theme",
+      "lastVerified": null
+    },
+    {
+      "method": "webgui",
+      "family": "SAP S/4HANA 2025",
+      "layout": "SAP GUI for HTML, Horizon theme",
+      "lastVerified": null
+    },
+    {
+      "method": "fiori",
+      "family": "SAP S/4HANA 2025",
+      "layout": "SAP Fiori launchpad, Horizon theme",
+      "lastVerified": null
+    }
+  ]
+}

@@ -16,7 +16,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
-import { dateFormatOf, type Notation, notationIn, withNumbers } from "./core/notation.js";
+import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
@@ -207,6 +207,11 @@ export interface ServerOptions {
    * said in the instructions, and under sap_sessions when a tab shows SAP's logon page.
    */
   logon?: string | undefined;
+  /**
+   * Hints said once per visit to a screen (core/views.ts hintsOnce): default on. The CLI turns them off: it
+   * saves each screen to a file the agent opens only when it needs it, so nothing is known to have been read.
+   */
+  hints?: boolean;
 }
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
@@ -301,9 +306,9 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, hints = true }: ServerOptions) {
   const registry = new Registry(surfaces, policy);
-  const views = new Views(view);
+  const views = new Views(view, hints);
   const recorder = new Recorder(record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`));
   const server = new McpServer(
     {
@@ -351,7 +356,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const logon = [system, client, user].map((x) => (x ?? "").toUpperCase()).join("/");
     const was = logons.get(id);
     if (was !== undefined && was !== logon) {
-      for (const m of [history, actShown, notations]) m.delete(id);
+      for (const m of [history, actShown, notations, numbersSaid]) m.delete(id);
       settingsAsked.delete(id);
       writeRefused.delete(id);
       views.forget(id);
@@ -438,10 +443,18 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     }
     return undefined;
   }
+  /** Per session: the NUMBERS line it was given whole last; the same notation again is said in brief. */
+  const numbersSaid = new Map<string, string>();
   /** `answer` (which shows `view`, or part of it) with the session's NUMBERS line where it needs one. */
   async function said(d: Driver, session: string, view: string, answer: string): Promise<string> {
     await learn(d, session, view).catch(() => {});
-    return withNumbers(answer, notations.get(session));
+    const n = notations.get(session);
+    const whole = notationLine(n);
+    // Hints off (the CLI, whose screen files the agent opens when it needs them): every line whole.
+    const brief = hints && numbersSaid.get(session) === whole;
+    const out = withNumbers(answer, n, brief);
+    if (!brief && out !== answer && n?.sign) numbersSaid.set(session, whole);
+    return out;
   }
 
   /** The queue a call on `ref` waits in: the session's id, found without opening it. */
@@ -644,9 +657,10 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     actShown.delete(info.id);
     if (full) {
       const whole = await driver.look({ compact: false });
-      // The full view holds everything the compact one does: later changes are counted from here.
+      // The full view holds everything the compact one does: later changes are counted from here, and the hints
+      // start over (the agent holds the full view's columns, not the compact one's).
       const c = await driver.look({ compact: true });
-      views.remember(info.id, c);
+      views.shownFull(info.id, c);
       return text(await said(driver, info.id, c, whole));
     }
     const view = await driver.look({ compact: true });
@@ -917,10 +931,12 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const { driver, info } = await attach(ref);
       const now = await driver.look({ compact: true });
       const last = views.last(info.id);
+      // Compared as the driver reads it: the view given last may say its menu or columns as listed before.
+      const same = views.unchanged(info.id, now);
       // Where the session is, in one line: the header and the window in front.
       const lines = now.split("\n");
       const here = [lines[0], lines.filter((l) => l.startsWith("WINDOW ")).at(-1)].filter(Boolean).join("  ");
-      if (last === now) return fail(`${message}\nThe screen is as you last saw it: ${here}`);
+      if (same) return fail(`${message}\nThe screen is as you last saw it: ${here}`);
       return fail(await said(driver, info.id, now, `${message}\n${last === undefined ? "The screen is:" : "The screen is not as you last saw it:"}\n\n${views.present(info.id, now)}`));
     } catch {
       return fail(message);
