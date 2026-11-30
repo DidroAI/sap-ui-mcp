@@ -215,6 +215,25 @@ describe("DIAG: what the agent is given (Views.present)", () => {
       expect(answer).not.toContain("as listed before");
     }
   });
+  test("after the full view, answers that leave the grid out (a diff, NO CHANGE) do not count its columns as given", () => {
+    const g = (rows: string[], status = "S: Ready") => diagView([...fields("a"), grid("CONTAINER (shell 7)", 3, "F"), ...rows, `sbar  status  ${status}`]);
+    const rows = (v: string) => [`  row 0: a0 | b0`, `  row 1: ${v} | b1`, `  row 2: a2 | b2`];
+    const popup = diagView([...fields("a"), grid("CONTAINER (shell 7)", 3, "F"), ...rows("NEW"), "sbar  status  S: Ready"], { popup: ['r0  SPOP-TEXTLINE1@6="Partners"'] });
+    for (const between of [g(rows("a1"), "S: Saved as draft"), g(rows("a1"))]) {
+      for (const last of [g(rows("NEW")), popup]) {
+        const views = new Views("diff");
+        views.present("s", g(rows("a1")), true);
+        views.shownFull("s", g(rows("a1")));
+        const quiet = views.present("s", between);
+        expect(quiet).toMatch(/^(CHANGED|NO CHANGE)/);
+        expect(quiet).not.toContain("CONTAINER");
+        const answer = views.present("s", last);
+        expect(answer).toContain(grid("CONTAINER (shell 7)", 3, "F"));
+        expect(answer).not.toContain("as before");
+        expect(answer).not.toContain("as listed before");
+      }
+    }
+  });
   test("is the screen as given last: as the driver reads it, before its hints", () => {
     const views = new Views("diff");
     views.present("s", view(), true);

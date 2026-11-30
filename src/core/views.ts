@@ -123,6 +123,9 @@ export class Views {
     if (this.shorten) view = hintsOnce(view, memory, !whole && this.mode === "diff");
     const kept = this.bySession.get(session) ?? [];
     let answer = view;
+    // A diff counted from the view after a full one: the compact view did not go out whole, so the agent still holds
+    // the full view's columns. Said so for the next answer too, until the view goes out whole.
+    let carried = false;
     if (!whole && this.mode === "diff") {
       for (let i = kept.length - 1; i >= 0; i--) {
         const prev = kept[i] as Given;
@@ -140,12 +143,17 @@ export class Views {
         const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true });
         // Weighed against the whole view, before its hints (shortening it must not turn a short diff into a
         // whole view), and shorter than the view that would go out instead.
-        if (d.text.length <= complete.length * WORTH_IT && d.text.length < view.length) answer = d.text;
+        if (d.text.length <= complete.length * WORTH_IT && d.text.length < view.length) {
+          answer = d.text;
+          carried = prev.full === true;
+        }
         break;
       }
       if (answer === view) answer = fioriPopupFirst(view);
     }
-    this.remember(session, view, complete);
+    // The hints this view's run counted as given did not go out: they start over.
+    if (carried) this.hints.delete(session);
+    this.remember(session, view, complete, carried);
     return answer;
   }
 }
