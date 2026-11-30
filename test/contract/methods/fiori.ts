@@ -29,15 +29,15 @@ function labelled(f: Field, editable: boolean, parent?: FakeControl): FakeContro
   return [label, input];
 }
 
-/** A responsive table of the items (sap.m.Table with ColumnListItems), as in test/fiori-live2.test.ts. */
-function table(name: string, t: Items): FakeControl[] {
+/** A responsive table of the items (sap.m.Table with ColumnListItems), as in test/fiori-live2.test.ts; `bound` false: its binding gives no length. */
+function table(name: string, t: Items, bound = true): FakeControl[] {
   const columns = t.columns.map((title) => ({ getVisible: () => true, getHeader: () => ({ getText: () => title }) }));
   const items: FakeControl[] = [];
   const tbl = new FakeControl({
     type: "sap.m.Table",
     id: `${APP}${name}`,
     isA: ["sap.m.Table"],
-    methods: { getColumns: () => columns, getItems: () => items, getBinding: ((n: string) => (n === "items" ? { getLength: () => t.rows.length } : undefined)) as never },
+    methods: { getColumns: () => columns, getItems: () => items, getBinding: ((n: string) => (n === "items" && bound ? { getLength: () => t.rows.length } : undefined)) as never },
   });
   t.rows.forEach((row, i) => {
     const cells = row.map((text, c) => ({ getDomRef: () => new FakeEl(`${name}-${i}-${c}`), getText: () => text }));
@@ -63,6 +63,8 @@ export class FioriWorld {
   controls: FakeControl[] = [];
   title = "";
   toast = "";
+  /** The items table's binding gives no length (draw again after setting it). */
+  unbound = false;
   /** What Playwright and the keyboard did, in order. */
   inputs: string[] = [];
   /** The control the driver marked for Playwright, at the moment it asked. */
@@ -98,7 +100,7 @@ export class FioriWorld {
       this.title = s.display.title;
       this.toast = s.display.status.text;
       const t = new FakeControl({ type: "sap.m.Title", id: `${APP}title`, props: { text: s.display.title } });
-      this.controls = [t, ...s.display.header.flatMap((f) => labelled(f, false)), ...table("items", s.display.items)];
+      this.controls = [t, ...s.display.header.flatMap((f) => labelled(f, false)), ...table("items", s.display.items, !this.unbound)];
       return;
     }
     if (this.place === "filtered") {

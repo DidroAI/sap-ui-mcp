@@ -63,7 +63,11 @@ change the tools or the view format.
   text that holds "; " stays whole.
 - The DIAG view names the cells of a column without a title (an icon) by its
   tooltip, as its head does. They were named "(VBAP-MATNR)", which neither
-  `sap.grid()` nor a recording read.
+  `sap.grid()` nor a recording read. A title that only a column left out of
+  the head shares no longer makes the cells "Title(NAME)".
+- `expect(grid).toHaveRowCount(n)` fails, saying the count is unknown, on a
+  table that gives no row count and no rows read alone (a Fiori table whose
+  binding gives no length): it passed for 0.
 
 ## 0.5.1
 

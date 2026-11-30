@@ -40,19 +40,28 @@ export interface Lab {
  */
 const FAMILY = /^SAP (?:ECC 6\.0(?: EHP\d)?|S\/4HANA(?: Cloud)?(?: \d{4})?(?: FPS\d{2})?|NetWeaver \d\.\d{1,2}|BW\/4HANA \d\.\d)$/;
 /** What may not stand in a family or a layout, which go into a public file: hosts, addresses, ports, router strings, logon words. */
-/** A word that is a host name: labels joined by dots, the last of two letters or more ("sap-prd01.example.com"). */
+/** A word that is a host name: labels joined by dots, the last of two letters or more ("sap-prd01.example.com"); a scheme or a path does not hide it. */
 const hostName = (text: string) =>
   text
-    .split(/[\s,;()]+/)
-    .map((w) => w.replace(/[.:]+$/, ""))
+    .split(/[\s,;()/]+/)
+    .map((w) => w.replace(/[.:]+$/, "").replace(/:\d+$/, ""))
     .some((w) => w.includes(".") && /^[a-z0-9.-]+$/i.test(w) && /\.[a-z]{2,}$/i.test(w) && !w.includes(".."));
 const NOT_PUBLIC: [(text: string) => boolean, string][] = [
+  [(t) => t.includes("://"), "a URL"],
   [(t) => /\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(t), "an IP address"],
   [hostName, "a host name"],
   [(t) => /:\d{2,5}\b/.test(t), "a port"],
   [(t) => /\/[HSPW]\//i.test(t), "an SAP router string"],
-  [(t) => /\b(?:user|users|username|client|mandant|password|passwd|pwd|host|hostname|server|sid)\b/i.test(t), "a logon word (user, client, password, host...)"],
+  [(t) => /\b(?:user|users|username|client|mandant|password|passwd|pwd|host|hostname|server|system|sid)\b/i.test(t), "a logon word (user, client, password, host, system...)"],
 ];
+/**
+ * The words a layout is written in: front ends, themes, versions ("SAP GUI for Windows 8.00, Quartz theme").
+ * Any other word (a system's id such as PRD or P01, a company, a host) is refused, as a list of bad words could not.
+ */
+const LAYOUT_WORDS = new Set(
+  "sap gui for windows java html web fiori launchpad ui5 sapui5 quartz belize horizon blue crystal signature corbu enjoy tradeshow dark light high contrast morning evening theme network reader scripting chrome chromium edge firefox in with and".split(" "),
+);
+const unknownWords = (layout: string) => layout.split(/[\s,;()]+/).filter((w) => w && !LAYOUT_WORDS.has(w.toLowerCase()) && !/^\d+(?:\.\d+)*$/.test(w));
 
 /** What is wrong with a lab file; [] when nothing is. */
 export function labProblems(lab: unknown): string[] {
@@ -68,6 +77,8 @@ export function labProblems(lab: unknown): string[] {
     if (!METHODS.includes(s.method)) out.push(`${at}.method is not one of ${METHODS.join(", ")}`);
     if (!FAMILY.test(s.family ?? "")) out.push(`${at}.family is not an SAP product and release such as "SAP ECC 6.0" or "SAP S/4HANA 2025"`);
     if (!s.layout?.trim()) out.push(`${at}.layout is empty`);
+    const odd = unknownWords(String(s.layout ?? ""));
+    if (odd.length) out.push(`${at}.layout has words that name no front end, theme or version (${odd.join(", ")}): write it as "SAP GUI for Windows 8.00, Quartz theme" or "SAP Fiori launchpad, Horizon theme"`);
     for (const field of ["family", "layout"] as const)
       for (const [holds, what] of NOT_PUBLIC) if (holds(String(s[field] ?? ""))) out.push(`${at}.${field} holds ${what}: name the product and the front end only`);
     const v = s.lastVerified;
@@ -109,8 +120,57 @@ export interface Smoke {
 /** The checks a run must have made, not only passed, to be recorded as verified. */
 export const READ_CHECKS = ["the SDK reads each field as the agent's view shows it", "the SDK reads a table's cells as the screen lists them"];
 
-/** A value as the compact view shows it: in quotes (escaped), or in brackets (a DIAG input). */
-const shownAs = (v: string) => [`"${v}"`, `"${v.replace(/["\\]/g, "\\$&")}"`, `[${v}]`];
+/** The text of a quoted value whose opening quote is at `p`, with its escapes undone; undefined when it does not close. */
+function quotedAt(l: string, p: number): string | undefined {
+  if (l[p] !== '"') return undefined;
+  let out = "";
+  for (let i = p + 1; i < l.length; i++) {
+    const ch = l[i] as string;
+    if (ch === "\\") {
+      out += l[i + 1] ?? "";
+      i++;
+    } else if (ch === '"') return out;
+    else out += ch;
+  }
+  return undefined;
+}
+
+/**
+ * The fields the agent's compact view shows with a value, as [handle, value], read from its text alone (not
+ * through record/screen.ts, whose reading the check tests):
+ *   SAP GUI scripting, Web GUI   txtKUAGV-KUNNR  field  Sold-To Party = "1000"  (read-only)
+ *   DIAG                         r3  Sold-To Party  KUAGV-KUNNR@20="1000"  ZX-A@40=[typed]   (several on a row)
+ *   Fiori                        Input #soldTo "Sold-To Party": "1000" (read-only)
+ */
+export function shownFields(view: string): [string, string][] {
+  const out: [string, string][] = [];
+  for (const l of view.split("\n")) {
+    const sg = /^(\S+) {2}field {2}/.exec(l);
+    if (sg) {
+      const at = l.indexOf('= "', sg[0].length);
+      const v = at < 0 ? undefined : quotedAt(l, at + 2);
+      if (v) out.push([sg[1] as string, v]);
+    } else if (/^r\d+ {2}/.test(l) && !/^r\d+ {2}(?:table|list|grid|tree) /.test(l)) {
+      // Each "NAME@col=" on the row: the name runs back from "@" to a space, the column is digits.
+      for (let at = l.indexOf("@"); at >= 0; at = l.indexOf("@", at + 1)) {
+        const start = l.lastIndexOf(" ", at) + 1;
+        let p = at + 1;
+        while (p < l.length && l[p] !== undefined && /\d/.test(l[p] as string)) p++;
+        if (p === at + 1 || l[p] !== "=" || start === at) continue;
+        const name = l.slice(start, at);
+        const close = l.indexOf("]", p + 1);
+        const v = l[p + 1] === "[" ? (close < 0 ? undefined : l.slice(p + 2, close)) : quotedAt(l, p + 1);
+        if (v) out.push([name, v]);
+      }
+    } else {
+      const fi = /^\s*[\w.]+ #(\S+) /.exec(l);
+      const at = fi ? l.indexOf('": "', fi[0].length) : -1;
+      const v = at < 0 ? undefined : quotedAt(l, at + 3);
+      if (fi && v) out.push([fi[1] as string, v]);
+    }
+  }
+  return out;
+}
 
 /**
  * The smoke checks, on whatever screen the session shows: reads only, and one rating (assess sends nothing).
@@ -124,22 +184,20 @@ export async function smoke(sap: Sap): Promise<Smoke[]> {
   const screen = await sap.screen();
   out.push({ check: "the screen says where it is", status: screen.transaction ? "ok" : "fail", detail: `transaction ${screen.transaction ?? "?"}, title ${screen.title ?? "?"}` });
 
-  // Fields: each value the SDK reads is the one on the field's line of the compact view.
-  const lines = view.split("\n");
+  // Fields: each field the compact view shows with a value, read through the SDK, gives that value; one the SDK
+  // does not find, or reads empty, is misread too.
+  const shown = shownFields(view).slice(0, 30);
   const misread: string[] = [];
-  let compared = 0;
-  for (const f of screen.controls.filter((c) => c.type === "field" && c.value && !/\[\d+(?:,\d+)?\]$/.test(c.id)).slice(0, 30)) {
-    const handle = f.id.slice(f.id.lastIndexOf("/") + 1);
-    const on = lines.filter((l) => l.includes(handle));
-    if (!on.length) continue;
-    compared++;
-    const value = (await sap.field(f.id).state()).value ?? "";
-    if (!on.some((l) => shownAs(value).some((v) => l.includes(v)))) misread.push(`${f.id} read "${value}"`);
+  for (const [handle, want] of shown) {
+    // The compact view cuts an id to a handle: the SDK's id for it is the one id that is it or ends with it.
+    const ids = screen.controls.filter((c) => c.id === handle || c.id.endsWith(`/${handle}`)).map((c) => c.id);
+    const st = await sap.field(ids.length === 1 ? (ids[0] as string) : handle).state();
+    if (!st.found || st.value !== want) misread.push(`${handle} shows "${want}", the SDK ${st.found ? `read "${st.value ?? ""}"` : "found no such field"}`);
   }
   out.push({
     check: READ_CHECKS[0] as string,
-    status: compared === 0 ? "not run" : misread.length ? "fail" : "ok",
-    detail: compared === 0 ? "no field with a value that the SDK and the compact view both show (on Fiori the SDK reads none: backlog L3)" : `${compared - misread.length} of ${compared} as shown${misread.length ? `; not: ${misread.join(", ")}` : ""}`,
+    status: shown.length === 0 ? "not run" : misread.length ? "fail" : "ok",
+    detail: shown.length === 0 ? "no field with a value in the compact view" : `${shown.length - misread.length} of ${shown.length} as shown${misread.length ? `; not: ${misread.slice(0, 10).join("; ")}` : ""}`,
   });
 
   // A table: rows when it has some, and each cell the full view lists (a cell control) among the cells read.

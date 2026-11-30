@@ -70,6 +70,30 @@ describe("Fiori: draft versus commit", () => {
   });
 });
 
+describe("Fiori: a table whose binding gives no length", () => {
+  test("its rows read for a range, and its row count is said to be unknown, not 0 (round 2 of #55)", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    o.world.unbound = true;
+    o.world.draw();
+    const sap = await connect({ surfaces: [surfaceOf("fiori", o)], env: {}, timeout: 100 });
+    const grid = sap.grid("items");
+    expect(await grid.rowCount()).toBeUndefined();
+    expect((await grid.state({ from: 0, to: 2 })).rows.map((r) => r.cells)).toEqual(ORDER_EN.display.items.rows);
+    expect(await grid.cell(1, "Quantity")).toBe("1,250.000");
+    for (const n of [0, 3]) await expect(sdkExpect(grid).toHaveRowCount(n, { timeout: 100 })).rejects.toThrow("its row count is not known");
+    await expect(sdkExpect(grid).not.toHaveRowCount(5, { timeout: 100 })).rejects.toThrow("its row count is not known");
+    await sap.close();
+  });
+
+  test("a table that gives its count is counted as before", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const sap = await connect({ surfaces: [surfaceOf("fiori", o)], env: {}, timeout: 100 });
+    await sdkExpect(sap.grid("items")).toHaveRowCount(3, { timeout: 100 });
+    await sdkExpect(sap.grid("items")).not.toHaveRowCount(0, { timeout: 100 });
+    await sap.close();
+  });
+});
+
 describe("Fiori: field assertions", () => {
   const soldTo = ORDER_EN.display.header[1] as { key: string; label: string; value: string };
 

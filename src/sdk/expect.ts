@@ -154,7 +154,15 @@ class GridAssertions {
     return poll(`${this.l}`, name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(range), (s) => s.found && test(s), (s) => (s.found ? describe(s) : "it is not on the screen"));
   }
   toHaveRowCount(n: number, o?: ExpectOptions) {
-    return this.check(`toHaveRowCount(${n})`, (s) => (s.total ?? s.rows.length) === n, (s) => `it has ${s.total ?? s.rows.length} rows`, o);
+    // A table that says no total and gives no rows read alone (a Fiori table whose binding gives no length) has no
+    // known count: the check fails either way, .not too, and says how to read its rows.
+    const unknown = (s: GridState) => s.total === undefined && s.rows.length === 0;
+    return this.check(
+      `toHaveRowCount(${n})`,
+      (s) => (unknown(s) ? this.negate : (s.total ?? s.rows.length) === n),
+      (s) => (unknown(s) ? 'its row count is not known: the table says no total and gives no rows read alone. Read its rows with sap.grid(id).state({ from, to }) or cell(row, col), and count those' : `it has ${s.total ?? s.rows.length} rows`),
+      o,
+    );
   }
   /** Some row read (on screen, or in `rows`) contains the text. */
   toContainText(v: Text, o?: ExpectOptions & { rows?: { from: number; to: number } }) {

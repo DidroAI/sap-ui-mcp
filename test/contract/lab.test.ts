@@ -10,7 +10,7 @@ import { SDK_VERSION } from "../../src/sdk/session.js";
 import { surfaceOf } from "./contract.js";
 import type { Driver, LookOptions } from "../../src/core/types.js";
 import type { Opened } from "./contract.js";
-import { connectOptions, LAB_FILE, type Lab, type LabSystem, labProblems, labText, METHODS, notRecordable, READ_CHECKS, readLab, recordVerified, type Smoke, smoke, writeLab } from "./lab.js";
+import { connectOptions, LAB_FILE, type Lab, type LabSystem, labProblems, labText, METHODS, notRecordable, READ_CHECKS, readLab, recordVerified, shownFields, type Smoke, smoke, writeLab } from "./lab.js";
 import { openDiag } from "./methods/diag.js";
 import { openFiori } from "./methods/fiori.js";
 import { openSapGui } from "./methods/sapgui.js";
@@ -33,10 +33,26 @@ describe("lab manifest", () => {
     expect(problems({ system: "PRD", host: "sap.example" })[0]).toContain("no system names, hosts or users");
     expect(problems({ family: "PRD" })).toEqual(['systems[0].family is not an SAP product and release such as "SAP ECC 6.0" or "SAP S/4HANA 2025"']);
     for (const family of ["SAP PRD sap-prd01.acme-corp.com client 100", "SAP P01 ACME Corp production", "SAP ECC 6.0 PRD"]) expect(problems({ family }).length).toBeGreaterThan(0);
-    for (const layout of ["user JDOE on PRD, sap-prd01.acme-corp.com:3200", "/H/10.1.2.3/S/3200 user JDOE password hunter2", "SAP GUI 8.00 on sapgui.corp.example", "Quartz, client 100", "Belize, port :3200", "10.1.2.3"])
+    for (const layout of [
+      "user JDOE on PRD, sap-prd01.acme-corp.com:3200",
+      "/H/10.1.2.3/S/3200 user JDOE password hunter2",
+      "SAP GUI 8.00 on sapgui.corp.example",
+      "Quartz, client 100",
+      "Belize, port :3200",
+      "10.1.2.3",
+      // Round 2 of #55: a host in a URL or before a path, and a system's id.
+      "Fiori launchpad https://fiori.acme-corp.com/sap/bc/ui2/flp, Horizon",
+      "Fiori launchpad https://fiori.acme-corp.com, Horizon",
+      "Web GUI sap-prd01.acme-corp.com/sap/bc/gui/sap/its/webgui, Belize",
+      "SAP GUI for Windows 8.00, system PRD",
+      "SAP GUI for Windows 8.00 on P01 (ACME Corp)",
+      "SAP GUI for Windows 8.00, PRD",
+    ])
       expect({ layout, refused: problems({ layout }).length > 0 }).toEqual({ layout, refused: true });
     for (const family of ["SAP ECC 6.0", "SAP ECC 6.0 EHP8", "SAP S/4HANA 2025", "SAP S/4HANA 2023 FPS02", "SAP S/4HANA Cloud", "SAP NetWeaver 7.50", "SAP BW/4HANA 2.0"]) expect(problems({ family })).toEqual([]);
-    expect(problems({ layout: "SAP GUI for Windows 8.00, Quartz theme, network reader" })).toEqual([]);
+    for (const layout of ["SAP GUI for Windows 8.00, Quartz theme, network reader", "SAP GUI for HTML, Belize theme", "SAP Fiori launchpad, Horizon theme", "SAP GUI for Java 7.70, Blue Crystal theme", "Fiori launchpad in Chrome, Horizon dark theme"])
+      expect(problems({ layout })).toEqual([]);
+    expect(problems({ layout: "SAP GUI for Windows 8.00 on P01 (ACME Corp)" })[0]).toContain("words that name no front end, theme or version (on, P01, ACME, Corp)");
   });
 
   test("a passing run records the version and the day on its entry, or adds the system", () => {
@@ -82,6 +98,7 @@ describe("lab smoke checks, on the fakes", () => {
     const sap = await sapOn("diag", o);
     const results = await smoke(sap);
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
+    expect(results.find((r) => r.check === READ_CHECKS[0])?.detail).toBe("3 of 3 as shown");
     expect(o.sent()).toEqual([]);
     await sap.close();
   });
@@ -91,8 +108,37 @@ describe("lab smoke checks, on the fakes", () => {
     const sap = await sapOn("sapgui", o, (opt, view) => (opt.compact ? view : view.replace('Sold-To Party = "1000"', 'Sold-To Party = "WRONG"')));
     const field = (await smoke(sap)).find((r) => r.check === READ_CHECKS[0]);
     expect(field).toMatchObject({ status: "fail" });
-    expect(field?.detail).toContain('wnd[0]/usr/txtKUAGV-KUNNR read "WRONG"');
+    expect(field?.detail).toContain('txtKUAGV-KUNNR shows "1000", the SDK read "WRONG"');
     await sap.close();
+  });
+
+  test("a field value the SDK loses fails too: the fields compared are the ones the compact view shows (round 2 of #55)", async () => {
+    const o = await openSapGui(ORDER_EN, "display");
+    const sap = await sapOn("sapgui", o, (opt, view) => (opt.compact ? view : view.replace('Sold-To Party = "1000"', 'Sold-To Party = ""')));
+    const field = (await smoke(sap)).find((r) => r.check === READ_CHECKS[0]);
+    expect(field).toEqual({ check: READ_CHECKS[0] as string, status: "fail", detail: '2 of 3 as shown; not: txtKUAGV-KUNNR shows "1000", the SDK read ""' });
+    await sap.close();
+    // Every value lost: still a failure, not a check that did not run.
+    const all = await openSapGui(ORDER_EN, "display");
+    const none = await sapOn("sapgui", all, (opt, view) => (opt.compact ? view : view.replace(/ = "[^"]*"/g, ' = ""')));
+    expect((await smoke(none)).find((r) => r.check === READ_CHECKS[0])?.status).toBe("fail");
+    await none.close();
+  });
+
+  test("the fields of the compact view are read from its text, on each method's format", () => {
+    expect(shownFields('TRANSACTION VA03\ntxtKUAGV-KUNNR  field  Sold-To Party = "1000"  (read-only)\ntxtX  field  Note = "say \\"hi\\""  (edit)\ntxtE  field  Empty = ""  (edit)')).toEqual([
+      ["txtKUAGV-KUNNR", "1000"],
+      ["txtX", 'say "hi"'],
+    ]);
+    expect(shownFields('r3  Sold-To Party  KUAGV-KUNNR@20="1000"  Name  ZX-NAME@40=[Bolt; M8] (typed, sent with the next Enter)  ZX-E@60=[]\nr8  table TC  1 rows\n  row 0 r10: Item=10')).toEqual([
+      ["KUAGV-KUNNR", "1000"],
+      ["ZX-NAME", "Bolt; M8"],
+    ]);
+    expect(shownFields('PAGE x\nInput #soldTo "Sold-To Party": "1000" (read-only)\nInput #note "Note": (read-only)\n  Button #b "OK"')).toEqual([["soldTo", "1000"]]);
+    // A long hostile line is scanned in linear time.
+    const t0 = performance.now();
+    shownFields(`r1  ${"a@1".repeat(30_000)}`);
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 
   test("a table read with no rows, or with a cell lost, fails (the sap.grid bug this suite found would have)", async () => {
@@ -108,12 +154,13 @@ describe("lab smoke checks, on the fakes", () => {
     await b.close();
   });
 
-  test("on Fiori the read checks do not run (the SDK reads no Fiori controls: backlog L3), so the run is not recorded", async () => {
+  test("on Fiori the field check fails (the SDK reads no Fiori controls: backlog L3), so the run is not recorded", async () => {
     const o = await openFiori(ORDER_EN, "display");
     const sap = await sapOn("fiori", o);
     const results = await smoke(sap);
-    expect(statusOf(results)).toMatchObject({ [READ_CHECKS[0] as string]: "not run", [READ_CHECKS[1] as string]: "not run" });
-    expect(notRecordable(results)).toContain("checks did not run on this screen");
+    expect(statusOf(results)).toMatchObject({ [READ_CHECKS[0] as string]: "fail", [READ_CHECKS[1] as string]: "not run" });
+    expect(results.find((r) => r.check === READ_CHECKS[0])?.detail).toContain('soldTo shows "1000", the SDK found no such field');
+    expect(notRecordable(results)).toContain("checks failed");
     await sap.close();
   });
 });

@@ -17,6 +17,7 @@ import type { DiagTable } from "../../src/diag/index.js";
 import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
+import { parseScreen } from "../../src/record/screen.js";
 import { parseGrid } from "../../src/sdk/locators.js";
 import { webguiSurface } from "../../src/webgui/index.js";
 import { cookieIdentity } from "../../src/webgui/screen.js";
@@ -91,16 +92,37 @@ describe("SDK", () => {
     expect(rows[1]).toEqual(["20", "Nut; M8", "2; Material=X"]);
   });
 
-  test("REG-sdk-1: a hostile head is read in linear time (CodeQL js/polynomial-redos)", () => {
-    const hostile = `r8  table TC  1 rows (1 with data on show), 2 columns: ${"! ".repeat(50_000)}x | ${"!".repeat(100_000)}\n  row 0 r10: ${"! ".repeat(50_000)}`;
+  test("REG-sdk-1: a column whose title another column shares, which the head leaves out, keeps its cells (round 2 of #55)", async () => {
+    // Quantity takes Material's title, and is empty and read-only in the rows on show: the head leaves it out.
+    const { view, rows } = await diagGrid((t) => {
+      Object.assign(col(t, "VBAP-KWMENG"), { title: "Material" });
+      for (const r of t.rows) Object.assign(r.cells[2] ?? {}, { text: "" });
+    });
+    expect(view).toContain("3 columns: Item VBAP-POSNR | Material VBAP-MATNR | (1 more, empty and read-only in the rows on show)\n  row 0 r10: Item=10; Material=M-01\n");
+    expect(rows).toEqual(ROWS.map((r) => r.slice(0, 2)));
+    // The recorder's reader of the DIAG view finds the same cells.
+    const o = await openDiag(ORDER_EN, "display");
+    Object.assign(col(o.world.current.windows[0]?.tables[0] as DiagTable, "VBAP-KWMENG"), { title: "Material" });
+    for (const r of o.world.current.windows[0]?.tables[0]?.rows ?? []) Object.assign(r.cells[2] ?? {}, { text: "" });
+    expect(parseScreen(await o.driver.look({ compact: false })).controls.find((c) => c.id === "VBAP-MATNR[0]")?.value).toBe("M-01");
+  });
+
+  test("REG-sdk-1: a DIAG head is read in linear time (CodeQL js/polynomial-redos: /^(.*?) ?(\\S+)$/ took seconds)", () => {
+    // A long title before the SAP name: the old regex tried every split of it, each running to the end.
+    const hostile = `r8  table TC  1 rows (1 with data on show), 2 columns: ${"!".repeat(100_000)} y | ${"! ".repeat(50_000)}x\n  row 0 r10: ${"! ".repeat(50_000)}`;
     const t0 = performance.now();
     const g = parseGrid(hostile, "TC");
     expect(performance.now() - t0).toBeLessThan(500);
-    expect(g.columns).toEqual(["x", "!".repeat(100_000)]);
-    const fiori = `Table #t ${"(".repeat(50_000)} columns: ${" (".repeat(50_000)}A (1 rows)`;
-    const t1 = performance.now();
-    expect(parseGrid(fiori, "t").total).toBe(1);
-    expect(performance.now() - t1).toBeLessThan(500);
+    expect(g.columns).toEqual(["y", "x"]);
+  });
+
+  test("REG-sdk-2: a Fiori head is read in linear time, with a title of many parentheses and no count", () => {
+    for (const fiori of [`Table #t ${"(".repeat(50_000)} columns: ${" (".repeat(50_000)}A (1 rows)`, `Table #t columns: ${" (".repeat(50_000)}A`]) {
+      const t0 = performance.now();
+      parseGrid(fiori, "t");
+      expect(performance.now() - t0).toBeLessThan(500);
+    }
+    expect(parseGrid(`Table #t columns: ${" (".repeat(5)}A (1 rows)`, "t").total).toBe(1);
   });
 
   test("REG-sdk-2: sap.grid read no rows of a Fiori table, also for a range: cell() said the row was not there (fixed with the contract suite)", () => {

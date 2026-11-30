@@ -201,9 +201,10 @@ export function parseGrid(text: string, id: string): GridState {
     for (const c of cols) {
       columns.push(c.name);
       titles.push(c.title || c.name);
-      // As the view names a column's cells (src/diag/view.ts): by its text when no other column shows it, else
-      // "text(NAME)", "(NAME)" without a text; then the head's whole text (a column without a SAP name).
-      handles.push([c.title && count.get(c.title) === 1 ? c.title : `${c.title}(${c.name})`, c.text]);
+      // As the view names a column's cells (src/diag/view.ts): by its text when no other column of the head shows it,
+      // else "text(NAME)", "(NAME)" without a text. "text(NAME)" is taken too (a longer handle wins where both fit),
+      // and the head's whole text (a column without a SAP name).
+      handles.push([...new Set([c.title && count.get(c.title) === 1 ? c.title : `${c.title}(${c.name})`, `${c.title}(${c.name})`, c.text])]);
     }
   } else if (head === fioriHead) {
     const f = fioriColumns(head);

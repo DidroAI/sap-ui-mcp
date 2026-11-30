@@ -127,13 +127,6 @@ function tableLines(t: DiagTable, maxRows: number, compact = false): string[] {
   const shown = (c: DiagTable["columns"][number]) => one(c.title || c.tooltip || "");
   const count = new Map<string, number>();
   for (const c of columns) count.set(shown(c), (count.get(shown(c)) ?? 0) + 1);
-  // A cell is named by that text; by the SAP name too when the text is not unique (or empty).
-  const handle = (i: number): string => {
-    const c = t.columns[i];
-    if (!c) return String(i);
-    const text = shown(c);
-    return text && count.get(text) === 1 ? text : `${text}(${c.name})`;
-  };
   const filled = t.rows.filter((r) => !r.empty || r.cells.some((c) => c.typed));
   // With rows on show, the head lists the columns that hold something in them or take input there (VA03's item
   // table has 109 columns, most empty and read-only); the others are counted. Without, every column, to type into.
@@ -151,6 +144,16 @@ function tableLines(t: DiagTable, maxRows: number, compact = false): string[] {
   const listed = (filled.length ? columns.filter((c) => holds(c.index) || open(c.index)) : columns).filter((c) => !edge(c));
   const edged = columns.filter(edge);
   const rest = columns.length - listed.length - edged.length;
+  // A cell is named by its column's text in the head; by the SAP name too when another column the head lists shows
+  // the same text, or none. Only listed columns have cells on show, so a reader of the head can tell which it is.
+  const inHead = new Map<string, number>();
+  for (const c of listed) inHead.set(shown(c), (inHead.get(shown(c)) ?? 0) + 1);
+  const handle = (i: number): string => {
+    const c = t.columns[i];
+    if (!c) return String(i);
+    const text = shown(c);
+    return text && inHead.get(text) === 1 ? text : `${text}(${c.name})`;
+  };
   const edgeTitle = (c: DiagTable["columns"][number]) => {
     const title = shown(c);
     return title && count.get(title) === 1 ? title : `${title} ${c.name}`.trim();
