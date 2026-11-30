@@ -58,6 +58,10 @@ describe("the network reader on a machine several people log on to (G3)", () => 
   const rdp: SessionProbe = () => "RDP-Tcp#3";
   const atConsole: SessionProbe = () => "Console";
   const untold: SessionProbe = () => undefined;
+  // SSH, a remote shell or a service: session 0, whose router would serve only other sessions' SAP GUI.
+  const services: SessionProbe = () => "Services";
+  // A disconnected session: tasklist gives it no name.
+  const disconnected: SessionProbe = () => "";
   /** The SAP GUI methods surfacesFromEnv builds on Windows for this session; a router in this process, closed after. */
   const methods = async (env: Record<string, string>, session: SessionProbe) => {
     const all = surfacesFromEnv({ SAP_SURFACES: "sapgui", SAP_DIAG_ROUTER: "process", ...env }, "win32", { session });
@@ -74,8 +78,22 @@ describe("the network reader on a machine several people log on to (G3)", () => 
     expect(await methods(sdkEnv, atConsole)).toEqual(["scripting", "diag"]);
     // Neither Windows nor SESSIONNAME says which session: not started either, and said so.
     expect(await methods(sdkEnv, untold)).toEqual(["scripting"]);
-    expect(diagNotStarted(sdkEnv, { platform: "win32", session: untold })).toContain("a session Windows did not name");
+    expect(diagNotStarted(sdkEnv, { platform: "win32", session: untold })).toContain("a session Windows did not name (tasklist did not answer)");
     expect(diagNotStarted(sdkEnv, { platform: "win32", session: rdp })).toContain("this is a Remote Desktop or Citrix session (RDP-Tcp#3)");
+  });
+
+  test("started over SSH, in a service or in a disconnected session: no reader on its own either, and said why", async () => {
+    // Session 0 has no SAP GUI of its own: a router there would read the SAP GUI of the desktop sessions, maybe other users'.
+    expect(await methods(sdkEnv, services)).toEqual(["scripting"]);
+    expect(diagNotStarted(sdkEnv, { platform: "win32", session: services })).toContain("this is session 0 (Services: SSH, a remote shell or a service)");
+    expect(await methods(sdkEnv, disconnected)).toEqual(["scripting"]);
+    expect(diagNotStarted(sdkEnv, { platform: "win32", session: disconnected })).toContain("this is a disconnected session (tasklist gives it no name)");
+    // A SESSIONNAME of Console left from before does not hide what Windows says now.
+    expect(await methods({ SESSIONNAME: "Console" }, services)).toEqual(["scripting"]);
+    expect(await methods({ SESSIONNAME: "Console" }, disconnected)).toEqual(["scripting"]);
+    // SAP_DIAG_PORT or SAP_GUI_METHOD=diag still start it there.
+    expect(await methods({ ...sdkEnv, SAP_DIAG_PORT: port }, services)).toEqual(["scripting", "diag"]);
+    expect(await methods({ ...sdkEnv, SAP_GUI_METHOD: "diag" }, disconnected)).toEqual(["diag"]);
   });
 
   test("SESSIONNAME counts too: RDP-… or ICA-… is remote without asking, and Console does not hide what Windows says", async () => {
@@ -101,7 +119,7 @@ describe("the network reader on a machine several people log on to (G3)", () => 
 
   test("doctor decides as the server does, for the same session", async () => {
     const notStarted = async (env: Record<string, string>, session: SessionProbe) => (await doctorReport([scripting], "0.0.0", "win32", 100, { env, session })).text.includes("network reader (DIAG)\n  – not started");
-    for (const session of [rdp, atConsole, untold]) {
+    for (const session of [rdp, atConsole, untold, services, disconnected]) {
       const reads = (await methods(sdkEnv, session)).includes("diag");
       expect(await notStarted(sdkEnv, session)).toBe(!reads);
     }
@@ -115,7 +133,9 @@ describe("the network reader on a machine several people log on to (G3)", () => 
     expect(sessionFromTasklist('"bun.exe","1234","Console","1","41.234 K"', 1234)).toBe("Console");
     expect(sessionFromTasklist('"node.exe","999","RDP-Tcp#3","2","1 K"', 1234)).toBeUndefined();
     expect(sessionFromTasklist("INFO: No tasks are running which match the specified criteria.", 1234)).toBeUndefined();
-    expect(sessionFromTasklist('"node.exe","1234","","3","1 K"', 1234)).toBeUndefined();
+    // A disconnected session has no name: "", which is not "no answer".
+    expect(sessionFromTasklist('"node.exe","1234","","3","1 K"', 1234)).toBe("");
+    expect(sessionFromTasklist('"sshd.exe","1234","Services","0","9 K"', 1234)).toBe("Services");
   });
 
   test.skipIf(process.platform !== "win32")("on Windows, tasklist names this process's session", () => {

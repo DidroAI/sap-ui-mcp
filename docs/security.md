@@ -69,8 +69,8 @@ user's own that the first server needing it starts; it outlives the servers
 so that a logon through it does not drop with a chat. On Windows it listens
 on `127.0.0.1:3298` unless `SAP_GUI_METHOD=scripting`; it accepts
 connections from this machine only, from any user or program on it, and
-relays to the next hop the route request names. On a Remote Desktop or
-Citrix session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag`.
+relays to the next hop the route request names. On a Remote Desktop, Citrix
+or SSH session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag`.
 **Not protected against:** on a machine several people log on to,
 another user's SAP Logon entry routed to `127.0.0.1:3298` reaches whichever
 user's router holds the port, which reads that traffic, logon included.

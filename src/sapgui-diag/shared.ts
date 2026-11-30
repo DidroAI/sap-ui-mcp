@@ -457,11 +457,15 @@ export type SpawnRouter = (address: RouterAddress, env: Env, startedBy: string) 
 /** The router process's entry (built: dist/sapgui-diag/router-main.js). */
 export const ROUTER_MAIN = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./router-main.ts" : "./router-main.js", import.meta.url));
 
-/** Starts `router-main` in the background, detached from this process, in the state directory (it holds no project folder open). */
+/**
+ * Starts `router-main` in the background, detached from this process, in the state directory (it holds no project
+ * folder open). Through a process that exits at once (--detach): the router has no parent, so ending this process's
+ * tree (`taskkill /T`) does not end it.
+ */
 export const spawnRouter: SpawnRouter = (address, env, startedBy) => {
   const log = openSync(address.logFile, "a", 0o600);
   try {
-    const child = spawn(process.execPath, [ROUTER_MAIN, "--started-by", startedBy], {
+    const child = spawn(process.execPath, [ROUTER_MAIN, "--detach", "--started-by", startedBy], {
       cwd: address.stateDir,
       // The router runs in the state directory: a capture folder given relative to here stays here.
       env: { ...process.env, ...env, SAP_DIAG_PORT: String(address.port), ...(env.SAP_DIAG_CAPTURE ? { SAP_DIAG_CAPTURE: resolve(env.SAP_DIAG_CAPTURE) } : {}) } as NodeJS.ProcessEnv,

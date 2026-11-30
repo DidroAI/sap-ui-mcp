@@ -6,7 +6,7 @@
  * starts a new router. SAP and SAP GUI are faked.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -26,6 +26,25 @@ const until = async (ok: () => boolean | Promise<boolean>, ms = 10_000) => {
   }
 };
 const screenMsg = (title: string) => message([...screenHead({ title }), END], { info: 1 });
+
+/** Ends a process and every process under it, as a client that ends its server's tree does (`taskkill /T`, tree-kill): by parent pid. */
+function killTree(pid: number): void {
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true });
+    return;
+  }
+  const under = new Map<number, number[]>();
+  for (const line of spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).stdout.split("\n")) {
+    const [p, parent] = line.trim().split(/\s+/).map(Number);
+    if (p && parent !== undefined) under.set(parent, [...(under.get(parent) ?? []), p]);
+  }
+  const tree = [pid];
+  for (let i = 0; i < tree.length; i++) tree.push(...(under.get(tree[i] as number) ?? []));
+  for (const p of tree)
+    try {
+      process.kill(p, "SIGKILL");
+    } catch {}
+}
 
 async function freePort(): Promise<number> {
   const s = createServer();
@@ -116,10 +135,13 @@ describe("the shared router across processes", () => {
     expect((await status()).pid).toBe(first.pid);
     expect((await status()).clients.map((c) => c.name).sort()).toEqual(["reader process", "test process"]);
 
-    // The owner of today's router would be A: killing A dropped the logon. Now it stays.
-    a.kill("SIGKILL");
-    await new Promise((r) => a.once("exit", r));
+    // The owner of today's router would be A: killing A dropped the logon. Now it stays, even when A's whole
+    // process tree is ended, as some clients end their server's: the router has no parent in it.
+    const exited = new Promise((r) => a.once("exit", r));
+    killTree(a.pid as number);
+    await exited;
     await until(async () => (await status()).clients.length === 1);
+    expect((await status()).pid).toBe(first.pid);
     await sleep(200);
     expect(one.closed()).toBe(false);
     one.sapSide.write(screenMsg("Synthetic Two"));

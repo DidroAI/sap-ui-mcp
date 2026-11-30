@@ -64,7 +64,7 @@ has no server side, and no account.
     `SAP_DIAG_PORT`) and relays SAP GUI's traffic to the next hop the route
     request names, which your SAP Logon entry sets to your SAP system or
     router; any program on this machine can name another. On a Remote
-    Desktop or Citrix session it starts only with `SAP_DIAG_PORT` or
+    Desktop, Citrix or SSH session it starts only with `SAP_DIAG_PORT` or
     `SAP_GUI_METHOD=diag`.
   It sends nothing to Didro or to any other third party.
 - **The only path off your machine is the one you chose.** The server

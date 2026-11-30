@@ -16,7 +16,7 @@ when SAP GUI scripting is off, on your PC or on the SAP system. It reads
 the traffic between SAP GUI and the SAP system (SAP's DIAG protocol), and
 acts with the keyboard and, where SAP GUI has no key, the mouse. On Windows
 it runs next to scripting by default (`SAP_GUI_METHOD` unset, `auto`); you
-only route a connection entry through it. On a Remote Desktop or Citrix
+only route a connection entry through it. On a Remote Desktop, Citrix or SSH
 session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag` (see
 [Limits](#limits)).
 
@@ -43,7 +43,7 @@ belongs to no chat and no server:
 
 - The first reader that needs it starts it: an MCP server, the CLI daemon,
   `doctor`, `sessions`, or `sap-ui-automation diag-router start`. On a
-  Remote Desktop or Citrix session, readers in `auto` start it only with
+  Remote Desktop, Citrix or SSH session, readers in `auto` start it only with
   `SAP_DIAG_PORT` set (see [Limits](#limits)).
 - Every other reader attaches to the router that runs, and reads each
   connection from its logon on. Two chats, or a chat and the agent CLI,
@@ -116,7 +116,7 @@ connection entry whose SAProuter string does not lead on from this router.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `SAP_GUI_METHOD` | `auto` | `auto`: scripting and the network reader both run (on a Remote Desktop or Citrix session, the reader only with `SAP_DIAG_PORT` set); `diag`: the network reader alone; `scripting`: no router |
+| `SAP_GUI_METHOD` | `auto` | `auto`: scripting and the network reader both run (on a Remote Desktop, Citrix or SSH session, the reader only with `SAP_DIAG_PORT` set); `diag`: the network reader alone; `scripting`: no router |
 | `SAP_DIAG_PORT` | `3298` | port of the local SAProuter |
 | `SAP_DIAG_IDLE` | `30` | minutes with no SAP GUI connection and no reader before the router exits; `0`: never |
 | `SAP_DIAG_ROUTER` | `shared` | `process`: the router runs inside the server, and its logons end with it |
@@ -407,8 +407,10 @@ logon go on.
   In `auto`, the router does not start on such a session unless
   `SAP_DIAG_PORT` is set. The server asks Windows which session it runs in
   (`tasklist`), since an MCP client may start it without `SESSIONNAME`;
-  `SESSIONNAME` counts too. A session named `RDP-…` or `ICA-…`, or one that
-  neither names, counts as shared.
+  `SESSIONNAME` counts too. A session named `RDP-…` or `ICA-…`, session 0
+  (`Services`: SSH, a remote shell or a service, which has no SAP GUI of
+  its own), a disconnected session, or one that neither names counts as
+  shared.
 - **The view is bounded by SAP GUI's window.** SAP sends a screen sized to
   the window, so a small window gives a short, narrow view, and lists are
   cut at its width. Maximise SAP GUI.
