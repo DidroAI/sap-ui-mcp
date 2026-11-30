@@ -8,7 +8,7 @@
  * Without SAP_TEST_CHROME the tests are skipped. No SAP data: the page is made up.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type Frame, type Page } from "playwright-core";
 import { ActionError } from "../src/core/types.js";
 import { STILL_WORKING, webguiView } from "../src/webgui/index.js";
 import { act, assess, look, nothingSent, vkey } from "../src/webgui/reader.js";
@@ -531,5 +531,49 @@ describe("an action SAP did not get, once the page is read again (Astra's review
     const v = [HEAD, ...MAIN].join("\n");
     expect(inPageOutcome(v, v)).toBeUndefined();
     expect(inPageOutcome(v, "")).toBeUndefined();
+  });
+});
+
+describe("wake() busy-before-action guard", () => {
+  const fakePage = () => ({
+    on: () => {},
+    isClosed: () => false,
+    setDefaultTimeout: () => {},
+    context: () => ({ newCDPSession: async () => { throw new Error("no cdp"); } }),
+    bringToFront: async () => {},
+  });
+
+  test("a slow initial state check that is never locked does not throw 'SAP was still working'", async () => {
+    const page = fakePage();
+    const frame = {
+      page: () => page,
+      evaluate: async (_fn: unknown, arg?: unknown) => {
+        if (arg !== undefined) {
+          await Bun.sleep(1050);
+          return { busy: false, locked: false, queue: "idle", calm: true };
+        }
+        return false;
+      },
+    };
+    const session = new WebGuiSession(frame as unknown as Frame);
+    await expect(session.wake()).resolves.toBeUndefined();
+  });
+
+  test("a step that stays locked for 1 s and then clears still throws 'SAP was still working'", async () => {
+    const page = fakePage();
+    let unlockedAt = 0;
+    const frame = {
+      page: () => page,
+      evaluate: async (fn: unknown, arg?: unknown) => {
+        if (arg !== undefined) {
+          unlockedAt = Date.now() + 1050;
+          return { busy: true, locked: true, queue: "idle", calm: false };
+        }
+        if (String(fn).includes("bLocked")) return Date.now() < unlockedAt;
+        return false;
+      },
+    };
+    const session = new WebGuiSession(frame as unknown as Frame);
+    await expect(session.wake()).rejects.toThrow(/^SAP was still working on the step before this one; it finished \d\.\d s later/);
   });
 });

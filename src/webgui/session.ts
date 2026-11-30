@@ -747,25 +747,27 @@ export class WebGuiSession {
     this.slow = await this.framesSlow();
     this.quietMs = this.slow ? QUIET_SLOW_MS : QUIET_MS;
     // The step before may still be running (it was given up on, or the user started one): input would be lost.
-    const t0 = Date.now();
     // The same look starts the watch of Web GUI's event queue, before any input of this action.
     let busy = (await this.state(true)).locked === true;
-    for (let i = 0; i < 100 && busy; i++) {
-      await this.pause(100);
-      busy = (await this.locked()) === true;
-    }
     if (busy) {
-      const gone = await this.ended();
-      if (gone) throw new ActionError(endedText(gone));
-      throw new ActionError(
-        "SAP is still working on the step before this one, so nothing was done. Look at the screen again in a moment (sap_look). If it stays like this, the page has lost its connection to SAP: ask the user to reload the tab.",
-      );
+      const t0 = Date.now();
+      for (let i = 0; i < 100 && busy; i++) {
+        await this.pause(100);
+        busy = (await this.locked()) === true;
+      }
+      if (busy) {
+        const gone = await this.ended();
+        if (gone) throw new ActionError(endedText(gone));
+        throw new ActionError(
+          "SAP is still working on the step before this one, so nothing was done. Look at the screen again in a moment (sap_look). If it stays like this, the page has lost its connection to SAP: ask the user to reload the tab.",
+        );
+      }
+      // It ended while this action waited: the screen is not the one the action was chosen on.
+      if (Date.now() - t0 >= BUSY_BEFORE_MS)
+        throw new ActionError(
+          `SAP was still working on the step before this one; it finished ${((Date.now() - t0) / 1000).toFixed(1)} s later, and the screen may have changed since you chose this action. Nothing was done: check the screen, then act again.`,
+        );
     }
-    // It ended while this action waited: the screen is not the one the action was chosen on.
-    if (Date.now() - t0 >= BUSY_BEFORE_MS)
-      throw new ActionError(
-        `SAP was still working on the step before this one; it finished ${((Date.now() - t0) / 1000).toFixed(1)} s later, and the screen may have changed since you chose this action. Nothing was done: check the screen, then act again.`,
-      );
   }
 
   /** Types a command into the command field and sends it. */

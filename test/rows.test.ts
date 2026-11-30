@@ -182,4 +182,11 @@ describe("a column that is not there: the error lists the columns close to it (A
   test("no column close to it: all of them", () => {
     expect(() => onlyColumns(grid, ["XYZ"])).toThrow(`its columns are ${cols.join(" | ")}.`);
   });
+  test("linear time on adversarial long headers (CodeQL js/polynomial-redos)", () => {
+    const n = 20_000;
+    const block = `TRANSACTION X\nWINDOW wnd[0]  "T"\nwnd[0]/usr/cntlG/shell  grid  ${"9".repeat(n)}x; columns: A=One`;
+    const t0 = performance.now();
+    expect(pageOf(block).total).toBeUndefined();
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
 });

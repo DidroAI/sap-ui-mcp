@@ -103,7 +103,7 @@ export function pageOf(block: string, screen?: string, fixedRows?: number): Read
   // Rows of a table control, a list and a tree are counted on the screen: `first` is where the screen starts.
   const first = Number(/\bfirst (\d+)/.exec(head)?.[1] ?? 0);
   const visible = /\bvisible (\d+)/.exec(head)?.[1];
-  const total = Number(/(\d+) (?:rows|lines)\b|\brows (\d+)|of (\d+) \(/.exec(head)?.slice(1).find((x) => x !== undefined) ?? Number.NaN);
+  const total = Number(/\b(\d+) (?:rows|lines)\b|\brows (\d+)|\bof (\d+) \(/.exec(head)?.slice(1).find((x) => x !== undefined) ?? Number.NaN);
   const listed = new Map<number, string>();
   if (kind === "list")
     for (const l of lines.slice(at + 1)) {
@@ -147,7 +147,7 @@ const MAX_PAGES = 60;
  * rows name their cells `Title=value`. Other kinds are left as they are.
  */
 export function onlyColumns(page: Page, cols: string[]): Page {
-  const want = cols.map((c) => c.replace(/^ +| +$/g, "").toLowerCase()).filter(Boolean);
+  const want = cols.map((c) => c.trim().toLowerCase()).filter(Boolean);
   if (!want.length) return page;
   // The columns a missing name is close to (its words in a column's id or title), when there are some: ten
   // "Length" columns say more than all seventy (Astra's review, 2026-11-23).
@@ -161,9 +161,12 @@ export function onlyColumns(page: Page, cols: string[]): Page {
     return m ? { prefix: m[1] ?? "", body: m[2] ?? "" } : undefined;
   };
   if (page.kind === "grid") {
-    const m = /^(.*; columns: )(.*?)(; empty in these rows: .*)?$/.exec(page.head);
-    if (!m) return page;
-    const names = (m[2] ?? "").split(" | ");
+    const colsAt = page.head.indexOf("; columns: ");
+    if (colsAt < 0) return page;
+    const headPrefix = page.head.slice(0, colsAt + 11);
+    const tail = page.head.slice(colsAt + 11);
+    const emptyAt = tail.indexOf("; empty in these rows: ");
+    const names = (emptyAt >= 0 ? tail.slice(0, emptyAt) : tail).split(" | ");
     const keep = names.map((n, i) => ({ n, i })).filter(({ n }) => {
       const [cid = "", title = ""] = n.split("=");
       return want.includes(cid.toLowerCase()) || want.includes(title.toLowerCase());
@@ -174,7 +177,7 @@ export function onlyColumns(page: Page, cols: string[]): Page {
     const lost = missing.length ? `; no column ${missing.join(", ")}: ${near(names, missing)}` : "";
     return {
       ...page,
-      head: `${m[1]}${keep.map(({ n }) => n).join(" | ")}  (${keep.length} of ${names.length} columns${lost})`,
+      head: `${headPrefix}${keep.map(({ n }) => n).join(" | ")}  (${keep.length} of ${names.length} columns${lost})`,
       rows: page.rows.map((r) => {
         const p = split(r.text);
         if (!p) return r;
@@ -526,7 +529,7 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
     at = prior.first;
   }
   // The head says where the table is now.
-  if (table) page = { ...page, head: page.head.replace(/; row 0 here is row \d+ of the table\)$/, ")").replace(/(\(visible [^)]*?)(?:, first \d+)?\)/, (_m, v: string) => `${v}${at ? `, first ${at}` : ""})`) };
+  if (table) page = { ...page, head: page.head.replace(/; row 0 here is row \d+ of the table\)$/, ")").replace(/(\(visible [^()]*?)(?:, first \d+)?\)/, (_m, v: string) => `${v}${at ? `, first ${at}` : ""})`) };
   if (cols?.length) {
     const only = onlyColumns({ ...page, rows: [...got.values()] }, cols);
     page = only;

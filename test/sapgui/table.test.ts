@@ -279,4 +279,12 @@ describe("cell ids", () => {
     expect(tableCell(s, t, 5, "View")).toMatchObject({ cell: { id: `${TBL}/txtMSICHTAUSW-DYTXT[0,3]` } });
     expect(tableColumn(s, t, "view")).toBe(0);
   });
+
+  test("linear time on adversarial long ids (CodeQL js/polynomial-redos)", () => {
+    const n = 20_000;
+    const t0 = performance.now();
+    expect(cellParts(`/${"a".repeat(n)}`)).toBeUndefined();
+    expect(cellParts(`${TBL}/${"a".repeat(n)}[1,2]`)).toEqual({ table: TBL, field: "", col: 1, vrow: 2 });
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
 });

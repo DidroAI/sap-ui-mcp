@@ -22,17 +22,33 @@ const DECIMAL_COMMA = /^-?(?:\d{1,3}(?:[. ]?\d{3})*,\d{1,2}|\d{1,3}(?:\.\d{3})+,
 /** "1,250.00", "0.00"; "9,983.000". */
 const DECIMAL_POINT = /^-?(?:\d{1,3}(?:[, ]?\d{3})*\.\d{1,2}|\d{1,3}(?:,\d{3})+\.\d+)-?$/;
 
+/** Cuts a row's leading `"  row N...: "` (or `"  title N...: "`) prefix in linear time. */
+function rowBody(line: string, withTitle: boolean): string | undefined {
+  const m = (withTitle ? /^\s+(?:row|title) \d+/ : /^\s+row \d+/).exec(line);
+  if (!m) return undefined;
+  const colon = line.indexOf(":", m[0].length);
+  return colon >= 0 && line[colon + 1] === " " ? line.slice(colon + 2) : undefined;
+}
+
+/** Strips a trailing `"  {node ...}"` marker without regex backtracking. */
+function stripNodeSuffix(s: string): string {
+  if (!s.endsWith("}")) return s;
+  const at = s.lastIndexOf("  {node ");
+  return at >= 0 && s.indexOf("}", at + 8) === s.length - 1 ? s.slice(0, at) : s;
+}
+
 /** The values a view shows: what stands in quotes, and the cells of rows (a list's cells without their column in braces). */
 function valuesOf(view: string): string[] {
   const out: string[] = [];
   for (const line of view.split("\n")) {
     if (/^\s+row \d+/.test(line)) {
-      for (const cell of line.replace(/^\s+row \d+[^:]*: /, "").split(/ \| |; /))
+      const body = rowBody(line, false) ?? line;
+      for (const cell of body.split(/ \| |; /))
         out.push(
           cell
             .replace(/^[^=|]*=/, "")
             .replace(/ \{\d+\}$/, "")
-            .replace(/^ +| +$/g, ""),
+            .trim(),
         );
       continue;
     }
@@ -63,7 +79,7 @@ export function decimalOf(view: string): { sign: "," | "."; example: string } | 
  * does not show which one the user has.
  */
 export function notationNote(value: string, view: string): string | undefined {
-  const v = value.replace(/^\s+|\s+$/g, "");
+  const v = value.trim();
   // A number with a point or a comma in it; a date (17.11.2026) is not one.
   if (!/^-?\d[\d.,]*\d-?$/.test(v) || !/[.,]/.test(v) || /^\d{1,2}[./]\d{1,2}[./]\d{2,4}$/.test(v)) return undefined;
   const shown = decimalOf(view);
@@ -119,15 +135,18 @@ function valuesIn(text: string): string[] {
   for (const raw of text.split("\n")) {
     const line = raw.replace(MARK, "");
     for (const m of line.matchAll(/"([^"]*)"/g)) if (m[1]) out.push(m[1]);
-    const row = /^\s+(?:row|title) \d+[^:]*: (.*)$/.exec(line)?.[1] ?? (/^\s+(?:\[[+-]\] )?\S.* \| /.test(line) ? line : undefined);
+    let row = rowBody(line, true);
+    if (row === undefined) {
+      const lead = /^\s+(?:\[[+-]\] )?\S/.exec(line);
+      if (lead && line.indexOf(" | ", lead[0].length) >= 0) row = line;
+    }
     if (row === undefined) continue;
     for (const cell of row.split(/ \| |; /))
       out.push(
-        cell
-          .replace(/^[^=|]*=/, "")
-          .replace(/ {2}\{node [^}]*\}$/, "")
+        stripNodeSuffix(cell.replace(/^[^=|]*=/, ""))
           .replace(/ \{\d+\}$/, "")
-          .replace(/^\s*(?:\[[+-]\] )?|\s+$/g, ""),
+          .replace(/^\s*(?:\[[+-]\] )?/, "")
+          .trimEnd(),
       );
   }
   return out;
