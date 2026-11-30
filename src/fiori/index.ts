@@ -121,14 +121,14 @@ export function fioriSurface(env: Env): Surface {
       // No browser connected (the SAP window is not open yet): nothing to read, and doctor opens nothing.
       if (out.some((c) => !c.ok) || !chromeAttached()) return out;
       try {
+        // The tabs found; none is doctor's route to say (no SAP tab), once.
         const tabs = await fioriTabs(env);
-        out.push({
-          ok: true,
-          check: "Fiori tabs",
-          detail: tabs.length
-            ? tabs.map((t) => `${t.session.where}: UI5 ${t.info.version ?? "not loaded"}${t.info.launchpad ? ", launchpad" : ""}, system ${t.session.system ?? "?"}/${t.session.client ?? "?"}, user ${t.session.user ?? "?"}`).join("; ")
-            : "no Fiori tab now (open the Fiori launchpad or a Fiori app in Chrome)",
-        });
+        if (tabs.length)
+          out.push({
+            ok: true,
+            check: "Fiori tabs",
+            detail: tabs.map((t) => `${t.session.where}: UI5 ${t.info.version ?? "not loaded"}${t.info.launchpad ? ", launchpad" : ""}, system ${t.session.system ?? "?"}/${t.session.client ?? "?"}, user ${t.session.user ?? "?"}`).join("; "),
+          });
       } catch (e) {
         out.push({ ok: false, check: "Fiori tabs", detail: (e as Error).message });
       }

@@ -1,10 +1,16 @@
 /**
- * `doctor`: what the server can reach on this machine, as a short report a
- * person can act on. One block per area (Chrome serves Web GUI and Fiori, so
- * its checks appear once), a mark per check, and the one thing to do when a
- * check fails.
+ * `doctor`: what the server can reach on this machine, as a short report a person or an agent can
+ * act on. One block per area (Chrome serves Web GUI and Fiori, so its checks appear once), one line
+ * per check (✓ passed, ✗ failed, – not checked), and under a failed one its fix after a →. Then the
+ * routes (src/cli/route.ts): how far each is from a first verified read of the SAP screen, with its
+ * one next action after a → (the fix of the check that holds it is said there, not twice), and the
+ * write mode of this shell. Nothing is wrapped: one line per item, paths under the home folder as ~.
+ * The last line starts with "Ready." once a route has read a screen, else "Not ready yet:" (agents
+ * and the docs wait for it).
  */
+import { homedir } from "node:os";
 import type { DoctorCheck, Surface } from "../core/types.js";
+import { probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMode, writesBlock } from "./route.js";
 
 const AREAS: Record<string, string> = {
   webgui: "Chrome: Web GUI and Fiori",
@@ -13,40 +19,51 @@ const AREAS: Record<string, string> = {
   "sapgui (diag)": "SAP GUI for Windows: network reader (DIAG)",
 };
 
-/** Wraps text to the terminal width, indenting every line. */
-function wrap(text: string, indent: string, width: number): string {
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let line = "";
-  for (const w of words) {
-    if (line && indent.length + line.length + 1 + w.length > width) {
-      lines.push(line);
-      line = w;
-    } else line = line ? `${line} ${w}` : w;
-  }
-  if (line) lines.push(line);
-  return lines.map((l) => indent + l).join("\n");
-}
-
 export interface DoctorReport {
   text: string;
   ok: boolean;
+  /** Each route's stage and next action. */
+  routes: RouteState[];
 }
 
-export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, width = Math.min(process.stdout.columns || 88, 100)): Promise<DoctorReport> {
+export interface DoctorOptions {
+  /** The environment the routes and the write mode are read from. Default: process.env. */
+  env?: Record<string, string | undefined>;
+  /** Passed to each route's probe (tests). */
+  windowStatus?: Parameters<typeof probeRoute>[2]["windowStatus"];
+  /** Shown as ~ in paths. Default: the user's home folder. */
+  home?: string;
+}
+
+/**
+ * The last line once a route has read a screen: the agent may not have the server yet. The user is
+ * logged on by then; how to log on in a headless SAP window is the route's → step before it.
+ */
+const READY = "Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)";
+
+/** `_width`: no longer used (nothing is wrapped); kept for callers. */
+export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, _width?: number, options: DoctorOptions = {}): Promise<DoctorReport> {
+  const env = options.env ?? process.env;
+  const home = options.home ?? homedir();
+  // Either separator: on Windows, a path may come with / (from a setting or another tool) as well as \.
+  const short = (text: string) => (home.length > 1 ? ["/", "\\"].reduce((t, s) => t.split(home + s).join(`~${s}`), text) : text);
   const areas = new Map<string, DoctorCheck[]>();
   const seen = new Set<string>();
+  /** Each surface's checks and the time they took (they reach Chrome or SAP GUI first). */
+  const ran = new Map<Surface, { checks: DoctorCheck[]; ms: number }>();
   for (const s of surfaces) {
     const key = s.method ? `${s.name} (${s.method})` : s.name;
     const area = AREAS[key] ?? key;
     const list = areas.get(area) ?? [];
     areas.set(area, list);
     let checks: DoctorCheck[];
+    const t0 = Date.now();
     try {
       checks = await s.doctor();
     } catch (e) {
       checks = [{ ok: false, check: s.name, detail: (e as Error).message }];
     }
+    ran.set(s, { checks, ms: Date.now() - t0 });
     for (const c of checks) {
       const key = `${area}|${c.check}|${c.detail}`;
       if (seen.has(key)) continue;
@@ -54,6 +71,18 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
       list.push(c);
     }
   }
+
+  // The routes: one real read of the SAP screen each, through the surfaces just checked.
+  const routes: RouteState[] = [];
+  for (const route of routesOf(surfaces, env)) {
+    const mine = surfacesOf(route, surfaces);
+    const checks = mine.flatMap((s) => ran.get(s)?.checks ?? []);
+    const spentMs = mine.reduce((n, s) => n + (ran.get(s)?.ms ?? 0), 0);
+    routes.push(await probeRoute(route, surfaces, { env, checks, spentMs, ...(options.windowStatus ? { windowStatus: options.windowStatus } : {}) }));
+  }
+  // A check that holds a route back: its fix is that route's → step, said there only.
+  const held = new Set(routes.filter((r) => r.stage < 4 && r.check).map((r) => r.check));
+
   const out: string[] = [`sap-ui-automation ${version}`, ""];
   // SAP GUI read both ways (SAP_GUI_METHOD unset): the two are alternatives, one that works is enough.
   const gui = AREAS.sapgui ?? "";
@@ -62,23 +91,28 @@ export async function doctorReport(surfaces: Surface[], version: string, platfor
   const areaOk = (a: string) => (areas.get(a) ?? []).every((c) => c.ok);
   const guiOk = areaOk(gui) || areaOk(diag);
   let ok = true;
+  const shown = new Set<string>();
   for (const [area, checks] of areas) {
-    out.push(area);
-    if (either && (area === gui || area === diag)) {
-      ok &&= guiOk;
-      if (area === diag) out.push(`  ${wrap("Either way of reading SAP GUI is enough; the agent uses the one that sees your session.", "    ", width).slice(4)}`);
-    }
+    out.push(either && area === diag ? `${area}, or scripting above: one is enough` : area);
+    if (either && (area === gui || area === diag)) ok &&= guiOk;
     for (const c of checks) {
       if (!(either && (area === gui || area === diag))) ok &&= c.ok;
-      out.push(`  ${wrap(`${c.ok ? "✓" : "✗"} ${c.check}: ${c.detail}`, "    ", width).slice(4)}`);
-      if (!c.ok && c.fix) out.push(wrap(`→ ${c.fix}`, "    ", width));
+      shown.add(c.check);
+      // – : a check that could not run (another one says why); it still counts as not passed.
+      out.push(`  ${c.ok ? "✓" : c.detail.startsWith("not checked") ? "–" : "✗"} ${c.check}: ${short(c.detail)}`);
+      if (!c.ok && c.fix && !held.has(c.check)) out.push(`    → ${short(c.fix)}`);
     }
     out.push("");
   }
-  if (platform !== "win32" && !areas.has(AREAS.sapgui ?? "")) out.push("SAP GUI for Windows", "  – not checked: it runs only on Windows. On this machine, use Web GUI or Fiori in Chrome.", "");
-  // A headless SAP window (SAP_CHROME_HEADLESS) has no window to log on in: its check says how instead.
-  const headless = [...areas.values()].some((checks) => checks.some((c) => c.check === "SAP window logon"));
-  const logon = headless ? "log on through chrome://inspect, as SAP window logon says" : "log on in the Chrome window the server opens";
-  out.push(ok ? `Ready. Ask your agent to look at your SAP screen; for Web GUI and Fiori, ${logon}. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)` : "Not ready yet: fix the ✗ above, then run doctor again.");
-  return { text: out.join("\n"), ok };
+  if (platform !== "win32" && !areas.has(gui)) out.push(gui, "  – not checked: it runs only on Windows (Web GUI and Fiori work here)", "");
+
+  if (routes.length) out.push(...routeBlock(routes.map((r) => ({ ...r, next: short(r.next), ...(r.found ? { found: short(r.found) } : {}) })), { steps: true, shown }), "");
+  // This process's environment: an agent's MCP entry (or its client) sets its own.
+  const mode = writeMode(env.SAP_WRITE);
+  out.push(...writesBlock([{ label: "this shell", mode: { ...mode, text: `${mode.text}. Each agent's MCP entry sets its own.` } }]), "");
+  const waiting = routes.filter((r) => r.stage < 4).length;
+  if (routes.some((r) => r.stage === 4)) out.push(READY);
+  else if (waiting) out.push(`Not ready yet: do ${waiting > 1 ? "one of the → steps" : "the → step"} above, then run doctor again.`);
+  else out.push(ok ? READY : "Not ready yet: fix the ✗ above, then run doctor again.");
+  return { text: out.join("\n"), ok, routes };
 }

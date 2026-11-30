@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { doctorReport } from "../src/cli/doctor.js";
 import { cmdArg, cmdLine, codexHas, codexTable, launchCommand } from "../src/cli/setup.js";
-import type { Surface } from "../src/core/types.js";
+import { NotOpenYet, type Surface } from "../src/core/types.js";
 
 const surface = (name: "webgui" | "fiori" | "sapgui", checks: Awaited<ReturnType<Surface["doctor"]>>): Surface => ({
   name,
@@ -50,29 +51,91 @@ describe("setup", () => {
 });
 
 describe("doctor report", () => {
-  test("Chrome's checks appear once for Web GUI and Fiori, with the fix", async () => {
+  test("Chrome's checks appear once for Web GUI and Fiori; the fix that holds the route back is its one → step", async () => {
     const chrome = { ok: false, check: "Chrome", detail: "no Chrome with remote debugging allowed is running", fix: "open chrome://inspect" };
-    const r = await doctorReport([surface("webgui", [chrome]), surface("fiori", [chrome])], "0.0.0", "darwin", 100);
+    const r = await doctorReport([surface("webgui", [chrome]), surface("fiori", [chrome])], "0.0.0", "darwin", 100, { env: {} });
     expect(r.ok).toBe(false);
-    expect(r.text.match(/✗ Chrome:/g)?.length).toBe(1);
-    expect(r.text).toContain("→ open chrome://inspect");
-    expect(r.text).toContain("SAP GUI for Windows");
-    expect(r.text).toContain("Not ready yet");
+    expect(r.routes).toEqual([{ route: "launch", label: "SAP window", stage: 1, found: "no Chrome with remote debugging allowed is running", check: "Chrome", next: "Open chrome://inspect." }]);
+    // One line per item, nothing wrapped, the fix said once.
+    expect(r.text).toBe(
+      [
+        "sap-ui-automation 0.0.0",
+        "",
+        "Chrome: Web GUI and Fiori",
+        "  ✗ Chrome: no Chrome with remote debugging allowed is running",
+        "",
+        "SAP GUI for Windows",
+        "  – not checked: it runs only on Windows (Web GUI and Fiori work here)",
+        "",
+        "Route",
+        '  • SAP window  1/4 installed (see "Chrome" above)',
+        "    → Open chrome://inspect.",
+        "",
+        "Writes",
+        "  • this shell  on (default; SAP_WRITE=off for read-only). Each agent's MCP entry sets its own.",
+        "",
+        "Not ready yet: do the → step above, then run doctor again.",
+      ].join("\n"),
+    );
+  });
+  test("a failed check that holds no route back keeps its fix under it; paths in the home folder are shown with ~", async () => {
+    // A home and paths the platform's way (C:\Users\u\… on Windows).
+    const home = process.platform === "win32" ? "C:\\Users\\u" : "/home/u";
+    const checks = [
+      { ok: true, check: "Chrome", detail: `found at ${join(home, "chrome", "chrome")}` },
+      { ok: true, check: "SAP window", detail: `not open (profile ${join(home, ".local", "share", "sap-ui-automation", "chrome")})` },
+      { ok: false, check: "Extension helper", detail: "not installed", fix: "Run x." },
+    ];
+    // The SAP window is not open: discovery would have to open it.
+    const closed = { ...surface("webgui", checks), discover: async () => Promise.reject(new NotOpenYet("The SAP window is not running.")) };
+    const r = await doctorReport([closed], "0.0.0", "linux", 100, { env: {}, home, windowStatus: async () => ({ exe: join(home, "chrome", "chrome") }) });
+    const lines = r.text.split("\n");
+    expect(lines.slice(2, 7)).toEqual([
+      "Chrome: Web GUI and Fiori",
+      `  ✓ Chrome: found at ${join("~", "chrome", "chrome")}`,
+      `  ✓ SAP window: not open (profile ${join("~", ".local", "share", "sap-ui-automation", "chrome")})`,
+      "  ✗ Extension helper: not installed",
+      "    → Run x.",
+    ]);
+    expect(lines.filter((l) => l.startsWith("  • SAP window") || l.startsWith("    → Run npx"))).toEqual(['  • SAP window  1/4 installed (see "SAP window" above)', "    → Run npx -y sap-ui-automation browser: it opens the SAP window."]);
+  });
+  test("~ for the home folder with either separator, wherever doctor runs; not for a path that only starts like it", async () => {
+    const checks = [
+      { ok: true, check: "Chrome", detail: "found at C:\\Users\\u\\chrome\\chrome.exe" },
+      { ok: true, check: "Profile", detail: "C:\\Users\\u/profile, C:\\Users\\u2\\other" },
+    ];
+    const r = await doctorReport([surface("webgui", checks)], "0.0.0", "win32", 100, { env: {}, home: "C:\\Users\\u" });
+    expect(r.text).toContain("\n  ✓ Chrome: found at ~\\chrome\\chrome.exe\n  ✓ Profile: ~/profile, C:\\Users\\u2\\other\n");
   });
   test("SAP GUI read both ways: one that works is enough, either one", async () => {
     const sapgui = (ok: boolean, method?: string) => ({ ...surface("sapgui", [{ ok, check: method ?? "scripting", detail: ok ? "on" : "off" }]), ...(method ? { method } : {}) });
     const scriptingOnly = await doctorReport([sapgui(true), sapgui(false, "diag")], "0.0.0", "win32", 100);
     expect(scriptingOnly.ok).toBe(true);
-    expect(scriptingOnly.text).toContain("SAP GUI for Windows: network reader (DIAG)");
-    expect(scriptingOnly.text).toContain("Either way of reading SAP GUI is enough");
+    expect(scriptingOnly.text).toContain("\nSAP GUI for Windows: network reader (DIAG), or scripting above: one is enough\n  ✗ diag: off\n");
     expect((await doctorReport([sapgui(false), sapgui(true, "diag")], "0.0.0", "win32", 100)).ok).toBe(true);
     expect((await doctorReport([sapgui(false), sapgui(false, "diag")], "0.0.0", "win32", 100)).ok).toBe(false);
     expect((await doctorReport([sapgui(false)], "0.0.0", "win32", 100)).ok).toBe(false);
   });
-  test("all good says Ready", async () => {
-    const r = await doctorReport([surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }])], "0.0.0", "linux", 100);
+  test("a check that could not run is marked –, and still counts as not passed", async () => {
+    const r = await doctorReport([surface("sapgui", [{ ok: false, check: "Scripting is allowed on the SAP system", detail: "not checked (SAP GUI scripting is not reachable)" }])], "0.0.0", "win32", 100, { env: {} });
+    expect(r.text).toContain("\n  – Scripting is allowed on the SAP system: not checked (SAP GUI scripting is not reachable)\n");
+    expect(r.ok).toBe(false);
+  });
+  test("all checks good is not yet a read: the route says how far it is, the write mode of this shell; Not ready yet", async () => {
+    const r = await doctorReport([surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }])], "0.0.0", "linux", 100, { env: {} });
     expect(r.ok).toBe(true);
-    expect(r.text).toContain("Ready.");
+    expect(r.text).not.toContain("Ready.");
+    expect(r.text.split("\n").slice(-8, -1)).toEqual([
+      "Route",
+      "  • SAP window  2/4 waiting for sign-in: no SAP tab in the SAP window",
+      "    → Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on.",
+      "",
+      "Writes",
+      "  • this shell  on (default; SAP_WRITE=off for read-only). Each agent's MCP entry sets its own.",
+      "",
+    ]);
+    // The last line, which agents and the docs wait for: Ready only once a screen was read.
+    expect(r.text.split("\n").at(-1)).toBe("Not ready yet: do the → step above, then run doctor again.");
   });
 });
 
