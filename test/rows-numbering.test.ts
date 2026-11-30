@@ -231,12 +231,15 @@ describe("hints once, counted in what the agent is given (Views.present)", () =>
       legend,
       `  row 0: Material=100-100; PO Quantity=${qty}`,
     ].join("\n");
-  test("the first answer has the columns whole; a diff of the table after it says 'as listed before' (ME21N #18, #19)", () => {
+  test("the first answer has the columns whole; the answer after it does not repeat them (ME21N #18, #19)", () => {
     const views = new Views("diff");
     expect(views.present("s", screen("5"))).toContain(legend);
     const d = views.present("s", screen("6"));
     expect(d).not.toContain(legend);
-    expect(d).toContain("columns: as listed before");
+    // The diff, weighed against the whole view: the changed row under its table.
+    expect(d.split("\n").slice(1)).toEqual(["= tblSAPLMEGUITC_1211  table  rows 15 (visible 8); rows can be selected  (cell id: <id>[col,row], e.g. txtMEPO1211-EBELP[1,0])", "~   row 0: Material=100-100; PO Quantity=6"]);
+    // Whole, it says they are as listed before.
+    expect(views.present("s", screen("7"), true)).toContain("  columns: as listed before");
   });
   test("a session's first answer on a screen has the whole hint, however often the server read the screen before", () => {
     const views = new Views("diff");

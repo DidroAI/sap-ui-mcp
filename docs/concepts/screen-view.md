@@ -73,7 +73,20 @@ Everything not in the answer is as the agent last saw it.
   is given whole.
 - The whole screen is always sent on a new transaction, a new screen or a
   new popup, and when the changes are not much shorter than it (a diff
-  longer than 60% of the view is not used).
+  longer than 60% of the whole view, or longer than the view it would
+  replace, is not used).
+- An action's answer does not give again what the agent was given on a
+  visit to a screen while it stays the same. On the network reader (DIAG), a
+  table's or a grid's columns and a window's menu, keys and toolbar say
+  `as listed before` (`columns as before` in a diff) when they are the ones
+  given last; another screen, or other ones in between, and they come whole.
+  On Web GUI and SAP GUI scripting, a table's or grid's columns and a list's
+  row hint are said once per visit. `sap_look`, `"full": true` and
+  `SAP_VIEW=full` give the network reader's screen whole, and the CLI's
+  screen files are whole on every surface.
+- The `NUMBERS` line the server adds to an answer that shows an amount is
+  whole the first time in a session, then the notation alone
+  (`NUMBERS 1.234,56  (decimal comma)`) while it stays the same.
 - After a popup closes, the changes are counted from the view the agent got
   before the popup, and the header says so.
 - When the status bar holds an error, a warning or a termination, that is

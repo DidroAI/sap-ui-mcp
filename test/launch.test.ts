@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { chromeDoctor, chromeTabs, disconnectChrome, noSessionHint, openSapWindow } from "../src/browser/chrome.js";
+import { chromeDoctor, chromeTabs, disconnectChrome, noSessionHint, openSapWindow, wantInspect } from "../src/browser/chrome.js";
 import {
   browserMode,
   chromeArgs,
@@ -481,5 +481,34 @@ describe.skipIf(!exe)("a real Chrome", () => {
     const second = await runningSapWindow(profile);
     expect(second).toBeDefined();
     expect(second!.url).not.toBe(first!.url);
+  }, 60_000);
+
+  test("headless with SAP_CHROME_INSPECT: the window's DevTools answer on that port, and the agent is told how the user logs on", async () => {
+    const dir = await tempDir();
+    const profile = join(dir, "chrome");
+    const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const port = probe.port;
+    probe.stop(true);
+    const env = { SAP_CHROME_PATH: exe, SAP_CHROME_PROFILE: profile, SAP_CHROME_HEADLESS: "on", SAP_CHROME_ARGS: "--no-sandbox", SAP_CHROME_INSPECT: String(port) };
+    cleanups.push(async () => {
+      await disconnectChrome();
+      const w = await runningSapWindow(profile);
+      if (!w) return;
+      const b = await chromium.connectOverCDP(w.url, { noDefaults: true, isLocal: true });
+      await (await b.newBrowserCDPSession()).send("Browser.close").catch(() => {});
+      await b.close().catch(() => {});
+      for (let i = 0; i < 50 && (await runningSapWindow(profile)); i++) await Bun.sleep(100);
+    });
+    // The MCP server relays; doctor and one-shot commands do not.
+    wantInspect();
+    await chromeTabs(env);
+    const version = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as Record<string, string>;
+    expect(version["User-Agent"]).toContain("HeadlessChrome");
+    expect(noSessionHint(env)).toContain(`chrome://inspect in their own Chrome, add localhost:${port}`);
+    expect((await chromeDoctor(env)).find((c) => c.check === "SAP window logon")?.ok).toBe(true);
+    // The relay closes with the connection: the window stays.
+    await disconnectChrome();
+    expect(await fetch(`http://127.0.0.1:${port}/json/version`).then(() => "answered", () => "closed")).toBe("closed");
+    expect(await runningSapWindow(profile)).toBeDefined();
   }, 60_000);
 });

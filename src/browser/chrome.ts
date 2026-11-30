@@ -30,13 +30,15 @@
  * user's browser keeps its own settings. We never close the browser: we only
  * disconnect.
  */
+import { lookup } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
-import { connect } from "node:net";
+import { connect, isIP } from "node:net";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { allowedOrigins, classify, originAllowed, originOf, type TabOwner, type TabSigns, tabSigns } from "./classify.js";
-import { browserMode, ensureSapWindow, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
+import { bindRefusal, inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
+import { browserMode, chromeHeadless, ensureSapWindow, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
 import { keepFocused, within } from "./tab.js";
 import type { DoctorCheck } from "../core/types.js";
 
@@ -120,6 +122,31 @@ export interface ChromeEndpoint {
   from: string;
 }
 
+/**
+ * The address to ask Chrome at. Chrome answers on its DevTools port only when
+ * the Host header is an IP address or localhost (a guard against DNS
+ * rebinding): http://host.docker.internal:9222 gets a 500, from a container.
+ * So an http or ws endpoint named by another name is looked up here, and
+ * Chrome is asked at the address. https and wss are left alone: a proxy in
+ * front of Chrome needs its name for TLS.
+ */
+export async function chromeAddress(url: string, resolve: (host: string) => Promise<string> = async (h) => (await lookup(h)).address): Promise<string> {
+  const u = new URL(url);
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (!/^(http|ws):$/.test(u.protocol) || isIP(host) || host === "localhost") return url;
+  let address: string;
+  try {
+    address = await resolve(host);
+  } catch {
+    throw new Error(
+      `SAP_CHROME_CDP names ${host}, which does not resolve here.${host === "host.docker.internal" ? " On Linux, where Docker does not define that name and Chrome listens on 127.0.0.1 only, start the container with --network host and use http://127.0.0.1:<port> instead." : ""}`,
+    );
+  }
+  u.hostname = isIP(address) === 6 ? `[${address}]` : address;
+  // URL writes a bare origin with a "/": leave it out again when that is all there is after the port.
+  return u.pathname === "/" && !u.search && !u.hash && !url.endsWith("/") ? u.href.slice(0, -1) : u.href;
+}
+
 /** The explicit endpoint, when SAP_CHROME_CDP is set. */
 function explicitEndpoint(env: Env): ChromeEndpoint | undefined {
   const explicit = env.SAP_CHROME_CDP?.trim();
@@ -188,8 +215,8 @@ interface Connection {
   browser: Browser;
   endpoint: ChromeEndpoint;
   key: string;
-  /** Set when this is the SAP window the server starts itself (SAP_BROWSER=launch): its profile directory. */
-  sapWindow?: { profileDir: string; launched: boolean };
+  /** Set when this is the SAP window the server starts itself (SAP_BROWSER=launch): its profile directory and DevTools port. */
+  sapWindow?: { profileDir: string; launched: boolean; port: number };
 }
 
 /** Is the SAP window used: launch mode, and no endpoint named in SAP_CHROME_CDP? */
@@ -258,16 +285,22 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
       return c;
     } catch (e) {
       // The extension relay's CDP path is its secret: Playwright's errors repeat the URL.
-      errors.push(`${endpoint.from}: ${(e as Error).message.split("\n")[0]?.replace(/\/cdp\/[0-9a-f]+/g, "/cdp/…")}`);
+      const code = ((e as Error).cause as NodeJS.ErrnoException | undefined)?.code;
+      errors.push(`${endpoint.from}: ${(e as Error).message.split("\n")[0]?.replace(/\/cdp\/[0-9a-f]+/g, "/cdp/…")}${code ? ` (${code})` : ""}`);
       return undefined;
     }
   };
   // 1. The endpoint the user named; nothing else is tried then.
   const explicit = explicitEndpoint(env);
   if (explicit) {
-    const c = await attach(explicit);
+    const c = await attach({ ...explicit, url: await chromeAddress(explicit.url) });
     if (c) return c;
-    throw new Error(`No Chrome answers at SAP_CHROME_CDP=${explicit.url} (${errors.join("; ")}).`);
+    // Chrome's DevTools port listens on 127.0.0.1 of its own machine: at another address nothing answers (refused, or
+    // a firewall's timeout). A Chrome that answered with an HTTP error was reached, so this is not said then.
+    const elsewhere = !isLoopback(new URL(explicit.url).hostname.replace(/^\[|\]$/g, "")) && !errors.some((x) => / answers \d{3}\b/.test(x));
+    throw new Error(
+      `No Chrome answers at SAP_CHROME_CDP=${explicit.url} (${errors.join("; ")}).${elsewhere ? " Chrome's DevTools port listens on 127.0.0.1 of its own machine only: from a container, use host.docker.internal on Docker Desktop, or --network host and http://127.0.0.1:<port> on Linux." : ""}`,
+    );
   }
   // >>> SAP_BROWSER=extension: the extension's relay is the endpoint (src/browser/extension/); nothing else is tried (SAP_CHROME_CDP wins, as over the other modes).
   if (extensionMode(env)) {
@@ -284,7 +317,8 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
     const window = await ensureSapWindow(env, options.launch === false ? { launch: false } : {});
     const c = await attach({ url: window.url, kind: "sap-window", from: `the SAP window (${window.launched ? "started now" : "already open"}, profile ${window.profileDir})` });
     if (c) {
-      c.sapWindow = { profileDir: window.profileDir, launched: window.launched };
+      c.sapWindow = { profileDir: window.profileDir, launched: window.launched, port: window.port };
+      windowPort = window.port;
       return c;
     }
     throw new Error(`The SAP window runs, but the connection to it failed (${errors.join("; ")}). Close that Chrome window and try again.`);
@@ -306,7 +340,31 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
 /** SAP_BROWSER=extension: Chrome is reached through the sap-ui-automation extension (src/browser/extension/). */
 export const extensionMode = (env: Env): boolean => env.SAP_BROWSER?.trim().toLowerCase() === "extension" && !env.SAP_CHROME_CDP?.trim();
 
+/** The SAP window's DevTools port, as last seen: where SAP_CHROME_INSPECT relays to. */
+let windowPort: number | undefined;
+/** Does this process relay SAP_CHROME_INSPECT? The MCP server and `browser` do; doctor and one-shot commands do not. */
+let inspectWanted = false;
+const inspectReported = new Set<string>();
+
+/** Called by the MCP server and `browser`: while they run, they relay SAP_CHROME_INSPECT to the SAP window (inspect.ts). */
+export function wantInspect(): void {
+  inspectWanted = true;
+}
+
 async function chrome(env: Env, options: OpenOptions = {}): Promise<Connection> {
+  const c = await connected(env, options);
+  if (inspectWanted && c.sapWindow) {
+    const status = await startInspect(env, () => windowPort);
+    // Said once in the client's server log; the agent reads it in noSessionHint.
+    if (status?.error && !inspectReported.has(status.error)) {
+      inspectReported.add(status.error);
+      process.stderr.write(`sap-ui-automation: SAP_CHROME_INSPECT: ${status.error}\n`);
+    }
+  }
+  return c;
+}
+
+async function connected(env: Env, options: OpenOptions = {}): Promise<Connection> {
   const cdp = env.SAP_CHROME_CDP?.trim() ?? "";
   // The key names the browser: the extension, the endpoint, the SAP window of a profile directory, or the everyday Chrome ("").
   const key = cdp || (extensionMode(env) ? "extension|" : browserMode(env) === "launch" ? `launch|${env.SAP_CHROME_PROFILE?.trim() ?? ""}` : "");
@@ -461,10 +519,11 @@ export async function stillOwned(page: Page, owner: Exclude<TabOwner, null>, env
   }
 }
 
-/** Drops the connection. The browser and its tabs stay as they are. */
+/** Drops the connection, and closes SAP_CHROME_INSPECT. The browser and its tabs stay as they are. */
 export async function disconnectChrome(): Promise<void> {
   const c = connection;
   connection = undefined;
+  await stopInspect();
   // On a browser reached with connectOverCDP, close() disconnects; it does not end the browser.
   if (c?.browser.isConnected()) await c.browser.close().catch(() => {});
   // >>> SAP_BROWSER=extension: the relay's port is closed too, so the process can end; also when the attach through it failed.
@@ -511,10 +570,12 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
         const [detail, ...fix] = (status.problem ?? "Google Chrome was not found on this machine.").split(/(?<=\.) /);
         return [{ ok: false, check, detail: (detail ?? "").replace(/\.$/, ""), fix: fix.join(" ") || "Install Google Chrome, or set SAP_CHROME_PATH." }];
       }
+      const logon = headlessLogonCheck(env);
       return [
         { ok: true, check, detail: `found at ${status.exe}` },
         // Not open is no failure: it opens the first time the agent needs SAP (doctor's route says how to open it now).
         { ok: true, check: "SAP window", detail: `not open (profile ${status.profileDir})` },
+        ...(logon ? [logon] : []),
       ];
     }
   }
@@ -551,7 +612,9 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
     ];
   }
   const version = c.browser.version();
-  const out = [{ ok: true, check, detail: `attached to Chrome ${version} through ${c.endpoint.from}` }];
+  const out: DoctorCheck[] = [{ ok: true, check, detail: `attached to Chrome ${version} through ${c.endpoint.from}` }];
+  const logon = c.sapWindow ? headlessLogonCheck(env) : undefined;
+  if (logon) out.push(logon);
   const major = Number(/^(\d+)\./.exec(version)?.[1] ?? NaN);
   if (!c.sapWindow && major < MIN_CHROME_AUTO_CONNECT)
     out.push({
@@ -581,7 +644,61 @@ export function noSessionHint(env: Record<string, string | undefined>): string |
   } catch {
     return undefined;
   }
-  return "The server has a Chrome window open for SAP (the SAP window), and no SAP screen is in it. Ask the user to open their SAP address in that window (Web GUI or the Fiori launchpad) and log on, then call sap_sessions again. This server never logs on.";
+  if (!chromeHeadless(env))
+    return "The server has a Chrome window open for SAP (the SAP window), and no SAP screen is in it. Ask the user to open their SAP address in that window (Web GUI or the Fiori launchpad) and log on, then call sap_sessions again. This server never logs on.";
+  const inspect = inspectStatus();
+  if (inspect?.listening || inspect?.inUse)
+    return `The server's SAP window runs headless (no screen), and no SAP screen is in it. ${howToInspect(inspect.address.port)} Then call sap_sessions again. This server never logs on.`;
+  return `The server's SAP window runs headless (no screen), so nobody can log on in it${inspect?.error ? ` (SAP_CHROME_INSPECT: ${inspect.error})` : ""}. ${NO_INSPECT}`;
+}
+
+const howToInspect = (port: number) =>
+  `Ask the user to open chrome://inspect in their own Chrome, add localhost:${port} (or the host port they published) under Discover network targets if it is not listed, click inspect under the SAP page and log on there.`;
+const NO_INSPECT = "Ask the user to set SAP_CHROME_INSPECT and restart the agent (docs/guides/docker.md), or to set SAP_CHROME_CDP to a Chrome they are logged on in. This server never logs on.";
+
+/**
+ * For the server's instructions: where the user logs on when the SAP window is
+ * headless (SAP_CHROME_HEADLESS=on, as in the Docker image). Undefined when the
+ * window shows, or the server works in another Chrome.
+ */
+export function headlessLogon(env: Env, deps: Parameters<typeof bindRefusal>[1] = {}): string | undefined {
+  try {
+    if (!usesSapWindow(env) || !chromeHeadless(env)) return undefined;
+    const address = inspectAddress(env);
+    const refused = address && bindRefusal(address, deps);
+    if (refused) return `The SAP window runs headless and nobody can log on in it: ${refused} Ask the user to change it and restart the agent. This server never logs on.`;
+    if (address) return `The SAP window runs headless: when SAP shows its logon page, ${howToInspect(address.port).replace(/^Ask/, "ask")}`;
+  } catch {
+    // A wrong value is said by doctor and by the first answer that needs Chrome.
+  }
+  return `The SAP window runs headless and nobody can log on in it. ${NO_INSPECT}`;
+}
+
+/** Doctor's word on how the user logs on in a headless SAP window: through SAP_CHROME_INSPECT. Undefined for a window that shows. */
+export function headlessLogonCheck(env: Env, deps: Parameters<typeof bindRefusal>[1] = {}): DoctorCheck | undefined {
+  if (!chromeHeadless(env)) return undefined;
+  const check = "SAP window logon";
+  let address;
+  try {
+    address = inspectAddress(env);
+  } catch (e) {
+    return { ok: false, check, detail: (e as Error).message.replace(/\.$/, ""), fix: "Set SAP_CHROME_INSPECT=9222, or 0.0.0.0:9222 in a container published with -p 127.0.0.1:9222:9222." };
+  }
+  if (!address)
+    return {
+      ok: false,
+      check,
+      detail: "the SAP window runs headless (SAP_CHROME_HEADLESS=on) and SAP_CHROME_INSPECT is not set: nobody can log on in it",
+      fix: "Set SAP_CHROME_INSPECT (in a container: -e SAP_CHROME_INSPECT=0.0.0.0:9222 -p 127.0.0.1:9222:9222) and log on through chrome://inspect in your Chrome, or set SAP_CHROME_CDP to a Chrome you are logged on in. See docs/guides/docker.md.",
+    };
+  // An address the relay would refuse: said here, before the agent finds nobody can log on.
+  const refused = bindRefusal(address, deps);
+  if (refused) {
+    const [detail, fix] = refused.split(/(?<=\.) (?=Set )/);
+    return { ok: false, check, detail: (detail ?? refused).replace(/\.$/, ""), fix: fix ?? "Set SAP_CHROME_INSPECT=9222." };
+  }
+  // What was found; how to log on there is the route's → step (src/cli/route.ts).
+  return { ok: true, check, detail: `through chrome://inspect at localhost:${address.port} (the window is headless; the MCP server relays it while it runs)` };
 }
 
 export interface OpenedWindow {

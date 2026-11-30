@@ -56,6 +56,11 @@ are looked at; your everyday Chrome is left alone.
 | `SAP_START_URL` | the address a new SAP window opens on |
 | `SAP_CHROME_PROFILE` | another profile folder for the SAP window |
 | `SAP_CHROME_ARGS` | extra Chrome switches, separated by spaces |
+| `SAP_CHROME_HEADLESS` | `on`: the window starts headless, for a machine with no screen |
+| `SAP_CHROME_INSPECT` | the window's DevTools on a port, for `chrome://inspect` in your own Chrome: how you log on in a headless window |
+
+On a server or in a container, with no screen: [Docker](docker.md) shows
+the headless window and how you log on in it.
 
 ## Your Chrome with remote debugging (`attach`)
 
@@ -97,6 +102,12 @@ SAP_CHROME_CDP=http://127.0.0.1:9333 npx -y sap-ui-automation sessions
 
 This is also the way for a Chrome older than 144, which has no switch in
 `chrome://inspect`. Nothing else is tried when `SAP_CHROME_CDP` is set.
+
+Chrome listens on `127.0.0.1` only, and answers only when asked by IP
+address or as `localhost`. An endpoint named by a host name, such as
+`http://host.docker.internal:9333` from a container, is looked up and asked
+at its address. From a container on Linux, use `--network host` and
+`http://127.0.0.1:9333` ([Docker](docker.md#in-your-own-chrome-over-cdp)).
 
 ### Microsoft Edge
 

@@ -35,8 +35,11 @@ export interface DoctorOptions {
   home?: string;
 }
 
-/** The last line once a route has read a screen: the agent may not have the server yet. */
-const READY = "Ready. Ask your agent to look at your SAP screen (no SAP tools in it? npx -y sap-ui-automation setup, then restart it).";
+/**
+ * The last line once a route has read a screen: the agent may not have the server yet. The user is
+ * logged on by then; how to log on in a headless SAP window is the route's → step before it.
+ */
+const READY = "Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)";
 
 /** `_width`: no longer used (nothing is wrapped); kept for callers. */
 export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, _width?: number, options: DoctorOptions = {}): Promise<DoctorReport> {

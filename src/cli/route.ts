@@ -21,7 +21,8 @@
 import { chromeTabs, disconnectChrome, extensionMode } from "../browser/chrome.js";
 import { allowedOrigins, classify, isLaunchpadUrl, originAllowed, tabSigns } from "../browser/classify.js";
 import { STORE_URL } from "../browser/extension/native.js";
-import { browserMode, sapWindowStatus } from "../browser/launch.js";
+import { inspectAddress } from "../browser/inspect.js";
+import { browserMode, chromeHeadless, sapWindowStatus } from "../browser/launch.js";
 import { type Policy, policyFromEnv, systemAllowed } from "../core/guard.js";
 import { type DoctorCheck, NotOpenYet, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen } from "../core/words.js";
@@ -64,8 +65,11 @@ const MAX_READS = 4;
  * and its fix is the next action. Others (the extension's helper, SAP GUI's notices) do not keep a read from working.
  */
 const REACH_CHECKS = new Set(["Chrome", "Chrome extension", "PowerShell may run the host", "PowerShell host", "SAP GUI is running", "Scripting is on in SAP GUI"]);
-/** Checks whose fix is the step to a session the route can see (the extension shows only tabs of the systems it knows). */
-const SIGN_IN_CHECKS = new Set(["SAP systems"]);
+/**
+ * Checks whose fix is the step to a session the route can see: the extension shows only tabs of the
+ * systems it knows; nobody can log on in a headless SAP window without SAP_CHROME_INSPECT.
+ */
+const SIGN_IN_CHECKS = new Set(["SAP systems", "SAP window logon"]);
 /** Checks that say why the sessions could not be listed (the SAP system does not allow scripting). */
 const LIST_CHECKS = new Set(["Scripting is allowed on the SAP system"]);
 const CDP_STEP = "Start the Chrome at SAP_CHROME_CDP with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP.";
@@ -150,8 +154,30 @@ function checkFound(c: DoctorCheck): string {
   return d.replace(/^no, /, "");
 }
 
+/**
+ * A headless SAP window (SAP_CHROME_HEADLESS=on) has no window to log on in: the user logs on through
+ * chrome://inspect, at the port of SAP_CHROME_INSPECT, which the MCP server relays while it runs.
+ */
+function inspectAt(route: RouteId, env: Env): string | undefined {
+  if (route !== "launch") return undefined;
+  try {
+    const a = chromeHeadless(env) ? inspectAddress(env) : undefined;
+    return a ? `localhost:${a.port}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** " through chrome://inspect (…)" for a headless SAP window, else "". */
+const via = (route: RouteId, env: Env) => {
+  const at = inspectAt(route, env);
+  return at ? ` through chrome://inspect (${at}, while the MCP server runs)` : "";
+};
+
 /** Where to log on, by route. */
 function signInStep(route: RouteId, env: Env): string {
+  const at = inspectAt(route, env);
+  if (at) return `While the MCP server runs, open chrome://inspect in your own Chrome, add ${at} (or the host port you published) under Discover network targets, click inspect under the SAP window's page, open your SAP address there and log on.`;
   if (route === "launch") return "Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on.";
   if (route === "attach") return `Open your SAP address (Web GUI or Fiori launchpad) in ${env.SAP_CHROME_CDP?.trim() ? "the Chrome at SAP_CHROME_CDP" : "your Chrome"} and log on.`;
   if (route === "extension") return "Open a SAP system the extension knows in Chrome and log on (to add one: its icon, Add This SAP Page).";
@@ -243,6 +269,8 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
   try {
     policy = policyFromEnv(o.env);
     if (route !== "scripting") browserMode(o.env);
+    // The SAP window's own settings: a headless one needs a valid SAP_CHROME_INSPECT to be logged on in.
+    if (route === "launch" && chromeHeadless(o.env)) inspectAddress(o.env);
   } catch (e) {
     return at(1, sentence(`Fix the setting: ${(e as Error).message}`), "the server does not start with this setting");
   }
@@ -333,8 +361,8 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
       `${unread.info.where}: ${unread.why}`,
     );
   const where = logon?.info.where ?? "a session";
-  if (logon?.ended) return at(2, `Log on to SAP again in ${where} (reload it, or open your SAP address there).`, `${where}: the SAP session ended (logged off or timed out)`);
-  return at(2, route === "scripting" ? `Log on in ${where}, which shows SAP's logon screen.` : `Log on to SAP in ${where}.`, `${where} shows SAP's logon screen`);
+  if (logon?.ended) return at(2, `Log on to SAP again in ${where}${via(route, o.env)} (reload it, or open your SAP address there).`, `${where}: the SAP session ended (logged off or timed out)`);
+  return at(2, route === "scripting" ? `Log on in ${where}, which shows SAP's logon screen.` : `Log on to SAP in ${where}${via(route, o.env)}.`, `${where} shows SAP's logon screen`);
 }
 
 /** The origins of SAP tabs (Web GUI, a launchpad address, a UI5 launchpad) that SAP_ALLOW_ORIGINS leaves out. Opens nothing. */

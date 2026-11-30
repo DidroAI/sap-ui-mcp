@@ -161,6 +161,28 @@ describe("the SAP window (launch)", () => {
   });
 });
 
+describe("a headless SAP window (SAP_CHROME_HEADLESS=on)", () => {
+  const headless = { SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" };
+  test("2 waiting for sign-in: the steps log on through chrome://inspect, at SAP_CHROME_INSPECT's port", async () => {
+    const { webgui, surfaces } = browser();
+    expect((await probe("launch", surfaces, headless)).next).toBe(
+      "While the MCP server runs, open chrome://inspect in your own Chrome, add localhost:9222 (or the host port you published) under Discover network targets, click inspect under the SAP window's page, open your SAP address there and log on.",
+    );
+    webgui.add({ id: "chrome:T1", where: "Chrome tab 'Logon'" }, { view: LOGON });
+    expect((await probe("launch", surfaces, headless)).next).toBe("Log on to SAP in Chrome tab 'Logon' through chrome://inspect (localhost:9222, while the MCP server runs).");
+  });
+  test("without SAP_CHROME_INSPECT nobody can log on: doctor's SAP window logon check is the step", async () => {
+    const { surfaces } = browser();
+    const logon = { ok: false, check: "SAP window logon", detail: "the SAP window runs headless (SAP_CHROME_HEADLESS=on) and SAP_CHROME_INSPECT is not set: nobody can log on in it", fix: "Set SAP_CHROME_INSPECT and log on through chrome://inspect." };
+    expect(await probe("launch", surfaces, { SAP_CHROME_HEADLESS: "on" }, { checks: [logon] })).toMatchObject({ stage: 2, check: "SAP window logon", next: "Set SAP_CHROME_INSPECT and log on through chrome://inspect." });
+  });
+  test("a SAP_CHROME_HEADLESS or SAP_CHROME_INSPECT the server refuses is the step", async () => {
+    const { surfaces } = browser();
+    expect(await probe("launch", surfaces, { SAP_CHROME_HEADLESS: "yes" })).toMatchObject({ stage: 1, next: 'Fix the setting: SAP_CHROME_HEADLESS must be on or off (got "yes").' });
+    expect((await probe("launch", surfaces, { SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "nope" })).next).toStartWith("Fix the setting: SAP_CHROME_INSPECT must be a port");
+  });
+});
+
 describe("your Chrome over CDP (attach)", () => {
   const cdp = { SAP_CHROME_CDP: "http://127.0.0.1:9" };
   test("1 installed: Chrome does not answer; doctor's fix, else the error", async () => {
@@ -371,7 +393,7 @@ describe("doctor", () => {
       "  • this shell  off (SAP_WRITE=off): read-only. Each agent's MCP entry sets its own.",
       "",
       // The last line, which agents and the docs wait for.
-      "Ready. Ask your agent to look at your SAP screen (no SAP tools in it? npx -y sap-ui-automation setup, then restart it).",
+      "Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)",
     ]);
   });
   test("no route read yet: Not ready yet, pointing at the steps; one → per route", async () => {
