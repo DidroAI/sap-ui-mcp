@@ -138,7 +138,11 @@ describe("choosing the agents", () => {
     });
     expect(code).toBe(0);
     expect(out[0]).toBe("Agents found: Codex, Kiro.");
-    expect(out.filter((l) => l.includes("Codex, Kiro"))).toEqual(["Agents found: Codex, Kiro.", "✓ Server and skills  Codex, Kiro"]);
+    expect(out.filter((l) => l.includes("Codex, Kiro"))).toEqual([
+      "Agents found: Codex, Kiro.",
+      "✓ Server and skills  Codex, Kiro",
+      "  • Codex, Kiro  on (default; SAP_WRITE=off for read-only)",
+    ]);
     expect(existsSync(join(home, ".kiro", "settings", "mcp.json"))).toBe(true);
     expect(out).toContain("  1. Restart your agent apps (a new Codex session).");
   });
@@ -472,16 +476,20 @@ describe("the summary", () => {
     many();
     mk(".codeium", "windsurf");
     const r = setup({ dryRun: false, cwd, onPath: none }, {}, "linux", home);
-    expect(r.lines.slice(0, 5)).toEqual([
+    expect(r.lines.slice(0, 7)).toEqual([
       "✓ Server and skills  Codex, Cursor, Windsurf, Copilot CLI, Kiro",
       "✓ Skills only        Roo Code, Crush, Continue, Trae",
       "  Server added for 5 agents",
       `  Skills installed in ${sk(".agents", "skills")}, linked for 6 agents`,
       "",
+      "Writes",
+      // The agents whose entries give the same mode share a row.
+      "  • Codex, Cursor, Windsurf, … (5)  on (default; SAP_WRITE=off for read-only)",
     ]);
     // no per-agent paths, no "Command for MCP clients", no "Needs your attention" when nothing needs it
     expect(r.lines.some((l) => l.includes("config.toml") || l.includes("Command for MCP clients") || l.includes("Needs your attention"))).toBe(false);
-    expect(r.lines.slice(5)).toEqual([
+    expect(r.lines.slice(7)).toEqual([
+      "",
       "Next",
       "  1. Restart your agent apps (a new Codex session; Cursor and Windsurf: reload MCP servers).",
       "  2. Ask your agent to look at your SAP screen. For Web GUI and Fiori, log on once in the Chrome window it opens.",

@@ -239,14 +239,10 @@ export function webguiSurface(env: Record<string, string | undefined>): Surface 
       const checks = await chromeDoctor(env);
       // No browser connected (the SAP window is not open yet): nothing to read, and doctor opens nothing.
       if (checks.some((c) => !c.ok) || !chromeAttached()) return checks;
+      // The tabs found; none is doctor's route to say (no SAP tab), once.
       const found = await discover(env).catch(() => []);
-      checks.push({
-        ok: true,
-        check: "Web GUI",
-        detail: found.length
-          ? found.map((x) => `${x.info.where}: ${x.info.system ?? "?"} (${x.info.client ?? "?"}) ${x.info.transaction ?? ""}`).join("; ")
-          : `no Web GUI tab open (a tab whose address contains ${WEBGUI_PATH})`,
-      });
+      const what = ({ system, client, transaction }: SessionInfo) => [system ? `${system}${client ? ` (${client})` : ""}` : client ? `client ${client}` : "", transaction].filter(Boolean).join(" ") || "no SAP screen";
+      if (found.length) checks.push({ ok: true, check: "Web GUI", detail: found.map((x) => `${x.info.where}: ${what(x.info)}`).join("; ") });
       return checks;
     },
     whenEmpty: () => noSessionHint(env),

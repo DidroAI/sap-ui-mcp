@@ -32,6 +32,15 @@ change the tools or the view format.
 - Workflow saves check SDK types and named inputs before replacing a library
   entry. The new workflow authoring skill shows how to turn a successful run
   into an editable, parameterized test.
+- `doctor` and `setup` end with the route (the SAP window, your Chrome over
+  CDP, the extension, SAP GUI scripting) at one of four stages: installed,
+  waiting for sign-in, attached, or first screen read (a real read that names
+  the transaction and title, with the time it took). Each stage gives one next
+  step. Doctor's last line is `Ready.` once a route has read a screen. Setup
+  shows the write mode each agent's MCP entry gives (`SAP_WRITE`), doctor the
+  one of its shell. `doctor --extension` checks the route `setup --extension`
+  set up. Both print one line per item, nothing wrapped, with the same
+  `Route` and `Writes` blocks; a failed check's fix is said once.
 
 ### Changed
 
@@ -45,6 +54,10 @@ change the tools or the view format.
   refusal say how to allow writes (`on`) or drop the note (`off`).
 - SDK code that passes `onConfirm` or `write: "confirm"` gets an error from
   `connect()` that says what to use instead.
+- `doctor`'s "Scripting is allowed on the SAP system" passes when scripting
+  sees a session on one system, as discovery does, and names the systems
+  where it sees none. SAP GUI's checks answer their name ("SAP GUI is
+  running: no") and put what to do on a `→` line.
 - `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES` also check the transaction a Fiori
   `#Shell-startGUI?sap-ui2-tcode=...` address starts, read decoded and without
   a leading `*`, `/n` or `/o`. An allow list must name both `Shell-startGUI`
