@@ -145,6 +145,12 @@ function foldSideViewers(lines: string[]): string[] {
 /** The read-only values behind a popup that its view keeps. */
 const READ_ONLY_BEHIND = 5;
 
+/** Is this line a non-cell read-only field or dropdown line? Linear-time replacement for regex backtracking. */
+function isReadOnlyFieldOrDropdown(line: string): boolean {
+  const trimmed = line.trimEnd();
+  return trimmed.endsWith("(read-only)") && (trimmed.includes("  field  ") || trimmed.includes("  dropdown  "));
+}
+
 /** Shortens the main window while a popup (wnd[1] and up, or a browser dialog) is open. */
 function trimBehindPopups(lines: string[]): string[] {
   const popup = lines.some((l) => /^WINDOW (wnd\[[1-9]\d*\]|browser)(\s|$)/.test(l));
@@ -165,7 +171,7 @@ function trimBehindPopups(lines: string[]): string[] {
       out.push(l);
       continue;
     }
-    const fixed = behind && / {2}(field|dropdown) {2}.*\(read-only\)\s*$/.test(l) && !CELL.test(l) && ++readOnly > READ_ONLY_BEHIND;
+    const fixed = behind && isReadOnlyFieldOrDropdown(l) && !parseCell(l) && ++readOnly > READ_ONLY_BEHIND;
     if (behind && (fixed || !keepBehind(l))) {
       dropped++;
       continue;
@@ -176,7 +182,70 @@ function trimBehindPopups(lines: string[]): string[] {
   return out;
 }
 
-const CELL = /^(?<tbl>.*\/tbl[^/[]+)\/(?<ctl>[a-z]+)(?<name>[^[\s]+)\[(?<c>\d+),(?<r>\d+)\]\s+(?<rest>.*)$/;
+interface CellMatch {
+  tbl: string;
+  ctl: string;
+  name: string;
+  c: string;
+  r: string;
+  rest: string;
+}
+
+/** Parses a table-control cell line `.../tbl.../<ctl><name>[<c>,<r>]  <rest>` in linear time. */
+function parseCell(line: string): CellMatch | undefined {
+  if (line.includes("\r")) return undefined;
+  const sep = /\]\s+/.exec(line);
+  if (!sep) return undefined;
+  const id = line.slice(0, sep.index + 1);
+  const rest = line.slice(sep.index + sep[0].length);
+  const slash = id.lastIndexOf("/");
+  if (slash < 0) return undefined;
+  const tbl = id.slice(0, slash);
+  const tblSlash = tbl.lastIndexOf("/");
+  if (tblSlash < 0 || !tbl.startsWith("/tbl", tblSlash) || tbl.length <= tblSlash + 4 || tbl.indexOf("[", tblSlash + 4) >= 0) return undefined;
+  const seg = id.slice(slash + 1);
+  const lb = seg.lastIndexOf("[");
+  if (lb <= 0) return undefined;
+  const pos = /^\[(\d+),(\d+)\]$/.exec(seg.slice(lb));
+  if (!pos) return undefined;
+  const base = seg.slice(0, lb);
+  if (/[[\s]/.test(base)) return undefined;
+  const pfx = /^[a-z]+/.exec(base)?.[0];
+  if (!pfx || base.length < 2) return undefined;
+  const splitAt = pfx.length === base.length ? pfx.length - 1 : pfx.length;
+  const ctl = base.slice(0, splitAt);
+  const name = base.slice(splitAt);
+  if (!ctl || !name) return undefined;
+  return { tbl, ctl, name, c: pos[1]!, r: pos[2]!, rest };
+}
+
+/** Splits `<before>  [<count> ]options: <list>` at its first match, in linear time. */
+function splitOptions(s: string): { before: string; count?: number; list: string } | undefined {
+  let from = 0;
+  while (from < s.length) {
+    const at = s.indexOf("options: ", from);
+    if (at < 0) return undefined;
+    if (at >= 2 && s[at - 1] === " " && s[at - 2] === " ") {
+      return { before: s.slice(0, at - 2), list: s.slice(at + 9) };
+    }
+    if (at >= 4 && s[at - 1] === " ") {
+      let d = at - 2;
+      while (d >= 0 && s[d]! >= "0" && s[d]! <= "9") d--;
+      if (d < at - 2 && d >= 1 && s[d] === " " && s[d - 1] === " ") {
+        return { before: s.slice(0, d - 1), count: Number(s.slice(d + 1, at - 1)), list: s.slice(at + 9) };
+      }
+    }
+    from = at + 9;
+  }
+  return undefined;
+}
+
+/** Strips a trailing `"  (...)"` suffix from a button cell label in linear time. */
+function stripTrailingParen(s: string): string {
+  if (!s.endsWith(")")) return s;
+  const at = s.indexOf("  (");
+  return at >= 0 ? s.slice(0, at) : s;
+}
 /** A cell of a classic list: a label, checkbox or field directly in the user area, named by column and line. */
 const LIST_CELL = /^(?<area>wnd\[\d+\]\/usr)\/(?<ctl>lbl|chk|txt|ctxt)\[(?<c>\d+),(?<r>\d+)\]$/;
 /** The id of a control line: everything before the first two spaces. */
@@ -335,12 +404,18 @@ function foldEmptyColumns(lines: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const head = lines[i] ?? "";
-    const m = /^(.*  grid  .*; columns: )(.*)$/.exec(head);
-    if (!m || head.startsWith(" ")) {
+    if (head.startsWith(" ")) {
       out.push(head);
       continue;
     }
-    const cols = (m[2] ?? "").split(" | ");
+    const gridAt = head.indexOf("  grid  ");
+    const colsAt = gridAt >= 0 ? head.indexOf("; columns: ", gridAt + 8) : -1;
+    if (colsAt < 0) {
+      out.push(head);
+      continue;
+    }
+    const headPrefix = head.slice(0, colsAt + 11);
+    const cols = head.slice(colsAt + 11).split(" | ");
     const rows: { prefix: string; cells: string[] }[] = [];
     let j = i + 1;
     for (; j < lines.length; j++) {
@@ -357,7 +432,7 @@ function foldEmptyColumns(lines: string[]): string[] {
     const keep = cols.map((_, c) => c).filter((c) => !empty[c]);
     // Named with their titles: a column that holds nothing here is still a column of the list.
     const gone = cols.filter((_, c) => empty[c]);
-    out.push(`${m[1]}${keep.map((c) => cols[c]).join(" | ")}; empty in these rows: ${gone.join(" | ")}`);
+    out.push(`${headPrefix}${keep.map((c) => cols[c]).join(" | ")}; empty in these rows: ${gone.join(" | ")}`);
     for (const r of rows) out.push(`${r.prefix}${keep.map((c) => r.cells[c]).join(" | ")}`);
     i = j - 1;
   }
@@ -378,12 +453,21 @@ function foldWideGrids(lines: string[], max: number): string[] {
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const head = lines[i] ?? "";
-    const m = /^(\S.*  grid  .*?; columns: )(.*?)((?:; empty in these rows: .*)?)$/.exec(head);
-    if (!m) {
+    if (!head || /^\s/.test(head)) {
       out.push(head);
       continue;
     }
-    const cols = (m[2] ?? "").split(" | ");
+    const gridAt = head.indexOf("  grid  ");
+    const colsAt = gridAt > 0 ? head.indexOf("; columns: ", gridAt + 8) : -1;
+    if (colsAt < 0) {
+      out.push(head);
+      continue;
+    }
+    const headPrefix = head.slice(0, colsAt + 11);
+    const tail = head.slice(colsAt + 11);
+    const emptyAt = tail.indexOf("; empty in these rows: ");
+    const cols = (emptyAt >= 0 ? tail.slice(0, emptyAt) : tail).split(" | ");
+    const emptySuffix = emptyAt >= 0 ? tail.slice(emptyAt) : "";
     const rows: { prefix: string; cells: string[] }[] = [];
     let j = i + 1;
     for (; j < lines.length; j++) {
@@ -399,9 +483,9 @@ function foldWideGrids(lines: string[], max: number): string[] {
     const named = (ids: string[]) => (ids.length > NAMED_LEFT_OUT ? `${ids.slice(0, NAMED_LEFT_OUT).join(", ")}, ... (sap_look full=true with the id names all)` : ids.join(", "));
     const ids = idsOf(cols.slice(max));
     // The columns empty in every row shown, by id too: SE16N on EKPO has some 200.
-    const empty = m[3] ? idsOf(m[3].replace(/^; empty in these rows: /, "").split(" | ")) : [];
+    const empty = emptySuffix ? idsOf(emptySuffix.slice("; empty in these rows: ".length).split(" | ")) : [];
     const emptyPart = empty.length ? `; ${empty.length} columns empty in these rows: ${named(empty)}` : "";
-    out.push(`${m[1]}${cols.slice(0, max).join(" | ")}; ${ids.length} more columns, read with sap_look id and "cols" (ids or titles): ${named(ids)}${emptyPart}`);
+    out.push(`${headPrefix}${cols.slice(0, max).join(" | ")}; ${ids.length} more columns, read with sap_look id and "cols" (ids or titles): ${named(ids)}${emptyPart}`);
     for (const r of rows) out.push(`${r.prefix}${r.cells.slice(0, max).join(" | ")}`);
     i = j - 1;
   }
@@ -457,11 +541,11 @@ export function compact(full: string, options: CompactOptions = {}): string {
   // Button cells by table and column: a column whose buttons all say the same holds an action, not a value.
   const buttonTexts = new Map<string, Set<string>>();
   for (const l of lines) {
-    const g = CELL.exec(l)?.groups;
-    if (!g || !(g.rest ?? "").startsWith("button  ")) continue;
+    const g = parseCell(l);
+    if (!g || !g.rest.startsWith("button  ")) continue;
     const key = `${g.tbl}|${g.c}`;
     if (!buttonTexts.has(key)) buttonTexts.set(key, new Set());
-    buttonTexts.get(key)?.add((g.rest ?? "").slice(8));
+    buttonTexts.get(key)?.add(g.rest.slice(8));
   }
   for (const l of lines) {
     if (!l.startsWith("wnd[")) {
@@ -471,40 +555,48 @@ export function compact(full: string, options: CompactOptions = {}): string {
     const id = idOf(l);
     const rest = l.slice(id.length + 2);
 
-    const g = CELL.exec(l)?.groups;
+    const g = parseCell(l);
     if (g) {
-      const tbl = g.tbl ?? "";
-      const cellRest = g.rest ?? "";
+      const tbl = g.tbl;
+      const cellRest = g.rest;
       const c = Number(g.c);
       const r = Number(g.r);
       const t = tables.get(tbl);
-      const title = t?.titles[c] || (g.name ?? "");
+      const title = t?.titles[c] || g.name;
       // Two columns with one title (a key and its text, both "Country"): each is told apart by its number.
       const col = t && title && t.titles.indexOf(title) !== t.titles.lastIndexOf(title) ? `${title} [col ${c}]` : title;
       let cell: string | null = null;
       let button = false;
       if (cellRest.startsWith("button  ")) {
         button = true;
-        cell = (buttonTexts.get(`${tbl}|${c}`)?.size ?? 0) > 1 ? `${col}=${cellRest.slice(8).replace(/ {2}\(.*\)$/, "")}` : null;
+        cell = (buttonTexts.get(`${tbl}|${c}`)?.size ?? 0) > 1 ? `${col}=${stripTrailingParen(cellRest.slice(8))}` : null;
       } else if (cellRest.startsWith("checkbox") || cellRest.startsWith("radio")) cell = `${col} ${cellRest.includes("[x]") ? "[x]" : "[ ]"}`;
       else if (cellRest.startsWith("label  ")) {
         // A text drawn in a cell (SAP GUI: a GuiLabel): a value like any other.
-        const v = cellRest.slice(7).replace(/^\s+|\s+$/g, "");
+        const v = cellRest.slice(7).trim();
         cell = v ? `${col}=${v}` : null;
-      }
-      else if (cellRest.startsWith("dropdown")) {
+      } else if (cellRest.startsWith("dropdown")) {
         // A dropdown cell: the entry's text, else its key.
-        const v = /= "(.*?)"(.*)$/.exec(cellRest.replace(/ {2}(\d+ )?options: .*$/, "").replace(/\s*\((edit|read-only)\)\s*$/, ""));
-        const text = (v?.[2] ?? "").replace(/^\s+|\s+$/g, "") || v?.[1] || "";
+        let s = (splitOptions(cellRest)?.before ?? cellRest).trimEnd();
+        if (s.endsWith("(edit)")) s = s.slice(0, -6).trimEnd();
+        else if (s.endsWith("(read-only)")) s = s.slice(0, -11).trimEnd();
+        const q0 = s.indexOf('= "');
+        const q1 = q0 >= 0 ? s.indexOf('"', q0 + 3) : -1;
+        const text = q1 >= 0 ? s.slice(q1 + 1).trim() || s.slice(q0 + 3, q1) : "";
         cell = text ? `${col}=${text}` : null;
       } else {
-        const v = /= "(.*)" {2}\((edit|read-only)\)/.exec(cellRest);
-        cell = v?.[1] ? `${col}=${v[1]}` : null;
+        const q0 = cellRest.indexOf('= "');
+        let val = "";
+        if (q0 >= 0) {
+          const end = Math.max(cellRest.lastIndexOf('"  (edit)'), cellRest.lastIndexOf('"  (read-only)'));
+          if (end > q0 + 2) val = cellRest.slice(q0 + 3, end);
+        }
+        cell = val ? `${col}=${val}` : null;
       }
       if (t) {
         let info = t.columns.get(c);
         if (!info) {
-          info = { id: `${g.ctl ?? ""}${g.name ?? ""}`, ro: new Set(), edit: new Set() };
+          info = { id: `${g.ctl}${g.name}`, ro: new Set(), edit: new Set() };
           t.columns.set(c, info);
         }
         if (/\(read-only\)/.test(cellRest)) info.ro.add(r);
@@ -525,13 +617,13 @@ export function compact(full: string, options: CompactOptions = {}): string {
     }
     if (l.includes("  table  rows ")) {
       const titles = l.includes("columns: ")
-        ? (l.split("columns: ")[1] ?? "").split(" | ").map((x) => x.replace(/^ +| +$/g, ""))
+        ? (l.split("columns: ")[1] ?? "").split(" | ").map((x) => x.trim())
         : [];
       const h = short(id);
       // A table control counts its rows on the screen: scrolled, its row 0 is further down the table.
-      const first = Number(/\(visible [^)]*\bfirst (\d+)\)/.exec(l)?.[1] ?? 0);
+      const first = Number(/\(visible [^()]*\bfirst (\d+)\)/.exec(l)?.[1] ?? 0);
       const selected = new Set((/; selected rows ([\d,]+)/.exec(l)?.[1] ?? "").split(",").filter(Boolean).map(Number));
-      const own = (l.split("  table  ")[1] ?? "").replace(/; columns: .*$/, "");
+      const own = (l.split("  table  ")[1] ?? "").split("; columns: ", 1)[0] ?? "";
       const t: Table = {
         id,
         head: `${h}  table  ${own}`,
@@ -563,8 +655,13 @@ export function compact(full: string, options: CompactOptions = {}): string {
         out.push({ list, r });
       }
       let text = rest.replace(/^label {2}/, "");
-      if (rest.startsWith("checkbox  ")) text = rest.slice(10).replace(/\s+$/, "");
-      else if (rest.startsWith("field  ")) text = /= (".*") {2}\((edit|read-only)\)$/.exec(rest)?.[1] ?? rest;
+      if (rest.startsWith("checkbox  ")) text = rest.slice(10).trimEnd();
+      else if (rest.startsWith("field  ")) {
+        const q0 = rest.indexOf('= "');
+        const suffix = rest.endsWith('"  (edit)') ? 9 : rest.endsWith('"  (read-only)') ? 14 : 0;
+        const end = rest.length - suffix + 1;
+        text = q0 >= 0 && suffix > 0 && end >= q0 + 4 ? rest.slice(q0 + 2, end) : rest;
+      }
       line.push({ c: Number(cell.c), text });
       continue;
     }
@@ -577,10 +674,10 @@ export function compact(full: string, options: CompactOptions = {}): string {
     }
 
     if (opt.dropdowns && rest.startsWith("dropdown  ")) {
-      const m = /^(.*?) {2}(\d+ )?options: (.*)$/.exec(rest);
+      const m = splitOptions(rest);
       if (m) {
-        const n = m[2] ? Number(m[2]) : (m[3] ?? "").split(", ").length;
-        out.push(`${short(id)}  ${(m[1] ?? "").replace(/\s+$/, "")}  (${n} options)`);
+        const n = m.count !== undefined ? m.count : m.list.split(", ").length;
+        out.push(`${short(id)}  ${m.before.trimEnd()}  (${n} options)`);
         continue;
       }
     }

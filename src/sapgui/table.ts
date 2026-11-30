@@ -11,13 +11,33 @@
 import { ActionError } from "../core/types.js";
 import type { Control, Screen } from "./facts.js";
 
-const CELL = /^(.*)\/([a-z]+)([^/[\]]*)\[(\d+),(\d+)\]$/;
+/** Parses a table-control cell id `"<table>/<prefix><field>[<col>,<vrow>]"` in linear time. */
+function parseCellId(id: string): { table: string; prefix: string; field: string; col: number; vrow: number } | undefined {
+  const slash = id.lastIndexOf("/");
+  if (slash < 0) return undefined;
+  const seg = id.slice(slash + 1);
+  const lb = seg.lastIndexOf("[");
+  if (lb <= 0) return undefined;
+  const pos = /^\[(\d+),(\d+)\]$/.exec(seg.slice(lb));
+  if (!pos) return undefined;
+  const base = seg.slice(0, lb);
+  if (base.includes("[") || base.includes("]")) return undefined;
+  const pfx = /^[a-z]+/.exec(base);
+  if (!pfx) return undefined;
+  return {
+    table: id.slice(0, slash),
+    prefix: pfx[0],
+    field: base.slice(pfx[0].length),
+    col: Number(pos[1]),
+    vrow: Number(pos[2]),
+  };
+}
 
 /** A cell id's parts: the table it is in, the field, its column and its row on screen. */
 export function cellParts(id: string): { table: string; field: string; col: number; vrow: number } | undefined {
-  const m = CELL.exec(id);
-  if (!m) return undefined;
-  return { table: m[1] as string, field: m[3] as string, col: Number(m[4]), vrow: Number(m[5]) };
+  const p = parseCellId(id);
+  if (!p) return undefined;
+  return { table: p.table, field: p.field, col: p.col, vrow: p.vrow };
 }
 
 /** The cells of a table control in the read. */
@@ -69,8 +89,8 @@ export function tableCell(screen: Screen, table: Control, row: number, col: unkn
   });
   if (!cell) {
     const like = tableCells(screen, table).find((x) => cellParts(x.id)?.col === c);
-    const p = like ? cellParts(like.id) : undefined;
-    throw new ActionError(`row ${row} of ${table.id} has no cell in column ${c} on screen (the row may be empty and closed for input).${p ? ` Its cell id would be ${p.table}/${/\/([a-z]+)[^/]*$/.exec(like!.id)?.[1] ?? ""}${p.field}[${c},${vrow}] (a cell id counts rows on the screen).` : ""}`);
+    const p = like ? parseCellId(like.id) : undefined;
+    throw new ActionError(`row ${row} of ${table.id} has no cell in column ${c} on screen (the row may be empty and closed for input).${p ? ` Its cell id would be ${p.table}/${p.prefix}${p.field}[${c},${vrow}] (a cell id counts rows on the screen).` : ""}`);
   }
   return { cell };
 }

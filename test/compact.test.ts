@@ -405,4 +405,28 @@ describe("compact: what costs much and says little (P9)", () => {
     expect(v).toContain('txtE  field  E = "e"  (edit)');
     expect(v).toContain("4 more lines behind the popup");
   });
+  test("linear time on adversarial long lines (CodeQL js/polynomial-redos)", () => {
+    const n = 20_000;
+    const spaces = " ".repeat(n);
+    const screen = [
+      "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001",
+      'WINDOW wnd[0]  "Order"',
+      `wnd[0]/usr/tblX/${"a".repeat(n)}!  field  = "1"  (read-only)`,
+      `wnd[0]/usr/tblX/a![9,9] ${spaces}\r`,
+      `wnd[0]/usr/tblX/txtA[0,0]  label  ${spaces}x`,
+      `wnd[0]/usr/tblX/cmbA[0,0]  dropdown  ${'= "'.repeat(n / 4)}${spaces}x`,
+      `wnd[0]/usr/tblX/txtB[0,0]  field  ${'= "a'.repeat(n / 4)}x`,
+      `wnd[0]/usr/tblY  table  rows 1 ${"(visible ".repeat(n / 10)}${"; columns: ".repeat(n / 12)} | ${spaces}x`,
+      `wnd[0]/usr/lbl[0,0]  checkbox  ${spaces}x`,
+      `wnd[0]/usr/txt[1,0]  field  ${'= "'.repeat(n / 4)}x`,
+      `wnd[0]/usr/cmbZ  dropdown  ${spaces}  options: a, b`,
+      `wnd[0]/usr/cntlG/shell${"  grid  ".repeat(n / 10)}${"; columns: a".repeat(n / 14)}${"; empty in these rows: ".repeat(n / 25)}`,
+      'WINDOW wnd[1]  "Popup"',
+      "wnd[1]/usr/btnOK  button  OK",
+    ].join("\n");
+    const t0 = performance.now();
+    const out = compact(screen, { maxChars: 0 });
+    expect(out).toContain("WINDOW wnd[1]");
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
 });

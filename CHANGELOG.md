@@ -112,7 +112,6 @@ change the tools or the view format.
 - On every surface, a diff is weighed against the whole view before its
   hints, and is used only when it is also shorter than the view it would
   replace: a hint no longer turns a shorter diff into a whole view.
-
 - The product is now called SAP UI MCP, and the repository is
   DidroAI/sap-ui-mcp. The npm package, the commands, the skills and the MCP
   server id keep the name `sap-ui-automation`, so existing setups keep working.
@@ -141,6 +140,15 @@ change the tools or the view format.
 
 ### Fixed
 
+- Linear-time string parsing in the compact view, decimal-notation parser,
+  row reader and SAP GUI table cell parser (clears all 23 CodeQL
+  `js/polynomial-redos` alerts).
+- Web GUI `wake()` no longer raises `"SAP was still working on the step
+  before this one"` when the initial lock check itself takes over 1 s on a
+  slow host without SAP ever reporting locked.
+- Guard: double-clicking a control that triggers `F2` is rated as key 2 on
+  SAP GUI, Web GUI and DIAG; Fiori `open` decodes escaped intents before
+  checking write risk.
 - `SAP_CHROME_CDP` with a host name (`http://host.docker.internal:9333`):
   Chrome refuses a Host header that is not an IP address or `localhost`, so
   the server looks the name up and asks Chrome at the address. When nothing

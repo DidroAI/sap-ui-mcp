@@ -80,4 +80,17 @@ describe("quantities with three decimals, and tree nodes (MMBE, live 2026-11-25:
     expect(decimalOf(view)?.sign).toBe(",");
     expect(notationIn(view)?.sign).toBe(",");
   });
+  test("linear time on adversarial long lines (CodeQL js/polynomial-redos)", () => {
+    const n = 20_000;
+    const hostile = [
+      `  row 9${"0".repeat(n)}`,
+      `  title 9${"0".repeat(n)}`,
+      `  row 0: ${" ".repeat(n)}x | ${"  {node ".repeat(n / 10)}x`,
+      `  [+] a | ${" ".repeat(n)}x`,
+    ].join("\n");
+    const t0 = performance.now();
+    expect(decimalOf(hostile)).toBeUndefined();
+    expect(hasPointOrComma(hostile)).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
 });
