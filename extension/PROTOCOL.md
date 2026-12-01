@@ -348,8 +348,9 @@ refuses what would reach beyond the shared sites:
   synthetic `Target.detachedFromTarget` on the parent's session.
 - **Cookies and storage:** `Network.getAllCookies`, `clearBrowserCookies`,
   `Page.getCookies`, `CacheStorage.*`, most `Storage.*`; `Network.getCookies`
-  must name `urls`, all allowed; set/delete cookie, `DOMStorage.*`,
-  `IndexedDB.*` only for allowed origins.
+  must name `urls`, all allowed; set/delete cookie only when its `url` and
+  its `domain` (a bare host) are both allowed; `DOMStorage.*`, `IndexedDB.*`
+  only for allowed origins.
 - **Network reads:** the whole `Fetch.*` domain, `Network.loadNetworkResource`,
   request interception, `IO.read`, `replayXHR`. Response bodies, post data and
   resource content only for requests whose URL is allowed; `Network.*` events of

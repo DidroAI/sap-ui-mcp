@@ -21,8 +21,6 @@ export const DENIED_METHODS = new Set([
   "Target.activateTarget",
   "Target.exposeDevToolsProtocol",
   "Target.setRemoteLocations",
-  "Browser.close",
-  "Browser.crash",
   // Browser-wide cookie jars: chrome.debugger allows these on a tab session,
   // and they reach every site's cookies, not just the shared ones.
   "Network.getAllCookies",
@@ -37,7 +35,9 @@ export const DENIED_METHODS = new Set([
   "Network.replayXHR",
   "IO.read",
 ]);
-export const DENIED_PREFIXES = ["Fetch.", "CacheStorage."];
+// Browser.* is browser-wide (permissions, downloads, windows, closing it): Chrome
+// refuses it on a tab session today, and it stays refused here if that changes.
+export const DENIED_PREFIXES = ["Fetch.", "CacheStorage.", "Browser."];
 
 // The Storage domain is mostly browser-wide (shared storage, interest groups,
 // trust tokens, cookies): only these pass, and only for allowed origins.
@@ -66,10 +66,31 @@ export function storageKeyUrl(k) {
   return typeof k === "string" ? k.split("^")[0] : null;
 }
 
+// "sap.example.com" or ".sap.example.com" -> "https://sap.example.com/"; null
+// unless the whole string is a host name.
+export function cookieDomainUrl(d) {
+  if (typeof d !== "string") return null;
+  const host = d.replace(/^\./, "").toLowerCase();
+  try {
+    const u = new URL(`https://${host}/`);
+    return u.hostname === host ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 // Commands that name other sites in their parameters: allowed only when
 // every site they name is allowed. null = a required site is missing.
 export function siteUrls(method, params = {}) {
-  const fromCookie = (c) => [c.url || (c.domain ? `https://${String(c.domain).replace(/^\./, "")}/` : null)];
+  // A cookie's url and its domain each name a site: Chrome sets or deletes the
+  // cookie on the domain whatever the url, so both must be allowed.
+  const fromCookie = (c) => {
+    if (!c || typeof c !== "object") return [null];
+    const urls = [];
+    if (c.url !== undefined) urls.push(typeof c.url === "string" ? c.url : null);
+    if (c.domain !== undefined) urls.push(cookieDomainUrl(c.domain));
+    return urls.length ? urls : [null];
+  };
   const origin = (o) => (typeof o === "string" ? o + "/" : null);
   switch (method) {
     case "Network.getCookies":
@@ -79,7 +100,8 @@ export function siteUrls(method, params = {}) {
     case "Network.deleteCookies":
       return fromCookie(params);
     case "Network.setCookies":
-      return (params.cookies || []).flatMap(fromCookie);
+      return Array.isArray(params.cookies) ? params.cookies.flatMap(fromCookie) : [null];
+    case "Page.deleteCookie":
     case "Page.getResourceContent":
     case "Page.searchInResource":
       return [typeof params.url === "string" ? params.url : null];
