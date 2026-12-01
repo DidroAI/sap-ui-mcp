@@ -12,6 +12,7 @@
  * SAP_BROWSER=extension to its env, in a JSON or TOML file), keeps a .bak copy of a config file
  * it changes (the first one: a later run does not replace it), and with --dry-run only says
  * what it would do. A config it cannot read safely is left alone, with the entry to add by hand.
+ * A config keeps its mode (a new one is 0600), and a link to it stays: the file it points to is written.
  *
  * The output is a short summary, the agents grouped by what they got; --verbose gives one line
  * per agent with its paths. What the user has to do by hand comes under "Needs your attention".
@@ -19,9 +20,9 @@
  * first read of the SAP screen (its one next action is a step under "Next"), and each entry's write mode.
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { type InstallResult, installNativeHost, STORE_URL } from "../browser/extension/native.js";
 import { type Agent, AGENT_IDS, AGENTS, type Ctx, detectAgents, type Env, type McpTarget, selectAgents, sharedSkills } from "./agents.js";
 import { addToGoose, addToJson, type Edit, type EnvEdit, jsonEntry, NAME, OLD_NAMES, setJsonEnv } from "./mcp-config.js";
@@ -123,14 +124,39 @@ function backup(file: string): void {
   if (existsSync(file) && !existsSync(`${file}.bak`)) copyFileSync(file, `${file}.bak`);
 }
 
-/** Writes through a temporary file and a rename, so a crash never leaves half a config. */
+/** The file a config path names: a link (a dotfiles one) is followed, to a file not made yet too. */
+function linkTarget(file: string): string {
+  let p = file;
+  for (let i = 0; i < 40; i++) {
+    try {
+      if (!lstatSync(p).isSymbolicLink()) return p;
+    } catch {
+      return p;
+    }
+    p = resolve(realpathSync(dirname(p)), readlinkSync(p));
+  }
+  throw new Error(`${file} is a link in a loop; point it at a file, then run setup again`);
+}
+
+/**
+ * Writes through a temporary file and a rename, so a crash never leaves half a config. A link is
+ * not replaced: the file it points to is written. That file keeps its mode, and a new one is 0600:
+ * a config can hold other servers' keys.
+ */
 function writeAtomic(file: string, text: string): void {
-  mkdirSync(dirname(file), { recursive: true });
+  const real = linkTarget(file);
+  mkdirSync(dirname(real), { recursive: true });
   backup(file);
-  const tmp = `${file}.${process.pid}.tmp`;
+  const mode = existsSync(real) ? statSync(real).mode & 0o777 : 0o600;
+  const tmp = `${real}.${process.pid}.tmp`;
   try {
-    writeFileSync(tmp, text);
-    renameSync(tmp, file);
+    rmSync(tmp, { force: true });
+    writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
+    // Set, not masked by the umask: the mode the file had. A file system that cannot leaves it 0600.
+    try {
+      chmodSync(tmp, mode);
+    } catch {}
+    renameSync(tmp, real);
   } catch (e) {
     rmSync(tmp, { force: true });
     throw e;

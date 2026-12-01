@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_IDS, AGENTS, type Ctx, detectAgents, selectAgents } from "../src/cli/agents.js";
@@ -329,6 +329,81 @@ describe("the MCP writers", () => {
     setup({ verbose: true, dryRun: false, only: ["goose"], cwd, onPath: none, skills: false }, {}, "linux", home);
     expect(read(join(home, ".config", "goose", "config.yaml"))).toContain("    sap-ui-automation:\n");
     expect(read(join(home, ".config", "goose", "config.yaml.bak"))).toBe(mine);
+  });
+
+  // A config can hold other servers' keys: setup must not make it readable, nor replace a dotfiles link.
+  const unix = process.platform !== "win32";
+  const mode = (p: string) => statSync(p).mode & 0o777;
+  const umask = <T>(mask: number, f: () => T): T => {
+    const was = process.umask(mask);
+    try {
+      return f();
+    } finally {
+      process.umask(was);
+    }
+  };
+
+  test.skipIf(!unix)("a config keeps its mode, its .bak too; a new one is 0600, whatever the umask", () => {
+    mk(".cursor");
+    const cursor = join(home, ".cursor", "mcp.json");
+    writeFileSync(cursor, JSON.stringify({ mcpServers: { github: { command: "gh", env: { TOKEN: "t" } } } }), { mode: 0o600 });
+    chmodSync(cursor, 0o600);
+    const kiro = join(home, ".kiro", "settings", "mcp.json");
+    mk(".kiro", "settings");
+    const r = umask(0o002, () => setup({ dryRun: false, only: ["cursor", "kiro", "codex"], cwd, onPath: none, skills: false }, {}, "linux", home));
+    expect(r.changed).toBe(3);
+    expect(json(cursor).mcpServers.github.env.TOKEN).toBe("t");
+    expect(mode(cursor)).toBe(0o600);
+    expect(mode(`${cursor}.bak`)).toBe(0o600);
+    expect(mode(kiro)).toBe(0o600);
+    expect(mode(join(home, ".codex", "config.toml"))).toBe(0o600);
+    // a looser mode the user chose is kept too, not tightened by a strict umask
+    chmodSync(kiro, 0o644);
+    writeFileSync(kiro, "{}");
+    umask(0o077, () => setup({ dryRun: false, only: ["kiro"], cwd, onPath: none, skills: false }, {}, "linux", home));
+    expect(json(kiro).mcpServers["sap-ui-automation"]).toBeDefined();
+    expect(mode(kiro)).toBe(0o644);
+  });
+
+  test.skipIf(!unix)("a config that is a link stays a link: the file it points to is written, its mode kept", () => {
+    const dots = join(root, "dotfiles");
+    mkdirSync(dots);
+    // Codex: an absolute link; a table added
+    mk(".codex");
+    const codex = join(home, ".codex", "config.toml");
+    const codexReal = join(dots, "config.toml");
+    writeFileSync(codexReal, '[mcp_servers.other]\ncommand = "x"\nenv = { KEY = "secret" }\n', { mode: 0o600 });
+    symlinkSync(codexReal, codex);
+    // Cursor: a relative link to a link; our entry switched to the extension
+    mk(".cursor");
+    const cursor = join(home, ".cursor", "mcp.json");
+    const cursorReal = join(dots, "cursor.json");
+    writeFileSync(cursorReal, JSON.stringify({ mcpServers: { "sap-ui-automation": { command: "npx", args: ["-y", "sap-ui-automation"] } } }), { mode: 0o640 });
+    chmodSync(cursorReal, 0o640);
+    symlinkSync("cursor.json", join(dots, "cursor-link.json"));
+    symlinkSync(join("..", "..", "dotfiles", "cursor-link.json"), cursor);
+    // Kiro: a link to a file not made yet
+    mk(".kiro", "settings");
+    const kiro = join(home, ".kiro", "settings", "mcp.json");
+    const kiroReal = join(dots, "kiro", "mcp.json");
+    symlinkSync(kiroReal, kiro);
+    const r = umask(0o002, () => setup({ dryRun: false, only: ["codex", "cursor", "kiro"], cwd, onPath: none, extension: true, skills: false, installHelper: () => ({ hostDir: "/h", launcher: "/h/x", registered: ["x"] }) }, {}, "linux", home));
+    expect(r.changed).toBe(3);
+    expect(lstatSync(codex).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(codex)).toBe(codexReal);
+    expect(read(codexReal)).toContain("[mcp_servers.sap-ui-automation]");
+    expect(read(codexReal)).toContain('env = { KEY = "secret" }');
+    expect(mode(codexReal)).toBe(0o600);
+    expect(lstatSync(cursor).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(dots, "cursor-link.json")).isSymbolicLink()).toBe(true);
+    expect(json(cursorReal).mcpServers["sap-ui-automation"].env).toEqual({ SAP_BROWSER: "extension" });
+    expect(mode(cursorReal)).toBe(0o640);
+    expect(lstatSync(kiro).isSymbolicLink()).toBe(true);
+    expect(json(kiroReal).mcpServers["sap-ui-automation"]).toBeDefined();
+    expect(mode(kiroReal)).toBe(0o600);
+    // the .bak sits by the path the agent reads; no temporary file is left
+    expect(read(`${codex}.bak`)).toContain("[mcp_servers.other]");
+    expect(readdirSync(dots).filter((n) => n.endsWith(".tmp"))).toEqual([]);
   });
 
   test("Claude Code: claude mcp add, or already there; the old names are flagged", () => {
