@@ -1074,6 +1074,21 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         }
         let j: Awaited<ReturnType<typeof judge>>;
         try {
+          // Each action is judged on the screen it acts on: the first one once SAP is done with a step sent
+          // before the batch (the screen read while it works is the one from before, and changes), the others
+          // after `settled` below. Judged first, a key could pass as Execute and run as Post.
+          if (!before) {
+            const first = await attach(at);
+            driver = first.driver;
+            id = first.info.id;
+            const now = await settled(driver);
+            if (stillWorking(now)) {
+              end = { why: "busy", text: `${what} did not run: SAP is still working on a step sent before it. Look at the screen again in a moment (sap_look), then send the actions`, error: false, next: n };
+              view = now;
+              break;
+            }
+            before = parseScreen(now);
+          }
           // The session the first action ran on is the session of all of them.
           j = await judge(id ?? at, s.action);
         } catch (e) {
@@ -1094,7 +1109,6 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           end = { why: "refused", text: `${what} was refused: ${j.verdict.refused}`, error: true, next: n + 1 };
           break;
         }
-        before ??= parseScreen(await settled(driver));
         // The screen the agent saw when it sent the batch: the one it was last shown, else the one the batch began on.
         if (!start) {
           const seen = views.last(id);

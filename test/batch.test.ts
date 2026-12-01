@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { idOn, MAX_BATCH, parseBatch, shortNote, stopAfter } from "../src/batch.js";
 import { normalizeAction } from "../src/core/action.js";
 import { policyFromEnv } from "../src/core/guard.js";
+import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface } from "../src/core/types.js";
 import { parseTest } from "../src/record/format.js";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { parseScreen } from "../src/record/screen.js";
@@ -372,6 +373,118 @@ describe("a batch and the guard: each action has its own decision", () => {
     expect(t.steps[4]).toMatchObject({ risk: "commit", after: { screen: "100", status: { type: "S" } } });
     const again = await call("sap_replay", { name: "Batch" });
     expect(again.text).toContain("PASS  Batch");
+  });
+});
+
+describe("a batch sent while SAP is still working on a step before it", () => {
+  const head = (n: string) => `TRANSACTION ZA02  PROGRAM SAPMZA02  SCREEN ${n}  SYSTEM ABA (800)`;
+  const LIST = [head("200"), 'WINDOW wnd[0]  "Change Order: Overview"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)"].join("\n");
+  const CHECK = [head("300"), 'WINDOW wnd[0]  "Change Order: Check"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[1]/btn[8]  button  Post (F8)"].join("\n");
+  const NOTE = "NOTE SAP is still working on a step (Web GUI has locked the page until its answer is drawn): this screen is from before that step and will change.";
+  const F8 = { do: "key", key: 8 };
+
+  /** A Web GUI tab where a step sent before the batch still runs: `busy` more reads show the page locked on LIST, then `next`. */
+  class Working implements Surface {
+    readonly name = "webgui" as const;
+    info: SessionInfo = { id: "fake:1", surface: "webgui", system: "ABA", client: "800", where: "fake", transaction: "ZA02", title: "Change Order" };
+    busy = 3;
+    next = CHECK;
+    /** Seconds each read takes, on the clock settled() reads (setSystemTime). */
+    slow = 0;
+    posted = false;
+    acts: string[] = [];
+    /** Actions judged while the page was still locked. */
+    judgedLocked = 0;
+    private shown = () => (this.busy > 0 ? `${LIST}\n${NOTE}` : this.next);
+    driver(): Driver {
+      const self = this;
+      return {
+        get info() {
+          return self.info;
+        },
+        refresh: async () => ({ ...self.info }),
+        valid: async () => true,
+        look: async () => {
+          const v = self.shown();
+          if (self.slow) setSystemTime(new Date(Date.now() + self.slow * 1000));
+          if (self.busy > 0) self.busy--;
+          return v;
+        },
+        assess: async (a: Action): Promise<Assessment> => {
+          const v = self.shown();
+          if (self.busy > 0) self.judgedLocked++;
+          return a.do === "key" && a.key === 8 && v.includes("Post (F8)") ? { risk: "commit", reason: "key 8: Post" } : { risk: "navigate", reason: a.do };
+        },
+        // As Web GUI's wake(): an action sent while the page stays locked is not sent.
+        act: async (a: Action) => {
+          if (self.busy > 0) throw new ActionError("SAP is still working on the step before this one, so nothing was done.");
+          self.acts.push(`${a.do} ${a.key ?? ""}`.trim());
+          if (a.do === "key" && a.key === 8 && self.shown().includes("Post (F8)")) self.posted = true;
+          return "key F8";
+        },
+        screenshot: async () => Buffer.from(""),
+        close: async () => {},
+      };
+    }
+    async discover() {
+      return [{ ...this.info }];
+    }
+    async open() {
+      return this.driver();
+    }
+    async doctor() {
+      return [];
+    }
+  }
+
+  async function working(env: Record<string, string> = {}) {
+    const sap = new Working();
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap] });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const batch = async (actions: unknown[]) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: { actions } })) as { isError?: boolean; content: { text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    return { sap, batch };
+  }
+
+  test("writes off: the first action is judged on the screen it acts on, not the one from before the step", async () => {
+    // Judged on the locked page, F8 is Execute; SAP then draws the screen where F8 is Post.
+    const { sap, batch } = await working();
+    const r = await batch([F8]);
+    expect(r.error).toBe(true);
+    expect(r.text.split("\n")[0]).toStartWith('Ran 0 of 1 actions. Stopped: action 1 ({"do":"key","key":8}) was refused: this action may write to SAP (key 8: Post) and writes are off.');
+    expect(sap.posted).toBe(false);
+    expect(sap.acts).toEqual([]);
+    expect(sap.judgedLocked).toBe(0);
+  });
+
+  test("an action that does not write runs once SAP is done: the batch waits, it does not refuse", async () => {
+    const { sap, batch } = await working();
+    sap.next = LIST.replace("SCREEN 200", "SCREEN 210");
+    const r = await batch([F8]);
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toBe("Ran 1 action.");
+    expect(sap.acts).toEqual(["key 8"]);
+    expect(sap.judgedLocked).toBe(0);
+  });
+
+  test("still working when the wait is over: nothing runs, and the answer says to look again", async () => {
+    const { sap, batch } = await working();
+    sap.busy = 1000;
+    sap.slow = 4;
+    try {
+      const r = await batch([F8, { do: "okcode", value: "/nZA03" }]);
+      expect(r.error).toBe(false);
+      expect(r.text.split("\n")[0]).toBe('Ran 0 of 2 actions. Stopped: action 1 ({"do":"key","key":8}) did not run: SAP is still working on a step sent before it. Look at the screen again in a moment (sap_look), then send the actions. Actions 1 to 2 did not run.');
+      expect(r.text).toContain("NOTE SAP is still working on a step");
+      expect(sap.acts).toEqual([]);
+      expect(sap.judgedLocked).toBe(0);
+    } finally {
+      setSystemTime();
+    }
   });
 });
 
