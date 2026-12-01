@@ -363,6 +363,54 @@ describe("review S1, S9(b), S9(d): what the reader says about buttons, menu butt
   });
 });
 
+describe("review round 2: what the reader says about exports, long questions, search fields and object identifiers", () => {
+  test("a V4 table's Export is a split menu button: its main part, its arrow and the menu button read (live fixtures 015, 020)", () => {
+    const id = "so.manage::SalesOrderList--fe::table::SalesOrderManage::LineItem-export";
+    const menu = new FakeControl({ type: "sap.m.OverflowToolbarMenuButton", id, isA: ["sap.m.MenuButton", "sap.m.OverflowToolbarMenuButton"], props: { text: "Export", buttonMode: "Split", icon: "sap-icon://excel-attachment" }, handlers: { defaultAction: ["_onExport"] } });
+    const split = new FakeControl({ type: "sap.m.SplitButton", id: `${id}-internalSplitBtn`, isA: ["sap.m.SplitButton"], props: { text: "Export" }, parent: menu });
+    const main = new FakeControl({ type: "sap.m.Button", id: `${id}-internalSplitBtn-textButton`, isA: ["sap.m.Button"], props: { icon: "sap-icon://excel-attachment" }, parent: split });
+    const arrow = new FakeControl({ type: "sap.m.Button", id: `${id}-internalSplitBtn-arrowButton`, isA: ["sap.m.Button"], props: { icon: "sap-icon://slim-arrow-down" }, parent: split });
+    split._getArrowButton = () => arrow;
+    installPage([menu, split, main, arrow]);
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    for (const handle of ["LineItem-export", "LineItem-export-internalSplitBtn-textButton", "LineItem-export-internalSplitBtn-arrowButton"]) {
+      const facts = ui5Control({ handle, op: "facts" }).facts as ControlFacts;
+      const a = assessAction({ do: "press", id: handle }, facts, EN);
+      expect([handle, a.risk]).toEqual([handle, "read"]);
+      expect(decide(off, { do: "press", id: handle }, a).run).toBe(true);
+    }
+  });
+  test("a dialog's long text keeps its end: the question mark before the buttons is read", () => {
+    const box = new FakeControl({ type: "sap.m.Dialog", id: "__dialog4", isA: ["sap.m.Dialog"], props: { title: "Assignment" } });
+    const items = Array.from({ length: 12 }, (_, i) => `Order 47${10 + i}, item 10, material MAT-000123, quantity 5 PC.`).join(" ");
+    (box.dom as FakeEl).innerText = `Assignment ${items} Assign these orders to supplier 100? OK Cancel`;
+    const ok = new FakeControl({ type: "sap.m.Button", id: "__button41", isA: ["sap.m.Button"], props: { text: "OK", enabled: true }, parent: box });
+    installPage([box, ok]);
+    const facts = ui5Control({ handle: "__button41", op: "facts" }).facts as ControlFacts;
+    expect(facts.dialog?.text.length).toBeLessThan(420);
+    expect(facts.dialog?.text).toEndWith("supplier 100? OK Cancel");
+    expect(assessControl(facts, EN)).toMatchObject({ risk: "commit", rule: "confirms a question" });
+  });
+  test("a search field by another class name is flagged: set ends with Enter there, which may press the dialog's Delete", () => {
+    const search = new FakeControl({ type: "z.app.ProductSearch", id: "app--productSearch", isA: ["sap.m.SearchField", "sap.m.InputBase"], props: { value: "", enabled: true } });
+    search.dom = new FakeEl("app--productSearch", "input");
+    search.dom.setAttribute("data-sap-ui", "app--productSearch");
+    installPage([search]);
+    const r = ui5Control({ handle: "productSearch", op: "facts" });
+    expect(r.facts?.search).toBe(true);
+    expect(ui5Control({ handle: "productSearch", op: "fill", value: "x" }).enter).toBe(true);
+    const ctx = { ...EN, dialogDefault: button("Delete", { dialog: { type: "sap.m.Dialog", title: "Delete", text: "Delete order 4711?" } }) };
+    expect(assessAction(normalizeAction({ do: "set", id: "productSearch", value: "x" }), r.facts, ctx).risk).toBe("commit");
+  });
+  test("an object identifier's title press handler is read", () => {
+    const oi = new FakeControl({ type: "sap.m.ObjectIdentifier", id: "__identifier3", isA: ["sap.m.ObjectIdentifier"], props: { title: "4711" }, handlers: { titlePress: ["onAssign"] } });
+    installPage([oi]);
+    const facts = ui5Control({ handle: "__identifier3", op: "facts" }).facts as ControlFacts;
+    expect(facts.handlers).toEqual(["onAssign"]);
+    expect(assessControl(facts, EN).risk).toBe("commit");
+  });
+});
+
 export { marked };
 
 describe("FIORI-11: Back never leaves the launchpad", () => {

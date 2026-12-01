@@ -905,6 +905,8 @@ export interface ControlFacts {
   handlers?: string[];
   /** An input of type Password. */
   password?: boolean;
+  /** A sap.m.SearchField, or a subclass: set ends with Enter there (it searches). */
+  search?: boolean;
 }
 
 export interface ControlRequest {
@@ -998,6 +1000,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const icon = prop(c, "icon");
     if (icon) f.icon = String(icon).replace("sap-icon://", "");
     if (isA(c, "sap.m.Button")) f.buttonType = String(prop(c, "type") ?? "");
+    if (isA(c, "sap.m.SearchField")) f.search = true;
     // A menu button, or a button it renders: in Regular mode a press only opens the menu. In Split mode the main
     // part runs the menu button's default action, and only the arrow (of the split button it renders) opens the menu.
     const up: C = c.getParent?.() ?? null;
@@ -1015,10 +1018,12 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (/ValueHelp|valuehelp/.test(t) || /valueHelpDialog|ValueHelpDialog|::FieldValueHelp|-valueHelp/.test(p.getId?.() ?? "")) f.inValueHelp = true;
       if (!f.dialog && (isA(p, "sap.m.Dialog") || isA(p, "sap.m.Popover") || isA(p, "sap.m.ActionSheet") || /Menu$/.test(t))) {
         const d: HTMLElement | null = p.getDomRef?.() ?? null;
+        // Its start and its end: a question that follows a long list ends with its "?" just before the buttons.
+        const all = text(d?.innerText ?? "");
         f.dialog = {
           type: d?.classList.contains("sapMMessageBox") ? "sap.m.MessageBox" : t,
           title: text(p.getTitle?.() ?? ""),
-          text: text(d?.innerText ?? "").slice(0, 400),
+          text: all.length > 400 ? `${all.slice(0, 250)} … ${all.slice(-150)}` : all,
         };
         const icon = typeof p.getIcon === "function" ? String(p.getIcon() ?? "").replace("sap-icon://", "") : "";
         if (icon) f.dialog.icon = icon;
@@ -1042,7 +1047,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
         }
     };
     try {
-      read(c, ["press", "tap", "itemPress", "defaultAction"]);
+      read(c, ["press", "tap", "itemPress", "defaultAction", "titlePress"]);
       // The main part of a split menu button runs the menu button's default action.
       if (split && f.menuOnly === false && c !== menuButton) read(menuButton, ["defaultAction"]);
     } catch {
