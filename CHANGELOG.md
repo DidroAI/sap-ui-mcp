@@ -4,6 +4,83 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Fixed
+
+- `sap_act`: an action, alone or first in a batch, waits until SAP is done
+  with a step sent before it (at most 15 s) and is judged on that screen.
+  It could be judged on the screen from before that step, where F8 is
+  Execute, and run on the next one, where F8 is Post, with writes off
+  (notably while recording). When SAP is still busy, or on the network
+  reader its answer to that step was lost, nothing runs (`stopped.why`
+  `busy` or `lost`). The SDK does the same.
+- Guard: the command field is read once, by its first word, as SAP reads
+  it. `/nex x`, `/n ex`, `/i 1`, `/oex` and a `/IWFND/...` command without
+  `/n` end sessions and need `SAP_ALLOW_LOGOFF=on`; they ran with writes on.
+  `*SE38 RS38M-PROGRAMM=Z`, `/n*SE38 ...` and `/nSE38;x` are SE38 for
+  `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES`, which they passed.
+- Fiori: a launchpad tab whose Web GUI app runs a transaction the lists
+  refuse is refused, however it got there (a tile or link to
+  `#Shell-startGUI?sap-ui2-tcode=SE38`, a menu inside Web GUI). The lists
+  checked only `Shell-startGUI`.
+- Fiori: `combo`, `set` and `check` on a button, row or link are judged as
+  pressing it, and `combo` on a control that is no dropdown is refused.
+  `combo` on Save pressed it with writes off.
+- Fiori: Enter after `set` (`"enter": true`) or on a focused field is
+  judged as the dialog's default button it presses; it ran as typing.
+- Fiori: OK, Continue or the emphasized button of a dialog, popover or
+  action sheet that asks a question ("Reassign task 4711? Your comments
+  will be lost.") is a write; it ran as agreeing to a dialog.
+- Fiori: a link whose press handler is not named for navigation
+  (`onPress`, `onUnlink`, `onAssignDetail`), the main part of a split menu
+  button, and a link or tile address with a function code
+  (`sap-ui2-tcode=*...`, `~transaction=*...`) are writes. They ran as
+  navigation.
+- Fiori: OK on a sign-out question in a popover, and Enter or Space on the
+  launchpad's focused sign-out button, log off: refused unless
+  `SAP_ALLOW_LOGOFF=on`. They ran.
+- Web GUI and Fiori: a word for a function that acts beyond the screen
+  outweighs a safe word ("Print Overview", "Exec. Check", "Display Job
+  Log"), a preview excuses only its own words ("Preview and Print"), and
+  "Close" with another word is a write unless that word names a part of the
+  screen ("Close Posting Period", "Periode schließen"). They ran with
+  writes off. "Ausführliche Informationen" is no longer taken for
+  "ausführen".
+- Web GUI: `focus` and `f4` on an HTML viewer element click nothing, a
+  click on the viewer itself is refused (press an element by its `html[n]`
+  id), and Enter in a viewer form is judged as the form's default button.
+  With writes off, `focus` pressed a viewer's button, `f4` followed its
+  link, and Enter submitted its form.
+- Web GUI: a key given by name (`"F8"`, `"Escape"`, `"F12"`) is judged as
+  the toolbar button it presses, also on a popup. `"F8"` on a btn[8] "Post"
+  ran with writes off while `8` was refused.
+- Network reader (DIAG): Log Off, Yes or Enter on a log-off popup (with any
+  title, "Confirm" too) and Shift+F3 on the SAP menu log off: refused
+  unless `SAP_ALLOW_LOGOFF=on`. They ran as plain writes with writes on. An
+  action that would save and log off at once is refused under every
+  setting.
+- Network reader (DIAG): Enter with SAP's cursor on a push button is judged
+  as pressing it (Enter on "Post" ran with writes off), and Yes on a
+  "Data will be lost" popup runs with writes off.
+- Network reader (DIAG): an action runs only on the screen it was judged
+  on. When SAP draws another screen between the judgement and the first
+  input, nothing is sent and the answer says to look again.
+- Network reader (DIAG): the decoder bounds what one message may unpack
+  and build (8 MB and 262,144 objects) and what a connection keeps across
+  messages (texts cut at 2,048 characters, the oldest rows of the largest
+  grids dropped first, with a note). A few KB of traffic routed through the
+  DIAG router could make it allocate gigabytes and drop every session.
+- Chrome extension: a cookie command must name a shared site by its domain
+  as well as its url, and `Browser.*` commands are refused. A paired server
+  could set or delete another site's cookies.
+- Chrome extension: a tab on a site shared by policy alone is held back
+  while it shows SAP's logon page, and replaced as on a granted site. It
+  stayed attached and shared.
+- `setup`: a config file keeps its permissions, and one that is a link (a
+  dotfiles repository) stays a link. A 0600 config came back 0664 under
+  umask 002, and a link was replaced by a regular file.
+
 ## 0.6.1 (2026-12-01)
 
 ### Added
