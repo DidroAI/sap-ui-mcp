@@ -66,7 +66,8 @@ of this: tabs of other origins are not read at all.
 ## Transactions
 
 The transaction lists apply to commands (`/nSE38`, `/oSE38`, `/*SE38`, or
-`SE38` alone) and to the transaction the session is in. A menu entry, a
+`SE38` alone, also with parameters after it, as in `*SE38 RS38M-PROGRAMM=Z`)
+and to the transaction the session is in. A menu entry, a
 favourite or a double-click in a tree can open a transaction without a
 command: the server reads the transaction before and after each action. If
 an action of `sap_act` lands in a transaction the lists refuse, the server
@@ -78,16 +79,17 @@ leaves it is accepted. With `SAP_ALLOW_TCODES` set, a session may still sit
 on the start screens (`SESSION_MANAGER`, `SMEN`, `S000`, the launchpad
 home).
 
-`/nex`, `/nend` and `/i` close sessions; they are not transactions, and
-`SAP_ALLOW_LOGOFF` decides on them.
+`/nex`, `/nend` and `/i` close sessions, also with text after them
+(`/i 1`); they are not transactions, and `SAP_ALLOW_LOGOFF` decides on them.
 
 On Fiori the "transaction" is the app's intent (such as
 `SalesOrder-display`), and the lists compare against that. When `open`
 starts a Web GUI transaction through `#Shell-startGUI?sap-ui2-tcode=...`,
 the lists also check the decoded transaction code (an allow list must allow
-both `Shell-startGUI` and the transaction). Once a Web GUI app is already
-open inside the launchpad, its inner screen transaction is not reported to
-the lists separately.
+both `Shell-startGUI` and the transaction). A Web GUI app open inside the
+launchpad is checked too, however it was reached (a tile, a link, a menu
+inside it): by the transaction its frame shows or, while the frame loads,
+the one its address starts. A list may name either one.
 
 ## The command field
 
@@ -122,17 +124,27 @@ is a commit unless it is known to be safe:
   report's selection screen, a screen that only displays (below).
 
 A text that holds a commit word is a commit even when the rest of it is
-safe ("Save and back"). A popup that asks whether to save, post or
-delete makes every answer but No and Cancel a commit; the Enter button of
-a popup that only informs just acknowledges it. Enter or Space on a focused
-button counts as pressing that button. Typing works only in fields, never
-on buttons.
+safe ("Save and back"). On Web GUI and Fiori, a word for a function that
+acts beyond the screen (print, issue output, execute, start) outweighs a
+safe word too ("Print Overview", "Display Job Log"); a preview excuses only
+its own words ("Print preview" is safe, "Preview and Print" is not); and
+"Close" with another word is a commit unless that word names a part of the
+screen ("Close Period" is a commit, "Close Side Panel" is not). A popup
+that asks whether to save, post or delete makes every answer but No and
+Cancel a commit; the Enter button of a popup that only informs just
+acknowledges it. Enter or Space on a focused button counts as pressing that
+button. Enter in a field counts as pressing the button it would press: the
+default button of a Fiori dialog or of an HTML form in Web GUI, or, on the
+network reader (`diag`), the push button SAP's cursor is on. Typing works
+only in fields, never on buttons.
 
 Ending sessions or the logon (`/nex`, `/nend`, `/i`, Log Off, Yes on the
 Log Off popup) is judged on its own, because it closes sessions and drops
 unsaved data: it is refused unless `SAP_ALLOW_LOGOFF=on`, whatever
-`SAP_WRITE` says, and runs when it is on. To leave a transaction, the agent
-uses `/n`.
+`SAP_WRITE` says, and runs when it is on. On the network reader (`diag`),
+an action that would save and log off at once ("Save and Log Off", Yes to
+"Save the changes before you log off?") is refused under every setting:
+save first, then log off. To leave a transaction, the agent uses `/n`.
 
 ### Safe and commit words
 
@@ -179,9 +191,24 @@ button is a commit. In a draft-enabled app, typing into a field saves the
 draft on the server at once: that is not counted as a commit; activating
 the draft (Save, Create) is. Opening an app is navigation; an intent that
 carries a function code for a transaction (`DYNP_OKCODE`) counts as a
-write.
+write. It fails closed there too:
+
+- `combo`, `set` and `check` on a control that is not a field are judged
+  as pressing it;
+- a link or tile whose address carries a function code
+  (`sap-ui2-tcode=*...`, `~transaction=*...`, `DYNP_OKCODE`), or does not
+  decode, is a write;
+- a link whose press handler is not named for navigation (`onPress`,
+  `onItemPress`) is a write;
+- OK, Continue or the emphasized button of a dialog, popover or action
+  sheet that asks a question is a write.
 
 ## A write goes only to the screen the agent saw
+
+Every action first waits until SAP is done with a step sent before it (at
+most 15 s), and is judged on that screen. If SAP is still working after
+that, or (network reader) its answer to that step was lost, nothing runs
+and the answer shows the screen.
 
 Before an action that may write runs, the server compares SAP's screen with
 the last one it showed the agent: transaction, program, screen number and

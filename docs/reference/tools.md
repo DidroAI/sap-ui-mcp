@@ -268,7 +268,10 @@ or a `/o...` command (send it on its own) refuses the batch, and nothing
 runs.
 
 Then each action is judged by the guard when its turn comes, on the screen
-as it is then, as if it were sent alone. The batch holds the session: no
+as it is then, as if it were sent alone. The first one, like a single
+action, waits until SAP is done with a step sent before the call (at most
+15 s); if SAP is still working, or (network reader) its answer to that step
+was lost, nothing runs (`stopped.why` is `busy` or `lost`). The batch holds the session: no
 other call runs in between. It ends before the next action when:
 
 - an action fails or is refused;
@@ -614,6 +617,6 @@ default should not cost tokens.
 | `sap_workflow_run` | `{outputs: {name: "value"}}` on success, empty outputs for workflows without declared results |
 
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
-`failed`, `refused`, `unseen`, `transaction`, `cancelled`. A single
+`lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`. A single
 action that fails or is refused carries no structured content; a batch
 carries it on a failure too.

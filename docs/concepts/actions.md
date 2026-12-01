@@ -102,7 +102,12 @@ the next one when:
 - a popup opened;
 - the status bar shows an error, a warning or a termination;
 - the screen is another one (transaction, program or screen number);
-- SAP is still working on the step.
+- SAP is still working on the step, or (network reader) its answer to the
+  step was lost.
+
+The first action waits until SAP is done with a step sent before the call
+(at most 15 s) and is judged on that screen; if SAP is still working then,
+nothing runs.
 
 The answer then says how many actions ran (`Ran 2 of 5 actions. Stopped:
 ...`), why it ended and which did not run, and shows the screen as it is.

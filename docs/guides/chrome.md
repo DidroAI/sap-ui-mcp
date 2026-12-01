@@ -272,9 +272,9 @@ so in a popup, and the answer holds it.
 - A Web GUI app opened inside the launchpad is read and driven like Web
   GUI, inside the Fiori tab; `okcode`, `tree`, `grid` and `toolbar` work
   there. Starting one with `open` (`#Shell-startGUI?sap-ui2-tcode=...`) is
-  checked by both `Shell-startGUI` and the transaction code; once open, its
-  inner screen transaction is not reported to the transaction lists
-  separately.
+  checked by both `Shell-startGUI` and the transaction code; once open
+  (also from a tile or a link), the transaction lists check the
+  transaction its frame shows as well as the app.
 - In a draft-enabled app, typing into a field saves the draft on the
   server at once. The guard does not count that as a write; activating the
   draft (Save, Create) is one.
