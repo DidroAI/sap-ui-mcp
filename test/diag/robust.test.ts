@@ -4,11 +4,12 @@
  * All streams are synthetic (test/diag/build.ts).
  */
 import { describe, expect, test } from "bun:test";
+import { MAX_OBJECTS } from "../../src/diag/budget.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
 import { NiFramer } from "../../src/diag/wire.js";
-import { END, elem, elementList, idItem, keys, menus, message, RESET, rfcCall, rfcItem, screenHead, sessionInfo } from "./build.js";
+import { END, elem, elementList, idItem, keys, menus, message, Queue, RESET, rfcCall, rfcItem, screenHead, sessionInfo } from "./build.js";
 
 type Rec = [0 | 1, Buffer];
 
@@ -241,6 +242,40 @@ describe("bounded memory", () => {
     decoder.push(1, screen("Back")[1]);
     expect(decoder.screen()?.windows[0]?.title).toBe("Back");
     expect(decoder.notes.size).toBeLessThanOrEqual(201);
+  });
+});
+
+describe("bounded memory: what one message may unpack and make", () => {
+  test("a call whose table would unpack to a million one-byte rows: not read, said on the screen, the bytes left as they came, the next screen read", () => {
+    const call = rfcCall("OLE_FLUSH_CALL", {}, [{ name: "VERBS", rowLength: 1, rows: [Buffer.alloc(1 << 20)], packed: true }]);
+    const bomb: Rec = [1, message([...screenHead({ title: "Bomb" }), rfcItem(6, call), RESET, elementList(elem.label(1, 1, "Bomb")), END], { compress: true })];
+    const copy = Buffer.from(bomb[1]);
+    const { screens } = feed([bomb, act("/00"), screen("After")]);
+    expect(bomb[1].equals(copy)).toBe(true);
+    expect(screens[0]?.windows[0]?.elements.map((e) => e.text)).toEqual(["Bomb"]);
+    expect(screens[0]?.unread).toContain(`table VERBS of OLE_FLUSH_CALL: 1048576 rows, more than one message may make (${MAX_OBJECTS} parts): not read`);
+    expect(screens[1]?.windows[0]?.title).toBe("After");
+    expect(screens[1]?.unread).toBeUndefined();
+  });
+
+  test("a table control of 65,535 columns and rows of one byte each: the cells made stay within the budget", () => {
+    const head = Buffer.alloc(13);
+    head.writeUInt16BE(0xffff, 11);
+    const rows = Array.from({ length: 20 }, () => idItem(0x09, 0x08, "x"));
+    const { screens } = feed([[1, message([...screenHead({ title: "Wide" }), RESET, idItem(0x09, 0x0e, head), ...rows, END], { compress: true })]]);
+    const t = screens[0]?.windows[0]?.tables[0];
+    expect(t?.columns.length).toBe(0xffff);
+    expect((t?.columns.length ?? 0) + (t?.rows.reduce((n, r) => n + r.cells.length, 0) ?? 0)).toBeLessThanOrEqual(MAX_OBJECTS);
+    expect(t?.rows.length).toBe(2);
+    expect(screens[0]?.unread).toContain(`table : a row not read: more than one message may make (${MAX_OBJECTS} parts) (18 times)`);
+  });
+
+  test("a data provider table whose fields times rows ask for more cells than a message may make is not read", () => {
+    const q = new Queue();
+    const fields = Array.from({ length: 600 }, (_, i) => ({ name: `F${i}`, length: 1, type: "C" as const }));
+    q.table("SAPR3://ZBIG", fields, Array.from({ length: 600 }, () => []));
+    const { screens } = feed([[1, message([...screenHead({ title: "Cells" }), rfcItem(6, q.build()), RESET, elementList(elem.label(1, 1, "Cells")), END], { compress: true })]]);
+    expect(screens[0]?.unread).toContain(`data provider table of 600 rows and 600 fields not read: more than one message may make (${MAX_OBJECTS} parts)`);
   });
 });
 

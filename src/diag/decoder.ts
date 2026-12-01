@@ -22,7 +22,8 @@
  * marked while they show what SAP does not send again because SAP GUI already
  * holds it: a control on show at the loss and not touched since, a control
  * area left empty, menus and keys not sent since. Memory stays bounded:
- * frames, RFC pieces being joined and the list of notes all have a limit.
+ * frames, RFC pieces being joined and the list of notes all have a limit,
+ * and so has what one message may unpack and make (Budget, budget.ts).
  *
  * How a dialog step looks on the wire (byte 5 of the message header: 1 = the
  * server is done and waits, 2 = more follows without an answer):
@@ -36,6 +37,7 @@
  *   with an empty part, the last one sent as a call without answer),
  *   followed by an empty message that ends the step.
  */
+import { Budget } from "./budget.js";
 import { ClassicState, type SentCell } from "./classic.js";
 import { Controls } from "./controls.js";
 import { parseRfc } from "./rfc.js";
@@ -215,7 +217,9 @@ export class DiagDecoder {
 
   private message(dir: 0 | 1, payload: Buffer, suspect: boolean): void {
     this.current = undefined;
-    const msg = parseMessage(payload);
+    // What the message unpacks and makes, all its layers together.
+    const budget = new Budget();
+    const msg = parseMessage(payload, budget);
     if (!msg) return;
     if (msg.header.length < 8) {
       if (msg.problem) this.note(msg.problem);
@@ -239,7 +243,7 @@ export class DiagDecoder {
       mode.damage();
       if (dir === 1) this.trouble(number);
     }
-    if (dir === 0) return this.fromClient(mode, msg.items);
+    if (dir === 0) return this.fromClient(mode, msg.items, budget);
     if (mode.userActed) {
       mode.classic.clearMessage();
       mode.userActed = false;
@@ -249,30 +253,30 @@ export class DiagDecoder {
     for (const it of msg.items) {
       if (hasId(it.type) && it.id === ID.rfc) {
         // Items before a call are applied before it, so that screen and controls keep their order.
-        mode.classic.apply(plain.splice(0));
-        waitsForAnswer = this.rfc(mode, 1, it) || waitsForAnswer;
+        mode.classic.apply(plain.splice(0), budget);
+        waitsForAnswer = this.rfc(mode, 1, it, budget) || waitsForAnswer;
       } else plain.push(it);
     }
-    mode.classic.apply(plain);
+    mode.classic.apply(plain, budget);
     if (msg.header[5] === 1 && !waitsForAnswer) {
       if (mode.classic.windows.length) this.emit(number, mode);
       else this.trouble(number);
     }
   }
 
-  private fromClient(mode: Mode, items: DiagItem[]): void {
+  private fromClient(mode: Mode, items: DiagItem[], budget: Budget): void {
     let answer = false;
     for (const it of items) {
       if (!hasId(it.type)) continue;
       if (it.id === ID.rfc) {
         answer = true;
-        this.rfc(mode, 0, it);
+        this.rfc(mode, 0, it, budget);
       } else if (it.id === ID.window && it.sid === 0x04) mode.lastCommand = clean(decode(it.value, mode.classic.utf8)).trim();
     }
     if (!answer && items.length) mode.userActed = true;
     // What the user typed, as SAP GUI sends it: the fields hold it until SAP sends them again.
     if (!answer) {
-      const cells = mode.classic.clientValues(items);
+      const cells = mode.classic.clientValues(items, budget);
       mode.sent = cells;
       // The screen on show holds them too (it is the one SAP GUI sent them from).
       for (const c of cells) {
@@ -283,7 +287,7 @@ export class DiagDecoder {
   }
 
   /** One RFC item. Returns true when it is a call SAP GUI still has to answer (the step goes on). */
-  private rfc(mode: Mode, dir: 0 | 1, it: DiagItem): boolean {
+  private rfc(mode: Mode, dir: 0 | 1, it: DiagItem, budget: Budget): boolean {
     const fragments = mode.fragments[dir];
     if (it.sid === RFC_PART.part) {
       if (mode.fragmentBytes[dir] + it.value.length > MAX_PIECES) {
@@ -304,7 +308,7 @@ export class DiagDecoder {
       return false;
     }
     if (!payload.length) return it.sid === RFC_PART.call;
-    const call = parseRfc(payload);
+    const call = parseRfc(payload, budget);
     if (call.problem) {
       this.note(`${call.function || "RFC answer"}: ${call.problem}`, mode);
       // A call that breaks off lost a piece on the way: what it carried for the screen is missing.
@@ -318,11 +322,11 @@ export class DiagDecoder {
     if (call.function === "GUICORE_BLOB_DIAG_PARSER") {
       const stream = call.params.get("STREAM");
       if (stream) {
-        const inner = parseItems(stream);
+        const inner = parseItems(stream, budget);
         if (inner.problem) this.note(`inner stream: ${inner.problem}`, mode);
-        mode.classic.apply(inner.items);
+        mode.classic.apply(inner.items, budget);
       }
-    } else if (call.function === "OLE_FLUSH_CALL") mode.controls.serverCall(call, mode.classic.utf8, mode.classic.revision, mode.classic.session.internalMode);
+    } else if (call.function === "OLE_FLUSH_CALL") mode.controls.serverCall(call, mode.classic.utf8, mode.classic.revision, mode.classic.session.internalMode, budget);
     else if (call.function !== "SAPGUI_PROGRESS_INDICATOR") this.note(`RFC call ${call.function}`, mode);
     return it.sid === RFC_PART.call;
   }

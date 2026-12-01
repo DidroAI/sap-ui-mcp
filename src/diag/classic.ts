@@ -17,6 +17,7 @@
  * not seen there are read as "other" with their readable text, and counted
  * in the notes.
  */
+import { Budget, OVER } from "./budget.js";
 import type { DiagArea, DiagContainer, DiagElement, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTabstrip } from "./screen.js";
 import { bagTooltip, clean, cstringAt, cstrings, decode, iconText, keyName } from "./text.js";
 import { type DiagItem, hasId, ID, ITEM, itemKey, UNREAD_IDS } from "./wire.js";
@@ -192,8 +193,17 @@ export class ClassicState {
   private scrollOf: "table" | "list" | undefined;
   /** Called when the server ends an internal mode (session sub-id 15), with its number (sub-id 0a of the same message). */
   modeEnded?: (internalMode: number) => void;
+  /** What the message being read may still make. */
+  private budget = new Budget();
 
   constructor(private readonly note: (what: string) => void) {}
+
+  /** Takes `n` objects from the message's budget. False, with a note, when they are not left. */
+  private take(n: number, what: string): boolean {
+    if (this.budget.take(n)) return true;
+    this.note(`${what} not read: ${OVER}`);
+    return false;
+  }
 
   /** The window the items now describe; the main window when the server named none yet. */
   private win(): WindowState {
@@ -234,7 +244,8 @@ export class ClassicState {
   }
 
   /** Applies the items of one message, or of an inner stream, in order. RFC items are the caller's. */
-  apply(items: DiagItem[]): void {
+  apply(items: DiagItem[], budget = new Budget()): void {
+    this.budget = budget;
     for (const it of items) {
       try {
         this.item(it);
@@ -249,7 +260,8 @@ export class ClassicState {
    * user typed into with their new text. They become the text of the fields at those places, so that a field
    * SAP later sends again without its text keeps what the user typed (elementList).
    */
-  clientValues(items: DiagItem[]): SentCell[] {
+  clientValues(items: DiagItem[], budget = new Budget()): SentCell[] {
+    this.budget = budget;
     const w = this.windows[this.windows.length - 1];
     const sent: SentCell[] = [];
     if (!w) return sent;
@@ -291,6 +303,7 @@ export class ClassicState {
       const text = clean(this.text(v.subarray(i + 5, j))).trim();
       i = j + 1;
       if (line < 1 || column < 0) continue;
+      if (!this.take(1, "cells SAP GUI sent")) break;
       const index = first + line - 1;
       out.push({ table: table.name, index, column, text });
       const cell = table.rows.find((r) => r.index === index)?.cells[column];
@@ -563,6 +576,7 @@ export class ClassicState {
   }
 
   private listCell(v: Buffer): void {
+    if (!this.take(1, "list text")) return;
     const w = this.win();
     w.list ??= { rows: [] };
     const pos = this.listPos ?? { row: 0, col: 0 };
@@ -605,7 +619,7 @@ export class ClassicState {
     let i = 0;
     while (i + 20 <= v.length) {
       const n = v.readUInt16BE(i);
-      if (n < 20 || i + n > v.length) break;
+      if (n < 20 || i + n > v.length || !this.take(1, "menu entries")) break;
       const e = v.subarray(i, i + n);
       const strings = cstrings(e.subarray(20), this.utf8);
       entries.push({ path: [...e.subarray(2, 6)].filter((x) => x > 0), flags: e[6] ?? 0, vkey: e[7] ?? 0, text: strings[0] ?? "", accel: strings[1] ?? "", info: strings[2] ?? "" });
@@ -695,6 +709,7 @@ export class ClassicState {
       case 0x11: {
         // One description per cell of the next row: row 2, element type 1, three bytes, attributes 1, two bytes.
         const refs: { etype: number; attr: number }[] = [];
+        if (!this.take(Math.floor(v.length / 9), "cell descriptions of a table control")) return;
         for (let i = 0; i + 9 <= v.length; i += 9) refs.push({ etype: v[i + 2] ?? 0, attr: v[i + 6] ?? 0 });
         if (this.build) {
           if (v.length >= 2) this.build.refs.set(v.readUInt16BE(0), refs);
@@ -780,6 +795,7 @@ export class ClassicState {
         this.note("element list breaks off");
         break;
       }
+      if (!this.take(1, "element list")) break;
       const a = v.subarray(i, i + n);
       i += n;
       const flags = a[2] ?? 0;
@@ -1010,6 +1026,12 @@ export class ClassicState {
     const level = this.path[this.path.length - 1];
     const u16 = (at: number) => (at + 2 <= v.length ? v.readUInt16BE(at) : 0);
     const count = u16(11);
+    // Up to 65,535 columns, each made again in every row: a few bytes could ask for millions of cells.
+    if (!this.take(count, "table control")) {
+      // Its rows are not read either.
+      this.build = undefined;
+      return;
+    }
     const table: DiagTable = { name: clean(decode(v.subarray(100, 130), false)).trim() || (level?.name ?? ""), program: clean(decode(v.subarray(60, 100), false)).trim(), title: "", row: o.row, col: o.col, width: level?.width || u16(6), height: level?.height || u16(8), columns: [], rows: [], totalRows: u16(13), visibleRows: u16(15), path: this.names().slice(0, -1) };
     const orderAt = u16(17) || 131;
     const widthsAt = u16(29) || orderAt + 2 * count + 2 * (count + 2);
@@ -1054,6 +1076,7 @@ export class ClassicState {
     const b = this.build;
     if (!b) return;
     const refs = (b.line ? b.refs.get(b.line.refs) : undefined) ?? b.lastRefs ?? b.table.columns.map(() => ({ etype: EL.inputField, attr: BIT.readOnly }));
+    if (!this.take(refs.length, `table ${b.table.name}: a row`)) return;
     const tokens = this.text(v).split("\0");
     const cells: DiagTableCell[] = [];
     let t = 0;

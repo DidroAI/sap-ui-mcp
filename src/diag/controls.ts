@@ -30,6 +30,7 @@
  * FIELDNAME and SCRTEXT) and all its hits at once with createResultDialog (a
  * table with one field per column). It is read as a grid.
  */
+import { Budget, OVER } from "./budget.js";
 import { parseRfc, type RfcCall, type RfcTable } from "./rfc.js";
 import type { DiagControl, DiagControlKind, DiagGridColumn, DiagTreeNode } from "./screen.js";
 import { clean, decode } from "./text.js";
@@ -110,7 +111,7 @@ function kindOf(type: string): DiagControlKind {
 }
 
 /** The inner calls of the RFC_QUEUE table, parts joined by message number. */
-function queueCalls(queue: RfcTable | undefined): RfcCall[] {
+function queueCalls(queue: RfcTable | undefined, budget: Budget): RfcCall[] {
   if (!queue) return [];
   const messages = new Map<string, Buffer[]>();
   for (const row of queue.rows) {
@@ -123,11 +124,14 @@ function queueCalls(queue: RfcTable | undefined): RfcCall[] {
     }
     parts.push(row.subarray(QUEUE_HEAD));
   }
-  return [...messages.values()].map((parts) => parseRfc(Buffer.concat(parts)));
+  return [...messages.values()].map((parts) => parseRfc(Buffer.concat(parts), budget));
 }
 
-/** A data provider table decoded with its FORMAT: offset, length (uint32 little-endian at 64 and 68) and type (at 76) per field. */
-function dataTable(call: RfcCall, utf8: boolean): DataTable | undefined {
+/**
+ * A data provider table decoded with its FORMAT: offset, length (uint32 little-endian at 64 and 68) and type (at 76) per field.
+ * Its cells (rows times fields) are taken from `budget`; when they would go over, the result is the note to make instead.
+ */
+function dataTable(call: RfcCall, utf8: boolean, budget: Budget): DataTable | string | undefined {
   const url = clean(decode(call.params.get("DESURL") ?? Buffer.alloc(0), false)).trim();
   const format = call.tables.get("FORMAT");
   const data = call.tables.get("DATAASC");
@@ -135,6 +139,8 @@ function dataTable(call: RfcCall, utf8: boolean): DataTable | undefined {
   const fields = format.rows
     .filter((r) => r.length >= 77)
     .map((r) => ({ name: r.toString("latin1", 30, 60).trim(), offset: r.readUInt32LE(64), length: r.readUInt32LE(68), type: String.fromCharCode(r[76] ?? 0x43) }));
+  // Fields may overlap: a few rows of FORMAT and of DATAASC could ask for billions of cells.
+  if (!budget.take(fields.length * data.rows.length)) return `data provider table of ${data.rows.length} rows and ${fields.length} fields not read: ${OVER}`;
   const rows = data.rows.map((r) => {
     const row: Row = {};
     for (const f of fields) {
@@ -185,13 +191,16 @@ export class Controls {
 
   constructor(private readonly note: (what: string) => void) {}
 
-  /** A call of the server to SAP GUI. Returns true when it changed a control. */
-  serverCall(call: RfcCall, utf8: boolean, revision: number, internalMode?: number): boolean {
+  /** A call of the server to SAP GUI. Returns true when it changed a control. What it makes is taken from `budget`. */
+  serverCall(call: RfcCall, utf8: boolean, revision: number, internalMode?: number, budget = new Budget()): boolean {
     if (call.function !== "OLE_FLUSH_CALL") return false;
     const tables = new Map<string, DataTable>();
-    for (const inner of queueCalls(call.tables.get("RFC_QUEUE"))) {
-      const t = dataTable(inner, utf8);
-      if (t) tables.set(t.url, t);
+    for (const inner of queueCalls(call.tables.get("RFC_QUEUE"), budget)) {
+      for (const t of inner.tables.values()) if (t.problem) this.note(`table ${t.name} of ${inner.function || "a data provider call"}: ${t.problem}`);
+      if (inner.problem) this.note(`${inner.function || "data provider call"}: ${inner.problem}`);
+      const t = dataTable(inner, utf8, budget);
+      if (typeof t === "string") this.note(t);
+      else if (t) tables.set(t.url, t);
       else if (inner.function) this.note(`data provider call ${inner.function}`);
     }
     const verbs = verbsOf(call, utf8);
