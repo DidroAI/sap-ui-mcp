@@ -912,15 +912,57 @@ export const LOGON_REFUSAL = "This server never logs on; log on yourself, then a
 
 export const CLOSES_SESSIONS = "closes SAP sessions; unsaved data is lost";
 
+/** What starts a transaction in the command field: "/n", "/o", "/*", or "*" with parameters ("*SE38 RS38M-PROGRAMM=Z"), and the spaces after it. */
+const START = /^(?:\/[NO*]|\*)\s*/;
+/**
+ * A namespaced transaction ("/SAPAPO/SDP94", "/OPT/VIM_WP"): one name, not "/o" and "PT/VIM_WP". Before any
+ * start only with a namespace of 3 characters or more, as SAP's are: "/n/h" is "/n" and "/h".
+ */
+const NAMESPACED = /^\/([A-Z0-9_]+)\/[A-Z0-9_.]+(?![A-Z0-9_./])/;
+const namespaced = (s: string, afterStart: boolean) => {
+  const m = NAMESPACED.exec(s);
+  return m && (afterStart || (m[1] ?? "").length >= 3) ? m : null;
+};
+/** A launchpad app ("SalesOrder-manage", "#Shell-startGUI~1?..."): its semantic object and action. */
+const INTENT = /^#?([A-Z0-9_]+-[A-Z0-9_]+)/;
+/** A transaction code, up to the first character no code has. */
+const TCODE = /^[A-Z0-9_.]+/;
+
+/**
+ * An entry of the command field as SAP reads its start (in capitals): the commands that start a transaction,
+ * stacked as SAP takes them ("/n*SE38": "/N", "*"); then the transaction or launchpad app they name, up to
+ * the first character no name has ("/nSE38;x", "*SE38 X=1", "/nShell-startGUI~1?...": "SE38", "SE38",
+ * "SHELL-STARTGUI"); then the rest. No name for a command ("/h", "/11", "/i") or a function code ("=SAVE").
+ */
+export function okcodeStart(value: string): { starts: string[]; name: string; rest: string } {
+  let s = value.trim().toUpperCase();
+  const starts: string[] = [];
+  for (let m = START.exec(s); m && !namespaced(s, starts.length > 0); m = START.exec(s)) {
+    starts.push(m[0].trim());
+    s = s.slice(m[0].length);
+  }
+  const ns = namespaced(s, starts.length > 0)?.[0];
+  if (ns) return { starts, name: ns, rest: s.slice(ns.length) };
+  const m = INTENT.exec(s) ?? (starts.length || !s.startsWith("/") ? TCODE.exec(s) : null);
+  return { starts, name: m ? (m[1] ?? m[0]) : "", rest: m ? s.slice(m[0].length) : s };
+}
+
+/**
+ * Entries that close sessions, read by their first word as SAP reads it: "/nex", "/nend" (also "/n ex x",
+ * "/nend;x", "/oex", "*ex", "/n/nex") end the logon; "/i" closes a session, whatever follows it ("/i3",
+ * "/i 1", "/IWFND/..." written without "/n"), and after a start too ("/n/i"), unless a namespace follows.
+ */
+const CLOSES = /^\/I|^(?:(?:\/[NO*]|\*)\s*)+(?:(?:EX|END)(?![A-Z0-9_])|\/I(?![A-Z0-9_]+\/[A-Z0-9_.]))/;
+
 /**
  * What an entry in the command field is:
  * - empty: nothing typed, the same as Enter;
  * - key: "/8", the function key with that virtual key number;
  * - transaction: "/nVA03", "/oVA03", "/*VA03", "/n" (back to the menu), "/o" (session list);
- * - closes: "/nex", "/nend", "/i": they close sessions and drop unsaved work;
+ * - closes: "/nex", "/nend", "/i" (CLOSES): they close sessions and drop unsaved work;
  * - commit: a function code that saves, posts or deletes;
  * - safe: a function code that only moves;
- * - unknown: anything else ("/h", "/$sync", a function code of the screen, a bare word).
+ * - unknown: anything else ("/h", "/$sync", "/nVA03 X=1", "*VA03", a function code of the screen, a bare word).
  */
 export type Okcode =
   | { kind: "empty" }
@@ -936,10 +978,11 @@ export function okcodeKind(value: string | undefined): Okcode {
   if (!u) return { kind: "empty" };
   const key = /^\/(\d+)$/.exec(u);
   if (key) return { kind: "key", key: Number(key[1]) };
-  if (/^\/(NEX|NEND|I\d*)$/.test(u)) return { kind: "closes" };
-  const start = /^\/[NO*]\s*([A-Z0-9_/.]*)$/.exec(u);
-  if (start) return start[1] === "EX" || start[1] === "END" ? { kind: "closes" } : { kind: "transaction", tcode: start[1] ?? "" };
-  if (u.startsWith("/")) return { kind: "unknown", code: u };
+  if (CLOSES.test(u)) return { kind: "closes" };
+  const { starts, name, rest } = okcodeStart(u);
+  // A transaction alone; with parameters, a "*" or a command after the start, what it runs is unknown ("/nVA03 X=1", "/n*VA03", "/n/h").
+  if (starts.length && !rest && !starts.includes("*") && /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]*$/.test(name)) return { kind: "transaction", tcode: name };
+  if (starts.length || u.startsWith("/")) return { kind: "unknown", code: u };
   if (safeCode(u)) return { kind: "safe" };
   if (commitCode(u)) return { kind: "commit" };
   return { kind: "unknown", code: bare(u) };
