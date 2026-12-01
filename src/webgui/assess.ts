@@ -10,7 +10,8 @@
  *   Back, Exit, Cancel, F4, find, paging);
  * - its function key, from the tooltip ("Back (F3)");
  * - its function code (the standard functions of ALV grids: sort, filter...);
- * - its text, when the session's logon language is covered (core/words.ts);
+ * - its text, when the session's logon language is covered (core/words.ts)
+ *   and the text names no function that acts (safeText: print, run, copy...);
  * - its place: the Goto menu, a value help, a message popup, a report's
  *   selection screen, a screen that only displays an object (each rule below
  *   says why that place writes nothing).
@@ -26,7 +27,7 @@
  */
 import { menuSid, resolveId } from "../core/ids.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, safeCode, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText } from "./labels.js";
@@ -190,6 +191,23 @@ const navigate = (reason: string): Assessment => ({ risk: "navigate", reason });
 const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
 /** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule. */
 const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
+
+/** The words for a preview (core/words.ts SAFE_WORDS), also at the end of a German compound ("Ausgabevorschau"). Without them it matches nothing. */
+const PREVIEW_WORDS = SAFE_WORDS.filter((r) => r.means === "preview" || r.means === "print preview")
+  .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
+  .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
+const PREVIEW_RE = PREVIEW_WORDS.length ? new RegExp(`(?<![\\p{L}\\p{N}])\\p{L}*(${PREVIEW_WORDS.join("|")})(?![\\p{L}\\p{N}])`, "iu") : /(?!)/;
+
+/**
+ * Does a safe word make this text safe (core/words.ts safeWord)? Not when the
+ * text also names a function that acts (actWord): "Close Period", "Print
+ * Overview", "Copy Details", "Execute Check". A preview shows what would be
+ * printed or issued and issues nothing, so it stays safe with such a word
+ * ("Print preview", "Header output preview", "Ausgabevorschau").
+ */
+function safeText(language: string | undefined, text: string): boolean {
+  return !!safeWord(language, text) && (!actWord(text) || PREVIEW_RE.test(text));
+}
 
 /** What one action is judged on: the windows of the full view, the screen's header, the menu entries. */
 interface Scene {
@@ -492,7 +510,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   }
   if (key !== undefined && SAFE_VKEYS.has(key)) return NAVIGATE;
   if (sc && SAFE_KEYS.has(sc)) return NAVIGATE;
-  if (safeWord(ctx.language, text)) return NAVIGATE;
+  if (safeText(ctx.language, text)) return NAVIGATE;
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS:
   // VA0x's schedule lines and item conditions, ME2xN's item selection), in any mode.
   if (control && bodyButton(control) && itemViewButton(scene.program, sapName(control.id), text)) return navigate(`${named} moves to another view of the document`);
@@ -533,7 +551,7 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
     if (writes) return commit(`menu entry ${quote(entry.text)}: ${writes}`);
   }
   if (key && SAFE_KEYS.has(key)) return NAVIGATE;
-  if (safeWord(ctx.language, entry.text)) return NAVIGATE;
+  if (safeText(ctx.language, entry.text)) return NAVIGATE;
   // "Settings > Layout > Change...": an entry of a list's layout menu changes how the list looks (layoutMenu).
   const parents = menus.filter((m) => entry.sid.startsWith(`${m.sid}/`)).map((m) => m.text);
   if (layoutMenu(ctx.language, ...parents) && !actWord(entry.text)) return navigate(`menu entry ${quote(entry.text)} is in the layout menu`);

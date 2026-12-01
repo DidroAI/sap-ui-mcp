@@ -423,6 +423,30 @@ describe("assess: a key spelled out is its number", () => {
   });
 });
 
+describe("assess: a word for a function that acts outweighs a safe word", () => {
+  test("a button or a menu entry that also names such a function is a commit", () => {
+    for (const text of ["Close Period", "Print Overview", "Copy Details", "Execute Check"]) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "commit"]);
+      const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text, key: "" }];
+      expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus)]).toEqual([text, "commit"]);
+    }
+  });
+  test("a preview stays safe: it shows what would be printed or issued, and issues nothing", () => {
+    const previews: [string, string][] = [
+      ["Print preview", "EN"],
+      ["Header output preview", "EN"],
+      ["Druckvorschau", "DE"],
+      ["Ausgabevorschau", "DE"],
+      ["Aperçu avant impression", "FR"],
+      ["Vista previa de impresión", "ES"],
+    ];
+    for (const [text, language] of previews) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "navigate"]);
+  });
+  test("safe words without such a word are as before", () => {
+    for (const text of ["Display item details", "Details", "Close", "Overview", "Check"]) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "navigate"]);
+  });
+});
+
 describe("assess: reads that change nothing", () => {
   test("scrolling a list, and listing a dropdown's entries, are reads", () => {
     expect(assessAction({ do: "scroll", id: "cntlGRID/shell", to: 40 }, EDIT, MENUS, { language: "EN" }).risk).toBe("read");
