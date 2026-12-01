@@ -30,7 +30,7 @@
 import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, commitCode, commitWord, displayScreen, endsLogon, isLogonScreen, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, COMMIT_WORDS, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
@@ -81,6 +81,9 @@ const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 const commit = (reason: string): Assessment => ({ risk: "commit", reason });
 /** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule (SAP_ALLOW_LOGOFF). */
 const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
+/** An action that would land on another screen than the one the guard judged it on. */
+const SCREEN_CHANGED =
+  "The screen changed after this action was chosen (SAP finished a step that was still running, or SAP GUI was used meanwhile), so nothing was done. Look at the screen again (sap_look), then act on what it shows.";
 /** A search button's text without a key in parentheses, and "Start" alone as no word: BP's "Start" is the start of its search. */
 const searchLabel = (s: string | undefined) => clean(s).replace(/\([^()]*\)\s*$/, "").trim().replace(/^start$/i, "");
 
@@ -96,8 +99,68 @@ function commitQuestion(s: DiagScreen): string | undefined {
   if (commitWord(w.title)) return w.title;
   const buttons = w.elements.some((e) => e.kind === "button");
   if (!buttons || w.list) return undefined;
-  const text = [w.title, ...w.elements.filter((e) => e.kind !== "button" && e.kind !== "checkbox" && e.kind !== "radio").map((e) => e.text)].join(" ");
+  const text = [w.title, ...popupLines(w)].join(" ");
   return commitWord(text) ? clean(text) : undefined;
+}
+
+/** What a popup says or asks: its elements but buttons, checkboxes and radio buttons. */
+const popupLines = (w: DiagWindow) => w.elements.filter((e) => e.kind !== "button" && e.kind !== "checkbox" && e.kind !== "radio").map((e) => e.text);
+
+/** A row of core/words.ts COMMIT_WORDS as one regular expression of whole words, as words.ts matches them. */
+function commitRow(means: string): RegExp {
+  const words = Object.values(COMMIT_WORDS.find((r) => r.means === means)?.words ?? {}).flat();
+  if (!words.length) return /(?!)/gu;
+  return new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, "giu");
+}
+const LOG_OFF_WORDS = commitRow("log off");
+const CONFIRM_WORDS = commitRow("confirm");
+
+/**
+ * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
+ * read for a commit word. In a popup's question `confirm` only asks for the answer ("Confirm" / "Do you want to log off?").
+ */
+function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): string | undefined {
+  return commitWord(
+    ...texts.map((t) => {
+      const c = clean(t).replace(LOG_OFF_WORDS, " ");
+      return question ? c.replace(CONFIRM_WORDS, " ") : c;
+    }),
+  );
+}
+
+/**
+ * The active popup asks whether to log off: SAP's "Log Off" popup, or a question that says so under any title, answered by
+ * buttons in its body or by its keys only. `also` is what else its Yes does ("Save the changes before you log off?").
+ */
+function logoffQuestion(s: DiagScreen): { text: string; also?: string } | undefined {
+  const w = active(s);
+  if (!w.modal) return undefined;
+  const lines = [w.title, ...popupLines(w)];
+  if (!endsLogon(...lines)) return undefined;
+  const also = besidesLogoff(true, ...lines);
+  return { text: clean(lines.join(" ")), ...(also ? { also } : {}) };
+}
+
+/**
+ * The active popup asks only whether to throw unsaved input away ("Exit Editing" / "Data will be lost."): no answer
+ * writes. The scripting surface's rule (sapgui/assess.ts discardQuestion): answer buttons in its body, and no question
+ * that saves, posts... or logs off.
+ */
+function discardQuestion(s: DiagScreen): boolean {
+  const w = active(s);
+  if (!w.modal || w.list || commitQuestion(s) || logoffQuestion(s)) return false;
+  return w.elements.some((e) => e.kind === "button") && discardsInput(w.title, ...popupLines(w));
+}
+
+/**
+ * An action that would write and end the logon at once ("Save and Log Off", Yes to "Save the changes before you log
+ * off?"). The guard judges writing (SAP_WRITE) and logging off (SAP_ALLOW_LOGOFF) by their own rules and an assessment
+ * carries one of them, so it is refused whatever they say: done as two steps, each is judged by its own rule.
+ */
+function ending(reason: string, writes: string | undefined): Assessment {
+  if (writes)
+    throw new ActionError(`Nothing was done: ${reason} would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Save on its own first (if writes are allowed), then log off; on a popup, Cancel leaves it.`);
+  return closes(reason);
 }
 
 /**
@@ -133,21 +196,32 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
   const w = active(s);
   const lang = s.session.language;
   const shows = !w.modal && displayOnly(s);
-  const assessKey = (n: number, how: string): Assessment => {
-    if (SAVE_VKEYS.has(n)) return commit(`${how}: Save (Ctrl+S)`);
-    // Enter presses the push button SAP put the cursor on (a popup's default answer): judged as pressing it when
-    // that writes, never as safer (the scripting surface's rule, sapgui/assess.ts assessFocus).
-    const f = n === 0 ? w.elements.find((e) => (e.kind === "button" || (e.kind === "other" && !!e.fcode)) && atFocus(w, e)) : undefined;
-    const pressed = f ? assessButton(f, `${how} with SAP's cursor on the button `) : undefined;
-    if (pressed?.risk === "commit") return pressed;
+  // SAP Easy Access (and the older start menus): Shift+F3 logs off there, whatever the logon language calls it.
+  const logoffMenu = !w.modal && MENU_PROGRAMS.has(w.program.toUpperCase()) && w.program.toUpperCase() !== LOGON_PROGRAM;
+  /** `cursor`: the key is pressed in SAP GUI's window, where Enter presses the push button that has the cursor (not an okcode). */
+  const assessKey = (n: number, how: string, cursor = true): Assessment => {
     const k = keyOf(w, n);
     // A toolbar button may have only a tooltip ("List Width Right"): named by it, not as "".
     const named = k ? `${how} "${clean(k.text || k.tooltip)}"` : how;
+    // Logging off, by the key's text (Ctrl+S "Save and Log Off" saves too), or Shift+F3 of SAP Easy Access in any language.
+    if (k && endsLogon(k.text, k.tooltip)) return ending(named, SAVE_VKEYS.has(n) ? "save" : besidesLogoff(false, k.text, k.tooltip));
+    if (n === 15 && logoffMenu) return ending(`${named}: Log off (Shift+F3 on SAP Easy Access)`, k ? commitWord(k.text, k.tooltip) : undefined);
+    if (SAVE_VKEYS.has(n)) return commit(`${how}: Save (Ctrl+S)`);
+    // Enter presses the push button SAP put the cursor on (a popup's default answer): judged as pressing it when
+    // that writes, never as safer (the scripting surface's rule, sapgui/assess.ts assessFocus).
+    const f = n === 0 && cursor ? w.elements.find((e) => (e.kind === "button" || (e.kind === "other" && !!e.fcode)) && atFocus(w, e)) : undefined;
+    const pressed = f ? assessButton(f, `${how} with SAP's cursor on the button `) : undefined;
+    if (pressed?.risk === "commit") return pressed;
     if (n === 0 && messagePopup(w)) return { risk: "navigate", reason: `${named} acknowledges the message` };
-    if (k && endsLogon(k.text, k.tooltip)) return closes(named);
     if (k && commitWord(k.text, k.tooltip)) return commit(named);
-    const q = n === 0 || (k && !/^(no|cancel|back|exit)$/.test(safeWord(lang, k.text) ?? "")) ? commitQuestion(s) : undefined;
-    if (q && n !== 12 && n !== 3 && n !== 15) return (endsLogon(q) ? closes : commit)(`${named} on the popup "${q.slice(0, 90)}"`);
+    const means = k ? safeWord(lang, k.text) : undefined;
+    // A popup that asks to log off, whatever its title: Enter and every key but No, Cancel, Back or Exit log off (one it
+    // does not show too: never rated safer). No to "Save the changes before you log off?" logs off too, without saving.
+    const off = logoffQuestion(s);
+    if (off && n !== 12 && n !== 3 && n !== 15 && !/^(cancel|back|exit)$/.test(means ?? "") && (means !== "no" || off.also))
+      return ending(`${named} on the popup "${off.text.slice(0, 90)}"`, means === "no" ? undefined : off.also);
+    const q = n === 0 || (k && !/^(no|cancel|back|exit)$/.test(means ?? "")) ? commitQuestion(s) : undefined;
+    if (q && n !== 12 && n !== 3 && n !== 15) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
     if (SAFE_VKEYS.has(n) || (k && safeWord(lang, k.text, k.tooltip))) return { risk: "navigate", reason: named };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
@@ -155,15 +229,24 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
   };
   const assessButton = (e: DiagElement, how: string): Assessment => {
     const named = `${how}"${clean(e.text || e.tooltip) || e.fcode || e.name}"`;
-    if (endsLogon(e.text, e.tooltip)) return closes(named);
+    const means = safeWord(lang, e.text, e.tooltip);
+    // What the button writes besides logging off: by its text ("Save and Log Off") or its function code.
+    const writes = besidesLogoff(false, e.text, e.tooltip) ?? (commitCode(e.fcode) ? `write (function code ${e.fcode})` : undefined);
+    if (endsLogon(e.text, e.tooltip)) return ending(named, writes);
+    // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off. No to "Save the
+    // changes before you log off?" logs off too, without saving.
+    const off = logoffQuestion(s);
+    if (off && !["cancel", "back", "exit", "help", "display"].includes(means ?? "") && (means !== "no" || off.also))
+      return ending(`${named} on the popup "${off.text.slice(0, 90)}"`, writes ?? (means === "no" ? undefined : off.also));
     if (commitWord(e.text, e.tooltip) || commitCode(e.fcode)) return commit(named);
     const q = commitQuestion(s);
-    const means = safeWord(lang, e.text, e.tooltip);
-    if (q && !["no", "cancel", "back", "exit", "help", "display"].includes(means ?? "")) return (endsLogon(q) ? closes : commit)(`${named} on the popup "${q.slice(0, 90)}"`);
+    if (q && !["no", "cancel", "back", "exit", "help", "display"].includes(means ?? "")) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     if (safeCode(e.fcode) || means) return { risk: "navigate", reason: named };
     // A search button by its SAP name (BP's locator "Start", BUS_LOCA_SRCH01-GO), unless its text says it acts: the rule of
     // the scripting and Web GUI surfaces (sapgui/assess.ts), on the id scripting would give it.
     if (e.name && searchButton(`wnd[${w.index}]/usr/btn${e.name}`) && !actWord(...[e.text, e.tooltip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };
+    // Yes on "Exit Editing" / "Data will be lost.": unsaved input is dropped, nothing is written (sapgui/assess.ts).
+    if (discardQuestion(s)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
     if (shows && !actWord(e.text, e.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     return commit(`${named} is not known to be safe, so it is treated as a write`);
   };
@@ -199,7 +282,8 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     // A push button in a table-control row (Details, Delete...) or a cell of a type not known: what it does is not in the traffic.
     if (target?.kind === "cell" && (target.cellKind === "button" || target.cellKind === "other")) {
       const text = clean(target.window.tables.find((t) => t.name === target.table)?.rows.find((r) => r.index === target.index)?.cells[target.column]?.text);
-      return (endsLogon(text) ? closes : commit)(`${action.do} on ${target.cellKind === "button" ? `the button "${text}"` : "an element this reader cannot classify"} in row ${target.index} of the table ${target.table} is treated as a write`);
+      const reason = `${action.do} on ${target.cellKind === "button" ? `the button "${text}"` : "an element this reader cannot classify"} in row ${target.index} of the table ${target.table} is treated as a write`;
+      return endsLogon(text) ? ending(reason, besidesLogoff(false, text)) : commit(reason);
     }
   }
   switch (action.do) {
@@ -213,11 +297,12 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
       const v = String(action.value ?? "").trim();
       const how = `okcode ${v}`;
       const k = okcodeKind(v);
+      // An okcode is sent from the command field (ps/input-lib.ps1): its Enter presses no button SAP put the cursor on.
       switch (k.kind) {
         case "empty":
-          return assessKey(0, how);
+          return assessKey(0, how, false);
         case "key":
-          return assessKey(k.key, how);
+          return assessKey(k.key, how, false);
         case "transaction":
         case "safe":
           return { risk: "navigate", reason: how };
@@ -251,7 +336,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
       const k = toolbarKey(w, b);
       if (k) return assessKey(k.vkey, `toolbar button "${clean(k.text || k.tooltip)}"`);
       if (safeCode(b)) return { risk: "navigate", reason: `toolbar button ${b}` };
-      if (endsLogon(b)) return closes(`toolbar button "${b}"`);
+      if (endsLogon(b)) return ending(`toolbar button "${b}"`, besidesLogoff(false, b));
       if (commitWord(b) || commitCode(b)) return commit(`toolbar button "${b}"`);
       if (safeWord(lang, b)) return { risk: "navigate", reason: `toolbar button "${b}"` };
       return commit(`toolbar button "${b}" is not known to be safe, so it is treated as a write`);
@@ -872,8 +957,28 @@ export class DiagDriver implements Driver {
     return kept;
   }
 
+  /**
+   * The screen the guard judges: SAP's, without the cursor SAP set when the agent has clicked or typed into a field
+   * since (set, focus, check, combo). SAP GUI's keyboard focus is in that field, so Enter presses no push button there.
+   */
+  private judging(s: DiagScreen): DiagScreen {
+    const moved = this.cursorMoved;
+    if (!moved || moved.mode !== this.mode || moved.step !== (this.conn.steps.get(this.mode) ?? 0)) return s;
+    return {
+      ...s,
+      windows: s.windows.map((w, i) => {
+        if (i !== s.windows.length - 1) return w;
+        const { focus: _, ...rest } = w;
+        return rest;
+      }),
+    };
+  }
+
+  /** The step at which an input of the agent put SAP GUI's keyboard focus into a field (`judging`). */
+  private cursorMoved: { step: number; mode: number } | undefined;
+
   async assess(given: Action): Promise<Assessment> {
-    const s = this.screen();
+    const s = this.judging(this.screen());
     this.judged = { action: JSON.stringify(given), step: this.conn.steps.get(this.mode) ?? 0 };
     const action = tableCell(s, given);
     const target = resolveTarget(s, action);
@@ -971,6 +1076,7 @@ export class DiagDriver implements Driver {
     let last = mark;
     const tIn = Date.now();
     for (const [i, step] of plan.steps.entries()) {
+      if (i === 0) this.stillJudged();
       if (i === plan.steps.length - 1) last = traffic.mark();
       await this.send(session, main, step).catch((e: unknown) => {
         // SAP GUI shows a popup the traffic did not describe (a message SAP GUI draws itself, such as a termination): say what to do.
@@ -1079,17 +1185,46 @@ export class DiagDriver implements Driver {
   }
 
   async act(given: Action): Promise<string> {
-    const t0 = Date.now();
-    // The screen the action was judged on, else the one on show now (an action no assess saw).
+    // The screen the action was judged on, else the one on show now (an action no assess saw). An okcode that starts a
+    // transaction (/n, /nVA03) means the same on any screen and is held to none: server.ts leave() sends /n unjudged.
     const judged = this.judged?.action === JSON.stringify(given) ? this.judged.step : (this.conn.steps.get(this.mode) ?? 0);
     this.judged = undefined;
+    const anyScreen = given.do === "okcode" && okcodeKind(String(given.value ?? "")).kind === "transaction";
+    try {
+      return await this.acting(given, anyScreen ? undefined : judged);
+    } finally {
+      this.expected = undefined;
+    }
+  }
+
+  /** For the action act runs: the step it was judged on and the typed values before it, checked again before its first input (run). */
+  private expected: { step: number; mode: number; typed: Typed[] } | undefined;
+
+  /**
+   * Right before the first input of an action: SAP may have sent a screen, or SAP GUI started a step, while the input
+   * host looked for the windows or read the toolbar. Refused then, and what the action kept as typed is dropped again.
+   */
+  private stillJudged(): void {
+    const e = this.expected;
+    if (!e) return;
+    this.expected = undefined;
+    if ((this.conn.steps.get(e.mode) ?? 0) === e.step && !this.conn.traffic.pending(e.mode)) return;
+    this.conn.typed.set(e.mode, e.typed);
+    this.tabCell = undefined;
+    throw new ActionError(SCREEN_CHANGED);
+  }
+
+  private async acting(given: Action, judged: number | undefined): Promise<string> {
+    const t0 = Date.now();
     let s = this.screen();
     const action = tableCell(s, given);
     if (isLogonScreen(s.windows[0]?.program, s.windows[0]?.dynpro)) throw new ActionError(LOGON_REFUSAL);
     await this.idle();
     // SAP ended a step (or SAP GUI was used) after the action was chosen: it would land on a screen it was not judged on.
-    if ((this.conn.steps.get(this.mode) ?? 0) !== judged)
-      throw new ActionError("The screen changed after this action was chosen (SAP finished a step that was still running, or SAP GUI was used meanwhile), so nothing was done. Look at the screen again (sap_look), then act on what it shows.");
+    if (judged !== undefined) {
+      if ((this.conn.steps.get(this.mode) ?? 0) !== judged) throw new ActionError(SCREEN_CHANGED);
+      this.expected = { step: judged, mode: this.mode, typed: [...(this.conn.typed.get(this.mode) ?? [])] };
+    }
     s = this.screen();
     // Something SAP greys out is refused before any input.
     if (/^(press|click|dblclick|select|f4|check|key|okcode)$/.test(action.do)) {
@@ -1179,9 +1314,15 @@ export class DiagDriver implements Driver {
           p = planToolbar(s, action, g, r.buttons ?? []) as Plan;
         }
         // The guard judged the agent's word; the button found is judged too, and a write it was not rated as is refused.
-        const rated = p.pressed ? assessDiag(s, action) : undefined;
-        if (p.pressed && ((commitWord(...p.pressed) && rated?.risk !== "commit") || (endsLogon(...p.pressed) && !rated?.closes)))
-          throw new ActionError(`The button found for "${String(action.button ?? "")}" is "${clean(p.pressed[0] || p.pressed[1])}", which ${endsLogon(...p.pressed) ? "ends the logon" : "may write to SAP"}: nothing was pressed. Name it by its own text so that it is judged as what it is.`);
+        if (p.pressed) {
+          const rated = assessDiag(this.judging(s), action);
+          const logsOff = endsLogon(...p.pressed);
+          const pressed = clean(p.pressed[0] || p.pressed[1]);
+          // One that also writes ("Save and log off") is refused whatever the word was rated (ending throws).
+          if (logsOff) ending(`the button "${clean(p.pressed.find((t) => endsLogon(t)))}" found for "${String(action.button ?? "")}"`, besidesLogoff(false, ...p.pressed));
+          if ((commitWord(...p.pressed) && rated.risk !== "commit") || (logsOff && !rated.closes))
+            throw new ActionError(`The button found for "${String(action.button ?? "")}" is "${pressed}", which ${logsOff ? "ends the logon" : "may write to SAP"}: nothing was pressed. Name it by its own text so that it is judged as what it is.`);
+        }
         plan = p;
         break;
       }
@@ -1231,6 +1372,8 @@ export class DiagDriver implements Driver {
     // The typed values this step sends to SAP: checked on the screen it brings.
     const sent = plan.answer !== "no" && plan.steps.length ? (this.conn.typed.get(this.mode) ?? []).filter((x) => x.step === before) : [];
     const note = await this.run(s, plan, wins, o, t0);
+    // A click or typing in a field, a box or a dropdown: SAP GUI's keyboard focus is there now, not where SAP set the cursor.
+    if (/^(set|focus|check|combo)$/.test(action.do) && plan.steps.length) this.cursorMoved = { step: before, mode: this.mode };
     const after = this.conn.decoder.screen(this.mode);
     const moved = (this.conn.steps.get(this.mode) ?? 0) !== before;
     // The status bar is the view's (sbar line): the server puts an error, a warning or a termination first.
