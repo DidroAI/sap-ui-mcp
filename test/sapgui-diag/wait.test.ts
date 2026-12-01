@@ -35,7 +35,7 @@ interface Lab {
   sap: (b: Buffer) => void;
   /** Bytes from the fake SAP GUI to SAP. */
   gui: (b: Buffer) => void;
-  host: Transport & { log: Record<string, unknown>[]; onAct?: (a: Record<string, unknown>) => void };
+  host: Transport & { log: Record<string, unknown>[]; onAct?: (a: Record<string, unknown>) => void; onWindows?: () => Promise<void> };
   surface: ReturnType<typeof sapguiDiagSurface>;
 }
 
@@ -59,7 +59,10 @@ async function lab(title = "Synthetic Order: Overview", env: Record<string, stri
     log,
     async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
       log.push({ op, ...params });
-      if (op === "windows") return { windows: [{ hwnd: 1, kind: "session", title: currentTitle, foreground: true }] } as T;
+      if (op === "windows") {
+        await host.onWindows?.();
+        return { windows: [{ hwnd: 1, kind: "session", title: currentTitle, foreground: true }] } as T;
+      }
       if (op === "area") return { windows: [{ hwnd: 1, kind: "session", title: currentTitle, area: [0, 100, 1264, 567], controls: [] }] } as T;
       if (op === "act") host.onAct?.(params.action as Record<string, unknown>);
       return {} as T;
@@ -198,6 +201,118 @@ describe("an action waits for SAP's answer in the traffic", () => {
     await expect(d.act({ do: "set", id: "NOPE", value: "x" })).rejects.toThrow('No control "NOPE" on this screen');
     expect(Date.now() - t0).toBeLessThan(200);
     expect(l.host.log.some((x) => x.op === "act")).toBe(false);
+  });
+});
+
+/**
+ * An action runs only on the screen it was judged on (review of v0.6.1, S4): before it, the driver waits up to
+ * 2 s for a step SAP is still working on, and the screen that step brings is not the one the guard judged. The
+ * step is checked again right before the first input (a screen can come while the input host looks for the
+ * window); an okcode that starts a transaction (/n) means the same on any screen and is held to none.
+ */
+describe("an action runs on the screen it was judged on", () => {
+  const inputs = (l: Lab) => l.host.log.filter((x) => x.op === "act").length;
+  /** A step SAP has not answered when the action that follows it is judged. */
+  async function pending(l: Lab, d: Awaited<ReturnType<typeof driverOf>>) {
+    l.host.onAct = () => l.gui(request());
+    expect(await d.act({ do: "key", key: 8, timeout: 0.3 })).toContain("SAP has not answered within 0.3 s");
+    delete l.host.onAct;
+  }
+
+  test("SAP ends the step before it while the action waits: refused, nothing sent", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    const a = { do: "key", key: 0 };
+    await d.assess(a);
+    const before = inputs(l);
+    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 150);
+    await expect(d.act(a)).rejects.toThrow("The screen changed after this action was chosen");
+    expect(inputs(l)).toBe(before);
+    expect(await d.look({ compact: true })).toContain("Synthetic Order: Post Document");
+  });
+
+  test("the step ended between the judgement and the action: refused, nothing sent", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    const a = { do: "key", key: 0 };
+    await d.assess(a);
+    l.sap(screenMsg("Synthetic Order: Post Document"));
+    await sleep(50);
+    const before = inputs(l);
+    await expect(d.act(a)).rejects.toThrow("Look at the screen again (sap_look)");
+    expect(inputs(l)).toBe(before);
+  });
+
+  test("an action no assess saw, while SAP ends the step before it: refused too", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    const before = inputs(l);
+    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 150);
+    await expect(d.act({ do: "key", key: 0 })).rejects.toThrow("The screen changed after this action was chosen");
+    expect(inputs(l)).toBe(before);
+  });
+
+  test("SAP sends a screen while the input host looks for the window: refused before the first input", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    const a = { do: "key", key: 0 };
+    await d.assess(a);
+    l.host.onWindows = async () => {
+      delete l.host.onWindows;
+      l.gui(request());
+      await sleep(20);
+      l.sap(screenMsg("Synthetic Order: Overview"));
+      await sleep(80);
+    };
+    await expect(d.act(a)).rejects.toThrow("The screen changed after this action was chosen");
+    expect(inputs(l)).toBe(0);
+  });
+
+  test("SAP GUI starts a step while the input host looks for the window: refused, nothing sent", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    const a = { do: "key", key: 0 };
+    await d.assess(a);
+    l.host.onWindows = async () => {
+      delete l.host.onWindows;
+      l.gui(request());
+      await sleep(50);
+    };
+    await expect(d.act(a)).rejects.toThrow("Look at the screen again (sap_look)");
+    expect(inputs(l)).toBe(0);
+  });
+
+  test("/n, sent with no judgement (server.ts leave()), runs on the screen SAP ends the step with", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 150);
+    l.host.onAct = (x) => {
+      if (x.do !== "okcode") return;
+      l.gui(request());
+      setTimeout(() => l.sap(screenMsg("Synthetic Order: Start")), 20);
+    };
+    expect(await d.act({ do: "okcode", value: "/n" })).toContain("/n");
+    expect(inputs(l)).toBeGreaterThan(1);
+  });
+
+  test("judged again on the new screen, the action runs", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    l.sap(screenMsg("Synthetic Order: Report"));
+    await sleep(50);
+    const a = { do: "key", key: 3 };
+    await d.assess(a);
+    l.host.onAct = (x) => {
+      if (x.do !== "key") return;
+      l.gui(request());
+      setTimeout(() => l.sap(screenMsg("Synthetic Order: Overview")), 20);
+    };
+    expect(await d.act(a)).toBe("key 3");
   });
 });
 

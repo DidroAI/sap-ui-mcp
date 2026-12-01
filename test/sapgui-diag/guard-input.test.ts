@@ -318,6 +318,18 @@ describe("finding 8: the grid toolbar button found is judged again", () => {
     await expect(f.d.act({ do: "toolbar", id: "GRID_CONT", button: "&SORT_ASC" })).rejects.toThrow("which may write to SAP: nothing was pressed");
     expect(acts(f)).toEqual([]);
   });
+  test("a code rated a plain write whose button found logs off: refused, nothing pressed", async () => {
+    const f = fake(screen(), [{ name: "ZEND", tip: "Log off", enabled: true, x: 600, y: 250 }]);
+    const a = assessDiag(screen(), { do: "toolbar", id: "GRID_CONT", button: "ZEND" });
+    expect([a.risk, a.closes]).toEqual(["commit", undefined]);
+    await expect(f.d.act({ do: "toolbar", id: "GRID_CONT", button: "ZEND" })).rejects.toThrow("which ends the logon: nothing was pressed");
+    expect(acts(f)).toEqual([]);
+  });
+  test("a button found that saves and logs off: refused whatever its word was rated, nothing pressed", async () => {
+    const f = fake(screen(), [{ name: "ZSVOFF", tip: "Save and log off", enabled: true, x: 600, y: 250 }]);
+    await expect(f.d.act({ do: "toolbar", id: "GRID_CONT", button: "ZSVOFF" })).rejects.toThrow('the button "Save and log off" found for "ZSVOFF" would save and log off at once');
+    expect(acts(f)).toEqual([]);
+  });
 });
 
 describe("finding 9: a lost answer never leaves the session refused for good", () => {
