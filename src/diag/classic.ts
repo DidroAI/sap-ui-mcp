@@ -19,7 +19,7 @@
  */
 import { Budget, OVER } from "./budget.js";
 import type { DiagArea, DiagContainer, DiagElement, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTabstrip } from "./screen.js";
-import { bagTooltip, clean, cstringAt, cstrings, decode, iconText, keyName } from "./text.js";
+import { bagTooltip, clean, cstringAt, cstrings, decode, iconText, keep, keyName } from "./text.js";
 import { type DiagItem, hasId, ID, ITEM, itemKey, UNREAD_IDS } from "./wire.js";
 
 /**
@@ -55,6 +55,9 @@ const EL = { name: 114, button: 115, tab: 116, tooltip: 120, cellCheckbox: 124, 
 const BIT = { readOnly: 0x01, hidden: 0x02, valueHelp: 0x10 } as const;
 
 const FIELDS = new Set<number>([EL.inputField, EL.outputField, EL.label]);
+
+/** The most characters kept of a tab's id (SAP names screen elements with at most 132): the open tab's id is kept where heft does not see it. */
+const MAX_ID = 132;
 
 interface Level extends DiagArea {
   kind: "subscreen" | "tabstrip" | "page" | "table" | "control" | "block";
@@ -187,12 +190,13 @@ export class ClassicState {
   /** The row of its container's origin each element was laid out with: a container that scrolls on its own moves it. */
   private origins = new WeakMap<DiagElement, number>();
   private listPos: { row: number; col: number } | undefined;
-  private listFormat: Buffer | undefined;
+  /** The list format item before the next list text says it is a frame (line-drawing codes). */
+  private listFrame = false;
   private listWidth = 0;
   /** What the next scrolling item (sub-id 02 of the window id) is about. */
   private scrollOf: "table" | "list" | undefined;
-  /** Called when the server ends an internal mode (session sub-id 15), with its number (sub-id 0a of the same message). */
-  modeEnded?: (internalMode: number) => void;
+  /** Called when the server ends an internal mode (session sub-id 15), with its number (sub-id 0a of the same message) and what the message may still make. */
+  modeEnded?: (internalMode: number, budget: Budget) => void;
   /** What the message being read may still make. */
   private budget = new Budget();
 
@@ -203,23 +207,6 @@ export class ClassicState {
     if (this.budget.take(n)) return true;
     this.note(`${what} not read: ${OVER}`);
     return false;
-  }
-
-  /**
-   * About how many objects the windows hold, a screen element counted as four (it takes a few hundred bytes):
-   * what the decoder weighs, since what one message adds stays until the window is sent anew.
-   */
-  weight(): number {
-    let n = 0;
-    const menus = (entries: DiagMenuEntry[]): number => entries.reduce((sum, m) => sum + 1 + menus(m.children), 0);
-    for (const w of [...this.windows, ...this.closed]) {
-      n += 4 * w.elements.length + w.containers.length + w.toolbar.length + w.keys.length + menus(w.menus);
-      for (const t of w.tables) n += t.columns.length + t.rows.reduce((sum, r) => sum + 1 + r.cells.length, 0);
-      for (const s of w.tabstrips) n += 1 + s.tabs.length;
-      for (const r of w.list?.rows ?? []) n += 1 + r.cells.length;
-    }
-    for (const refs of this.build?.refs.values() ?? []) n += refs.length;
-    return n;
   }
 
   /** The window the items now describe; the main window when the server named none yet. */
@@ -317,10 +304,11 @@ export class ClassicState {
       const column = v.readUInt16BE(i + 2) - 1;
       let j = i + 5;
       while (j < v.length && v[j] !== 0) j++;
-      const text = clean(this.text(v.subarray(i + 5, j))).trim();
+      const start = i + 5;
       i = j + 1;
       if (line < 1 || column < 0) continue;
       if (!this.take(1, "cells SAP GUI sent")) break;
+      const text = keep(clean(this.text(v.subarray(start, j))).trim());
       const index = first + line - 1;
       out.push({ table: table.name, index, column, text });
       const cell = table.rows.find((r) => r.index === index)?.cells[column];
@@ -342,7 +330,7 @@ export class ClassicState {
       const row = o.row + a.readUInt16BE(8);
       const col = o.col + a.readUInt16BE(10);
       const e = w.elements.find((x) => x.kind === "field" && x.input && !x.hidden && x.row === row && x.col === col);
-      if (e) e.text = clean(this.text(body.subarray(6, 6 + (body[2] ?? 0)))).trim();
+      if (e) e.text = keep(clean(this.text(body.subarray(6, 6 + (body[2] ?? 0)))).trim());
     }
   }
 
@@ -364,7 +352,7 @@ export class ClassicState {
       return;
     }
     if (it.type === ITEM.listFormat) {
-      this.listFormat = v;
+      this.listFrame = v[0] === 0x08 && v[2] === 0x08;
       return;
     }
     if (it.type === ITEM.listWidth) {
@@ -377,8 +365,8 @@ export class ClassicState {
       case ID.session:
         return this.sessionInfo(it.sid, v);
       case ID.user:
-        if (it.sid === 0x1b) this.session.language = clean(this.text(v));
-        else if (it.sid === 0x1c) this.session.user = clean(this.text(v));
+        if (it.sid === 0x1b) this.session.language = keep(clean(this.text(v)));
+        else if (it.sid === 0x1c) this.session.user = keep(clean(this.text(v)));
         return;
       case ID.window:
         return this.windowInfo(it.sid, v);
@@ -460,7 +448,7 @@ export class ClassicState {
 
   /** Session and screen facts, by sub-id; each was told by its value in the captures (a 3-letter system id, a 3-digit client, a transaction code, a program name...). */
   private sessionInfo(sid: number, v: Buffer): void {
-    const s = () => clean(this.text(v));
+    const s = () => keep(clean(this.text(v)));
     switch (sid) {
       case 0x02:
         this.session.system = s();
@@ -478,12 +466,12 @@ export class ClassicState {
         // Empty, in a message of its own (header byte 5 = 2) where an internal mode ends: after /n, and when
         // a transaction is left for the menu. Its controls are gone in SAP GUI: those of the next transaction
         // reuse their shell ids (seen in a capture: VA03's 115..122, then VA05's 115 and 116).
-        this.modeEnded?.(this.session.internalMode ?? 0);
+        this.modeEnded?.(this.session.internalMode ?? 0, this.budget);
         return;
       case 0x0b: {
         // "E: text": the type, a colon, the text.
         const m = /^([A-Z]): ?([\s\S]*)$/.exec(s());
-        this.message = { ...this.message, type: m?.[1] ?? this.message?.type ?? "", text: (m ? (m[2] ?? "") : s()).trim() };
+        this.message = { ...this.message, type: m?.[1] ?? this.message?.type ?? "", text: keep((m ? (m[2] ?? "") : s()).trim()) };
         return;
       }
       case 0x0c:
@@ -509,14 +497,14 @@ export class ClassicState {
       case 0x23: {
         // uint32 code page, a byte, then its number and name as strings: "4110", "utf-8".
         const parts = cstrings(v.subarray(5), false);
-        this.session.codepage = parts[1] || parts[0] || String(v.readUInt32BE(0));
+        this.session.codepage = keep(parts[1] || parts[0] || String(v.readUInt32BE(0)));
         const number = v.length >= 4 ? v.readUInt32BE(0) : 4110;
         this.utf8 = number === 4110;
         if (number === 4102 || number === 4103) this.note(`code page ${number} (UTF-16): texts are read as UTF-8, unverified`);
         return;
       }
       case 0x29:
-        this.session.kernel = cstrings(v, false)[0] ?? "";
+        this.session.kernel = keep(cstrings(v, false)[0] ?? "");
         return;
       default:
         return;
@@ -556,9 +544,9 @@ export class ClassicState {
       case 0x03: {
         // The status bar message's type, message class and number, as strings ("I", class, "007").
         const parts = cstrings(v, this.utf8);
-        const type = (parts[0] ?? "").trim();
-        const id = (parts[1] ?? "").trim();
-        const number = (parts[2] ?? "").trim();
+        const type = keep((parts[0] ?? "").trim());
+        const id = keep((parts[1] ?? "").trim());
+        const number = keep((parts[2] ?? "").trim());
         this.message = { type: type || this.message?.type || "", text: this.message?.text ?? "", ...(id ? { id } : {}), ...(number ? { number } : {}) };
         return;
       }
@@ -580,10 +568,10 @@ export class ClassicState {
         return;
       }
       case 0x09:
-        this.win().title = clean(this.text(v));
+        this.win().title = keep(clean(this.text(v)));
         return;
       case 0x0a:
-        this.session.label = clean(this.text(v));
+        this.session.label = keep(clean(this.text(v)));
         return;
       case 0x0b:
         return this.listCell(v);
@@ -598,10 +586,9 @@ export class ClassicState {
     w.list ??= { rows: [] };
     const pos = this.listPos ?? { row: 0, col: 0 };
     const raw = this.text(v);
-    const f = this.listFormat;
     // Frames of a list are cells of line-drawing codes ("0".."?" in SAP's frame font), sent with this format.
-    const frame = f !== undefined && f[0] === 0x08 && f[2] === 0x08 && /^[0-9:;<=>?]+$/.test(raw);
-    this.listFormat = undefined;
+    const frame = this.listFrame && /^[0-9:;<=>?]+$/.test(raw);
+    this.listFrame = false;
     if (frame) return;
     const it = iconText(raw);
     if (!it.text && !it.icon) return;
@@ -613,7 +600,7 @@ export class ClassicState {
         w.list.rows.push(row);
       }
     }
-    row.cells.push({ col: pos.col, text: it.text, width: this.listWidth || raw.length, ...(it.tooltip ? { tooltip: it.tooltip } : {}), ...(it.icon ? { icon: it.icon } : {}) });
+    row.cells.push({ col: pos.col, text: keep(it.text), width: this.listWidth || raw.length, ...(it.tooltip ? { tooltip: keep(it.tooltip) } : {}), ...(it.icon ? { icon: keep(it.icon) } : {}) });
   }
 
   /**
@@ -646,7 +633,7 @@ export class ClassicState {
     if (sid === 0x01 || sid === 0x02) {
       if (sid === 0x01) w.menus = [];
       for (const e of entries) {
-        const node: DiagMenuEntry = { path: e.path, text: e.text, accelerator: e.accel, enabled: (e.flags & 0x02) !== 0, separator: (e.flags & 0x08) !== 0, children: [], ...((e.flags & 0x10) !== 0 && sid === 0x02 ? { vkey: e.vkey } : {}) };
+        const node: DiagMenuEntry = { path: e.path, text: keep(e.text), accelerator: keep(e.accel), enabled: (e.flags & 0x02) !== 0, separator: (e.flags & 0x08) !== 0, children: [], ...((e.flags & 0x10) !== 0 && sid === 0x02 ? { vkey: e.vkey } : {}) };
         let level = w.menus;
         for (const p of e.path.slice(0, -1)) {
           const parent = level.find((m) => m.path[m.path.length - 1] === p);
@@ -659,7 +646,7 @@ export class ClassicState {
     }
     const keys: DiagKey[] = entries.map((e) => {
       const it = iconText(e.text);
-      return { vkey: e.vkey, key: keyName(e.vkey), text: it.text, tooltip: e.info.trim() || it.tooltip || "", icon: it.icon ?? "", enabled: (e.flags & 0x02) !== 0 };
+      return { vkey: e.vkey, key: keyName(e.vkey), text: keep(it.text), tooltip: keep(e.info.trim() || it.tooltip || ""), icon: keep(it.icon ?? ""), enabled: (e.flags & 0x02) !== 0 };
     });
     if (sid === 0x03) w.toolbar = keys;
     else if (sid === 0x04) w.keys = keys;
@@ -684,11 +671,11 @@ export class ClassicState {
       const level = this.path[this.path.length - 1];
       if (!level) return;
       const [name = "", program = "", dynpro = ""] = cstrings(v, this.utf8);
-      level.name = level.kind === "subscreen" && program ? `${name}:${program}:${dynpro}` : name;
+      level.name = keep(level.kind === "subscreen" && program ? `${name}:${program}:${dynpro}` : name);
       if (level.kind === "control") {
         const o = this.origin();
         const w = this.win();
-        if (!w.containers.some((c) => c.name === name)) w.containers.push({ name, row: o.row, col: o.col, width: level.width, height: level.height, path: this.names().slice(0, -1) });
+        if (!w.containers.some((c) => c.name === name)) w.containers.push({ name: level.name, row: o.row, col: o.col, width: level.width, height: level.height, path: this.names().slice(0, -1) });
       }
       return;
     }
@@ -711,7 +698,8 @@ export class ClassicState {
       case 0x0d: {
         const names = cstrings(v, this.utf8);
         this.build?.table.columns.forEach((c) => {
-          c.name = names[c.index] ?? c.name;
+          const name = names[c.index];
+          if (name !== undefined) c.name = keep(name);
         });
         return;
       }
@@ -719,7 +707,7 @@ export class ClassicState {
         const bags = cstrings(v, this.utf8);
         this.build?.table.columns.forEach((c) => {
           const tip = bagTooltip(bags[c.index] ?? "");
-          if (tip) c.tooltip = tip;
+          if (tip) c.tooltip = keep(tip);
         });
         return;
       }
@@ -822,13 +810,14 @@ export class ClassicState {
       const attr = a[12] ?? 0;
       const body = a.subarray(13);
       if (etype === EL.name) {
-        const name = clean(this.text(body));
+        const name = keep(clean(this.text(body)));
         if (lastTab) lastTab.name = name;
         else if (this.last) this.last.name = name;
         continue;
       }
       if (etype === EL.tooltip) {
-        const tip = bagTooltip(this.text(body));
+        const found = bagTooltip(this.text(body));
+        const tip = found === undefined ? undefined : keep(found);
         if (tip && lastTab) lastTab.tooltip ??= tip;
         else if (tip && this.last) this.last.tooltip ??= tip;
         continue;
@@ -840,7 +829,7 @@ export class ClassicState {
         const idAt = body.readUInt16BE(7);
         const it = iconText(clean(cstringAt(a, textAt, this.utf8, fcodeAt > textAt ? fcodeAt : a.length)));
         const before = strip.tabs.reduce((sum, t) => sum + t.text.length + 3, 0);
-        lastTab = { id: cstringAt(a, idAt, this.utf8), name: "", text: it.text, fcode: cstringAt(a, fcodeAt, this.utf8).replace(/^=/, ""), active: (flags & 0x40) !== 0, index: strip.tabs.length, row: strip.row, col: strip.col + 1 + before, ...(it.icon ? { icon: it.icon } : {}), ...(it.tooltip ? { tooltip: it.tooltip } : {}) };
+        lastTab = { id: keep(cstringAt(a, idAt, this.utf8), MAX_ID), name: "", text: keep(it.text), fcode: keep(cstringAt(a, fcodeAt, this.utf8).replace(/^=/, "")), active: (flags & 0x40) !== 0, index: strip.tabs.length, row: strip.row, col: strip.col + 1 + before, ...(it.icon ? { icon: keep(it.icon) } : {}), ...(it.tooltip ? { tooltip: keep(it.tooltip) } : {}) };
         strip.tabs.push(lastTab);
         this.last = undefined;
         continue;
@@ -851,6 +840,8 @@ export class ClassicState {
       this.origins.set(el, o.row);
       if (el.row < o.top || el.row >= o.bottom || el.col < o.left || el.col >= o.right) el.scrolledOut = true;
       this.element(el, a, body);
+      // Its texts are parts of the element's bytes, made into texts of their own to be kept.
+      for (const [k, x] of Object.entries(el)) if (typeof x === "string") (el as unknown as Record<string, string>)[k] = keep(x);
       if (this.carried.size) {
         const at = w.elements.findIndex((x) => this.carried.has(x) && x.row === el.row && x.col === el.col);
         const old = w.elements[at];
@@ -994,7 +985,7 @@ export class ClassicState {
       const nameAt = v.readUInt16BE(26);
       const activeAt = v.readUInt16BE(30);
       if (nameAt < v.length) strip.name = clean(decode(v.subarray(nameAt, Math.min(nameAt + 30, v.length)), false)).trim() || strip.name;
-      if (activeAt > nameAt && activeAt < v.length) this.activeTab.set(strip, cstringAt(v, activeAt, this.utf8));
+      if (activeAt > nameAt && activeAt < v.length) this.activeTab.set(strip, keep(cstringAt(v, activeAt, this.utf8), MAX_ID));
     }
     this.pushTabstrip(w, strip);
   }
@@ -1058,11 +1049,11 @@ export class ClassicState {
     const position = new Map<number, number>();
     for (let p = 0; p < count; p++) position.set(u16(orderAt + 2 * p) - 1, p);
     const titleLength = u16(52) || (v[titleAt - 1] ?? 0);
-    if (titleAt) table.title = iconText(clean(this.text(v.subarray(titleAt, Math.min(titleAt + titleLength, titlesAt > titleAt ? titlesAt : v.length))))).text;
+    if (titleAt) table.title = keep(iconText(clean(this.text(v.subarray(titleAt, Math.min(titleAt + titleLength, titlesAt > titleAt ? titlesAt : v.length))))).text);
     const titles = titlesAt > titleAt && titlesAt < v.length ? cstrings(v.subarray(titlesAt), this.utf8) : [];
     for (let c = 0; c < count; c++) {
       const it = iconText(clean(titles[c] ?? ""));
-      table.columns.push({ index: c, position: position.get(c) ?? c, name: "", title: it.text, width: u16(widthsAt + 2 * c), col: 0, visible: false, ...(it.tooltip ? { tooltip: it.tooltip } : {}) });
+      table.columns.push({ index: c, position: position.get(c) ?? c, name: "", title: keep(it.text), width: u16(widthsAt + 2 * c), col: 0, visible: false, ...(it.tooltip ? { tooltip: keep(it.tooltip) } : {}) });
     }
     // Bytes 15-16: the columns that stay on show when the table scrolls sideways (FB50's items: 5, the first five
     // SAP GUI shows left of its divider; VA01's: 2; MM03's view list, all of its columns).
@@ -1105,23 +1096,23 @@ export class ClassicState {
         t += 2;
         cells.push({ column, kind: "checkbox", text: "", checked: state === "X", input, hidden });
       } else if (ref.etype === EL.dropdown) {
-        const key = (tokens[t + 3] ?? "").trim();
-        const valueList = tokens[t + 1] ?? "";
+        const key = keep((tokens[t + 3] ?? "").trim());
+        const valueList = keep(tokens[t + 1] ?? "");
         t += 5;
         cells.push({ column, kind: "dropdown", text: hidden ? "" : key, key: hidden ? "" : key, input, hidden, ...(valueList ? { valueList } : {}) });
       } else if (FIELDS.has(ref.etype)) {
-        const text = (tokens[t] ?? "").trim();
+        const text = keep((tokens[t] ?? "").trim());
         const maxLength = Number(tokens[t + 1] ?? "") || 0;
         t += 3;
         cells.push({ column, kind: "field", text: hidden ? "" : text, input: input && ref.etype !== EL.outputField, hidden, ...(maxLength ? { maxLength } : {}) });
       } else if (ref.etype === EL.button) {
         // A push button in the row: its function code ("=MEPO1211MSG"), then its text.
-        const fcode = (tokens[t] ?? "").replace(/^=/, "").trim();
-        const text = iconText((tokens[t + 1] ?? "").trim()).text;
+        const fcode = keep((tokens[t] ?? "").replace(/^=/, "").trim());
+        const text = keep(iconText((tokens[t + 1] ?? "").trim()).text);
         t += 2;
         cells.push({ column, kind: "button", text: hidden ? "" : text, input, hidden, ...(fcode ? { fcode } : {}) });
       } else {
-        const text = iconText((tokens[t] ?? "").trim()).text;
+        const text = keep(iconText((tokens[t] ?? "").trim()).text);
         t += 3;
         this.note(`table cell element type ${ref.etype}`);
         cells.push({ column, kind: "other", text: hidden ? "" : text, input, hidden });

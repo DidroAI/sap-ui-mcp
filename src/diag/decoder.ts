@@ -24,7 +24,7 @@
  * area left empty, menus and keys not sent since. Memory stays bounded:
  * frames, RFC pieces being joined and the list of notes all have a limit,
  * and so has what one message may unpack and make (Budget, budget.ts) and
- * what the modes hold together (MAX_HELD).
+ * what the modes hold together, screens given out included (MAX_HELD).
  *
  * How a dialog step looks on the wire (byte 5 of the message header: 1 = the
  * server is done and waits, 2 = more follows without an answer):
@@ -38,12 +38,12 @@
  *   with an empty part, the last one sent as a call without answer),
  *   followed by an empty message that ends the step.
  */
-import { Budget, MAX_OBJECTS } from "./budget.js";
+import { Budget, heft, MAX_OBJECTS } from "./budget.js";
 import { ClassicState, type SentCell } from "./classic.js";
 import { Controls } from "./controls.js";
 import { parseRfc } from "./rfc.js";
-import type { DiagControl, DiagElement, DiagScreen, DiagWindow } from "./screen.js";
-import { clean, decode } from "./text.js";
+import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagTableRow, DiagWindow } from "./screen.js";
+import { clean, decode, keep } from "./text.js";
 import { type DiagItem, type FrameEvent, hasId, ID, NiFramer, parseItems, parseMessage } from "./wire.js";
 
 /**
@@ -69,15 +69,20 @@ const RFC_PART = {
 /** The most RFC bytes joined from pieces, all modes and directions together (the largest call in the captures is far below). */
 const MAX_PIECES = 32 << 20;
 /**
- * The most the modes of a connection hold together, in objects as Mode.weight counts them. What one message
- * makes is bounded (Budget), but much of it stays (elements until the window is sent anew, grid rows and tree
- * nodes while the control lives), and columns sent in one message multiply rows sent in another when a grid
- * is given out. Past it the state of the heaviest mode is dropped: its next screens say so and are read anew.
- * The captures hold at most 1,200.
+ * The most the modes of a connection hold together, in parts of about 64 bytes as Mode.weight counts them
+ * (budget.ts heft): their state, the screens they gave out, their notes. What one message makes is bounded
+ * (Budget), but much of it stays (elements until the window is sent anew, grid rows and tree nodes while the
+ * control lives, a screen until the next), and columns sent in one message multiply rows sent in another when
+ * a grid is given out. Past it the heaviest mode first drops the oldest rows of its grids (a long list
+ * scrolled through), then, if that is not enough, all it holds: its next screens say so and are read anew.
+ * The captures hold at most 2,900 parts (about 190 KB); a grid scrolled through to 15,000 rows of 40 columns
+ * about 1,000,000 (65 MB).
  */
 export const MAX_HELD = 1 << 20;
 /** Different notes kept; more are counted under one key. */
 const MAX_NOTES = 200;
+/** The most characters of a note: it may name what the traffic named (an RFC function, a table). */
+const MAX_NOTE = 300;
 const OTHER_NOTES = "other notes";
 
 /** Everything kept for one mode. */
@@ -104,9 +109,12 @@ class Mode {
   /** The table cells SAP GUI sent with its last request. */
   sent: SentCell[] = [];
 
-  /** About how many objects the mode holds (Mode.weight). */
+  /**
+   * About what the mode holds, its last screen included, in parts of about 64 bytes (budget.ts heft; what the
+   * screen shares with the state counts once), and what its next screen makes anew of the controls.
+   */
   weight(): number {
-    return this.classic.weight() + this.controls.weight() + this.sent.length + this.fragments[0].length + this.fragments[1].length;
+    return heft([this.classic, this.controls, this.sent, this.unread, this.lastCommand, this.screen]) + this.controls.ahead() + (this.fragmentBytes[0] + this.fragmentBytes[1]) / 64;
   }
 
   /** Traffic for this mode may have been lost: say so on the next screen, and on later ones while what SAP GUI holds may be stale. */
@@ -120,7 +128,7 @@ class Mode {
     const mine = (what: string) => note(what, this);
     this.classic = new ClassicState(mine);
     this.controls = new Controls(mine);
-    this.classic.modeEnded = (m) => this.controls.endMode(m);
+    this.classic.modeEnded = (m, budget) => this.controls.endMode(m, budget);
   }
 }
 
@@ -148,15 +156,17 @@ export class DiagDecoder {
   private current: Mode | undefined;
   private modes = new Map<number, Mode>();
   private latest: number | undefined;
-  /** Objects made since what the modes hold was last weighed. */
+  /** Parts made (Budget.used) since what all the modes hold was last weighed. */
   private made = 0;
+  /** What each mode weighed when last weighed. */
+  private weights = new WeakMap<Mode, number>();
   /** Bytes of RFC pieces being joined, all modes and directions together. */
   private joined = 0;
 
-  private note = (what: string, mode?: Mode): void => {
-    const key = this.notes.has(what) || this.notes.size < MAX_NOTES ? what : OTHER_NOTES;
-    this.notes.set(key, (this.notes.get(key) ?? 0) + 1);
-    if (mode && (mode.unread.has(what) || mode.unread.size < MAX_NOTES)) mode.unread.set(what, (mode.unread.get(what) ?? 0) + 1);
+  private note = (said: string, mode?: Mode): void => {
+    const what = said.length > MAX_NOTE ? said.slice(0, MAX_NOTE) : said;
+    count(this.notes, this.notes.has(what) || this.notes.size < MAX_NOTES ? what : OTHER_NOTES);
+    if (mode && (mode.unread.has(what) || mode.unread.size < MAX_NOTES)) count(mode.unread, what);
   };
 
   /** Bytes of one direction dropped by the framer: no piece being joined in that direction can be trusted, and every mode's next screen says so. */
@@ -246,26 +256,48 @@ export class DiagDecoder {
       this.read(dir, payload, suspect, budget);
     } finally {
       // Much of what it made stays: once a message's worth more was made, what the modes hold is weighed.
-      this.made += MAX_OBJECTS - budget.objects;
+      this.made += budget.used() + payload.length / 64;
       if (this.made >= MAX_OBJECTS) this.weigh();
     }
   }
 
-  /** Weighs what the modes hold; while it is more than MAX_HELD together, the state of the heaviest is dropped. */
-  private weigh(): void {
-    this.made = 0;
-    const weights = [...this.modes].map(([n, m]) => ({ n, w: m.weight() })).sort((a, b) => b.w - a.w);
-    let total = weights.reduce((sum, x) => sum + x.w, 0);
-    for (const { n, w } of weights) {
+  /** Weighs a mode; the weight is kept for the next time the others are counted. */
+  private weighMode(m: Mode): number {
+    const w = m.weight();
+    this.weights.set(m, w);
+    return w;
+  }
+
+  /**
+   * Weighs what the modes hold. While it is more than MAX_HELD together, the heaviest mode drops the oldest
+   * rows of its grids, then, if that is not enough, all it holds. Before `emitting` gives out a screen, only
+   * that mode is weighed anew, the others as last weighed with what was made since; all of them only when
+   * that is too much.
+   */
+  private weigh(emitting?: Mode): void {
+    if (emitting) {
+      let total = this.made;
+      for (const m of this.modes.values()) total += m === emitting ? this.weighMode(m) : (this.weights.get(m) ?? 0);
       if (total <= MAX_HELD) return;
-      total -= w;
-      const old = this.modes.get(n) as Mode;
-      this.unjoin(old, 0);
-      this.unjoin(old, 1);
+    }
+    this.made = 0;
+    const all = [...this.modes].map(([n, m]) => ({ n, m, w: this.weighMode(m) })).sort((a, b) => b.w - a.w);
+    let total = all.reduce((sum, x) => sum + x.w, 0);
+    for (const x of all) {
+      for (let shed = total > MAX_HELD ? x.m.controls.shed() : undefined; shed; shed = total > MAX_HELD ? x.m.controls.shed() : undefined) {
+        this.note(shed.what, x.m);
+        total -= shed.parts;
+        x.w -= shed.parts;
+        this.weights.set(x.m, x.w);
+      }
+      if (total <= MAX_HELD) return;
+      total -= x.w;
+      this.unjoin(x.m, 0);
+      this.unjoin(x.m, 1);
       const m = new Mode(this.note);
       m.damage();
-      this.modes.set(n, m);
-      this.note(`what mode ${n} held grew past ${MAX_HELD} parts: dropped, read anew from the next screens`, m);
+      this.modes.set(x.n, m);
+      this.note(`what mode ${x.n} held grew past ${MAX_HELD} parts: dropped, read anew from the next screens`, m);
     }
   }
 
@@ -312,7 +344,7 @@ export class DiagDecoder {
     mode.classic.apply(plain, budget);
     if (msg.header[5] === 1 && !waitsForAnswer) {
       // A screen given out holds every column of every grid row: what the modes hold is weighed first.
-      this.weigh();
+      this.weigh(mode);
       if (this.modes.get(number) === mode && mode.classic.windows.length) this.emit(number, mode);
       else this.trouble(number);
     }
@@ -325,7 +357,7 @@ export class DiagDecoder {
       if (it.id === ID.rfc) {
         answer = true;
         this.rfc(mode, 0, it, budget);
-      } else if (it.id === ID.window && it.sid === 0x04) mode.lastCommand = clean(decode(it.value, mode.classic.utf8)).trim();
+      } else if (it.id === ID.window && it.sid === 0x04) mode.lastCommand = keep(clean(decode(it.value, mode.classic.utf8)).trim());
     }
     if (!answer && items.length) mode.userActed = true;
     // What the user typed, as SAP GUI sends it: the fields hold it until SAP sends them again.
@@ -333,8 +365,19 @@ export class DiagDecoder {
       const cells = mode.classic.clientValues(items, budget);
       mode.sent = cells;
       // The screen on show holds them too (it is the one SAP GUI sent them from).
+      const tables = new Map<string, DiagTable>();
+      const rows = new Map<DiagTable, Map<number, DiagTableRow>>();
+      if (cells.length) for (const t of mode.screen?.windows.at(-1)?.tables ?? []) if (!tables.has(t.name)) tables.set(t.name, t);
       for (const c of cells) {
-        const cell = mode.screen?.windows.at(-1)?.tables.find((t) => t.name === c.table)?.rows.find((r) => r.index === c.index)?.cells[c.column];
+        const t = tables.get(c.table);
+        if (!t) continue;
+        let byIndex = rows.get(t);
+        if (!byIndex) {
+          byIndex = new Map();
+          for (const r of t.rows) if (!byIndex.has(r.index)) byIndex.set(r.index, r);
+          rows.set(t, byIndex);
+        }
+        const cell = byIndex.get(c.index)?.cells[c.column];
         if (cell && cell.kind !== "checkbox" && cell.kind !== "radio") cell.text = c.text;
       }
     }
@@ -441,6 +484,12 @@ export class DiagDecoder {
     this.latest = number;
     this.onScreen?.(screen, number);
   }
+}
+
+/** Counts one more of `what`, a text of its own when it is new (text.ts keep). */
+function count(map: Map<string, number>, what: string): void {
+  const n = map.get(what);
+  map.set(n === undefined ? keep(what) : what, (n ?? 0) + 1);
 }
 
 /**

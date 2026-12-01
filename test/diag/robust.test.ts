@@ -281,20 +281,21 @@ describe("bounded memory: what one message may unpack and make", () => {
 
 describe("bounded memory: what the modes hold across messages", () => {
   const DROPPED = `what mode 0 held grew past ${MAX_HELD} parts: dropped, read anew from the next screens`;
+  const SHED = "grid 116: its oldest rows dropped, more than one connection may hold: scroll back to them or refresh to have SAP send them again";
   const held = (d: DiagDecoder) => [...(d as unknown as { modes: Map<number, { weight(): number }> }).modes.values()].reduce((n, m) => n + m.weight(), 0);
 
-  test("grid columns from one message times rows from another: the mode is dropped before the screen is given out, and the next one is read", () => {
-    // A field catalog of 1,100 columns, then 1,100 rows of one cell each: within each message's budget, 1.2 million cells once given out.
+  test("grid columns from one message times rows from another: before the screen is given out its oldest rows go until it fits, the grid stays, the next screen is read", () => {
+    // A field catalog of 5,000 columns, then 20,000 rows of one cell each: within each message's budget, 100 million cells once given out.
     const catalog = new Queue();
     const gui = catalog.object("2-");
     const grid = catalog.verb(gui, "CreateControl", "C", [116, "SAPGUI.GridViewCtrl.1", 0, 0], true);
-    catalog.table("SAPR3://CATALOG", [{ name: "1", length: 1, type: "C" }], Array.from({ length: 1100 }, () => ["c"]));
+    catalog.table("SAPR3://CATALOG", [{ name: "1", length: 1, type: "C" }], Array.from({ length: 5000 }, () => ["c"]));
     const fieldCatalog = catalog.verb(catalog.object("2-"), "SetDataFromUrl", "C", ["APPLICATION", "X-R3TABLE", "SAPR3://CATALOG"], true);
     catalog.verb(gui, "AssignProperty2", "C", [{ at: fieldCatalog }, "r3TableAutoObj", { at: grid }, "InfoTable"]);
     const cells = new Queue();
     const shell = cells.object("2-");
     const fields = [{ name: "1", length: 4, type: "I" as const }, { name: "2", length: 4, type: "I" as const }, { name: "4", length: 1, type: "C" as const }];
-    cells.table("SAPR3://CELLS", fields, Array.from({ length: 1100 }, (_, i) => [1, i + 1, "x"]));
+    cells.table("SAPR3://CELLS", fields, Array.from({ length: 20_000 }, (_, i) => [1, i + 1, "x"]));
     const packet = cells.verb(cells.object("2-"), "SetDataFromUrl", "C", ["APPLICATION", "X-R3TABLE", "SAPR3://CELLS"], true);
     const dp = cells.verb(cells.object("2-"), "CreateObject", "C", ["SAP.DataPOnDemand.1"], true);
     cells.verb(dp, "Handle", "S", [3]);
@@ -308,11 +309,16 @@ describe("bounded memory: what the modes hold across messages", () => {
       [1, message([END])],
     ];
     const { decoder, screens } = feed([...steps, act("/00"), screen("After")]);
-    expect(decoder.notes.get(DROPPED)).toBe(1);
-    expect(screens.map((s) => s.windows[0]?.title)).toEqual(["After"]);
-    expect(screens[0]?.damaged).toBe(true);
-    expect(screens[0]?.unread).toContain(DROPPED);
-    expect(held(decoder)).toBeLessThan(MAX_HELD);
+    expect(decoder.notes.get(DROPPED)).toBeUndefined();
+    expect(decoder.notes.get(SHED)).toBeGreaterThan(0);
+    expect(screens.map((s) => s.windows[0]?.title)).toEqual(["Grid", "After"]);
+    expect(screens[0]?.unread?.some((u) => u.startsWith(SHED))).toBe(true);
+    const rows = screens[0]?.windows[0]?.controls.find((c) => c.id === 116)?.grid?.rows ?? [];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(20_000);
+    // The newest rows are kept.
+    expect(rows.at(-1)?.index).toBe(19_999);
+    expect(held(decoder)).toBeLessThanOrEqual(MAX_HELD);
   });
 
   test("a value help's columns from one call times its hits from another: counted against the second message, not read", () => {
@@ -336,7 +342,8 @@ describe("bounded memory: what the modes hold across messages", () => {
     ]);
     expect(decoder.notes.get(`hit list of 200 rows and 2000 columns not read: more than one message may make (${MAX_OBJECTS} parts)`)).toBe(1);
     expect(decoder.screen(0)?.windows[0]?.title).toBe("Help");
-    expect(held(decoder)).toBeLessThan(10_000);
+    // The 2,000 columns, not 400,000 cells.
+    expect(held(decoder)).toBeLessThan(40_000);
   });
 
   test("a piece of an RFC call being joined is kept as a copy, not as a view of the whole message it came in", () => {
