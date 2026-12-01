@@ -50,12 +50,19 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version (expected v$version)"
             exit 1
           fi
-          for v in "$(node -p 'require("./server.json").version')" "$(node -p 'require("./server.json").packages[0].version')"; do
+          for v in \
+            "$(node -p 'require("./server.json").version')" \
+            "$(node -p '(require("./server.json").packages.find((p) => p.registryType === "npm") || {}).version || ""')"; do
             if [ "$v" != "$version" ]; then
               echo "::error::server.json says $v, package.json $version: set both to the release version"
               exit 1
             fi
           done
+          oci_id="$(node -p '(require("./server.json").packages.find((p) => p.registryType === "oci") || {}).identifier || ""')"
+          if [ "$oci_id" != "ghcr.io/didroai/sap-ui-mcp:$version" ]; then
+            echo "::error::server.json OCI identifier says $oci_id, expected ghcr.io/didroai/sap-ui-mcp:$version"
+            exit 1
+          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -191,10 +198,10 @@ jobs:
           sbom: true
 
   # The official MCP Registry: server.json, proven by this repository's OIDC token (namespace
-  # io.github.DidroAI) and by "mcpName" in the package just published. Never fatal: the npm
-  # release stands; registry.yml runs it again on its own.
+  # io.github.DidroAI), "mcpName" in the npm package, and the OCI label on the GHCR image.
+  # Never fatal: the npm and GHCR releases stand; registry.yml runs it again on its own.
   registry:
-    needs: publish
+    needs: [publish, image]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     continue-on-error: true

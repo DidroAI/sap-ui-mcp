@@ -46,11 +46,25 @@ describe("Claude Desktop extension manifest", () => {
     expect(plugin.version).toBe(pkg.version);
   });
 
-  test("server.json (the MCP Registry entry) names this package and its version", () => {
+  test("server.json (the MCP Registry entry) names the npm and OCI packages at this version", () => {
     const server = JSON.parse(readFileSync(join(import.meta.dir, "..", "server.json"), "utf8"));
+    const dockerfile = readFileSync(join(import.meta.dir, "..", "Dockerfile"), "utf8");
     expect(server.name).toBe(pkg.mcpName);
     expect(server.version).toBe(pkg.version);
-    expect(server.packages[0]).toMatchObject({ registryType: "npm", identifier: pkg.name, version: pkg.version });
+    const npmPkg = server.packages.find((p: { registryType: string }) => p.registryType === "npm");
+    const ociPkg = server.packages.find((p: { registryType: string }) => p.registryType === "oci");
+    expect(npmPkg).toMatchObject({ registryType: "npm", identifier: pkg.name, version: pkg.version });
+    expect(ociPkg).toMatchObject({
+      registryType: "oci",
+      identifier: `ghcr.io/didroai/sap-ui-mcp:${pkg.version}`,
+      runtimeHint: "docker",
+      transport: { type: "stdio" },
+    });
+    // MCP Registry 2025-12-11 rejects version/registryBaseUrl/fileSha256 on OCI packages (canonical ref carries the tag).
+    expect(ociPkg.version).toBeUndefined();
+    expect(ociPkg.registryBaseUrl).toBeUndefined();
+    expect(ociPkg.fileSha256).toBeUndefined();
+    expect(dockerfile).toContain(`io.modelcontextprotocol.server.name="${pkg.mcpName}"`);
     // The registry refuses a longer description (422, v0.1.0).
     expect(server.description.length).toBeLessThanOrEqual(100);
   });
