@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commitCode, commitWord, discardsInput, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, okcodeKind, safeCode, safeWord } from "../src/core/words.js";
+import { commitCode, commitWord, discardsInput, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, okcodeKind, okcodeStart, safeCode, safeWord } from "../src/core/words.js";
 
 describe("words: commit", () => {
   test("verbs that write, in seven languages", () => {
@@ -122,6 +122,37 @@ describe("words: function codes", () => {
     for (const v of ["BACK", "=ENTR", "&ETA"]) expect([v, kind(v)]).toEqual([v, "safe"]);
     for (const v of ["YES", "ZZDO", "VA03", "/h", "/$sync", "/nVA03 X=1", "&XYZ"]) expect([v, kind(v)]).toEqual([v, "unknown"]);
     expect(kind("")).toBe("empty");
+  });
+  test("SAP reads the first word: what follows /nex, /nend or /i does not stop the close (review of v0.6.1, S10)", () => {
+    const kind = (v: string) => okcodeKind(v).kind;
+    for (const v of ["/nex x", "/nend x", "/n ex x", "/nEND;x", "/nex.", "/oex", "*ex", "/n/nex", "/i 1", "/i1 x", "/ix", "/n/i", "/IWFND/MAINT_SERVICE"]) expect([v, kind(v)]).toEqual([v, "closes"]);
+    for (const [v, t] of [
+      ["/nexit", "EXIT"],
+      ["/nENDE", "ENDE"],
+      ["/n/IWFND/MAINT_SERVICE", "/IWFND/MAINT_SERVICE"],
+      ["/n/nVA03", "VA03"],
+    ] as const)
+      expect([v, okcodeKind(v)]).toEqual([v, { kind: "transaction", tcode: t }]);
+    // Parameters, a "*", a command or a character no transaction has after the start: what it runs is unknown.
+    for (const v of ["/nSE38;foo", "*SE38 RS38M-PROGRAMM=Z;DYNP_OKCODE=STRT", "/n*SE38", "/o*SE38 X=1", "/*SE38;DYNP_OKCODE=SICH", "/n/h", "/nSE38~1", "/OPT/VIM_WP"]) expect([v, kind(v)]).toEqual([v, "unknown"]);
+  });
+  test("okcodeStart: the starts, stacked; the name up to a character no name has; the rest", () => {
+    const cases: [string, ReturnType<typeof okcodeStart>][] = [
+      ["/nVA03", { starts: ["/N"], name: "VA03", rest: "" }],
+      ["/n*se38 RS38M-PROGRAMM=Z;DYNP_OKCODE=STRT", { starts: ["/N", "*"], name: "SE38", rest: " RS38M-PROGRAMM=Z;DYNP_OKCODE=STRT" }],
+      ["* SE38", { starts: ["*"], name: "SE38", rest: "" }],
+      ["/nSE38;foo", { starts: ["/N"], name: "SE38", rest: ";FOO" }],
+      ["/nShell-startGUI~1?sap-ui2-tcode=SE38", { starts: ["/N"], name: "SHELL-STARTGUI", rest: "~1?SAP-UI2-TCODE=SE38" }],
+      ["/n #SalesOrder-manage", { starts: ["/N"], name: "SALESORDER-MANAGE", rest: "" }],
+      ["/n/SAPAPO/SDP94", { starts: ["/N"], name: "/SAPAPO/SDP94", rest: "" }],
+      // A namespace before any start is a name; "/n/h" is "/n" and "/h".
+      ["/OPT/VIM_WP~1", { starts: [], name: "/OPT/VIM_WP", rest: "~1" }],
+      ["/n/h", { starts: ["/N"], name: "", rest: "/H" }],
+      ["/h", { starts: [], name: "", rest: "/H" }],
+      ["=SAVE", { starts: [], name: "", rest: "=SAVE" }],
+      ["P+", { starts: [], name: "P", rest: "+" }],
+    ];
+    for (const [v, want] of cases) expect([v, okcodeStart(v)]).toEqual([v, want]);
   });
 });
 
