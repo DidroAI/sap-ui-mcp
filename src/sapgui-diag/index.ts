@@ -135,6 +135,11 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
   const shows = !w.modal && displayOnly(s);
   const assessKey = (n: number, how: string): Assessment => {
     if (SAVE_VKEYS.has(n)) return commit(`${how}: Save (Ctrl+S)`);
+    // Enter presses the push button SAP put the cursor on (a popup's default answer): judged as pressing it when
+    // that writes, never as safer (the scripting surface's rule, sapgui/assess.ts assessFocus).
+    const f = n === 0 ? w.elements.find((e) => (e.kind === "button" || (e.kind === "other" && !!e.fcode)) && atFocus(w, e)) : undefined;
+    const pressed = f ? assessButton(f, `${how} with SAP's cursor on the button `) : undefined;
+    if (pressed?.risk === "commit") return pressed;
     const k = keyOf(w, n);
     // A toolbar button may have only a tooltip ("List Width Right"): named by it, not as "".
     const named = k ? `${how} "${clean(k.text || k.tooltip)}"` : how;
