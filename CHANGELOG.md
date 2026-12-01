@@ -4,6 +4,18 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.6.1 (2026-12-01)
+
+### Added
+
+- Official MCP Registry (`server.json`): lists the multi-arch Docker image
+  (`ghcr.io/didroai/sap-ui-mcp:0.6.1`) alongside the npm package.
+
+### Changed
+
+- Refreshed v0.6.0 guides and documentation site assets, including `.md`
+  mirrors and updated setup references.
+
 ## 0.6.0 (2026-11-30)
 
 ### Added
