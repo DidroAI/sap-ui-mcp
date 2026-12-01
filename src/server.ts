@@ -15,7 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
-import { type BatchStep, idOn, isLook, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isLook, lostAnswer, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
@@ -902,22 +902,49 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
 
   /** Sessions that had a write refused: the next refusal is one line (core/guard.ts `decide`). */
   const writeRefused = new Set<string>();
-  /** The session as it is now, and what the guard says about this action on it. A look-ahead (`goesOnAfter`) keeps no record. */
-  async function judge(ref: string | undefined, action: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo) {
-    const { driver, info } = await attach(ref);
-    if (expectedLogon && !sameWebGuiLogon(expectedLogon, info)) return { driver, info, refused: changedTab };
-    // The transaction the session is in counts too, however it was opened.
-    const here = sessionRefusal(policy, info);
-    if (here && !leavesTransaction(policy, action))
-      return { driver, info, refused: `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.` };
-    // Opening an app by its intent is the Fiori launchpad's: said here, before the user is asked to confirm an action that cannot run.
-    if (action.do === "open" && info.surface !== "fiori")
-      throw new ActionError('open works in a Fiori launchpad tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
+  /**
+   * The session as it is now, and what the guard says about this action on it. A look-ahead (`goesOnAfter`) keeps no record.
+   * With `settle`, the action is judged once SAP is done with a step sent before it, on the screen it will act on (`screen`,
+   * the compact view): a screen read while SAP works is the one from before that step, and judged on it a key could pass as
+   * Execute and run as Post. Nothing may wait for SAP between this judgement and the act (the recorder's read did).
+   * `unsettled`: nothing was judged, and the agent is shown that screen first: SAP was still working when the wait was over
+   * ("busy"), or SAP's answer to that step was lost and the look took the last screen read as the state ("lost", DIAG).
+   */
+  async function judge(ref: string | undefined, action: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false) {
+    let { driver, info } = await attach(ref);
+    // What refuses the action on this session, whatever its screen.
+    const refusal = (facts: SessionInfo): string | undefined => {
+      if (expectedLogon && !sameWebGuiLogon(expectedLogon, facts)) return changedTab;
+      // The transaction the session is in counts too, however it was opened.
+      const here = sessionRefusal(policy, facts);
+      if (here && !leavesTransaction(policy, action))
+        return `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
+      // Opening an app by its intent is the Fiori launchpad's: said here, before the user is asked to confirm an action that cannot run.
+      if (action.do === "open" && facts.surface !== "fiori")
+        throw new ActionError('open works in a Fiori launchpad tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
+      return undefined;
+    };
+    let refused = refusal(info);
+    if (refused) return { driver, info, refused, screen: undefined };
+    let screen: string | undefined;
+    if (settle) {
+      screen = await driver.look({ compact: true });
+      const waited = stillWorking(screen);
+      if (waited) screen = await settled(driver, screen);
+      if (stillWorking(screen)) return { driver, info, unsettled: { why: "busy" as const, screen } };
+      if (lostAnswer(screen)) return { driver, info, unsettled: { why: "lost" as const, screen } };
+      if (waited) {
+        // That step may have led to another transaction or logon: the session's facts are read and checked again.
+        ({ driver, info } = await attach(ref));
+        refused = refusal(info);
+        if (refused) return { driver, info, refused, screen };
+      }
+    }
     const assessment = await driver.assess(action);
     const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori");
     // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
     if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
-    return { driver, info, assessment, verdict };
+    return { driver, info, assessment, verdict, screen };
   }
 
   /**
@@ -965,16 +992,18 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const q0 = Date.now();
       let j: Awaited<ReturnType<typeof judge>>;
       try {
-        j = await judge(at, action, false, expectedLogon);
+        // Judged once SAP is done with a step sent before it: on the screen it acts on (see judge).
+        j = await judge(at, action, false, expectedLogon, true);
       } catch (e) {
         return withTurn(await failedOn(at, e), turn);
       }
       if ("refused" in j) return withTurn(fail(`Refused: ${j.refused}`), turn);
-      const { driver, info, assessment, verdict } = j;
+      if ("unsettled" in j) return withTurn(fail(`Not run: ${unsettledText(j.unsettled.why, "this action", "send it again")}.\n\n${views.present(j.info.id, j.unsettled.screen)}`), turn);
+      const { driver, info, assessment, verdict, screen } = j;
       // A write goes only to the screen the agent was last shown (staleWrite); before any first view there is nothing to compare.
       const seen = assessment.risk === "commit" && !("refused" in verdict) ? views.last(info.id) : undefined;
       if (seen !== undefined) {
-        const now = await settled(driver);
+        const now = screen ?? (await settled(driver));
         const stale = staleWrite(parseScreen(seen), parseScreen(now));
         if (stale) return withTurn(fail(`Not run: ${stale}.\n\n${views.present(info.id, now, true)}`), turn);
       }
@@ -1009,22 +1038,27 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     }
     try {
       const j = await judge(session, a, true);
-      return !("refused" in j) && j.verdict.run && j.assessment.risk !== "commit";
+      return !("refused" in j) && !("unsettled" in j) && j.verdict.run && j.assessment.risk !== "commit";
     } catch {
       return false;
     }
   }
 
-  /** The screen once SAP is done with the step before it (at most 15 s), as the compact view. */
-  async function settled(d: Driver): Promise<string> {
+  /** The screen once SAP is done with the step before it (at most 15 s), as the compact view. `first`: a view just read. */
+  async function settled(d: Driver, first?: string): Promise<string> {
     const until = Date.now() + 15_000;
-    let view = await d.look({ compact: true });
+    let view = first ?? (await d.look({ compact: true }));
     while (stillWorking(view) && Date.now() < until) {
       await new Promise((r) => setTimeout(r, 250));
       view = await d.look({ compact: true });
     }
     return view;
   }
+  /** Why an action was not judged (judge's `unsettled`), and what to do. */
+  const unsettledText = (why: "busy" | "lost", what: string, then: string) =>
+    why === "busy"
+      ? `SAP is still working on a step sent before ${what} (waited 15 s). Look at the screen again in a moment (sap_look), then ${then}; if it stays busy, the session may have lost its connection to SAP: ask the user to check it`
+      : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
   /**
    * Several actions in one call (batch.ts). Each is judged by the guard when
@@ -1074,23 +1108,10 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         }
         let j: Awaited<ReturnType<typeof judge>>;
         try {
-          // Each action is judged on the screen it acts on: the first one once SAP is done with a step sent
-          // before the batch (the screen read while it works is the one from before, and changes), the others
-          // after `settled` below. Judged first, a key could pass as Execute and run as Post.
-          if (!before) {
-            const first = await attach(at);
-            driver = first.driver;
-            id = first.info.id;
-            const now = await settled(driver);
-            if (stillWorking(now)) {
-              end = { why: "busy", text: `${what} did not run: SAP is still working on a step sent before it. Look at the screen again in a moment (sap_look), then send the actions`, error: false, next: n };
-              view = now;
-              break;
-            }
-            before = parseScreen(now);
-          }
-          // The session the first action ran on is the session of all of them.
-          j = await judge(id ?? at, s.action);
+          // The session the first action ran on is the session of all of them. Each action is judged on the screen it
+          // acts on: the first once SAP is done with a step sent before the batch (`settle`), the others on the screen
+          // read after the action before them (`settled` below).
+          j = await judge(id ?? at, s.action, false, undefined, !before);
         } catch (e) {
           // No session, or an id that names nothing here: with nothing run yet, the answer is the one of a single action.
           if (i === 0) return withTurn(await failedOn(at, e), turn);
@@ -1100,6 +1121,13 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         }
         driver = j.driver;
         id = j.info.id;
+        if ("unsettled" in j) {
+          end = { why: j.unsettled.why, text: `${what} did not run: ${unsettledText(j.unsettled.why, "it", "send the actions")}`, error: false, next: n };
+          view = j.unsettled.screen;
+          break;
+        }
+        // The screen the first action is judged on: shown in the answer when it does not run.
+        if (j.screen !== undefined) view = j.screen;
         if ("refused" in j) {
           end = { why: "refused", text: `${what} was refused: ${j.refused}`, error: true, next: n + 1 };
           break;
@@ -1109,6 +1137,8 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           end = { why: "refused", text: `${what} was refused: ${j.verdict.refused}`, error: true, next: n + 1 };
           break;
         }
+        // The first action: the screen it was judged on (judge reads it with `settle`) is the one the batch begins on.
+        before ??= parseScreen(j.screen ?? (await settled(driver)));
         // The screen the agent saw when it sent the batch: the one it was last shown, else the one the batch began on.
         if (!start) {
           const seen = views.last(id);
