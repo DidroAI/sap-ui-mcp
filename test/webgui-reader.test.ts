@@ -8,6 +8,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { normalizeAction } from "../src/core/action.js";
+import { decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
 import { extractFacts, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
@@ -244,6 +246,35 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     await page.frameLocator("#V1").locator("#l").focus();
     expect((await webguiAssessInFrame(f, { do: "key", key: "Space" })).risk).toBe("navigate"); // "Show details"
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  });
+
+  test("focus and f4 on an element of an HTML viewer click nothing, also with writing off (Fiori's Web GUI frames take the same path)", async () => {
+    const p = await browser.newPage();
+    await p.setContent(`<!doctype html><html lang="en"><body>
+<div id="cuaheader" lsdata="{1:'Change\\x20Synthetic\\x20Order'}">Change Synthetic Order</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div title="Save (Ctrl+S)" lsdata="{0:'Save',19:'CTRL_S',28:${sid("wnd[0]/tbar[0]/btn[11]", "GuiButton")}}">Save</div>
+<iframe id="V1" style="width:300px;height:80px" lsdata="{0:'x',20:${sid("wnd[0]/usr/cntlHTML/shellcont/shell", "GuiHtmlViewer")}}" srcdoc="<button id='go' onclick='parent.clicks=(parent.clicks||0)+1'>Approve all</button><a id='off' href='#x' onclick='parent.clicks=(parent.clicks||0)+1;return false'>Log off</a>"></iframe>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT02'}"></div>
+</body></html>`);
+    const f = p.mainFrame();
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    // The server's steps for one action: assess, decide with writing off, act.
+    const run = async (raw: unknown): Promise<string> => {
+      const a = normalizeAction(raw);
+      if (!decide(off, a, await webguiAssessInFrame(f, a)).run) return "not run";
+      return webguiActInFrame(f, a).catch((e: Error) => `refused: ${e.message}`);
+    };
+    expect(await run({ do: "press", id: "html[1]" })).toBe("not run"); // "Approve all"
+    expect(await run({ do: "press", id: "html[2]" })).toBe("not run"); // "Log off"
+    expect(await run({ do: "focus", id: "html[1]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[1]");
+    expect(await p.frameLocator("#V1").locator("#go").evaluate((e) => e === document.activeElement)).toBe(true);
+    // Enter or Space would press it now: they are rated by the button that has the focus.
+    expect(await run({ do: "key", key: "Space" })).toBe("not run");
+    expect(await run({ do: "focus", id: "html[2]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[2]");
+    for (const id of ["html[1]", "html[2]"]) expect(await run({ do: "f4", id })).toContain(`refused: wnd[0]/usr/cntlHTML/shellcont/shell/${id} is in an HTML viewer, which has no value help`);
+    expect(await p.evaluate(() => (window as unknown as { clicks?: number }).clicks)).toBeUndefined();
+    await p.close();
   });
 
   test("Enter on a Yes / No popup with the focus on no answer presses nothing, and names the answers", async () => {
