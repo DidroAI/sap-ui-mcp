@@ -230,19 +230,27 @@ export function commandFieldRefusal(action: Action): string | undefined {
 /** Screens every session starts from: with SAP_ALLOW_TCODES set, a session may still sit on them. */
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000", "SHELL-HOME"]);
 
+/** A transaction as the lists spell it ("VA01 (start)" -> "VA01"). */
+const listed = (text: string | undefined): string | undefined => (text ?? "").trim().split(/\s+/)[0]?.toUpperCase() || undefined;
+
 /** The transaction a session shows, as the lists spell it ("VA01 (start)" -> "VA01"). */
 export function currentTcode(s: Pick<SessionInfo, "transaction">): string | undefined {
-  const t = (s.transaction ?? "").trim().split(/\s+/)[0]?.toUpperCase();
-  return t || undefined;
+  return listed(s.transaction);
 }
 
-/** Why the transaction a session is in is refused, or undefined. Menus, favourites and tree nodes open transactions without an okcode. */
-export function sessionRefusal(policy: Policy, s: Pick<SessionInfo, "transaction">): string | undefined {
-  const t = currentTcode(s);
-  if (!t) return undefined;
-  if (policy.blockTcodes.includes(t)) return `transaction ${t} is blocked (SAP_BLOCK_TCODES)`;
-  if (policy.allowTcodes.length && !policy.allowTcodes.includes(t) && !HOME.has(t)) return `transaction ${t} is not in SAP_ALLOW_TCODES`;
-  return undefined;
+/**
+ * Why the transaction a session is in is refused, or undefined. Menus, favourites and tree nodes open transactions without an okcode.
+ * A launchpad tab is checked twice: its app (`transaction`, "Shell-startGUI") and the transaction its Web GUI app runs (`gui`,
+ * "SE38"), so a list that names either one catches the tab however it got there (a tile, a link, a menu inside Web GUI).
+ */
+export function sessionRefusal(policy: Policy, s: Pick<SessionInfo, "transaction" | "gui">): string | undefined {
+  const check = (t: string | undefined, where = "") => {
+    if (!t) return undefined;
+    if (policy.blockTcodes.includes(t)) return `transaction ${t}${where} is blocked (SAP_BLOCK_TCODES)`;
+    if (policy.allowTcodes.length && !policy.allowTcodes.includes(t) && !HOME.has(t)) return `transaction ${t}${where} is not in SAP_ALLOW_TCODES`;
+    return undefined;
+  };
+  return check(currentTcode(s)) ?? check(listed(s.gui), " (run by the Web GUI app in this launchpad tab)");
 }
 
 /** Does this action leave the current transaction ("/n", a session close, or opening a transaction the lists allow)? */

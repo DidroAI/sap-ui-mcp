@@ -233,6 +233,52 @@ describe("fiori: combo on a button never presses it (review S1)", () => {
   });
 });
 
+describe("fiori: a launchpad tab whose Web GUI app runs a blocked transaction (review F8)", () => {
+  const ADDRESS = "https://fiori.test/sap/bc/ui2/flp?sap-client=100#Shell-startGUI?sap-ui2-tcode=SE38";
+  /** The fake tab after a tile opened ADDRESS; `frame`: what its shown Web GUI frame says it runs (none: the frame still loads). */
+  async function startGuiTab(frame?: string) {
+    const o = await openFiori(ORDER_EN, "entry");
+    const base = o.world.run.bind(o.world);
+    o.world.run = (fn, arg) => (fn.name === "ui5Info" ? { ui5: true, launchpad: true, title: "ABAP Editor", intent: "Shell-startGUI", system: "S4D", client: "100", sources: {} } : base(fn, arg));
+    const tab = o.world.tab();
+    const page = tab.page as unknown as { url: () => string; frames: () => unknown[] };
+    page.url = () => ADDRESS;
+    if (frame !== undefined) {
+      const top = page.frames();
+      const gui = {
+        isDetached: () => false,
+        url: () => "https://fiori.test/sap/bc/gui/sap/its/webgui?sap-client=100",
+        frameElement: async () => ({ evaluate: async () => true }),
+        evaluate: async (fn: (...a: unknown[]) => unknown) => (fn.name === "extractFacts" ? { webgui: true, transaction: frame } : undefined),
+        waitForLoadState: async () => {},
+      };
+      page.frames = () => [...top, gui];
+    }
+    const d = new FioriDriver(tab, { ...INFO }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+    await d.refresh();
+    return { ...o, driver: d };
+  }
+  test("the session names the transaction inside: from the address while the frame loads, then from the frame", async () => {
+    expect((await startGuiTab()).driver.info).toMatchObject({ transaction: "Shell-startGUI", gui: "SE38" });
+    expect((await startGuiTab("SE38")).driver.info.gui).toBe("SE38");
+    // /n inside Web GUI: the frame is on its start screen while the address still says SE38.
+    expect((await startGuiTab("SESSION_MANAGER")).driver.info.gui).toBe("SESSION_MANAGER");
+  });
+  test("SAP_BLOCK_TCODES=SE38 refuses sap_act in that tab, and nothing is sent", async () => {
+    for (const frame of [undefined, "SE38"]) {
+      const o = await startGuiTab(frame);
+      const { server } = createServer({ policy: policyFromEnv({ SAP_BLOCK_TCODES: "SE38" }), surfaces: [surfaceOf("fiori", o)] });
+      const client = new Client({ name: "t", version: "0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(a), client.connect(b)]);
+      const r = (await client.callTool({ name: "sap_act", arguments: { do: "set", id: "order", value: "4711" } })) as { isError?: boolean; content: { text?: string }[] };
+      expect(r.isError).toBe(true);
+      expect(r.content.map((c) => c.text ?? "").join("\n")).toContain("transaction SE38 (run by the Web GUI app in this launchpad tab) is blocked (SAP_BLOCK_TCODES)");
+      expect(o.sent()).toEqual([]);
+    }
+  });
+});
+
 describe("fiori: what SAP GUI actions mean in a Fiori tab", () => {
   test("okcode values that are an app's intent, or the home page", () => {
     expect(fioriIntentOfOkcode("/nPurchaseOrder-manage")).toBe("#PurchaseOrder-manage");

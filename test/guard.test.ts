@@ -177,6 +177,19 @@ describe("the transaction a session is in", () => {
     // A start screen can still be blocked by name.
     expect(sessionRefusal(policyFromEnv({ SAP_BLOCK_TCODES: "SMEN" }), { transaction: "SMEN" })).toContain("blocked");
   });
+  test("a launchpad tab: its app and the transaction its Web GUI app runs are both checked (review F8)", () => {
+    const block = policyFromEnv({ SAP_BLOCK_TCODES: "SE38" });
+    expect(sessionRefusal(block, { transaction: "Shell-startGUI", gui: "SE38" })).toBe("transaction SE38 (run by the Web GUI app in this launchpad tab) is blocked (SAP_BLOCK_TCODES)");
+    expect(sessionRefusal(block, { transaction: "Shell-startGUI", gui: "se38 (start)" })).toContain("blocked");
+    expect(sessionRefusal(block, { transaction: "Shell-startGUI", gui: "VA03" })).toBeUndefined();
+    // A list that names the intent still catches the tab, whatever runs inside it.
+    expect(sessionRefusal(policyFromEnv({ SAP_BLOCK_TCODES: "Shell-startGUI" }), { transaction: "Shell-startGUI", gui: "VA03" })).toBe("transaction SHELL-STARTGUI is blocked (SAP_BLOCK_TCODES)");
+    const allow = policyFromEnv({ SAP_ALLOW_TCODES: "Shell-startGUI,VA03" });
+    expect(sessionRefusal(allow, { transaction: "Shell-startGUI", gui: "VA03" })).toBeUndefined();
+    expect(sessionRefusal(allow, { transaction: "Shell-startGUI", gui: "SE38" })).toBe("transaction SE38 (run by the Web GUI app in this launchpad tab) is not in SAP_ALLOW_TCODES");
+    expect(sessionRefusal(allow, { transaction: "Shell-startGUI", gui: "SESSION_MANAGER" })).toBeUndefined();
+    expect(sessionRefusal(policyFromEnv({ SAP_ALLOW_TCODES: "VA03" }), { transaction: "Shell-startGUI", gui: "VA03" })).toContain("SHELL-STARTGUI is not in SAP_ALLOW_TCODES");
+  });
   test("what leaves a transaction", () => {
     const p = policyFromEnv({ SAP_BLOCK_TCODES: "SE38" });
     expect(leavesTransaction(p, { do: "okcode", value: "/n" })).toBe(true);

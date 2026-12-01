@@ -17,7 +17,8 @@ import { isWebguiUrl } from "../browser/classify.js";
 import { screenshotTab, within } from "../browser/tab.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../webgui/index.js";
+import { startGuiTcodes } from "../core/guard.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiTransactionInFrame } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { assessAction, intentOf, keyOf } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open } from "./ui5.js";
@@ -187,8 +188,11 @@ export async function pageInfo(page: Page): Promise<Ui5Info> {
   return within(page.mainFrame().evaluate(ui5Info), 8000, none);
 }
 
-/** The session line of a tab, from what the page says and its URL. */
-export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info): SessionInfo {
+/**
+ * The session line of a tab, from what the page says and its URL. `gui`: the transaction the shown Web GUI frame
+ * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
+ */
+export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string): SessionInfo {
   const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `Chrome tab ${n}`, title: i.title || tab.title };
   let client = i.client;
   try {
@@ -203,6 +207,9 @@ export function sessionOf(tab: { id: string; title: string; url: string }, n: nu
   if (i.user) s.user = i.user;
   const app = i.intent ?? i.appId;
   if (app) s.transaction = app;
+  const hash = tab.url.indexOf("#");
+  const started = gui ?? (/^shell-startgui$/i.test(i.intent ?? "") && hash >= 0 ? startGuiTcodes(tab.url.slice(hash))?.[0] : undefined);
+  if (started) s.gui = started;
   return s;
 }
 
@@ -280,8 +287,23 @@ export class FioriDriver implements Driver {
   }
 
   async refresh(): Promise<SessionInfo> {
-    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, await pageInfo(this.page));
+    const i = await pageInfo(this.page);
+    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction());
     return this.info;
+  }
+
+  /** The transaction the Web GUI app on screen runs (sessionOf's `gui`): the first shown Web GUI frame that names one. Never throws. */
+  private async guiTransaction(): Promise<string | undefined> {
+    try {
+      for (const f of this.page.frames()) {
+        if (f === this.page.mainFrame() || f.isDetached() || !isWebguiUrl(f.url()) || !(await frameShown(f))) continue;
+        const t = await webguiTransactionInFrame(f);
+        if (t) return t;
+      }
+    } catch {
+      /* the frames changed while read: the address says it (sessionOf) */
+    }
+    return undefined;
   }
 
   // ---- frames
