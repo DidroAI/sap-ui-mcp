@@ -1,18 +1,21 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { describe, expect, setSystemTime, test } from "bun:test";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { idOn, MAX_BATCH, parseBatch, shortNote, stopAfter } from "../src/batch.js";
+import { idOn, lostAnswer, MAX_BATCH, parseBatch, shortNote, stopAfter } from "../src/batch.js";
 import { normalizeAction } from "../src/core/action.js";
 import { policyFromEnv } from "../src/core/guard.js";
+import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface } from "../src/core/types.js";
 import { parseTest } from "../src/record/format.js";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { parseScreen } from "../src/record/screen.js";
 import { createServer } from "../src/server.js";
+import { idItem, message, windowStart } from "./diag/build.js";
 import { FakeSap } from "./record-fakes.js";
+import { fakeDriver, screen as diagScreen, win } from "./sapgui-diag/fake-driver.js";
 
 /** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` collects it). */
 async function setup(env: Record<string, string> = {}, canAsk = false) {
@@ -375,6 +378,276 @@ describe("a batch and the guard: each action has its own decision", () => {
   });
 });
 
+describe("an action sent while SAP is still working on a step before it", () => {
+  const head = (n: string) => `TRANSACTION ZA02  PROGRAM SAPMZA02  SCREEN ${n}  SYSTEM ABA (800)`;
+  const LIST = [head("200"), 'WINDOW wnd[0]  "Change Order: Overview"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)"].join("\n");
+  const CHECK = [head("300"), 'WINDOW wnd[0]  "Change Order: Check"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[1]/btn[8]  button  Post (F8)"].join("\n");
+  const NOTE = "NOTE SAP is still working on a step (Web GUI has locked the page until its answer is drawn): this screen is from before that step and will change.";
+  const F8 = { do: "key", key: 8 };
+  const POST_REFUSED = "this action may write to SAP (key 8: Post) and writes are off.";
+
+  /** A Web GUI tab where a step sent before the action still runs: `busy` more reads show the page locked on LIST, then `next`. */
+  class Working implements Surface {
+    readonly name = "webgui" as const;
+    info: SessionInfo = { id: "fake:1", surface: "webgui", system: "ABA", client: "800", where: "fake", transaction: "ZA02", title: "Change Order" };
+    busy = 3;
+    next = CHECK;
+    /** Seconds each read takes, on the clock settled() reads (setSystemTime). */
+    slow = 0;
+    posted = false;
+    acts: string[] = [];
+    looks = 0;
+    /** Actions judged while the page was still locked. */
+    judgedLocked = 0;
+    private shown = () => (this.busy > 0 ? `${LIST}\n${NOTE}` : this.next);
+    driver(): Driver {
+      const self = this;
+      return {
+        get info() {
+          return self.info;
+        },
+        refresh: async () => ({ ...self.info }),
+        valid: async () => true,
+        look: async () => {
+          const v = self.shown();
+          self.looks++;
+          if (self.slow) setSystemTime(new Date(Date.now() + self.slow * 1000));
+          if (self.busy > 0) self.busy--;
+          return v;
+        },
+        assess: async (a: Action): Promise<Assessment> => {
+          const v = self.shown();
+          if (self.busy > 0) self.judgedLocked++;
+          return a.do === "key" && a.key === 8 && v.includes("Post (F8)") ? { risk: "commit", reason: "key 8: Post" } : { risk: "navigate", reason: a.do };
+        },
+        // As Web GUI's wake(): an action sent while the page stays locked is not sent.
+        act: async (a: Action) => {
+          if (self.busy > 0) throw new ActionError("SAP is still working on the step before this one, so nothing was done.");
+          self.acts.push(`${a.do} ${a.key ?? ""}`.trim());
+          if (a.do === "key" && a.key === 8 && self.shown().includes("Post (F8)")) self.posted = true;
+          return "key F8";
+        },
+        screenshot: async () => Buffer.from(""),
+        close: async () => {},
+      };
+    }
+    async discover() {
+      return [{ ...this.info }];
+    }
+    async open() {
+      return this.driver();
+    }
+    async doctor() {
+      return [];
+    }
+  }
+
+  /** `record: true`: every action is recorded from the first one on (SAP_RECORD=on). */
+  async function working(env: Record<string, string> = {}, record = false) {
+    const sap = new Working();
+    const dir = await mkdtemp(join(tmpdir(), "sapbusy-"));
+    const { server } = createServer({
+      policy: policyFromEnv({ SAP_WRITE: "off", ...env }),
+      surfaces: [sap],
+      record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, SAP_RECORD: record ? "on" : "off" }, "test"),
+    });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    return { sap, dir, call, batch: (actions: unknown[]) => call("sap_act", { actions }), act: (action: Record<string, unknown>) => call("sap_act", action) };
+  }
+
+  test("writes off: the first action is judged on the screen it acts on, not the one from before the step", async () => {
+    // Judged on the locked page, F8 is Execute; SAP then draws the screen where F8 is Post.
+    const { sap, batch } = await working();
+    const r = await batch([F8]);
+    expect(r.error).toBe(true);
+    expect(r.text.split("\n")[0]).toStartWith(`Ran 0 of 1 actions. Stopped: action 1 ({"do":"key","key":8}) was refused: ${POST_REFUSED}`);
+    expect(sap.posted).toBe(false);
+    expect(sap.acts).toEqual([]);
+    expect(sap.judgedLocked).toBe(0);
+  });
+
+  test("an action that does not write runs once SAP is done: the batch waits, it does not refuse", async () => {
+    const { sap, batch } = await working();
+    sap.next = LIST.replace("SCREEN 200", "SCREEN 210");
+    const r = await batch([F8]);
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toBe("Ran 1 action.");
+    expect(sap.acts).toEqual(["key 8"]);
+    expect(sap.judgedLocked).toBe(0);
+  });
+
+  test("still working when the wait is over: nothing runs, and the answer says to look again", async () => {
+    const { sap, batch } = await working();
+    sap.busy = 1000;
+    sap.slow = 4;
+    try {
+      const r = await batch([F8, { do: "okcode", value: "/nZA03" }]);
+      expect(r.error).toBe(false);
+      expect(r.text.split("\n")[0]).toBe(
+        'Ran 0 of 2 actions. Stopped: action 1 ({"do":"key","key":8}) did not run: SAP is still working on a step sent before it (waited 15 s). Look at the screen again in a moment (sap_look), then send the actions; if it stays busy, the session may have lost its connection to SAP: ask the user to check it. Actions 1 to 2 did not run.',
+      );
+      expect(r.text).toContain("NOTE SAP is still working on a step");
+      expect(sap.acts).toEqual([]);
+      expect(sap.judgedLocked).toBe(0);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("writes on: a write on the screen SAP drew after the one the agent saw stops as unseen", async () => {
+    const { sap, call, batch } = await working({ SAP_WRITE: "on" });
+    sap.busy = 4;
+    // The agent is shown the locked page (LIST); SAP then draws CHECK, where F8 posts.
+    expect((await call("sap_look")).text).toContain("NOTE SAP is still working");
+    const r = await batch([F8]);
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toStartWith('Ran 0 of 1 actions. Stopped: action 1 ({"do":"key","key":8}) did not run: it may write, on a screen you have not seen in this batch (ZA02, program SAPMZA02, screen 300');
+    expect(sap.posted).toBe(false);
+    expect(sap.acts).toEqual([]);
+  });
+
+  test("a first action refused: the screen it was judged on is the one in the answer, read once", async () => {
+    const { sap, batch } = await working();
+    sap.busy = 0;
+    const r = await batch([F8]);
+    expect(r.error).toBe(true);
+    expect(r.text).toContain(`was refused: ${POST_REFUSED}`);
+    expect(r.text).toContain("Post (F8)");
+    expect(sap.looks).toBe(1);
+  });
+
+  describe("one action, not a batch", () => {
+    test("writes off: judged on the screen it acts on, refused by the guard (not by the page's lock)", async () => {
+      const { sap, act } = await working();
+      const r = await act(F8);
+      expect(r.error).toBe(true);
+      expect(r.text.split("\n")[0]).toStartWith(`Refused: ${POST_REFUSED}`);
+      expect(sap.posted).toBe(false);
+      expect(sap.acts).toEqual([]);
+      expect(sap.judgedLocked).toBe(0);
+    });
+
+    test("recording on (SAP_RECORD=on): the recorder's read of the screen does not wait between the guard and the act", async () => {
+      // Before: judged on the locked LIST as Execute, the recorder waited for CHECK, and F8 ran there as Post.
+      const { sap, act } = await working({}, true);
+      const r = await act(F8);
+      expect(r.error).toBe(true);
+      expect(r.text.split("\n")[0]).toStartWith(`Refused: ${POST_REFUSED}`);
+      expect(sap.posted).toBe(false);
+      expect(sap.acts).toEqual([]);
+      expect(sap.judgedLocked).toBe(0);
+    });
+
+    test("recording started with sap_record: the same", async () => {
+      const { sap, call, act } = await working();
+      sap.busy = 0;
+      sap.next = LIST;
+      expect((await call("sap_record", { op: "start", name: "busy" })).error).toBe(false);
+      sap.busy = 3;
+      sap.next = CHECK;
+      const r = await act(F8);
+      expect(r.error).toBe(true);
+      expect(r.text.split("\n")[0]).toStartWith(`Refused: ${POST_REFUSED}`);
+      expect(sap.posted).toBe(false);
+      expect(sap.judgedLocked).toBe(0);
+    });
+
+    test("an action that does not write waits for SAP, then runs and is recorded", async () => {
+      const { sap, dir, act } = await working({}, true);
+      sap.next = LIST.replace("SCREEN 200", "SCREEN 210");
+      const r = await act(F8);
+      expect(r.error).toBe(false);
+      expect(sap.acts).toEqual(["key 8"]);
+      expect(sap.judgedLocked).toBe(0);
+      // The step is recorded as done on the screen it was judged on.
+      const [file] = (await readdir(dir)).filter((f) => f.endsWith(".saptest.json"));
+      const t = parseTest(await readFile(join(dir, String(file)), "utf8"));
+      expect(t.steps.map((s) => s.on?.screen)).toEqual(["210"]);
+    });
+
+    test("writes on: a write on another screen than the one the agent saw does not run", async () => {
+      const { sap, call, act } = await working({ SAP_WRITE: "on" });
+      sap.busy = 4;
+      expect((await call("sap_look")).text).toContain("NOTE SAP is still working");
+      const looks = sap.looks;
+      const r = await act(F8);
+      expect(r.error).toBe(true);
+      expect(r.text.split("\n")[0]).toStartWith("Not run: it may write, and SAP is not on the screen you last saw: it is now ZA02, program SAPMZA02, screen 300");
+      expect(sap.posted).toBe(false);
+      // The screen judged is the one compared: not read again.
+      expect(sap.looks - looks).toBe(4);
+    });
+
+    test("still working when the wait is over: nothing runs, and the answer says to look again", async () => {
+      const { sap, act } = await working({}, true);
+      sap.busy = 1000;
+      sap.slow = 4;
+      try {
+        const r = await act(F8);
+        expect(r.error).toBe(true);
+        expect(r.text.split("\n")[0]).toBe(
+          "Not run: SAP is still working on a step sent before this action (waited 15 s). Look at the screen again in a moment (sap_look), then send it again; if it stays busy, the session may have lost its connection to SAP: ask the user to check it.",
+        );
+        expect(r.text).toContain("NOTE SAP is still working on a step");
+        expect(sap.acts).toEqual([]);
+        expect(sap.judgedLocked).toBe(0);
+      } finally {
+        setSystemTime();
+      }
+    });
+  });
+});
+
+describe("an action after SAP's answer to a step was lost on the connection (DIAG)", () => {
+  /** A DIAG session (the real driver, over fake traffic) where SAP's answer to the last request was lost. */
+  async function lost() {
+    const f = fakeDriver(diagScreen([win({ title: "Display Order", program: "SAPMZA03", dynpro: "0100" })]));
+    await f.d.refresh();
+    const surface = { name: "sapgui", method: "diag", discover: async () => [{ ...f.d.info }], open: async () => f.d, doctor: async () => [] } as unknown as Surface;
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: await mkdtemp(join(tmpdir(), "saplost-")) }, "test") });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    f.traffic.client(message([windowStart(), idItem(0x04, 0x26, [0, 0, 0, 1])], { info: 0 }));
+    f.traffic.trouble(0);
+    const sent = () => f.log.filter((x) => x.op === "act").length;
+    return { call, sent };
+  }
+
+  test("the look before the guard does not take that screen as the state for the action: nothing is sent, the screen is shown", async () => {
+    const { call, sent } = await lost();
+    const r = await call({ do: "key", key: 0 });
+    expect(r.error).toBe(true);
+    expect(r.text.split("\n")[0]).toBe(
+      "Not run: SAP's answer to a step sent before this action was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then send it again.",
+    );
+    expect(lostAnswer(r.text)).toBe(true);
+    expect(sent()).toBe(0);
+    // Seen once, actions go on from that screen.
+    await call({ do: "key", key: 0 });
+    expect(sent()).toBe(1);
+  });
+
+  test("a batch: nothing runs", async () => {
+    const { call, sent } = await lost();
+    const r = await call({ actions: [{ do: "key", key: 0 }] });
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toStartWith("Ran 0 of 1 actions. Stopped: action 1 ({\"do\":\"key\",\"key\":0}) did not run: SAP's answer to a step sent before it was lost on the connection");
+    expect(lostAnswer(r.text)).toBe(true);
+    expect(sent()).toBe(0);
+  });
+});
+
 describe("the rules that end a batch", () => {
   const screen = (lines: string[], head = "TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101") => parseScreen([head, 'WINDOW wnd[0]  "Create"', ...lines].join("\n"));
   const set = normalizeAction({ do: "set", id: "a", value: "1" });
@@ -405,6 +678,10 @@ describe("the rules that end a batch", () => {
   });
   test("SAP still working on the step ends it", () => {
     expect(stopAfter(enter, screen([]), screen(["NOTE SAP is still working on a step (locked)"]))?.why).toBe("busy");
+  });
+  test("SAP's answer to the step lost on the connection ends it, even on the screen expected", () => {
+    const lost = screen(["NOTE SAP's answer to the last step was lost or could not be read on the connection: this is the last screen read whole."]);
+    expect(stopAfter(enter, screen([]), lost, { screen: "*" })?.why).toBe("lost");
   });
   test("expect and show are not part of the action", () => {
     const [s] = parseBatch([{ do: "key", value: 0, expect: { screen: 4001, popup: false }, show: true }]);

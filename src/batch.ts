@@ -15,7 +15,7 @@
  *   it goes on when the next action's id is on the new screen and it does
  *   not write);
  * - the step's `expect` is not met;
- * - SAP is still working on the step.
+ * - SAP is still working on the step, or its answer was lost (`lostAnswer`).
  *
  * A step says what it knows will happen with `expect`, and the batch goes on
  * through it: `{"screen":"4001"}` (also `transaction`, `title`),
@@ -172,9 +172,17 @@ export function parseBatch(input: unknown): BatchStep[] {
 
 /** Why a batch ends after a step. */
 export interface Stop {
-  why: "popup" | "status" | "screen" | "expect" | "busy";
+  why: "popup" | "status" | "screen" | "expect" | "busy" | "lost";
   text: string;
 }
+
+/**
+ * A view read after SAP's answer to a step was lost on the connection (the
+ * DIAG method): that look took the last screen read as the state, and actions
+ * go on from it. The agent sees that screen before anything acts on it: the
+ * session's real state is not known.
+ */
+export const lostAnswer = (view: string): boolean => /^NOTE SAP's answer to the last step was lost/m.test(view);
 
 const popups = (s: ParsedScreen) => s.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id));
 const number = (s: string | undefined) => (s ?? "").trim().replace(/^0+(?=\d)/, "");
@@ -210,6 +218,7 @@ function moved(before: ParsedScreen, after: ParsedScreen): boolean {
  */
 export function stopAfter(action: NormalizedAction, before: ParsedScreen, after: ParsedScreen, expect?: Expect): Stop | undefined {
   if (stillWorking(after.text)) return { why: "busy", text: "SAP is still working on it: the screen is from before the step" };
+  if (lostAnswer(after.text)) return { why: "lost", text: "SAP's answer to it was lost on the connection: the screen is the last one read" };
   const pb = popups(before);
   const pa = popups(after);
   const top = pa.at(-1);
