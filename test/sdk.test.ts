@@ -1,7 +1,8 @@
-import { describe, expect as bunExpect, test } from "bun:test";
+import { describe, expect as bunExpect, setSystemTime, test } from "bun:test";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Action, Assessment, Driver, SessionInfo, Surface } from "../src/core/types.js";
 import { parseTest } from "../src/record/format.js";
 import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, Refused } from "../src/sdk/index.js";
 import { FAKE_PNG, FakeSap } from "./record-fakes.js";
@@ -182,5 +183,78 @@ describe("table controls", () => {
     bunExpect(bareLabel(`${" ".repeat(50_000)}x`)).toBe("x");
     bunExpect(bareLabel("Continue (Enter) ")).toBe("Continue");
     bunExpect(performance.now() - t0).toBeLessThan(200);
+  });
+});
+
+describe("an action sent while SAP is still working on a step before it (review B1)", () => {
+  const head = (n: string) => `TRANSACTION ZA02  PROGRAM SAPMZA02  SCREEN ${n}  SYSTEM ABA (800)`;
+  const LIST = [head("200"), 'WINDOW wnd[0]  "Change Order: Overview"', "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)"].join("\n");
+  const CHECK = [head("300"), 'WINDOW wnd[0]  "Change Order: Check"', "wnd[0]/tbar[1]/btn[8]  button  Post (F8)"].join("\n");
+  const NOTE = "NOTE SAP is still working on a step (Web GUI has locked the page until its answer is drawn): this screen is from before that step and will change.";
+
+  /** A Web GUI tab that shows the locked LIST for `busy` more reads, then CHECK, where F8 posts. */
+  class Working implements Surface {
+    readonly name = "webgui" as const;
+    info: SessionInfo = { id: "fake:1", surface: "webgui", system: "ABA", client: "800", where: "fake", transaction: "ZA02", title: "Change Order" };
+    posted = false;
+    constructor(public busy: number) {}
+    private shown = () => (this.busy > 0 ? `${LIST}\n${NOTE}` : CHECK);
+    driver(): Driver {
+      const self = this;
+      return {
+        get info() {
+          return self.info;
+        },
+        refresh: async () => ({ ...self.info }),
+        valid: async () => true,
+        look: async () => {
+          const v = self.shown();
+          if (self.busy > 0) self.busy--;
+          return v;
+        },
+        assess: async (a: Action): Promise<Assessment> => (a.do === "key" && a.key === 8 && self.shown().includes("Post (F8)") ? { risk: "commit", reason: "key 8: Post" } : { risk: "navigate", reason: a.do }),
+        act: async (a: Action) => {
+          if (a.do === "key" && a.key === 8 && self.shown().includes("Post (F8)")) self.posted = true;
+          return "key F8";
+        },
+        screenshot: async () => Buffer.from(""),
+        close: async () => {},
+      };
+    }
+    async discover() {
+      return [{ ...this.info }];
+    }
+    async open() {
+      return this.driver();
+    }
+    async doctor() {
+      return [];
+    }
+  }
+
+  test("writes off, with a trace: F8 is judged on the screen it acts on, where it posts, and is refused", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdk-busy-"));
+    const fake = new Working(0);
+    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "busy" } });
+    // A step sent before F8 still runs: the page shows LIST, locked, for three more reads.
+    fake.busy = 3;
+    await bunExpect(sap.key(8)).rejects.toBeInstanceOf(Refused);
+    bunExpect(fake.posted).toBe(false);
+    await sap.close();
+  });
+  test("SAP still working after 15 s: nothing is judged and nothing runs", async () => {
+    const fake = new Working(Number.POSITIVE_INFINITY);
+    const sap = await connect({ surfaces: [fake], write: "off" });
+    const t0 = Date.now();
+    setSystemTime(new Date(t0));
+    const tick = setInterval(() => setSystemTime(new Date(Date.now() + 5_000)), 50);
+    try {
+      await bunExpect(sap.key(8)).rejects.toThrow("SAP is still working on a step sent before");
+    } finally {
+      clearInterval(tick);
+      setSystemTime();
+    }
+    bunExpect(fake.posted).toBe(false);
+    await sap.close();
   });
 });

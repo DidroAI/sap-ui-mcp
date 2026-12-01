@@ -24,7 +24,8 @@ import { Registry } from "../core/registry.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
 import { detour, popupOf } from "../record/replay.js";
-import { type ParsedScreen, parseScreen, readSettled } from "../record/screen.js";
+import { type ParsedScreen, parseScreen, readSettled, stillWorking } from "../record/screen.js";
+import { lostAnswer } from "../batch.js";
 import { codeOf, draftTest } from "./code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
 import { ButtonLocator, ControlLocator, GridLocator, type StatusState, StatusLocator } from "./locators.js";
@@ -314,7 +315,24 @@ export class Sap {
   private async perform(action: NormalizedAction, rated?: Assessment): Promise<Performed> {
     const field = commandFieldRefusal(action);
     if (field) throw new Refused(field);
-    const { driver, info } = await this.registry.session(this.sessionId);
+    const hit = await this.registry.session(this.sessionId);
+    const { driver } = hit;
+    let { info } = hit;
+    // Judged once SAP is done with a step sent before it, on the screen it acts on, as sap_act is (server.ts judge): read
+    // while SAP works, the screen is the one from before that step, where a key could pass as Execute and run as Post.
+    if (!rated) {
+      let view = await driver.look({ compact: true });
+      const waited = stillWorking(view);
+      const until = Date.now() + 15_000;
+      while (stillWorking(view) && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 250));
+        view = await driver.look({ compact: true });
+      }
+      if (stillWorking(view)) throw new ActionError(`SAP is still working on a step sent before ${actionText(action)} (waited 15 s), so nothing was done. If it stays busy, the session may have lost its connection to SAP.`);
+      if (lostAnswer(view)) throw new ActionError(`SAP's answer to the step before ${actionText(action)} was lost on the connection, so nothing was done: look at the screen (sap.look()) before going on.`);
+      // That step may have led to another transaction or logon.
+      if (waited) info = await driver.refresh();
+    }
     this.driverInfo = info;
     const here = sessionRefusal(this.policy, info);
     if (here && !leavesTransaction(this.policy, action)) throw new Refused(`this session is in a transaction scripts may not work in: ${here}`);
