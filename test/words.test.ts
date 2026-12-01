@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commitCode, commitWord, discardsInput, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, okcodeKind, okcodeStart, safeCode, safeWord } from "../src/core/words.js";
+import { actWord, commitCode, commitWord, discardsInput, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, okcodeKind, okcodeStart, safeCode, safeWord } from "../src/core/words.js";
 
 describe("words: commit", () => {
   test("verbs that write, in seven languages", () => {
@@ -100,6 +100,18 @@ describe("words: safe", () => {
     expect(commitWord("Gravar")).toBe("save");
     expect(commitWord("Eliminare")).toBe("delete");
     expect(commitWord("Vrijgeven")).toBe("release");
+  });
+});
+
+describe("words: functions that act beyond the screen", () => {
+  test('the abbreviation "Exec." is execute; "ausführlich" (detailed) is not "ausführen"', () => {
+    expect(actWord("Exec. Check")).toBe("exec.");
+    expect(actWord("Exec Check")).toBe("exec");
+    expect(actWord("Execute Check")).toBe("execute");
+    expect(actWord("Ausführliche Informationen")).toBeUndefined();
+    expect(actWord("Ausführlich anzeigen")).toBeUndefined();
+    expect(actWord("Prüfung ausführen")).toBe("ausführen");
+    expect(actWord("Ausführung starten")).toBe("ausführung");
   });
 });
 

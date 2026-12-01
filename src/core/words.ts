@@ -689,8 +689,8 @@ export function showsOnly(language: string | undefined | null, text: string | un
  * compounds ("Nachrichtenausgabe"); the others from the start of a word.
  */
 const ACT_WORDS: Record<SafeLanguage, string> = {
-  en: "print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|runs?|start\\p{L}*|process\\p{L}*|repeat\\p{L}*|generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*",
-  de: "\\p{L}*(druck|ausgabe|ausgeben|ausführ|starten|verarbeit|wiederhol|generier|übertrag|umbuch|kopier|einplan|auslös|massen|hintergrund|batch-input|job|mail|fax|workflow|archivier|reorganis|abschluss|verschieben|umsetz|abonnier)\\p{L}*",
+  en: "print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|runs?|start\\p{L}*|process\\p{L}*|repeat\\p{L}*|generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*",
+  de: "\\p{L}*(druck|ausgabe|ausgeben|ausführ(?!lich)|starten|verarbeit|wiederhol|generier|übertrag|umbuch|kopier|einplan|auslös|massen|hintergrund|batch-input|job|mail|fax|workflow|archivier|reorganis|abschluss|verschieben|umsetz|abonnier)\\p{L}*",
   fr: "imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|lancer|lancement|démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|générer|génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*",
   es: "imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|generar|generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre",
 };

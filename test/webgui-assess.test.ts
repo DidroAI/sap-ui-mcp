@@ -439,7 +439,7 @@ describe("assess: a key spelled out is its number", () => {
 
 describe("assess: a word for a function that acts outweighs a safe word", () => {
   test("a button or a menu entry that also names such a function is a commit", () => {
-    for (const text of ["Close Period", "Print Overview", "Copy Details", "Execute Check"]) {
+    for (const text of ["Close Period", "Print Overview", "Copy Details", "Execute Check", "Exec. Check"]) {
       expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "commit"]);
       const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text, key: "" }];
       expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus)]).toEqual([text, "commit"]);
