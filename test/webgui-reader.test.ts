@@ -13,6 +13,7 @@ import { decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
 import { extractFacts, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
+import { vkeyNumber } from "../src/webgui/keys.js";
 import { vkey } from "../src/webgui/reader.js";
 
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -89,6 +90,12 @@ test("virtual keys map to the keys Web GUI listens to", () => {
   expect(vkey(45)).toBe("Control+Shift+F9");
   expect(vkey("F8")).toBe("F8");
   expect(() => vkey(99)).toThrow("unknown virtual key");
+});
+
+test("a key spelled out has the number of the virtual key it sends", () => {
+  for (const [key, n] of [[8, 8], ["F8", 8], ["Enter", 0], ["Escape", 12], ["F12", 12], ["Back", 3], ["Shift+F3", 15], ["Control+s", 11], ["Control+S", 11], ["F11", 11], ["Control+Shift+F9", 45], ["PageDown", 82]] as const)
+    expect([key, vkeyNumber(key)]).toEqual([key, n]);
+  for (const key of ["Tab", "Shift+Tab", "ArrowDown", "Space", "x"]) expect([key, vkeyNumber(key)]).toEqual([key, undefined]);
 });
 
 const exe = process.env.SAP_TEST_CHROME;

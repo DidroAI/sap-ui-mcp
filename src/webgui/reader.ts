@@ -30,7 +30,7 @@ import { assessAction, popupButton, questionRefusal } from "./assess.js";
 import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
-import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, wantsOn } from "./keys.js";
+import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { chooseEntry, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableCellScrolled, tableScreenRow } from "./lists.js";
 import { behindPopup, closedByMessage, popupName, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
@@ -402,8 +402,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const raw = a.key ?? a.value;
       const k = vkey(raw);
       // In a popup, SAP binds toolbar button btn[N] to virtual key N ("Continue (Enter)" is btn[0]).
-      // Pressing that button works whether or not the keyboard focus is in the popup.
-      const n = typeof raw === "number" ? Number(raw) : k === "Enter" ? 0 : k === "Escape" ? 12 : undefined;
+      // Pressing that button works whether or not the keyboard focus is in the popup. A key spelled
+      // ("F8", "Escape") is its number, as the guard takes it (assess.ts `popupButton`).
+      const n = vkeyNumber(raw);
       if (k === "Escape") {
         // A menu or a list is open above the screen: Escape closes it, as for a person, and SAP gets
         // nothing. Pressing the window's Cancel button instead left the transaction with the menu open.

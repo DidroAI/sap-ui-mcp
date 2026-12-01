@@ -28,7 +28,7 @@ import { menuSid, resolveId } from "../core/ids.js";
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, safeCode, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
-import { vkey } from "./keys.js";
+import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText } from "./labels.js";
 
 /**
@@ -596,13 +596,13 @@ export interface PopupKey {
 function popupButtonIn(windows: ViewWindow[], key: number | string, focusSid?: string): PopupKey | undefined {
   const top = topOf(windows);
   if (!top || top.number === 0) return undefined;
-  let k: string;
   try {
-    k = vkey(key);
+    vkey(key);
   } catch {
     return undefined;
   }
-  const n = typeof key === "number" ? key : k === "Enter" ? 0 : undefined;
+  // By its number also when the key is spelled: "F8" is btn[8], "Escape" and "F12" are btn[12].
+  const n = vkeyNumber(key);
   if (n === undefined) return undefined;
   const bar = top.controls.find((c) => c.kind === "button" && new RegExp(`^wnd\\[${top.number}\\]/tbar\\[[01]\\]/btn\\[${n}\\]$`).test(c.id));
   if (bar) return { control: bar, window: top, asksDefault: false };
@@ -671,8 +671,8 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
     if (asked) return (endsLogon(asked) ? closes : commit)(`${what} (Enter) answers the popup ${quote(asked)}`);
   }
   // What the key does here: the button or the menu entry that carries it, by its shortcut or, on the main
-  // window, by its id (btn[N] is bound to virtual key N).
-  const n = typeof raw === "number" ? raw : undefined;
+  // window, by its id (btn[N] is bound to virtual key N, whether the key is given as 8 or as "F8").
+  const n = vkeyNumber(raw);
   const button = windows
     .filter((w) => w.number === top)
     .flatMap((w) => w.controls)

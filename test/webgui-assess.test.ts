@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Action } from "../src/core/types.js";
-import { type AssessContext, assessAction, findControl, keyName, parseView } from "../src/webgui/assess.js";
+import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton } from "../src/webgui/assess.js";
 import type { MenuEntry } from "../src/webgui/page.js";
 
 // Synthetic screens in the reader's full format: no SAP data.
@@ -384,6 +384,42 @@ describe("assess: popups", () => {
   test("while a popup is open, a key means the popup's button, not the main window's", () => {
     expect(risk({ do: "key", key: 14 }, INFO_POPUP)).toBe("commit"); // unknown on the popup: cannot be ruled out
     expect(reason({ do: "key", key: 14 }, INFO_POPUP)).toContain("unknown");
+  });
+});
+
+describe("assess: a key spelled out is its number", () => {
+  // Toolbar buttons whose text names no key: only the id binds btn[N] to virtual key N.
+  const MAIN = [
+    "TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host",
+    'WINDOW wnd[0]  "Change Synthetic Order"',
+    "wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)",
+    "wnd[0]/tbar[1]/btn[8]  button  Post",
+    "wnd[0]/tbar[1]/btn[2]  button  Post",
+    "wnd[0]/tbar[1]/btn[15]  button  Release",
+  ].join("\n");
+  const POPUP = [
+    ...MAIN.split("\n"),
+    'WINDOW wnd[1]  "Items"',
+    "wnd[1]/usr/txtX  label  Items to process",
+    "wnd[1]/tbar[0]/btn[0]  button  Continue (Enter)",
+    "wnd[1]/tbar[0]/btn[8]  button  Post",
+    "wnd[1]/tbar[0]/btn[12]  button  Cancel document",
+  ].join("\n");
+
+  test("on the main window, F8, F2 and Shift+F3 are btn[8], btn[2] and btn[15], as 8, 2 and 15 are", () => {
+    for (const key of [8, "F8", 2, "F2", 15, "Shift+F3"]) expect([key, risk({ do: "key", key }, MAIN, [])]).toEqual([key, "commit"]);
+    expect(reason({ do: "key", key: "F8" }, MAIN, [])).toContain('"Post"');
+  });
+  test("on a popup, F8 is its btn[8], and Escape and F12 its btn[12]: the buttons the reader presses for them", () => {
+    for (const key of [8, "F8", 12, "Escape", "F12"]) expect([key, risk({ do: "key", key }, POPUP, [])]).toEqual([key, "commit"]);
+    expect(popupButton(POPUP, "F8")?.control?.id).toBe("wnd[1]/tbar[0]/btn[8]");
+    expect(popupButton(POPUP, "Escape")?.control?.id).toBe("wnd[1]/tbar[0]/btn[12]");
+    expect(popupButton(POPUP, "F12")?.control?.id).toBe("wnd[1]/tbar[0]/btn[12]");
+    expect(risk({ do: "key", key: "Enter" }, POPUP, [])).toBe("navigate"); // Continue (Enter)
+  });
+  test("a safe button stays safe by any name of its key", () => {
+    for (const key of [12, "Escape", "F12"]) expect([key, risk({ do: "key", key }, F4)]).toEqual([key, "navigate"]); // Cancel (F12)
+    for (const key of [3, "F3", "Back"]) expect([key, risk({ do: "key", key })]).toEqual([key, "navigate"]); // Back (F3)
   });
 });
 
