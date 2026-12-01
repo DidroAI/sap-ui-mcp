@@ -421,3 +421,54 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     await other.close();
   });
 });
+
+// A popup whose toolbar buttons name no key: only their ids bind btn[8] and btn[12] to virtual keys 8 and 12.
+const KEY_POPUP = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
+<div id="cuaheader" lsdata="{1:'Change\\x20Synthetic\\x20Order'}">Change Synthetic Order</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div title="Save (Ctrl+S)" lsdata="{0:'Save',19:'CTRL_S',28:${sid("wnd[0]/tbar[0]/btn[11]", "GuiButton")}}">Save</div>
+<div id="urPopupWindowBlockLayer" style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:5"></div>
+<div ct="PW" id="POP" style="position:absolute;z-index:6;top:200px;left:20px;width:400px" lsdata="{0:'x',13:${sid("wnd[1]", "GuiModalWindow", 1)}}"><span class="urPWTitleText">Items</span>
+<span ct="L" lsdata="{3:'Items\\x20to\\x20process',19:${sid("wnd[1]/usr/txtX", "GuiLabel", 1)}}">Items to process</span>
+<div tabindex="0" onclick="window.hits.push('post')" lsdata="{0:'Post',28:${sid("wnd[1]/tbar[0]/btn[8]", "GuiButton", 1)}}">Post</div>
+<div tabindex="0" onclick="window.hits.push('cancel document')" lsdata="{0:'Cancel\\x20document',28:${sid("wnd[1]/tbar[0]/btn[12]", "GuiButton", 1)}}">Cancel document</div>
+</div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:'ZT02'}"></div>
+<script>window.hits = []; window.oLS = { n: 0, bLocked: function () { return false; } };</script>
+</body></html>`;
+
+describe.skipIf(!exe)("a key spelled out, on a popup, in a browser", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+  const open = async (): Promise<Page> => {
+    const p = await (await browser.newContext()).newPage();
+    await p.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ contentType: "text/plain", body: "ok" }) : r.fulfill({ contentType: "text/html", body: KEY_POPUP })));
+    await p.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
+    return p;
+  };
+  const run = async (f: Frame, raw: unknown, write: "on" | "off"): Promise<string> => {
+    const a = normalizeAction(raw);
+    if (!decide(policyFromEnv({ SAP_WRITE: write }), a, await webguiAssessInFrame(f, a)).run) return "not run";
+    return webguiActInFrame(f, a).catch((e: Error) => `refused: ${e.message}`);
+  };
+
+  test("writing off: 8 and F8 (btn[8] Post), 12, Escape and F12 (btn[12] Cancel document) are refused, and nothing is pressed", async () => {
+    const p = await open();
+    for (const key of [8, "F8", 12, "Escape", "F12"]) expect([key, await run(p.mainFrame(), { do: "key", key }, "off")]).toEqual([key, "not run"]);
+    expect(await p.evaluate(() => (window as unknown as { hits: string[] }).hits)).toEqual([]);
+    await p.close();
+  });
+
+  test("writing on: F8 presses btn[8] by its id, as 8 does", async () => {
+    const p = await open();
+    // (The page is not Web GUI: nothing changes after the click, and the answer says so on its next line.)
+    expect((await run(p.mainFrame(), { do: "key", key: "F8" }, "on")).split("\n")[0]).toBe('key F8 (pressed wnd[1]/tbar[0]/btn[8] "Post")');
+    expect(await p.evaluate(() => (window as unknown as { hits: string[] }).hits)).toEqual(["post"]);
+    await p.close();
+  });
+});
