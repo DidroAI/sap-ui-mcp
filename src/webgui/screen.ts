@@ -150,9 +150,10 @@ export async function focusOf(session: WebGuiSession, known?: FocusedControl | n
   if (fc.type !== "frame") return fc.type === "browser" ? { sid: "", type: "browser", pressable: fc.pressable, text: fc.text } : { sid: fc.sid, type: fc.type, text: fc.text };
   // The focus is inside an HTML viewer: ask that frame. What cannot be read counts as a button.
   const viewer = (await viewerFrames(session).catch(() => [])).find((v) => v.sid === fc.sid);
-  const inner = viewer ? await viewer.frame.evaluate(viewerFocus).catch(() => ({ pressable: true, text: "", inner: true })) : { pressable: true, text: "", inner: true };
+  const unread: ReturnType<typeof viewerFocus> = { pressable: true, text: "", inner: true };
+  const inner = viewer ? await viewer.frame.evaluate(viewerFocus).catch(() => unread) : unread;
   if (!inner) return { sid: fc.sid, type: "html", pressable: false, text: "" };
-  return { sid: fc.sid, type: "html", pressable: inner.pressable, text: inner.inner ? "an element of a frame the server cannot read" : inner.text };
+  return { sid: fc.sid, type: "html", pressable: inner.pressable, text: inner.inner ? "an element of a frame the server cannot read" : inner.text, ...(inner.submits !== undefined ? { submits: inner.submits } : {}) };
 }
 
 /** The line of the view for control `sid`; undefined when the view has none. */

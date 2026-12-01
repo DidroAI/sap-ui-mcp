@@ -559,6 +559,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       if (await clickMenuRow(session, id)) return `chose menu entry ${id}`;
       const { loc, c } = await locate(session, id);
+      if (c.type === "GuiHtmlViewer") throw new ActionError(viewerClick(c.sid, a.do));
       if (c.disabled) throw new ActionError(greyedOut(`${c.sid}`));
       // A tab sends a request, and choosing it twice is choosing it once: a lost click is made again.
       // (Not `sure`: a tab strip that switches in the page sends nothing.)
@@ -570,6 +571,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const { loc, c } = await locate(session, `${id}/${a.button}`).catch(() =>
         locate(session, String(a.button)),
       );
+      if (c.type === "GuiHtmlViewer") throw new ActionError(viewerClick(c.sid, a.do));
       await session.roundtrip(() => loc.click(), 1200);
       return `pressed ${c.sid}`;
     }
@@ -596,6 +598,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
   // A cell of a grid that takes input (an editable ALV) is named by the grid, a row and a column.
   if (a.do === "set" && a.row !== undefined && a.col !== undefined && a.col !== "" && kindIn(await freshView(session), id) === "grid") return setCell(session, a);
   const { loc, c } = await locate(session, id);
+  if (c.type === "GuiHtmlViewer" && /^(press|click|select|dblclick)$/.test(a.do)) throw new ActionError(viewerClick(c.sid, a.do));
   // A greyed-out button or tab takes no click: Playwright would wait for it for its whole timeout.
   if (c.disabled && /^(press|click|select|dblclick)$/.test(a.do)) throw new ActionError(greyedOut(`${c.sid}`));
   switch (a.do) {
@@ -949,6 +952,13 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   return `set ${where}${said}${scrolled}${notation ? ` (${notation})` : ""}`;
 }
 
+/**
+ * The refusal of a click on an HTML viewer itself: it would land on whatever the viewer's page shows in its
+ * middle, a button or a link ("Approve", "Log off"), which the guard has not judged (assess.ts rates it a commit).
+ */
+export const viewerClick = (sid: string, doing: string): string =>
+  `${sid} is an HTML viewer: "${doing}" on it would click whatever its page shows in the middle. Press one of its elements by its html[n] id, as sap_look lists them.`;
+
 /** Why an action may not run on this element of an HTML viewer, or undefined when it may. */
 export function htmlRefusal(doing: string, tag: string, inputType: string, id: string): string | undefined {
   const button = tag === "BUTTON" || tag === "A" || (tag === "INPUT" && /^(button|submit|image|reset)$/.test(inputType));
@@ -978,6 +988,11 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
   const { tag, type } = await loc.evaluate((e) => ({ tag: e.tagName, type: e.tagName === "INPUT" ? (e as HTMLInputElement).type || "text" : "" }));
   const refusal = htmlRefusal(a.do, tag, type, id);
   if (refusal) throw new ActionError(refusal);
+  if (a.do === "combo" && a.key === undefined && a.value === undefined) {
+    // No key: the entries, and nothing is chosen (the guard rates it a read), as for a dropdown of the SAP screen.
+    const entries = await loc.evaluate((e) => Array.from((e as HTMLSelectElement).options).map((o) => `${o.value}:${o.text.replace(/\s+/g, " ").trim()}`));
+    return entries.length ? `${id} has ${entries.length} entries: ${entries.join(", ")}` : `${id} has no entries`;
+  }
   const before = session.posts;
   if (a.do === "combo" || (a.do === "set" && tag === "SELECT")) {
     const want = String(a.key ?? a.value ?? "");

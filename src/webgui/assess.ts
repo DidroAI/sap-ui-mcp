@@ -88,6 +88,8 @@ export interface FocusFacts {
   /** For "html" and "browser": is it a button or a link, and what does it say. */
   pressable?: boolean;
   text?: string;
+  /** For "html": a field of a form, which Enter submits (the browser presses the form's default button): that button's text, "" when the form has none. */
+  submits?: string;
 }
 
 // ---- the view, parsed ---------------------------------------------------------
@@ -565,12 +567,18 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
   return notSafe(`menu entry ${quote(entry.text)}`);
 }
 
-/** Enter and Space press the control that has the focus: what would that do? Undefined when the focus is on nothing that can be pressed. */
-function assessFocus(scene: Scene, ctx: AssessContext, what: string): Assessment | undefined {
+/** Enter and Space (`key`) press the control that has the focus: what would that do? Undefined when the focus is on nothing that can be pressed. */
+function assessFocus(scene: Scene, ctx: AssessContext, what: string, key: string): Assessment | undefined {
   const { windows, menus } = scene;
   const f = ctx.focus;
   if (!f) return undefined;
   if (f.type === "html" || f.type === "browser") {
+    // Enter in a field of a form of an HTML viewer submits the form: the browser presses its default button.
+    if (key === "ENTER" && f.submits !== undefined) {
+      if (!f.submits) return commit(`${what} in a field of a form of the HTML viewer would submit that form, which has no button that says what it does`);
+      const a = assessFunction(`${what} would submit a form of the HTML viewer with its button`, f.submits, undefined, scene, ctx);
+      if (a.risk === "commit") return a;
+    }
     if (!f.pressable) return undefined;
     const a = assessFunction(`${what} would press`, f.text ?? "", undefined, scene, ctx);
     return a.risk === "commit" ? a : undefined;
@@ -678,7 +686,7 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
     }
   }
   if (PRESS_KEYS.has(name)) {
-    const pressed = assessFocus(scene, ctx, what);
+    const pressed = assessFocus(scene, ctx, what, name);
     if (pressed) return pressed;
     // Space on a field types a blank, on a checkbox ticks it; with the focus unknown it cannot be ruled safe.
     if (name === "SPACE") return ctx.focus ? NAVIGATE : commit(`${what} presses whatever has the focus, and the server could not read the focus`);
@@ -819,6 +827,9 @@ export function assessAction(action: Action, view: string, menus: MenuEntry[], c
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "select" || action.do === "check" || action.do === "focus"))
         return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
+      // A click on an HTML viewer itself lands on whatever its page shows in the middle: a button, a link, Log off.
+      // The reader refuses it (reader.ts `viewerClick`); the viewer's elements are pressed by their own ids.
+      if (acts && control.kind === "html-viewer") return commit(`${action.do} on the HTML viewer ${control.id} would click whatever its page shows in the middle: press one of its elements by its html[n] id`);
       // A double-click is F2 to SAP (sendsF2): what F2 does on this screen counts first, as for {"do":"key","key":2}.
       const f2 = doubleClick(action, control, scene, ctx);
       if (f2) return f2;

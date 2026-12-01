@@ -333,6 +333,20 @@ describe("assess: Enter and Space press the control that has the focus", () => {
     expect(risk({ do: "key", key: 0 }, EDIT, MENUS, html(true, "Show details"))).toBe("navigate");
     expect(risk({ do: "key", key: 0 }, EDIT, MENUS, html(false, ""))).toBe("navigate");
   });
+  test("inside an HTML viewer: Enter in a field of a form submits it, and is judged as the form's button", () => {
+    const field = (submits: string): AssessContext => ({ language: "EN", focus: { sid: "wnd[0]/usr/cntlHTML/shellcont/shell", type: "html", pressable: false, text: "", submits } });
+    for (const key of [0, "Enter"]) {
+      const a = assessAction({ do: "key", key }, EDIT, MENUS, field("Approve all"));
+      expect([key, a.risk]).toEqual([key, "commit"]);
+      expect(a.reason).toContain('would submit a form of the HTML viewer with its button "Approve all"');
+    }
+    // A form without a button is submitted all the same: what it does is unknown.
+    expect(risk({ do: "key", key: "Enter" }, EDIT, MENUS, field(""))).toBe("commit");
+    expect(reason({ do: "key", key: "Enter" }, EDIT, MENUS, field(""))).toContain("has no button that says what it does");
+    // A safe button submits safely; Space types a blank into the field and submits nothing.
+    expect(risk({ do: "key", key: "Enter" }, EDIT, MENUS, field("Search"))).toBe("navigate");
+    expect(risk({ do: "key", key: "Space" }, EDIT, MENUS, field("Approve all"))).toBe("navigate");
+  });
   test("Space with the focus unknown cannot be ruled safe; Enter is still Enter", () => {
     expect(risk({ do: "key", key: "Space" })).toBe("commit");
     expect(risk({ do: "key", key: 0 })).toBe("navigate");
@@ -444,6 +458,21 @@ describe("assess: a word for a function that acts outweighs a safe word", () => 
   });
   test("safe words without such a word are as before", () => {
     for (const text of ["Display item details", "Details", "Close", "Overview", "Check"]) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "navigate"]);
+  });
+});
+
+describe("assess: an HTML viewer itself", () => {
+  test("a click on it is a commit: it would land on whatever its page shows in the middle", () => {
+    for (const d of ["press", "select", "click", "dblclick"]) {
+      const a = assessAction({ do: d, id: "wnd[0]/usr/cntlHTML/shellcont/shell" }, EDIT, MENUS, EN);
+      expect([d, a.risk]).toEqual([d, "commit"]);
+      expect(a.reason).toContain("press one of its elements by its html[n] id");
+    }
+    expect(risk({ do: "press", id: "cntlHTML/shell" })).toBe("commit"); // its handle
+  });
+  test("the focus and value help on it click nothing", () => {
+    expect(risk({ do: "focus", id: "wnd[0]/usr/cntlHTML/shellcont/shell" })).toBe("read");
+    expect(risk({ do: "f4", id: "wnd[0]/usr/cntlHTML/shellcont/shell" })).toBe("read");
   });
 });
 

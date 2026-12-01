@@ -1869,8 +1869,12 @@ export function focusedControl(): FocusedControl | null {
   return { sid: "", type: "browser", pressable, text: norm((ae as HTMLElement).innerText) || norm(ae.getAttribute("title")) || norm(ae.getAttribute("aria-label")) };
 }
 
-/** Runs in an HTML viewer's frame: the element that has the focus there. `inner` when the focus is in a frame further in. */
-export function viewerFocus(): { pressable: boolean; text: string; inner: boolean } | null {
+/**
+ * Runs in an HTML viewer's frame: the element that has the focus there. `inner` when the focus is in a frame
+ * further in. `submits` when it is a field of a form: Enter there submits the form, and the browser presses the
+ * form's default button (its first submit button); the text of that button, "" when the form has none.
+ */
+export function viewerFocus(): { pressable: boolean; text: string; inner: boolean; submits?: string } | null {
   const norm = (s: string | null | undefined) => (s ?? "").replace(/[\s\u00a0]+/g, " ").replace(/^ | $/g, "");
   const ae = document.activeElement;
   if (!ae || ae === document.body || ae === document.documentElement) return null;
@@ -1882,7 +1886,12 @@ export function viewerFocus(): { pressable: boolean; text: string; inner: boolea
   }
   const i = ae as HTMLInputElement;
   const text = ae.tagName === "INPUT" ? (pressable ? norm(i.value) : "") : norm((ae as HTMLElement).innerText);
-  return { pressable, text: text || norm(ae.getAttribute("title")) || norm(ae.getAttribute("aria-label")), inner: false };
+  const form = ae.tagName === "INPUT" && !/^(button|submit|image|reset)$/.test(i.type) ? i.form : null;
+  const label = (b: Element) =>
+    (b.tagName === "BUTTON" ? norm((b as HTMLElement).innerText) : norm((b as HTMLInputElement).value) || norm(b.getAttribute("alt"))) || norm(b.getAttribute("title")) || norm(b.getAttribute("aria-label"));
+  const byDefault = form ? Array.from(form.elements).find((e) => (e.tagName === "BUTTON" && (e as HTMLButtonElement).type === "submit") || (e.tagName === "INPUT" && /^(submit|image)$/.test((e as HTMLInputElement).type))) : undefined;
+  const submits = form ? (byDefault ? label(byDefault) || "a button without a name" : "") : undefined;
+  return { pressable, text: text || norm(ae.getAttribute("title")) || norm(ae.getAttribute("aria-label")), inner: false, ...(submits !== undefined ? { submits } : {}) };
 }
 
 export interface Scrolled {
