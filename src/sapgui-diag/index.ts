@@ -30,7 +30,7 @@
 import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, commitCode, commitWord, displayScreen, isLogonScreen, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, commitCode, commitWord, displayScreen, endsLogon, isLogonScreen, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
@@ -79,6 +79,8 @@ interface WindowFacts {
 
 const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 const commit = (reason: string): Assessment => ({ risk: "commit", reason });
+/** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule (SAP_ALLOW_LOGOFF). */
+const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
 /** A search button's text without a key in parentheses, and "Start" alone as no word: BP's "Start" is the start of its search. */
 const searchLabel = (s: string | undefined) => clean(s).replace(/\([^()]*\)\s*$/, "").trim().replace(/^start$/i, "");
 
@@ -137,9 +139,10 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     // A toolbar button may have only a tooltip ("List Width Right"): named by it, not as "".
     const named = k ? `${how} "${clean(k.text || k.tooltip)}"` : how;
     if (n === 0 && messagePopup(w)) return { risk: "navigate", reason: `${named} acknowledges the message` };
+    if (k && endsLogon(k.text, k.tooltip)) return closes(named);
     if (k && commitWord(k.text, k.tooltip)) return commit(named);
     const q = n === 0 || (k && !/^(no|cancel|back|exit)$/.test(safeWord(lang, k.text) ?? "")) ? commitQuestion(s) : undefined;
-    if (q && n !== 12 && n !== 3 && n !== 15) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
+    if (q && n !== 12 && n !== 3 && n !== 15) return (endsLogon(q) ? closes : commit)(`${named} on the popup "${q.slice(0, 90)}"`);
     if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
     if (SAFE_VKEYS.has(n) || (k && safeWord(lang, k.text, k.tooltip))) return { risk: "navigate", reason: named };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
@@ -147,10 +150,11 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
   };
   const assessButton = (e: DiagElement, how: string): Assessment => {
     const named = `${how}"${clean(e.text || e.tooltip) || e.fcode || e.name}"`;
+    if (endsLogon(e.text, e.tooltip)) return closes(named);
     if (commitWord(e.text, e.tooltip) || commitCode(e.fcode)) return commit(named);
     const q = commitQuestion(s);
     const means = safeWord(lang, e.text, e.tooltip);
-    if (q && !["no", "cancel", "back", "exit", "help", "display"].includes(means ?? "")) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
+    if (q && !["no", "cancel", "back", "exit", "help", "display"].includes(means ?? "")) return (endsLogon(q) ? closes : commit)(`${named} on the popup "${q.slice(0, 90)}"`);
     if (safeCode(e.fcode) || means) return { risk: "navigate", reason: named };
     // A search button by its SAP name (BP's locator "Start", BUS_LOCA_SRCH01-GO), unless its text says it acts: the rule of
     // the scripting and Web GUI surfaces (sapgui/assess.ts), on the id scripting would give it.
@@ -190,7 +194,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     // A push button in a table-control row (Details, Delete...) or a cell of a type not known: what it does is not in the traffic.
     if (target?.kind === "cell" && (target.cellKind === "button" || target.cellKind === "other")) {
       const text = clean(target.window.tables.find((t) => t.name === target.table)?.rows.find((r) => r.index === target.index)?.cells[target.column]?.text);
-      return commit(`${action.do} on ${target.cellKind === "button" ? `the button "${text}"` : "an element this reader cannot classify"} in row ${target.index} of the table ${target.table} is treated as a write`);
+      return (endsLogon(text) ? closes : commit)(`${action.do} on ${target.cellKind === "button" ? `the button "${text}"` : "an element this reader cannot classify"} in row ${target.index} of the table ${target.table} is treated as a write`);
     }
   }
   switch (action.do) {
@@ -242,6 +246,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
       const k = toolbarKey(w, b);
       if (k) return assessKey(k.vkey, `toolbar button "${clean(k.text || k.tooltip)}"`);
       if (safeCode(b)) return { risk: "navigate", reason: `toolbar button ${b}` };
+      if (endsLogon(b)) return closes(`toolbar button "${b}"`);
       if (commitWord(b) || commitCode(b)) return commit(`toolbar button "${b}"`);
       if (safeWord(lang, b)) return { risk: "navigate", reason: `toolbar button "${b}"` };
       return commit(`toolbar button "${b}" is not known to be safe, so it is treated as a write`);
@@ -1159,8 +1164,9 @@ export class DiagDriver implements Driver {
           p = planToolbar(s, action, g, r.buttons ?? []) as Plan;
         }
         // The guard judged the agent's word; the button found is judged too, and a write it was not rated as is refused.
-        if (p.pressed && commitWord(...p.pressed) && assessDiag(s, action).risk !== "commit")
-          throw new ActionError(`The button found for "${String(action.button ?? "")}" is "${clean(p.pressed[0] || p.pressed[1])}", which may write to SAP: nothing was pressed. Name it by its own text so that it is judged as what it is.`);
+        const rated = p.pressed ? assessDiag(s, action) : undefined;
+        if (p.pressed && ((commitWord(...p.pressed) && rated?.risk !== "commit") || (endsLogon(...p.pressed) && !rated?.closes)))
+          throw new ActionError(`The button found for "${String(action.button ?? "")}" is "${clean(p.pressed[0] || p.pressed[1])}", which ${endsLogon(...p.pressed) ? "ends the logon" : "may write to SAP"}: nothing was pressed. Name it by its own text so that it is judged as what it is.`);
         plan = p;
         break;
       }
