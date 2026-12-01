@@ -998,7 +998,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         return withTurn(await failedOn(at, e), turn);
       }
       if ("refused" in j) return withTurn(fail(`Refused: ${j.refused}`), turn);
-      if ("unsettled" in j) return withTurn(fail(`Not run: ${unsettledText(j.unsettled.why, "this action", "send it again")}.\n\n${views.present(j.info.id, j.unsettled.screen)}`), turn);
+      if ("unsettled" in j && j.unsettled) return withTurn(fail(`Not run: ${unsettledText(j.unsettled.why, "this action", "send it again")}.\n\n${views.present(j.info.id, j.unsettled.screen)}`), turn);
       const { driver, info, assessment, verdict, screen } = j;
       // A write goes only to the screen the agent was last shown (staleWrite); before any first view there is nothing to compare.
       const seen = assessment.risk === "commit" && !("refused" in verdict) ? views.last(info.id) : undefined;
@@ -1121,7 +1121,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         }
         driver = j.driver;
         id = j.info.id;
-        if ("unsettled" in j) {
+        if ("unsettled" in j && j.unsettled) {
           end = { why: j.unsettled.why, text: `${what} did not run: ${unsettledText(j.unsettled.why, "it", "send the actions")}`, error: false, next: n };
           view = j.unsettled.screen;
           break;
