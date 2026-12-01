@@ -201,6 +201,72 @@ describe("an action waits for SAP's answer in the traffic", () => {
   });
 });
 
+/**
+ * An action runs only on the screen it was judged on (review of v0.6.1, S4): before it, the driver waits up to
+ * 2 s for a step SAP is still working on, and the screen that step brings is not the one the guard judged.
+ */
+describe("an action runs on the screen it was judged on", () => {
+  const inputs = (l: Lab) => l.host.log.filter((x) => x.op === "act").length;
+  /** A step SAP has not answered when the action that follows it is judged. */
+  async function pending(l: Lab, d: Awaited<ReturnType<typeof driverOf>>) {
+    l.host.onAct = () => l.gui(request());
+    expect(await d.act({ do: "key", key: 8, timeout: 0.3 })).toContain("SAP has not answered within 0.3 s");
+    delete l.host.onAct;
+  }
+
+  test("SAP ends the step before it while the action waits: refused, nothing sent", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    const a = { do: "key", key: 0 };
+    await d.assess(a);
+    const before = inputs(l);
+    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 150);
+    await expect(d.act(a)).rejects.toThrow("The screen changed after this action was chosen");
+    expect(inputs(l)).toBe(before);
+    expect(await d.look({ compact: true })).toContain("Synthetic Order: Post Document");
+  });
+
+  test("the step ended between the judgement and the action: refused, nothing sent", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    const a = { do: "key", key: 0 };
+    await d.assess(a);
+    l.sap(screenMsg("Synthetic Order: Post Document"));
+    await sleep(50);
+    const before = inputs(l);
+    await expect(d.act(a)).rejects.toThrow("Look at the screen again (sap_look)");
+    expect(inputs(l)).toBe(before);
+  });
+
+  test("an action no assess saw, while SAP ends the step before it: refused too", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    const before = inputs(l);
+    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 150);
+    await expect(d.act({ do: "key", key: 0 })).rejects.toThrow("The screen changed after this action was chosen");
+    expect(inputs(l)).toBe(before);
+  });
+
+  test("judged again on the new screen, the action runs", async () => {
+    const l = await lab();
+    const d = await driverOf(l);
+    await pending(l, d);
+    l.sap(screenMsg("Synthetic Order: Report"));
+    await sleep(50);
+    const a = { do: "key", key: 3 };
+    await d.assess(a);
+    l.host.onAct = (x) => {
+      if (x.do !== "key") return;
+      l.gui(request());
+      setTimeout(() => l.sap(screenMsg("Synthetic Order: Overview")), 20);
+    };
+    expect(await d.act(a)).toBe("key 3");
+  });
+});
+
 describe("the capture is opt-in and never stops reading or the logon", () => {
   test("a capture folder that cannot be made: the logon goes on, the screens are read, doctor says why", async () => {
     const dir = await mkdtemp(join(tmpdir(), "diagcap-"));

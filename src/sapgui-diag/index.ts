@@ -874,6 +874,7 @@ export class DiagDriver implements Driver {
 
   async assess(given: Action): Promise<Assessment> {
     const s = this.screen();
+    this.judged = { action: JSON.stringify(given), step: this.conn.steps.get(this.mode) ?? 0 };
     const action = tableCell(s, given);
     const target = resolveTarget(s, action);
     // An id that names nothing here is said as such, with the closest ids, not refused as a write the guard cannot see.
@@ -1019,6 +1020,9 @@ export class DiagDriver implements Driver {
     this.local.set(t.shell, { count: c.tree.nodes.length, nodes });
   }
 
+  /** The action judged last (assess) and the screen it was judged on: act runs it on that screen only. */
+  private judged: { action: string; step: number } | undefined;
+
   /** Before an action: SAP must be done with the last step. */
   private async idle(): Promise<void> {
     const traffic = this.conn.traffic;
@@ -1076,10 +1080,16 @@ export class DiagDriver implements Driver {
 
   async act(given: Action): Promise<string> {
     const t0 = Date.now();
+    // The screen the action was judged on, else the one on show now (an action no assess saw).
+    const judged = this.judged?.action === JSON.stringify(given) ? this.judged.step : (this.conn.steps.get(this.mode) ?? 0);
+    this.judged = undefined;
     let s = this.screen();
     const action = tableCell(s, given);
     if (isLogonScreen(s.windows[0]?.program, s.windows[0]?.dynpro)) throw new ActionError(LOGON_REFUSAL);
     await this.idle();
+    // SAP ended a step (or SAP GUI was used) after the action was chosen: it would land on a screen it was not judged on.
+    if ((this.conn.steps.get(this.mode) ?? 0) !== judged)
+      throw new ActionError("The screen changed after this action was chosen (SAP finished a step that was still running, or SAP GUI was used meanwhile), so nothing was done. Look at the screen again (sap_look), then act on what it shows.");
     s = this.screen();
     // Something SAP greys out is refused before any input.
     if (/^(press|click|dblclick|select|f4|check|key|okcode)$/.test(action.do)) {
