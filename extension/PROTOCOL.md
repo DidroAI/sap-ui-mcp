@@ -257,7 +257,10 @@ user may type a password there.
   reference to it, could read what the user types. So the user does not type
   there: the tab is emptied (`about:blank`) and closed, and the same address
   opens in a new tab, held back as above. `attach` answers with an error
-  saying so.
+  saying so. The tab is held back before anything else; its address comes
+  from `chrome.debugger.getTargets()` where `chrome.tabs` hides it (a site
+  shared by policy alone). With no address, the emptied tab itself stays
+  held back.
 - The extension's own attachment and the server's never mix: an `attach`
   that completes after its tab was held back is undone, `cdp` requests and
   events of a held tab are dropped, and held tabs are restored from

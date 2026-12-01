@@ -1397,8 +1397,8 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
     await chrome.debugger.sendCommand({ tabId }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
     if (fresh) {
       // The page was shared: a script the server left in it would outlive the detach. A fresh load has none.
-      const t = await chrome.tabs.get(tabId).catch(() => null);
-      if (t && t.url) await chrome.debugger.sendCommand({ tabId }, "Page.navigate", { url: t.url }).catch(() => {});
+      const url = await tabUrl(tabId, await chrome.tabs.get(tabId).catch(() => null));
+      if (url) await chrome.debugger.sendCommand({ tabId }, "Page.navigate", { url }).catch(() => {});
     }
     for (;;) {
       await sleep(1500);
@@ -1434,17 +1434,25 @@ async function checkPasswordPage(tabId) {
 // the tab is emptied, and the same address opens in a new tab the server never had, held back until the
 // user is through (guardTab).
 async function replaceForUser(tabId) {
-  const t = await chrome.tabs.get(tabId).catch(() => null);
-  if (!t || !t.url || privateTabs.has(tabId)) return;
+  if (privateTabs.has(tabId)) return;
+  // Held back before anything is awaited: no command of the server's reaches the tab from here.
   privateTabs.add(tabId);
   persistPrivate();
+  const t = await chrome.tabs.get(tabId).catch(() => null);
+  const url = t ? await tabUrl(tabId, t) : null;
   await scheduleRecompute();
   if (attached.has(tabId)) await detachTab(tabId);
   await chrome.debugger.attach({ tabId }, "1.3").catch(() => {});
   await chrome.debugger.sendCommand({ tabId }, "Page.navigate", { url: "about:blank" }).catch(() => {});
   await chrome.debugger.detach({ tabId }).catch(() => {});
+  if (t && !url) {
+    // No address to open again: the emptied tab stays held back while it shows a password field.
+    guardTab(tabId);
+    return;
+  }
   privateTabs.delete(tabId);
   persistPrivate();
+  if (!t) return; // closed
   const tab = await chrome.tabs.create({ url: "about:blank", active: true, windowId: t.windowId, index: t.index + 1 }).catch(() => null);
   if (!tab) return;
   privateTabs.add(tab.id);
@@ -1453,10 +1461,19 @@ async function replaceForUser(tabId) {
     await chrome.debugger.attach({ tabId: tab.id }, "1.3");
     await chrome.debugger.sendCommand({ tabId: tab.id }, "Network.enable").catch(() => {});
     await chrome.debugger.sendCommand({ tabId: tab.id }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
-    await chrome.debugger.sendCommand({ tabId: tab.id }, "Page.navigate", { url: t.url });
+    await chrome.debugger.sendCommand({ tabId: tab.id }, "Page.navigate", { url });
   } catch {}
   guardTab(tab.id, { attachedOwn: true });
   await chrome.tabs.remove(tabId).catch(() => {});
+}
+
+// A tab's address. chrome.tabs leaves it out on a site Chrome did not grant (one IT's policy shares,
+// allowedOrigins): the debugger's targets show it. null when neither does.
+async function tabUrl(tabId, t) {
+  if (t && t.url) return t.url;
+  const targets = await chrome.debugger.getTargets().catch(() => []);
+  const target = targets.find((x) => x.tabId === tabId && x.type === "page");
+  return (target && target.url) || null;
 }
 
 // Tabs held back by an earlier worker: held again before anything is shared.
