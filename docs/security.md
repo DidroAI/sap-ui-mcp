@@ -255,7 +255,7 @@ Start with a test or sandbox system. For a production system:
   `SAP_RECORD` off unless a test is being recorded.
 - **Leave `SAP_CODE_TOOLS` off**: it lets the agent run code on the machine.
 - **Pin the package version** in the client configuration
-  (`sap-ui-automation@0.6.0`), so that the code that runs is the code you
+  (`sap-ui-automation@0.6.1`), so that the code that runs is the code you
   reviewed.
 
 Example, for a read-only investigation:
