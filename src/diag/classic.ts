@@ -205,6 +205,23 @@ export class ClassicState {
     return false;
   }
 
+  /**
+   * About how many objects the windows hold, a screen element counted as four (it takes a few hundred bytes):
+   * what the decoder weighs, since what one message adds stays until the window is sent anew.
+   */
+  weight(): number {
+    let n = 0;
+    const menus = (entries: DiagMenuEntry[]): number => entries.reduce((sum, m) => sum + 1 + menus(m.children), 0);
+    for (const w of [...this.windows, ...this.closed]) {
+      n += 4 * w.elements.length + w.containers.length + w.toolbar.length + w.keys.length + menus(w.menus);
+      for (const t of w.tables) n += t.columns.length + t.rows.reduce((sum, r) => sum + 1 + r.cells.length, 0);
+      for (const s of w.tabstrips) n += 1 + s.tabs.length;
+      for (const r of w.list?.rows ?? []) n += 1 + r.cells.length;
+    }
+    for (const refs of this.build?.refs.values() ?? []) n += refs.length;
+    return n;
+  }
+
   /** The window the items now describe; the main window when the server named none yet. */
   private win(): WindowState {
     if (!this.cur) {

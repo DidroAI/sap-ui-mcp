@@ -250,7 +250,7 @@ export class Controls {
       if (HIT_LIST.has(verb.name)) {
         // The value help control: by its handle, else the one there is.
         const c = resolve(verb) ?? [...this.controls.values()].reverse().find((x) => /tabcontrol/i.test(x.type));
-        if (c?.grid) changed = this.hitList(c, verb.name, arg, tables.get(lastUrl), revision) || changed;
+        if (c?.grid) changed = this.hitList(c, verb.name, arg, tables.get(lastUrl), revision, budget) || changed;
         return;
       }
       if (verb.name === "DestroyControl" || verb.name === "DeleteControl") {
@@ -319,6 +319,23 @@ export class Controls {
     return changed;
   }
 
+  /** About how many objects the controls hold, a grid as it is given out (every column of every row it holds). */
+  weight(): number {
+    let n = this.handles.size + this.pending.size;
+    for (const c of this.controls.values()) {
+      n += 1;
+      if (c.grid) {
+        n += c.grid.columns.length + c.grid.cells.size * c.grid.columns.length;
+        for (const r of c.grid.cells.values()) n += r.size;
+      }
+      if (c.tree) {
+        n += c.tree.order.length + c.tree.expanded.size + c.tree.headers.length;
+        for (const node of c.tree.nodes.values()) n += 1 + node.items.size;
+      }
+    }
+    return n;
+  }
+
   /** SAP GUI's answer to the last call: the handles of the objects the call made. */
   clientAnswer(call: RfcCall): void {
     if (!this.pending.size) return;
@@ -336,7 +353,7 @@ export class Controls {
   }
 
   /** The value help control: caption, columns (FIELDNAME, SCRTEXT) and hits (one field per column, all rows at once). */
-  private hitList(c: ControlState, verb: string, arg: (n: number) => string, t: DataTable | undefined, revision: number): boolean {
+  private hitList(c: ControlState, verb: string, arg: (n: number) => string, t: DataTable | undefined, revision: number, budget: Budget): boolean {
     if (!c.grid) return false;
     if (verb === "createTab") c.title = arg(0).trim();
     else if (verb === "setResultTableCols" && t) {
@@ -349,6 +366,11 @@ export class Controls {
       // Columns the control was not told about (a hit list without setResultTableCols) are the fields of the table.
       if (!c.grid.columns.length) c.grid.columns = t.fields.map((name, i) => ({ name, title: name, titles: [name], tooltip: "", width: 0, position: i }));
       const columns = c.grid.columns;
+      // The columns may have come with an earlier call: rows times columns is counted here.
+      if (!budget.take(t.rows.length * columns.length)) {
+        this.note(`hit list of ${t.rows.length} rows and ${columns.length} columns not read: ${OVER}`);
+        return false;
+      }
       t.rows.forEach((r, i) => {
         c.grid?.cells.set(i + 1, new Map(columns.map((col) => [col.position + 1, str(r[col.name]).trim()])));
       });

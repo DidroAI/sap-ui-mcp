@@ -5,11 +5,11 @@
  */
 import { describe, expect, test } from "bun:test";
 import { MAX_OBJECTS } from "../../src/diag/budget.js";
-import { DiagDecoder } from "../../src/diag/decoder.js";
+import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
 import { NiFramer } from "../../src/diag/wire.js";
-import { END, elem, elementList, idItem, keys, menus, message, Queue, RESET, rfcCall, rfcItem, screenHead, sessionInfo } from "./build.js";
+import { END, elem, elementList, idItem, keys, menus, message, Queue, RESET, rfcCall, rfcItem, screenHead, sessionInfo, title } from "./build.js";
 
 type Rec = [0 | 1, Buffer];
 
@@ -276,6 +276,99 @@ describe("bounded memory: what one message may unpack and make", () => {
     q.table("SAPR3://ZBIG", fields, Array.from({ length: 600 }, () => []));
     const { screens } = feed([[1, message([...screenHead({ title: "Cells" }), rfcItem(6, q.build()), RESET, elementList(elem.label(1, 1, "Cells")), END], { compress: true })]]);
     expect(screens[0]?.unread).toContain(`data provider table of 600 rows and 600 fields not read: more than one message may make (${MAX_OBJECTS} parts)`);
+  });
+});
+
+describe("bounded memory: what the modes hold across messages", () => {
+  const DROPPED = `what mode 0 held grew past ${MAX_HELD} parts: dropped, read anew from the next screens`;
+  const held = (d: DiagDecoder) => [...(d as unknown as { modes: Map<number, { weight(): number }> }).modes.values()].reduce((n, m) => n + m.weight(), 0);
+
+  test("grid columns from one message times rows from another: the mode is dropped before the screen is given out, and the next one is read", () => {
+    // A field catalog of 1,100 columns, then 1,100 rows of one cell each: within each message's budget, 1.2 million cells once given out.
+    const catalog = new Queue();
+    const gui = catalog.object("2-");
+    const grid = catalog.verb(gui, "CreateControl", "C", [116, "SAPGUI.GridViewCtrl.1", 0, 0], true);
+    catalog.table("SAPR3://CATALOG", [{ name: "1", length: 1, type: "C" }], Array.from({ length: 1100 }, () => ["c"]));
+    const fieldCatalog = catalog.verb(catalog.object("2-"), "SetDataFromUrl", "C", ["APPLICATION", "X-R3TABLE", "SAPR3://CATALOG"], true);
+    catalog.verb(gui, "AssignProperty2", "C", [{ at: fieldCatalog }, "r3TableAutoObj", { at: grid }, "InfoTable"]);
+    const cells = new Queue();
+    const shell = cells.object("2-");
+    const fields = [{ name: "1", length: 4, type: "I" as const }, { name: "2", length: 4, type: "I" as const }, { name: "4", length: 1, type: "C" as const }];
+    cells.table("SAPR3://CELLS", fields, Array.from({ length: 1100 }, (_, i) => [1, i + 1, "x"]));
+    const packet = cells.verb(cells.object("2-"), "SetDataFromUrl", "C", ["APPLICATION", "X-R3TABLE", "SAPR3://CELLS"], true);
+    const dp = cells.verb(cells.object("2-"), "CreateObject", "C", ["SAP.DataPOnDemand.1"], true);
+    cells.verb(dp, "Handle", "S", [3]);
+    cells.verb(dp, "InsertPacket", "C", [1, { at: packet }]);
+    cells.verb(shell, "AssignDataObjToShell", "C", [3, 116]);
+    cells.verb(shell, "AssignProperty2", "C", [{ at: dp }, "", { at: cells.object(116) }, "DataTableOnDemand"]);
+    const steps: Rec[] = [
+      [1, message([...screenHead({ title: "Grid" }), END], { info: 2 })],
+      [1, message([rfcItem(0, catalog.build()), END], { compress: true, info: 2 })],
+      [1, message([rfcItem(6, cells.build()), END], { compress: true, info: 2 })],
+      [1, message([END])],
+    ];
+    const { decoder, screens } = feed([...steps, act("/00"), screen("After")]);
+    expect(decoder.notes.get(DROPPED)).toBe(1);
+    expect(screens.map((s) => s.windows[0]?.title)).toEqual(["After"]);
+    expect(screens[0]?.damaged).toBe(true);
+    expect(screens[0]?.unread).toContain(DROPPED);
+    expect(held(decoder)).toBeLessThan(MAX_HELD);
+  });
+
+  test("a value help's columns from one call times its hits from another: counted against the second message, not read", () => {
+    const make = new Queue();
+    make.verb(make.object("2-"), "CreateControl", "C", [115, "SAP.TABControl.1", 0, 11], true);
+    const cols = new Queue();
+    const help = cols.object(8);
+    cols.table("SAPR3://COLS", [{ name: "FIELDNAME", length: 1, type: "C" }, { name: "SCRTEXT", length: 1, type: "C" }], Array.from({ length: 2000 }, () => ["F", "T"]));
+    cols.verb(cols.object("2-"), "SetDataFromUrl", "C", ["APPLICATION", "X-R3TABLE", "SAPR3://COLS"]);
+    cols.verb(help, "setResultTableCols", "C", [{ at: cols.object("") }]);
+    const hits = new Queue();
+    const again = hits.object(8);
+    hits.table("SAPR3://HITS", [{ name: "F", length: 1, type: "C" }], Array.from({ length: 200 }, () => ["x"]));
+    hits.verb(hits.object("2-"), "SetDataFromUrl", "C", ["APPLICATION", "X-R3TABLE", "SAPR3://HITS"]);
+    hits.verb(again, "createResultDialog", "C", [{ at: hits.object("") }, 0, "", 0]);
+    const { decoder } = feed([
+      [1, message([...screenHead({ title: "Help" }), END], { info: 2 })],
+      [1, message([rfcItem(0, make.build()), END], { compress: true, info: 2 })],
+      [1, message([rfcItem(0, cols.build()), END], { compress: true, info: 2 })],
+      [1, message([rfcItem(6, hits.build()), END], { compress: true })],
+    ]);
+    expect(decoder.notes.get(`hit list of 200 rows and 2000 columns not read: more than one message may make (${MAX_OBJECTS} parts)`)).toBe(1);
+    expect(decoder.screen(0)?.windows[0]?.title).toBe("Help");
+    expect(held(decoder)).toBeLessThan(10_000);
+  });
+
+  test("a piece of an RFC call being joined is kept as a copy, not as a view of the whole message it came in", () => {
+    const decoder = new DiagDecoder();
+    decoder.push(1, message([rfcItem(4, Buffer.from("x")), title("".padEnd(4 << 20, "A")), END], { compress: true, info: 0 }));
+    const pieces = (decoder as unknown as { modes: Map<number, { fragments: Buffer[][] }> }).modes.get(0)?.fragments[1] ?? [];
+    expect(pieces.map((p) => p.toString())).toEqual(["x"]);
+    expect(pieces[0]?.buffer.byteLength).toBeLessThan(1 << 16);
+  });
+
+  test("RFC calls being joined in several modes at once: 32 MB together at most", () => {
+    const part = (mode: number): Rec => [1, message([rfcItem(4, Buffer.alloc(6 << 20)), END], { compress: true, info: 0, mode })];
+    const { decoder } = feed([part(0), part(0), part(1), part(1), part(2), part(2)]);
+    expect(decoder.notes.get(`RFC calls being joined longer than ${32 << 20} bytes together: this one not read`)).toBe(1);
+    const joining = [...(decoder as unknown as { modes: Map<number, { fragmentBytes: number[] }> }).modes.values()].map((m) => m.fragmentBytes[1]);
+    expect(joining).toEqual([12 << 20, 12 << 20, 0]);
+  });
+
+  test("elements added message after message to a window never sent anew: what is held stays bounded", () => {
+    const one = Buffer.from([0, 13, 0, 0, 0x84, 0, 1, 0, 0, 1, 0, 1, 0]);
+    const list = idItem(0x09, 0x02, Buffer.concat(Array.from({ length: 150_000 }, () => one)), true);
+    const decoder = new DiagDecoder();
+    decoder.push(1, message([...screenHead({ title: "Growing" }), END], { info: 2 }));
+    let most = 0;
+    for (let i = 0; i < 5; i++) {
+      decoder.push(1, message([RESET, list, END], { compress: true, info: 2 }));
+      most = Math.max(most, held(decoder));
+    }
+    expect(decoder.notes.get(DROPPED)).toBeGreaterThan(0);
+    expect(most).toBeLessThanOrEqual(MAX_HELD + 4 * MAX_OBJECTS);
+    decoder.push(1, screen("Back")[1]);
+    expect(decoder.screen(0)?.windows[0]?.title).toBe("Back");
   });
 });
 

@@ -23,7 +23,8 @@
  * holds it: a control on show at the loss and not touched since, a control
  * area left empty, menus and keys not sent since. Memory stays bounded:
  * frames, RFC pieces being joined and the list of notes all have a limit,
- * and so has what one message may unpack and make (Budget, budget.ts).
+ * and so has what one message may unpack and make (Budget, budget.ts) and
+ * what the modes hold together (MAX_HELD).
  *
  * How a dialog step looks on the wire (byte 5 of the message header: 1 = the
  * server is done and waits, 2 = more follows without an answer):
@@ -37,7 +38,7 @@
  *   with an empty part, the last one sent as a call without answer),
  *   followed by an empty message that ends the step.
  */
-import { Budget } from "./budget.js";
+import { Budget, MAX_OBJECTS } from "./budget.js";
 import { ClassicState, type SentCell } from "./classic.js";
 import { Controls } from "./controls.js";
 import { parseRfc } from "./rfc.js";
@@ -65,8 +66,16 @@ const RFC_PART = {
   last: 0x06,
 } as const;
 
-/** The most RFC bytes joined from pieces, per mode and direction (the largest call in the captures is far below). */
+/** The most RFC bytes joined from pieces, all modes and directions together (the largest call in the captures is far below). */
 const MAX_PIECES = 32 << 20;
+/**
+ * The most the modes of a connection hold together, in objects as Mode.weight counts them. What one message
+ * makes is bounded (Budget), but much of it stays (elements until the window is sent anew, grid rows and tree
+ * nodes while the control lives), and columns sent in one message multiply rows sent in another when a grid
+ * is given out. Past it the state of the heaviest mode is dropped: its next screens say so and are read anew.
+ * The captures hold at most 1,200.
+ */
+export const MAX_HELD = 1 << 20;
 /** Different notes kept; more are counted under one key. */
 const MAX_NOTES = 200;
 const OTHER_NOTES = "other notes";
@@ -94,6 +103,11 @@ class Mode {
   screen: DiagScreen | undefined;
   /** The table cells SAP GUI sent with its last request. */
   sent: SentCell[] = [];
+
+  /** About how many objects the mode holds (Mode.weight). */
+  weight(): number {
+    return this.classic.weight() + this.controls.weight() + this.sent.length + this.fragments[0].length + this.fragments[1].length;
+  }
 
   /** Traffic for this mode may have been lost: say so on the next screen, and on later ones while what SAP GUI holds may be stale. */
   damage(): void {
@@ -134,6 +148,10 @@ export class DiagDecoder {
   private current: Mode | undefined;
   private modes = new Map<number, Mode>();
   private latest: number | undefined;
+  /** Objects made since what the modes hold was last weighed. */
+  private made = 0;
+  /** Bytes of RFC pieces being joined, all modes and directions together. */
+  private joined = 0;
 
   private note = (what: string, mode?: Mode): void => {
     const key = this.notes.has(what) || this.notes.size < MAX_NOTES ? what : OTHER_NOTES;
@@ -150,9 +168,15 @@ export class DiagDecoder {
     for (const m of this.modes.values()) {
       m.damage();
       if (m.fragments[dir].length) this.note("RFC pieces dropped after lost bytes", m);
-      m.fragments[dir] = [];
-      m.fragmentBytes[dir] = 0;
+      this.unjoin(m, dir);
     }
+  }
+
+  /** Forgets the RFC pieces a mode was joining in one direction. */
+  private unjoin(m: Mode, dir: 0 | 1): void {
+    this.joined -= m.fragmentBytes[dir];
+    m.fragments[dir] = [];
+    m.fragmentBytes[dir] = 0;
   }
 
   /** Raw bytes of the connection: direction 0 from SAP GUI to the server, 1 from the server to SAP GUI. */
@@ -216,9 +240,37 @@ export class DiagDecoder {
   }
 
   private message(dir: 0 | 1, payload: Buffer, suspect: boolean): void {
-    this.current = undefined;
     // What the message unpacks and makes, all its layers together.
     const budget = new Budget();
+    try {
+      this.read(dir, payload, suspect, budget);
+    } finally {
+      // Much of what it made stays: once a message's worth more was made, what the modes hold is weighed.
+      this.made += MAX_OBJECTS - budget.objects;
+      if (this.made >= MAX_OBJECTS) this.weigh();
+    }
+  }
+
+  /** Weighs what the modes hold; while it is more than MAX_HELD together, the state of the heaviest is dropped. */
+  private weigh(): void {
+    this.made = 0;
+    const weights = [...this.modes].map(([n, m]) => ({ n, w: m.weight() })).sort((a, b) => b.w - a.w);
+    let total = weights.reduce((sum, x) => sum + x.w, 0);
+    for (const { n, w } of weights) {
+      if (total <= MAX_HELD) return;
+      total -= w;
+      const old = this.modes.get(n) as Mode;
+      this.unjoin(old, 0);
+      this.unjoin(old, 1);
+      const m = new Mode(this.note);
+      m.damage();
+      this.modes.set(n, m);
+      this.note(`what mode ${n} held grew past ${MAX_HELD} parts: dropped, read anew from the next screens`, m);
+    }
+  }
+
+  private read(dir: 0 | 1, payload: Buffer, suspect: boolean, budget: Budget): void {
+    this.current = undefined;
     const msg = parseMessage(payload, budget);
     if (!msg) return;
     if (msg.header.length < 8) {
@@ -259,7 +311,9 @@ export class DiagDecoder {
     }
     mode.classic.apply(plain, budget);
     if (msg.header[5] === 1 && !waitsForAnswer) {
-      if (mode.classic.windows.length) this.emit(number, mode);
+      // A screen given out holds every column of every grid row: what the modes hold is weighed first.
+      this.weigh();
+      if (this.modes.get(number) === mode && mode.classic.windows.length) this.emit(number, mode);
       else this.trouble(number);
     }
   }
@@ -290,19 +344,19 @@ export class DiagDecoder {
   private rfc(mode: Mode, dir: 0 | 1, it: DiagItem, budget: Budget): boolean {
     const fragments = mode.fragments[dir];
     if (it.sid === RFC_PART.part) {
-      if (mode.fragmentBytes[dir] + it.value.length > MAX_PIECES) {
-        this.note(`an RFC call longer than ${MAX_PIECES} bytes, not read`, mode);
-        fragments.length = 0;
-        mode.fragmentBytes[dir] = 0;
+      if (this.joined + it.value.length > MAX_PIECES) {
+        this.note(`RFC calls being joined longer than ${MAX_PIECES} bytes together: this one not read`, mode);
+        this.unjoin(mode, dir);
       } else if (it.value.length) {
-        fragments.push(it.value);
+        // A copy: a piece of a decompressed message would hold on to all of it.
+        fragments.push(Buffer.from(it.value));
         mode.fragmentBytes[dir] += it.value.length;
+        this.joined += it.value.length;
       }
       return true;
     }
     const payload = fragments.length ? Buffer.concat([...fragments, it.value]) : it.value;
-    fragments.length = 0;
-    mode.fragmentBytes[dir] = 0;
+    this.unjoin(mode, dir);
     if (it.sid !== RFC_PART.call && it.sid !== RFC_PART.answer && it.sid !== RFC_PART.last) {
       this.note(`RFC item ${it.sid}`, mode);
       return false;
