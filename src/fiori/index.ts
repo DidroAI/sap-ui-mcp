@@ -22,7 +22,8 @@
  *   {"do":"combo","id":"…","key":"…"}      entry of sap.m.Select, ComboBox or MultiComboBox by key or text, through the
  *                                          control's API; other dropdowns in two steps (open, pick the option).
  *                                          An unknown entry, or no key at all, answers with the list of entries
- *                                          and chooses nothing.
+ *                                          and chooses nothing. A control that is no dropdown (a button, a row) is
+ *                                          refused, and judged as its press: use press.
  *   {"do":"key","key":"Enter"}             Enter, Space, Escape, Tab, Shift+Tab, F4, Delete, Backspace, arrows,
  *                                          PageUp/PageDown, Home, End, Back, Control+S, Control+Enter; SAP GUI's
  *                                          numbers 0, 3, 4, 11, 12 mean the same. Back is the launchpad's back

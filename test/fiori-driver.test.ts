@@ -3,10 +3,17 @@
  * (the logon page), and the screenshot of a tab in the background.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ChromeTab } from "../src/browser/chrome.js";
+import { policyFromEnv } from "../src/core/guard.js";
 import { ActionError, type SessionInfo } from "../src/core/types.js";
 import { FioriDriver, fioriGridOp, fioriIntentOfOkcode, HOME_INTENT, ui5RowOf } from "../src/fiori/driver.js";
 import { ui5Logon } from "../src/fiori/ui5.js";
+import { createServer } from "../src/server.js";
+import { surfaceOf } from "./contract/contract.js";
+import { openFiori } from "./contract/methods/fiori.js";
+import { ORDER_EN } from "./contract/scenario.js";
 
 interface Fake {
   /** What `ui5Logon` answers in each frame. */
@@ -190,6 +197,39 @@ describe("fiori driver: open, Back and unknown keys", () => {
     await expect(missing.d.act({ do: "grid", id: "items", row: 40, how: "select" })).rejects.toThrow("row 40 of items is not on screen");
     // A cell, or a grid without a row, has no Fiori meaning.
     await expect(on({}).d.act({ do: "grid", id: "items", row: 1, col: "A", how: "cell" })).rejects.toThrow('"grid" works on SAP GUI screens only');
+  });
+});
+
+describe("fiori: combo on a button never presses it (review S1)", () => {
+  /** sap_act on a fake Fiori draft (Save is #activate), through the guard, with these settings. */
+  async function actOn(env: Record<string, string>) {
+    const o = await openFiori(ORDER_EN, "draft");
+    const { server } = createServer({ policy: policyFromEnv(env), surfaces: [surfaceOf("fiori", o)] });
+    const client = new Client({ name: "t", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const act = async (args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    return { o, act };
+  }
+  test("with writes off, combo on Save is refused as its press is, and nothing is clicked", async () => {
+    const { o, act } = await actOn({ SAP_WRITE: "off" });
+    for (const args of [{ do: "combo", id: "activate" }, { do: "combo", id: "activate", key: "x" }, { do: "press", id: "activate" }]) {
+      const r = await act(args);
+      expect([args, r.error, r.text]).toEqual([args, true, expect.stringContaining("writes are off")]);
+    }
+    expect(o.sent()).toEqual([]);
+    expect(o.world.toast).toBe("");
+  });
+  test("with writes on, combo on Save fails and says to press it; nothing is clicked", async () => {
+    const { o, act } = await actOn({ SAP_WRITE: "on" });
+    const r = await act({ do: "combo", id: "activate" });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain('is not a dropdown: combo picks an entry of a list, and nothing was done. To press it, use {"do":"press","id":"activate"}');
+    expect(o.sent()).toEqual([]);
+    expect(o.world.toast).toBe("");
   });
 });
 

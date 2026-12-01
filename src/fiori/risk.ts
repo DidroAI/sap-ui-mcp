@@ -12,8 +12,13 @@
  * standard actions that do not write (Cancel, Discard, Go, value help, sort,
  * filter...). Safe by text are the words of core/words.ts (Back, Cancel,
  * Display, Find, Refresh, Next, Sort, Filter, Go...), and only when the
- * page's language is one that table covers; in any other language a button
- * is safe by its id alone.
+ * page's language is one that table covers and no word names a function
+ * that acts (Print, Copy, Execute: actWord); in any other language a button
+ * is safe by its id alone. OK on a question ("?", or the question icon) is
+ * not known to be safe in any language.
+ *
+ * set, combo and check on what is not a field land on the control itself
+ * (combo opens a dropdown with a click): they are judged as its press.
  *
  * Draft apps: typing into a field of a draft-enabled app saves the draft on
  * the server at once. That is not counted as a commit; activating the draft
@@ -25,7 +30,7 @@
  */
 import { decodeRounds } from "../core/guard.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { commitWord, discardsInput, endsLogon, removesViewCriterion, safeWord } from "../core/words.js";
+import { actWord, commitWord, discardsInput, endsLogon, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -70,11 +75,57 @@ const STRONG_TYPE = /^(Emphasized|Accept|Reject)$/;
 const isButton = (f: ControlFacts) => BUTTON_LIKE.test(f.type) || (/ListItem$/.test(f.type) && /Popover$|ActionSheet$|Menu$/.test(f.dialog?.type ?? ""));
 /** Not a button, a row or a field, yet it reacts to a press: an icon, an image, an avatar, a custom control. */
 const isPressable = (f: ControlFacts) => (f.handlers ?? []).length > 0;
+const isField = (f: ControlFacts) => FIELD_LIKE.test(f.type) && !isButton(f);
 const commitText = (s: string | undefined) => commitWord(s);
-const safeText = (f: ControlFacts, ctx: RuleContext) => !!safeWord(ctx.language, f.text);
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wordsRe = (words: string[], flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, flags);
+const wordsOf = (...means: string[]) => SAFE_WORDS.filter((r) => means.includes(r.means)).flatMap((r) => Object.values(r.words).flat());
+/** A preview shows what would be printed or issued ("Print Preview", "Output Preview"): the act word in it issues nothing. */
+const PREVIEW = wordsRe(wordsOf("print preview", "preview"));
+/** "and" joins a second function ("Preview and Print"). */
+const JOINED = /(?<![\p{L}\p{N}])(and|und|et|y)(?![\p{L}\p{N}])|[&+/]/iu;
+/** The words that leave a view: Close, Exit, Schließen, Fermer, Cerrar... */
+const EXIT = wordsRe(wordsOf("exit"), "giu");
+/** What "Close" may name and still only close a view: a dialog, a window, a column, the full screen. */
+const VIEW_PART = /^(dialog|window|pop-?up|panel|pane|column|page|tab|view|full ?screen|fenster|dialogfenster|vollbild|spalte|seite|dialogue|fenêtre|plein écran|colonne|onglet|diálogo|ventana|pantalla completa|columna|página|pestaña)$/iu;
+const ARTICLE = /^(the|this|das|den|die|dieses|la|le|les|ce|cette|el|los|las|este|esta)$/iu;
+/** "Close", "Close Dialog", "Fenster schließen" close a view; "Close Order", "Auftrag beenden" act on the object they name. */
+function closesView(language: string | undefined, text: string): boolean {
+  const rest = text
+    .replace(/\([^()]*\)\s*$/, "")
+    .replace(EXIT, " ")
+    .replace(/(?<![\p{L}])[ld]['’]/giu, " ")
+    .split(/[^\p{L}\p{N}-]+/u)
+    .filter((w) => w && !ARTICLE.test(w))
+    .join(" ");
+  return !rest || VIEW_PART.test(rest) || !!safeWord(language, rest);
+}
+/**
+ * A safe word, and nothing that acts: "Print Overview", "Copy Details", "Execute Check" name a function that
+ * acts (actWord), whatever safe word names its object; a preview issues nothing. "Close Order" closes the order.
+ */
+const safeText = (f: ControlFacts, ctx: RuleContext) => {
+  if (!safeWord(ctx.language, f.text)) return false;
+  if (actWord(f.text) && !(PREVIEW.test(f.text) && !JOINED.test(f.text))) return false;
+  EXIT.lastIndex = 0;
+  return !EXIT.test(f.text) || closesView(ctx.language, f.text);
+};
 /** "OK" (the same in every language) or "Continue": the button only agrees with what the dialog says. */
-const agrees = (f: ControlFacts, ctx: RuleContext) => /^ok$/i.test(f.text.trim()) || safeWord(ctx.language, f.text) === "enter";
+const agrees = (f: ControlFacts, ctx: RuleContext) => /^ok$/i.test(f.text.trim()) || (safeWord(ctx.language, f.text) === "enter" && !actWord(f.text));
 const isLink = (f: ControlFacts) => /Link$|ObjectIdentifier$/.test(f.type);
+/** Handler names that only move or show: a smart link's own (`_linkPressed`), navigation, a popover. */
+const HANDLER_MOVES = /nav|link|open|show|display|popover|quickview|detail|route|url/i;
+/** No press handler the page shows, or only handlers named for moving or showing: a link like that only navigates. */
+const onlyMoves = (f: ControlFacts) => (f.handlers ?? []).every((h) => HANDLER_MOVES.test(h));
+/** An address a link goes to; "javascript:" is none, the press handler does the work. */
+const address = (f: ControlFacts) => (f.href && !/^\s*javascript:/i.test(f.href) ? f.href : undefined);
+/** The launchpad app an address opens ("#SalesOrder-create", "https://host/sap/bc/ui2/flp#SalesOrder-display?..."). */
+const appOf = (href: string | undefined) => (href?.includes("#") ? intentOf(href.slice(href.indexOf("#"))) : undefined);
+/** A dialog that asks: a question mark in its title or text, in any script, or the question icon of MessageBox.confirm. */
+const QUESTION = /[?？¿؟]/;
+const QUESTION_ICON = /^(sys-help-2|question-mark|message-question)$/;
+const asks = (f: ControlFacts) => !!f.dialog && /Dialog$|MessageBox$/.test(f.dialog.type) && !f.inValueHelp && (QUESTION.test(`${f.dialog.title} ${f.dialog.text}`) || QUESTION_ICON.test(f.dialog.icon ?? ""));
 /** A table or a list as a whole: a press on it lands on one of its rows, which opens that row's object. */
 const TABLE_LIKE = /\.(Table|List|Tree|TreeTable|AnalyticalTable|GridList|SmartTable)$/;
 /**
@@ -96,7 +147,7 @@ const personalizes = (f: ControlFacts, ctx: RuleContext) => {
   const d = f.dialog;
   if (!d || commitText(d.title)) return false;
   if (p13nType(d.type) || ID_READ.test(d.openedBy ?? "")) return true;
-  const means = safeWord(ctx.language, d.title);
+  const means = !actWord(d.title) && safeWord(ctx.language, d.title);
   return means === "filter" || means === "sort" || means === "list layout";
 };
 
@@ -108,8 +159,10 @@ export interface Rule {
 }
 
 /**
- * The table. Order matters: ids first (the most certain), then links and
- * rows, then the text, then the button type with its place.
+ * The table. Order matters: ids first (the most certain), then rows and
+ * fields, then press handlers and the text, then links, then the button
+ * type with its place. A link's address or its being a link never outweighs
+ * a press handler or a text that writes: the click runs the handler too.
  */
 export const RULES: Rule[] = [
   { name: "standard action that writes (id)", risk: "commit", when: (f) => ID_COMMIT.test(f.id) },
@@ -119,16 +172,20 @@ export const RULES: Rule[] = [
   { name: "standard action that does not write (id)", risk: "navigate", when: (f) => ID_SAFE.test(f.id) },
   { name: "message list", risk: "read", when: (f) => MESSAGES.test(f.type) || ID_MESSAGES.test(f.id) },
   { name: "launchpad entry that only opens something (id)", risk: "navigate", when: (f) => ID_SHELL.test(f.id) && !endsLogon(f.text) },
-  { name: "link with an address", risk: "navigate", when: (f) => !!f.href },
+  // A link or a tile whose address SAP reads as a function to run ("#Shell-startGUI?sap-ui2-tcode=*VA02%20DYNP_OKCODE=SICH").
+  { name: "address carries a function code or does not decode", risk: "commit", when: (f) => !!address(f) && !!runsFunction(address(f) ?? "") },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
-  { name: "field", risk: "navigate", when: (f) => FIELD_LIKE.test(f.type) && !isButton(f) },
+  { name: "field", risk: "navigate", when: (f) => isField(f) },
   { name: "button that only opens its menu", risk: "navigate", when: (f) => f.menuOnly === true },
   { name: "discards a draft", risk: "navigate", when: (f) => discardsDraft(f) },
   { name: "leaves the page, unsaved input is lost", risk: "navigate", when: (f) => leavesWithLoss(f) },
   { name: "press handler that writes", risk: "commit", when: (f) => (isButton(f) || isPressable(f)) && (f.handlers ?? []).some((h) => HANDLER_COMMIT.test(h)) },
+  // A link to a launchpad app opens it, as open and a tile do ("Create Order" to #SalesOrder-create): the app's own buttons are judged there.
+  { name: "link to a launchpad app", risk: "navigate", when: (f) => isLink(f) && onlyMoves(f) && !!appOf(address(f)) },
   // "Remove Condition" in a value help's conditions, a filter bar or a sort dialog: the condition leaves the filter, nothing is deleted.
   { name: "removes a filter condition", risk: "read", when: (f, ctx) => isButton(f) && (!!f.inValueHelp || !!f.inFilterBar || personalizes(f, ctx)) && removesViewCriterion(ctx.language, f.text) },
   { name: "text says it writes", risk: "commit", when: (f) => (isButton(f) || isPressable(f)) && !!commitText(f.text) },
+  { name: "link with an address", risk: "navigate", when: (f) => !!address(f) && onlyMoves(f) },
   { name: "table or list: a press opens one of its rows", risk: "navigate", when: (f) => TABLE_LIKE.test(f.type) && !isButton(f) },
   { name: "agrees to a filter, sort or layout dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && personalizes(f, ctx) },
   {
@@ -136,13 +193,17 @@ export const RULES: Rule[] = [
     risk: "commit",
     when: (f, ctx) => isButton(f) && (agrees(f, ctx) || YES_TEXT.test(f.text.trim())) && !!f.dialog && !f.inValueHelp && !!commitText(`${f.dialog.title} ${f.dialog.text}`),
   },
+  // OK, Continue or the emphasized button of a question ("Assign order 4711 to supplier 100?", "削除しますか？"): what it agrees to is not known to be safe.
+  { name: "confirms a question", risk: "commit", when: (f, ctx) => isButton(f) && (agrees(f, ctx) || STRONG_TYPE.test(f.buttonType ?? "")) && asks(f) },
   { name: "agrees to a dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && !!f.dialog },
   { name: "button of a filter bar or value help", risk: "read", when: (f) => isButton(f) && (!!f.inFilterBar || !!f.inValueHelp) },
   { name: "text says it does not write", risk: "navigate", when: (f, ctx) => (isButton(f) || isPressable(f)) && safeText(f, ctx) },
   { name: "emphasized button of a footer toolbar", risk: "commit", when: (f) => isButton(f) && !!f.inFooter && STRONG_TYPE.test(f.buttonType ?? "") },
   { name: "emphasized button of a dialog", risk: "commit", when: (f) => isButton(f) && !!f.dialog && /Dialog$|MessageBox$/.test(f.dialog.type) && STRONG_TYPE.test(f.buttonType ?? "") },
-  { name: "link", risk: "navigate", when: (f) => isLink(f) },
-  { name: "button that opens a menu", risk: "navigate", when: (f) => /MenuButton$/.test(f.type) },
+  // A link whose press runs a handler not named for moving ("onAssign") is judged as a button.
+  { name: "link", risk: "navigate", when: (f) => isLink(f) && onlyMoves(f) },
+  // The main part of a split menu button runs an action: judged as a button.
+  { name: "button that opens a menu", risk: "navigate", when: (f) => /MenuButton$/.test(f.type) && f.menuOnly !== false },
   { name: "icon says it does not write", risk: "navigate", when: (f) => (isButton(f) || isPressable(f)) && !f.text && ICON_SAFE.test(f.icon ?? "") },
   { name: "button that is not known to be safe", risk: "commit", when: (f) => isButton(f) },
   { name: "control with a press handler that is not known to be safe", risk: "commit", when: (f) => isPressable(f) },
@@ -155,6 +216,22 @@ export function assessControl(f: ControlFacts, ctx: RuleContext = {}): Assessmen
   for (const r of RULES) if (r.when(f, ctx)) return { risk: r.risk, reason: `${label(f)}: ${r.name}`, rule: r.name };
   // A text, a title, a layout: nothing to press.
   return { risk: "navigate", reason: label(f), rule: "default" };
+}
+
+/** The launchpad's Sign Out entry by its id (old and new user menu), in any language. */
+const ID_LOGOFF = /(?:^|-)logoutBtn$/;
+
+/**
+ * Does pressing it end the logon? "Sign Out", "Log Off" by its text; the launchpad's entry by its id; a button
+ * of a dialog that asks about signing out and is not known to be safe (its OK, Yes or Sign Out; Cancel is safe).
+ */
+const endsSession = (f: ControlFacts, risk: Risk) =>
+  ID_LOGOFF.test(f.id) || ((isButton(f) || isPressable(f)) && (endsLogon(f.text) || (risk === "commit" && !!f.dialog && /Dialog$|MessageBox$/.test(f.dialog.type) && endsLogon(f.dialog.title, f.dialog.text))));
+
+/** A press of one control; ending the logon is refused on its own rule (core/guard.ts, SAP_ALLOW_LOGOFF). */
+function pressOf(f: ControlFacts, ctx: RuleContext): Assessment {
+  const a = assessControl(f, ctx);
+  return endsSession(f, a.risk) ? { ...a, risk: "commit", closes: true } : a;
 }
 
 /** Keys the Fiori driver knows, by the name Playwright presses. */
@@ -199,6 +276,16 @@ export function keyOf(action: Action): { name: string; press: string; risk: Risk
 
 /** A function code in a launchpad address: DYNP_OKCODE, DYNP_NO1ST, okcode=, or a transaction started with "*" (sap-ui2-tcode=*VA02 ...). */
 const FUNCTION_CODE = /dynp_okcode|dynp_no1st|okcode\s*=|sap-ui2-tcode=[^&]*(%2a|\*)/i;
+
+/**
+ * Why an address runs a function, or undefined. Read as SAP may read it, in every round of its escapes undone
+ * ("DYNP_OKCOD%45"); one that does not decode fails closed, as what it runs is unknown.
+ */
+function runsFunction(app: string): string | undefined {
+  const rounds = decodeRounds(app);
+  if (rounds === undefined) return 'the address does not decode (write a literal "%" as %25, and escape the address once), so what it does is unknown';
+  return [app, ...rounds].some((t) => FUNCTION_CODE.test(t)) ? "the address carries a function code" : undefined;
+}
 
 /**
  * The launchpad intent of an open action: "#SalesOrder-manage", with or
@@ -253,8 +340,8 @@ export function assessAction(action: Action, facts: ControlFacts | undefined, ct
       // Enter and Space press the focused button; Enter also presses the default button of an open dialog.
       for (const f of k.name === "enter" ? [ctx.focused, ctx.dialogDefault] : [ctx.focused]) {
         if (!f || !(isButton(f) || isPressable(f))) continue;
-        const a = assessControl(f, ctx);
-        if (a.risk === "commit") return { risk: "commit", reason: `${k.press} would press ${a.reason}` };
+        const a = pressOf(f, ctx);
+        if (a.risk === "commit") return { risk: "commit", reason: `${k.press} would press ${a.reason}`, ...(a.closes ? { closes: true } : {}) };
       }
     }
     return { risk: k.risk, reason: `key ${k.press}` };
@@ -262,12 +349,9 @@ export function assessAction(action: Action, facts: ControlFacts | undefined, ct
   if (d === "open") {
     const app = intentOf(action.app);
     if (!app) return { risk: "read", reason: "open without a launchpad intent" };
-    // A transaction started with a function code runs that function: not a plain navigation. Read as SAP may read
-    // the address too, in every round of its escapes undone ("DYNP_OKCOD%45"), and fail closed when it does not decode.
-    const rounds = decodeRounds(app);
-    if (rounds === undefined) return { risk: "commit", reason: `open ${app.slice(0, 80)}: the address does not decode (write a literal "%" as %25, and escape the address once), so what it does is unknown` };
-    if ([app, ...rounds].some((t) => FUNCTION_CODE.test(t))) return { risk: "commit", reason: `open ${app.slice(0, 80)}: the address carries a function code` };
-    return { risk: "navigate", reason: `open ${app.slice(0, 80)}` };
+    // A transaction started with a function code runs that function: not a plain navigation.
+    const runs = runsFunction(app);
+    return runs ? { risk: "commit", reason: `open ${app.slice(0, 80)}: ${runs}` } : { risk: "navigate", reason: `open ${app.slice(0, 80)}` };
   }
   if (d === "okcode" || d === "tree" || d === "grid" || d === "toolbar") return { risk: "read", reason: `"${d}" needs a Web GUI screen` };
   // An id the screen does not have: said as such, before any risk is judged. Nothing runs, so nothing can be written.
@@ -276,16 +360,19 @@ export function assessAction(action: Action, facts: ControlFacts | undefined, ct
     return d === "press" || d === "click" || d === "select" || d === "dblclick" ? { risk: "commit", reason: `${d} without a control, so what it does is unknown` } : { risk: "read", reason: "no control" };
   }
   if (d === "set" || d === "combo" || d === "check") {
-    // A toggle button is a button; a field that is a button (an action select) too.
-    if (d === "check" && isButton(facts)) return assessControl(facts, ctx);
+    // On what is not a field (a button, a toggle button, a row, an icon) they land on the control itself: combo
+    // opens a dropdown with a click. Judged as a press of it. An action select is a dropdown to combo (its API picks).
+    const field = d === "combo" ? FIELD_LIKE.test(facts.type) : isField(facts);
     const where = facts.inValueHelp ? "value help" : facts.inFilterBar ? "filter" : "";
-    return where ? { risk: "read", reason: `${where} field` } : { risk: "navigate", reason: `unsaved input in ${label(facts)}` };
+    const typed: Assessment = !field ? pressOf(facts, ctx) : where ? { risk: "read", reason: `${where} field` } : { risk: "navigate", reason: `unsaved input in ${label(facts)}` };
+    // set ends with Enter when asked ("enter": true) and in a search field: Enter may press the open dialog's default button.
+    if (d === "set" && (action.enter === true || /SearchField$/.test(facts.type))) {
+      const enter = assessAction({ do: "key", key: "Enter" }, undefined, { ...ctx, focused: facts });
+      if (enter.risk === "commit") return { ...enter, reason: `set ends with Enter: ${enter.reason}` };
+    }
+    return typed;
   }
   if (d === "focus") return { risk: "read", reason: "focus" };
-  if (d === "press" || d === "click" || d === "select" || d === "dblclick") {
-    const a = assessControl(facts, ctx);
-    // "Sign Out", "Log Off": ending the logon is refused on its own rule (core/guard.ts, SAP_ALLOW_LOGOFF).
-    return (isButton(facts) || isPressable(facts)) && endsLogon(facts.text) ? { ...a, risk: "commit", closes: true } : a;
-  }
+  if (d === "press" || d === "click" || d === "select" || d === "dblclick") return pressOf(facts, ctx);
   return { risk: "commit", reason: `action "${d}" is not one the Fiori surface knows` };
 }

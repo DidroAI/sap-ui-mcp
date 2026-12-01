@@ -890,17 +890,18 @@ export interface ControlFacts {
   icon?: string;
   /** sap.m.ButtonType of a button: Emphasized, Accept, Reject, Default, Transparent, ... */
   buttonType?: string;
+  /** A link's address, or a tile's target. */
   href?: string;
   enabled?: boolean;
   /** Inside the footer toolbar of a page. */
   inFooter?: boolean;
   inFilterBar?: boolean;
   inValueHelp?: boolean;
-  /** The dialog or popover the control sits in. */
-  dialog?: { type: string; title: string; text: string; openedBy?: string };
+  /** The dialog or popover the control sits in; its icon names the kind of a message box ("sys-help-2": a question). */
+  dialog?: { type: string; title: string; text: string; openedBy?: string; icon?: string };
   /** A sap.m.MenuButton whose press only opens its menu (not the split kind, whose main part runs an action). */
   menuOnly?: boolean;
-  /** Names of the control's press handlers, where the page shows them. */
+  /** Names of the control's press handlers (a split menu button's default action too), where the page shows them. */
   handlers?: string[];
   /** An input of type Password. */
   password?: boolean;
@@ -997,10 +998,14 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const icon = prop(c, "icon");
     if (icon) f.icon = String(icon).replace("sap-icon://", "");
     if (isA(c, "sap.m.Button")) f.buttonType = String(prop(c, "type") ?? "");
-    // A menu button, or the one button it renders: in Regular mode a press only opens the menu.
-    const menuButton = isA(c, "sap.m.MenuButton") ? c : isA(c, "sap.m.Button") && isA(c.getParent?.(), "sap.m.MenuButton") ? c.getParent() : null;
-    if (menuButton) f.menuOnly = prop(menuButton, "buttonMode") !== "Split";
-    const href = prop(c, "href");
+    // A menu button, or a button it renders: in Regular mode a press only opens the menu. In Split mode the main
+    // part runs the menu button's default action, and only the arrow (of the split button it renders) opens the menu.
+    const up: C = c.getParent?.() ?? null;
+    const menuButton: C = isA(c, "sap.m.MenuButton") ? c : !isA(c, "sap.m.Button") ? null : isA(up, "sap.m.MenuButton") ? up : isA(up, "sap.m.SplitButton") && isA(up.getParent?.(), "sap.m.MenuButton") ? up.getParent() : null;
+    const split = !!menuButton && prop(menuButton, "buttonMode") === "Split";
+    if (menuButton) f.menuOnly = !split || (c !== menuButton && c === up?._getArrowButton?.());
+    // A link's address; a tile's target (GenericTile url, the launchpad's targetURL), read for a function code in it.
+    const href = prop(c, "href") || prop(c, "url") || prop(c, "targetURL");
     if (href && href !== "#") f.href = String(href);
     if (prop(c, "enabled") === false) f.enabled = false;
     for (let p = c, i = 0; p && i < 60; p = p.getParent?.(), i++) {
@@ -1015,6 +1020,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
           title: text(p.getTitle?.() ?? ""),
           text: text(d?.innerText ?? "").slice(0, 400),
         };
+        const icon = typeof p.getIcon === "function" ? String(p.getIcon() ?? "").replace("sap-icon://", "") : "";
+        if (icon) f.dialog.icon = icon;
         // The control a popover was opened by (the footer's Cancel, for the question "Discard all changes?").
         let by: C = null;
         try {
@@ -1027,12 +1034,17 @@ export function ui5Control(a: ControlRequest): ControlResult {
       }
     }
     const names: string[] = [];
-    try {
-      for (const ev of ["press", "tap", "itemPress"])
-        for (const h of c.mEventRegistry?.[ev] ?? []) {
+    const read = (x: C, events: string[]) => {
+      for (const ev of events)
+        for (const h of x?.mEventRegistry?.[ev] ?? []) {
           const n = String(h?.fFunction?.name ?? "").replace(/^bound /, "");
           if (n && n !== "anonymous") names.push(n);
         }
+    };
+    try {
+      read(c, ["press", "tap", "itemPress", "defaultAction"]);
+      // The main part of a split menu button runs the menu button's default action.
+      if (split && f.menuOnly === false && c !== menuButton) read(menuButton, ["defaultAction"]);
     } catch {
       /* handlers are optional */
     }
@@ -1232,7 +1244,13 @@ export function ui5Control(a: ControlRequest): ControlResult {
   const pick = a.value == null ? "" : String(a.value);
   const listLike = isA(c, "sap.m.Select") || isA(c, "sap.m.ComboBox") || isA(c, "sap.m.MultiComboBox");
   if (a.op === "combo" || (a.op === "select" && listLike && pick)) {
-    if (!listLike) return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), what, "TWOSTEP");
+    if (!listLike) {
+      // Another dropdown (an input with a value list, a smart or mdc field, a select of web components): open it,
+      // then pick. Anything else is no dropdown, and the click that opens one would press it.
+      const dropdown = isA(c, "sap.m.InputBase") || /(Input|Field|Select|ComboBox|Picker|DynamicDateRange)$/.test(name(c));
+      if (!dropdown) return { status: "NOTFIT", note: `${what} is not a dropdown: combo picks an entry of a list, and nothing was done. To press it, use {"do":"press","id":"${shortId(c)}"}.` };
+      return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), what, "TWOSTEP");
+    }
     if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only` };
     const items: C[] = (c.getSelectableItems?.() ?? c.getItems?.() ?? []).filter((x: C) => x.getEnabled?.() !== false);
     if (a.op === "combo" && !pick) {
