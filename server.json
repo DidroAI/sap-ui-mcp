@@ -52,6 +52,69 @@
           "isRequired": false
         }
       ]
+    },
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/didroai/sap-ui-mcp:0.6.0",
+      "runtimeHint": "docker",
+      "transport": { "type": "stdio" },
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "-p",
+          "description": "Publish the SAP logon DevTools port on localhost only (for chrome://inspect).",
+          "value": "127.0.0.1:{inspect_port}:9222",
+          "isRequired": false,
+          "variables": {
+            "inspect_port": {
+              "description": "Localhost port for chrome://inspect.",
+              "format": "number",
+              "default": "9222"
+            }
+          }
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "SAP_CHROME_INSPECT",
+          "description": "DevTools relay address and port inside the container, for chrome://inspect.",
+          "format": "string",
+          "isRequired": false,
+          "default": "0.0.0.0:9222"
+        },
+        {
+          "name": "SAP_START_URL",
+          "description": "SAP Web GUI or Fiori launchpad URL to open in the container's browser.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "name": "SAP_WRITE",
+          "description": "Actions that may save, post or delete: on (default) runs them, off refuses them.",
+          "format": "string",
+          "isRequired": false,
+          "default": "on",
+          "choices": ["on", "off"]
+        },
+        {
+          "name": "SAP_ALLOW_SYSTEMS",
+          "description": "The only systems the server may touch, e.g. QAS or QAS/100, comma-separated. Empty: every system.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "name": "SAP_ALLOW_TCODES",
+          "description": "The only transactions and Fiori apps the agent may open, comma-separated (VA03, SalesOrder-manage). Empty: all but the blocked ones.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "name": "SAP_BLOCK_TCODES",
+          "description": "Transactions and Fiori apps the agent may never open, comma-separated (SE38, SM30).",
+          "format": "string",
+          "isRequired": false
+        }
+      ]
     }
   ]
 }

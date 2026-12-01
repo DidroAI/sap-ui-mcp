@@ -346,7 +346,8 @@ point to GitHub repository `DidroAI/sap-ui-mcp`, workflow `release.yml`,
 environment `npm`. A maintainer can check it with
 `npm trust list sap-ui-automation` before tagging a release.
 
-1. Set the version in `package.json`, `server.json` (twice),
+1. Set the version in `package.json`, `server.json` (three places: top-level
+   `version`, npm package `version`, and OCI `identifier` tag),
    `mcpb/manifest.json`, `.claude-plugin/plugin.json`, and `SERVER_VERSION`
    (`src/server.ts`) and `SDK_VERSION` (`src/sdk/session.ts`); a test checks
    they agree. Move the "Unreleased" changelog entries under it.
@@ -354,5 +355,7 @@ environment `npm`. A maintainer can check it with
 3. `release.yml` builds and tests, then waits for approval in the `npm`
    environment. Once approved it publishes to npm through trusted publishing
    (no token: npm trusts this workflow and that environment), creates the
-   GitHub release with the `.mcpb`, and lists the version in the MCP Registry.
-   If the registry step fails, run the "MCP Registry" workflow by hand.
+   GitHub release with the `.mcpb`, pushes the multi-arch Docker image to
+   `ghcr.io/didroai/sap-ui-mcp` (which must be public for MCP Registry OCI
+   validation), and lists the version in the MCP Registry. If the registry step
+   fails, run the "MCP Registry" workflow by hand.
