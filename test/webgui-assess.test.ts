@@ -459,6 +459,67 @@ describe("assess: a word for a function that acts outweighs a safe word", () => 
   test("safe words without such a word are as before", () => {
     for (const text of ["Display item details", "Details", "Close", "Overview", "Check"]) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "navigate"]);
   });
+  test("a preview excuses only the words that say what it shows: an act beside it is a commit", () => {
+    const acts: [string, string][] = [
+      ["Preview and Print", "EN"],
+      ["Print Preview and Print", "EN"],
+      ["Print (with preview)", "EN"],
+      ["Print without preview", "EN"],
+      ["Copy from preview", "EN"],
+      ["Execute after preview", "EN"],
+      ["Preview, then start job", "EN"],
+      ["Issue output (no preview)", "EN"],
+      ["Druckvorschau und Drucken", "DE"],
+      ["Drucken ohne Vorschau", "DE"],
+      ["Vorschau und Ausgabe", "DE"],
+      ["Vista previa e imprimir", "ES"],
+    ];
+    for (const [text, language] of acts) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "commit"]);
+      const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text, key: "" }];
+      expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus, { language })]).toEqual([text, "commit"]);
+    }
+  });
+  test('"Close" alone leaves the screen; with another word it may close a period or an order', () => {
+    const closes: [string, string][] = [
+      ["Close Posting Period", "EN"],
+      ["Close Periods", "EN"],
+      ["Period Close", "EN"],
+      ["Close Fiscal Year", "EN"],
+      ["Close Order", "EN"],
+      ["Periode schließen", "DE"],
+      ["Buchungsperiode schließen", "DE"],
+      ["Cerrar período", "ES"],
+      ["Cerrar periodo contable", "ES"],
+      ["Fermer la période", "FR"],
+    ];
+    for (const [text, language] of closes) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "commit"]);
+      const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text, key: "" }];
+      expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus, { language })]).toEqual([text, "commit"]);
+    }
+    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Close Posting Period"))).toContain('"close" with another word may close something in SAP');
+    const leaves: [string, string][] = [["Close", "EN"], ["Exit", "EN"], ["Close...", "EN"], ["Schließen", "DE"], ["Cerrar", "ES"], ["Fermer", "FR"], ["Close and Display", "EN"]];
+    for (const [text, language] of leaves)
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "navigate"]);
+  });
+  test("the refusal names the word that outweighed the safe one", () => {
+    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Job details"))).toBe('button "Job details": "job" names a function that acts beyond the screen, so it is treated as a write');
+    const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text: "Print Overview", key: "" }];
+    expect(reason({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus)).toBe('menu entry "Print Overview": "print" names a function that acts beyond the screen, so it is treated as a write');
+  });
+  test("an entry of the Goto menu, or a button that repeats one, is held back when named as a function that acts", () => {
+    for (const text of ["Print Overview", "Execute Check", "Close Period", "Close Posting Period", "Print", "Start Workflow", "Copy Details"]) {
+      const menus: MenuEntry[] = [{ sid: "wnd[0]/mbar/menu[0]", text: "Order", key: "" }, { sid: "wnd[0]/mbar/menu[1]", text: "Goto", key: "" }, { sid: "wnd[0]/mbar/menu[1]/menu[0]", text, key: "" }];
+      const view = `${EDIT}\nwnd[0]/usr/btnBT_X  button  ${text}`;
+      expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[0]" }, view, menus)]).toEqual([text, "commit"]);
+      expect([text, risk({ do: "press", id: "btnBT_X" }, view, menus)]).toEqual([text, "commit"]);
+    }
+    // Other entries of the Goto menu still move between screens.
+    const menus: MenuEntry[] = [{ sid: "wnd[0]/mbar/menu[1]", text: "Goto", key: "" }, { sid: "wnd[0]/mbar/menu[1]/menu[0]", text: "Partners", key: "" }];
+    expect(risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[0]" }, `${EDIT}\nwnd[0]/usr/btnBT_X  button  Partners`, menus)).toBe("navigate");
+    expect(risk({ do: "press", id: "btnBT_X" }, `${EDIT}\nwnd[0]/usr/btnBT_X  button  Partners`, menus)).toBe("navigate");
+  });
 });
 
 describe("assess: an HTML viewer itself", () => {
