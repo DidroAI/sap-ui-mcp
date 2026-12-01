@@ -18,12 +18,14 @@
  * to it.
  */
 import { constants, deflateRawSync, inflateRawSync } from "node:zlib";
+import type { Budget } from "./budget.js";
 
 export const LZH_HEADER = 8;
 /**
  * The largest block decompressed: the header's length is not trusted beyond
  * it (a garbled header could ask for 4 GB). A DIAG message or an RFC table
- * block is far smaller.
+ * block is far smaller. The blocks of one message together have a bound too
+ * (Budget, budget.ts).
  */
 export const MAX_LZH_OUTPUT = 64 << 20;
 
@@ -43,8 +45,12 @@ function shiftDown(data: Uint8Array, skip: number): Buffer {
   return out;
 }
 
-/** Decompresses one block (header and bit stream). Throws LzhError when it is not LZH or does not inflate. */
-export function lzhDecompress(block: Uint8Array): Buffer {
+/**
+ * Decompresses one block (header and bit stream). Throws LzhError when it is
+ * not LZH, does not inflate, or would unpack to more than `budget` has left
+ * (what it unpacks is taken from it).
+ */
+export function lzhDecompress(block: Uint8Array, budget?: Budget): Buffer {
   if (block.length < LZH_HEADER) throw new LzhError("compressed block shorter than its header");
   const view = Buffer.from(block.buffer, block.byteOffset, block.length);
   const length = view.readUInt32LE(0);
@@ -52,6 +58,7 @@ export function lzhDecompress(block: Uint8Array): Buffer {
   if (((view[4] ?? 0) & 0x0f) !== 2) throw new LzhError(`compression algorithm ${(view[4] ?? 0) & 0x0f} is not LZH`);
   if (length === 0) return Buffer.alloc(0);
   if (length > MAX_LZH_OUTPUT) throw new LzhError(`compressed block of ${length} bytes once decompressed, more than the ${MAX_LZH_OUTPUT >> 20} MB this reader accepts: not read`);
+  if (budget && !budget.unpack(length)) throw new LzhError(`compressed block of ${length} bytes once decompressed, more than the ${budget.bytes} bytes left of what one message may unpack: not read`);
   const padding = (view[LZH_HEADER] ?? 0) & 3;
   let out: Buffer;
   try {

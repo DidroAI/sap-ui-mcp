@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { MAX_OBJECTS } from "../../src/diag/budget.js";
 import { parseRfc } from "../../src/diag/rfc.js";
 import { NiFramer, parseItems, parseMessage } from "../../src/diag/wire.js";
 import { idItem, END, message, rfcCall, windowStart, title, u32 } from "./build.js";
@@ -55,6 +56,21 @@ describe("DIAG messages", () => {
     expect(parseMessage(broken)?.problem).toBeDefined();
     expect(parseMessage(Buffer.from([1, 2, 3]))?.problem).toMatch(/shorter/);
   });
+
+  test("a few KB that unpack to a million one-byte items: read up to the budget, the rest not", () => {
+    const frame = message([Buffer.alloc(1 << 20, 0x0c)], { compress: true });
+    expect(frame.length).toBeLessThan(4096);
+    const m = parseMessage(payload(frame));
+    expect(m?.items.length).toBe(MAX_OBJECTS);
+    expect(m?.problem).toMatch(/^items from \d+ on not read: more than one message may make/);
+    expect(m?.broken).toBeUndefined();
+  });
+
+  test("a message that unpacks to more than 8 MB is not read", () => {
+    const m = parseMessage(payload(message([idItem(0x0c, 0x09, Buffer.alloc(9 << 20, 0x41))], { compress: true })));
+    expect(m?.items).toEqual([]);
+    expect(m?.problem).toMatch(/bytes left of what one message may unpack: not read/);
+  });
 });
 
 describe("RFC payloads", () => {
@@ -82,6 +98,34 @@ describe("RFC payloads", () => {
     expect(call.function).toBe("Z_SYNTHETIC");
     expect(call.problem).toMatch(/breaks off/);
     expect(parseRfc(Buffer.concat([u32(7), u32(9)])).problem).toBeDefined();
+  });
+
+  test("a table of one-byte rows that would make an object per byte is refused before it is unpacked", () => {
+    const payload = rfcCall("OLE_FLUSH_CALL", {}, [{ name: "T", rowLength: 1, rows: [Buffer.alloc(1 << 20)], packed: true }]);
+    expect(payload.length).toBeLessThan(4096);
+    const t = parseRfc(payload).tables.get("T");
+    expect(t?.rows).toEqual([]);
+    expect(t?.problem).toBe(`1048576 rows, more than one message may make (${MAX_OBJECTS} parts): not read`);
+  });
+
+  test("the tables of a call share one budget: together they unpack to at most 8 MB", () => {
+    const big = Buffer.alloc(3 << 20, 0x41);
+    const call = parseRfc(rfcCall("OLE_FLUSH_CALL", {}, ["A", "B", "C"].map((name) => ({ name, rowLength: big.length, rows: [big], packed: true }))));
+    expect(["A", "B", "C"].map((n) => call.tables.get(n)?.rows.length)).toEqual([1, 1, 0]);
+    expect(call.tables.get("C")?.problem).toMatch(/bytes left of what one message may unpack: not read/);
+  });
+
+  test("a call of more fields than a message may make is not read", () => {
+    const fields = Buffer.alloc(6 * (MAX_OBJECTS + 10));
+    for (let i = 0; i < fields.length; i += 6) {
+      fields.writeUInt16BE(0x0201, i);
+      fields.writeUInt16BE(0x0201, i + 4);
+    }
+    // The function's name, then as many empty parameter names (02 01 00 00 02 01).
+    const call = parseRfc(Buffer.concat([Buffer.from([1, 2, 0, 6]), Buffer.from("Z_MANY"), Buffer.from([1, 2]), fields, Buffer.from([0xff, 0xff])]));
+    expect(call.function).toBe("Z_MANY");
+    expect(call.problem).toMatch(/^RFC call not read: more than one message may make/);
+    expect(call.params.size + call.tables.size).toBe(0);
   });
 });
 

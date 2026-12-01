@@ -24,6 +24,7 @@
  * between 0 and 120 does (types 0a and 0b only together, see below). A type
  * not listed here stops the message with a note, since its size is unknown.
  */
+import { Budget, OVER } from "./budget.js";
 import { isLzh, lzhDecompress } from "./lzh.js";
 
 /** NI keep-alive payloads: answered by the peer, never DIAG. */
@@ -384,8 +385,9 @@ export interface DiagMessage {
 /**
  * One NI payload as a DIAG message. Never throws: a payload that is not
  * DIAG, or one that breaks off, gives the items read so far and `problem`.
+ * What it unpacks and the items it makes are taken from `budget`.
  */
-export function parseMessage(payload: Buffer): DiagMessage | undefined {
+export function parseMessage(payload: Buffer, budget = new Budget()): DiagMessage | undefined {
   if (payload.length === NI_PING.length) {
     const s = payload.toString("latin1");
     if (s === NI_PING || s === NI_PONG) return undefined;
@@ -404,23 +406,25 @@ export function parseMessage(payload: Buffer): DiagMessage | undefined {
   if (compression === 1) {
     if (!isLzh(data)) return { header, dp, items: [], problem: "compressed message without an LZH header", broken: true };
     try {
-      data = lzhDecompress(data);
+      data = lzhDecompress(data, budget);
     } catch (e) {
       return { header, dp, items: [], problem: e instanceof Error ? e.message : String(e), broken: true };
     }
   } else if (compression !== 0) {
     return { header, dp, items: [], problem: `encrypted message (SNC, compression flag ${compression}): not readable` };
   }
-  const { items, problem, cut } = parseItems(data);
+  const { items, problem, cut } = parseItems(data, budget);
   if (problem === undefined) return { header, dp, items };
   return cut ? { header, dp, items, problem, broken: true } : { header, dp, items, problem };
 }
 
-/** The items of a decompressed message, or of an inner stream found in an RFC blob. */
-export function parseItems(data: Buffer): { items: DiagItem[]; problem?: string; end: number; cut?: true } {
+/** The items of a decompressed message, or of an inner stream found in an RFC blob. Each item is taken from `budget`: past it, the rest is not read. */
+export function parseItems(data: Buffer, budget = new Budget()): { items: DiagItem[]; problem?: string; end: number; cut?: true } {
   const items: DiagItem[] = [];
   let i = 0;
   while (i < data.length) {
+    // One-byte items would make an object per byte: a few KB compressed could ask for gigabytes.
+    if (!budget.take(1)) return { items, problem: `items from ${i} on not read: ${OVER}`, end: i };
     const type = data[i] as number;
     if (hasId(type)) {
       const head = type === ITEM.short ? 5 : 7;

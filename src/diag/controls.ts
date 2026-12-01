@@ -30,9 +30,10 @@
  * FIELDNAME and SCRTEXT) and all its hits at once with createResultDialog (a
  * table with one field per column). It is read as a grid.
  */
+import { Budget, OVER, OVER_BYTES } from "./budget.js";
 import { parseRfc, type RfcCall, type RfcTable } from "./rfc.js";
 import type { DiagControl, DiagControlKind, DiagGridColumn, DiagTreeNode } from "./screen.js";
-import { clean, decode } from "./text.js";
+import { clean, decode, keep } from "./text.js";
 
 const QUEUE_HEAD = 68;
 
@@ -46,6 +47,8 @@ interface DataTable {
   url: string;
   fields: string[];
   rows: Row[];
+  /** It was given to a control: its cells were counted when it was read, each time more is counted again (Controls.rows). */
+  given?: true;
 }
 
 interface Verb {
@@ -110,7 +113,7 @@ function kindOf(type: string): DiagControlKind {
 }
 
 /** The inner calls of the RFC_QUEUE table, parts joined by message number. */
-function queueCalls(queue: RfcTable | undefined): RfcCall[] {
+function queueCalls(queue: RfcTable | undefined, budget: Budget): RfcCall[] {
   if (!queue) return [];
   const messages = new Map<string, Buffer[]>();
   for (const row of queue.rows) {
@@ -123,18 +126,31 @@ function queueCalls(queue: RfcTable | undefined): RfcCall[] {
     }
     parts.push(row.subarray(QUEUE_HEAD));
   }
-  return [...messages.values()].map((parts) => parseRfc(Buffer.concat(parts)));
+  return [...messages.values()].map((parts) => parseRfc(Buffer.concat(parts), budget));
 }
 
-/** A data provider table decoded with its FORMAT: offset, length (uint32 little-endian at 64 and 68) and type (at 76) per field. */
-function dataTable(call: RfcCall, utf8: boolean): DataTable | undefined {
+/**
+ * A data provider table decoded with its FORMAT: offset, length (uint32 little-endian at 64 and 68) and type (at 76) per field.
+ * Its cells (rows times fields) are taken from `budget`; when they would go over, the result is the note to make instead.
+ */
+function dataTable(call: RfcCall, utf8: boolean, budget: Budget): DataTable | string | undefined {
   const url = clean(decode(call.params.get("DESURL") ?? Buffer.alloc(0), false)).trim();
   const format = call.tables.get("FORMAT");
   const data = call.tables.get("DATAASC");
   if (!url || !format || !data) return undefined;
   const fields = format.rows
     .filter((r) => r.length >= 77)
-    .map((r) => ({ name: r.toString("latin1", 30, 60).trim(), offset: r.readUInt32LE(64), length: r.readUInt32LE(68), type: String.fromCharCode(r[76] ?? 0x43) }));
+    .map((r) => {
+      const length = r.readUInt32LE(68);
+      const type = String.fromCharCode(r[76] ?? 0x43);
+      return { name: r.toString("latin1", 30, 60).trim(), offset: r.readUInt32LE(64), length, number: (type === "I" && length === 4) || (type === "s" && length === 2), type };
+    });
+  // Fields may overlap: a few rows of FORMAT and of DATAASC could ask for billions of cells.
+  if (!budget.take(fields.length * data.rows.length)) return `data provider table of ${data.rows.length} rows and ${fields.length} fields not read: ${OVER}`;
+  // And each cell is a text of its own: many fields over one long row would make that row again for each.
+  let bytes = 0;
+  for (const r of data.rows) for (const f of fields) if (!f.number && f.offset + f.length <= r.length) bytes += f.length;
+  if (!budget.unpack(bytes)) return `data provider table of ${data.rows.length} rows and ${fields.length} fields not read: its cells are ${OVER_BYTES}`;
   const rows = data.rows.map((r) => {
     const row: Row = {};
     for (const f of fields) {
@@ -176,6 +192,13 @@ function verbsOf(call: RfcCall, utf8: boolean): Verb[] {
   return verbs;
 }
 
+/** A data provider object of a call (grid): its handle, the URLs of its packets in the order last inserted, its lines. */
+interface Provider {
+  handle: number;
+  urls: Set<string>;
+  lineCount: number;
+}
+
 export class Controls {
   readonly controls = new Map<number, ControlState>();
   /** Handles SAP GUI gave to control objects, to their shell ids. */
@@ -185,25 +208,33 @@ export class Controls {
 
   constructor(private readonly note: (what: string) => void) {}
 
-  /** A call of the server to SAP GUI. Returns true when it changed a control. */
-  serverCall(call: RfcCall, utf8: boolean, revision: number, internalMode?: number): boolean {
+  /**
+   * A call of the server to SAP GUI. Returns true when it changed a control. What it makes, and the rows it
+   * gives to grids, trees and texts, are taken from `budget`.
+   */
+  serverCall(call: RfcCall, utf8: boolean, revision: number, internalMode?: number, budget = new Budget()): boolean {
     if (call.function !== "OLE_FLUSH_CALL") return false;
     const tables = new Map<string, DataTable>();
-    for (const inner of queueCalls(call.tables.get("RFC_QUEUE"))) {
-      const t = dataTable(inner, utf8);
-      if (t) tables.set(t.url, t);
+    for (const inner of queueCalls(call.tables.get("RFC_QUEUE"), budget)) {
+      for (const t of inner.tables.values()) if (t.problem) this.note(`table ${t.name} of ${inner.function || "a data provider call"}: ${t.problem}`);
+      if (inner.problem) this.note(`${inner.function || "data provider call"}: ${inner.problem}`);
+      const t = dataTable(inner, utf8, budget);
+      if (typeof t === "string") this.note(t);
+      else if (t) tables.set(t.url, t);
       else if (inner.function) this.note(`data provider call ${inner.function}`);
     }
     const verbs = verbsOf(call, utf8);
     /** Result variable of a verb of this call, to the shell id of the control it made. */
     const made = new Map<number, number>();
     /** Data provider objects (grid): by the variable that holds them. */
-    const providers = new Map<number, { handle: number; urls: string[]; lineCount: number }>();
+    const providers = new Map<number, Provider>();
     const assigned: { handle: number; shell: number; property?: string }[] = [];
     this.pending = new Map();
     let lastUrl = "";
     let current: ControlState | undefined;
     let changed = false;
+    // The value help control and the grid made last, looked for once, and again only once controls were made or dropped.
+    let found: { tab?: ControlState; grid?: ControlState } | undefined;
     const resolve = (verb: Verb): ControlState | undefined => {
       const shell = made.get(verb.object) ?? (verb.params[0]?.name === "_OBJECT" ? this.handles.get(verb.params[0].value) : undefined);
       return shell === undefined ? undefined : this.controls.get(shell);
@@ -214,14 +245,15 @@ export class Controls {
       if (verb.name === "CreateControl" || verb.name === "CreateControl2") {
         const id = Number(arg(0));
         if (!id) return;
-        const type = arg(1);
+        const type = keep(arg(1));
         const parent = made.get(p[3]?.at ?? -1) ?? (Number(arg(3)) || undefined);
         // A shell id is SAP GUI's while its control lives: one made again means the old control, and what hung in it, is gone.
-        if (this.controls.has(id)) this.dropTree(id);
+        if (this.controls.has(id)) this.dropTree(id, budget);
         const c: ControlState = { id, type, kind: kindOf(type), touched: revision, ...(parent !== undefined ? { parent } : {}), ...(internalMode !== undefined ? { internalMode } : {}) };
         if (c.kind === "grid") c.grid = { columns: [], cells: new Map(), totalRows: 0 };
         if (c.kind === "tree") c.tree = { nodes: new Map(), order: [], expanded: new Set(), allExpanded: false, headers: [] };
         this.controls.set(id, c);
+        found = undefined;
         if (verb.result) made.set(verb.result, id);
         this.pending.set(index + 1, id);
         current = c;
@@ -230,22 +262,25 @@ export class Controls {
       }
       if (verb.name === "LinkContainer") {
         const c = this.controls.get(Number(arg(0)));
-        if (c) c.container = arg(1);
+        if (c) c.container = keep(arg(1));
         return;
       }
       if (verb.name === "LinkControl") {
         const c = this.controls.get(Number(arg(0)));
-        if (c) c.dynpro = { program: arg(1).trim(), number: Number(arg(2)) || 0 };
+        if (c) c.dynpro = { program: keep(arg(1).trim()), number: Number(arg(2)) || 0 };
         return;
       }
       if (HIT_LIST.has(verb.name)) {
         // The value help control: by its handle, else the one there is.
-        const c = resolve(verb) ?? [...this.controls.values()].reverse().find((x) => /tabcontrol/i.test(x.type));
-        if (c?.grid) changed = this.hitList(c, verb.name, arg, tables.get(lastUrl), revision) || changed;
+        const c = resolve(verb) ?? (found ??= this.latest()).tab;
+        if (c?.grid) changed = this.hitList(c, verb.name, arg, tables.get(lastUrl), revision, budget) || changed;
         return;
       }
       if (verb.name === "DestroyControl" || verb.name === "DeleteControl") {
-        changed = this.controls.delete(Number(arg(0))) || changed;
+        if (this.controls.delete(Number(arg(0)))) {
+          found = undefined;
+          changed = true;
+        }
         return;
       }
       if (verb.name === "SetDataFromUrl") {
@@ -253,7 +288,7 @@ export class Controls {
         return;
       }
       if (verb.name === "Handle" && verb.kind === "S") {
-        providers.set(verb.object, { handle: Number(arg(0)), urls: [], lineCount: 0 });
+        providers.set(verb.object, { handle: Number(arg(0)), urls: new Set(), lineCount: 0 });
         return;
       }
       if (verb.name === "LineCount" && verb.kind === "S") {
@@ -263,8 +298,11 @@ export class Controls {
       }
       if (verb.name === "InsertPacket") {
         const dp = providers.get(verb.object);
-        if (dp) dp.urls.push(lastUrl);
-        else this.loosePacket(tables.get(lastUrl), revision);
+        if (dp) {
+          // A packet inserted again goes last: its cells are written once, where it was inserted last.
+          dp.urls.delete(lastUrl);
+          dp.urls.add(lastUrl);
+        } else this.loosePacket((found ??= this.latest()).grid, tables.get(lastUrl), revision, budget);
         return;
       }
       if (verb.name === "AssignDataObjToShell") {
@@ -277,7 +315,7 @@ export class Controls {
         if (arg(1) === "r3TableAutoObj") {
           // A table given to a control as a whole: the grid's field catalog.
           const target = this.controls.get(made.get(p[2]?.at ?? -1) ?? -1) ?? current;
-          if (target?.grid && property === "InfoTable") changed = this.gridColumns(target, tables.get(lastUrl), revision) || changed;
+          if (target?.grid && property === "InfoTable") changed = this.gridColumns(target, tables.get(lastUrl), revision, budget) || changed;
         } else if (lastAssigned && lastAssigned.property === undefined) lastAssigned.property = property;
         return;
       }
@@ -287,21 +325,31 @@ export class Controls {
       if (own) current = own;
       const target = own ?? (verb.kind !== "C" || /Table|Expand|Node/.test(verb.name) ? current : undefined);
       if (!target) return;
-      if (target.tree) changed = this.treeVerb(target, verb, arg, tables.get(lastUrl), revision) || changed;
+      if (target.tree) changed = this.treeVerb(target, verb, arg, tables.get(lastUrl), revision, budget) || changed;
       else if (target.grid) {
         if (verb.name === "DeleteAllCells") {
           target.grid.cells.clear();
           target.touched = revision;
           changed = true;
         }
-      } else if (target.kind === "text") changed = this.textVerb(target, verb, arg, tables.get(lastUrl), revision) || changed;
+      } else if (target.kind === "text") changed = this.textVerb(target, verb, arg, tables.get(lastUrl), revision, budget) || changed;
     });
+    // The provider of a handle: the first one given it.
+    const byHandle = new Map<number, Provider>();
+    for (const dp of providers.values()) if (!byHandle.has(dp.handle)) byHandle.set(dp.handle, dp);
+    // The same assignment again goes last: its tables are written once, where it was made last.
+    const once = new Map<string, { handle: number; shell: number; property?: string }>();
     for (const a of assigned) {
+      const key = `${a.handle} ${a.shell} ${a.property}`;
+      once.delete(key);
+      once.set(key, a);
+    }
+    for (const a of once.values()) {
       const c = this.controls.get(a.shell);
-      const dp = [...providers.values()].find((x) => x.handle === a.handle);
+      const dp = byHandle.get(a.handle);
       if (!c?.grid || !dp) continue;
       if (a.property === "DataTableOnDemand") {
-        for (const url of dp.urls) changed = this.gridCells(c, tables.get(url), revision) || changed;
+        for (const url of dp.urls) changed = this.gridCells(c, tables.get(url), revision, budget) || changed;
       } else if (a.property === "RowIDNumericOnDemand") {
         c.grid.totalRows = dp.lineCount;
         c.touched = revision;
@@ -310,38 +358,106 @@ export class Controls {
     return changed;
   }
 
+  /** The value help control there is (the last one made), and the grid made last. */
+  private latest(): { tab?: ControlState; grid?: ControlState } {
+    const out: { tab?: ControlState; grid?: ControlState } = {};
+    for (const c of this.controls.values()) {
+      if (/tabcontrol/i.test(c.type)) out.tab = c;
+      if (c.grid) out.grid = c;
+    }
+    return out;
+  }
+
+  /**
+   * What the next screen given out makes anew of the controls, in parts (budget.ts heft): for each grid row an
+   * object and an array of a slot per column, for each tree node an object and one for its items.
+   */
+  ahead(): number {
+    let n = 0;
+    for (const c of this.controls.values()) {
+      if (c.grid) n += c.grid.cells.size * (1.5 + c.grid.columns.length / 8);
+      if (c.tree) n += 3 * c.tree.nodes.size;
+    }
+    return n;
+  }
+
+  /**
+   * Drops the oldest half of the rows of the grids that hold the most (the heaviest, and those at least half
+   * as heavy): SAP sends the rows of a long grid as it is scrolled, and they would stay. Returns what to note
+   * and about the parts dropped (as heft and ahead count them), or undefined when no grid holds two rows.
+   */
+  shed(): { what: string; parts: number } | undefined {
+    const grids: { c: ControlState; cells: Map<number, Map<number, string>>; w: number }[] = [];
+    let most = 0;
+    for (const c of this.controls.values()) {
+      const g = c.grid;
+      if (!g || g.cells.size < 2) continue;
+      const w = g.cells.size * (1 + g.columns.length);
+      grids.push({ c, cells: g.cells, w });
+      most = Math.max(most, w);
+    }
+    const heavy = grids.filter((x) => 2 * x.w >= most);
+    if (!heavy.length) return undefined;
+    let parts = 0;
+    for (const { c, cells } of heavy) {
+      const columns = c.grid?.columns.length ?? 0;
+      let drop = Math.floor(cells.size / 2);
+      for (const [id, row] of cells) {
+        if (drop-- <= 0) break;
+        parts += 3 + row.size / 2 + columns / 8;
+        for (const text of row.values()) if (text) parts += 0.25 + text.length / 64;
+        cells.delete(id);
+      }
+    }
+    const which = heavy.length === 1 ? `grid ${heavy[0]?.c.id}: its` : `${heavy.length} grids: their`;
+    return { what: `${which} oldest rows dropped, more than one connection may hold: scroll back to them or refresh to have SAP send them again`, parts };
+  }
+
   /** SAP GUI's answer to the last call: the handles of the objects the call made. */
   clientAnswer(call: RfcCall): void {
     if (!this.pending.size) return;
     const vars = call.tables.get("VARS")?.rows ?? [];
+    // Each variable read once, however many results name it.
+    const read = new Map<number, string>();
     for (const r of call.tables.get("PARAMS")?.rows ?? []) {
       const s = decode(r, false);
       if (!s.slice(8, 40).trim().startsWith("_RESULT")) continue;
       const shell = this.pending.get(Number(s.slice(0, 4)) || 0);
-      const v = vars[(Number(s.slice(40)) || 0) - 1];
+      const at = (Number(s.slice(40)) || 0) - 1;
+      const v = vars[at];
       if (shell === undefined || !v || v[41] !== 0x4f) continue;
-      const handle = clean(decode(v.subarray(42), false)).trim();
+      let handle = read.get(at);
+      if (handle === undefined) {
+        handle = keep(clean(decode(v.subarray(42), false)).trim());
+        read.set(at, handle);
+      }
       if (handle) this.handles.set(handle, shell);
     }
     this.pending = new Map();
   }
 
   /** The value help control: caption, columns (FIELDNAME, SCRTEXT) and hits (one field per column, all rows at once). */
-  private hitList(c: ControlState, verb: string, arg: (n: number) => string, t: DataTable | undefined, revision: number): boolean {
+  private hitList(c: ControlState, verb: string, arg: (n: number) => string, t: DataTable | undefined, revision: number, budget: Budget): boolean {
     if (!c.grid) return false;
-    if (verb === "createTab") c.title = arg(0).trim();
+    if (verb === "createTab") c.title = keep(arg(0).trim());
     else if (verb === "setResultTableCols" && t) {
+      if (!this.rows(budget, t, `the columns of value help ${c.id}`)) return false;
       c.grid.columns = t.rows.map((r, i) => {
-        const title = str(r.SCRTEXT).trim();
-        return { name: str(r.FIELDNAME).trim(), title, titles: title ? [title] : [], tooltip: "", width: 0, position: i };
+        const title = keep(str(r.SCRTEXT).trim());
+        return { name: keep(str(r.FIELDNAME).trim()), title, titles: title ? [title] : [], tooltip: "", width: 0, position: i };
       });
     } else if (verb === "createResultDialog" && t) {
       c.grid.cells.clear();
       // Columns the control was not told about (a hit list without setResultTableCols) are the fields of the table.
       if (!c.grid.columns.length) c.grid.columns = t.fields.map((name, i) => ({ name, title: name, titles: [name], tooltip: "", width: 0, position: i }));
       const columns = c.grid.columns;
+      // The columns may have come with an earlier call: rows times columns is counted here.
+      if (!budget.take(t.rows.length * columns.length)) {
+        this.note(`hit list of ${t.rows.length} rows and ${columns.length} columns not read: ${OVER}`);
+        return false;
+      }
       t.rows.forEach((r, i) => {
-        c.grid?.cells.set(i + 1, new Map(columns.map((col) => [col.position + 1, str(r[col.name]).trim()])));
+        c.grid?.cells.set(i + 1, new Map(columns.map((col) => [col.position + 1, keep(str(r[col.name]).trim())])));
       });
       c.grid.totalRows = t.rows.length;
     } else return false;
@@ -349,22 +465,41 @@ export class Controls {
     return true;
   }
 
-  /** Forgets a control and every control that hangs in it. */
-  private dropTree(id: number): void {
-    const gone = new Set([id]);
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const c of this.controls.values())
-        if (c.parent !== undefined && gone.has(c.parent) && !gone.has(c.id)) {
-          gone.add(c.id);
-          grew = true;
-        }
+  /**
+   * Takes the rows of a table given to a control from `budget`, but for the first time (its cells were taken when it was read):
+   * false, with a note, when they are not left. One table given to many controls would otherwise write its rows to each for nothing.
+   */
+  private rows(budget: Budget, t: DataTable, what: string): boolean {
+    if (!t.given) {
+      t.given = true;
+      return true;
     }
-    for (const g of gone) this.controls.delete(g);
+    if (budget.take(t.rows.length)) return true;
+    this.note(`${what}: ${t.rows.length} rows not read: ${OVER}`);
+    return false;
   }
 
-  /** The server ended an internal mode: SAP GUI frees the controls made in it. Returns true when one was dropped. */
-  endMode(internalMode: number): boolean {
+  /** Forgets a control and every control that hangs in it. Looking for those visits every control: taken from `budget`. */
+  private dropTree(id: number, budget: Budget): void {
+    this.controls.delete(id);
+    if (!budget.take(this.controls.size)) return this.note(`controls in control ${id} not dropped: ${OVER}`);
+    const children = new Map<number, number[]>();
+    for (const c of this.controls.values()) {
+      if (c.parent === undefined) continue;
+      const list = children.get(c.parent);
+      if (list) list.push(c.id);
+      else children.set(c.parent, [c.id]);
+    }
+    const gone = [id];
+    for (let at = gone.pop(); at !== undefined; at = gone.pop()) for (const child of children.get(at) ?? []) if (this.controls.delete(child)) gone.push(child);
+  }
+
+  /** The server ended an internal mode: SAP GUI frees the controls made in it. Returns true when one was dropped. Visits every control: taken from `budget`. */
+  endMode(internalMode: number, budget = new Budget()): boolean {
+    if (!budget.take(this.controls.size)) {
+      this.note(`controls of internal mode ${internalMode} not dropped: ${OVER}`);
+      return false;
+    }
     let changed = false;
     for (const [id, c] of this.controls) {
       if (c.internalMode !== internalMode) continue;
@@ -384,29 +519,27 @@ export class Controls {
     }
   }
 
-  /** A packet for a data provider made in an earlier call: more rows of the one grid there is. */
-  private loosePacket(t: DataTable | undefined, revision: number): void {
+  /** A packet for a data provider made in an earlier call: more rows of the one grid there is (the grid made last). */
+  private loosePacket(grid: ControlState | undefined, t: DataTable | undefined, revision: number, budget: Budget): void {
     if (!t) return;
-    const grids = [...this.controls.values()].filter((c) => c.grid);
-    const grid = grids[grids.length - 1];
-    if (grid && t.fields.length >= 13 && t.rows.length && typeof t.rows[0]?.["4"] === "string") this.gridCells(grid, t, revision);
+    if (grid && t.fields.length >= 13 && t.rows.length && typeof t.rows[0]?.["4"] === "string") this.gridCells(grid, t, revision, budget);
   }
 
   /** The grid's field catalog. Its fields have numbers for names: 1 column name, 3 position, 4 long text, 5 width, 15 to 17 header texts. */
-  private gridColumns(c: ControlState, t: DataTable | undefined, revision: number): boolean {
-    if (!c.grid || !t) return false;
+  private gridColumns(c: ControlState, t: DataTable | undefined, revision: number, budget: Budget): boolean {
+    if (!c.grid || !t || !this.rows(budget, t, `the columns of grid ${c.id}`)) return false;
     c.grid.columns = t.rows.map((r, i) => {
-      const long = str(r["4"]).trim();
-      const titles = [long, str(r["17"]).trim(), str(r["15"]).trim(), str(r["16"]).trim()].filter(Boolean);
-      return { name: str(r["1"]).trim(), title: long || titles[0] || "", titles: [...new Set(titles)], tooltip: str(r["9"]).trim() || long, width: num(r["5"]), position: num(r["3"]) ? num(r["3"]) - 1 : i };
+      const long = keep(str(r["4"]).trim());
+      const titles = [long, keep(str(r["17"]).trim()), keep(str(r["15"]).trim()), keep(str(r["16"]).trim())].filter(Boolean);
+      return { name: keep(str(r["1"]).trim()), title: long || titles[0] || "", titles: [...new Set(titles)], tooltip: keep(str(r["9"]).trim()) || long, width: num(r["5"]), position: num(r["3"]) ? num(r["3"]) - 1 : i };
     });
     c.touched = revision;
     return true;
   }
 
   /** Cells of a grid: field 1 the column position (-1 the row header), 2 the row, 4 the text. */
-  private gridCells(c: ControlState, t: DataTable | undefined, revision: number): boolean {
-    if (!c.grid || !t) return false;
+  private gridCells(c: ControlState, t: DataTable | undefined, revision: number, budget: Budget): boolean {
+    if (!c.grid || !t || !this.rows(budget, t, `the cells of grid ${c.id}`)) return false;
     for (const r of t.rows) {
       const col = num(r["1"]);
       const row = num(r["2"]);
@@ -416,18 +549,18 @@ export class Controls {
         cells = new Map();
         c.grid.cells.set(row, cells);
       }
-      cells.set(col, str(r["4"]).trim());
+      cells.set(col, keep(str(r["4"]).trim()));
     }
     c.touched = revision;
     return t.rows.length > 0;
   }
 
-  private treeVerb(c: ControlState, verb: Verb, arg: (n: number) => string, t: DataTable | undefined, revision: number): boolean {
+  private treeVerb(c: ControlState, verb: Verb, arg: (n: number) => string, t: DataTable | undefined, revision: number, budget: Budget): boolean {
     const tree = c.tree;
     if (!tree) return false;
     const name = verb.name;
     if (/R3Table|ItemTable|NodeTable|NodesTable/.test(name) && verb.kind === "C") {
-      if (!t) return false;
+      if (!t || !this.rows(budget, t, `the nodes of tree ${c.id}`)) return false;
       const isItems = t.fields.includes("ITEM_NAME");
       for (const r of t.rows) {
         const key = str(r.NODE_KEY);
@@ -435,13 +568,14 @@ export class Controls {
         if (isItems) {
           const node = tree.nodes.get(key);
           if (!node) continue;
-          const text = str(r.TEXT).trim();
-          node.items.set(str(r.ITEM_NAME), text);
+          const text = keep(str(r.TEXT).trim());
+          node.items.set(keep(str(r.ITEM_NAME)), text);
           if (!node.text) node.text = text;
         } else {
-          if (!tree.nodes.has(key)) tree.order.push(key);
           const old = tree.nodes.get(key);
-          tree.nodes.set(key, { key, relative: str(r.RELATKEY), relation: num(r.RELATSHIP), folder: str(r.ISFOLDER) === "X", hidden: str(r.HIDDEN) === "X", disabled: str(r.DISABLED) === "X", text: str(r.TEXT).trim(), items: old?.items ?? new Map() });
+          const own = old?.key ?? keep(key);
+          if (!old) tree.order.push(own);
+          tree.nodes.set(own, { key: own, relative: keep(str(r.RELATKEY)), relation: num(r.RELATSHIP), folder: str(r.ISFOLDER) === "X", hidden: str(r.HIDDEN) === "X", disabled: str(r.DISABLED) === "X", text: keep(str(r.TEXT).trim()), items: old?.items ?? new Map() });
         }
       }
       c.touched = revision;
@@ -453,33 +587,47 @@ export class Controls {
       tree.expanded.clear();
       tree.allExpanded = false;
     } else if (/Delete.*Node|Remove.*Node/.test(name)) {
+      // Visits every node: taken from the budget.
+      if (!budget.take(tree.order.length)) {
+        this.note(`tree ${c.id}: a node not deleted: ${OVER}`);
+        return false;
+      }
       tree.nodes.delete(arg(0));
       tree.order = tree.order.filter((k) => k !== arg(0));
     } else if (/ExpandAll/.test(name)) tree.allExpanded = true;
     else if (/Collapse.*All/.test(name)) {
       tree.allExpanded = false;
       tree.expanded.clear();
-    } else if (/Expand/.test(name) && verb.kind === "C") tree.expanded.add(arg(0));
+    } else if (/Expand/.test(name) && verb.kind === "C") tree.expanded.add(keep(arg(0)));
     else if (/Collapse/.test(name) && verb.kind === "C") tree.expanded.delete(arg(0));
-    else if (name === "ABAPSelNodeKey" && verb.kind === "S") tree.selected = arg(0);
-    else if (name === "Heading" && verb.kind === "S") tree.headers.push(arg(0).trim());
+    else if (name === "ABAPSelNodeKey" && verb.kind === "S") tree.selected = keep(arg(0));
+    else if (name === "Heading" && verb.kind === "S") tree.headers.push(keep(arg(0).trim()));
     else return false;
     c.touched = revision;
     return true;
   }
 
-  private textVerb(c: ControlState, verb: Verb, arg: (n: number) => string, t: DataTable | undefined, revision: number): boolean {
-    if (verb.kind === "S" && verb.name === "TextStream") c.text = arg(0);
-    else if (verb.kind === "S" && verb.name === "ReadOnly") c.readOnly = arg(0) === "1";
+  private textVerb(c: ControlState, verb: Verb, arg: (n: number) => string, t: DataTable | undefined, revision: number, budget: Budget): boolean {
+    // A text is copied to be kept (text.ts keep): its length is taken from the budget.
+    const text = (s: string): boolean => {
+      if (budget.unpack(s.length)) {
+        c.text = keep(s, Number.POSITIVE_INFINITY);
+        return true;
+      }
+      this.note(`text editor ${c.id}: a text of ${s.length} characters not read: ${OVER_BYTES}`);
+      return false;
+    };
+    if (verb.kind === "S" && verb.name === "TextStream") {
+      if (!text(arg(0))) return false;
+    } else if (verb.kind === "S" && verb.name === "ReadOnly") c.readOnly = arg(0) === "1";
     else if (verb.kind === "C" && /Table/.test(verb.name) && t) {
       // A longer text comes as a table of lines: the first character field of each row.
-      c.text = t.rows.map((r) => str(Object.values(r).find((x) => typeof x === "string"))).join("\n");
+      if (!this.rows(budget, t, `the lines of text editor ${c.id}`) || !text(t.rows.map((r) => str(Object.values(r).find((x) => typeof x === "string"))).join("\n"))) return false;
       this.note(`text editor filled by ${verb.name}: read as lines of a table, unverified`);
     } else return false;
     c.touched = revision;
     return true;
   }
-
   /** The controls as the screen model has them. */
   snapshot(): DiagControl[] {
     return [...this.controls.values()].map((c) => {
@@ -514,44 +662,64 @@ export class Controls {
 /** Relations of a node to the node it names (seen: 3 puts "Favorites" before the SAP menu, 6 appends a child; the others from SAP's tree model). */
 const RELATION = { FIRST_SIBLING: 1, LAST_SIBLING: 2, PREV_SIBLING: 3, FIRST_CHILD: 4, NEXT_SIBLING: 5, LAST_CHILD: 6 } as const;
 
-/** The nodes in display order with their depth. */
+/**
+ * The nodes in display order with their depth. The children of a node are a linked list, so that a node is
+ * put before or after another at once: a tree of many nodes under one parent takes as long as its nodes.
+ */
 function treeNodes(tree: TreeState): DiagTreeNode[] {
-  const children = new Map<string, string[]>();
+  const first = new Map<string, string>();
+  const last = new Map<string, string>();
+  const next = new Map<string, string>();
+  const prev = new Map<string, string>();
   const parentOf = new Map<string, string>();
-  const list = (parent: string): string[] => {
-    let l = children.get(parent);
-    if (!l) {
-      l = [];
-      children.set(parent, l);
+  const count = new Map<string, number>();
+  /** Puts `key` among the children of `parent` after `at`, or first when `at` is undefined. */
+  const put = (parent: string, at: string | undefined, key: string): void => {
+    const following = at === undefined ? first.get(parent) : next.get(at);
+    if (at === undefined) first.set(parent, key);
+    else {
+      next.set(at, key);
+      prev.set(key, at);
     }
-    return l;
+    if (following === undefined) last.set(parent, key);
+    else {
+      next.set(key, following);
+      prev.set(following, key);
+    }
+    count.set(parent, (count.get(parent) ?? 0) + 1);
   };
   for (const key of tree.order) {
     const n = tree.nodes.get(key);
-    if (!n) continue;
+    if (!n || parentOf.has(key)) continue;
     const relative = n.relative && tree.nodes.has(n.relative) ? n.relative : "";
     const child = relative === "" || n.relation === RELATION.FIRST_CHILD || n.relation === RELATION.LAST_CHILD || n.relation === 0;
+    // A sibling is put next to its relative when that one is already among its parent's children.
+    const placed = relative !== "" && parentOf.has(relative);
     const parent = child ? relative : (parentOf.get(relative) ?? "");
     parentOf.set(key, parent);
-    const siblings = list(parent);
-    const at = siblings.indexOf(relative);
-    if (child && n.relation === RELATION.FIRST_CHILD) siblings.unshift(key);
-    else if (child) siblings.push(key);
-    else if (n.relation === RELATION.FIRST_SIBLING) siblings.unshift(key);
-    else if (n.relation === RELATION.NEXT_SIBLING && at >= 0) siblings.splice(at + 1, 0, key);
-    else if (n.relation === RELATION.PREV_SIBLING && at >= 0) siblings.splice(at, 0, key);
-    else siblings.push(key);
+    if (child && n.relation === RELATION.FIRST_CHILD) put(parent, undefined, key);
+    else if (child) put(parent, last.get(parent), key);
+    else if (n.relation === RELATION.FIRST_SIBLING) put(parent, undefined, key);
+    else if (n.relation === RELATION.NEXT_SIBLING && placed) put(parent, relative, key);
+    else if (n.relation === RELATION.PREV_SIBLING && placed) put(parent, prev.get(relative), key);
+    else put(parent, last.get(parent), key);
   }
   const out: DiagTreeNode[] = [];
-  const walk = (parent: string, depth: number) => {
-    for (const key of children.get(parent) ?? []) {
-      const n = tree.nodes.get(key);
-      if (!n) continue;
-      const kids = children.get(key)?.length ?? 0;
-      out.push({ key, parent, depth, text: n.text, items: Object.fromEntries(n.items), folder: n.folder || kids > 0, expanded: kids > 0 && (tree.allExpanded || tree.expanded.has(key)), hidden: n.hidden, disabled: n.disabled });
-      walk(key, depth + 1);
+  // Depth first, without recursion: a chain of many nodes is as deep.
+  const stack: { at: string | undefined; parent: string }[] = [{ at: first.get(""), parent: "" }];
+  while (stack.length && out.length <= tree.nodes.size) {
+    const top = stack[stack.length - 1] as { at: string | undefined; parent: string };
+    const key = top.at;
+    if (key === undefined) {
+      stack.pop();
+      continue;
     }
-  };
-  walk("", 0);
+    top.at = next.get(key);
+    const n = tree.nodes.get(key);
+    if (!n) continue;
+    const kids = count.get(key) ?? 0;
+    out.push({ key, parent: top.parent, depth: stack.length - 1, text: n.text, items: Object.fromEntries(n.items), folder: n.folder || kids > 0, expanded: kids > 0 && (tree.allExpanded || tree.expanded.has(key)), hidden: n.hidden, disabled: n.disabled });
+    stack.push({ at: first.get(key), parent: key });
+  }
   return out;
 }
