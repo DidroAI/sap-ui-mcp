@@ -30,7 +30,7 @@ import { assessAction, popupButton, questionRefusal } from "./assess.js";
 import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
-import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, wantsOn } from "./keys.js";
+import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { chooseEntry, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableCellScrolled, tableScreenRow } from "./lists.js";
 import { behindPopup, closedByMessage, popupName, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
@@ -402,8 +402,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const raw = a.key ?? a.value;
       const k = vkey(raw);
       // In a popup, SAP binds toolbar button btn[N] to virtual key N ("Continue (Enter)" is btn[0]).
-      // Pressing that button works whether or not the keyboard focus is in the popup.
-      const n = typeof raw === "number" ? Number(raw) : k === "Enter" ? 0 : k === "Escape" ? 12 : undefined;
+      // Pressing that button works whether or not the keyboard focus is in the popup. A key spelled
+      // ("F8", "Escape") is its number, as the guard takes it (assess.ts `popupButton`).
+      const n = vkeyNumber(raw);
       if (k === "Escape") {
         // A menu or a list is open above the screen: Escape closes it, as for a person, and SAP gets
         // nothing. Pressing the window's Cancel button instead left the transaction with the menu open.
@@ -558,6 +559,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       if (await clickMenuRow(session, id)) return `chose menu entry ${id}`;
       const { loc, c } = await locate(session, id);
+      if (c.type === "GuiHtmlViewer") throw new ActionError(viewerClick(c.sid, a.do));
       if (c.disabled) throw new ActionError(greyedOut(`${c.sid}`));
       // A tab sends a request, and choosing it twice is choosing it once: a lost click is made again.
       // (Not `sure`: a tab strip that switches in the page sends nothing.)
@@ -569,6 +571,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const { loc, c } = await locate(session, `${id}/${a.button}`).catch(() =>
         locate(session, String(a.button)),
       );
+      if (c.type === "GuiHtmlViewer") throw new ActionError(viewerClick(c.sid, a.do));
       await session.roundtrip(() => loc.click(), 1200);
       return `pressed ${c.sid}`;
     }
@@ -595,6 +598,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
   // A cell of a grid that takes input (an editable ALV) is named by the grid, a row and a column.
   if (a.do === "set" && a.row !== undefined && a.col !== undefined && a.col !== "" && kindIn(await freshView(session), id) === "grid") return setCell(session, a);
   const { loc, c } = await locate(session, id);
+  if (c.type === "GuiHtmlViewer" && /^(press|click|select|dblclick)$/.test(a.do)) throw new ActionError(viewerClick(c.sid, a.do));
   // A greyed-out button or tab takes no click: Playwright would wait for it for its whole timeout.
   if (c.disabled && /^(press|click|select|dblclick)$/.test(a.do)) throw new ActionError(greyedOut(`${c.sid}`));
   switch (a.do) {
@@ -948,9 +952,18 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   return `set ${where}${said}${scrolled}${notation ? ` (${notation})` : ""}`;
 }
 
+/**
+ * The refusal of a click on an HTML viewer itself: it would land on whatever the viewer's page shows in its
+ * middle, a button or a link ("Approve", "Log off"), which the guard has not judged (assess.ts rates it a commit).
+ */
+export const viewerClick = (sid: string, doing: string): string =>
+  `${sid} is an HTML viewer: "${doing}" on it would click whatever its page shows in the middle. Press one of its elements by its html[n] id, as sap_look lists them.`;
+
 /** Why an action may not run on this element of an HTML viewer, or undefined when it may. */
 export function htmlRefusal(doing: string, tag: string, inputType: string, id: string): string | undefined {
   const button = tag === "BUTTON" || tag === "A" || (tag === "INPUT" && /^(button|submit|image|reset)$/.test(inputType));
+  // Value help is SAP's, on a field of the screen: the viewer's page has none, and nothing there is clicked for it.
+  if (doing === "f4") return `${id} is in an HTML viewer, which has no value help: f4 works on fields of the SAP screen. Use "set" to type into it, "press" for a button or a link.`;
   if (doing === "set") {
     if (inputType === "password") return `${id} is a password field: this server never types a password. Type it yourself.`;
     if (button || (tag === "INPUT" && /^(checkbox|radio|file)$/.test(inputType))) return `${id} is not a field: "set" types into fields only. Use "press" for a button or a link.`;
@@ -975,6 +988,11 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
   const { tag, type } = await loc.evaluate((e) => ({ tag: e.tagName, type: e.tagName === "INPUT" ? (e as HTMLInputElement).type || "text" : "" }));
   const refusal = htmlRefusal(a.do, tag, type, id);
   if (refusal) throw new ActionError(refusal);
+  if (a.do === "combo" && a.key === undefined && a.value === undefined) {
+    // No key: the entries, and nothing is chosen (the guard rates it a read), as for a dropdown of the SAP screen.
+    const entries = await loc.evaluate((e) => Array.from((e as HTMLSelectElement).options).map((o) => `${o.value}:${o.text.replace(/\s+/g, " ").trim()}`));
+    return entries.length ? `${id} has ${entries.length} entries: ${entries.join(", ")}` : `${id} has no entries`;
+  }
   const before = session.posts;
   if (a.do === "combo" || (a.do === "set" && tag === "SELECT")) {
     const want = String(a.key ?? a.value ?? "");
@@ -984,11 +1002,17 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
     await session.waitRoundtrip(1500, before, LEAVE_MS);
     return `selected ${r.join(",")} in ${id}`;
   }
+  // The focus only: a click would press the button or follow the link (the guard rates focus as a read).
+  if (a.do === "focus") {
+    await loc.focus();
+    return `focus ${id}`;
+  }
   if (a.do === "set") await loc.fill(String(a.value ?? ""));
   else if (a.do === "dblclick") await loc.dblclick();
   else if (a.do === "check")
     await loc.setChecked(wantsOn(a.value));
-  else await loc.click();
+  else if (a.do === "press" || a.do === "click" || a.do === "select") await loc.click();
+  else throw new ActionError(`"${a.do}" does not work on ${id}, an element of an HTML viewer: use "press" for a button or a link, "set" for a field.`);
   // The viewer's frame tells Web GUI by a message: its event reaches the queue a moment after the click.
   await session.waitRoundtrip(1200, before, LEAVE_MS);
   return `${a.do} ${id}`;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Action } from "../src/core/types.js";
-import { type AssessContext, assessAction, findControl, keyName, parseView } from "../src/webgui/assess.js";
+import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton } from "../src/webgui/assess.js";
 import type { MenuEntry } from "../src/webgui/page.js";
 
 // Synthetic screens in the reader's full format: no SAP data.
@@ -333,6 +333,20 @@ describe("assess: Enter and Space press the control that has the focus", () => {
     expect(risk({ do: "key", key: 0 }, EDIT, MENUS, html(true, "Show details"))).toBe("navigate");
     expect(risk({ do: "key", key: 0 }, EDIT, MENUS, html(false, ""))).toBe("navigate");
   });
+  test("inside an HTML viewer: Enter in a field of a form submits it, and is judged as the form's button", () => {
+    const field = (submits: string): AssessContext => ({ language: "EN", focus: { sid: "wnd[0]/usr/cntlHTML/shellcont/shell", type: "html", pressable: false, text: "", submits } });
+    for (const key of [0, "Enter"]) {
+      const a = assessAction({ do: "key", key }, EDIT, MENUS, field("Approve all"));
+      expect([key, a.risk]).toEqual([key, "commit"]);
+      expect(a.reason).toContain('would submit a form of the HTML viewer with its button "Approve all"');
+    }
+    // A form without a button is submitted all the same: what it does is unknown.
+    expect(risk({ do: "key", key: "Enter" }, EDIT, MENUS, field(""))).toBe("commit");
+    expect(reason({ do: "key", key: "Enter" }, EDIT, MENUS, field(""))).toContain("has no button that says what it does");
+    // A safe button submits safely; Space types a blank into the field and submits nothing.
+    expect(risk({ do: "key", key: "Enter" }, EDIT, MENUS, field("Search"))).toBe("navigate");
+    expect(risk({ do: "key", key: "Space" }, EDIT, MENUS, field("Approve all"))).toBe("navigate");
+  });
   test("Space with the focus unknown cannot be ruled safe; Enter is still Enter", () => {
     expect(risk({ do: "key", key: "Space" })).toBe("commit");
     expect(risk({ do: "key", key: 0 })).toBe("navigate");
@@ -384,6 +398,142 @@ describe("assess: popups", () => {
   test("while a popup is open, a key means the popup's button, not the main window's", () => {
     expect(risk({ do: "key", key: 14 }, INFO_POPUP)).toBe("commit"); // unknown on the popup: cannot be ruled out
     expect(reason({ do: "key", key: 14 }, INFO_POPUP)).toContain("unknown");
+  });
+});
+
+describe("assess: a key spelled out is its number", () => {
+  // Toolbar buttons whose text names no key: only the id binds btn[N] to virtual key N.
+  const MAIN = [
+    "TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host",
+    'WINDOW wnd[0]  "Change Synthetic Order"',
+    "wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)",
+    "wnd[0]/tbar[1]/btn[8]  button  Post",
+    "wnd[0]/tbar[1]/btn[2]  button  Post",
+    "wnd[0]/tbar[1]/btn[15]  button  Release",
+  ].join("\n");
+  const POPUP = [
+    ...MAIN.split("\n"),
+    'WINDOW wnd[1]  "Items"',
+    "wnd[1]/usr/txtX  label  Items to process",
+    "wnd[1]/tbar[0]/btn[0]  button  Continue (Enter)",
+    "wnd[1]/tbar[0]/btn[8]  button  Post",
+    "wnd[1]/tbar[0]/btn[12]  button  Cancel document",
+  ].join("\n");
+
+  test("on the main window, F8, F2 and Shift+F3 are btn[8], btn[2] and btn[15], as 8, 2 and 15 are", () => {
+    for (const key of [8, "F8", 2, "F2", 15, "Shift+F3"]) expect([key, risk({ do: "key", key }, MAIN, [])]).toEqual([key, "commit"]);
+    expect(reason({ do: "key", key: "F8" }, MAIN, [])).toContain('"Post"');
+  });
+  test("on a popup, F8 is its btn[8], and Escape and F12 its btn[12]: the buttons the reader presses for them", () => {
+    for (const key of [8, "F8", 12, "Escape", "F12"]) expect([key, risk({ do: "key", key }, POPUP, [])]).toEqual([key, "commit"]);
+    expect(popupButton(POPUP, "F8")?.control?.id).toBe("wnd[1]/tbar[0]/btn[8]");
+    expect(popupButton(POPUP, "Escape")?.control?.id).toBe("wnd[1]/tbar[0]/btn[12]");
+    expect(popupButton(POPUP, "F12")?.control?.id).toBe("wnd[1]/tbar[0]/btn[12]");
+    expect(risk({ do: "key", key: "Enter" }, POPUP, [])).toBe("navigate"); // Continue (Enter)
+  });
+  test("a safe button stays safe by any name of its key", () => {
+    for (const key of [12, "Escape", "F12"]) expect([key, risk({ do: "key", key }, F4)]).toEqual([key, "navigate"]); // Cancel (F12)
+    for (const key of [3, "F3", "Back"]) expect([key, risk({ do: "key", key })]).toEqual([key, "navigate"]); // Back (F3)
+  });
+});
+
+describe("assess: a word for a function that acts outweighs a safe word", () => {
+  test("a button or a menu entry that also names such a function is a commit", () => {
+    for (const text of ["Close Period", "Print Overview", "Copy Details", "Execute Check"]) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "commit"]);
+      const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text, key: "" }];
+      expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus)]).toEqual([text, "commit"]);
+    }
+  });
+  test("a preview stays safe: it shows what would be printed or issued, and issues nothing", () => {
+    const previews: [string, string][] = [
+      ["Print preview", "EN"],
+      ["Header output preview", "EN"],
+      ["Druckvorschau", "DE"],
+      ["Ausgabevorschau", "DE"],
+      ["Aperçu avant impression", "FR"],
+      ["Vista previa de impresión", "ES"],
+    ];
+    for (const [text, language] of previews) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "navigate"]);
+  });
+  test("safe words without such a word are as before", () => {
+    for (const text of ["Display item details", "Details", "Close", "Overview", "Check"]) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "navigate"]);
+  });
+  test("a preview excuses only the words that say what it shows: an act beside it is a commit", () => {
+    const acts: [string, string][] = [
+      ["Preview and Print", "EN"],
+      ["Print Preview and Print", "EN"],
+      ["Print (with preview)", "EN"],
+      ["Print without preview", "EN"],
+      ["Copy from preview", "EN"],
+      ["Execute after preview", "EN"],
+      ["Preview, then start job", "EN"],
+      ["Issue output (no preview)", "EN"],
+      ["Druckvorschau und Drucken", "DE"],
+      ["Drucken ohne Vorschau", "DE"],
+      ["Vorschau und Ausgabe", "DE"],
+      ["Vista previa e imprimir", "ES"],
+    ];
+    for (const [text, language] of acts) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "commit"]);
+      const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text, key: "" }];
+      expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus, { language })]).toEqual([text, "commit"]);
+    }
+  });
+  test('"Close" alone leaves the screen; with another word it may close a period or an order', () => {
+    const closes: [string, string][] = [
+      ["Close Posting Period", "EN"],
+      ["Close Periods", "EN"],
+      ["Period Close", "EN"],
+      ["Close Fiscal Year", "EN"],
+      ["Close Order", "EN"],
+      ["Periode schließen", "DE"],
+      ["Buchungsperiode schließen", "DE"],
+      ["Cerrar período", "ES"],
+      ["Cerrar periodo contable", "ES"],
+      ["Fermer la période", "FR"],
+    ];
+    for (const [text, language] of closes) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "commit"]);
+      const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text, key: "" }];
+      expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus, { language })]).toEqual([text, "commit"]);
+    }
+    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Close Posting Period"))).toContain('"close" with another word may close something in SAP');
+    const leaves: [string, string][] = [["Close", "EN"], ["Exit", "EN"], ["Close...", "EN"], ["Schließen", "DE"], ["Cerrar", "ES"], ["Fermer", "FR"], ["Close and Display", "EN"]];
+    for (const [text, language] of leaves)
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "navigate"]);
+  });
+  test("the refusal names the word that outweighed the safe one", () => {
+    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Job details"))).toBe('button "Job details": "job" names a function that acts beyond the screen, so it is treated as a write');
+    const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text: "Print Overview", key: "" }];
+    expect(reason({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus)).toBe('menu entry "Print Overview": "print" names a function that acts beyond the screen, so it is treated as a write');
+  });
+  test("an entry of the Goto menu, or a button that repeats one, is held back when named as a function that acts", () => {
+    for (const text of ["Print Overview", "Execute Check", "Close Period", "Close Posting Period", "Print", "Start Workflow", "Copy Details"]) {
+      const menus: MenuEntry[] = [{ sid: "wnd[0]/mbar/menu[0]", text: "Order", key: "" }, { sid: "wnd[0]/mbar/menu[1]", text: "Goto", key: "" }, { sid: "wnd[0]/mbar/menu[1]/menu[0]", text, key: "" }];
+      const view = `${EDIT}\nwnd[0]/usr/btnBT_X  button  ${text}`;
+      expect([text, risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[0]" }, view, menus)]).toEqual([text, "commit"]);
+      expect([text, risk({ do: "press", id: "btnBT_X" }, view, menus)]).toEqual([text, "commit"]);
+    }
+    // Other entries of the Goto menu still move between screens.
+    const menus: MenuEntry[] = [{ sid: "wnd[0]/mbar/menu[1]", text: "Goto", key: "" }, { sid: "wnd[0]/mbar/menu[1]/menu[0]", text: "Partners", key: "" }];
+    expect(risk({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[0]" }, `${EDIT}\nwnd[0]/usr/btnBT_X  button  Partners`, menus)).toBe("navigate");
+    expect(risk({ do: "press", id: "btnBT_X" }, `${EDIT}\nwnd[0]/usr/btnBT_X  button  Partners`, menus)).toBe("navigate");
+  });
+});
+
+describe("assess: an HTML viewer itself", () => {
+  test("a click on it is a commit: it would land on whatever its page shows in the middle", () => {
+    for (const d of ["press", "select", "click", "dblclick"]) {
+      const a = assessAction({ do: d, id: "wnd[0]/usr/cntlHTML/shellcont/shell" }, EDIT, MENUS, EN);
+      expect([d, a.risk]).toEqual([d, "commit"]);
+      expect(a.reason).toContain("press one of its elements by its html[n] id");
+    }
+    expect(risk({ do: "press", id: "cntlHTML/shell" })).toBe("commit"); // its handle
+  });
+  test("the focus and value help on it click nothing", () => {
+    expect(risk({ do: "focus", id: "wnd[0]/usr/cntlHTML/shellcont/shell" })).toBe("read");
+    expect(risk({ do: "f4", id: "wnd[0]/usr/cntlHTML/shellcont/shell" })).toBe("read");
   });
 });
 

@@ -30,6 +30,33 @@ export function vkey(k: unknown): string {
   throw new ActionError(`unknown virtual key ${k}`);
 }
 
+/** The keyboard key of each virtual key, the other way round ("f8" -> 8, "escape" -> 12); F11 is SAP's Save too. */
+const VKEY_NUMBERS = new Map<string, number>([["f11", 11]]);
+for (let n = 0; n <= 99; n++) {
+  let key: string;
+  try {
+    key = vkey(n).toLowerCase();
+  } catch {
+    continue; // not a virtual key
+  }
+  VKEY_NUMBERS.set(key, n);
+}
+
+/**
+ * The virtual key a key action sends, by number or spelled: 8 and "F8" are 8,
+ * "Escape" and "F12" are 12, "Shift+F3" is 15. A toolbar button btn[N] is
+ * bound to virtual key N, so the two spellings press the same button.
+ * Undefined for a key that has no number (Tab, the arrows).
+ */
+export function vkeyNumber(k: unknown): number | undefined {
+  if (typeof k === "number") return k;
+  try {
+    return VKEY_NUMBERS.get(vkey(k).replace(/\s+/g, "").toLowerCase());
+  } catch {
+    return undefined;
+  }
+}
+
 /** Keys that only move in the page (the focus, the cursor, a checkbox): Web GUI sends SAP nothing for them. */
 export const LOCAL_KEY = /^(Shift\+)?(Tab|Arrow(Up|Down|Left|Right)|Space|Home|End|Backspace|Delete|Insert)$/;
 

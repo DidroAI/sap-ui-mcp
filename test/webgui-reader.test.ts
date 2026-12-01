@@ -7,10 +7,13 @@
  * Without SAP_TEST_CHROME the browser tests are skipped.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type Frame, type Page } from "playwright-core";
+import { normalizeAction } from "../src/core/action.js";
+import { decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
 import { extractFacts, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
+import { vkeyNumber } from "../src/webgui/keys.js";
 import { vkey } from "../src/webgui/reader.js";
 
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -87,6 +90,12 @@ test("virtual keys map to the keys Web GUI listens to", () => {
   expect(vkey(45)).toBe("Control+Shift+F9");
   expect(vkey("F8")).toBe("F8");
   expect(() => vkey(99)).toThrow("unknown virtual key");
+});
+
+test("a key spelled out has the number of the virtual key it sends", () => {
+  for (const [key, n] of [[8, 8], ["F8", 8], ["Enter", 0], ["Escape", 12], ["F12", 12], ["Back", 3], ["Shift+F3", 15], ["Control+s", 11], ["Control+S", 11], ["F11", 11], ["Control+Shift+F9", 45], ["PageDown", 82]] as const)
+    expect([key, vkeyNumber(key)]).toEqual([key, n]);
+  for (const key of ["Tab", "Shift+Tab", "ArrowDown", "Space", "x"]) expect([key, vkeyNumber(key)]).toEqual([key, undefined]);
 });
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -246,6 +255,91 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   });
 
+  /** A screen with one HTML viewer that shows `html` (single quotes only). */
+  const viewerPage = (html: string) => `<!doctype html><html lang="en"><body>
+<div id="cuaheader" lsdata="{1:'Change\\x20Synthetic\\x20Order'}">Change Synthetic Order</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div title="Save (Ctrl+S)" lsdata="{0:'Save',19:'CTRL_S',28:${sid("wnd[0]/tbar[0]/btn[11]", "GuiButton")}}">Save</div>
+<iframe id="V1" style="width:300px;height:160px" lsdata="{0:'x',20:${sid("wnd[0]/usr/cntlHTML/shellcont/shell", "GuiHtmlViewer")}}" srcdoc="${html}"></iframe>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT02'}"></div>
+</body></html>`;
+  /** The server's steps for one action: assess, decide with writing off (or on), act. "not run" when the guard refuses it. */
+  const guarded = async (f: Frame, raw: unknown, write: "on" | "off" = "off"): Promise<string> => {
+    const a = normalizeAction(raw);
+    if (!decide(policyFromEnv({ SAP_WRITE: write }), a, await webguiAssessInFrame(f, a)).run) return "not run";
+    return webguiActInFrame(f, a).catch((e: Error) => `refused: ${e.message}`);
+  };
+  /** Counters the viewer's page keeps in the window around it. */
+  const counted = (p: Page) => p.evaluate(() => JSON.stringify(window, ["clicks", "submits", "lone", "found", "changes"]));
+
+  test("focus and f4 on an element of an HTML viewer click nothing, also with writing off (Fiori's Web GUI frames take the same path)", async () => {
+    const p = await browser.newPage();
+    await p.setContent(viewerPage("<button id='go' onclick='parent.clicks=(parent.clicks||0)+1'>Approve all</button><a id='off' href='#x' onclick='parent.clicks=(parent.clicks||0)+1;return false'>Log off</a>"));
+    const f = p.mainFrame();
+    const run = (raw: unknown) => guarded(f, raw);
+    expect(await run({ do: "press", id: "html[1]" })).toBe("not run"); // "Approve all"
+    expect(await run({ do: "press", id: "html[2]" })).toBe("not run"); // "Log off"
+    expect(await run({ do: "focus", id: "html[1]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[1]");
+    expect(await p.frameLocator("#V1").locator("#go").evaluate((e) => e === document.activeElement)).toBe(true);
+    // Enter or Space would press it now: they are rated by the button that has the focus.
+    expect(await run({ do: "key", key: "Space" })).toBe("not run");
+    expect(await run({ do: "focus", id: "html[2]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[2]");
+    for (const id of ["html[1]", "html[2]"]) expect(await run({ do: "f4", id })).toContain(`refused: wnd[0]/usr/cntlHTML/shellcont/shell/${id} is in an HTML viewer, which has no value help`);
+    expect(await p.evaluate(() => (window as unknown as { clicks?: number }).clicks)).toBeUndefined();
+    await p.close();
+  });
+
+  test("a click on an HTML viewer itself is never made: it would land on whatever its page shows in the middle", async () => {
+    const p = await browser.newPage();
+    await p.setContent(viewerPage("<body style='margin:0'><button style='width:100%;height:100vh' onclick='parent.clicks=(parent.clicks||0)+1'>Approve all</button></body>"));
+    const f = p.mainFrame();
+    const viewer = "wnd[0]/usr/cntlHTML/shellcont/shell";
+    for (const d of ["press", "select", "dblclick"]) {
+      // Writing off: the guard refuses it. Writing on: the reader does, and says what to press instead.
+      expect([d, await guarded(f, { do: d, id: viewer })]).toEqual([d, "not run"]);
+      expect([d, await guarded(f, { do: d, id: "cntlHTML/shellcont/shell" }, "on")]).toEqual([
+        d,
+        `refused: ${viewer} is an HTML viewer: "${d}" on it would click whatever its page shows in the middle. Press one of its elements by its html[n] id, as sap_look lists them.`,
+      ]);
+    }
+    expect(await guarded(f, { do: "focus", id: viewer })).toBe(`focus ${viewer}`);
+    expect(await counted(p)).toBe("{}");
+    await p.close();
+  });
+
+  test("Enter in a field of a form of an HTML viewer is judged as the form's button: with writing off it submits nothing", async () => {
+    const p = await browser.newPage();
+    await p.setContent(
+      viewerPage(
+        [
+          "<form onsubmit='parent.submits=(parent.submits||0)+1;return false'><input id='q' title='Comment'><button onclick='parent.clicks=(parent.clicks||0)+1'>Approve all</button></form>",
+          "<form onsubmit='parent.lone=(parent.lone||0)+1;return false'><input id='l' title='Lone field'></form>",
+          "<form onsubmit='parent.found=(parent.found||0)+1;return false'><input id='s' title='Find'><input type='submit' value='Search'></form>",
+          "<select id='c' title='Action' onchange='parent.changes=(parent.changes||0)+1'><option value='A'>Approve</option><option value=''>-</option></select>",
+        ].join(""),
+      ),
+    );
+    const f = p.mainFrame();
+    const enter = { do: "key", key: "Enter" };
+    // The field of the form with "Approve all": focused, or typed into (the focus stays in it).
+    expect(await guarded(f, { do: "focus", id: "html[1]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[1]");
+    expect(await guarded(f, enter)).toBe("not run");
+    expect(await guarded(f, { do: "set", id: "html[1]", value: "x" })).toStartWith("set wnd[0]/usr/cntlHTML/shellcont/shell/html[1]");
+    expect(await guarded(f, enter)).toBe("not run");
+    // The only field of a form without a button: Enter submits that form too.
+    expect(await guarded(f, { do: "focus", id: "html[3]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[3]");
+    expect(await guarded(f, enter)).toBe("not run");
+    expect(await counted(p)).toBe("{}");
+    // A dropdown asked for its entries lists them, and chooses none.
+    expect(await guarded(f, { do: "combo", id: "html[6]" })).toBe("wnd[0]/usr/cntlHTML/shellcont/shell/html[6] has 2 entries: A:Approve, :-");
+    expect(await counted(p)).toBe("{}");
+    // A form whose button only searches is submitted.
+    expect(await guarded(f, { do: "focus", id: "html[4]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[4]");
+    expect(await guarded(f, enter)).toStartWith("key Enter");
+    expect(await counted(p)).toBe('{"found":1}');
+    await p.close();
+  });
+
   test("Enter on a Yes / No popup with the focus on no answer presses nothing, and names the answers", async () => {
     const f = page.mainFrame();
     await page.locator("#F1").focus();
@@ -325,5 +419,56 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     await other.setContent("<html><body><input id='q'></body></html>");
     expect(await webguiLookInFrame(other.mainFrame(), true)).toBeNull();
     await other.close();
+  });
+});
+
+// A popup whose toolbar buttons name no key: only their ids bind btn[8] and btn[12] to virtual keys 8 and 12.
+const KEY_POPUP = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
+<div id="cuaheader" lsdata="{1:'Change\\x20Synthetic\\x20Order'}">Change Synthetic Order</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div title="Save (Ctrl+S)" lsdata="{0:'Save',19:'CTRL_S',28:${sid("wnd[0]/tbar[0]/btn[11]", "GuiButton")}}">Save</div>
+<div id="urPopupWindowBlockLayer" style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:5"></div>
+<div ct="PW" id="POP" style="position:absolute;z-index:6;top:200px;left:20px;width:400px" lsdata="{0:'x',13:${sid("wnd[1]", "GuiModalWindow", 1)}}"><span class="urPWTitleText">Items</span>
+<span ct="L" lsdata="{3:'Items\\x20to\\x20process',19:${sid("wnd[1]/usr/txtX", "GuiLabel", 1)}}">Items to process</span>
+<div tabindex="0" onclick="window.hits.push('post')" lsdata="{0:'Post',28:${sid("wnd[1]/tbar[0]/btn[8]", "GuiButton", 1)}}">Post</div>
+<div tabindex="0" onclick="window.hits.push('cancel document')" lsdata="{0:'Cancel\\x20document',28:${sid("wnd[1]/tbar[0]/btn[12]", "GuiButton", 1)}}">Cancel document</div>
+</div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:'ZT02'}"></div>
+<script>window.hits = []; window.oLS = { n: 0, bLocked: function () { return false; } };</script>
+</body></html>`;
+
+describe.skipIf(!exe)("a key spelled out, on a popup, in a browser", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+  const open = async (): Promise<Page> => {
+    const p = await (await browser.newContext()).newPage();
+    await p.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ contentType: "text/plain", body: "ok" }) : r.fulfill({ contentType: "text/html", body: KEY_POPUP })));
+    await p.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
+    return p;
+  };
+  const run = async (f: Frame, raw: unknown, write: "on" | "off"): Promise<string> => {
+    const a = normalizeAction(raw);
+    if (!decide(policyFromEnv({ SAP_WRITE: write }), a, await webguiAssessInFrame(f, a)).run) return "not run";
+    return webguiActInFrame(f, a).catch((e: Error) => `refused: ${e.message}`);
+  };
+
+  test("writing off: 8 and F8 (btn[8] Post), 12, Escape and F12 (btn[12] Cancel document) are refused, and nothing is pressed", async () => {
+    const p = await open();
+    for (const key of [8, "F8", 12, "Escape", "F12"]) expect([key, await run(p.mainFrame(), { do: "key", key }, "off")]).toEqual([key, "not run"]);
+    expect(await p.evaluate(() => (window as unknown as { hits: string[] }).hits)).toEqual([]);
+    await p.close();
+  });
+
+  test("writing on: F8 presses btn[8] by its id, as 8 does", async () => {
+    const p = await open();
+    // (The page is not Web GUI: nothing changes after the click, and the answer says so on its next line.)
+    expect((await run(p.mainFrame(), { do: "key", key: "F8" }, "on")).split("\n")[0]).toBe('key F8 (pressed wnd[1]/tbar[0]/btn[8] "Post")');
+    expect(await p.evaluate(() => (window as unknown as { hits: string[] }).hits)).toEqual(["post"]);
+    await p.close();
   });
 });

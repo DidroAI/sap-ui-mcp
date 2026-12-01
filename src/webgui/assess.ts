@@ -10,7 +10,9 @@
  *   Back, Exit, Cancel, F4, find, paging);
  * - its function key, from the tooltip ("Back (F3)");
  * - its function code (the standard functions of ALV grids: sort, filter...);
- * - its text, when the session's logon language is covered (core/words.ts);
+ * - its text, when the session's logon language is covered (core/words.ts)
+ *   and the text names no function that acts (safeText: print, run, copy...,
+ *   "close" with another word);
  * - its place: the Goto menu, a value help, a message popup, a report's
  *   selection screen, a screen that only displays an object (each rule below
  *   says why that place writes nothing).
@@ -26,9 +28,9 @@
  */
 import { menuSid, resolveId } from "../core/ids.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, safeCode, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
-import { vkey } from "./keys.js";
+import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText } from "./labels.js";
 
 /**
@@ -87,6 +89,8 @@ export interface FocusFacts {
   /** For "html" and "browser": is it a button or a link, and what does it say. */
   pressable?: boolean;
   text?: string;
+  /** For "html": a field of a form, which Enter submits (the browser presses the form's default button): that button's text, "" when the form has none. */
+  submits?: string;
 }
 
 // ---- the view, parsed ---------------------------------------------------------
@@ -190,6 +194,63 @@ const navigate = (reason: string): Assessment => ({ risk: "navigate", reason });
 const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
 /** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule. */
 const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
+
+/** The words of these rows of core/words.ts SAFE_WORDS, as regular expressions. */
+const wordsOf = (...means: string[]) =>
+  SAFE_WORDS.filter((r) => means.includes(r.means))
+    .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
+const PREVIEW_WORDS = wordsOf("preview", "print preview");
+/**
+ * A preview with the words that say what it previews: up to two words before
+ * it ("Print preview", "Header output preview"), a German compound
+ * ("Ausgabevorschau"), "de impresión" after it ("Vista previa de impresión").
+ * Without preview words it matches nothing.
+ */
+const PREVIEW_RE = PREVIEW_WORDS.length
+  ? new RegExp(`(?<![\\p{L}\\p{N}])((?:\\p{L}+[\\s-]+){0,2})\\p{L}*(?:${PREVIEW_WORDS.join("|")})((?:\\s+(?:of|for|de|del|du|des|d')\\s*(?:la\\s+|l')?\\p{L}+)?)(?![\\p{L}\\p{N}])`, "giu")
+  : /(?!)/g;
+/**
+ * The text without its previews: a word for a function that acts which only
+ * says what a preview shows ("Print preview") goes with it, any other stays
+ * ("Print without preview", "Preview and print", "Execute after preview").
+ */
+const outsidePreview = (text: string): string =>
+  text.replace(PREVIEW_RE, (_m: string, before: string, after: string) => {
+    const words = before.split(/[\s-]+/).filter(Boolean);
+    while (words.length && actWord(words[words.length - 1])) words.pop();
+    return ` ${words.join(" ")} ${actWord(after) ? "" : after} `;
+  });
+/** Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. */
+const actsIn = (text: string): string | undefined => actWord(outsidePreview(text));
+/** "Exit", "Close", "Schließen", "Cerrar", "Fermer": core/words.ts SAFE_WORDS "exit". */
+const EXIT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${wordsOf("exit").join("|") || "(?!)"})(?![\\p{L}\\p{N}])`, "giu");
+
+/**
+ * Does a safe word make this text safe (core/words.ts safeWord)? `true` when
+ * it does; the reason when the text holds a safe word and still does more;
+ * undefined when it holds none.
+ * - A word for a function that acts outweighs it (actWord): "Close Period",
+ *   "Print Overview", "Copy Details", "Execute Check". A preview shows what
+ *   would be printed or issued and issues nothing ("Print preview", "Header
+ *   output preview", "Ausgabevorschau"); an act beside it still counts
+ *   ("Preview and print").
+ * - "Close" leaves the screen alone; with another word it may close something
+ *   in SAP, a period or an order ("Close Posting Period", "Periode
+ *   schließen", "Cerrar período"), so that word must be safe too.
+ */
+function safeText(language: string | undefined, text: string): true | string | undefined {
+  const means = safeWord(language, text);
+  if (!means) return undefined;
+  const act = actsIn(text);
+  if (act) return `"${act}" names a function that acts beyond the screen`;
+  const exit = text.match(EXIT_RE)?.[0];
+  const rest = text.replace(EXIT_RE, " ");
+  if (exit && /[\p{L}\p{N}]/u.test(bareText(rest)) && !safeWord(language, rest)) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
+  return true;
+}
+/** A function whose safe word was outweighed (safeText): a commit that says why. */
+const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
 
 /** What one action is judged on: the windows of the full view, the screen's header, the menu entries. */
 interface Scene {
@@ -492,7 +553,8 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   }
   if (key !== undefined && SAFE_VKEYS.has(key)) return NAVIGATE;
   if (sc && SAFE_KEYS.has(sc)) return NAVIGATE;
-  if (safeWord(ctx.language, text)) return NAVIGATE;
+  const safe = safeText(ctx.language, text);
+  if (safe === true) return NAVIGATE;
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS:
   // VA0x's schedule lines and item conditions, ME2xN's item selection), in any mode.
   if (control && bodyButton(control) && itemViewButton(scene.program, sapName(control.id), text)) return navigate(`${named} moves to another view of the document`);
@@ -507,7 +569,8 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   const placed = languageCovered(ctx.language);
   if (placed && control && isValueHelp(win)) return navigate(`${named} of a value help`);
   if (placed && control && control.window === 0 && control.id.includes("/usr/") && isSelectionScreen(scene)) return navigate(`${named} of a selection screen`);
-  if (control && inGotoMenu(control, text, scene, ctx)) return navigate(`${named} is in the Goto menu`);
+  // A function named as one that acts, or whose safe word was outweighed (safeText), is held back here too.
+  if (control && !safe && !actsIn(text) && inGotoMenu(control, text, scene, ctx)) return navigate(`${named} is in the Goto menu`);
   // A button of the transaction on a screen that only displays (isDisplayScreen): its own toolbar or the
   // screen body, not the toolbar of a grid or a tree. A function named as one that acts (print, issue
   // output, start, execute...) is still held back.
@@ -517,7 +580,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
     const twin = mainTwin(text, scene);
     if (twin && displayButton(twin, twin.text, scene, ctx)) return navigate(`${named} repeats the button of a screen that only displays`);
   }
-  return notSafe(named);
+  return safe ? outweighed(named, safe) : notSafe(named);
 }
 
 function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, scene?: Scene): Assessment {
@@ -533,26 +596,34 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
     if (writes) return commit(`menu entry ${quote(entry.text)}: ${writes}`);
   }
   if (key && SAFE_KEYS.has(key)) return NAVIGATE;
-  if (safeWord(ctx.language, entry.text)) return NAVIGATE;
+  const safe = safeText(ctx.language, entry.text);
+  if (safe === true) return NAVIGATE;
   // "Settings > Layout > Change...": an entry of a list's layout menu changes how the list looks (layoutMenu).
   const parents = menus.filter((m) => entry.sid.startsWith(`${m.sid}/`)).map((m) => m.text);
   if (layoutMenu(ctx.language, ...parents) && !actWord(entry.text)) return navigate(`menu entry ${quote(entry.text)} is in the layout menu`);
-  // SAP's Goto menu moves between the screens of an object (isGotoMenu).
-  if (isGotoMenu(ctx.language, topMenuOf(entry, menus)?.text)) return navigate(`menu entry ${quote(entry.text)} is in the Goto menu`);
+  // SAP's Goto menu moves between the screens of an object (isGotoMenu); an entry named as a function that acts,
+  // or whose safe word was outweighed (safeText), is held back.
+  if (!safe && !actsIn(entry.text) && isGotoMenu(ctx.language, topMenuOf(entry, menus)?.text)) return navigate(`menu entry ${quote(entry.text)} is in the Goto menu`);
   // An entry of the transaction's own menus on a screen that only displays (isDisplayScreen), unless it is
   // named as a function that acts (Issue Output To, Print...). System and Help are the same everywhere.
   // The menus above it count too: "Flag for deletion > Immediately" is named by its parent.
   const path = [entry.text, ...menus.filter((m) => entry.sid.startsWith(`${m.sid}/`)).map((m) => m.text)];
   if (scene && inOwnMenu(entry, menus) && isDisplayScreen(scene, ctx) && !actWord(...path) && !commitWord(...path)) return navigate(`menu entry ${quote(entry.text)} on a screen that only displays`);
-  return notSafe(`menu entry ${quote(entry.text)}`);
+  return safe ? outweighed(`menu entry ${quote(entry.text)}`, safe) : notSafe(`menu entry ${quote(entry.text)}`);
 }
 
-/** Enter and Space press the control that has the focus: what would that do? Undefined when the focus is on nothing that can be pressed. */
-function assessFocus(scene: Scene, ctx: AssessContext, what: string): Assessment | undefined {
+/** Enter and Space (`key`) press the control that has the focus: what would that do? Undefined when the focus is on nothing that can be pressed. */
+function assessFocus(scene: Scene, ctx: AssessContext, what: string, key: string): Assessment | undefined {
   const { windows, menus } = scene;
   const f = ctx.focus;
   if (!f) return undefined;
   if (f.type === "html" || f.type === "browser") {
+    // Enter in a field of a form of an HTML viewer submits the form: the browser presses its default button.
+    if (key === "ENTER" && f.submits !== undefined) {
+      if (!f.submits) return commit(`${what} in a field of a form of the HTML viewer would submit that form, which has no button that says what it does`);
+      const a = assessFunction(`${what} would submit a form of the HTML viewer with its button`, f.submits, undefined, scene, ctx);
+      if (a.risk === "commit") return a;
+    }
     if (!f.pressable) return undefined;
     const a = assessFunction(`${what} would press`, f.text ?? "", undefined, scene, ctx);
     return a.risk === "commit" ? a : undefined;
@@ -596,13 +667,13 @@ export interface PopupKey {
 function popupButtonIn(windows: ViewWindow[], key: number | string, focusSid?: string): PopupKey | undefined {
   const top = topOf(windows);
   if (!top || top.number === 0) return undefined;
-  let k: string;
   try {
-    k = vkey(key);
+    vkey(key);
   } catch {
     return undefined;
   }
-  const n = typeof key === "number" ? key : k === "Enter" ? 0 : undefined;
+  // By its number also when the key is spelled: "F8" is btn[8], "Escape" and "F12" are btn[12].
+  const n = vkeyNumber(key);
   if (n === undefined) return undefined;
   const bar = top.controls.find((c) => c.kind === "button" && new RegExp(`^wnd\\[${top.number}\\]/tbar\\[[01]\\]/btn\\[${n}\\]$`).test(c.id));
   if (bar) return { control: bar, window: top, asksDefault: false };
@@ -660,7 +731,7 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
     }
   }
   if (PRESS_KEYS.has(name)) {
-    const pressed = assessFocus(scene, ctx, what);
+    const pressed = assessFocus(scene, ctx, what, name);
     if (pressed) return pressed;
     // Space on a field types a blank, on a checkbox ticks it; with the focus unknown it cannot be ruled safe.
     if (name === "SPACE") return ctx.focus ? NAVIGATE : commit(`${what} presses whatever has the focus, and the server could not read the focus`);
@@ -671,8 +742,8 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
     if (asked) return (endsLogon(asked) ? closes : commit)(`${what} (Enter) answers the popup ${quote(asked)}`);
   }
   // What the key does here: the button or the menu entry that carries it, by its shortcut or, on the main
-  // window, by its id (btn[N] is bound to virtual key N).
-  const n = typeof raw === "number" ? raw : undefined;
+  // window, by its id (btn[N] is bound to virtual key N, whether the key is given as 8 or as "F8").
+  const n = vkeyNumber(raw);
   const button = windows
     .filter((w) => w.number === top)
     .flatMap((w) => w.controls)
@@ -801,6 +872,9 @@ export function assessAction(action: Action, view: string, menus: MenuEntry[], c
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "select" || action.do === "check" || action.do === "focus"))
         return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
+      // A click on an HTML viewer itself lands on whatever its page shows in the middle: a button, a link, Log off.
+      // The reader refuses it (reader.ts `viewerClick`); the viewer's elements are pressed by their own ids.
+      if (acts && control.kind === "html-viewer") return commit(`${action.do} on the HTML viewer ${control.id} would click whatever its page shows in the middle: press one of its elements by its html[n] id`);
       // A double-click is F2 to SAP (sendsF2): what F2 does on this screen counts first, as for {"do":"key","key":2}.
       const f2 = doubleClick(action, control, scene, ctx);
       if (f2) return f2;
