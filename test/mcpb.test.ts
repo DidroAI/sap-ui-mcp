@@ -125,3 +125,17 @@ describe("Claude Desktop extension manifest", () => {
     expect(p.blockTcodes).toEqual(["SE38"]);
   });
 });
+
+describe("what the release ships and runs", () => {
+  test("the npm package leaves out the docs site's build (docs/.vitepress/dist holds built .md pages)", () => {
+    expect(pkg.files).toContain("docs/**/*.md");
+    expect(pkg.files).toContain("!docs/.vitepress/**");
+  });
+
+  test("the publishing job installs npm at an exact version", () => {
+    const release = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+    const installs = [...release.matchAll(/npm install -g npm@(\S+)/g)].map((m) => m[1]);
+    expect(installs.length).toBeGreaterThan(0);
+    for (const v of installs) expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+});
