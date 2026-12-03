@@ -192,6 +192,9 @@ export class ClassicState {
   private deep = 0;
   /** The names of the chain, shared by what is placed in it until it changes. */
   private named: string[] | undefined;
+  /** A number for each chain of names met since the last window start (chainKey), by names array and by the names joined. */
+  private keys = new WeakMap<string[], number>();
+  private chains = new Map<string, number>();
   private last: DiagElement | undefined;
   private build: TableBuild | undefined;
   /** The windows as they were before the last window start: a popup sent again as an update finds itself there. */
@@ -208,7 +211,7 @@ export class ClassicState {
    * the list by row, the names of the control areas. Without them each item would visit all a window holds.
    */
   private placed: { of: DiagElement[]; at: Map<string, DiagElement[]> } | undefined;
-  private moving: Map<string, Map<number, DiagElement[]>> | undefined;
+  private moving: Map<number, Map<number, DiagElement[]>> | undefined;
   private listRows: { of: DiagListRow[]; at: Map<number, DiagListRow> } | undefined;
   private containerNames: { of: DiagContainer[]; names: Set<string> } | undefined;
   private listPos: { row: number; col: number } | undefined;
@@ -271,12 +274,31 @@ export class ClassicState {
     return this.named;
   }
 
+  /**
+   * The chain of names `path` as a number, the same for the same names: joined once for each names array, the
+   * join taken from the budget. Undefined when it is spent.
+   */
+  private chainKey(path: string[], what: string): number | undefined {
+    let key = this.keys.get(path);
+    if (key !== undefined) return key;
+    let length = path.length;
+    for (const name of path) length += name.length;
+    if (!this.take(Math.ceil(length / 64), what)) return undefined;
+    const joined = path.join(">");
+    key = this.chains.get(joined);
+    if (key === undefined) this.chains.set(joined, (key = this.chains.size));
+    this.keys.set(path, key);
+    return key;
+  }
+
   /** An area more in the chain; past MAX_DEPTH it is counted, not followed. */
   private enter(level: Level): void {
-    this.named = undefined;
     if (this.deep || this.path.length >= MAX_DEPTH) {
       if (!this.deep++) this.note(`areas nested more than ${MAX_DEPTH} deep: what they hold not read`);
-    } else this.path.push(level);
+    } else {
+      this.path.push(level);
+      this.named = undefined;
+    }
   }
 
   /** The chain is emptied. */
@@ -525,6 +547,8 @@ export class ClassicState {
     // sent again stays as it was. Seen in a capture: VA03's first screen after "not in the database".
     this.carried = new Set();
     this.moving = undefined;
+    this.keys = new WeakMap();
+    this.chains.clear();
     // Byte 6 without 0x01 on a popup (0x10): the same, for the popup (XD01's initial popup after SAP GUI's type-ahead call).
     // What is kept is copied: from the budget.
     if (
@@ -925,7 +949,10 @@ export class ClassicState {
     const o = this.origin();
     const path = this.names();
     // An update after a container scrolled on its own (XD01's address tab): what is kept of it moves with it.
-    if (this.carried.size && !this.moveCarried(w, o, path.join(">"))) return;
+    if (this.carried.size) {
+      const key = this.chainKey(path, "element list");
+      if (key === undefined || !this.moveCarried(w, o, key)) return;
+    }
     let strip = tabs ? w.tabstrips[w.tabstrips.length - 1] : undefined;
     if (tabs && (!strip || this.carried.has(strip))) {
       strip = this.newTabstrip();
@@ -1033,20 +1060,22 @@ export class ClassicState {
    * now. They are grouped by chain and origin row when first needed (each visited once); each one moved is
    * taken from the budget. False when the budget is spent.
    */
-  private moveCarried(w: WindowState, o: ReturnType<ClassicState["origin"]>, key: string): boolean {
+  private moveCarried(w: WindowState, o: ReturnType<ClassicState["origin"]>, key: number): boolean {
     if (!this.moving) {
       if (!this.take(w.elements.length, "element list")) return false;
-      this.moving = new Map();
+      const moving = new Map<number, Map<number, DiagElement[]>>();
       for (const x of w.elements) {
         const was = this.origins.get(x);
         if (!this.carried.has(x) || this.replaced.has(x) || was === undefined) continue;
-        const k = x.path.join(">");
-        let rows = this.moving.get(k);
-        if (!rows) this.moving.set(k, (rows = new Map()));
+        const k = this.chainKey(x.path, "element list");
+        if (k === undefined) return false;
+        let rows = moving.get(k);
+        if (!rows) moving.set(k, (rows = new Map()));
         const list = rows.get(was);
         if (list) list.push(x);
         else rows.set(was, [x]);
       }
+      this.moving = moving;
     }
     const rows = this.moving.get(key);
     if (!rows) return true;
@@ -1175,6 +1204,8 @@ export class ClassicState {
     this.carried.clear();
     this.replaced.clear();
     this.moving = undefined;
+    this.keys = new WeakMap();
+    this.chains.clear();
   }
 
   private newTabstrip(): DiagTabstrip {
