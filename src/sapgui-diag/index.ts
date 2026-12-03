@@ -1227,12 +1227,11 @@ export class DiagDriver implements Driver {
     }
     s = this.screen();
     // Something SAP greys out is refused before any input.
-    if (/^(press|click|dblclick|select|f4|check|key|okcode)$/.test(action.do)) {
+    if (/^(press|click|dblclick|select|f4|check|key)$/.test(action.do)) {
       const grey = greyedRefusal(s, action, resolveTarget(s, action));
       if (grey) throw new ActionError(grey);
     }
     const o = waitOptions(action, this.shared.env, MAX_TIMEOUT_MS);
-    const has = (v: unknown) => v !== undefined && v !== null && v !== "";
     // Without a choice, a dropdown only says what it can: no window is needed.
     const absent = (v: unknown) => v === undefined || v === null;
     if (action.do === "combo" && absent(action.key) && absent(action.value)) return planCombo(s, action, NO_GEOMETRY, await this.entriesOf(s, action.id)).note;
