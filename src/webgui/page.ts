@@ -190,7 +190,6 @@ export function extractLook(limits: {
   }
   /** The name of a field: its label, else the label of its SAP name, else "". */
   const nameOf = (el: Element, sid: string) => labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? "";
-  const usedLabels = new Set<string>();
 
   // SAP's message popup (a message shown in a window of its own): an icon label says its type, and the
   // text is cut over the labels MESSTXT1, MESSTXT2... The view gives it as the status bar's message is
@@ -361,7 +360,6 @@ export function extractLook(limits: {
           }
         }
         const lab = nameOf(el, sid) || (tip ? "" : colTitle);
-        if (lab) usedLabels.add(el.id);
         const described = describedBy.get(el.id);
         const ro = fieldLocked(el);
         // A password is never written out, whatever type SAP gives the field.
@@ -1172,7 +1170,7 @@ export function extractViewer(a: { start: number; text: number }): {
     const lab =
       norm(
         el.id
-          ? document.querySelector(`label[for="${el.id}"]`)?.textContent
+          ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent
           : "",
       ) ||
       norm(el.getAttribute("title")) ||

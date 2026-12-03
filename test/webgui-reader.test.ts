@@ -221,6 +221,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     expect(await refusal(webguiActInFrame(f, { do: "check", id: "btnBT_DEL", value: true }))).toContain("not a checkbox");
     expect(await refusal(webguiActInFrame(f, { do: "combo", id: "btnBT_DEL", key: "A" }))).toContain("not a dropdown");
     expect(await refusal(webguiActInFrame(f, { do: "f4", id: "btnBT_DEL" }))).toContain("value help works on fields");
+    expect(await refusal(webguiActInFrame(f, { do: "click", id: "btnBT_DEL" }))).toBe('Web GUI does not take "click" on wnd[0]/usr/btnBT_DEL: use "press" for a button, "select" for a tab, a radio button or a menu entry.');
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "tabpT\\02", value: "x" }))).toContain("not a field");
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "html[3]", value: " " }))).toContain("not a field");
     const w = await page.evaluate(() => {
@@ -338,6 +339,15 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     expect(await guarded(f, { do: "focus", id: "html[4]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[4]");
     expect(await guarded(f, enter)).toStartWith("key Enter");
     expect(await counted(p)).toBe('{"found":1}');
+    await p.close();
+  });
+
+  test("an element of an HTML viewer whose id holds a quote is read: the view is not blanked", async () => {
+    const p = await browser.newPage();
+    await p.setContent(viewerPage("<label for='q&quot;1'>Quantity</label><input id='q&quot;1'><a href='#x'>Show details</a>"));
+    const view = (await webguiLookInFrame(p.mainFrame(), false)) ?? "";
+    expect(view).toContain('html[1]  field  Quantity = ""  (edit)');
+    expect(view).toContain("html[2]  link  Show details");
     await p.close();
   });
 

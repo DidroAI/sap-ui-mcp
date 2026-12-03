@@ -37,9 +37,8 @@ import { clickClientButton, extractFacts, extractMenus, markControl, markRow, ma
 import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
-export { setRefusal } from "./controls.js";
-export { LOCAL_KEY, nothingSent, vkey } from "./keys.js";
-export { focusOf, LOGGED_OFF, loggedOff, look, resolveIn } from "./screen.js";
+export { nothingSent, vkey } from "./keys.js";
+export { look } from "./screen.js";
 
 /**
  * Classifies an action from the screen as it is now: the full view, the menu
@@ -435,7 +434,6 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         const view = await freshView(session);
         const hit = popupButton(view, raw, (await focusOf(session))?.sid);
         const label = (c: { id: string; text: string }) => `${c.id} "${clean(c.text)}"`;
-        if (hit?.control && /^wnd\[\d+\]\/close$/.test(hit.control.id) && (await closeWindow(session))) return `key ${k} (pressed ${label(hit.control)})`;
         if (hit?.control) {
           await clickForRoundtrip(session, hit.control.id);
           return `key ${k} (pressed ${label(hit.control)})`;
@@ -705,7 +703,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       return done;
     }
     default:
-      throw new ActionError(`unknown action ${a.do}`);
+      // Web GUI takes "press" for a button (docs/reference/actions.md); "click" only on an HTML viewer's element.
+      throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: use "press" for a button, "select" for a tab, a radio button or a menu entry.` : `unknown action ${a.do}`);
   }
 }
 
