@@ -79,7 +79,7 @@ export type Risk = "read" | "navigate" | "commit";
 
 export interface Assessment {
   risk: Risk;
-  /** Why, in a few words a user can confirm: 'button "Save (Ctrl+S)"', "okcode /11". */
+  /** Why, in a few words a user can check: 'button "Save (Ctrl+S)"', "okcode /11". */
   reason: string;
   /**
    * The action ends SAP sessions or the whole logon (/nex, /nend, /i, Log Off
