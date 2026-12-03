@@ -13,16 +13,27 @@ export type CheckJob = { task: "static"; code: string } | { task: "types"; code:
 const workerUrl = new URL(import.meta.url.endsWith(".ts") ? "./workflow-types-worker.ts" : "./workflow-types-worker.js", import.meta.url);
 let previous: Promise<void> = Promise.resolve();
 
-function check<T>(job: CheckJob): Promise<T> {
+/** How long one check may take; a worker still running then is stopped. */
+const CHECK_MS = 60_000;
+
+/** Runs one job in a new worker (`url`: the checker; tests give their own). */
+export function check<T>(job: CheckJob, ms = CHECK_MS, url: URL = workerUrl): Promise<T> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(workerUrl, { workerData: job, execArgv: [] });
+    const worker = new Worker(url, { workerData: job, execArgv: [] });
     let result: T | undefined;
     let failure: unknown;
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      void worker.terminate();
+    }, ms);
     worker.once("message", (answer: T) => { result = answer; });
     worker.once("error", error => { failure = error; });
     worker.once("exit", status => {
+      clearTimeout(timer);
       if (failure) reject(failure);
-      else if (status === 0 && result) resolve(result);
+      else if (result && (status === 0 || late)) resolve(result);
+      else if (late) reject(new Error(`The workflow checker took more than ${Math.round(ms / 1000)} s and was stopped. Retry, or make the code shorter; nothing was saved or run.`));
       else reject(new Error(`The workflow checker exited without a result (status ${status}). Retry; nothing was saved or run.`));
     });
   });

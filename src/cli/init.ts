@@ -98,10 +98,14 @@ test("SU3 shows my user", async ({ sap }) => {
 
 const SKILL_OF: Partial<Record<Client, SkillTarget>> = { "claude-code": "claude", codex: "codex", cursor: "cursor" };
 
-/** Skill targets for the chosen clients; Claude Code's project skills when none has any. */
+/**
+ * Project skill targets for the chosen clients. The other clients get theirs from setup (in the
+ * folder each reads, e.g. ~/.agents/skills for Windsurf), not Claude Code's. No client chosen:
+ * Claude Code's project skills.
+ */
 export function skillTargets(clients: Client[]): SkillTarget[] {
-  const t = [...new Set(clients.map((c) => SKILL_OF[c]).filter((x): x is SkillTarget => !!x))];
-  return t.length ? t : ["claude"];
+  if (!clients.length) return ["claude"];
+  return [...new Set(clients.map((c) => SKILL_OF[c]).filter((x): x is SkillTarget => !!x))];
 }
 
 function list<T extends string>(answer: string, allowed: readonly T[], fallback: T[]): T[] {
@@ -154,11 +158,12 @@ export async function init(opts: InitOptions = {}): Promise<InitResult> {
   write(join(cwd, "sap.config.ts"), configFile(answers));
   write(join(cwd, "sap-tests", "example.sap.ts"), exampleTest(answers.surfaces[0] ?? "webgui"));
 
-  const skills = installSkills({ targets: skillTargets(answers.clients), dryRun, cwd, home, env, root: opts.skillsRoot, overwrite: !!opts.force });
-  lines.push(...skills.lines);
+  const targets = skillTargets(answers.clients);
+  if (targets.length) lines.push(...installSkills({ targets, dryRun, cwd, home, env, root: opts.skillsRoot, overwrite: !!opts.force }).lines);
 
   if (answers.clients.length) {
-    const r = setup({ dryRun, only: answers.clients, cwd, onPath: opts.onPath, verbose: true }, env, platform, home);
+    // Setup installs the skills too, where each chosen client reads them.
+    const r = setup({ dryRun, only: answers.clients, cwd, onPath: opts.onPath, verbose: true, skillsRoot: opts.skillsRoot }, env, platform, home);
     lines.push(...r.lines.filter((l) => /^[✓✗•–] /.test(l)));
   } else lines.push("– MCP clients: none chosen (run npx -y sap-ui-automation setup later)");
 

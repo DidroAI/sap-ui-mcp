@@ -92,7 +92,7 @@ function stepHtml(s: Step, n: number, prevScreen: string | undefined, shot: stri
   }
   const outcome = run ? `<span class="badge out-${esc(run.outcome)}">${esc(run.outcome)}</span>` : "";
   const st = s.after?.status;
-  const status = st ? `<div class="status st-${STATUS[st.type ?? ""] ?? "none"}"><b>${esc(st.type ?? "")}</b> ${esc(st.text)}</div>` : "";
+  const status = st ? `<div class="status st-${st.type && Object.hasOwn(STATUS, st.type) ? STATUS[st.type] : "none"}"><b>${esc(st.type ?? "")}</b> ${esc(st.text)}</div>` : "";
   const list = (cls: string, items: string[]) => (items.length ? `<ul class="${cls}">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
   const checks = list("checks", [
     ...(s.expect ?? []).map((c) => `expect ${c.check}${c.id ? ` ${c.label ?? c.id}` : ""} ${c.op} "${c.value}"`),

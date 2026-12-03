@@ -37,6 +37,7 @@ describe("extension install and uninstall", () => {
     expect(await run("install", to)).toBe(0);
     expect(readFileSync(join(to, "manifest.json"), "utf8")).toBe(readFileSync(join(bundledExtensionDir(), "manifest.json"), "utf8"));
     expect(existsSync(join(to, "STORE.md"))).toBe(false);
+    expect(existsSync(join(to, "REVIEW.md"))).toBe(false);
     // A file an older version had goes away on the next install.
     writeFileSync(join(to, "old.js"), "");
     expect(await run("install", to)).toBe(0);

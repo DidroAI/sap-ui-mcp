@@ -344,8 +344,9 @@ export function writeAnswer(dir: string, tag: string, ext: string, data: string 
       throw e;
     }
     try {
-      if (typeof data === "string") writeSync(fd, data);
-      else writeSync(fd, data);
+      // One writeSync may write less than asked (a large PNG): write the rest until none is left.
+      const bytes = typeof data === "string" ? Buffer.from(data) : data;
+      for (let at = 0; at < bytes.length; ) at += writeSync(fd, bytes, at, bytes.length - at);
     } finally {
       closeSync(fd);
     }

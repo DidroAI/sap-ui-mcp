@@ -78,9 +78,6 @@ const declared = (n: Node): boolean => {
   return false;
 };
 
-/** The problems of the code's imports, names and line breaks; empty when it passes. */
-export const staticProblems = (src: string): string[] => staticFacts(src).problems;
-
 /** The static checks, and the places the run copy may change. */
 export function staticFacts(src: string): StaticFacts {
   if (src.length > MAX_CODE) return { problems: [`the code is ${src.length} characters; at most ${MAX_CODE}`], imports: [], vars: [] };
