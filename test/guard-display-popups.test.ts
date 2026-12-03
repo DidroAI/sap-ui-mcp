@@ -120,8 +120,8 @@ describe("Web GUI: MM03's Select View(s) popup runs with writing off", () => {
   });
   test("in a language the words do not cover, the display rule does not hold", () => {
     expect(web({ do: "press", id: "wnd[1]/tbar[0]/btn[7]" }, MM03_VIEWS, "JA")).toBe("commit");
-    // Continue and Enter are safe by their key in every language.
-    expect(web({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, MM03_VIEWS, "JA")).toBe("navigate");
+    // Where the words are not covered, only Back, Exit and Cancel decide by their key: Continue (Enter) is a write.
+    expect(web({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, MM03_VIEWS, "JA")).toBe("commit");
   });
 });
 
