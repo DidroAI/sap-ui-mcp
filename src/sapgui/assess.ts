@@ -436,6 +436,16 @@ function assessOkcode(screen: Screen, value: unknown): Assessment {
   const v = String(value ?? "").trim();
   const how = `okcode ${v}`;
   const k = okcodeKind(v);
+  const own = okcodeOwn(screen, k, how);
+  // The host sends an okcode with Enter (host-lib.ps1 Op-Act). With a popup open that Enter may answer the
+  // popup ("Save the changes?" Yes, "Log off?" Yes): what Enter does there counts too.
+  const active = screen.activeWindow;
+  if (k.kind === "empty" || k.kind === "key" || !active || active === "wnd[0]" || own.risk === "commit") return own;
+  const enter = assessKey(screen, active, 0, `${how} (sent with Enter) with the popup ${active} open`);
+  return enter.risk === "commit" ? enter : own;
+}
+
+function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string): Assessment {
   switch (k.kind) {
     case "empty":
       return okcodeKey(screen, 0, how);

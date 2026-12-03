@@ -427,6 +427,18 @@ describe("SAP GUI: round-2 verification, log-off popups", () => {
     expect(assess(s, { do: "okcode", value: "/0" })).toMatchObject({ risk: "commit", closes: true });
     expect(assess(s, { do: "okcode", value: "/12" }).risk).toBe("navigate");
   });
+  test("any okcode is sent with Enter: with a popup open, what Enter does there counts", () => {
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    for (const value of ["/nVA03", "/n", "BACK", "&ETA"]) {
+      const a = assess(screen("ask"), { do: "okcode", value });
+      expect([value, a.risk, decide(off, { do: "okcode", value }, a).run]).toEqual([value, "commit", false]);
+    }
+    const logoff = on("Confirm", "Do you want to log off?");
+    for (const value of ["/nVA03", "BACK"]) {
+      const a = assess(logoff, { do: "okcode", value });
+      expect([value, a.risk, a.closes, decide(policyFromEnv({}), { do: "okcode", value }, a).run]).toEqual([value, "commit", true, false]);
+    }
+  });
   test("F1 and F4 on a log-off popup are help, not an answer", () => {
     const s = on("Confirm", "Do you want to log off?");
     expect(assess(s, { do: "key", key: 1 }).risk).toBe("read");
