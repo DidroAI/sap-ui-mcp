@@ -554,12 +554,21 @@ export function languageCovered(raw: string | undefined | null): boolean {
  * the session's language is not covered by SAFE_WORDS.
  */
 export function safeWord(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
+  // A function that acts outweighs a safe word ("Show and Assign", "Exe. Check", "Print Overview"); a
+  // preview's own words aside ("Print preview", "Header output preview").
+  if (texts.flatMap(readings).some((t) => actWord(withoutPreviews(t)))) return undefined;
+  return safeMeaning(language, ...texts);
+}
+
+/**
+ * The safe word a text holds, before any act word in it is weighed: for a
+ * caller that weighs act words itself and says which one outweighed the safe
+ * word (core/safe-text.ts, Web GUI). Anyone else uses safeWord.
+ */
+export function safeMeaning(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
   if (!languageCovered(language)) return undefined;
   if (commitWord(...texts)) return undefined;
   const all = texts.flatMap(readings);
-  // A function that acts outweighs a safe word ("Show and Assign", "Exe. Check", "Print Overview"); a
-  // preview's own words aside ("Print preview", "Header output preview").
-  if (all.some((t) => actWord(withoutPreviews(t)))) return undefined;
   for (const t of all) {
     for (const { means, re } of SAFE_RE) {
       if (re.test(t)) return means;

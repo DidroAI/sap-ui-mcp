@@ -13,7 +13,7 @@
  * - Only a key in parentheses is taken off a label ("Display   (F7)"). Other
  *   text in parentheses is read with the rest: a tooltip there counts.
  */
-import { actWord, SAFE_WORDS, safeWord } from "./words.js";
+import { actWord, plainText, SAFE_WORDS, safeMeaning, safeWord } from "./words.js";
 
 const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -122,7 +122,15 @@ function closesView(text: string): boolean {
  */
 export function safeText(language: string | undefined | null, text: string | undefined): true | string | undefined {
   const t = withoutShortcut(text);
-  if (!t || !safeWord(language, t)) return undefined;
+  if (!t) return undefined;
+  // SAP's "&" may mark a mnemonic ("Ca&ncel") or join two functions ("Details&Assign"): every reading is
+  // judged, and a reason from any of them wins.
+  const judged = (t.includes("&") ? [plainText(t), t.replace(/&/g, " ")] : [t]).map((r) => safeReading(language, clean(r)));
+  return judged.find((r): r is string => typeof r === "string") ?? (judged.includes(true) ? true : undefined);
+}
+
+function safeReading(language: string | undefined | null, t: string): true | string | undefined {
+  if (!t || !safeMeaning(language, t)) return undefined;
   const act = actsIn(t);
   if (act) return `"${act}" names a function that acts beyond the screen`;
   EXIT_RE.lastIndex = 0;
