@@ -31,7 +31,7 @@ const scope: Scope = { patterns: [SAP, "http://*.corp.example:8000/sap/*"], paus
 
 describe("commands", () => {
   test("browser-wide and other-tab methods are denied; the Storage domain only for its origin methods", () => {
-    for (const m of ["Target.createTarget", "Browser.close", "Network.getAllCookies", "Fetch.enable", "CacheStorage.requestEntries", "IO.read", "Storage.getCookies", "Storage.setSharedStorageEntry"]) {
+    for (const m of ["Target.createTarget", "Browser.close", "Network.getAllCookies", "Fetch.enable", "CacheStorage.requestEntries", "IO.read", "Storage.getCookies", "Storage.setSharedStorageEntry", "Page.getNavigationHistory", "DOM.setFileInputFiles"]) {
       expect(p.methodDenied(m)).toBe(`${m} is not available through the extension`);
     }
     for (const m of ["Page.navigate", "Runtime.evaluate", "Network.getCookies", "Storage.getStorageKeyForFrame", "Storage.clearDataForOrigin"]) expect(p.methodDenied(m)).toBeNull();

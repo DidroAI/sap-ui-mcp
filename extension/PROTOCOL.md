@@ -361,6 +361,10 @@ refuses what would reach beyond the shared sites:
   gets a synthetic `Network.loadingFailed` (`net::ERR_BLOCKED_BY_CLIENT`).
   Playwright features built on these (`route()`, `httpCredentials`, PDF/trace
   streams) do not work through the extension; the server uses none of them.
+- **History and local files:** `Page.getNavigationHistory` (the tab's earlier
+  addresses, other sites' among them) and `DOM.setFileInputFiles` (puts local
+  files in a page's file field). Playwright's `goBack()`/`goForward()` and
+  `setInputFiles()` need them; the server uses none of them.
 
 Known gap: a frame of another origin of the same site (e.g.
 `other.sap.example.com` inside `sap.example.com`) runs in the tab's own

@@ -1,4 +1,4 @@
-// Pairing code helpers, shared by the service worker and the popup.
+// Pairing code helpers, shared by the service worker and the side panel.
 
 // PROTOCOL.md: uppercase, Crockford look-alikes mapped (I, L -> 1, O -> 0),
 // everything outside [0-9A-Z] removed. The HMAC key is the UTF-8 of this.

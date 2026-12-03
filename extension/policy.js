@@ -34,6 +34,10 @@ export const DENIED_METHODS = new Set([
   "Network.takeResponseBodyForInterceptionAsStream",
   "Network.replayXHR",
   "IO.read",
+  // The tab's earlier addresses, sites not shared among them (tokens in their URLs).
+  "Page.getNavigationHistory",
+  // Puts the user's local files into a page's file field; Web GUI and Fiori need none.
+  "DOM.setFileInputFiles",
 ]);
 // Browser.* is browser-wide (permissions, downloads, windows, closing it): Chrome
 // refuses it on a tab session today, and it stays refused here if that changes.

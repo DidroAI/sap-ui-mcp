@@ -102,11 +102,16 @@ const secretTool = {
 // DPAPI: the file can be decrypted only by this Windows user on this machine. Passwords go through stdin.
 const dpapiFile = (id) => win32.join(configDir(), "secrets", `${id}.dpapi`);
 const PS = ["-NoProfile", "-NonInteractive", "-Command"];
+// Windows PowerShell 5.1 by its full path, as src/sapgui/host.ts (powershellExe): not whatever is first on PATH.
+export function powershellExe(env = process.env) {
+  const root = env.SystemRoot ?? env.windir;
+  return root ? win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : "powershell.exe";
+}
 const dpapi = {
   name: "Windows (DPAPI)",
   available: () => process.platform === "win32",
   set(id, value) {
-    const r = run("powershell.exe", [...PS, "$s = [Console]::In.ReadToEnd(); ConvertTo-SecureString -String $s -AsPlainText -Force | ConvertFrom-SecureString"], value);
+    const r = run(powershellExe(), [...PS, "$s = [Console]::In.ReadToEnd(); ConvertTo-SecureString -String $s -AsPlainText -Force | ConvertFrom-SecureString"], value);
     if (r.status !== 0 || !r.stdout.trim()) throw new Error("Windows could not protect the password");
     mkdirSync(win32.dirname(dpapiFile(id)), { recursive: true });
     writeFileSync(dpapiFile(id), r.stdout.trim());
@@ -114,7 +119,7 @@ const dpapi = {
   get(id) {
     if (!existsSync(dpapiFile(id))) return null;
     const blob = readFileSync(dpapiFile(id), "utf8").trim();
-    const r = run("powershell.exe", [...PS, "$b = [Console]::In.ReadToEnd().Trim(); $p = ConvertTo-SecureString -String $b; [Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p)))"], blob);
+    const r = run(powershellExe(), [...PS, "$b = [Console]::In.ReadToEnd().Trim(); $p = ConvertTo-SecureString -String $b; [Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p)))"], blob);
     return r.status === 0 ? r.stdout : null;
   },
   delete(id) {
