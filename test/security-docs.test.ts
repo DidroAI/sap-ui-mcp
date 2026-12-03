@@ -17,3 +17,14 @@ describe("the security pages on the DIAG router", () => {
       expect(text).toContain("Give each user their own `SAP_DIAG_PORT` and SAP Logon entry, or use `SAP_GUI_METHOD=scripting`.");
     });
 });
+
+describe("the security pages on network reader writes", () => {
+  for (const [name, text] of pages)
+    test(`${name}: they ran on test systems, not "not tried"`, () => {
+      expect(text).not.toContain("Not tried live yet");
+      expect(text).not.toContain("Not tried on a live system yet");
+      expect(text).toContain(
+        "Network reader writes ran on test systems only:** 26 ECC and 12 S/4HANA business processes with writes allowed, on one test system each (25 and 26 November 2026), none on a production system",
+      );
+    });
+});
