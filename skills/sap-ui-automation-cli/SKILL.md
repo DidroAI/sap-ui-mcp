@@ -103,7 +103,7 @@ Everything else is JSON:
 {"do":"f4","id":"..."}                              value help
 {"do":"grid","id":"...","row":0,"col":"VBELN","how":"double|select|cell"}
 {"do":"tree","id":"...","node":"<key>","how":"double|select|expand|collapse"}
-{"do":"toolbar","id":"...","button":"<id>"}
+{"do":"toolbar","id":"...","button":"<id>"}         <id> is the {id} on that grid's toolbar line
 {"do":"scroll","id":"...","to":120}                 a row from 0, or next/prev/first/last
 {"do":"open","app":"#SalesOrder-manage"}            Fiori: a launchpad app by its intent
 ```

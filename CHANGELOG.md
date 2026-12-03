@@ -146,6 +146,8 @@ change the tools or the view format.
 
 ### Added
 
+- SAP GUI for Windows: an ALV grid's own toolbar buttons are listed on the
+  grid, each with the id to press.
 - Guide: [Coming from Playwright](docs/guides/from-playwright.md) maps
   Playwright Test's config, fixtures, locators, actions, waits, assertions,
   codegen, traces and CI to the runner and SDK, shows a VA03 test before and

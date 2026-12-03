@@ -291,3 +291,28 @@ describe("sapgui: rows of a list that has no scrollbar (MI24, live 2026-11-25)",
     expect(acts).toEqual([]);
   });
 });
+
+describe("sapgui: an ALV grid's toolbar", () => {
+  const G = "wnd[0]/usr/cntlITEM_ALV/shellcont/shell";
+  const screen = one([
+    {
+      id: G,
+      type: "GuiShell",
+      name: "shell",
+      sub: "GridView",
+      grid: { cols: ["POSNR"], titles: ["Item"], rowCount: 1, rows: [["10"]], first: 0 },
+      buttons: [
+        { id: "ITEM_CREATE", text: "", tip: "Create New Item", type: "Button" },
+        { id: "&MB_FILTER", text: "", tip: "Filter", type: "ButtonAndMenu" },
+        { id: "&MB_EXPORT", text: "", tip: "Export", type: "Menu" },
+      ],
+    },
+  ]);
+  test("the grid's toolbar is a line on the grid", async () => {
+    const { d } = await on(screen);
+    const view = await d.look({ compact: false });
+    expect(view).toContain(`${G}  toolbar  Create New Item {ITEM_CREATE}, Filter {&MB_FILTER} (also a menu), Export {&MB_EXPORT} (menu)`);
+    const grid = await d.look({ compact: false, id: G });
+    expect(grid).toContain("Create New Item {ITEM_CREATE}");
+  });
+});
