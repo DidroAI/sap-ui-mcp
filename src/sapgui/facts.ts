@@ -32,7 +32,7 @@ export interface Control {
   scroll?: { position: number; maximum: number; pageSize: number };
   /** Menu bar: the menus' names. */
   menus?: string[];
-  /** GuiShell: GridView, Tree, TextEdit, Toolbar, HTMLViewer, ... */
+  /** GuiShell: GridView, Tree, TextEdit, Toolbar, AbapEditor, HTMLViewer, ... */
   sub?: string;
   /** `rows` are the rows from `first` on (the first row the grid shows; 0 when absent). */
   grid?: { cols: string[]; titles: string[]; rowCount: number; rows: string[][]; first?: number };
@@ -40,6 +40,11 @@ export interface Control {
   tree?: { shown: number; headers: string[]; nodes: TreeNode[]; first?: number };
   /** A toolbar's buttons, or an ALV grid's own toolbar; `type` as SAP GUI names it: Button, Menu, ButtonAndMenu, ... */
   buttons?: { id: string; text: string; tip: string; type?: string }[];
+  /**
+   * An ABAP editor's source, the visible window only. Lines are numbered from
+   * 1 (the editor's gutter): `lines[0]` is the text of line `first`.
+   */
+  editor?: { lineCount: number; first: number; last: number; cursorLine: number; cursorCol: number; lines: string[] };
   /** A shell that could not be read. */
   error?: string;
 }

@@ -28,7 +28,8 @@ mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, ...
 line. Checkbox states, tree nodes, ALV grid cells, table controls and
 popups, with what is behind them, are all part of the view. An ALV grid's
 own toolbar buttons are on the next line of that grid, each as text `{id}`.
-A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
+An ABAP editor is an `abap-editor` line, then its visible source as
+`line N:` with N from 1. A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
 explained in [Ids and handles](ids.md).
 
 ## Asking for a view
@@ -41,7 +42,7 @@ explained in [Ids and handles](ids.md).
 | `full: true` | every id, every column, each toolbar button and its key on a line of its own (larger) |
 | `diff: true` | only what changed since the view the agent got last |
 | `id` | one control, whole: all the entries of a dropdown, all the rows read of a grid, table, tree or list; `id: "mbar"` lists every menu entry |
-| `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0; the control is scrolled there (200 rows at most per call) |
+| `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0. An ABAP editor's lines are counted from 1, the same numbers as `line N:`. The control is scrolled there (200 rows at most per call) |
 | `id` and `cols: "VBELN,NETWR"` | only these columns of a grid or table control, by id or title; without `rows`, the first 50 rows |
 
 `sap_look` with an `id` reads one control and does not count as a view of

@@ -210,6 +210,22 @@ describe("SAP GUI: an ALV grid's own toolbar", () => {
   });
 });
 
+describe("SAP GUI: an ABAP editor line", () => {
+  const ED = "wnd[0]/usr/cntlEDITOR/shellcont/shell";
+  const editor = gui("SE38", "ABAP Editor", [
+    {
+      id: ED,
+      type: "GuiShell",
+      name: "shell",
+      sub: "AbapEditor",
+      editor: { lineCount: 3, first: 1, last: 3, cursorLine: 1, cursorCol: 1, lines: ["REPORT z.", "", "WRITE 'hi'."] },
+    },
+  ]);
+  test("set of one line changes input and is not a save", () => {
+    expect(risk(editor, { do: "set", id: ED, row: 2, value: "WRITE 'there'." })).toBe("navigate");
+  });
+});
+
 // ---- Web GUI: full views ----------------------------------------------------------------------
 
 const web = (action: Action, view: string): Risk => webAssess(action, view, [], { language: "EN" }).risk;

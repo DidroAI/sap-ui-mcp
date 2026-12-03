@@ -123,7 +123,7 @@ describe("sapgui: scrolling", () => {
   });
   test("a control that does not scroll says so", async () => {
     const d = await world().open();
-    expect(d.act({ do: "scroll", id: "cmbZHDR-COUNTRY", to: "next" })).rejects.toThrow('does not scroll: "scroll" works on a grid, a table control, a tree or a list');
+    expect(d.act({ do: "scroll", id: "cmbZHDR-COUNTRY", to: "next" })).rejects.toThrow('does not scroll: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor');
     expect(d.act({ do: "scroll", to: "next" })).rejects.toThrow('scroll needs "id": one of');
   });
   test("a grid row the grid does not have is an error with the grid's size", async () => {

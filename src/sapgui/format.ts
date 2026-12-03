@@ -9,7 +9,8 @@
  * with two spaces between the parts. Containers give no line. An ALV grid
  * gives its columns, then one indented line per row; a tree, one indented
  * line per node that is on show, with its key as {node <key>}; a text editor
- * its text; a toolbar, or an ALV grid's own toolbar, its buttons, each with its function
+ * its text; an ABAP editor its source, numbered from 1 as `line N:`; a
+ * toolbar, or an ALV grid's own toolbar, its buttons, each with its function
  * code as {<code>}. A password field never shows its content. The Web GUI
  * reader writes the same format, and core/compact.ts shortens both.
  */
@@ -71,6 +72,15 @@ function shellLines(c: Control): string[] {
     out.push(`${c.id}  text-editor  "${esc(c.text).slice(0, 2000)}"`);
   } else if (c.sub === "Toolbar") {
     if (c.buttons?.length) out.push(`${c.id}  toolbar  ${toolbarText(c.buttons)}`);
+  } else if (c.sub === "AbapEditor" && c.editor) {
+    const e = c.editor;
+    const shown = e.lines.length;
+    const from = shown ? e.first : 0;
+    const to = shown ? e.first + shown - 1 : 0;
+    const window = shown ? `lines ${from} to ${to}${e.lineCount > shown ? ` of ${e.lineCount}` : ""}` : "no lines";
+    out.push(`${c.id}  abap-editor  ${e.lineCount} lines, cursor ${e.cursorLine}:${e.cursorCol}; ${window}`);
+    e.lines.forEach((line, i) => out.push(`  line ${e.first + i}: ${String(line).replace(/\n/g, " ")}`));
+    if (e.lineCount > to) out.push(`  ... ${e.lineCount - to} more lines (shown: ${from} to ${to}; scroll for the others)`);
   } else if (c.sub === "HTMLViewer") {
     out.push(`${c.id}  html-viewer`);
   } else {

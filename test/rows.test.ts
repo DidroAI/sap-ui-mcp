@@ -21,6 +21,27 @@ function grid(total: number, visible: number): RowSource & { scrolls: number[] }
   };
 }
 
+/** An ABAP editor of `total` lines that shows `visible` at a time. Lines are numbered from 1. */
+function editor(total: number, visible: number): RowSource & { scrolls: number[] } {
+  let first = 1;
+  const scrolls: number[] = [];
+  return {
+    scrolls,
+    scrollTo: async (row) => {
+      scrolls.push(row);
+      const start = row < 1 ? 1 : row;
+      first = Math.max(1, Math.min(start, Math.max(1, total - visible + 1)));
+    },
+    block: async () => {
+      const n = Math.min(visible, Math.max(0, total - first + 1));
+      const lines = Array.from({ length: n }, (_, i) => `  line ${first + i}: L${first + i}`);
+      const head = `wnd[0]/usr/cntlE/shellcont/shell  abap-editor  ${total} lines, cursor 1:1; lines ${first} to ${first + n - 1} of ${total}`;
+      const block = [...FRAME, head, ...lines].join("\n");
+      return { block, screen: block };
+    },
+  };
+}
+
 describe("pageOf: the rows of a control, numbered in the whole list", () => {
   test("a grid's rows carry their own numbers", () => {
     const p = pageOf([...FRAME, "wnd[0]/usr/cntlG/shellcont/shell  grid  93 rows; columns: A=Doc", "  row 25: 1025", "  row 26: 1026", "  ... 91 more rows (shown: 25 to 26; scroll for the others)"].join("\n"));
@@ -47,6 +68,15 @@ describe("pageOf: the rows of a control, numbered in the whole list", () => {
     expect(p.rows).toEqual([
       { n: 34, text: "  row 34: AA {3}", cell: 1 },
       { n: 35, text: "  row 35: BB {3}", cell: 2 },
+    ]);
+  });
+  test("an ABAP editor's lines keep the gutter numbers", () => {
+    const p = pageOf([...FRAME, "wnd[0]/usr/cntlE/shellcont/shell  abap-editor  2400 lines, cursor 13:1; lines 120 to 121 of 2400", "  line 120: REPORT z.", "  line 121: WRITE 'hi'."].join("\n"));
+    expect(p.kind).toBe("editor");
+    expect(p.total).toBe(2400);
+    expect(p.rows).toEqual([
+      { n: 120, text: "  line 120: REPORT z." },
+      { n: 121, text: "  line 121: WRITE 'hi'." },
     ]);
   });
   test("a tree's nodes are counted from the first one shown", () => {
@@ -77,6 +107,12 @@ describe("readRows: a range, read by scrolling", () => {
   });
   test("a range the list does not have says so", async () => {
     expect((await readRows(grid(93, 25), "cntlG/shell", 200, 220)).split("\n").at(-1)).toBe("  (no rows 200 to 220: the control has 93 rows)");
+  });
+  test("an editor range reaches the last line", async () => {
+    const e = editor(100, 49);
+    const out = await readRows(e, "cntlE/shell", 51, 100);
+    expect(out).toContain("  line 100: L100");
+    expect(out).toContain("(lines 51 to 100 of 100;");
   });
   test("a control that is gone, or one without rows, is an error for the agent", async () => {
     const gone: RowSource = { scrollTo: async () => {}, block: async () => undefined };

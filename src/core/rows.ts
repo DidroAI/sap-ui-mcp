@@ -50,7 +50,7 @@ export interface Page {
   head: string;
   /** Header and window lines. */
   frame: string[];
-  kind: "grid" | "table" | "tree" | "list" | "other";
+  kind: "grid" | "table" | "tree" | "list" | "editor" | "other";
   /** A list's title lines, which do not scroll. */
   titles: string[];
   /** Each row line with its number in the whole list. */
@@ -99,7 +99,8 @@ export function pageOf(block: string, screen?: string, fixedRows?: number): Read
   const lines = compact(block, { maxChars: 0, emptyColumns: false, listColumns: false, emptyRuns: false, screenRows: true, numbers: false, ...(screen === undefined ? {} : { screen }) }).split("\n");
   const at = lines.findIndex((l, i) => i > 0 && !l.startsWith("WINDOW ") && !l.startsWith(" "));
   const head = lines[at] ?? "";
-  const kind = (/ {2}(grid|table|tree|list) {2}/.exec(head)?.[1] ?? "other") as Page["kind"];
+  const named = / {2}(grid|table|tree|list|abap-editor) {2}/.exec(head)?.[1] ?? "other";
+  const kind = (named === "abap-editor" ? "editor" : named) as Page["kind"];
   // Rows of a table control, a list and a tree are counted on the screen: `first` is where the screen starts.
   const first = Number(/\bfirst (\d+)/.exec(head)?.[1] ?? 0);
   const visible = /\bvisible (\d+)/.exec(head)?.[1];
@@ -119,6 +120,12 @@ export function pageOf(block: string, screen?: string, fixedRows?: number): Read
   let i = 0;
   for (const l of lines.slice(at + 1)) {
     if (!l.startsWith("  ") || l.startsWith("  ...") || l.startsWith("  (")) continue;
+    // An ABAP editor's lines are numbered from 1, the same numbers the gutter shows.
+    if (kind === "editor") {
+      const line = /^ {2}line (\d+): /.exec(l);
+      if (line) rows.push({ n: Number(line[1]), text: l });
+      continue;
+    }
     // A table control's column legend: kept with the head.
     if (kind === "table" && l.startsWith("  columns: ")) {
       titles.push(l);
@@ -503,7 +510,7 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
     if (!now) throw new ActionError(`No control "${id}" on this screen any more. Look at the screen again.`);
     read = pageOf(now.block, now.screen);
     page = read;
-    if (read.kind === "other") throw new ActionError(`"${id}" has no rows to read: "rows" works on a grid, a table control, a tree or a list.`);
+    if (read.kind === "other") throw new ActionError(`"${id}" has no rows to read: "rows" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     // A classic list has title rows above the lines that scroll: read apart, see readList.
     if (read.kind === "list") return readList(source, id, from, to, read, cols, skipped, prior?.kind === "list" ? prior : undefined);
     let progress = false;
@@ -517,7 +524,8 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
     // The end of the list, or a control that does not move.
     if (!progress || last < next) break;
     next = last + 1;
-    if (page.total !== undefined && next >= page.total) break;
+    // An editor's last line is `total` (lines from 1); a grid's last row is `total - 1`.
+    if (page.total !== undefined && next >= page.total + (read.kind === "editor" ? 1 : 0)) break;
   }
   if (!page || !read) throw new ActionError(`"${id}" could not be read.`);
   const table = page.kind === "table";
@@ -551,10 +559,11 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
     table && end !== undefined && lastFilled !== undefined && lastFilled < end && (allDrawn || rows.some((r) => r.n === end))
       ? ` Rows ${lastFilled + 1} to ${end} hold nothing: SAP counts ${page.total} rows in this table, blank lines included.`
       : "";
+  const unit = page.kind === "editor" ? "lines" : "rows";
   const note = rows.length
-    ? `  (rows ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};${scrolledTo}${blank}${where}${skipped})`
+    ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};${scrolledTo}${blank}${where}${skipped})`
     : table && page.total !== undefined && from < page.total
       ? `  (rows ${from} to ${Math.min(to, page.total - 1)} hold nothing on the screen: SAP counts ${page.total} rows in this table, blank lines included. If you expect values here, look at the table with its id: it may be outside the part of the page that is drawn.${skipped})`
-      : `  (no rows ${from} to ${to}: the control has ${page.total ?? "fewer"} rows${skipped ? `.${skipped}` : ""})`;
+      : `  (no ${unit} ${from} to ${to}: the control has ${page.total ?? "fewer"} ${unit}${skipped ? `.${skipped}` : ""})`;
   return [...page.frame, page.head, ...page.titles, ...(table ? foldEmpty(rows) : rows.map((r) => r.text)), note].join("\n");
 }

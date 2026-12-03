@@ -49,7 +49,9 @@ Before anything reads it, the server brings the action to one shape
 - Line breaks are removed from every string, except the `value` of a
   `set`: a text editor has lines. A one-line field gets a space for each
   line break, never the Enter key.
-- `row` must be a whole number, 0 or more.
+- `row` must be a whole number, 0 or more. On a grid, a table or a list it
+  counts from 0. On an ABAP editor it is the line number from 1, the same
+  number `line N:` shows.
 - A `key` action keeps `key` only: `value` is read as the key and dropped.
 
 ## Several actions in one call
@@ -111,6 +113,9 @@ Types a value into a field.
   refused: use `okcode`.
 - With `row` and `col` on a grid that takes input (an editable ALV), or on
   a table control: that cell.
+- On an ABAP editor in SAP GUI for Windows, `row` replaces that line
+  (from 1). Without `row`, the value is typed at the cursor, or over the
+  selection. `row` 0 is refused.
 - On SAP GUI for Windows with the network reader, a typed value reaches SAP
   only with the next Enter or function key. Until then the view marks it
   `(typed, sent with the next Enter)`.
@@ -308,7 +313,7 @@ toolbar button by its whole name.
 
 ### scroll
 
-Moves a grid, table control, tree or list.
+Moves a grid, table control, tree, list or ABAP editor.
 
 ```json
 {"do": "scroll", "id": "cntlGRID1/shell", "to": 120}
@@ -317,7 +322,7 @@ Moves a grid, table control, tree or list.
 
 | `to` | Moves to |
 | --- | --- |
-| a whole number | that row, counted from 0 |
+| a whole number | that row, counted from 0. An ABAP editor uses its line number from 1 |
 | `next`, `prev` | one page down or up (also `down`, `up`, `previous`) |
 | `first`, `last` | the top or the end (also `top`, `bottom`, `start`, `end`) |
 | `right`, `left`, `rightmost`, `leftmost` | a table control's columns, sideways. Web GUI only |
@@ -355,7 +360,7 @@ address after `#`, with parameters if needed.
 
 | Verb | SAP GUI, scripting | SAP GUI, network reader (`diag`) | Web GUI | Fiori |
 | --- | --- | --- | --- | --- |
-| `set` | fields, text editors, table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs |
+| `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs |
 | `press` | buttons | buttons, toolbar keys | yes | yes |
 | `click` | as `press` | yes | no: use `press` | as `press` |
 | `key` | yes | yes | yes | its own key list |
@@ -369,7 +374,7 @@ address after `#`, with parameters if needed.
 | `tree` | yes | yes | yes | in a Web GUI app inside the launchpad |
 | `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad |
-| `scroll` | up and down | up and down | up, down, sideways | tables and the page |
+| `scroll` | up and down, and an ABAP editor by line | up and down | up, down, sideways | tables and the page |
 | `open` | no | no | no | yes |
 
 Fiori hands `okcode`, `tree`, `grid` and `toolbar` to the Web GUI screen
