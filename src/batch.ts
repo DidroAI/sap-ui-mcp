@@ -20,7 +20,7 @@
  * A step says what it knows will happen with `expect`, and the batch goes on
  * through it: `{"screen":"4001"}` (also `transaction`, `title`),
  * `{"popup":true}`, `{"status":"W"}`; `{"screen":"*"}` is any screen. The server ends the batch too when an
- * action fails, is refused or waits for the user's yes (server.ts): each
+ * action fails or is refused (server.ts): each
  * action of a batch has its own guard decision, as if it were sent alone.
  *
  * This file is the part without a session: reading the batch, and the rules.
@@ -28,7 +28,7 @@
 import { LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
 import { okcodeKind } from "./core/guard.js";
 import { ActionError } from "./core/types.js";
-import { type ParsedScreen, stillWorking } from "./record/screen.js";
+import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 
 /** The most actions one call runs. */
 export const MAX_BATCH = 20;
@@ -187,7 +187,8 @@ export const lostAnswer = (view: string): boolean => /^NOTE SAP's answer to the 
 const popups = (s: ParsedScreen) => s.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id));
 const number = (s: string | undefined) => (s ?? "").trim().replace(/^0+(?=\d)/, "");
 const same = (a: string | undefined, b: string | undefined) => (a ?? "").trim().toUpperCase() === (b ?? "").trim().toUpperCase();
-const where = (s: ParsedScreen) => [s.transaction, s.program && `program ${s.program}`, s.screen && `screen ${s.screen}`].filter(Boolean).join(", ") + (s.title ? ` ("${s.title}")` : "");
+/** Where a screen is, in words: "ZA02, program SAPMZA02, screen 300 (\"Check\")". */
+export const where = (s: ParsedScreen) => [s.transaction, s.program && `program ${s.program}`, s.screen && `screen ${s.screen}`].filter(Boolean).join(", ") + (s.title ? ` ("${s.title}")` : "");
 
 /**
  * Actions that type or mark and send nothing to SAP on SAP GUI: the status
@@ -334,4 +335,20 @@ export function unseenWrite(step: BatchStep, start: ParsedScreen, now: ParsedScr
 export function staleWrite(seen: ParsedScreen, now: ParsedScreen): string | undefined {
   if (!moved(seen, now) && popups(seen).length === popups(now).length) return undefined;
   return `it may write, and SAP is not on the screen you last saw: it is now ${where(now)}. Read the screen below; send the action again only if it is still what you want here`;
+}
+
+/**
+ * Why an action must not run now, read right before the act (`now`, the
+ * compact view, read without waiting) against the screen it was judged on:
+ * SAP is working again, its answer was lost, or it is on another screen. A
+ * wait between the guard's judgement and the act (the recorder's read did
+ * one) let F8, judged as Execute, run as Post on the screen that came next.
+ * Undefined when the action may run.
+ */
+export function sinceJudged(judged: ParsedScreen, now: string): { why: "busy" | "lost" | "screen"; text: string } | undefined {
+  if (stillWorking(now)) return { why: "busy", text: "SAP began working again after it was judged, so the screen it would act on is not known yet. Look at the screen again in a moment (sap_look), then send it again" };
+  if (lostAnswer(now)) return { why: "lost", text: "SAP's answer to a step before it was lost on the connection after it was judged. Read the screen below and its NOTE, then send it again" };
+  const at = parseScreen(now);
+  if (!moved(judged, at) && popups(judged).length === popups(at).length) return undefined;
+  return { why: "screen", text: `SAP moved on after it was judged: it is now ${where(at)}. Read the screen below; send it again only if it is still what you want here` };
 }
