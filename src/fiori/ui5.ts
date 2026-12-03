@@ -537,7 +537,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
       const pr = props(c);
       const st = state(c);
       // A link in a table row: its column is on the table's line, in order.
-    const lab = opts.compact && isA(c, "sap.m.Link") && insideRow(el) ? "" : labelFor(c);
+      const lab = opts.compact && isA(c, "sap.m.Link") && insideRow(el) ? "" : labelFor(c);
       const hasContent = Object.keys(pr).length > 0 || st.length > 0;
       const popup = isPopup(c);
       const row = rowLine(c);
@@ -580,18 +580,18 @@ export function ui5Look(opts: Ui5LookOptions): string {
         }
         if (labelIds.has(c.getId())) return; // printed on its field's line
         if (/-(selectMulti|selectSingle|imgNav|imgDel)$/.test(c.getId())) return; // part of the row line
-      // A launchpad tile is one line: the tile's, with its header and subheader. Not its wrapper, not its texts again.
-      if (/VizInstance/.test(t) && el.querySelector(".sapMGT")) return;
-      if (isA(c, "sap.m.Text")) {
-        let tile: C = c.getParent?.();
-        for (let i = 0; tile && i < 3 && !isA(tile, "sap.m.GenericTile"); i++) tile = tile.getParent?.();
-        if (tile && isA(tile, "sap.m.GenericTile") && [norm(tile.getHeader?.()), norm(tile.getSubheader?.())].includes(norm(c.getText?.()))) return;
-      }
-      // A tile's KPI frame, and the placeholder "1234" a tile without a KPI shows (live 2026-11-23: two lines
-      // per app tile in a search for apps). A real number of a KPI tile stays.
-      if (opts.compact && (isA(c, "sap.m.TileContent") || (isA(c, "sap.m.NumericContent") && norm(String(c.getValue?.() ?? "")) === "1234"))) return;
-      // The one button a menu button renders is the menu button again.
-      if (/-internalBtn$/.test(c.getId()) && isA(c.getParent?.(), "sap.m.MenuButton") && (pr.text || pr.tooltip || c.getParent().getTooltip_AsString?.())) return;
+        // A launchpad tile is one line: the tile's, with its header and subheader. Not its wrapper, not its texts again.
+        if (/VizInstance/.test(t) && el.querySelector(".sapMGT")) return;
+        if (isA(c, "sap.m.Text")) {
+          let tile: C = c.getParent?.();
+          for (let i = 0; tile && i < 3 && !isA(tile, "sap.m.GenericTile"); i++) tile = tile.getParent?.();
+          if (tile && isA(tile, "sap.m.GenericTile") && [norm(tile.getHeader?.()), norm(tile.getSubheader?.())].includes(norm(c.getText?.()))) return;
+        }
+        // A tile's KPI frame, and the placeholder "1234" a tile without a KPI shows (live 2026-11-23: two lines
+        // per app tile in a search for apps). A real number of a KPI tile stays.
+        if (isA(c, "sap.m.TileContent") || (isA(c, "sap.m.NumericContent") && norm(String(c.getValue?.() ?? "")) === "1234")) return;
+        // The one button a menu button renders is the menu button again.
+        if (/-internalBtn$/.test(c.getId()) && isA(c.getParent?.(), "sap.m.MenuButton") && (pr.text || pr.tooltip || c.getParent().getTooltip_AsString?.())) return;
         // Column headers are on the table's line already.
         if (el.closest("th, .sapMListTblHeaderCell, .sapUiTableColHdrCnt") && !isA(c, "sap.m.CheckBox") && !isA(c, "sap.m.Button")) return;
         const field = isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox") || isA(c, "sap.m.Switch") || isA(c, "sap.m.DynamicDateRange");
@@ -897,8 +897,13 @@ export interface ControlFacts {
   inFooter?: boolean;
   inFilterBar?: boolean;
   inValueHelp?: boolean;
-  /** The dialog or popover the control sits in; its icon names the kind of a message box ("sys-help-2": a question). */
-  dialog?: { type: string; title: string; text: string; openedBy?: string; icon?: string };
+  /**
+   * The dialog or popover the control sits in; its icon names the kind of a message box ("sys-help-2": a question,
+   * "error"; a dialog's state as its icon). `buttons`: the texts of its buttons, in order. `asks`: its whole text
+   * holds a question mark, also where `text` (its start and its end) cuts it out. `kind`: the popup around it, where
+   * that is another control (a ViewSettingsDialog, a SelectDialog around their sap.m.Dialog).
+   */
+  dialog?: { type: string; title: string; text: string; openedBy?: string; icon?: string; buttons?: string[]; asks?: boolean; kind?: string };
   /** A sap.m.MenuButton whose press only opens its menu (not the split kind, whose main part runs an action). */
   menuOnly?: boolean;
   /** Names of the control's press handlers (a split menu button's default action too), where the page shows them. */
@@ -907,6 +912,14 @@ export interface ControlFacts {
   password?: boolean;
   /** A sap.m.SearchField, or a subclass: set ends with Enter there (it searches). */
   search?: boolean;
+  /** A field by its UI5 class (an input, a select, a check box...), whatever the class is named. */
+  field?: boolean;
+  /** Names of what Enter runs in the field: its submit handlers (Input). "(anonymous)": a handler with no name. */
+  enterHandlers?: string[];
+  /** Names of a search field's search handlers. */
+  searchHandlers?: string[];
+  /** Names of a field's change, select and selectionChange handlers: they run as the value is left, picked or ticked. */
+  changeHandlers?: string[];
 }
 
 export interface ControlRequest {
@@ -991,6 +1004,23 @@ export function ui5Control(a: ControlRequest): ControlResult {
       }
     }
   };
+  /** The classes of fields: what set types into, combo picks in, check ticks. */
+  const FIELDS = [
+    "sap.m.InputBase",
+    "sap.m.Select",
+    "sap.m.ComboBoxBase",
+    "sap.m.CheckBox",
+    "sap.m.Switch",
+    "sap.m.RadioButton",
+    "sap.m.Slider",
+    "sap.m.DynamicDateRange",
+    "sap.m.Token",
+    "sap.m.Tokenizer",
+    "sap.ui.comp.smartfield.SmartField",
+    "sap.ui.mdc.field.FieldBase",
+  ];
+  /** The popups that hold a sap.m.Dialog of their own: their class says what the dialog is for. */
+  const OUTER_POPUP = /ViewSettingsDialog$|P13nDialog$|\.p13n\.|SelectDialog$|ValueHelpDialog$/;
   const factsOf = (c: C): ControlFacts => {
     const f: ControlFacts = {
       type: name(c),
@@ -1001,6 +1031,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (icon) f.icon = String(icon).replace("sap-icon://", "");
     if (isA(c, "sap.m.Button")) f.buttonType = String(prop(c, "type") ?? "");
     if (isA(c, "sap.m.SearchField")) f.search = true;
+    // A field by what it inherits from, not by how its class is named ("z.app.ApproveSelect" may be a button).
+    if (FIELDS.some((t) => isA(c, t))) f.field = true;
     // A menu button, or a button it renders: in Regular mode a press only opens the menu. In Split mode the main
     // part runs the menu button's default action, and only the arrow (of the split button it renders) opens the menu.
     const up: C = c.getParent?.() ?? null;
@@ -1025,8 +1057,22 @@ export function ui5Control(a: ControlRequest): ControlResult {
           title: text(p.getTitle?.() ?? ""),
           text: all.length > 400 ? `${all.slice(0, 250)} … ${all.slice(-150)}` : all,
         };
-        const icon = typeof p.getIcon === "function" ? String(p.getIcon() ?? "").replace("sap-icon://", "") : "";
+        // A question the cut leaves out still asks (the "?" of risk.ts, in any script).
+        if (all.length > 400 && /\?(?=[\s"'”’»)\]]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u.test(all)) f.dialog.asks = true;
+        const STATE_ICON: Record<string, string> = { Error: "error", Warning: "alert", Success: "sys-enter-2", Information: "information" };
+        const icon = (typeof p.getIcon === "function" ? String(p.getIcon() ?? "").replace("sap-icon://", "") : "") || (STATE_ICON[String(prop(p, "state") ?? "")] ?? "");
         if (icon) f.dialog.icon = icon;
+        // Its buttons, by their texts: how many it offers, and which words of its text are their labels.
+        let btns: C[] = [];
+        try {
+          // A dialog's buttons hold its begin and end buttons too (UI5 1.x): each once.
+          const own: C[] = p.getButtons?.() ?? [];
+          btns = [...new Set(own.length ? own : [p.getBeginButton?.(), p.getEndButton?.()])].filter(Boolean);
+          if (!btns.length) btns = Array.from(d?.querySelectorAll("footer .sapMBtn, .sapMDialogFooter .sapMBtn") ?? []).map((e) => byId((e as Element).id)).filter(Boolean);
+        } catch {
+          btns = [];
+        }
+        if (btns.length) f.dialog.buttons = btns.map((b) => text(prop(b, "text") ?? "") || text(b.getTooltip_AsString?.()));
         // The control a popover was opened by (the footer's Cancel, for the question "Discard all changes?").
         let by: C = null;
         try {
@@ -1036,14 +1082,18 @@ export function ui5Control(a: ControlRequest): ControlResult {
         }
         const byId_: string = by?.getId?.() ?? by?.id ?? "";
         if (byId_) f.dialog.openedBy = String(byId_);
-      }
+        // A ViewSettingsDialog keeps its sap.m.Dialog ("<id>-dialog") outside its own tree: known by that id.
+        const outer: C = /-dialog$/.test(p.getId?.() ?? "") ? byId(String(p.getId()).replace(/-dialog$/, "")) : null;
+        if (outer && OUTER_POPUP.test(name(outer))) f.dialog.kind = name(outer);
+      } else if (f.dialog && !f.dialog.kind && OUTER_POPUP.test(t)) f.dialog.kind = t;
     }
     const names: string[] = [];
     const read = (x: C, events: string[]) => {
       for (const ev of events)
         for (const h of x?.mEventRegistry?.[ev] ?? []) {
+          // A handler with no name (".onPay($event)" in XML, an arrow function) is one: it is not known to only move.
           const n = String(h?.fFunction?.name ?? "").replace(/^bound /, "");
-          if (n && n !== "anonymous") names.push(n);
+          names.push(n && n !== "anonymous" ? n : "(anonymous)");
         }
     };
     try {
@@ -1053,7 +1103,21 @@ export function ui5Control(a: ControlRequest): ControlResult {
     } catch {
       /* handlers are optional */
     }
-    if (names.length) f.handlers = names;
+    if (names.length) f.handlers = names.splice(0);
+    // What a field runs: an input's submit on Enter ("onPostGoodsReceipt" of a scan field), a search field's search,
+    // and change or select as the value is left, picked or ticked.
+    for (const [key, events] of [
+      ["enterHandlers", ["submit"]],
+      ["searchHandlers", ["search"]],
+      ["changeHandlers", ["change", "select", "selectionChange"]],
+    ] as const) {
+      try {
+        read(c, [...events]);
+      } catch {
+        /* handlers are optional */
+      }
+      if (names.length) f[key] = names.splice(0);
+    }
     if (isPassword(c)) f.password = true;
     return f;
   };
@@ -1068,7 +1132,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (!dialogs.length) dialogs = all.filter((c) => isA(c, "sap.m.Dialog") && c.isOpen?.());
     const d = dialogs[dialogs.length - 1];
     if (!d) return undefined;
-    let buttons: C[] = [d.getBeginButton?.(), ...(d.getButtons?.() ?? []), d.getEndButton?.()].filter(Boolean);
+    const own: C[] = d.getButtons?.() ?? [];
+    let buttons: C[] = [...new Set(own.length ? own : [d.getBeginButton?.(), d.getEndButton?.()])].filter(Boolean);
     // A dialog with a footer toolbar of its own keeps its buttons there.
     if (!buttons.length) {
       const dom: Element | null = d.getDomRef?.() ?? null;
@@ -1149,7 +1214,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     return named.find((x) => shownNow(layoutOf(x))) ?? named[0] ?? null;
   };
   let c: C = null;
-  if (!h) c = controlOf(document.activeElement);
+  // The focus in a frame of this page (the app in an iframe of the launchpad) is that frame's: nothing here has it.
+  if (!h) c = /^i?frame$/i.test(document.activeElement?.tagName ?? "") ? null : controlOf(document.activeElement);
   else {
     c = all.find((x) => x.getId() === h);
     if (!c) {

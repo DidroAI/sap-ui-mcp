@@ -283,7 +283,7 @@ async function popupInView(c: Ctx, s: Scenario) {
 async function ratings(c: Ctx, s: Scenario) {
   const { opened } = await c.sap(s, "popup");
   expect((await c.assess(opened, { do: "press", id: "__button10" })).risk).toBe("commit");
-  expect(await c.assess(opened, { do: "press", id: "__button11" })).toMatchObject({ risk: "commit", reason: `button "${s.popup.no}": button that is not known to be safe` });
+  expect(await c.assess(opened, { do: "press", id: "__button11" })).toMatchObject({ risk: "commit", reason: expect.stringContaining(`button "${s.popup.no}": button of a dialog that is not known to be safe`) });
 }
 
 export const fiori: MethodFixture = {

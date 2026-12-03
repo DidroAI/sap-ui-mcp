@@ -137,7 +137,7 @@ describe("FIORI-04: the guard around a draft", () => {
     ],
     ["Delete in a dialog, though its text is on the discard list's side", button("Discard and Delete", { dialog: { type: "sap.m.Dialog", title: "", text: "" } }), "commit", "text says it writes"],
     ["Delete in a popover that Cancel did not open", button("Delete", { dialog: { type: "sap.m.Popover", title: "", text: "Delete this item?", openedBy: `${V4}table::Items::LineItem::StandardAction::Delete` } }), "commit", "text says it writes"],
-    ["an unknown button in a popover that Delete opened", button("Proceed", { dialog: { type: "sap.m.Popover", title: "", text: "Sure?", openedBy: `${V4}table::Items::LineItem::StandardAction::Delete` } }), "commit", "button that is not known to be safe"],
+    ["an unknown button in a popover that Delete opened", button("Proceed", { dialog: { type: "sap.m.Popover", title: "", text: "Sure?", openedBy: `${V4}table::Items::LineItem::StandardAction::Delete` } }), "commit", "button of a dialog that is not known to be safe"],
   ];
   for (const [name, facts, risk, rule] of TABLE)
     test(name, () => {

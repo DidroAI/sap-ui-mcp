@@ -274,6 +274,8 @@ export class FioriDriver implements Driver {
   private rrMisses = 0;
   /** When the last idle wait ended. */
   private idleAt = 0;
+  /** Frames that did not answer within 5 s the last time the frames were listed (a busy app frame). */
+  private silentFrames = 0;
 
   constructor(
     private tab: ChromeTab,
@@ -292,11 +294,13 @@ export class FioriDriver implements Driver {
     return this.info;
   }
 
-  /** The transaction the Web GUI app on screen runs (sessionOf's `gui`): the first shown Web GUI frame that names one. Never throws. */
+  /**
+   * The transaction the Web GUI app on screen runs (sessionOf's `gui`): the first shown Web GUI frame that names one,
+   * known by what it holds, whatever path serves it (an ICF alias) and whatever intent opened it. Never throws.
+   */
   private async guiTransaction(): Promise<string | undefined> {
     try {
-      for (const f of this.page.frames()) {
-        if (f === this.page.mainFrame() || f.isDetached() || !isWebguiUrl(f.url()) || !(await frameShown(f))) continue;
+      for (const f of (await this.frames()).webgui) {
         const t = await webguiTransactionInFrame(f);
         if (t) return t;
       }
@@ -306,11 +310,30 @@ export class FioriDriver implements Driver {
     return undefined;
   }
 
+  /**
+   * Refuses an action that is not a read while the tab's address starts more than one transaction (two
+   * sap-ui2-tcode values that differ, also escaped, or one that does not decode) and no Web GUI frame says which one
+   * runs: the transaction lists cannot be checked.
+   */
+  private async refuseUnsureStart(a: Assessment): Promise<Assessment> {
+    if (a.risk === "read") return a;
+    const url = this.page.url();
+    const hash = url.indexOf("#");
+    if (hash < 0) return a;
+    const t = startGuiTcodes(url.slice(hash));
+    if (t && new Set(t.map((x) => x.toUpperCase())).size <= 1) return a;
+    if (await this.guiTransaction()) return a;
+    throw new ActionError(
+      `This tab's address starts ${t ? `more than one transaction (${t.join(", ")})` : "a transaction that cannot be read"}, and the Web GUI app has not said which one runs, so SAP_ALLOW_TCODES and SAP_BLOCK_TCODES cannot be checked. Wait until the app has loaded (sap_look), or open it again with one sap-ui2-tcode value.`,
+    );
+  }
+
   // ---- frames
 
   private async frames(): Promise<{ ui5: Frame[]; webgui: Frame[] }> {
     const ui5: Frame[] = [];
     const webguiFrames: Frame[] = [];
+    let silent = 0;
     for (const f of this.page.frames()) {
       if (f.isDetached()) continue;
       const top = f === this.page.mainFrame();
@@ -318,15 +341,17 @@ export class FioriDriver implements Driver {
         f.evaluate(() => {
           const w = window as unknown as { sap?: { ui?: { getCore?: unknown } } };
           return w.sap?.ui?.getCore ? "ui5" : document.querySelector("[lsdata]") ? "webgui" : "";
-        }),
+        }).catch(() => ""),
         5000,
-        "",
+        "silent",
       );
+      if (kind === "silent") silent++;
       if (!top && (isWebguiUrl(f.url()) || kind === "webgui")) {
         // The launchpad keeps the frame of a Web GUI app it left, hidden: that screen is not on screen, and no key may go to it.
         if (await frameShown(f)) webguiFrames.push(f);
       } else if (kind === "ui5") ui5.push(f);
     }
+    this.silentFrames = silent;
     return { ui5, webgui: webguiFrames };
   }
 
@@ -459,6 +484,11 @@ export class FioriDriver implements Driver {
 
   async assess(action: Action): Promise<Assessment> {
     await this.refuseLogon();
+    const a = await this.assessHere(action);
+    return action.do === "open" ? a : this.refuseUnsureStart(a);
+  }
+
+  private async assessHere(action: Action): Promise<Assessment> {
     // Opening an app is the launchpad's, whatever app is on screen.
     if (action.do === "open") {
       if (!intentOf(action.app)) throw new ActionError(OPEN_HELP);
@@ -472,15 +502,37 @@ export class FioriDriver implements Driver {
     if (WEBGUI_ONLY.has(action.do)) {
       // An okcode that names an app, a grid row: judged as the Fiori action it becomes.
       const as = await this.inFiori(action, ui5).catch(() => undefined);
-      if (as) return this.assess(as.action);
+      if (as) return this.assessHere(as.action);
       return { risk: "read", reason: `"${action.do}" needs a Web GUI screen, and none is open in this tab` };
     }
-    // The focused control and the open dialog's default button (Enter and Space press them), and the page's language.
-    const here = (await this.control({ handle: "", op: "facts" }, ui5))?.result;
-    const ctx = { focused: here?.facts, dialogDefault: here?.dialogDefault, language: here?.language };
+    // The focused control and the open dialog's default button (Enter and Space press them), and the page's language,
+    // from every frame: the launchpad and the app in its iframe each have their own.
+    const { answers: here, unanswered } = await this.focusFacts(ui5);
+    const [focused, ...alsoFocused] = here.flatMap((r) => (r.facts ? [r.facts] : []));
+    const [dialogDefault, ...alsoDefaults] = here.flatMap((r) => (r.dialogDefault ? [r.dialogDefault] : []));
+    const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + this.silentFrames, language: here.find((r) => r.language)?.language };
     if (action.do === "key" || !action.id) return assessAction(action, undefined, ctx);
+    // An action on a control: Enter after set lands in the control's frame, on that frame's dialog (the others' too, as
+    // which frame has the focus then is not certain).
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
-    return assessAction(action, hit?.result.facts, { ...ctx, language: hit?.result.language ?? ctx.language });
+    const mine = hit?.result.dialogDefault;
+    const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
+    return assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language });
+  }
+
+  /**
+   * What each UI5 frame says about its focus and its open dialog (a frame whose focus is in a frame of its own says no
+   * control), and how many did not answer: what a key lands on there is not known.
+   */
+  private async focusFacts(ui5: Frame[]): Promise<{ answers: ControlResult[]; unanswered: number }> {
+    const answers: ControlResult[] = [];
+    let unanswered = 0;
+    for (const f of ui5) {
+      const r = await within(f.evaluate(ui5Control, { handle: "", op: "facts" } as ControlRequest).catch((): null => null), 5000, null);
+      if (!r) unanswered++;
+      else if (r.status === "FACTS" && (r.facts || r.dialogDefault || r.language)) answers.push(r);
+    }
+    return { answers, unanswered };
   }
 
   /**
