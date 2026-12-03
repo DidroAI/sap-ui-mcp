@@ -870,18 +870,18 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
   }
 
   /**
-   * Acts, once the screen is read again without waiting and is still the one the action was judged on (`judged`,
-   * batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
+   * Acts, once the screen is read again without waiting and is still the view the action was judged on (`judged`, the
+   * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
    */
-  async function actAsJudged(d: Driver, action: NormalizedAction, judged: ParsedScreen): Promise<string> {
+  async function actAsJudged(d: Driver, action: NormalizedAction, judged: string): Promise<string> {
     const now = await d.look({ compact: true });
     const moved = sinceJudged(judged, now);
     if (moved) throw new NotRun(moved.why, moved.text, now);
     return d.act(action);
   }
 
-  /** Runs an action that passed the guard on the screen `judged`, then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: ParsedScreen, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo): Promise<CallToolResult> {
+  /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
@@ -1031,7 +1031,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       }
       if (verdict.run) {
         const label = labelOn(views.last(info.id), action.id);
-        const r = await perform(driver, action, parseScreen(screen ?? ""), whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon).catch((e: unknown) =>
+        const r = await perform(driver, action, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon).catch((e: unknown) =>
           e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail((e as Error).message) : failedOn(at, e),
         );
         if (!r.isError) tell(info, action, "ran", label);
@@ -1177,7 +1177,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         const label = labelOn(view ?? views.last(j.info.id), s.action.id);
         try {
           const d = driver;
-          const judged = before;
+          const judged = before.text;
           recorded = await runWithHistory(d.info.id, s.action, () => recorder.act(d, s.action, j.assessment.risk, () => actAsJudged(d, s.action, judged)));
         } catch (e) {
           if (e instanceof NotRun) {

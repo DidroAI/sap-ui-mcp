@@ -318,11 +318,16 @@ export class Sap {
     const hit = await this.registry.session(this.sessionId);
     const { driver } = hit;
     let { info } = hit;
-    // Judged once SAP is done with a step sent before it, on the screen it acts on, as sap_act is (server.ts judge): read
-    // while SAP works, the screen is the one from before that step, where a key could pass as Execute and run as Post.
-    let judged: ParsedScreen | undefined;
-    if (!rated) {
-      let view = await driver.look({ compact: true });
+    // `judged`: the compact view it is judged on, once SAP is done with a step sent before it, as sap_act is (server.ts
+    // judge): read while SAP works, the screen is the one from before that step, where a key could pass as Execute and run
+    // as Post. A repair's action was rated by runRepairActions right before this call, with no wait in between: its view
+    // is read now, without waiting. Either way the action runs only if SAP is still on that view at the act (`run`).
+    let judged = await driver.look({ compact: true });
+    if (rated) {
+      if (stillWorking(judged)) throw new ActionError(`SAP began working again after ${actionText(action)} was rated, so nothing was done: look at the screen again (sap.look()) in a moment before going on.`);
+      if (lostAnswer(judged)) throw new ActionError(`SAP's answer to the step before ${actionText(action)} was lost on the connection, so nothing was done: look at the screen (sap.look()) before going on.`);
+    } else {
+      let view = judged;
       const waited = stillWorking(view);
       const until = Date.now() + 15_000;
       while (stillWorking(view) && Date.now() < until) {
@@ -333,7 +338,7 @@ export class Sap {
       if (lostAnswer(view)) throw new ActionError(`SAP's answer to the step before ${actionText(action)} was lost on the connection, so nothing was done: look at the screen (sap.look()) before going on.`);
       // That step may have led to another transaction or logon.
       if (waited) info = await driver.refresh();
-      judged = parseScreen(view);
+      judged = view;
     }
     this.driverInfo = info;
     const here = sessionRefusal(this.policy, info);
@@ -348,9 +353,9 @@ export class Sap {
     const run = async () => {
       this.options.signal?.throwIfAborted();
       const now = await driver.look({ compact: true });
-      const moved = judged ? sinceJudged(judged, now)?.why : stillWorking(now) ? "busy" : lostAnswer(now) ? "lost" : undefined;
+      const moved = sinceJudged(judged, now)?.why;
       const what = actionText(action);
-      if (moved === "screen") throw new ActionError(`SAP moved on after ${what} was judged, so nothing was done: it is now ${where(parseScreen(now))}. Look at the screen (sap.look()) before going on.`);
+      if (moved === "screen") throw new ActionError(`The screen changed after ${what} was judged, so nothing was done: it is now ${where(parseScreen(now))}. Look at the screen (sap.look()) before going on.`);
       if (moved === "lost") throw new ActionError(`SAP's answer to the step before ${what} was lost on the connection after it was judged, so nothing was done: look at the screen (sap.look()) before going on.`);
       if (moved) throw new ActionError(`SAP began working again after ${what} was judged, so nothing was done: look at the screen again (sap.look()) in a moment before going on.`);
       return driver.act(action);
