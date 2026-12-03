@@ -80,6 +80,91 @@ change the tools or the view format.
 - `setup`: a config file keeps its permissions, and one that is a link (a
   dotfiles repository) stays a link. A 0600 config came back 0664 under
   umask 002, and a link was replaced by a regular file.
+- Guard, every surface: a word for a function that acts outweighs a safe
+  word ("Show and Assign", "Check and Distribute", "Exe. Check"), SAP's `&`
+  mnemonic hides no word ("S&ave & Exit" saves, "Log &Off" and "Sign&out"
+  log off), and a cancel word with an object ("Invoice Cancel", "Document:
+  Cancel") is a write. They ran with writes off. "Log-Off", "Signout" and
+  "Fin de session" end the logon.
+- Guard, SAP GUI (COM) and DIAG: a button's words decide before its key
+  ("Close Period" or "Print" on `btn[8]`), "Close" with an object ("Close
+  Order", "Close and Next") is a write also on a screen that only displays,
+  and every part joined to a safe word must be safe ("Refresh and Settle").
+  They ran with writes off. "Display Job Log" and "Close Tree" still
+  navigate.
+- SAP GUI (COM): an okcode sent with a popup open is judged by what its
+  Enter does there. `/nVA03` or `BACK` over a save question ran with writes
+  off, and over a log-off popup could log off. A toolbar entry is judged as
+  the host chooses it (trimmed), and a toolbar query menu counts as safe
+  only on POWL's Selection variant menu.
+- Web GUI: a button's words decide before its key. In a logon language the
+  words do not cover, only Back, Exit and Cancel on the system toolbar are
+  safe by their key; "Chiudi periodo (F8)" ran with writes off. "Close"
+  stands only beside window words ("Close Message", "Close Log" and "Close
+  List" are writes).
+- Web GUI: with writes off, an HTML viewer is read-only but for pressing
+  its buttons and links: typing, ticking, choosing and keys in it are
+  refused, also in a popup, and the refusal names the toolbar button to
+  press instead. Enter in a viewer field posted its form.
+- Web GUI: a bare SAP name that fits several controls of the top window is
+  refused with their full ids; it acted on the first.
+- Fiori: in a dialog or popover not known to be safe, every button of its
+  own but No, Cancel, Close, Back, Help and Display is a write (OK, Go,
+  Next, the emphasized one), list entries of a plain dialog are judged as
+  buttons, and a leave-page dialog counts as safe only when every word of it
+  is about leaving. A settings title ("Group", "About") makes OK safe only
+  over a text that says nothing else. They ran with writes off.
+- Fiori: a link or input whose handler has no name, or a generic one, is a
+  write unless the link shows a value; a change or select handler named for
+  a write (`onApprove`) makes `set`, `combo` and `check` a write; and when a
+  frame does not answer which control has the focus, Enter, Space, Delete
+  and Backspace are writes.
+- Fiori: logoff addresses are read as the browser sends them (`\`, `..`,
+  tabs, `//`), and `/logout`, `/signoff`, `sap-sessioncmd=logoff` anywhere
+  and `#Shell-logoff` log off.
+- Network reader (DIAG): a "data will be lost" popup over a transaction is
+  a plain discard only when it names the editing, back or cancel; one that
+  ends the session or SAP is the Log Off popup, refused unless
+  `SAP_ALLOW_LOGOFF=on`. Back, Cancel or Exit on SAP Easy Access marks the
+  popup that follows as the Log Off popup.
+- Network reader (DIAG): the decoder no longer keeps destroyed grids, so
+  memory stays flat when a transaction redraws large grids, and an idle
+  connection gives its decode slot to a new one. `status` says when a
+  connection is not read.
+- `sap_act`, batches and the SDK: right before an action runs, the screen
+  is read again and compared whole with the one it was judged on (title,
+  toolbar, controls, popups). Any change refuses it; the same screen with
+  another title or one popup in place of another ran.
+- `sap-ui-automation` CLI: an answer longer than the pipe buffer is written
+  whole; the type check of a workflow stops after 60 s instead of hanging;
+  a test glob with an unclosed `{` no longer hangs.
+- Chrome extension: a wrong pairing code or a busy relay is retried after
+  30 s instead of every few seconds, and private tabs wait for leftover
+  tabs to be released at start.
+- Chrome extension helper: DPAPI runs the system's `powershell.exe` by its
+  full path.
+
+### Added
+
+- Guide: [Coming from Playwright](docs/guides/from-playwright.md) maps
+  Playwright Test's config, fixtures, locators, actions, waits, assertions,
+  codegen, traces and CI to the runner and SDK, shows a VA03 test before and
+  after with writes off, and ends with a prompt that migrates a suite.
+- Claude Desktop bundle: the browser mode setting (`SAP_BROWSER`), and the
+  tools for systems, logon, the library and workflows in its tool list.
+
+### Changed
+
+- Chrome extension: the side panel shows whether logging off is allowed;
+  its homepage is the Chrome guide; `Page.getNavigationHistory` and
+  `DOM.setFileInputFiles` are refused. `pack:extension` writes
+  `sap-ui-automation-extension-<version>.zip`.
+- `init`: installs skills only for the agents chosen; it installed Claude
+  Code's when another client was chosen.
+- The CLI's daemon names itself `sap-ui-automation CLI` as an MCP client,
+  so the extension's side panel shows that name.
+- The npm package no longer ships `docs/.vitepress`, and the Sora font
+  carries its licence.
 
 ## 0.6.1 (2026-12-01)
 
