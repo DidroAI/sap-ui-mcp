@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Action, Risk } from "../../src/core/types.js";
 import { assess, commitCode, commitWord } from "../../src/sapgui/assess.js";
+import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { isLogonScreen } from "../../src/core/words.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { vkeyNumber } from "../../src/sapgui/keys.js";
@@ -247,5 +248,107 @@ describe("SAP GUI: the popup rules match Web GUI's", () => {
     expect(assess(LOSS, { do: "okcode", value: "/nex" })).toMatchObject({ risk: "commit", closes: true });
     expect(assess(LOGOFF, { do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" }, target(LOGOFF, "wnd[1]/usr/btnSPOP-OPTION1"))).toMatchObject({ risk: "commit", closes: true });
     expect(assess(LOGOFF, { do: "press", id: "wnd[1]/usr/btnSPOP-OPTION2" }, target(LOGOFF, "wnd[1]/usr/btnSPOP-OPTION2")).risk).toBe("navigate");
+  });
+});
+
+describe("SAP GUI: a word that acts outweighs a safe word (the rule of Web GUI and Fiori)", () => {
+  const btn = (text: string, tip = ""): Control => ({ id: "wnd[0]/tbar[1]/btn[25]", type: "GuiButton", name: "btn[25]", text, tip });
+  const entry = (text: string): Control => ({ id: "wnd[0]/mbar/menu[2]/menu[4]", type: "GuiMenu", name: "menu[4]", text, tip: "" });
+  const WRITES = ["Close Order", "Close Period", "Print Overview", "Preview and Print", "Copy Details", "Execute Check", "Close Task and Show Next", "Close (Close Period)", "Display (Print)"];
+  const SAFE = ["Close", "Close Dialog", "Exit   (Shift+F3)", "Print Preview", "Header output preview", "Display Details", "Details   (Ctrl+Shift+F3)", "Fenster schließen"];
+  const s = screen("va03");
+  for (const text of WRITES)
+    test(`"${text}" is a write as a button, a tooltip and a menu entry`, () => {
+      expect(assess(s, { do: "press", id: "wnd[0]/tbar[1]/btn[25]" }, btn(text)).risk).toBe("commit");
+      expect(assess(s, { do: "press", id: "wnd[0]/tbar[1]/btn[25]" }, btn("", text)).risk).toBe("commit");
+      expect(assess(s, { do: "select", id: "wnd[0]/mbar/menu[2]/menu[4]" }, entry(text)).risk).toBe("commit");
+    });
+  for (const text of SAFE)
+    test(`"${text}" still navigates`, () => {
+      expect(assess(s, { do: "press", id: "wnd[0]/tbar[1]/btn[25]" }, btn(text)).risk).toBe("navigate");
+      expect(assess(s, { do: "select", id: "wnd[0]/mbar/menu[2]/menu[4]" }, entry(text)).risk).toBe("navigate");
+    });
+  test("the reason says which word outweighed the safe one", () => {
+    expect(assess(s, { do: "press", id: "wnd[0]/tbar[1]/btn[25]" }, btn("Close Order")).reason).toBe(
+      'button "Close Order": "close" with another word may close something in SAP (a period, an order), not the screen, so it is treated as a write',
+    );
+  });
+  test("a safe text with a tooltip that acts is a write", () => {
+    expect(assess(s, { do: "press", id: "wnd[0]/tbar[1]/btn[25]" }, btn("Display", "Print document")).risk).toBe("commit");
+  });
+  test("a toolbar button's text: a word that acts outweighs a safe word", () => {
+    const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+    const tb = (text: string): Control => ({ id: GRID, type: "GuiShell", name: "shell", text: "", tip: "", sub: "GridView", buttons: [{ id: "ZBTN", text, tip: "", type: "Button" }] });
+    for (const text of WRITES) expect([text, assess(screen("va05"), { do: "toolbar", id: GRID, button: "ZBTN" }, tb(text)).risk]).toEqual([text, "commit"]);
+    for (const text of ["Close Dialog", "Print Preview", "Display Details"]) expect([text, assess(screen("va05"), { do: "toolbar", id: GRID, button: "ZBTN" }, tb(text)).risk]).toEqual([text, "navigate"]);
+  });
+  test("a popup's button that does more than decline ('Close Period' on 'Do you want to save') is a write", () => {
+    const ask = screen("ask");
+    const b: Control = { id: "wnd[1]/usr/btnSPOP-OPTION3", type: "GuiButton", name: "btnSPOP-OPTION3", text: "Close Period", tip: "" };
+    expect(assess(ask, { do: "press", id: b.id }, b).risk).toBe("commit");
+  });
+});
+
+describe("SAP GUI: logging off under any popup title, and never together with a write", () => {
+  const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });
+  const on = (title: string, lines: string[], buttons = true, main: Control[] = []): Screen => ({
+    transaction: "SESSION_MANAGER",
+    program: "SAPLSMTR_NAVIGATION",
+    screen: "100",
+    language: "EN",
+    activeWindow: "wnd[1]",
+    windows: [
+      { id: "wnd[0]", title: "SAP Easy Access", controls: [ctl("wnd[0]", "GuiMainWindow"), ...main] },
+      {
+        id: "wnd[1]",
+        title,
+        controls: [
+          ctl("wnd[1]", "GuiModalWindow", title),
+          ...lines.map((l, i) => ctl(`wnd[1]/usr/txtSPOP-TEXTLINE${i + 1}`, "GuiTextField", l, { changeable: false })),
+          ...(buttons ? [ctl("wnd[1]/usr/btnSPOP-OPTION1", "GuiButton", "Yes"), ctl("wnd[1]/usr/btnSPOP-OPTION2", "GuiButton", "No")] : []),
+        ],
+      },
+    ],
+  });
+  const press = (s: Screen, id: string) => assess(s, { do: "press", id }, s.windows.flatMap((w) => w.controls).find((c) => c.id === id));
+  test("a popup titled 'Confirm' that asks to log off: Yes and Enter log off, No and F12 do not", () => {
+    const s = on("Confirm", ["Do you want to log off?"]);
+    const yes = press(s, "wnd[1]/usr/btnSPOP-OPTION1");
+    expect(yes).toMatchObject({ risk: "commit", closes: true });
+    // SAP_WRITE=on does not let it run: logging off has its own switch.
+    expect(decide(policyFromEnv({ SAP_WRITE: "on" }), { do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" }, yes).run).toBe(false);
+    expect(press(s, "wnd[1]/usr/btnSPOP-OPTION2").risk).toBe("navigate");
+    expect(assess(s, { do: "key", key: 12 }).risk).toBe("navigate");
+    // Answered by its keys only: Enter logs off.
+    expect(assess(on("Bestätigen", ["Wollen Sie sich abmelden?"], false), { do: "key", key: 0 })).toMatchObject({ risk: "commit", closes: true });
+  });
+  test("saving and logging off at once is refused under every setting", () => {
+    expect(() => press(on("SAP Easy Access", [], false, [ctl("wnd[0]/tbar[1]/btn[30]", "GuiButton", "Save and Log Off")]), "wnd[0]/tbar[1]/btn[30]")).toThrow("log off at once");
+    const main = { ...on("x", [], false, [ctl("wnd[0]/tbar[0]/btn[11]", "GuiButton", "", { tip: "Save and Log Off   (Ctrl+S)" })]), activeWindow: "wnd[0]" };
+    main.windows = main.windows.slice(0, 1);
+    expect(() => assess(main, { do: "key", key: 11 })).toThrow("log off at once");
+    expect(() => assess(main, { do: "select", id: "m" }, ctl("wnd[0]/mbar/menu[0]/menu[3]", "GuiMenu", "Save and Log Off"))).toThrow("log off at once");
+    const before = on("Log Off", ["Save the changes before you log off?"]);
+    expect(() => press(before, "wnd[1]/usr/btnSPOP-OPTION1")).toThrow("log off at once");
+    expect(() => assess(before, { do: "key", key: 0 })).toThrow("log off at once");
+    // No logs off without saving.
+    expect(press(before, "wnd[1]/usr/btnSPOP-OPTION2")).toMatchObject({ risk: "commit", closes: true });
+  });
+});
+
+describe("SAP GUI: a toolbar menu entry is judged by its own code or words", () => {
+  const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+  const s = screen("va05");
+  const at = resolve(s, GRID);
+  const entry = (button: string, value: string) => assess(s, { do: "toolbar", id: GRID, button, value }, at).risk;
+  test("an entry known as neither safe nor a write is a write, on a safe button too", () => {
+    for (const value of ["&AVE", "&ERW", "Overwrite", "Set Default", "%SL", "Print"]) expect([value, entry("&MB_VARIANT", value)]).toEqual([value, "commit"]);
+    for (const value of ["&OAD", "&OL0", "Choose Layout...", "Display"]) expect([value, entry("&MB_VARIANT", value)]).toEqual([value, "navigate"]);
+  });
+  test("an entry on a button whose type was not read: the button must be safe too", () => {
+    expect(entry("ZXYZ", "Display")).toBe("commit");
+  });
+  test("a code-shaped value is judged as the code the host chooses, not as a word", () => {
+    expect(entry("&MB_VARIANT", "DISPLAY")).toBe("commit");
   });
 });
