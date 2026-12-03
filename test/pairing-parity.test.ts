@@ -5,6 +5,7 @@
  * must agree on every code, or pairing fails.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as server from "../src/browser/extension/pairing.js";
 
@@ -38,5 +39,23 @@ describe("pairing code: server, extension and helper agree", () => {
       expect([server.normalizeCode(input), server.formatCode(input)]).toEqual([normalized, formatted]);
       expect([other.normalizeCode(input), other.formatCode(input)]).toEqual([normalized, formatted]);
     }
+  });
+});
+
+describe("the helper runs Windows PowerShell by its full path, as the server does", () => {
+  test("SystemRoot, then windir; the bare name only when Windows says neither", async () => {
+    const helper = (await import(resolve(import.meta.dir, "../native-host/host.mjs"))) as { powershellExe(env: Record<string, string | undefined>): string };
+    const { powershellExe } = await import("../src/sapgui/host.js");
+    const exe = "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    for (const [env, want] of [
+      [{ SystemRoot: "C:\\Windows", windir: "D:\\Other" }, `C:\\Windows${exe}`],
+      [{ windir: "C:\\WINDOWS" }, `C:\\WINDOWS${exe}`],
+      [{}, "powershell.exe"],
+    ] as const) {
+      expect(helper.powershellExe(env)).toBe(want);
+      expect(powershellExe(env).replaceAll("/", "\\")).toBe(want);
+    }
+    const src = readFileSync(resolve(import.meta.dir, "../native-host/host.mjs"), "utf8");
+    expect(src).not.toMatch(/run\("powershell\.exe"/);
   });
 });
