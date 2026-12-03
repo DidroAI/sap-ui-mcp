@@ -113,7 +113,10 @@ The rule fails closed. A button, menu entry, function key or function code
 is a commit unless it is known to be safe:
 
 - by its key: Enter, Back, Cancel, F4, paging... (a toolbar button `btn[N]`
-  is function key N);
+  is function key N). A button's words decide before its key: "Close
+  Period" on `btn[8]` is a commit though F8 is Execute. Where the words are
+  not covered, only Back, Exit and Cancel (F3, F12, Shift+F3) on the system
+  toolbar count as safe by their key;
 - by its function code, such as the standard functions of ALV grids (sort,
   filter, find, details) and choosing or changing a classic list's layout
   (saving or deleting a layout stays a commit);
@@ -124,19 +127,28 @@ is a commit unless it is known to be safe:
   report's selection screen, a screen that only displays (below).
 
 A text that holds a commit word is a commit even when the rest of it is
-safe ("Save and back"). On Web GUI and Fiori, a word for a function that
-acts beyond the screen (print, issue output, execute, start) outweighs a
-safe word too ("Print Overview", "Display Job Log"); a preview excuses only
-its own words ("Print preview" is safe, "Preview and Print" is not); and
-"Close" with another word is a commit unless that word names a part of the
-screen ("Close Period" is a commit, "Close Side Panel" is not). A popup
-that asks whether to save, post or delete makes every answer but No and
-Cancel a commit; the Enter button of a popup that only informs just
-acknowledges it. Enter or Space on a focused button counts as pressing that
-button. Enter in a field counts as pressing the button it would press: the
-default button of a Fiori dialog or of an HTML form in Web GUI, or, on the
-network reader (`diag`), the push button SAP's cursor is on. Typing works
-only in fields, never on buttons.
+safe ("Save and back"). On every surface, a word for a function that acts
+beyond the screen (print, issue output, execute, start, assign,
+distribute) outweighs a safe word too ("Print Overview", "Show and
+Assign"); a preview excuses only its own print or output words ("Print
+preview" is safe, "Preview and Print" and "Email Preview" are not); every
+part joined to a safe word must be safe itself on SAP GUI and DIAG
+("Refresh and Settle" is a commit there); and "Close" with another word is
+a commit unless every other word names a part of the screen ("Close
+Period", "Close Order" and "Close and Next" are commits, "Close Side
+Panel" and "Close Tree" are not). SAP's `&` mnemonic hides no word: "S&ave
+& Exit" is a save, "Log &Off" logs off. A cancel word with an object
+("Invoice Cancel", "Cancel: Billing Document") cancels a document and is a
+commit; Cancel alone, with its key, leaves the screen. A popup that asks
+whether to save, post or delete makes every answer but No and Cancel a
+commit; the Enter button of a popup that only informs just acknowledges
+it. Enter or Space on a focused button counts as pressing that button.
+Enter in a field counts as pressing the button it would press: the default
+button of a Fiori dialog or of an HTML form in Web GUI, or, on the network
+reader (`diag`), the push button SAP's cursor is on. Typing works only in
+fields, never on buttons. An okcode is sent with Enter: with a popup open,
+what Enter does on the popup counts too (on SAP GUI, `/nVA03` over "Save
+the changes?" is a commit).
 
 Ending sessions or the logon (`/nex`, `/nend`, `/i`, Log Off, Yes on the
 Log Off popup) is judged on its own, because it closes sessions and drops
@@ -160,7 +172,12 @@ one table for all surfaces.
 
 Some harmless buttons count as commits too (for example "Continue" on a
 popup whose text the server does not know as safe): with `SAP_WRITE=off`
-they are refused. The agent is told why, and can tell you.
+they are refused. The agent is told why, and can tell you. Examples:
+"Job Overview", "Display Output", "Display Background Jobs", "Close Detail
+Area", ALV's export entries (they write a local file), a Fiori link on a
+name whose press handler has no telling name, the Select button of a Fiori
+SelectDialog, and on DIAG a "data will be lost" popup over a transaction
+that names no editing, back or cancel (taken as the Log Off popup).
 
 ### A screen that only displays (Web GUI)
 
@@ -168,8 +185,18 @@ When the title of the main window says "Display ..." and the system toolbar
 has no Save, the transaction's own buttons and menu entries count as
 navigate (item conditions, schedule lines, a list of orders). SAP offers no
 way to save there. Still commits: anything named with a commit word, functions
-that act beyond the screen (print, issue output, start, execute...), the
+that act beyond the screen (print, issue output, start, execute...),
+"Close" with a word that is not a part of the screen ("Close Order"), the
 System and Help menus, and the toolbar buttons of grids and trees.
+
+### HTML viewers (Web GUI)
+
+With `SAP_WRITE=off`, an HTML viewer in Web GUI (a page drawn by the
+transaction inside the screen) is read-only except for pressing its buttons
+and links by id. Typing, ticking, choosing in its dropdowns, and keys while
+the focus is in the viewer (in a popup too) are refused, except Enter or
+Space on a button or link and keys that press a popup or toolbar button by
+id. The refusal names the toolbar button to press instead.
 
 ### Execute (F8)
 
@@ -199,9 +226,20 @@ write. It fails closed there too:
   (`sap-ui2-tcode=*...`, `~transaction=*...`, `DYNP_OKCODE`), or does not
   decode, is a write;
 - a link whose press handler is not named for navigation (`onPress`,
-  `onItemPress`) is a write;
-- OK, Continue or the emphasized button of a dialog, popover or action
-  sheet that asks a question is a write.
+  `onItemPress`), or has no name, is a write, unless the link shows a value
+  (a number or an amount);
+- `set`, `combo` and `check` on a field whose change or select handler is
+  named for a write (`onApprove`) are writes;
+- in a dialog or popover not known to be safe, every button of its own but
+  No, Cancel, Close, Back, Help and Display is a write (OK, Continue, Go,
+  Next, the emphasized one). Known to be safe: a message that only tells,
+  a value help, a filter bar, and a sort, filter or settings dialog known
+  by its class, by the button that opened it, or by a title over a text
+  that says nothing else;
+- a link to a logoff address (`/logoff`, `sap-sessioncmd=logoff`,
+  `#Shell-logoff`, also written with `\`, `..` or tabs) logs off;
+- when a frame does not answer which control has the focus, Enter, Space,
+  Delete and Backspace are writes.
 
 ## A write goes only to the screen the agent saw
 
@@ -221,7 +259,14 @@ Not run: it may write, and SAP is not on the screen you last saw: it is now ZA01
 ```
 
 Sent again after that, it runs, because the agent has now seen that
-screen. The same rule holds for the first write of a batch; the later
+screen.
+
+Right before any action runs (`sap_act`, each step of a batch, the SDK),
+the server reads the screen once more without waiting and compares it whole
+with the screen the action was judged on: title, toolbar, controls and
+popups. Any change, a relock or one popup in place of another, refuses the
+action: "Not run: the screen changed after it was judged". Only toast
+messages are left out of the comparison. The same rule holds for the first write of a batch; the later
 writes of a batch follow the batch's own rule ([Several actions in one
 call](../reference/tools.md#several-actions-in-one-call)). Before any
 screen was shown there is nothing to compare, and the write runs.

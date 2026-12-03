@@ -117,7 +117,8 @@ server with `SAP_WRITE` from your environment (default `on`). Its files:
 and open it (double-click, or drag it onto Claude Desktop, or **Settings >
 Extensions > Advanced settings > Install Extension…**). Claude Desktop shows
 the settings: writes (`on`, the default, or `off`), allowed systems and
-transactions, browser origins, and where recordings go. The bundle carries
+transactions, browser origins, the browser mode (`launch`, the default,
+`attach` or `extension`), and where recordings go. The bundle carries
 the server and its dependencies; it runs with the Node.js that Claude Desktop
 ships.
 

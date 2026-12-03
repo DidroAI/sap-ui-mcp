@@ -319,3 +319,7 @@ its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-
   ([Recording and replay](record-replay.md)).
 - Safe and commit words are known in a handful of languages; in others
   more actions count as writes ([Safety model](../concepts/safety.md)).
+- Through the extension, a page's navigation history
+  (`Page.getNavigationHistory`) and file uploads (`DOM.setFileInputFiles`)
+  are refused: a Playwright script attached there cannot use `goBack`,
+  `goForward` or `setInputFiles`.
