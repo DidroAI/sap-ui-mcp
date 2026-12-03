@@ -42,13 +42,56 @@ function ratings(text: string): [string, Assessment][] {
   ];
 }
 
+/** As ratings, a throw (the surface refuses outright) read as undefined. */
+function ratingsOrRefused(text: string): [string, Assessment | undefined][] {
+  const press = normalizeAction({ do: "press", id: "wnd[0]/usr/btnX" });
+  const target: Control = { id: "wnd[0]/usr/btnX", type: "GuiButton", name: "btnX", text, tip: "", changeable: true };
+  const d = diag(text);
+  const dpress = normalizeAction({ do: "press", id: "{ZX}" });
+  const tryIt = (f: () => Assessment) => {
+    try {
+      return f();
+    } catch (e) {
+      expect(String(e)).toContain("Nothing was done");
+      return undefined;
+    }
+  };
+  return [
+    ["com", tryIt(() => assess(screen("va03"), press, target))],
+    ["web", tryIt(() => webAssess(press, [...WEB, `wnd[0]/usr/btnX  button  ${text}`].join("\n"), [], { language: "EN" }))],
+    ["diag", tryIt(() => assessDiag(d, dpress, resolveTarget(d, dpress)))],
+  ];
+}
+
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const defaults = policyFromEnv({});
 const press = normalizeAction({ do: "press", id: "wnd[0]/usr/btnX" });
 
 describe("words every surface reads alike", () => {
   test("a cancel word with an object, a commit word after an inner No, a mnemonic or NFD: a write, refused under off", () => {
-    for (const text of ["Cancel: Billing Document", "Cancel 10 items", "Cancel (Billing Document)", "Annuler la facture", "Doc No Delete", "S&ave", "löschen"])
+    for (const text of [
+      "Cancel: Billing Document",
+      "Cancel 10 items",
+      "Cancel (Billing Document)",
+      "Annuler la facture",
+      "Doc No Delete",
+      "S&ave",
+      "löschen",
+      // Round 2, verifier: a mnemonic beside a written "&", an "&" that joins words, the object before the
+      // cancel word, a cancel on another key, a bare "No" before a commit word other than save.
+      "S&ave & Continue",
+      "Sa&ve & Display",
+      "S&ave & Exit",
+      "Save&Close",
+      "Delete&Exit",
+      "Post&Next",
+      "Invoice Cancel",
+      "Document: Cancel",
+      "Order - Cancel",
+      "Facture annuler",
+      "Cancel (Shift+F2)",
+      "No Delete",
+    ])
       for (const [surface, r] of ratings(text)) {
         expect([text, surface, r.risk, r.closes]).toEqual([text, surface, "commit", undefined]);
         expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, false]);
@@ -60,24 +103,47 @@ describe("words every surface reads alike", () => {
         expect([text, surface, r.closes]).toEqual([text, surface, true]);
         expect([text, surface, decide(defaults, press, r).run]).toEqual([text, surface, false]);
       }
-    // "Log &Off": SAP's mnemonic. DIAG reads its log-off words without it, so it refuses the press outright.
-    expect(assess(screen("va03"), press, { id: "wnd[0]/usr/btnX", type: "GuiButton", name: "btnX", text: "Log &Off", tip: "", changeable: true }).closes).toBe(true);
-    expect(webAssess(press, [...WEB, "wnd[0]/usr/btnX  button  Log &Off"].join("\n"), [], { language: "EN" }).closes).toBe(true);
-    const d = diag("Log &Off");
-    const dpress = normalizeAction({ do: "press", id: "{ZX}" });
-    expect(() => assessDiag(d, dpress, resolveTarget(d, dpress))).toThrow("Nothing was done");
+    // Hyphenated or joined: SAP GUI (COM) and Web GUI end the logon. DIAG takes its own log-off words out
+    // before it reads the rest (besidesLogoff) and may refuse the press outright; either way nothing runs.
+    for (const text of ["Log-Off", "Sign-Off", "Signout", "Fin de session"])
+      for (const [surface, r] of ratingsOrRefused(text)) {
+        if (surface !== "diag") expect([text, surface, r === undefined]).toEqual([text, surface, false]);
+        if (r) expect([text, surface, r.closes, decide(defaults, press, r).run]).toEqual([text, surface, true, false]);
+      }
+    // SAP's mnemonic, also beside a written "&": still a log-off. DIAG (until it reads texts with plainText)
+    // keeps the "&" when it takes its log-off words out, and refuses the press outright.
+    for (const text of ["Log &Off", "Log &Off & Exit", "Log &Off && Exit", "Sign&out"])
+      for (const [surface, r] of ratingsOrRefused(text)) {
+        if (surface !== "diag") expect([text, surface, r === undefined]).toEqual([text, surface, false]);
+        if (r) expect([text, surface, r.closes, decide(defaults, press, r).run]).toEqual([text, surface, true, false]);
+      }
   });
   test("a bare Cancel, with its key, still leaves the screen", () => {
-    for (const text of ["Cancel", "Cancel (F12)", "Cancel (Escape)", "Cancel...", "Ca&ncel"])
+    for (const text of ["Cancel", "Cancel (F12)", "Cancel (Escape)", "Cancel...", "Ca&ncel", "Cancel [Esc]"])
       for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "navigate", true]);
   });
 });
 
-describe("Web GUI: a word for assigning or distributing work outweighs a safe word", () => {
-  test("refused under off", () => {
-    for (const text of ["Show and Assign", "Next and Assign", "Check and Assign", "Assign Next", "Reassign to Other Agent", "Check and Distribute", "Exe. Check", "Ausf. Prüfung"]) {
-      const r = webAssess(press, [...WEB, `wnd[0]/usr/btnX  button  ${text}`].join("\n"), [], { language: "EN" });
-      expect([text, r.risk, decide(off, press, r).run]).toEqual([text, "commit", false]);
+describe("a word for assigning or distributing work outweighs a safe word, on every surface", () => {
+  test("refused under off: safeWord itself gives no safe meaning", () => {
+    for (const text of ["Show and Assign", "Next and Assign", "Check and Assign", "Assign Next", "Reassign to Other Agent", "Check and Distribute", "Exe. Check", "Ausf. Prüfung"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+  });
+  test("a print preview still only shows", () => {
+    for (const [surface, r] of ratings("Print preview")) expect([surface, decide(off, press, r).run]).toEqual([surface, true]);
+  });
+});
+
+describe("Web GUI: on a screen that only displays", () => {
+  test('"Save&Close", "Delete&Item", "Post&Next" stay writes (an "&" that joins words hides no word)', () => {
+    const view = ["TRANSACTION ZT03  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Display Synthetic Order 1: Overview"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[0]/btn[3]  button  Back"];
+    const p = normalizeAction({ do: "press", id: "wnd[0]/usr/btnBT_X" });
+    // The same view with a harmless button runs: the screen is read as one that only displays.
+    const shown = webAssess(p, [...view, "wnd[0]/usr/btnBT_X  button  Header Data"].join("\n"), [], { language: "EN" });
+    expect(decide(off, p, shown).run).toBe(true);
+    for (const text of ["Save&Close", "Delete&Item", "Post&Next"]) {
+      const r = webAssess(p, [...view, `wnd[0]/usr/btnBT_X  button  ${text}`].join("\n"), [], { language: "EN" });
+      expect([text, r.risk, decide(off, p, r).run]).toEqual([text, "commit", false]);
     }
   });
 });
