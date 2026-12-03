@@ -15,7 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
-import { type BatchStep, idOn, isLook, lostAnswer, MAX_BATCH, parseBatch, popupPart, shortNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isLook, lostAnswer, MAX_BATCH, parseBatch, popupPart, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
@@ -131,6 +131,17 @@ export function statusTop(shown: string, view: string): string | undefined {
   const m = /^(?:wnd\[0\]\/)?sbar {2}status {2}([EWA]): (.*)$/m.exec(view);
   if (!m || shown.split("\n").slice(0, 2).some((l) => l.endsWith(m[0]))) return undefined;
   return `STATUS ${m[1]}: ${m[2]}  (${STATUS_HINT[m[1] as string]})`;
+}
+
+/** An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`). `view`: the screen read then. */
+class NotRun extends ActionError {
+  constructor(
+    readonly why: string,
+    message: string,
+    readonly view: string,
+  ) {
+    super(message);
+  }
 }
 
 /**
@@ -858,8 +869,19 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     return withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
   }
 
-  /** Runs an action that passed the guard, then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo): Promise<CallToolResult> {
+  /**
+   * Acts, once the screen is read again without waiting and is still the view the action was judged on (`judged`, the
+   * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
+   */
+  async function actAsJudged(d: Driver, action: NormalizedAction, judged: string): Promise<string> {
+    const now = await d.look({ compact: true });
+    const moved = sinceJudged(judged, now);
+    if (moved) throw new NotRun(moved.why, moved.text, now);
+    return d.act(action);
+  }
+
+  /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
@@ -868,7 +890,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     // While a recording is on, an action that works becomes a step of it.
     const execute = async () => {
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
-      return d.act(action);
+      return actAsJudged(d, action, judged);
     };
     const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
     const done = shortNote(note);
@@ -906,7 +928,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
    * The session as it is now, and what the guard says about this action on it. A look-ahead (`goesOnAfter`) keeps no record.
    * With `settle`, the action is judged once SAP is done with a step sent before it, on the screen it will act on (`screen`,
    * the compact view): a screen read while SAP works is the one from before that step, and judged on it a key could pass as
-   * Execute and run as Post. Nothing may wait for SAP between this judgement and the act (the recorder's read did).
+   * Execute and run as Post. Nothing may wait for SAP between this judgement and the act: `actAsJudged` reads the screen again right before it.
    * `unsettled`: nothing was judged, and the agent is shown that screen first: SAP was still working when the wait was over
    * ("busy"), or SAP's answer to that step was lost and the look took the last screen read as the state ("lost", DIAG).
    */
@@ -919,7 +941,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       const here = sessionRefusal(policy, facts);
       if (here && !leavesTransaction(policy, action))
         return `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
-      // Opening an app by its intent is the Fiori launchpad's: said here, before the user is asked to confirm an action that cannot run.
+      // Opening an app by its intent is the Fiori launchpad's: said here, as the refusal of an action that cannot run.
       if (action.do === "open" && facts.surface !== "fiori")
         throw new ActionError('open works in a Fiori launchpad tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
       return undefined;
@@ -1009,7 +1031,9 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       }
       if (verdict.run) {
         const label = labelOn(views.last(info.id), action.id);
-        const r = await perform(driver, action, whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon).catch((e: unknown) => expectedLogon ? fail((e as Error).message) : failedOn(at, e));
+        const r = await perform(driver, action, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon).catch((e: unknown) =>
+          e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail((e as Error).message) : failedOn(at, e),
+        );
         if (!r.isError) tell(info, action, "ran", label);
         return withTurn(r, turn);
       }
@@ -1064,8 +1088,8 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
    * Several actions in one call (batch.ts). Each is judged by the guard when
    * its turn comes, on the screen as it is then, and recorded as its own
    * step. The batch holds the session for all of them: no other call runs
-   * in between. It ends before the next action when one fails, is refused or
-   * waits for the user's yes, and when the screen is not what the agent could
+   * in between. It ends before the next action when one fails or is refused,
+   * or SAP moved after it was judged, and when the screen is not what the agent could
    * foresee (`stopAfter`). The answer says what ran and why it ended, then
    * the screen once.
    */
@@ -1153,8 +1177,14 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         const label = labelOn(view ?? views.last(j.info.id), s.action.id);
         try {
           const d = driver;
-          recorded = await runWithHistory(d.info.id, s.action, () => recorder.act(d, s.action, j.assessment.risk, () => d.act(s.action)));
+          const judged = before.text;
+          recorded = await runWithHistory(d.info.id, s.action, () => recorder.act(d, s.action, j.assessment.risk, () => actAsJudged(d, s.action, judged)));
         } catch (e) {
+          if (e instanceof NotRun) {
+            end = { why: e.why, text: `${what} did not run: ${e.message}`, error: false, next: n };
+            view = e.view;
+            break;
+          }
           end = { why: "failed", text: `${what} failed: ${withLogon((e as Error).message)}`, error: true, next: n + 1 };
           view = undefined;
           break;

@@ -2,6 +2,7 @@ import { describe, expect as bunExpect, setSystemTime, test } from "bun:test";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type NormalizedAction, normalizeAction } from "../src/core/action.js";
 import type { Action, Assessment, Driver, SessionInfo, Surface } from "../src/core/types.js";
 import { parseTest } from "../src/record/format.js";
 import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, Refused } from "../src/sdk/index.js";
@@ -197,8 +198,16 @@ describe("an action sent while SAP is still working on a step before it (review 
     readonly name = "webgui" as const;
     info: SessionInfo = { id: "fake:1", surface: "webgui", system: "ABA", client: "800", where: "fake", transaction: "ZA02", title: "Change Order" };
     posted = false;
+    /** The screen once the lock is over. */
+    next = CHECK;
+    /** SAP locks the page again right after the guard's assess: `busy` reads, then `next`. */
+    relock: { busy: number; next: string } | undefined;
+    /** `act` waits a lock out, as Web GUI's wake() does one under 1 s. */
+    waitsOut = false;
+    /** Runs after each read (a relock that comes after a given read). */
+    onLook: (() => void) | undefined;
     constructor(public busy: number) {}
-    private shown = () => (this.busy > 0 ? `${LIST}\n${NOTE}` : CHECK);
+    private shown = () => (this.busy > 0 ? `${LIST}\n${NOTE}` : this.next);
     driver(): Driver {
       const self = this;
       return {
@@ -210,10 +219,17 @@ describe("an action sent while SAP is still working on a step before it (review 
         look: async () => {
           const v = self.shown();
           if (self.busy > 0) self.busy--;
+          self.onLook?.();
           return v;
         },
-        assess: async (a: Action): Promise<Assessment> => (a.do === "key" && a.key === 8 && self.shown().includes("Post (F8)") ? { risk: "commit", reason: "key 8: Post" } : { risk: "navigate", reason: a.do }),
+        assess: async (a: Action): Promise<Assessment> => {
+          const r: Assessment = a.do === "key" && a.key === 8 && self.shown().includes("Post (F8)") ? { risk: "commit", reason: "key 8: Post" } : { risk: "navigate", reason: a.do };
+          if (self.relock) ({ busy: self.busy, next: self.next } = self.relock);
+          self.relock = undefined;
+          return r;
+        },
         act: async (a: Action) => {
+          if (self.waitsOut) self.busy = 0;
           if (a.do === "key" && a.key === 8 && self.shown().includes("Post (F8)")) self.posted = true;
           return "key F8";
         },
@@ -239,6 +255,57 @@ describe("an action sent while SAP is still working on a step before it (review 
     // A step sent before F8 still runs: the page shows LIST, locked, for three more reads.
     fake.busy = 3;
     await bunExpect(sap.key(8)).rejects.toBeInstanceOf(Refused);
+    bunExpect(fake.posted).toBe(false);
+    await sap.close();
+  });
+  test("writes off, with a trace: SAP locks again after the judgement; the trace's wait does not let F8 run as Post", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
+    const fake = new Working(0);
+    fake.next = LIST;
+    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "relock" } });
+    fake.relock = { busy: 6, next: CHECK };
+    await bunExpect(sap.key(8)).rejects.toThrow('The screen changed after {"do":"key","key":8} was judged, so nothing was done: it is now ZA02, program SAPMZA02, screen 300');
+    bunExpect(fake.posted).toBe(false);
+    await sap.close();
+  });
+  // The same dynpro back with another title and F8 = Post: the view is compared, not only where it is.
+  const SAME_DYNPRO_POST = [head("200"), 'WINDOW wnd[0]  "Change Order: Check"', "wnd[0]/tbar[1]/btn[8]  button  Post (F8)"].join("\n");
+  test("writes off, with a trace: a relock that ends on the same dynpro with F8 = Post does not let F8 run", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
+    const fake = new Working(0);
+    fake.next = LIST;
+    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "relock" } });
+    fake.relock = { busy: 4, next: SAME_DYNPRO_POST };
+    await bunExpect(sap.key(8)).rejects.toThrow('The screen changed after {"do":"key","key":8} was judged, so nothing was done: it is now ZA02, program SAPMZA02, screen 200 ("Change Order: Check")');
+    bunExpect(fake.posted).toBe(false);
+    await sap.close();
+  });
+  test("writes off, with a trace: a repair's action (rated by the repair) runs only on the screen read when it was rated", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
+    const fake = new Working(0);
+    fake.next = LIST;
+    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "repair" } });
+    const perform = (sap as unknown as { perform(a: NormalizedAction, rated: Assessment): Promise<unknown> }).perform.bind(sap);
+    // SAP locks right after perform's first read, and the trace's read waits it out.
+    fake.onLook = () => {
+      fake.onLook = undefined;
+      ({ busy: fake.busy, next: fake.next } = { busy: 4, next: SAME_DYNPRO_POST });
+    };
+    await bunExpect(perform(normalizeAction({ do: "key", key: 8 }), { risk: "navigate", reason: "repair" })).rejects.toThrow('The screen changed after {"do":"key","key":8} was judged');
+    bunExpect(fake.posted).toBe(false);
+    // Locked when it is read: not run, and nothing waits.
+    fake.busy = 3;
+    await bunExpect(perform(normalizeAction({ do: "key", key: 8 }), { risk: "navigate", reason: "repair" })).rejects.toThrow('SAP began working again after {"do":"key","key":8} was rated');
+    bunExpect(fake.posted).toBe(false);
+    await sap.close();
+  });
+  test("writes off, no trace: a lock under 1 s right after the judgement, which the act would wait out, stops it", async () => {
+    const fake = new Working(0);
+    fake.next = LIST;
+    fake.waitsOut = true;
+    const sap = await connect({ surfaces: [fake], write: "off" });
+    fake.relock = { busy: 2, next: CHECK };
+    await bunExpect(sap.key(8)).rejects.toThrow('SAP began working again after {"do":"key","key":8} was judged');
     bunExpect(fake.posted).toBe(false);
     await sap.close();
   });

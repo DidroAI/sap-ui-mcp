@@ -47,10 +47,11 @@ describe("one normalised action for assess and act", () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     await call("sap_act", { action: { do: " SET ", id: "ctxtA\n", value: "OR\r\n" } });
-    // First the look at the screen the action is judged on.
-    const [look, a, b] = surface.log;
+    // First the look at the screen the action is judged on; then, right before the act, the look that checks it is still that screen.
+    const [look, a, again, b] = surface.log;
     expect(look?.op).toBe("look");
     expect(a?.op).toBe("assess");
+    expect(again?.op).toBe("look");
     expect(b?.op).toBe("act");
     expect(a?.action).toBe(b?.action as Action);
     expect(b?.action).toEqual({ do: "set", id: "ctxtA", value: "OR" });
@@ -421,7 +422,7 @@ describe("one call at a time per session", () => {
     await call("sap_look");
     surface.log.length = 0;
     await Promise.all([call("sap_act", { action: { do: "key", key: 0 } }), call("sap_look")]);
-    expect(surface.log.map((l) => l.op)).toEqual(["look", "assess", "act", "act-end", "look", "look"]);
+    expect(surface.log.map((l) => l.op)).toEqual(["look", "assess", "look", "act", "act-end", "look", "look"]);
   });
 
   test("the first calls, before any session is known, queue too", async () => {

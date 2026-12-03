@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { idOn, lostAnswer, MAX_BATCH, parseBatch, shortNote, stopAfter } from "../src/batch.js";
+import { idOn, lostAnswer, MAX_BATCH, parseBatch, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "../src/batch.js";
 import { normalizeAction } from "../src/core/action.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface } from "../src/core/types.js";
@@ -399,6 +399,11 @@ describe("an action sent while SAP is still working on a step before it", () => 
     looks = 0;
     /** Actions judged while the page was still locked. */
     judgedLocked = 0;
+    /** SAP locks the page again right after the guard's assess number `at` (from 1): `busy` reads, then `next`. */
+    relock: { at: number; busy: number; next: string } | undefined;
+    assessed = 0;
+    /** `act` waits a lock out, as Web GUI's wake() does one under 1 s, instead of refusing it. */
+    waitsOut = false;
     private shown = () => (this.busy > 0 ? `${LIST}\n${NOTE}` : this.next);
     driver(): Driver {
       const self = this;
@@ -418,10 +423,15 @@ describe("an action sent while SAP is still working on a step before it", () => 
         assess: async (a: Action): Promise<Assessment> => {
           const v = self.shown();
           if (self.busy > 0) self.judgedLocked++;
+          if (self.relock?.at === ++self.assessed) {
+            ({ busy: self.busy, next: self.next } = self.relock);
+            self.relock = undefined;
+          }
           return a.do === "key" && a.key === 8 && v.includes("Post (F8)") ? { risk: "commit", reason: "key 8: Post" } : { risk: "navigate", reason: a.do };
         },
         // As Web GUI's wake(): an action sent while the page stays locked is not sent.
         act: async (a: Action) => {
+          if (self.waitsOut) self.busy = 0;
           if (self.busy > 0) throw new ActionError("SAP is still working on the step before this one, so nothing was done.");
           self.acts.push(`${a.do} ${a.key ?? ""}`.trim());
           if (a.do === "key" && a.key === 8 && self.shown().includes("Post (F8)")) self.posted = true;
@@ -602,6 +612,110 @@ describe("an action sent while SAP is still working on a step before it", () => 
       }
     });
   });
+
+  describe("SAP locks the page again after the guard's judgement (nothing may wait between judgement and act)", () => {
+    const MOVED = "the screen changed after it was judged: it is now ZA02, program SAPMZA02, screen 300";
+    const AGAIN = "SAP began working again after it was judged";
+    for (const how of ["SAP_RECORD=on", "sap_record"] as const) {
+      test(`one action, recording (${how}): the recorder's wait does not let F8, judged as Execute, run as Post`, async () => {
+        const { sap, call, act } = await working({}, how === "SAP_RECORD=on");
+        sap.busy = 0;
+        sap.next = LIST;
+        if (how === "sap_record") expect((await call("sap_record", { op: "start", name: "relock" })).error).toBe(false);
+        sap.relock = { at: 1, busy: 6, next: CHECK };
+        const r = await act(F8);
+        expect(r.error).toBe(true);
+        expect(r.text.split("\n")[0]).toBe(`Not run: ${MOVED} ("Change Order: Check"). Read the screen below; send it again only if it is still what you want here.`);
+        expect(r.text).toContain("Post (F8)");
+        expect(sap.posted).toBe(false);
+        expect(sap.acts).toEqual([]);
+      });
+
+      test(`a batch [F8], recording (${how}): the same, and the batch ends there`, async () => {
+        const { sap, call, batch } = await working({}, how === "SAP_RECORD=on");
+        sap.busy = 0;
+        sap.next = LIST;
+        if (how === "sap_record") expect((await call("sap_record", { op: "start", name: "relock" })).error).toBe(false);
+        sap.relock = { at: 1, busy: 6, next: CHECK };
+        const r = await batch([F8, { do: "okcode", value: "/nZA03" }]);
+        expect(r.text.split("\n")[0]).toStartWith(`Ran 0 of 2 actions. Stopped: action 1 ({"do":"key","key":8}) did not run: ${MOVED}`);
+        expect(r.text.split("\n")[0]).toEndWith("Actions 1 to 2 did not run.");
+        expect(r.text).toContain("Post (F8)");
+        expect(sap.posted).toBe(false);
+        expect(sap.acts).toEqual([]);
+      });
+    }
+
+    // The same dynpro back with another title and toolbar, or one popup in place of another: not where it is, the view is compared.
+    const SAME_DYNPRO_POST = [head("200"), 'WINDOW wnd[0]  "Change Order: Check"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[1]/btn[8]  button  Post (F8)"].join("\n");
+    const popup = (title: string, f8: string) => [head("200"), 'WINDOW wnd[0]  "Change Order: Overview"', `WINDOW wnd[1]  "${title}"`, `wnd[1]/tbar[0]/btn[8]  button  ${f8}`].join("\n");
+    const POP_INFO = popup("Information", "Continue (F8)");
+    const POP_POST = popup("Post document?", "Post (F8)");
+    for (const [name, from, to, at] of [
+      ["the same dynpro with another title and F8 = Post", LIST, SAME_DYNPRO_POST, 'it is now ZA02, program SAPMZA02, screen 200 ("Change Order: Check")'],
+      ["one popup in place of another, as many popups", POP_INFO, POP_POST, 'it is now ZA02, program SAPMZA02, screen 200 ("Post document?")'],
+    ] as const) {
+      for (const how of ["SAP_RECORD=on", "sap_record"] as const) {
+        test(`${name}, recording (${how}): one action and a batch are not run`, async () => {
+          const { sap, call, act, batch } = await working({}, how === "SAP_RECORD=on");
+          sap.busy = 0;
+          sap.next = from;
+          if (how === "sap_record") expect((await call("sap_record", { op: "start", name: "relock" })).error).toBe(false);
+          sap.relock = { at: 1, busy: 4, next: to };
+          const r = await act(F8);
+          expect(r.error).toBe(true);
+          expect(r.text.split("\n")[0]).toBe(`Not run: the screen changed after it was judged: ${at}. Read the screen below; send it again only if it is still what you want here.`);
+          expect(sap.posted).toBe(false);
+          sap.busy = 0;
+          sap.next = from;
+          sap.relock = { at: 2, busy: 4, next: to };
+          const b = await batch([F8]);
+          expect(b.text.split("\n")[0]).toStartWith(`Ran 0 of 1 actions. Stopped: action 1 ({"do":"key","key":8}) did not run: the screen changed after it was judged: ${at}`);
+          expect(sap.posted).toBe(false);
+          expect(sap.acts).toEqual([]);
+        });
+      }
+    }
+
+    test("a batch's second action, recording on: judged after the first, it does not run on the screen SAP draws next", async () => {
+      const { sap, batch } = await working({}, true);
+      sap.busy = 0;
+      sap.next = LIST;
+      sap.relock = { at: 2, busy: 6, next: CHECK };
+      const r = await batch([{ do: "set", id: "wnd[0]/usr/txtF1", value: "x" }, F8]);
+      expect(r.text.split("\n")[0]).toStartWith(`Ran 1 of 2 actions. Stopped: action 2 ({"do":"key","key":8}) did not run: ${MOVED}`);
+      expect(sap.posted).toBe(false);
+      expect(sap.acts).toEqual(["set"]);
+    });
+
+    test("recording off, a lock under 1 s right after the settle that the act would wait out (V9): not run", async () => {
+      const { sap, act, batch } = await working();
+      sap.busy = 0;
+      sap.next = LIST;
+      sap.waitsOut = true;
+      sap.relock = { at: 1, busy: 2, next: CHECK };
+      const r = await act(F8);
+      expect(r.error).toBe(true);
+      expect(r.text.split("\n")[0]).toBe(`Not run: ${AGAIN}, so the screen it would act on is not known yet. Look at the screen again in a moment (sap_look), then send it again.`);
+      expect(sap.posted).toBe(false);
+      sap.busy = 0;
+      sap.next = LIST;
+      sap.relock = { at: 2, busy: 2, next: CHECK };
+      const b = await batch([F8]);
+      expect(b.text.split("\n")[0]).toStartWith(`Ran 0 of 1 actions. Stopped: action 1 ({"do":"key","key":8}) did not run: ${AGAIN}`);
+      expect(sap.posted).toBe(false);
+      expect(sap.acts).toEqual([]);
+    });
+
+    test("nothing moved: the action runs (one look more, without waiting, right before it)", async () => {
+      const { sap, act } = await working({}, true);
+      sap.busy = 0;
+      sap.next = LIST;
+      const r = await act(F8);
+      expect(r.error).toBe(false);
+      expect(sap.acts).toEqual(["key 8"]);
+    });
+  });
 });
 
 describe("an action after SAP's answer to a step was lost on the connection (DIAG)", () => {
@@ -682,6 +796,34 @@ describe("the rules that end a batch", () => {
   test("SAP's answer to the step lost on the connection ends it, even on the screen expected", () => {
     const lost = screen(["NOTE SAP's answer to the last step was lost or could not be read on the connection: this is the last screen read whole."]);
     expect(stopAfter(enter, screen([]), lost, { screen: "*" })?.why).toBe("lost");
+  });
+  test("a write's screen (staleWrite, unseenWrite): one popup in place of another, as many, is another screen", () => {
+    const info = screen(['WINDOW wnd[1]  "Information"'], "TRANSACTION VA01  PROGRAM SAPMSDYP  SCREEN 10");
+    const save = screen(['WINDOW wnd[1]  "Save changes?"'], "TRANSACTION VA01  PROGRAM SAPMSDYP  SCREEN 10");
+    expect(staleWrite(info, info)).toBeUndefined();
+    expect(staleWrite(info, save)).toContain('it is now VA01, program SAPMSDYP, screen 10 ("Save changes?")');
+    const [step] = parseBatch([{ do: "key", key: 0 }]);
+    if (!step) throw new Error("no step");
+    expect(unseenWrite(step, info, info)).toBeUndefined();
+    expect(unseenWrite(step, info, save)).toContain("on a screen you have not seen");
+  });
+  test("right before the act (sinceJudged): any change of the view refuses; a toast that went away and blanks do not", () => {
+    const head = "TRANSACTION ZA02  PROGRAM SAPMZA02  SCREEN 200";
+    const v = (title: string, f8: string, ...more: string[]) => [head, `WINDOW wnd[0]  "${title}"`, `wnd[0]/tbar[1]/btn[8]  button  ${f8}`, ...more].join("\n");
+    const list = v("Change Order: Overview", "Execute (F8)");
+    expect(sinceJudged(list, list)).toBeUndefined();
+    expect(sinceJudged(`${list}  \n`, list)).toBeUndefined();
+    const fiori = 'FIORI SalesOrder-manage  system ABA\nbutton "Save" #b1';
+    expect(sinceJudged(`${fiori}\nTOAST "Order saved"`, fiori)).toBeUndefined();
+    // The same dynpro, another title and toolbar.
+    expect(sinceJudged(list, v("Change Order: Check", "Post (F8)"))?.why).toBe("screen");
+    // The same title, F8 now Post.
+    expect(sinceJudged(list, v("Change Order: Overview", "Post (F8)"))?.why).toBe("screen");
+    // One popup in place of another.
+    const pop = (t: string) => v("Change Order: Overview", "Execute (F8)", `WINDOW wnd[1]  "${t}"`, "wnd[1]/usr/btnSPOP-OPTION1  button  Yes");
+    expect(sinceJudged(pop("Information"), pop("Save changes?"))?.why).toBe("screen");
+    expect(sinceJudged(list, `${list}\nNOTE SAP is still working on a step (locked)`)?.why).toBe("busy");
+    expect(sinceJudged(list, "NOTE SAP's answer to the last step was lost on the connection.")?.why).toBe("lost");
   });
   test("expect and show are not part of the action", () => {
     const [s] = parseBatch([{ do: "key", value: 0, expect: { screen: 4001, popup: false }, show: true }]);

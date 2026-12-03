@@ -25,7 +25,7 @@ import { type Action, ActionError, type Assessment, type Driver, type SessionInf
 import { Recorder } from "../record/recorder.js";
 import { detour, popupOf } from "../record/replay.js";
 import { type ParsedScreen, parseScreen, readSettled, stillWorking } from "../record/screen.js";
-import { lostAnswer } from "../batch.js";
+import { lostAnswer, sinceJudged, where } from "../batch.js";
 import { codeOf, draftTest } from "./code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
 import { ButtonLocator, ControlLocator, GridLocator, type StatusState, StatusLocator } from "./locators.js";
@@ -318,10 +318,16 @@ export class Sap {
     const hit = await this.registry.session(this.sessionId);
     const { driver } = hit;
     let { info } = hit;
-    // Judged once SAP is done with a step sent before it, on the screen it acts on, as sap_act is (server.ts judge): read
-    // while SAP works, the screen is the one from before that step, where a key could pass as Execute and run as Post.
-    if (!rated) {
-      let view = await driver.look({ compact: true });
+    // `judged`: the compact view it is judged on, once SAP is done with a step sent before it, as sap_act is (server.ts
+    // judge): read while SAP works, the screen is the one from before that step, where a key could pass as Execute and run
+    // as Post. A repair's action was rated by runRepairActions right before this call, with no wait in between: its view
+    // is read now, without waiting. Either way the action runs only if SAP is still on that view at the act (`run`).
+    let judged = await driver.look({ compact: true });
+    if (rated) {
+      if (stillWorking(judged)) throw new ActionError(`SAP began working again after ${actionText(action)} was rated, so nothing was done: look at the screen again (sap.look()) in a moment before going on.`);
+      if (lostAnswer(judged)) throw new ActionError(`SAP's answer to the step before ${actionText(action)} was lost on the connection, so nothing was done: look at the screen (sap.look()) before going on.`);
+    } else {
+      let view = judged;
       const waited = stillWorking(view);
       const until = Date.now() + 15_000;
       while (stillWorking(view) && Date.now() < until) {
@@ -332,6 +338,7 @@ export class Sap {
       if (lostAnswer(view)) throw new ActionError(`SAP's answer to the step before ${actionText(action)} was lost on the connection, so nothing was done: look at the screen (sap.look()) before going on.`);
       // That step may have led to another transaction or logon.
       if (waited) info = await driver.refresh();
+      judged = view;
     }
     this.driverInfo = info;
     const here = sessionRefusal(this.policy, info);
@@ -341,8 +348,16 @@ export class Sap {
     const assessment = rated ?? (await driver.assess(action));
     this.allowed(action, assessment);
     const t0 = Date.now();
-    const run = () => {
+    // Nothing may wait for SAP between the judgement and the act (the recorder's read waits): the screen is read again
+    // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
+    const run = async () => {
       this.options.signal?.throwIfAborted();
+      const now = await driver.look({ compact: true });
+      const moved = sinceJudged(judged, now)?.why;
+      const what = actionText(action);
+      if (moved === "screen") throw new ActionError(`The screen changed after ${what} was judged, so nothing was done: it is now ${where(parseScreen(now))}. Look at the screen (sap.look()) before going on.`);
+      if (moved === "lost") throw new ActionError(`SAP's answer to the step before ${what} was lost on the connection after it was judged, so nothing was done: look at the screen (sap.look()) before going on.`);
+      if (moved) throw new ActionError(`SAP began working again after ${what} was judged, so nothing was done: look at the screen again (sap.look()) in a moment before going on.`);
       return driver.act(action);
     };
     if (this.recorder) this.recorder.last = undefined;
