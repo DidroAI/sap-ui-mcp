@@ -123,6 +123,15 @@ describe("init", () => {
     expect(json(join(home, ".cursor", "mcp.json")).mcpServers["sap-ui-automation"].command).toBeString();
   });
 
+  test("a client with no project skills (Windsurf) gets its skills from setup, not Claude Code's", async () => {
+    const answers = ["", "", "", "windsurf"];
+    const r = await init({ ...base(), ask: async () => answers.shift() ?? "" });
+    expect(r.answers.clients).toEqual(["windsurf"]);
+    expect(existsSync(join(cwd, ".claude"))).toBe(false);
+    expect(existsSync(join(home, ".agents", "skills", "sap-ui-automation", "SKILL.md"))).toBe(true);
+    expect(r.lines.some((l) => l.startsWith("✓ Windsurf") && l.includes("skills installed"))).toBe(true);
+  });
+
   test("confirm, a removed mode, is not an answer: the default (off) stays", async () => {
     const answers = ["", "", "confirm", ""];
     const r = await init({ ...base(), ask: async () => answers.shift() ?? "" });

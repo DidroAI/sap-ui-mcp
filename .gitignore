@@ -27,5 +27,5 @@ sap-downloads/
 docs/.vitepress/cache/
 docs/.vitepress/dist/
 *.mcpb
-ui-automation-for-sap-*.zip
+sap-ui-automation-extension-*.zip
 store-assets/

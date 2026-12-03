@@ -5,7 +5,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentContext, actionOf, agentCommand, daemonRunning, screenSummary, writeAnswer } from "../src/cli/agent.js";
-import { type Daemon, daemonAddress, type Env, SETTINGS, settingsDiff, settingsOf, startDaemon, underLock } from "../src/cli/daemon.js";
+import { CLI_CLIENT, type Daemon, daemonAddress, type Env, SETTINGS, settingsDiff, settingsOf, startDaemon, underLock } from "../src/cli/daemon.js";
 import { ActionError, type Action, type Assessment } from "../src/core/types.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -536,4 +536,9 @@ describe("helpers", () => {
     expect(files).toContain("205-look.txt");
     expect(files).not.toContain("1-look.txt");
   });
+});
+
+test("the CLI's MCP client goes by the product's name in the side panel", async () => {
+  const { agentName } = await import("../src/server.js");
+  expect(agentName(CLI_CLIENT)).toBe("sap-ui-automation CLI");
 });

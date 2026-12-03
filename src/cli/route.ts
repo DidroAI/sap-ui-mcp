@@ -15,8 +15,9 @@
  * to (your Chrome asks "Allow remote debugging?", the extension may take 30 s
  * to wake) stays at installed, and doctor finds out the rest.
  *
- * The DIAG network reader is not a route here yet: its router and who owns it
- * are being rewritten (PR #47).
+ * The DIAG network reader is not a route here yet: its router (with a
+ * lifetime of its own since PR #47) is not probed, so doctor shows its
+ * own checks for it instead.
  */
 import { chromeTabs, disconnectChrome, extensionMode } from "../browser/chrome.js";
 import { allowedOrigins, classify, isLaunchpadUrl, originAllowed, tabSigns } from "../browser/classify.js";

@@ -152,6 +152,11 @@ export function globToRegExp(glob: string): RegExp {
     else if (c === "?") re += "[^/]";
     else if (c === "{") {
       const end = glob.indexOf("}", i);
+      // No "}" after it: a plain "{" (with i = -1 the loop would start over and never end).
+      if (end < 0) {
+        re += "\\{";
+        continue;
+      }
       re += `(?:${glob.slice(i + 1, end).split(",").map(esc).join("|")})`;
       i = end;
     } else re += esc(c);

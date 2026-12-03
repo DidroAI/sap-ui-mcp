@@ -40,15 +40,18 @@ describe("one normalised action for assess and act", () => {
     expect(r.error).toBe(true);
     expect(r.text).toContain("writes are off");
     expect(surface.acts()).toEqual([]);
-    // What assess saw is the normalised shape.
-    expect(surface.log[0]).toEqual({ op: "assess", action: { do: "key", key: 11 } });
+    // What assess saw is the normalised shape, after the look at the screen it is judged on.
+    expect(surface.log.slice(0, 2)).toEqual([{ op: "look" }, { op: "assess", action: { do: "key", key: 11 } }]);
   });
   test("assess and act receive the very same object", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     await call("sap_act", { action: { do: " SET ", id: "ctxtA\n", value: "OR\r\n" } });
-    const [a, b] = surface.log;
+    // First the look at the screen the action is judged on; then, right before the act, the look that checks it is still that screen.
+    const [look, a, again, b] = surface.log;
+    expect(look?.op).toBe("look");
     expect(a?.op).toBe("assess");
+    expect(again?.op).toBe("look");
     expect(b?.op).toBe("act");
     expect(a?.action).toBe(b?.action as Action);
     expect(b?.action).toEqual({ do: "set", id: "ctxtA", value: "OR" });
@@ -419,7 +422,7 @@ describe("one call at a time per session", () => {
     await call("sap_look");
     surface.log.length = 0;
     await Promise.all([call("sap_act", { action: { do: "key", key: 0 } }), call("sap_look")]);
-    expect(surface.log.map((l) => l.op)).toEqual(["assess", "act", "act-end", "look", "look"]);
+    expect(surface.log.map((l) => l.op)).toEqual(["look", "assess", "look", "act", "act-end", "look", "look"]);
   });
 
   test("the first calls, before any session is known, queue too", async () => {
@@ -561,7 +564,7 @@ describe("a key named Save is Save to the guard (Astra's review, 2026-11-23)", (
     expect(r.error).toBe(true);
     expect(r.text).toContain("writes are off");
     expect(surface.acts()).toEqual([]);
-    expect(surface.log[0]).toEqual({ op: "assess", action: { do: "key", key: 11 } });
+    expect(surface.log.slice(0, 2)).toEqual([{ op: "look" }, { op: "assess", action: { do: "key", key: 11 } }]);
   });
 });
 

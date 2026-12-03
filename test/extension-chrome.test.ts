@@ -1,7 +1,7 @@
 /**
  * The real extension in a real Chromium, against a made-up SAP logon page:
  * it pairs through its helper (no code copied), a system is registered in its
- * popup, and the server asks it to log on. The password must never cross the
+ * side panel, and the server asks it to log on. The password must never cross the
  * relay: not in the extension's messages, not in the CDP traffic Playwright
  * gets, while Playwright is connected the whole time.
  *
@@ -19,7 +19,7 @@ import { readOrCreateCode } from "../src/browser/extension/pairing.js";
 import { ExtensionRelay } from "../src/browser/extension/relay.js";
 
 const exe = process.env.SAP_TEST_CHROME;
-/** The extension pages' chrome.* API, as the tests call it from the popup page. */
+/** The extension pages' chrome.* API, as the tests call it from the panel page. */
 declare const chrome: {
   storage: { local: { set(v: Record<string, unknown>): Promise<void>; get(k: null): Promise<Record<string, any>> } };
   tabs: { query(q: Record<string, unknown>): Promise<{ id: number }[]> };
@@ -108,7 +108,7 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
   const origins: string[] = [];
   let relay: ExtensionRelay;
   let context: BrowserContext;
-  let popup: Page;
+  let panel: Page;
   let pw: Browser;
   /** Everything the relay received from the extension, and everything it sent to Playwright, as text. */
   const wire: string[] = [];
@@ -166,9 +166,9 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
       ignoreDefaultArgs: ["--disable-extensions"],
       env: { ...process.env, HOME: home, XDG_CONFIG_HOME: config, PATH: `${bin}:${process.env.PATH}` },
     });
-    popup = await context.newPage();
-    await popup.goto(`chrome-extension://${EXTENSION_IDS[0]}/panel.html`);
-    await popup.evaluate((port) => chrome.storage.local.set({ port }), relay.port);
+    panel = await context.newPage();
+    await panel.goto(`chrome-extension://${EXTENSION_IDS[0]}/panel.html`);
+    await panel.evaluate((port) => chrome.storage.local.set({ port }), relay.port);
   }, 60_000);
 
   afterAll(async () => {
@@ -180,31 +180,31 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
   });
 
   test("pairs through its helper: no code copied", async () => {
-    await popup.click("#pair").catch(() => {}); // shown while not paired; the worker may have paired by itself already
+    await panel.click("#pair").catch(() => {}); // shown while not paired; the worker may have paired by itself already
     expect(await relay.waitForExtension(20_000)).toBe(true);
-    await popup.waitForFunction(async () => (await chrome.runtime.sendMessage({ cmd: "state" })).status === "connected", undefined, { timeout: 10_000 });
+    await panel.waitForFunction(async () => (await chrome.runtime.sendMessage({ cmd: "state" })).status === "connected", undefined, { timeout: 10_000 });
     // No system yet: the panel asks for the first one.
-    expect(await popup.textContent("#status-title")).toBe("Add your first SAP system");
+    expect(await panel.textContent("#status-title")).toBe("Add your first SAP system");
   }, 40_000);
 
   test("a system is registered in the panel; its password goes to the keychain", async () => {
     // No system yet: the empty state's one button.
-    expect(await popup.isVisible("#add")).toBe(false);
+    expect(await panel.isVisible("#add")).toBe(false);
     // No system yet: the form is open by itself.
-    await popup.waitForSelector("#f-name");
-    await popup.fill("#f-name", "Fake ECC");
-    await popup.fill("#f-url", `${origins[0]}${WEBGUI}`);
-    await popup.fill("#f-client", "800");
-    await popup.fill("#f-language", "en");
-    await popup.fill("#f-user", "jdoe");
-    await popup.fill("#f-password", PASSWORD);
-    await popup.click("#save");
-    await popup.waitForSelector("#edit-view", { state: "hidden" });
-    await popup.waitForSelector(".item");
-    expect(await popup.locator(".item .item-line").allTextContents()).toEqual(["Client 800; User JDOE"]);
-    expect(await popup.getAttribute(".item .item-title", "title")).toBe(`${origins[0]}${WEBGUI}`);
-    expect(await popup.textContent(".item .go")).toBe("Log on");
-    const stored = await popup.evaluate(() => chrome.storage.local.get(null));
+    await panel.waitForSelector("#f-name");
+    await panel.fill("#f-name", "Fake ECC");
+    await panel.fill("#f-url", `${origins[0]}${WEBGUI}`);
+    await panel.fill("#f-client", "800");
+    await panel.fill("#f-language", "en");
+    await panel.fill("#f-user", "jdoe");
+    await panel.fill("#f-password", PASSWORD);
+    await panel.click("#save");
+    await panel.waitForSelector("#edit-view", { state: "hidden" });
+    await panel.waitForSelector(".item");
+    expect(await panel.locator(".item .item-line").allTextContents()).toEqual(["Client 800; User JDOE"]);
+    expect(await panel.getAttribute(".item .item-title", "title")).toBe(`${origins[0]}${WEBGUI}`);
+    expect(await panel.textContent(".item .go")).toBe("Log on");
+    const stored = await panel.evaluate(() => chrome.storage.local.get(null));
     expect(JSON.stringify(stored)).not.toContain(PASSWORD);
     expect(stored.systems[0]).toMatchObject({ name: "Fake ECC", client: "800", language: "EN", user: "JDOE", passwordIn: "keychain" });
     expect(readFileSync(join(dir, "keychain", stored.systems[0].id), "utf8")).toBe(PASSWORD);
@@ -217,16 +217,16 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
       ["Change", "CHANGE", origins[4]],
       ["Sso", "", `${origins[5]}`, true],
     ] as [string, string, string, boolean?][]) {
-      await popup.click("#add");
-      await popup.fill("#f-name", name);
-      await popup.fill("#f-url", `${site}${WEBGUI}${sso ? "?idp=1" : ""}`);
-      if (sso) await popup.check("#f-sso");
+      await panel.click("#add");
+      await panel.fill("#f-name", name);
+      await panel.fill("#f-url", `${site}${WEBGUI}${sso ? "?idp=1" : ""}`);
+      if (sso) await panel.check("#f-sso");
       else {
-        await popup.fill("#f-user", user);
-        await popup.fill("#f-password", user === "BAD" ? "not it" : PASSWORD);
+        await panel.fill("#f-user", user);
+        await panel.fill("#f-password", user === "BAD" ? "not it" : PASSWORD);
       }
-      await popup.click("#save");
-      await popup.waitForSelector("#edit-view", { state: "hidden" });
+      await panel.click("#save");
+      await panel.waitForSelector("#edit-view", { state: "hidden" });
     }
   }, 30_000);
 
@@ -335,16 +335,16 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
   }, 90_000);
 
   test("the panel says what SAP answered, and offers the one way out: a new password", async () => {
-    const row = popup.locator(".item", { hasText: "Bad" });
+    const row = panel.locator(".item", { hasText: "Bad" });
     await row.locator(".item-note.error").waitFor();
     expect(await row.locator(".item-note").textContent()).toBe("SAP rejected the saved password.");
     // The row's button does not try that password again: it opens the form at the password.
     expect(await row.locator(".go").textContent()).toBe("Update password");
     await row.locator(".go").click();
-    expect(await popup.evaluate(() => document.activeElement?.id)).toBe("f-password");
-    await popup.fill("#f-password", PASSWORD);
-    await popup.click("#save");
-    await popup.waitForSelector("#edit-view", { state: "hidden" });
+    expect(await panel.evaluate(() => document.activeElement?.id)).toBe("f-password");
+    await panel.fill("#f-password", PASSWORD);
+    await panel.click("#save");
+    await panel.waitForSelector("#edit-view", { state: "hidden" });
     expect((await relay.systems()).find((x) => x.name === "Bad")?.issue).toBeUndefined();
     expect((await relay.logon("Bad")).state).toBe("logged_on");
   }, 90_000);
@@ -370,18 +370,18 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
   }, 90_000);
 
   test("sharing stopped from Chrome's bar: the agent is told to ask the user to share again", async () => {
-    await popup.evaluate(() => chrome.storage.local.set({ paused: true }));
+    await panel.evaluate(() => chrome.storage.local.set({ paused: true }));
     const r = await refusal(relay.logon("Fake ECC"));
     expect(r.reason).toBe("paused");
     expect(r.message).toContain("Share again");
-    await popup.evaluate(() => chrome.storage.local.set({ paused: false }));
+    await panel.evaluate(() => chrome.storage.local.set({ paused: false }));
   }, 30_000);
 
   test("a SAP page that is not registered yet is proposed, with its client and language", async () => {
     const page = await context.newPage();
     await page.goto(`http://localhost:${origins[2]!.split(":")[2]}${WEBGUI}?sap-client=300&sap-language=de#x`);
     // The newest tab (the extension may not read the URL of a site it is not allowed on: neither may this test).
-    const state = await popup.evaluate(async () => {
+    const state = await panel.evaluate(async () => {
       const ids = (await chrome.tabs.query({})).map((t) => t.id);
       return chrome.runtime.sendMessage({ cmd: "state", tabId: Math.max(...ids) });
     });
@@ -391,13 +391,13 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
 
   test("a shared tab that comes to SAP's logon page (a timeout): the user logs on in a new tab the server never had", async () => {
     const page = await waitForPage(pw, origins[1]!);
-    const before = await popup.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.id));
+    const before = await panel.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.id));
     await page.goto(`${origins[1]}${WEBGUI}`).catch(() => {});
     // The old tab goes; the logon page opens again in a new tab, held back from the server.
     const end = Date.now() + 15_000;
     let fresh: { id: number; url: string | undefined }[] = [];
     while (Date.now() < end) {
-      const now = await popup.evaluate(async () => (await chrome.tabs.query({})).map((t) => ({ id: t.id, url: (t as { url?: string }).url })));
+      const now = await panel.evaluate(async () => (await chrome.tabs.query({})).map((t) => ({ id: t.id, url: (t as { url?: string }).url })));
       fresh = now.filter((t) => !before.includes(t.id) && t.url?.startsWith(origins[1]!));
       if (fresh.length) break;
       await new Promise((r) => setTimeout(r, 300));

@@ -1,0 +1,164 @@
+/**
+ * Does a safe word make a label safe? The rule every surface shares: a label
+ * with a safe word (core/words.ts SAFE_WORDS: Display, Close, Details...) is
+ * safe only when nothing else in it says it does more.
+ * - A word for a function that acts outweighs it (actWord): "Print Overview",
+ *   "Copy Details", "Execute Check", "Close Period". A preview shows what
+ *   would be printed or issued and issues nothing ("Print preview", "Header
+ *   output preview", "Ausgabevorschau"); an act word beside it still counts
+ *   ("Preview and print", "Print without preview").
+ * - "Close" leaves the screen alone only when every other word names a part
+ *   of the screen ("Close", "Close Dialog", "Fenster schließen"). "Close
+ *   Order", "Close Task and Show Next" act on what they name.
+ * - Only a key in parentheses is taken off a label ("Display   (F7)"). Other
+ *   text in parentheses is read with the rest: a tooltip there counts.
+ */
+import { actWord, plainText, SAFE_WORDS, safeMeaning, safeWord } from "./words.js";
+
+const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The words of these rows of SAFE_WORDS, as patterns. */
+const wordsOf = (...means: string[]) =>
+  SAFE_WORDS.filter((r) => means.includes(r.means))
+    .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
+    .map((w) => escapeRe(w).replace(/ /g, "\\s+"));
+
+/** A key in parentheses at the end of a label: "(F8)", "(Ctrl+S)", "(Shift+F3)", "(Enter)", "(Strg+Bild↑)": only keys, never other words. */
+const SHORTCUT =
+  /\(\s*(?:(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\s*\+\s*)*(?:f\d{1,2}|enter|eingabe|entrée|intro|esc|escape|page\s*up|page\s*down|bild\s*(?:↑|↓|auf|ab|hoch|runter)|pos1|home|end|entf|del|tab|[a-z0-9])\s*\)\s*$/iu;
+
+/** A label without the key it names at its end: "Display   (F7)" -> "Display". Any other parentheses stay. */
+export const withoutShortcut = (text: string | undefined) => clean(text).replace(SHORTCUT, "").trim();
+
+const PREVIEW_WORDS = wordsOf("preview", "print preview");
+/**
+ * A preview with the words that say what it previews: up to two words before
+ * it ("Print preview", "Header output preview"), a German compound
+ * ("Ausgabevorschau"), "de impresión" after it ("Vista previa de impresión").
+ */
+const PREVIEW_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])((?:\\p{L}+[\\s-]+){0,2})(\\p{L}*?)(?:${PREVIEW_WORDS.join("|") || "(?!)"})((?:\\s+(?:of|for|de|del|du|des|d')\\s*(?:la\\s+|l')?\\p{L}+)?)(?![\\p{L}\\p{N}])`,
+  "giu",
+);
+/** What a preview may show without issuing it: print and output words ("Print preview", "Druckvorschau"), not mail, fax or execute. */
+const PREVIEWED_RE = /^(?:print\p{L}*|output|\p{L}*(?:druck|ausgabe)\p{L}*|imprim\p{L}*|impression|sortie|édition|impresión|salida|emisión)$/iu;
+/**
+ * The text without its previews: a print or output word that only says what
+ * a preview shows ("Print preview", "Header output preview") goes with it;
+ * any other stays ("Print without preview", "Preview and print", "Email
+ * Preview", "Execute Print Preview").
+ */
+const outsidePreview = (text: string): string =>
+  text.replace(PREVIEW_RE, (_m: string, before: string, prefix: string, after: string) => {
+    const words = before.split(/[\s-]+/).filter(Boolean);
+    while (words.length && actWord(words[words.length - 1]) && PREVIEWED_RE.test(words[words.length - 1] ?? "")) words.pop();
+    const own = prefix && actWord(prefix) && !PREVIEWED_RE.test(prefix) ? prefix : "";
+    return ` ${words.join(" ")} ${own} ${actWord(after) ? "" : after} `;
+  });
+
+/**
+ * "Display Job Log", "Show Print Requests", "Jobprotokoll anzeigen": a label
+ * that leads with a display verb (or ends with one, in German), joins no
+ * second verb, and whose every act word only qualifies the record it shows
+ * (log, details, overview, requests, status, list, history, messages, flow, date). Those
+ * act words name what is shown, not what is done. "Display Output" and
+ * "Display Background Jobs" keep theirs: the act word is the object itself.
+ */
+const SHOW_FIRST_RE = /^(?:display|show|view|afficher|visualiser|visualizar|mostrar|ver)\s+\p{L}/iu;
+const SHOW_LAST_RE = /\s(?:anzeigen|ansehen)$/iu;
+const JOINED_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann|with|mit|avec|con)(?![\p{L}\p{N}])|[&+/,;]/iu;
+const SHOWN_NOUN = "logs?|details?|overview|requests?|status|list|history|messages?|flow|documents?|dates?|protocol|journal|historial|protokoll|detalles?";
+const SHOWN_PAIR_RE = new RegExp(`(?<![\\p{L}\\p{N}])(\\p{L}+)\\s+(?:${SHOWN_NOUN})(?![\\p{L}\\p{N}])`, "giu");
+const SHOWN_COMPOUND_RE = /(?<![\p{L}\p{N}])\p{L}+(?:protokoll|übersicht|liste|historie|status|details?)(?![\p{L}\p{N}])/giu;
+const withoutShownRecords = (text: string): string => {
+  if (!(SHOW_FIRST_RE.test(text) || SHOW_LAST_RE.test(text)) || JOINED_RE.test(text)) return text;
+  return text.replace(SHOWN_PAIR_RE, (m: string, word: string) => (actWord(word) ? m.slice(word.length) : m)).replace(SHOWN_COMPOUND_RE, " record ");
+};
+
+/** Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. */
+export const actsIn = (text: string | undefined): string | undefined => actWord(withoutShownRecords(outsidePreview(clean(text))));
+
+/** "Exit", "Close", "Schließen", "Cerrar", "Fermer": SAFE_WORDS "exit". */
+const EXIT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${wordsOf("exit").join("|") || "(?!)"})(?![\\p{L}\\p{N}])`, "giu");
+
+/** What "Close" may name and still only close a part of the screen, and the articles between. */
+const VIEW_PARTS = [
+  ..."dialog|window|popup|pop-up|popover|panel|side panel|pane|column|page|tab|view|full screen|fullscreen|full-screen|screen|mode|menu|bar|toolbar|sidebar|folder|folders|all folders|node|nodes|all nodes|tree|subtree|list|log|program|transaction|application|navigation|navigation area|navigation pane|document overview|item overview|without saving".split("|"),
+  ..."dialogfenster|fenster|vollbild|vollbildmodus|modus|spalte|seite|registerkarte|ansicht|seitenbereich|navigationsbereich|menü|leiste|ordner|knoten|baum|liste|protokoll|programm|transaktion|anwendung|ohne sichern|ohne zu sichern|ohne speichern".split("|"),
+  ..."dialogue|fenêtre|plein écran|colonne|onglet|vue|panneau|volet|barre|dossier|nœud|arborescence|liste|programme|transaction|application|sans sauvegarder".split("|"),
+  ..."diálogo|ventana|pantalla completa|pantalla|modo|columna|página|pestaña|vista|menú|barra|carpeta|nodo|árbol|lista|programa|transacción|aplicación|sin grabar|sin guardar".split("|"),
+  ..."the|this|of|das|den|die|dieses|diese|der|la|le|les|ce|cette|de|du|des|el|los|las|este|esta|del".split("|"),
+];
+/** Safe words that name a part of the screen ("Close Details", "Close Help"); not "Status", which may be set. */
+const VIEW_SAFE = SAFE_WORDS.filter((r) => ["display", "help", "show information", "value help", "filter", "sort", "print preview", "preview", "find"].includes(r.means))
+  .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
+  .filter((w) => !/^(status|statut|estado)$/i.test(w));
+const VIEW_WORDS = new Set([...VIEW_PARTS, ...VIEW_SAFE].map((w) => w.toLowerCase()));
+/** German compounds that name a view ("Positionsübersicht", "Detailansicht", "Druckvorschau"). */
+const VIEW_COMPOUND = /^\p{L}+(übersicht|anzeige|ansicht|vorschau|informationen?|historie|dokumentation|hilfe|fenster|leiste)$/iu;
+
+/** What joins two functions in one label: "and", "und", "&", "/", ",". */
+const PARTS_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann)(?![\p{L}\p{N}])|[&+/,;]/iu;
+
+/** Every word of the label besides its exit words names a part of the screen (VIEW_WORDS). */
+function closesView(text: string): boolean {
+  const words = text
+    .replace(EXIT_RE, " ")
+    .replace(/(?<![\p{L}])[ld]['’]/giu, " ")
+    .split(/[^\p{L}\p{N}-]+/u)
+    .filter(Boolean)
+    .map((w) => w.toLowerCase());
+  for (let i = 0; i < words.length; ) {
+    const n = [3, 2, 1].find((k) => i + k <= words.length && (VIEW_WORDS.has(words.slice(i, i + k).join(" ")) || (k === 1 && VIEW_COMPOUND.test(words[i] ?? ""))));
+    if (!n) return false;
+    i += n;
+  }
+  return true;
+}
+
+/**
+ * Does a safe word make this label safe? `true` when it does; the reason when
+ * the label holds a safe word and still does more; undefined when it holds none.
+ */
+export function safeText(language: string | undefined | null, text: string | undefined): true | string | undefined {
+  const t = withoutShortcut(text);
+  if (!t) return undefined;
+  // SAP's "&" may mark a mnemonic ("Ca&ncel") or join two functions ("Details&Assign"): every reading is
+  // judged, and a reason from any of them wins.
+  const judged = (t.includes("&") ? [plainText(t), t.replace(/&/g, " ")] : [t]).map((r) => safeReading(language, clean(r)));
+  return judged.find((r): r is string => typeof r === "string") ?? (judged.includes(true) ? true : undefined);
+}
+
+function safeReading(language: string | undefined | null, t: string): true | string | undefined {
+  if (!t || !safeMeaning(language, t)) return undefined;
+  const act = actsIn(t);
+  if (act) return `"${act}" names a function that acts beyond the screen`;
+  EXIT_RE.lastIndex = 0;
+  const exit = EXIT_RE.exec(t)?.[0];
+  if (exit && !closesView(t)) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
+  // "Refresh and Settle", "Details and Assign": every part joined to the safe one must be safe or a part of the screen.
+  const other = t
+    .split(PARTS_RE)
+    .map((x) => x.trim())
+    .find((x) => /\p{L}/u.test(x) && !safeWord(language, x) && !closesView(x));
+  if (other !== undefined && other !== t) return `"${other}" beside the safe word is not known to be safe`;
+  return true;
+}
+
+/**
+ * The same for a control named by several texts (its text and its tooltip):
+ * safe when one is and none says it does more. Undefined when none holds a
+ * safe word.
+ */
+export function safeTexts(language: string | undefined | null, ...texts: (string | undefined)[]): true | string | undefined {
+  const given = texts.filter((t) => clean(t));
+  const judged = given.map((t) => safeText(language, t));
+  if (judged.every((r) => r === undefined)) return undefined;
+  const why = judged.find((r): r is string => typeof r === "string");
+  if (why) return why;
+  for (const t of given) {
+    const act = actsIn(withoutShortcut(t));
+    if (act) return `"${act}" names a function that acts beyond the screen`;
+  }
+  return true;
+}

@@ -31,7 +31,7 @@ const scope: Scope = { patterns: [SAP, "http://*.corp.example:8000/sap/*"], paus
 
 describe("commands", () => {
   test("browser-wide and other-tab methods are denied; the Storage domain only for its origin methods", () => {
-    for (const m of ["Target.createTarget", "Browser.close", "Network.getAllCookies", "Fetch.enable", "CacheStorage.requestEntries", "IO.read", "Storage.getCookies", "Storage.setSharedStorageEntry"]) {
+    for (const m of ["Target.createTarget", "Browser.close", "Network.getAllCookies", "Fetch.enable", "CacheStorage.requestEntries", "IO.read", "Storage.getCookies", "Storage.setSharedStorageEntry", "Page.getNavigationHistory", "DOM.setFileInputFiles"]) {
       expect(p.methodDenied(m)).toBe(`${m} is not available through the extension`);
     }
     for (const m of ["Page.navigate", "Runtime.evaluate", "Network.getCookies", "Storage.getStorageKeyForFrame", "Storage.clearDataForOrigin"]) expect(p.methodDenied(m)).toBeNull();
@@ -50,6 +50,35 @@ describe("commands", () => {
     expect(p.siteUrls("DOMStorage.enable", {})).toEqual([]);
     expect(p.siteUrls("IndexedDB.requestData", { storageBucket: { storageKey: "https://a/" } })).toEqual(["https://a/"]);
     expect(p.siteUrls("Runtime.evaluate", { expression: "1" })).toEqual([]);
+  });
+
+  // Chrome sets and deletes the cookie on its domain, whatever the url: an allowed url once carried any domain.
+  test("a cookie's domain must be a shared site too, not only its url", () => {
+    const passes = (m: string, params: Record<string, unknown>) => !p.methodDenied(m) && p.siteUrls(m, params).every((u) => u !== null && p.isAllowedUrl(u, scope));
+    const url = "https://sap.example.com/";
+    expect(passes("Network.setCookie", { name: "x", value: "1", url })).toBe(true);
+    expect(passes("Network.setCookie", { name: "x", value: "1", url, domain: "sap.example.com" })).toBe(true);
+    expect(passes("Network.setCookie", { name: "x", value: "1", url, domain: ".unrelated.test" })).toBe(false);
+    expect(passes("Network.setCookie", { name: "x", value: "1", url, domain: ".example.com" })).toBe(false);
+    expect(passes("Network.deleteCookies", { name: "x", url, domain: "victim.other.test" })).toBe(false);
+    expect(passes("Network.deleteCookies", { name: "x", domain: "victim.other.test" })).toBe(false);
+    expect(passes("Network.deleteCookies", { name: "x" })).toBe(false);
+    expect(passes("Network.setCookies", { cookies: [{ name: "a", value: "1", url }, { name: "b", value: "1", url, domain: ".unrelated.test" }] })).toBe(false);
+    expect(passes("Network.setCookies", { cookies: [{ name: "a", value: "1", url, domain: ".sap.example.com" }] })).toBe(true);
+    expect(passes("Network.setCookies", { cookies: [null] })).toBe(false);
+    expect(passes("Network.setCookies", { cookies: "x" })).toBe(false);
+    expect(passes("Page.deleteCookie", { cookieName: "x", url: "https://victim.other.test/" })).toBe(false);
+    expect(passes("Page.deleteCookie", { cookieName: "x", url })).toBe(true);
+    // Only a whole host name counts as a domain: nothing Chrome could read as another host.
+    for (const domain of ["evil.test@sap.example.com", "sap.example.com/.evil.test", "sap.example.com:443", "", 3]) {
+      expect(passes("Network.setCookie", { name: "x", value: "1", url, domain })).toBe(false);
+    }
+  });
+
+  test("Browser.* is never forwarded: it is browser-wide", () => {
+    for (const m of ["Browser.grantPermissions", "Browser.setPermission", "Browser.setDownloadBehavior", "Browser.getWindowForTarget", "Browser.close"]) {
+      expect(p.methodDenied(m)).toBe(`${m} is not available through the extension`);
+    }
   });
 });
 

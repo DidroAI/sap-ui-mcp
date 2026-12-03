@@ -22,7 +22,7 @@ import { readRows } from "../core/rows.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
-import { assess } from "./assess.js";
+import { assess, toolbarEntry } from "./assess.js";
 import type { Control, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly } from "./format.js";
 import { vkeyNumber } from "./keys.js";
@@ -453,7 +453,8 @@ class SapguiDriver implements Driver {
       {
         if (typeof action.button !== "string") throw new ActionError('toolbar needs "button": the id shown as {<id>}');
         // A menu button: "value" is the entry to choose; without it the answer is the menu's entries.
-        const entry = action.value === undefined || action.value === "" ? undefined : String(action.value);
+        // Trimmed as the guard judged it (assess.ts toolbarEntry).
+        const entry = toolbarEntry(action.value);
         this.last = undefined;
         this.treeFrom = {};
         const r = await this.ask<{ menu?: [string, string][] }>("act", { action: { do: "toolbar", id, button: action.button, ...(entry ? { menu: entry } : {}) } }, timeoutMs);

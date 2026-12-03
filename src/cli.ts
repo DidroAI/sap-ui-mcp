@@ -93,7 +93,7 @@ Environment:
   SAP_BROWSER=launch|attach|extension   launch (default): the server starts Google Chrome with a profile of its own (the SAP
                                         window) and works only there. attach: your running Chrome or Edge that allows
                                         remote debugging (chrome://inspect/#remote-debugging). extension:
-                                        your everyday Chrome through the sap-ui-automation extension (see extension pair).
+                                        your everyday Chrome through the SAP UI MCP extension (see extension pair).
   SAP_CHROME_PATH=/path/to/chrome       the Chrome to start, when the server does not find it
   SAP_START_URL=https://myhost/sap/...  the address a new SAP window opens on (after its first use: the last SAP address)
   SAP_CHROME_HEADLESS=on                start the SAP window headless: a machine or container with no screen
@@ -136,12 +136,12 @@ async function main(argv: string[]): Promise<number> {
     if (surfaces.some((s) => s.name !== "sapgui"))
       console.error(
         extensionMode(env)
-          ? "Checking… (waiting up to 35 s for the sap-ui-automation extension in Chrome)\n"
+          ? "Checking… (waiting up to 35 s for the SAP UI MCP extension in Chrome)\n"
           : attaching
             ? "Checking… (if Chrome asks whether to allow remote debugging, click Allow)\n"
             : "Checking…\n",
       );
-    const report = await doctorReport(surfaces, SERVER_VERSION, process.platform, undefined, { env });
+    const report = await doctorReport(surfaces, SERVER_VERSION, process.platform, { env });
     console.log(report.text);
     return report.ok ? 0 : 1;
   }

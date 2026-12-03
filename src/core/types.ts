@@ -21,6 +21,8 @@ export interface SessionInfo {
   user?: string;
   /** Transaction code shown on screen, e.g. "VA03". */
   transaction?: string;
+  /** Fiori: the transaction a Web GUI app inside the launchpad runs ("SE38" under #Shell-startGUI); the lists check it too. */
+  gui?: string;
   /** Window or tab title. */
   title?: string;
   /** SAP GUI: how the server reads it, when not by SAP GUI scripting ("diag": the DIAG method). */
@@ -77,7 +79,7 @@ export type Risk = "read" | "navigate" | "commit";
 
 export interface Assessment {
   risk: Risk;
-  /** Why, in a few words a user can confirm: 'button "Save (Ctrl+S)"', "okcode /11". */
+  /** Why, in a few words a user can check: 'button "Save (Ctrl+S)"', "okcode /11". */
   reason: string;
   /**
    * The action ends SAP sessions or the whole logon (/nex, /nend, /i, Log Off

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commitCode, commitWord, discardsInput, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, okcodeKind, safeCode, safeWord } from "../src/core/words.js";
+import { actWord, commitBesides, commitCode, commitWord, discardsInput, displayTitle, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, listTitle, okcodeKind, okcodeStart, plainText, safeCode, safeWord } from "../src/core/words.js";
 
 describe("words: commit", () => {
   test("verbs that write, in seven languages", () => {
@@ -45,6 +45,139 @@ describe("words: commit", () => {
       expect([text, commitWord(text)]).toEqual([text, undefined]);
     expect(commitWord("Post without reference")).toBe("post");
     expect(commitWord("", "Delete   (Shift+F2)")).toBe("delete");
+  });
+});
+
+describe("words: round 2 of the review of v0.6.1 (CW2)", () => {
+  test("a cancel word is safe only alone, with its key (F12, Esc) or the other answers of a popup", () => {
+    for (const text of [
+      "Cancel: Billing Document",
+      "Cancel 10 items",
+      "Cancel - Invoice",
+      "Cancel (Billing Document)",
+      "Annuler 3 factures",
+      "Cancelar: Factura",
+      // The object before the cancel word (round 2, verifier).
+      "Invoice Cancel",
+      "Billing Document Cancel",
+      "Document: Cancel",
+      "Order - Cancel",
+      "10 Items Cancel",
+      "Facture annuler",
+      "Pedido cancelar",
+      // A key other than F12 or Esc: an application function, not the dialog's Cancel.
+      "Cancel (Shift+F2)",
+      "Cancel (F2)",
+    ])
+      expect([text, commitWord(text), safeWord("EN", text)]).toEqual([text, "cancel a document", undefined]);
+    for (const text of ["Cancel", "Cancel   (F12)", "Cancel (Escape)", "Cancel  (Cancel   (F12))", "Cancel [Esc]", "Cancel - F12", "Annuler (Échap)", "Cancel...", "Cancel?", "Ca&ncel"])
+      expect([text, commitWord(text), safeWord("EN", text)]).toEqual([text, undefined, "cancel"]);
+    // A popup's text of several sentences, with the labels of its buttons at the end.
+    expect(commitWord("Your entries will be lost. Do you want to continue? OK Cancel")).toBeUndefined();
+    expect(commitWord("Your entries will be lost when you leave this page. Leave Page Cancel")).toBeUndefined();
+    expect(commitWord("Do you want to cancel the invoice? Yes No")).toBe("cancel a document");
+    expect(commitWord("Done. Cancel: Billing Document")).toBe("cancel a document");
+    // One sentence and its mark is still a label.
+    expect(commitWord("Invoice Cancel?")).toBe("cancel a document");
+  });
+  test('a negation excuses the commit word right after it; "No" only a save word, at the start', () => {
+    for (const text of ["Doc No Delete", "Item No Post", "No Delete", "No Post", "Non supprimer"]) expect([text, !!commitWord(text), safeWord("EN", text)]).toEqual([text, true, undefined]);
+    for (const text of ["Do not save", "Don't save", "Don’t save", "Nicht sichern", "Ne pas enregistrer", "No grabar", "Non salvare", "Without posting", "Discard (do not save)"]) expect([text, commitWord(text)]).toEqual([text, undefined]);
+    // The usual ways out of an edit without saving stay safe.
+    const leaves: [string, string, string][] = [["EN", "Exit without save", "exit"], ["DE", "Beenden ohne Sichern", "exit"], ["DE", "Weiter ohne Sichern", "enter"], ["FR", "Quitter sans enregistrer", "exit"], ["ES", "Salir sin grabar", "exit"]];
+    for (const [language, text, means] of leaves) expect([text, commitWord(text), safeWord(language, text)]).toEqual([text, undefined, means]);
+    expect(endsLogon("Session No Log Off")).toBe(true);
+    expect(endsLogon("Do not log off")).toBe(false);
+  });
+  test("SAP's & mnemonic and decomposed Unicode hide no word", () => {
+    expect(commitWord("S&ave")).toBe("save");
+    expect(commitWord("&Delete")).toBe("delete");
+    expect(commitWord("lo\u0308schen")).toBe("delete");
+    expect(endsLogon("Log &Off")).toBe(true);
+    expect(endsLogon("&Abmelden")).toBe(true);
+    expect(safeWord("EN", "&Back")).toBe("back");
+    expect(safeWord("EN", "B&ack")).toBe("back");
+    // "&&" is a written "&"; a lone "&" goes.
+    expect(plainText("R&&D")).toBe("R&D");
+    expect(plainText("Save & Back")).toBe("Save & Back");
+    expect(plainText("S&ave & Exit")).toBe("Save & Exit");
+    expect(plainText("A&B&C")).toBe("ABC");
+    // A mnemonic beside a written "&", or an "&" that joins two words: every reading is checked (fails closed).
+    for (const text of ["S&ave & Continue", "Sa&ve & Display", "S&ave & Exit", "Save&Close", "Check&Save"]) expect([text, commitWord(text), safeWord("EN", text)]).toEqual([text, "save", undefined]);
+    for (const [text, means] of [["Delete&Item", "delete"], ["Post&Next", "post"], ["Delete&Exit", "delete"]]) expect([text, commitWord(text)]).toEqual([text, means]);
+    for (const text of ["Log &Off & Exit", "Log &Off && Exit", "Sign&out", "Log&Off"]) expect([text, endsLogon(text)]).toEqual([text, true]);
+    expect(plainText("Zur\u0075\u0308ck")).toBe("Zurück");
+  });
+  test("a regex read with .test() keeps no state between calls (CW4)", () => {
+    for (let i = 0; i < 3; i++) {
+      expect(listTitle("Material Document List")).toBe(true);
+      expect(displayTitle("EN", "Display Material")).toBe(true);
+      expect(discardsInput("Data will be lost")).toBe(true);
+      expect(safeWord("EN", "Back")).toBe("back");
+    }
+  });
+});
+
+describe("words: round 2 of the review of v0.6.1 (CW1)", () => {
+  test("assigning or distributing work, and the abbreviations of execute, act beyond the screen", () => {
+    const cases: [string, string][] = [
+      ["Show and Assign", "assign"],
+      ["Next and Assign", "assign"],
+      ["Check and Assign", "assign"],
+      ["Assign Next", "assign"],
+      ["Reassign to Other Agent", "reassign"],
+      ["Check and Distribute", "distribute"],
+      ["Exe. Check", "exe."],
+      ["Exe.Check", "exe"],
+      ["Ausf. Prüfung", "ausf."],
+      ["Neu zuordnen", "zuordnen"],
+      ["Bearbeiter zuweisen", "zuweisen"],
+      ["Réaffecter", "réaffecter"],
+      ["Reasignar", "reasignar"],
+      ["Ejec. verificación", "ejec."],
+    ];
+    for (const [text, word] of cases) expect([text, actWord(text)]).toEqual([text, word]);
+    // The nouns name a tab or a field, not a function.
+    for (const text of ["Account Assignment", "Distribution Channel", "Kontierung", "Zuordnung"]) expect([text, actWord(text)]).toEqual([text, undefined]);
+  });
+  test("a function that acts outweighs a safe word in safeWord itself, a preview's own words aside", () => {
+    for (const [language, text] of [["EN", "Show and Assign"], ["EN", "Check and Distribute"], ["EN", "Exe. Check"], ["DE", "Ausf. Prüfung"], ["EN", "Job details"], ["EN", "Preview and print"], ["EN", "Print without preview"], ["EN", "S&how and Assign"]])
+      expect([text, safeWord(language, text)]).toEqual([text, undefined]);
+    const previews: [string, string, string][] = [["EN", "Print preview", "print preview"], ["EN", "Header output preview", "preview"], ["DE", "Ausgabevorschau", "show information"], ["ES", "Vista previa de impresión", "print preview"]];
+    for (const [language, text, means] of previews) expect([text, safeWord(language, text)]).toEqual([text, means]);
+  });
+  test("the ways SAP asks or offers to log off or end a session", () => {
+    for (const text of [
+      "Sign off",
+      "Do you want to end your session?",
+      "End Session",
+      "Voulez-vous vous déconnecter ?",
+      "Fermer la session",
+      "¿Desea finalizar la sesión?",
+      "Cerrar la sesión",
+      "Anmeldung beenden",
+      "Sitzung beenden",
+      "Modus beenden",
+      "Encerrar a sessão",
+      "Terminare la sessione",
+      "Sessie beëindigen",
+      // Hyphenated, joined, and the "end of session" nouns.
+      "Log-Off",
+      "Log-off",
+      "Sign-Off",
+      "Log-out",
+      "Signout",
+      "Fin de session",
+      "Fim de sessão",
+      "Fim da sessão",
+    ])
+      expect([text, endsLogon(text)]).toEqual([text, true]);
+    for (const text of ["Session list", "End date", "Sign", "Anmeldedaten", "Finalizar"]) expect([text, endsLogon(text)]).toEqual([text, false]);
+    // What a log-off text does besides (DIAG's besidesLogoff can read it with this).
+    for (const text of ["Log Off", "Log-Off", "Log &Off", "Log &Off & Exit", "Sign&out"]) expect([text, commitBesides(["log off"], text)]).toEqual([text, undefined]);
+    expect(commitBesides(["log off"], "Save and Log Off")).toBe("save");
+    expect(commitBesides(["log off"], "S&ave & Log-Off")).toBe("save");
+    expect(commitBesides(["log off", "confirm"], "Confirm: do you want to log off?")).toBeUndefined();
   });
 });
 
@@ -103,6 +236,18 @@ describe("words: safe", () => {
   });
 });
 
+describe("words: functions that act beyond the screen", () => {
+  test('the abbreviation "Exec." is execute; "ausführlich" (detailed) is not "ausführen"', () => {
+    expect(actWord("Exec. Check")).toBe("exec.");
+    expect(actWord("Exec Check")).toBe("exec");
+    expect(actWord("Execute Check")).toBe("execute");
+    expect(actWord("Ausführliche Informationen")).toBeUndefined();
+    expect(actWord("Ausführlich anzeigen")).toBeUndefined();
+    expect(actWord("Prüfung ausführen")).toBe("ausführen");
+    expect(actWord("Ausführung starten")).toBe("ausführung");
+  });
+});
+
 describe("words: function codes", () => {
   test("codes that write, by any of their parts", () => {
     for (const code of ["SAVE", "=SICH", "BU", "&DATA_SAVE", "TB_DELETE", "%_GC_DELE", "FREI", "ACTI", "&LOCAL&DELETE_ROW"]) expect([code, commitCode(code)]).toEqual([code, true]);
@@ -122,6 +267,37 @@ describe("words: function codes", () => {
     for (const v of ["BACK", "=ENTR", "&ETA"]) expect([v, kind(v)]).toEqual([v, "safe"]);
     for (const v of ["YES", "ZZDO", "VA03", "/h", "/$sync", "/nVA03 X=1", "&XYZ"]) expect([v, kind(v)]).toEqual([v, "unknown"]);
     expect(kind("")).toBe("empty");
+  });
+  test("SAP reads the first word: what follows /nex, /nend or /i does not stop the close (review of v0.6.1, S10)", () => {
+    const kind = (v: string) => okcodeKind(v).kind;
+    for (const v of ["/nex x", "/nend x", "/n ex x", "/nEND;x", "/nex.", "/oex", "*ex", "/n/nex", "/i 1", "/i1 x", "/ix", "/n/i", "/IWFND/MAINT_SERVICE"]) expect([v, kind(v)]).toEqual([v, "closes"]);
+    for (const [v, t] of [
+      ["/nexit", "EXIT"],
+      ["/nENDER", "ENDER"],
+      ["/n/IWFND/MAINT_SERVICE", "/IWFND/MAINT_SERVICE"],
+      ["/n/nVA03", "VA03"],
+    ] as const)
+      expect([v, okcodeKind(v)]).toEqual([v, { kind: "transaction", tcode: t }]);
+    // Parameters, a "*", a command or a character no transaction has after the start: what it runs is unknown.
+    for (const v of ["/nSE38;foo", "*SE38 RS38M-PROGRAMM=Z;DYNP_OKCODE=STRT", "/n*SE38", "/o*SE38 X=1", "/*SE38;DYNP_OKCODE=SICH", "/n/h", "/nSE38~1", "/OPT/VIM_WP"]) expect([v, kind(v)]).toEqual([v, "unknown"]);
+  });
+  test("okcodeStart: the starts, stacked; the name up to a character no name has; the rest", () => {
+    const cases: [string, ReturnType<typeof okcodeStart>][] = [
+      ["/nVA03", { starts: ["/N"], name: "VA03", rest: "" }],
+      ["/n*se38 RS38M-PROGRAMM=Z;DYNP_OKCODE=STRT", { starts: ["/N", "*"], name: "SE38", rest: " RS38M-PROGRAMM=Z;DYNP_OKCODE=STRT" }],
+      ["* SE38", { starts: ["*"], name: "SE38", rest: "" }],
+      ["/nSE38;foo", { starts: ["/N"], name: "SE38", rest: ";FOO" }],
+      ["/nShell-startGUI~1?sap-ui2-tcode=SE38", { starts: ["/N"], name: "SHELL-STARTGUI", rest: "~1?SAP-UI2-TCODE=SE38" }],
+      ["/n #SalesOrder-manage", { starts: ["/N"], name: "SALESORDER-MANAGE", rest: "" }],
+      ["/n/SAPAPO/SDP94", { starts: ["/N"], name: "/SAPAPO/SDP94", rest: "" }],
+      // A namespace before any start is a name; "/n/h" is "/n" and "/h".
+      ["/OPT/VIM_WP~1", { starts: [], name: "/OPT/VIM_WP", rest: "~1" }],
+      ["/n/h", { starts: ["/N"], name: "", rest: "/H" }],
+      ["/h", { starts: [], name: "", rest: "/H" }],
+      ["=SAVE", { starts: [], name: "", rest: "=SAVE" }],
+      ["P+", { starts: [], name: "P", rest: "+" }],
+    ];
+    for (const [v, want] of cases) expect([v, okcodeStart(v)]).toEqual([v, want]);
   });
 });
 

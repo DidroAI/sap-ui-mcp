@@ -105,6 +105,13 @@ describe("trace page", () => {
     expect(html).toContain('class="status st-err"');
   });
 
+  test("a status type that is a name on every object (constructor) gets no class of its own", async () => {
+    const t = bare([{ action: { do: "key", key: 0 }, after: { status: { type: "constructor", text: "x" } } }]);
+    const html = await renderTraceHtml(t, { baseDir: tmpdir() });
+    expect(html).toContain('class="status st-none"');
+    expect(html).not.toContain("function Object");
+  });
+
   test("a screenshot path outside the trace's folder, or not an image, is not read", async () => {
     const dir = await mkdtemp(join(tmpdir(), "trace-"));
     await writeFile(join(dir, "secret.txt"), "secret");

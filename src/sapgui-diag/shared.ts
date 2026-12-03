@@ -760,7 +760,8 @@ export function idleLine(s: RouterStatus): string {
 function connectionLine(c: ConnectionStatus): string {
   const who = [c.system && `${c.system}${c.client ? `/${c.client}` : ""}`, c.user].filter(Boolean).join(" ");
   const read = c.replayable ? "a reader attaching now reads it from its start" : `more than ${mb(c.kept)} passed since its logon: a reader attaching now cannot read it (log on again for that)`;
-  return `connection ${c.id} to ${c.target} since ${time(c.openedAt)}, ${c.sessions} session(s)${who ? ` (${who})` : ""}, ${mb(c.bytes.gui + c.bytes.sap)}; ${read}`;
+  const sessions = c.unread ? "not read for the status (more connections than the hub reads at once)" : `${c.sessions} session(s)`;
+  return `connection ${c.id} to ${c.target} since ${time(c.openedAt)}, ${sessions}${who ? ` (${who})` : ""}, ${mb(c.bytes.gui + c.bytes.sap)}; ${read}`;
 }
 
 /** The status as lines for a person (`diag-router status`). */

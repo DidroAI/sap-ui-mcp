@@ -8,7 +8,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
-import { staticFacts, staticProblems } from "../src/record/code-checks.js";
+import { staticFacts } from "../src/record/code-checks.js";
+
 import { checkCode, codePath, commitCalls, registerCodeTools } from "../src/record/code-tools.js";
 import { exportSapTs } from "../src/record/export/sap-ts.js";
 import { serializeTest } from "../src/record/format.js";
@@ -19,7 +20,10 @@ import { workflowRevisionPath } from "../src/runner/workflow.js";
 import { LOCK_FORMAT } from "../src/sdk/lock.js";
 import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
+import { check } from "../src/record/workflow-types.js";
 import { messyRun, quirkyFake, unmarkedRun } from "./tidy-fixtures.js";
+/** The problems of the code's imports, names and line breaks; empty when it passes. */
+const staticProblems = (src: string): string[] => staticFacts(src).problems;
 
 const HEAD = 'import { expect, test } from "sap-ui-automation/test";\n';
 const wrap = (body: string) => `${HEAD}\ntest("t", async ({ sap }) => {\n${body}\n});\n`;
@@ -901,3 +905,15 @@ test("a fresh client discovers required inputs and executes the editable workflo
     await reader.client.close();
   }
 }, 30_000);
+
+describe("the workflow checker", () => {
+  test("a worker that never answers is stopped, and the save is told to retry", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "checker-"));
+    const hang = join(dir, "hang.mjs");
+    await writeFile(hang, "setInterval(() => {}, 1000);\n");
+    const t = Date.now();
+    await expect(check({ task: "static", code: "" }, 200, new URL(`file://${hang}`))).rejects.toThrow("was stopped. Retry");
+    expect(Date.now() - t).toBeLessThan(5000);
+    await rm(dir, { recursive: true, force: true });
+  });
+});

@@ -3,6 +3,9 @@
  * a test can check: every command the page runs is one the CLI has, with arguments its parsers take; every
  * flag the page names exists; every MCP tool it names is one the server lists, with the fields it shows.
  * A failure names the command or flag: fix the page, or the CLI if the page is right.
+ *
+ * The same checks run on docs/guides/from-playwright.md, whose migration prompt has agents run these commands,
+ * and whose tables name SDK methods and matchers that must exist.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -15,7 +18,8 @@ import { actionOf, actionsOf, AGENT_COMMANDS } from "../src/cli/agent.js";
 import { TARGET_NAMES } from "../src/record/export/index.js";
 import { parseTestArgs } from "../src/runner/cli.js";
 import { createServer } from "../src/server.js";
-import { page, sorted } from "./docs-helpers.js";
+import { ButtonLocator, ControlLocator, GridLocator, Sap, StatusLocator } from "../src/sdk/index.js";
+import { page, sections, sorted, tables } from "./docs-helpers.js";
 import { FakeSap } from "./record-fakes.js";
 
 const source = (file: string) => readFileSync(resolve(import.meta.dir, "../src", file), "utf8");
@@ -173,13 +177,8 @@ describe("docs/getting-started/tutorial.md and the CLI", async () => {
   });
 
   test("every flag the prose names exists", () => {
-    const known = new Set([
-      ...[...AGENT_VALUE, ...AGENT_BOOL].map((f) => `--${f}`),
-      ...[CLI, RECORD_CLI, TRACE_CLI, source("runner/cli.ts")].flatMap((t) => strings(t, /"(--[a-z-]+)"/g)),
-    ]);
-    const named = sorted(strings(MD, /`(--[a-z-]+)`/g));
-    expect(named.length).toBeGreaterThan(0);
-    expect(named.filter((f) => !known.has(f))).toEqual([]);
+    expect(strings(MD, /`(--[a-z-]+)`/g).length).toBeGreaterThan(0);
+    expect(unknownFlags(MD)).toEqual([]);
   });
 
   test("every MCP tool it names is listed, and the actions it shows are verbs the server takes", () => {
@@ -188,6 +187,49 @@ describe("docs/getting-started/tutorial.md and the CLI", async () => {
     const verbs = strings(MD, /"do":"([a-z]+)"/g);
     expect(verbs.length).toBeGreaterThan(0);
     expect(verbs.filter((v) => !(VERBS as readonly string[]).includes(v))).toEqual([]);
+  });
+});
+
+/** The flags the prose of a page names that no parser knows. */
+function unknownFlags(markdown: string): string[] {
+  const known = new Set([
+    ...[...AGENT_VALUE, ...AGENT_BOOL].map((f) => `--${f}`),
+    ...[CLI, RECORD_CLI, TRACE_CLI, source("runner/cli.ts")].flatMap((t) => strings(t, /"(--[a-z-]+)"/g)),
+  ]);
+  return sorted(strings(markdown, /`(--[a-z-]+)`/g)).filter((f) => !known.has(f));
+}
+
+describe("docs/guides/from-playwright.md and the CLI and SDK", async () => {
+  const md = page("guides/from-playwright.md");
+  const listed = await tools();
+  const record = listed.get("sap_record")?.properties ?? {};
+  const commands = commandsOf(md);
+
+  test("every command is one the CLI has, with arguments its parsers take", () => {
+    for (const c of ["init", "doctor", "sessions", "look", "record", "export", "test"]) expect(commands.map((x) => x[0])).toContain(c);
+    expect(commands.map((c) => ({ command: c.join(" "), problem: problem(c, new Set(record.op?.enum ?? []), new Set(Object.keys(record))) })).filter((p) => p.problem)).toEqual([]);
+  });
+
+  // Playwright's flags (--headed, --ui, ...) are named as having no equivalent, in the tables only.
+  test("every flag the prose names outside the mapping tables exists", () => {
+    const outside = md.replace(/^\|.*$/gm, "");
+    expect(unknownFlags(outside)).toEqual([]);
+  });
+
+  test("the right-hand column of each mapping table names SDK methods and matchers that exist", () => {
+    const own = (o: object) => new Set(Object.getOwnPropertyNames(o));
+    const sapMembers = own(Sap.prototype);
+    const locatorMembers = new Set([ControlLocator, GridLocator, StatusLocator, ButtonLocator].flatMap((c) => [...own(c.prototype)]));
+    const matchers = new Set(strings(source("sdk/expect.ts"), /^ {2}(?:async )?((?:to[A-Z]|capture)\w*)\(/gm));
+    const here = [...sections(md, 2).values()].flatMap((s) => tables(s).filter((t) => t.header[1] === "Here").flatMap((t) => t.rows.map((r) => r[1] ?? "")));
+    expect(here.length).toBeGreaterThan(40);
+    const text = here.join("\n");
+    const missing = [
+      ...strings(text, /\bsap\.(\w+)\(/g).filter((m) => !sapMembers.has(m)).map((m) => `sap.${m}`),
+      ...strings(text, /\bsap\.\w+\([^)]*\)\.(\w+)\(/g).filter((m) => !locatorMembers.has(m)).map((m) => `locator.${m}`),
+      ...strings(text, /\b((?:to[A-Z]|capture)\w*)\(/g).filter((m) => !matchers.has(m)),
+    ];
+    expect(sorted(missing)).toEqual([]);
   });
 });
 

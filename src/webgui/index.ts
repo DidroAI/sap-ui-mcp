@@ -19,8 +19,6 @@ import { runningSince } from "./running.js";
 import { cookieIdentity, lookRead } from "./screen.js";
 import { endedText, WebGuiSession } from "./session.js";
 
-export { assessAction } from "./assess.js";
-
 type Env = Record<string, string | undefined>;
 
 const sessions = new WeakMap<Frame, WebGuiSession>();
@@ -42,6 +40,12 @@ function facts(frame: Frame): Promise<PageFacts | undefined> {
 
 async function isWebGui(frame: Frame): Promise<boolean> {
   return (await facts(frame))?.webgui === true;
+}
+
+/** The transaction a Web GUI frame shows ("SE38", "VA03 (start)"); undefined when the frame is not Web GUI or does not say. */
+export async function webguiTransactionInFrame(frame: Frame): Promise<string | undefined> {
+  const f = await facts(frame);
+  return (f?.webgui && f.transaction) || undefined;
 }
 
 /** The screen of a Web GUI frame as text, compact or full; null if the frame is not Web GUI. */

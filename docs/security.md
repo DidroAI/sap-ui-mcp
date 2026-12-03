@@ -219,8 +219,9 @@ it: do not auto-approve `sap-ui-automation` commands, or shell commands in gener
 when the agent works on a system where writes matter. The same applies to
 an agent that can edit its MCP client's configuration.
 
-**Not tried on a live system yet:** writes through the network reader,
-which have run on test systems only
+**Network reader writes ran on test systems only:** 26 ECC and 12
+S/4HANA business processes with writes allowed, on one test system each
+(25 and 26 November 2026), none on a production system
 ([Network reader](guides/network-reader.md#limits)).
 
 More in the [safety model](concepts/safety.md) and the

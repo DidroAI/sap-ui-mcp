@@ -50,6 +50,18 @@ describe("fiori sessions", () => {
       transaction: "Thing-manage",
     });
   });
+  test("Shell-startGUI: the transaction its Web GUI app runs, from the frame, else from the address (review F8)", () => {
+    const url = "https://host:44300/sap/bc/ui2/flp?sap-client=100#Shell-startGUI?sap-ui2-tcode=SE38";
+    const i = info({ intent: "Shell-startGUI" });
+    expect(sessionOf({ id: "T1", title: "", url }, 1, i)).toMatchObject({ transaction: "Shell-startGUI", gui: "SE38" });
+    // Escaped, with a start value and parameters: read as the guard reads an okcode.
+    expect(sessionOf({ id: "T1", title: "", url: "https://h/sap/bc/ui2/flp#Shell-startGUI?sap-ui2-tcode=*SE38%20RS38M-PROGRAMM%3DZ&sap-system=LOCAL" }, 1, i).gui).toBe("SE38");
+    // The frame's own transaction wins: a /n inside Web GUI leaves SE38 while the address still names it.
+    expect(sessionOf({ id: "T1", title: "", url }, 1, i, "SESSION_MANAGER").gui).toBe("SESSION_MANAGER");
+    // An app mapped to a GUI transaction: the frame says which one runs.
+    expect(sessionOf({ id: "T1", title: "", url: "https://h/sap/bc/ui2/flp#SalesOrder-change" }, 1, info({ intent: "SalesOrder-change" }), "VA02")).toMatchObject({ transaction: "SalesOrder-change", gui: "VA02" });
+    expect(sessionOf({ id: "T1", title: "", url: "https://h/sap/bc/ui2/flp#SalesOrder-change" }, 1, info({ intent: "SalesOrder-change" })).gui).toBeUndefined();
+  });
   test("a stand-alone app: client from the URL, the app id as transaction, no system", () => {
     const s = sessionOf({ id: "T2", title: "tab title", url: "https://host/sap/bc/ui5_ui5/sap/zapp/index.html?sap-client=200" }, 1, info({ launchpad: false, title: "", appId: "z.app" }));
     expect(s).toMatchObject({ client: "200", transaction: "z.app", title: "tab title" });

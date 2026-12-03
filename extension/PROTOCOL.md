@@ -257,7 +257,10 @@ user may type a password there.
   reference to it, could read what the user types. So the user does not type
   there: the tab is emptied (`about:blank`) and closed, and the same address
   opens in a new tab, held back as above. `attach` answers with an error
-  saying so.
+  saying so. The tab is held back before anything else; its address comes
+  from `chrome.debugger.getTargets()` where `chrome.tabs` hides it (a site
+  shared by policy alone). With no address, the emptied tab itself stays
+  held back.
 - The extension's own attachment and the server's never mix: an `attach`
   that completes after its tab was held back is undone, `cdp` requests and
   events of a held tab are dropped, and held tabs are restored from
@@ -348,8 +351,9 @@ refuses what would reach beyond the shared sites:
   synthetic `Target.detachedFromTarget` on the parent's session.
 - **Cookies and storage:** `Network.getAllCookies`, `clearBrowserCookies`,
   `Page.getCookies`, `CacheStorage.*`, most `Storage.*`; `Network.getCookies`
-  must name `urls`, all allowed; set/delete cookie, `DOMStorage.*`,
-  `IndexedDB.*` only for allowed origins.
+  must name `urls`, all allowed; set/delete cookie only when its `url` and
+  its `domain` (a bare host) are both allowed; `DOMStorage.*`, `IndexedDB.*`
+  only for allowed origins.
 - **Network reads:** the whole `Fetch.*` domain, `Network.loadNetworkResource`,
   request interception, `IO.read`, `replayXHR`. Response bodies, post data and
   resource content only for requests whose URL is allowed; `Network.*` events of
@@ -357,6 +361,10 @@ refuses what would reach beyond the shared sites:
   gets a synthetic `Network.loadingFailed` (`net::ERR_BLOCKED_BY_CLIENT`).
   Playwright features built on these (`route()`, `httpCredentials`, PDF/trace
   streams) do not work through the extension; the server uses none of them.
+- **History and local files:** `Page.getNavigationHistory` (the tab's earlier
+  addresses, other sites' among them) and `DOM.setFileInputFiles` (puts local
+  files in a page's file field). Playwright's `goBack()`/`goForward()` and
+  `setInputFiles()` need them; the server uses none of them.
 
 Known gap: a frame of another origin of the same site (e.g.
 `other.sap.example.com` inside `sap.example.com`) runs in the tab's own

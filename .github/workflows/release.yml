@@ -121,8 +121,9 @@ jobs:
           ls -l release-assets
           test -f "release-assets/sap-ui-automation-$VERSION.tgz"
           test -f "release-assets/sap-ui-automation-$VERSION.mcpb"
-      # Trusted publishing needs npm 11.5.1 or later.
-      - run: npm install -g npm@11
+      # Trusted publishing needs npm 11.5.1 or later. An exact version, as for every other tool in a
+      # job that can publish: a new npm reaches this job only by a change here.
+      - run: npm install -g npm@11.21.3
 
       # Publishes exactly the tarball attached to the release below (lifecycle scripts do not run
       # for a tarball; it was built and tested by the build job). Trusted publishing: no token.

@@ -44,8 +44,7 @@ export interface DoctorOptions {
  */
 const READY = "Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)";
 
-/** `_width`: no longer used (nothing is wrapped); kept for callers. */
-export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, _width?: number, options: DoctorOptions = {}): Promise<DoctorReport> {
+export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, options: DoctorOptions = {}): Promise<DoctorReport> {
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();
   // Either separator: on Windows, a path may come with / (from a setting or another tool) as well as \.

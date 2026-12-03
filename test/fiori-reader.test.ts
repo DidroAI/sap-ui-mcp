@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { ui5Control, ui5Look } from "../src/fiori/ui5.js";
-import { FakeControl, installPage, item, marked, removePage } from "./fiori-fixtures.js";
+import { FakeControl, FakeEl, installPage, item, marked, removePage } from "./fiori-fixtures.js";
 
 const VIEW = "app.demo::ObjectPage--";
 let controls: FakeControl[];
@@ -203,5 +203,79 @@ describe("ui5Look: FILTERS, the values a list report's filter bar holds", () => 
     installPage([bar, po, sup], { title: "Manage Purchase Orders", hash: "#PurchaseOrder-manage&/" });
     const lines = ui5Look({ compact: true }).split("\n");
     expect(lines[1]).toBe('FILTERS Purchase Order "=4500000509"  (set in the filter bar, maybe from before: they apply with Go)');
+  });
+});
+
+describe("ui5Control facts: what the risk rules fail closed on (review round 3)", () => {
+  afterAll(removePage);
+  test("FR2: an input's submit handler and a search field's search handler are read", () => {
+    const scan = new FakeControl({ type: "sap.m.Input", id: "app--scan", isA: ["sap.m.InputBase", "sap.m.Input"], props: { value: "", editable: true }, handlers: { submit: ["onPostGoodsReceipt"] } });
+    const q = new FakeControl({ type: "sap.m.SearchField", id: "app--q", isA: ["sap.m.SearchField", "sap.m.InputBase"], props: { value: "" }, handlers: { search: ["onSearch"] } });
+    installPage([scan, q]);
+    expect(ui5Control({ handle: "scan", op: "facts" }).facts).toMatchObject({ field: true, enterHandlers: ["onPostGoodsReceipt"] });
+    expect(ui5Control({ handle: "scan", op: "facts" }).facts?.handlers).toBeUndefined();
+    expect(ui5Control({ handle: "q", op: "facts" }).facts).toMatchObject({ search: true, searchHandlers: ["onSearch"] });
+  });
+  test("FR8: a field by its inheritance, not by its class name", () => {
+    const own = new FakeControl({ type: "z.app.UnitPicker", id: "app--unit", isA: ["sap.m.ComboBoxBase"], props: { value: "" } });
+    const fake = new FakeControl({ type: "z.app.ApproveSelect", id: "app--approve", props: { text: "Approve" }, handlers: { press: ["onApprove"] } });
+    installPage([own, fake]);
+    expect(ui5Control({ handle: "unit", op: "facts" }).facts?.field).toBe(true);
+    expect(ui5Control({ handle: "approve", op: "facts" }).facts).toMatchObject({ handlers: ["onApprove"] });
+    expect(ui5Control({ handle: "approve", op: "facts" }).facts?.field).toBeUndefined();
+  });
+  test("FR3: a dialog's buttons, its state as its icon, and a question its cut text leaves out", () => {
+    const intro = "The following purchase orders were selected in the worklist and will be handled by the next step of the process. ".repeat(3);
+    const list = Array.from({ length: 12 }, (_, i) => `PO 45000${10 + i} Supplier ACME Amount 1.000,00 EUR`).join("\n");
+    const ok = new FakeControl({ type: "sap.m.Button", id: "__ok", isA: ["sap.m.Button"], props: { text: "OK", type: "Emphasized", enabled: true } });
+    const cancel = new FakeControl({ type: "sap.m.Button", id: "__cancel", isA: ["sap.m.Button"], props: { text: "Cancel", enabled: true } });
+    const dlg = new FakeControl({ type: "sap.m.Dialog", id: "__dialog1", isA: ["sap.m.Dialog"], props: { title: "Confirmation", state: "Error" }, methods: { getButtons: () => [ok, cancel] } as never });
+    (dlg.dom as { innerText: string }).innerText = `Confirmation\n${intro}Do you want to reassign them to supplier 100?\n${list}\nOK\nCancel`;
+    ok.spec.parent = dlg;
+    installPage([dlg, ok, cancel]);
+    const d = ui5Control({ handle: "__ok", op: "facts" }).facts?.dialog;
+    expect(d?.text).not.toContain("?");
+    expect(d).toMatchObject({ asks: true, icon: "error", buttons: ["OK", "Cancel"] });
+  });
+  test("FR1: a frame whose focus is in an iframe has no focused control", () => {
+    const shell = new FakeControl({ type: "sap.ushell.ui.launchpad.ApplicationContainer", id: "application-SalesOrder-manage" });
+    installPage([shell]);
+    const iframe = new FakeEl("app-frame", "iframe");
+    iframe.parentElement = shell.dom;
+    (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement = iframe;
+    expect(ui5Control({ handle: "", op: "facts" }).facts).toBeUndefined();
+  });
+});
+
+describe("ui5Control facts: review round 3, verifier", () => {
+  afterAll(removePage);
+  test("a listener with no name is kept as one: a link with it is not a link with no handler", () => {
+    const pay = new FakeControl({ type: "sap.m.Link", id: "app--pay", isA: ["sap.m.Link"], props: { text: "Pay Invoice" }, handlers: { press: ["", "anonymous", "bound "] } });
+    const scan = new FakeControl({ type: "sap.m.Input", id: "app--scan", isA: ["sap.m.InputBase", "sap.m.Input"], props: { value: "" }, handlers: { submit: [""], change: ["onPostGoodsReceipt"], liveChange: ["onLive"] } });
+    const q = new FakeControl({ type: "sap.m.SearchField", id: "app--q", isA: ["sap.m.SearchField", "sap.m.InputBase"], props: { value: "" }, handlers: { search: [""] } });
+    const tick = new FakeControl({ type: "sap.m.CheckBox", id: "app--tick", isA: ["sap.m.CheckBox"], props: { text: "Released" }, handlers: { select: ["onRelease"] } });
+    installPage([pay, scan, q, tick]);
+    expect(ui5Control({ handle: "pay", op: "facts" }).facts?.handlers).toEqual(["(anonymous)", "(anonymous)", "(anonymous)"]);
+    expect(ui5Control({ handle: "scan", op: "facts" }).facts).toMatchObject({ enterHandlers: ["(anonymous)"], changeHandlers: ["onPostGoodsReceipt"] });
+    expect(ui5Control({ handle: "q", op: "facts" }).facts).toMatchObject({ searchHandlers: ["(anonymous)"] });
+    expect(ui5Control({ handle: "tick", op: "facts" }).facts).toMatchObject({ changeHandlers: ["onRelease"] });
+  });
+  test("a dialog's buttons once each, though getButtons holds its begin button too", () => {
+    const ok = new FakeControl({ type: "sap.m.Button", id: "__ok2", isA: ["sap.m.Button"], props: { text: "OK", enabled: true } });
+    const dlg = new FakeControl({ type: "sap.m.Dialog", id: "__dialog2", isA: ["sap.m.Dialog"], props: { title: "Success", state: "Success" }, methods: { getBeginButton: () => ok, getButtons: () => [ok] } as never });
+    ok.spec.parent = dlg;
+    installPage([dlg, ok]);
+    expect(ui5Control({ handle: "__ok2", op: "facts" }).facts?.dialog).toMatchObject({ buttons: ["OK"], icon: "sys-enter-2" });
+  });
+  test("the popup around a dialog: a ViewSettingsDialog by its dialog's id, a SelectDialog by its parent", () => {
+    const vsd = new FakeControl({ type: "sap.m.ViewSettingsDialog", id: "app--vsd", hidden: true });
+    const inner = new FakeControl({ type: "sap.m.Dialog", id: "app--vsd-dialog", isA: ["sap.m.Dialog"], props: { title: "" } });
+    const reset = new FakeControl({ type: "sap.m.Button", id: "app--vsd-resetbutton", isA: ["sap.m.Button"], props: { text: "Reset", enabled: true }, parent: inner });
+    const sd = new FakeControl({ type: "sap.m.SelectDialog", id: "app--sd", hidden: true });
+    const sdInner = new FakeControl({ type: "sap.m.Dialog", id: "app--sd-dialog", isA: ["sap.m.Dialog"], props: { title: "Supplier" }, parent: sd });
+    const pick = new FakeControl({ type: "sap.m.StandardListItem", id: "app--sd-item1", props: { title: "ACME" }, parent: sdInner });
+    installPage([vsd, inner, reset, sd, sdInner, pick]);
+    expect(ui5Control({ handle: "app--vsd-resetbutton", op: "facts" }).facts?.dialog?.kind).toBe("sap.m.ViewSettingsDialog");
+    expect(ui5Control({ handle: "app--sd-item1", op: "facts" }).facts?.dialog?.kind).toBe("sap.m.SelectDialog");
   });
 });

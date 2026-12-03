@@ -201,7 +201,9 @@ npx sap-ui-automation init                # sap.config.ts, an example test, skil
 npx sap-ui-automation test
 ```
 
-Recordings export to Playwright, VBScript, Gherkin or SAP Cloud ALM.
+Recordings export to Playwright, VBScript, Gherkin or SAP Cloud ALM. Coming
+from Playwright Test? [Coming from Playwright](docs/guides/from-playwright.md)
+maps its config, locators, actions and assertions, with a migration prompt.
 
 New to it? The [tutorial](docs/getting-started/tutorial.md) displays a
 sales order in VA03 with writes off, records that as a test, replays it on

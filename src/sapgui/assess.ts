@@ -9,10 +9,14 @@
  * - its function code (SAFE_CODES: Back, Exit, and the standard functions of
  *   ALV lists such as sort, filter, find, details);
  * - its text or tooltip, when the session's logon language is covered by the
- *   word table (SAFE_WORDS: Display, Find, Refresh, Next...).
+ *   word table (SAFE_WORDS: Display, Find, Refresh, Next...) and nothing in
+ *   it does more (core/safe-text.ts: "Print Overview", "Close Order").
  * A text that holds a commit word (COMMIT_WORDS: Save, Post, Delete...) is a
  * commit even when the rest of it is safe. A popup that asks whether to
- * save, post, delete... makes every answer but No and Cancel a commit.
+ * save, post, delete... makes every answer but No and Cancel a commit; one
+ * that asks to log off, under any title, makes them log off. Saving and
+ * logging off in one action is refused (ending). A toolbar menu's entry is
+ * judged by its own code or words, never by its button's.
  * A double-click reaches SAP as F2, so it is a commit where F2 is (sendsF2).
  * The same popup rules as Web GUI's (webgui/assess.ts): the Enter button of a
  * message popup only acknowledges it ("Confirm"); a "data will be lost"
@@ -23,7 +27,8 @@
  * The tables are in core/words.ts, shared with the other surfaces.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
+import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { allControls } from "./resolve.js";
@@ -58,6 +63,30 @@ const commit = (reason: string): Assessment => ({ risk: "commit", reason });
 const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
 const INPUT_TYPES = new Set(["GuiTextField", "GuiCTextField", "GuiPasswordField", "GuiComboBox", "GuiCheckBox", "GuiRadioButton", "GuiTableControl"]);
 const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
+/** A function whose safe word was outweighed (core/safe-text.ts): a commit that says why. */
+const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
+/** "Execute", "Ausführen", "Exécuter", "Ejecutar", "Start", "Run": what F8 does on a selection screen (it runs the report). */
+const EXECUTE_RE = /(?<![\p{L}\p{N}])(?:execute|exec\.?|run|start|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/giu;
+
+/**
+ * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
+ * read for a commit word, in every reading of SAP's "&" mnemonic ("Log &Off", "Sign-Off" stay log-offs). In a popup's
+ * question `confirm` only asks for the answer ("Confirm" / "Do you want to log off?").
+ */
+function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): string | undefined {
+  return commitBesides(question ? ["log off", "confirm"] : ["log off"], ...texts);
+}
+
+/**
+ * An action that would write and end the logon at once ("Save and Log Off", Yes to "Save the changes before you log
+ * off?"). The guard judges writing (SAP_WRITE) and logging off (SAP_ALLOW_LOGOFF) by their own rules and an assessment
+ * carries one of them, so it is refused whatever they say: done as two steps, each is judged by its own rule.
+ */
+function ending(reason: string, writes: string | undefined): Assessment {
+  if (writes)
+    throw new ActionError(`Nothing was done: ${reason} would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Save on its own first (if writes are allowed), then log off; on a popup, Cancel leaves it.`);
+  return closes(reason);
+}
 
 /** The function key a toolbar button is bound to, from its id: `wnd[0]/tbar[1]/btn[8]` -> 8. */
 function buttonKey(id: string): number | undefined {
@@ -93,10 +122,27 @@ export function commitQuestion(screen: Screen): string | undefined {
   return asked;
 }
 
+/** Questions that end the logon which core/words.ts LOG_OFF may not name ("Voulez-vous vous déconnecter ?", "exit the system"). */
+const LOGOFF_QUESTION_RE = /(?<![\p{L}\p{N}])(?:déconnecter|déconnexion|fin de session|exit the system|leave the system|end the session|end your session|system verlassen|sitzung beenden|salir del sistema|finalizar (?:la )?sesión)(?![\p{L}\p{N}])/iu;
+
+/**
+ * The active popup asks whether to log off: SAP's "Log Off" popup, or a question that says so under any title
+ * ("Confirm"), answered by buttons in its body or by its keys only. `also` is what else its Yes does ("Save the
+ * changes before you log off?").
+ */
+function logoffQuestion(screen: Screen): { text: string; also?: string } | undefined {
+  const w = screen.windows.find((x) => x.id === screen.activeWindow);
+  if (!w || w.id === "wnd[0]") return undefined;
+  const lines = [w.title, ...w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id).map((c) => c.text)];
+  if (!endsLogon(...lines) && !LOGOFF_QUESTION_RE.test(clean(lines.join(" ")))) return undefined;
+  const also = besidesLogoff(true, ...lines);
+  return { text: clean(lines.join(" ")), ...(also ? { also } : {}) };
+}
+
 /** The active popup asks only whether to throw unsaved input away ("Data will be lost"): no answer writes. */
 function discardQuestion(screen: Screen): boolean {
   const w = screen.windows.find((x) => x.id === screen.activeWindow);
-  if (!w || w.id === "wnd[0]" || commitQuestion(screen)) return false;
+  if (!w || w.id === "wnd[0]" || commitQuestion(screen) || logoffQuestion(screen)) return false;
   if (!w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"))) return false;
   return discardsInput(w.title, ...w.controls.filter((c) => c.type === "GuiLabel" || c.type === "GuiTextField").map((c) => clean(c.text)));
 }
@@ -121,8 +167,9 @@ function declines(screen: Screen, b: Control): boolean {
   // Cancel, Back or Exit, by the button's id or by the key its tooltip names ("Cancel   (F12)").
   const key = buttonKey(b.id) ?? tooltipKey(b);
   if (key === 12 || key === 3 || key === 15) return true;
-  const means = safeWord(screen.language, clean(b.text).replace(/\([^()]*\)\s*$/, ""), clean(b.tip).replace(/\([^()]*\)\s*$/, ""));
-  return means === "no" || means === "cancel" || means === "back" || means === "exit" || means === "help" || means === "display";
+  const means = safeWord(screen.language, withoutShortcut(b.text), withoutShortcut(b.tip));
+  // "Close Period" or "Print Details" on a popup do more than decline (safeTexts).
+  return (means === "no" || means === "cancel" || means === "back" || means === "exit" || means === "help" || means === "display") && safeTexts(screen.language, b.text, b.tip) === true;
 }
 
 /**
@@ -196,8 +243,17 @@ const bodyButton = (screen: Screen, b: Control) => screen.activeWindow === "wnd[
 function assessButton(screen: Screen, b: Control, how: string): Assessment {
   const named = `${how}"${shown(b)}"`;
   const key = buttonKey(b.id) ?? tooltipKey(b);
+  // What the button writes besides logging off: by its text ("Save and Log Off") or its key (Save).
+  const writes = besidesLogoff(false, b.text, b.tip) ?? (key !== undefined && SAVE_VKEYS.has(key) ? "save" : undefined);
+  if (endsLogon(b.text, b.tip)) return ending(named, writes);
+  // A popup that asks to log off, whatever its title ("Confirm"): every answer but No, Cancel, Back... logs off.
+  // No to "Save the changes before you log off?" logs off too, without saving.
+  const off = b.id.startsWith(`${screen.activeWindow}/`) ? logoffQuestion(screen) : undefined;
+  if (off) {
+    const no = declines(screen, b) && safeWord(screen.language, withoutShortcut(b.text), withoutShortcut(b.tip)) === "no";
+    if (!declines(screen, b) || (no && off.also)) return ending(`"${shown(b)}" on the popup "${short(off.text)}"`, writes ?? (no ? undefined : off.also));
+  }
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} (Save)`);
-  if (endsLogon(b.text, b.tip)) return closes(named);
   const win = /^(wnd\[\d+\])\//.exec(b.id)?.[1] ?? "";
   if (buttonKey(b.id) === 0 && isMessagePopup(screen, win)) return { risk: "navigate", reason: `${named} acknowledges the message` };
   // "Display deletion log" on a screen that only displays: the commit word names what is shown (showsOnly).
@@ -216,8 +272,16 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
     return { risk: "navigate", reason: `"${shown(b)}" on the popup "${short(question)}" deletes a line of the new document, which is not saved yet` };
   if (question && b.id.startsWith(`${screen.activeWindow}/`) && !declines(screen, b))
     return endsLogon(question) ? closes(`"${shown(b)}" on the popup "${short(question)}"`) : commit(`"${shown(b)}" on the popup "${short(question)}"`);
-  if (key !== undefined && SAFE_VKEYS.has(key)) return { risk: "navigate", reason: named };
-  if (safeWord(screen.language, b.text, b.tip)) return { risk: "navigate", reason: named };
+  // A safe word, unless the label says it does more ("Close Period", "Print Overview": core/safe-text.ts).
+  // Said once, that holds on every path below: a key, a display screen or a twin does not excuse it.
+  const safe = safeTexts(screen.language, b.text, b.tip);
+  if (typeof safe === "string") return outweighed(named, safe);
+  if (key !== undefined && SAFE_VKEYS.has(key)) {
+    // F8 is Execute, which runs the selection; any other word that acts beside a safe key ("Print" on F8, "Copy" on F2) is held back.
+    const act = actsIn([b.text, b.tip].map(withoutShortcut).join(" ").replace(EXECUTE_RE, " "));
+    return act ? outweighed(named, `"${act}" names a function that acts beyond the screen`) : { risk: "navigate", reason: named };
+  }
+  if (safe === true) return { risk: "navigate", reason: named };
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS).
   if (bodyButton(screen, b) && itemViewButton(screen.program, sapName(b.id), `${clean(b.text)} ${clean(b.tip)}`)) return { risk: "navigate", reason: `${named} moves to another view of the document` };
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
@@ -234,14 +298,77 @@ function assessMenu(screen: Screen, m: Control | undefined): Assessment {
   const named = `menu entry "${shown(m)}"`;
   // A top-level menu ("wnd[0]/mbar/menu[1]") only opens.
   if (/\/mbar\/menu\[\d+\]$/.test(m.id)) return { risk: "navigate", reason: named };
-  if (endsLogon(m.text, m.tip)) return closes(named);
+  if (endsLogon(m.text, m.tip)) return ending(named, besidesLogoff(false, m.text, m.tip));
   if (commitWord(m.text, m.tip)) return commit(named);
-  if (safeWord(screen.language, m.text, m.tip)) return { risk: "navigate", reason: named };
+  const safe = safeTexts(screen.language, m.text, m.tip);
+  if (safe === true) return { risk: "navigate", reason: named };
   // "Settings > Layout > Change...": an entry of a list's layout menu changes how the list looks (layoutMenu).
   const parents = allControls(screen).filter((c) => c.type === "GuiMenu" && m.id.startsWith(`${c.id}/`)).map((c) => c.text);
-  if (layoutMenu(screen.language, ...parents) && !actWord(m.text, m.tip)) return { risk: "navigate", reason: `${named} is in the layout menu` };
-  return notSafe(named);
+  if (!safe && layoutMenu(screen.language, ...parents) && !actWord(m.text, m.tip)) return { risk: "navigate", reason: `${named} is in the layout menu` };
+  return safe ? outweighed(named, safe) : notSafe(named);
 }
+
+/** Toolbar button types on which the host presses the button and chooses no entry (ps/host-lib.ps1 Toolbar-Act). */
+const PLAIN_BUTTONS: ReadonlySet<string> = new Set(["Button", "CheckBox"]);
+
+/** A toolbar menu value as the host reads it: trimmed; empty is none. */
+export const toolbarEntry = (value: unknown): string | undefined => {
+  const v = value === undefined || value === null ? "" : String(value).trim();
+  return v ? v : undefined;
+};
+
+/** A value the host takes as a function code, not as an entry's text (ps/host-lib.ps1 Toolbar-Act): no lower case, no space. */
+export const entryCode = (v: string) => /^[A-Z0-9&%_+\-=./*]+$/.test(v);
+
+/**
+ * POWL's "Selection variant" menu (ME23N's document overview): a menu button SELECT of a toolbar control (not
+ * a grid's) named "Selection variant". Its entries are the stored queries, and choosing one shows its list.
+ * Anywhere else an unknown entry is a write.
+ */
+const QUERY_TIP_RE = /^(?:selection variant|query|queries|auswahlvariante|abfrage|abfragen|variante de sélection|requête|variante de selección|consulta)$/iu;
+/** An entry that names an edit, not a query: held back even on the query menu. */
+const EDITS_RE = /(?<![\p{L}\p{N}])(?:overwrite|assign|forward|substitut\p{L}*|change|edit|create|define|set|manage|maintain|personali[sz]e|rename|replace|adapt|überschreib\p{L}*|zuordn\p{L}*|ändern|anlegen|definieren|pflegen|umbenennen|ersetzen|écras\p{L}*|affect\p{L}*|modifier|créer|définir|gérer|sobrescrib\p{L}*|asignar|modificar|crear|definir|gestionar)(?![\p{L}\p{N}])/iu;
+function queryMenu(target: Control | undefined, b: { id: string; text: string; tip: string; type?: string } | undefined): boolean {
+  return !!b && b.id === "SELECT" && b.type === "Menu" && target?.type === "GuiShell" && target.sub === "Toolbar" && [b.text, b.tip].some((t) => QUERY_TIP_RE.test(clean(t)));
+}
+
+/**
+ * An entry of a toolbar button's menu, by what the host chooses with it: a function code by the code (SAFE_CODES),
+ * a text by its words (core/safe-text.ts). An entry known as neither is a write, whatever its button is.
+ */
+function assessEntry(screen: Screen, entry: string, id: string, label: string, query: boolean): Assessment {
+  const named = `menu entry "${entry}" of toolbar button "${label}"`;
+  if (endsLogon(entry)) return ending(named, besidesLogoff(false, entry));
+  if (entryCode(entry)) {
+    if (safeCode(entry) || ALV_VIEW_CODES.has(entry)) return { risk: "navigate", reason: named };
+    return commitCode(entry) ? commit(`${named} (a function code that saves, posts or deletes)`) : notSafe(`${named} {${id}}`);
+  }
+  // "Delete Filter" by its text on ALV's own filter menu, as &DELETE_FILTER by its code: the criterion leaves
+  // the list's view. Not on any other menu, where "Delete Condition" may delete a pricing condition.
+  if (id === "&MB_FILTER" && ALV_FILTER_OFF.test(entry)) return { risk: "navigate", reason: `${named} takes a criterion out of the list's view` };
+  if (commitWord(entry)) return commit(named);
+  const safe = safeTexts(screen.language, entry);
+  if (safe === true) return { risk: "navigate", reason: named };
+  if (safe) return outweighed(named, safe);
+  if (ALV_VIEW_ENTRIES[id]?.test(entry)) return { risk: "navigate", reason: `${named} changes only what the list shows` };
+  if (query && !actWord(entry) && !EDITS_RE.test(entry)) return { risk: "navigate", reason: `${named} chooses a stored query to show` };
+  return notSafe(`${named} {${id}}`);
+}
+
+/** ALV's filter menu (&MB_FILTER): its entry that takes the filter off, and only that one. */
+const ALV_FILTER_OFF = /^(?:delete filter|remove filter|filter löschen|supprimer (?:le )?filtre|borrar filtro|eliminar filtro)$/iu;
+/** ALV's totals menu (&MB_SUM): mean value, maximum, minimum change only what the list shows. */
+const ALV_VIEW_CODES: ReadonlySet<string> = new Set(["&AVERAGE", "&MAXIMUM", "&MINIMUM"]);
+/**
+ * Entries of ALV's view menus known by their text, on their own button only: totals (&MB_SUM), the grid or
+ * list view (&MB_VIEW), and the layout menu's Change... and Choose... (&OL0, &OAD). Export (&MB_EXPORT)
+ * writes a file, so its entries stay writes.
+ */
+const ALV_VIEW_ENTRIES: Record<string, RegExp> = {
+  "&MB_SUM": /^(?:total|mean value|average|maximum|minimum|summe|mittelwert|durchschnitt|minimum|maximum|somme|moyenne|suma|promedio|valor medio|máximo|mínimo)$/iu,
+  "&MB_VIEW": /^(?:grid|list output|grid view|list view|gitter|listausgabe|grille|liste|cuadrícula|salida de lista)$/iu,
+  "&MB_VARIANT": /^(?:change|choose|select|ändern|auswählen|modifier|choisir|sélectionner|modificar|seleccionar)\s*(?:\.\.\.|…)?$/iu,
+};
 
 /** Pressing the control that has the focus (Enter does, on a button): what would that do? */
 function assessFocus(screen: Screen, how: string): Assessment | undefined {
@@ -260,16 +387,21 @@ function assessFocus(screen: Screen, how: string): Assessment | undefined {
 }
 
 function assessKey(screen: Screen, windowId: string, n: number, how: string): Assessment {
+  const b = button(screen, windowId, n);
+  // Ctrl+S labelled "Save and Log Off" saves and logs off (assessButton refuses it).
+  if (b && endsLogon(b.text, b.tip)) return assessButton(screen, b, `${how}: button `);
   if (SAVE_VKEYS.has(n)) return commit(`${how}: Save (Ctrl+S)`);
   if (n === 0) {
     const pressed = assessFocus(screen, how);
     if (pressed) return pressed;
   }
-  const b = button(screen, windowId, n);
   if (b) {
     const a = assessButton(screen, b, `${how}: button `);
     if (a.risk === "commit") return a;
   }
+  // A popup that asks to log off, under any title: a key with no button of its own but Cancel, Back or Exit answers it.
+  const off = windowId === screen.activeWindow && !b ? logoffQuestion(screen) : undefined;
+  if (off && n !== 12 && n !== 3 && n !== 15 && n !== 1 && n !== 4) return ending(`${how} on the popup "${short(off.text)}"`, off.also);
   const question = n === 0 && windowId === screen.activeWindow ? commitQuestion(screen) : undefined;
   if (question) return (endsLogon(question) ? closes : commit)(`Enter on the popup "${short(question)}"`);
   if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
@@ -288,15 +420,37 @@ function sendsF2(action: Action, target: Control | undefined): boolean {
   return action.do === "grid" && (action.how ?? "double") === "double" && !shell;
 }
 
+/**
+ * A key sent with the command field. The host sends it to the main window, but over a modal popup SAP GUI may
+ * deliver it to the popup: both are judged, and a commit in either counts.
+ */
+function okcodeKey(screen: Screen, n: number, how: string): Assessment {
+  const main = assessKey(screen, "wnd[0]", n, how);
+  const active = screen.activeWindow;
+  if (!active || active === "wnd[0]" || main.risk === "commit") return main;
+  const popup = assessKey(screen, active, n, `${how} with the popup ${active} open`);
+  return popup.risk === "commit" ? popup : main;
+}
+
 function assessOkcode(screen: Screen, value: unknown): Assessment {
   const v = String(value ?? "").trim();
   const how = `okcode ${v}`;
   const k = okcodeKind(v);
+  const own = okcodeOwn(screen, k, how);
+  // The host sends an okcode with Enter (host-lib.ps1 Op-Act). With a popup open that Enter may answer the
+  // popup ("Save the changes?" Yes, "Log off?" Yes): what Enter does there counts too.
+  const active = screen.activeWindow;
+  if (k.kind === "empty" || k.kind === "key" || !active || active === "wnd[0]" || own.risk === "commit") return own;
+  const enter = assessKey(screen, active, 0, `${how} (sent with Enter) with the popup ${active} open`);
+  return enter.risk === "commit" ? enter : own;
+}
+
+function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string): Assessment {
   switch (k.kind) {
     case "empty":
-      return assessKey(screen, "wnd[0]", 0, how);
+      return okcodeKey(screen, 0, how);
     case "key":
-      return assessKey(screen, "wnd[0]", k.key, how);
+      return okcodeKey(screen, k.key, how);
     case "transaction":
       // /nXXXX, /oXXXX, /*XXXX start a transaction: unsaved input is dropped, nothing is written.
       return { risk: "navigate", reason: how };
@@ -366,18 +520,23 @@ export function assess(screen: Screen, action: Action, target?: Control): Assess
       const id = String(action.button ?? "");
       const b = target?.buttons?.find((x) => x.id === id);
       const label = b ? [b.text, b.tip].map((s) => s.trim()).find(Boolean) ?? id : id;
-      // An entry of the button's menu ("value"): what the entry says counts, and an entry that acts never rides on a safe button.
-      const entry = action.value === undefined || action.value === "" ? undefined : String(action.value);
+      // Trimmed as the host reads it (ps/host-lib.ps1 Toolbar-Act), so the value judged is the value chosen.
+      const entry = toolbarEntry(action.value);
+      // The host chooses an entry only on a menu button (ps/host-lib.ps1 Toolbar-Act); on a plain button it presses the button.
       if (entry !== undefined) {
-        if (commitWord(entry) || commitCode(entry)) return commit(`menu entry "${entry}" of toolbar button "${label}"`);
-        if (safeWord(screen.language, entry) || safeCode(entry)) return { risk: "navigate", reason: `menu entry "${entry}" of toolbar button "${label}"` };
-        if (actWord(entry)) return notSafe(`menu entry "${entry}" of toolbar button "${label}" {${id}}`);
+        // An entry of the button's menu ("value") is judged by its own code or words, never by the button's.
+        const e = assessEntry(screen, entry, id, label, queryMenu(target, b));
+        if (b?.type === "Menu" || b?.type === "ButtonAndMenu") return e;
+        // On a plain button the entry is not chosen and the button is pressed: the button counts, and an entry that names a write still refuses it.
+        // A button whose type was not read ("" when SAP GUI did not say) may be either: both must be safe.
+        if (e.risk === "commit" && (!b || !PLAIN_BUTTONS.has(b.type ?? "") || commitWord(entry) || commitCode(entry) || actWord(entry) || e.closes)) return e;
       }
-      const what = entry === undefined ? `toolbar button "${label}"` : `menu entry "${entry}" of toolbar button "${label}"`;
+      const what = entry === undefined ? `toolbar button "${label}"` : `toolbar button "${label}" with the entry "${entry}"`;
       if (safeCode(id)) return { risk: "navigate", reason: what };
       if (commitWord(b?.text, b?.tip) || commitCode(id)) return commit(`toolbar button "${label}" {${id}}`);
-      if (b && safeWord(screen.language, b.text, b.tip)) return { risk: "navigate", reason: what };
-      return notSafe(`${what} {${id}}`);
+      const safe = b ? safeTexts(screen.language, b.text, b.tip) : undefined;
+      if (safe === true) return { risk: "navigate", reason: what };
+      return safe ? outweighed(`${what} {${id}}`, safe) : notSafe(`${what} {${id}}`);
     }
     case "tree":
       return action.how === "expand" || action.how === "collapse" ? { risk: "read", reason: `${action.how} a tree node` } : { risk: "navigate", reason: "tree node" };

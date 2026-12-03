@@ -5,6 +5,19 @@ export function decode(b: Uint8Array, utf8 = true): string {
   return Buffer.from(b.buffer, b.byteOffset, b.length).toString(utf8 ? "utf8" : "latin1");
 }
 
+/** The most characters kept of a text: a field, cell or title (SAP's fields hold at most 255, a list line 1,023), a name, a note. */
+export const MAX_TEXT = 2048;
+
+/**
+ * A text to keep beyond the message it came in: at most `max` characters, and a copy. What trim, slice,
+ * split, replace and a regular expression give of a text holds all of that text in memory (a whole item
+ * for a few characters), which no count of characters shows.
+ */
+export function keep(s: string, max = MAX_TEXT): string {
+  const t = s.length > max ? s.slice(0, max) : s;
+  return t.length ? Buffer.from(t, "utf8").toString("utf8") : t;
+}
+
 /** Text of a fixed-width field: without the padding at its end. */
 export function clean(s: string): string {
   return s.replace(/[\u0000 ]+$/, "");

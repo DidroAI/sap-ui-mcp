@@ -191,7 +191,8 @@ and client. Replace them before you share an export as a template.
 - **Where:** allow lists of systems and clients (`SAP_ALLOW_SYSTEMS`), of
   browser origins (`SAP_ALLOW_ORIGINS`), and allow and block lists of
   transactions (`SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES`), checked on every
-  call. A session that moves to another system is refused from then on.
+  call, also against a Web GUI app inside a Fiori launchpad. A session that
+  moves to another system is refused from then on.
 - **The command field** takes commands only through the `okcode` action, so
   a command cannot go round the transaction lists.
 - **Logging off** (`/nex`, `/nend`, `/i`, Log Off) is refused unless
@@ -247,7 +248,10 @@ SAP's own authorisations.
   has moved on, the write does not run and the agent gets the current
   screen; a write that did not run tells the agent to leave the
   transaction without saving, so SAP releases the document's lock.
-- **Not tried live yet:** writes through the network reader.
+- **Network reader writes ran on test systems only:** 26 ECC and 12
+  S/4HANA business processes with writes allowed, on one test system each
+  (25 and 26 November 2026), none on a production system
+  ([Network reader](docs/guides/network-reader.md#limits)).
 - **What the agent reads leaves the server.** Screen content goes to your
   MCP client and the model behind it. The guard does not stop the agent
   from passing what it read to other tools it has (a web search, a file

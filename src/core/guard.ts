@@ -7,6 +7,7 @@
  * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
  */
 import type { Action, Assessment, SessionInfo } from "./types.js";
+import { okcodeKind as entryKind, okcodeStart, safeCode } from "./words.js";
 
 /**
  * on (default): commits run; the client's own tool approval is the only question. off: read-only, every
@@ -91,9 +92,12 @@ export function systemAllowed(policy: Policy, s: SessionInfo): boolean {
 }
 
 /**
- * What a command typed into the command field does, as far as the guard cares:
- * - transaction: it opens one ("/nVA01", "/oVA01", "/*VA01", "/n/SAPAPO/SDP94", or "VA01" alone);
- * - close: it ends sessions or the logon ("/nex", "/nend", "/i", "/i3"). These are not
+ * What a command typed into the command field does, as far as the guard cares, read by words.ts as the
+ * surfaces read it (okcodeStart, okcodeKind):
+ * - transaction: it opens one, named without its starts and parameters ("/nVA01", "/oVA01", "/*VA01",
+ *   "/n*SE38 X=1;DYNP_OKCODE=STRT", "*SE38 X=1", "/nSE38;x", "/n/SAPAPO/SDP94", "VA01" alone), or a Fiori
+ *   app ("#SalesOrder-manage", "/nShell-startGUI~1?..."): a Fiori tab opens it, so the lists judge it as open;
+ * - close: it ends sessions or the logon ("/nex", "/nend x", "/i", "/i3"). These are not
  *   transactions: the allow and block lists do not apply, the surface's rules decide;
  * - other: a function key ("/11"), "/n" alone, "/o" alone (the session list), "/h", "=SAVE"...
  */
@@ -101,35 +105,23 @@ export type Okcode = { kind: "transaction"; tcode: string } | { kind: "close" } 
 
 export function okcodeKind(value: unknown): Okcode {
   if (typeof value !== "string") return { kind: "other" };
-  const v = value.trim();
-  if (/^\/i\d*$/i.test(v)) return { kind: "close" };
-  const m = /^\/([nNoO*])\s*(\S*)/.exec(v);
-  if (m) {
-    const t = (m[2] ?? "").toUpperCase();
-    if (!t) return { kind: "other" };
-    if ((m[1] === "n" || m[1] === "N") && (t === "EX" || t === "END")) return { kind: "close" };
-    return { kind: "transaction", tcode: t };
-  }
-  // "/11", "/h", "/$sync": commands, not transactions.
-  if (v.startsWith("/")) return { kind: "other" };
-  const t = /^([A-Za-z0-9_.]+(?:\/[A-Za-z0-9_.]+)*)$/.exec(v)?.[1]?.toUpperCase();
-  if (!t || /^\d+$/.test(t)) return { kind: "other" };
-  return { kind: "transaction", tcode: t };
+  const { starts, name, rest } = okcodeStart(value);
+  // A namespace without "/n" ("/IWFND/MAINT_SERVICE"): SAP may read "/i" and close a session (the surface says
+  // so), or open the transaction: the lists judge it too.
+  if (!starts.length && name.startsWith("/")) return { kind: "transaction", tcode: name };
+  if (entryKind(value).kind === "closes") return { kind: "close" };
+  // A word alone is a transaction on SAP Easy Access; not a number ("11") or a code that only moves ("P+").
+  if (!name || (!starts.length && (/^\d+$/.test(name) || (rest && safeCode(value))))) return { kind: "other" };
+  return { kind: "transaction", tcode: name };
 }
 
-/** The transaction an okcode would open ("/nVA01", "/oVA01", "/*VA01", "VA01"), or the Fiori app an open action names, if any. */
+/** The transaction an okcode would open (okcodeKind), or the Fiori app an open action names, if any. */
 export function tcodeOf(action: Action): string | undefined {
   // Fiori: the app an open action names, as the lists spell an intent ("#SalesOrder-manage?..." -> "SALESORDER-MANAGE").
   if (action.do === "open") return typeof action.app === "string" ? /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(action.app.trim())?.[1]?.toUpperCase() : undefined;
   if (action.do !== "okcode") return undefined;
-  // A Fiori intent sent as an okcode ("#SalesOrder-manage", "/n#SalesOrder-manage?x=1"): a Fiori tab opens
-  // that app, so the lists judge it as they judge open.
-  const v = typeof action.value === "string" ? action.value.trim() : "";
-  const intent = /^(?:\/[nNoO*]\s*)?#([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(v)?.[1];
-  if (intent) return intent.toUpperCase();
   const k = okcodeKind(action.value);
-  // "/nVA01?x=1": the lists name the transaction, not what follows it.
-  return k.kind === "transaction" ? k.tcode.split(/[?&#\s]/)[0] || undefined : undefined;
+  return k.kind === "transaction" ? k.tcode : undefined;
 }
 
 /**
@@ -177,25 +169,19 @@ export function decodeIntent(text: string): string | undefined {
 /** The launchpad's app that starts a transaction in Web GUI: "#Shell-startGUI?sap-ui2-tcode=VA02". */
 const START_GUI = "SHELL-STARTGUI";
 
-/** What starts a transaction in an okcode: "*" (with its parameters), "/n", "/o" or "/*", and the spaces after it. */
-const START_PREFIX = /^(?:\*|\/[no*])\s*/i;
-/** A namespaced transaction as a whole value ("/OPT/VIM_WP"): read as it is, not as "/o" and "PT/VIM_WP". */
-const NAMESPACED = /^\/[A-Z0-9_]+\/[A-Z0-9_.]+(?=$|[\s;&?#])/i;
-
 /**
  * The transactions a Shell-startGUI address starts, from its decoded text ("sap-ui2-tcode=*VA02%20VBAK-VBELN=1"
- * -> ["VA02"]): read as okcodeKind reads an okcode, the value without a leading "*", "/n", "/o" or "/*" and the
- * spaces after it ("* SE38", "/n SE38" -> "SE38"), up to a space, ";", "&", "?" or "#". Undefined when the
- * address does not decode.
+ * -> ["VA02"]): read as an okcode is read (okcodeStart), the value without its "*", "/n", "/o" or "/*" and the
+ * spaces after each ("* SE38", "/n SE38" -> "SE38"), up to the first character no transaction has. A command
+ * ("/h") is kept as written, for the lists to refuse. Undefined when the address does not decode.
  */
 export function startGuiTcodes(text: string): string[] | undefined {
   const plain = decodeIntent(text);
   if (plain === undefined) return undefined;
   const out: string[] = [];
   for (const m of plain.matchAll(/[?&]sap-ui2-tcode=([^&#]*)/gi)) {
-    let v = (m[1] ?? "").trim();
-    while (START_PREFIX.test(v) && !NAMESPACED.test(v)) v = v.replace(START_PREFIX, "");
-    const t = v.split(/[\s;&?#]/)[0]?.toUpperCase() ?? "";
+    const { name, rest } = okcodeStart(m[1] ?? "");
+    const t = name || rest.split(/[\s;&?#]/)[0];
     if (t) out.push(t);
   }
   return out;
@@ -244,19 +230,27 @@ export function commandFieldRefusal(action: Action): string | undefined {
 /** Screens every session starts from: with SAP_ALLOW_TCODES set, a session may still sit on them. */
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000", "SHELL-HOME"]);
 
+/** A transaction as the lists spell it ("VA01 (start)" -> "VA01"). */
+const listed = (text: string | undefined): string | undefined => (text ?? "").trim().split(/\s+/)[0]?.toUpperCase() || undefined;
+
 /** The transaction a session shows, as the lists spell it ("VA01 (start)" -> "VA01"). */
 export function currentTcode(s: Pick<SessionInfo, "transaction">): string | undefined {
-  const t = (s.transaction ?? "").trim().split(/\s+/)[0]?.toUpperCase();
-  return t || undefined;
+  return listed(s.transaction);
 }
 
-/** Why the transaction a session is in is refused, or undefined. Menus, favourites and tree nodes open transactions without an okcode. */
-export function sessionRefusal(policy: Policy, s: Pick<SessionInfo, "transaction">): string | undefined {
-  const t = currentTcode(s);
-  if (!t) return undefined;
-  if (policy.blockTcodes.includes(t)) return `transaction ${t} is blocked (SAP_BLOCK_TCODES)`;
-  if (policy.allowTcodes.length && !policy.allowTcodes.includes(t) && !HOME.has(t)) return `transaction ${t} is not in SAP_ALLOW_TCODES`;
-  return undefined;
+/**
+ * Why the transaction a session is in is refused, or undefined. Menus, favourites and tree nodes open transactions without an okcode.
+ * A launchpad tab is checked twice: its app (`transaction`, "Shell-startGUI") and the transaction its Web GUI app runs (`gui`,
+ * "SE38"), so a list that names either one catches the tab however it got there (a tile, a link, a menu inside Web GUI).
+ */
+export function sessionRefusal(policy: Policy, s: Pick<SessionInfo, "transaction" | "gui">): string | undefined {
+  const check = (t: string | undefined, where = "") => {
+    if (!t) return undefined;
+    if (policy.blockTcodes.includes(t)) return `transaction ${t}${where} is blocked (SAP_BLOCK_TCODES)`;
+    if (policy.allowTcodes.length && !policy.allowTcodes.includes(t) && !HOME.has(t)) return `transaction ${t}${where} is not in SAP_ALLOW_TCODES`;
+    return undefined;
+  };
+  return check(currentTcode(s)) ?? check(listed(s.gui), " (run by the Web GUI app in this launchpad tab)");
 }
 
 /** Does this action leave the current transaction ("/n", a session close, or opening a transaction the lists allow)? */
@@ -266,7 +260,7 @@ export function leavesTransaction(policy: Policy, action: Action): boolean {
   if (/^\/n$/i.test(action.value.trim())) return true;
   const k = okcodeKind(action.value);
   if (k.kind === "close") return true;
-  return k.kind === "transaction" && /^\/[nN*]/.test(action.value.trim()) && !tcodeRefusal(policy, k.tcode);
+  return k.kind === "transaction" && /^\/[nN*]/.test(action.value.trim()) && !listRefusal(policy, action);
 }
 
 /** Why a transaction is refused, or undefined when allowed. */
@@ -311,9 +305,12 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   // its unsaved input is gone, and only the user can log on again). Refused unless the user allowed it.
   if (assessment.closes) {
     if (policy.allowLogoff) return { run: true };
+    // "/IWFND/MAINT_SERVICE" without "/n": the agent meant the transaction; SAP reads "/i" first.
+    const t = action.do === "okcode" ? tcodeOf(action) : undefined;
+    const instead = t?.startsWith("/I") ? `To open transaction ${t}, write /n before it: {"do":"okcode","value":"/n${t}"}` : 'To leave a transaction, use {"do":"okcode","value":"/n"}';
     return {
       run: false,
-      refused: `this action ends SAP sessions or the logon (${assessment.reason}): every session of the user and its unsaved data would be gone, and only the user can log on again. To leave a transaction, use {"do":"okcode","value":"/n"}. The user can allow logging off with SAP_ALLOW_LOGOFF=on.`,
+      refused: `this action ends SAP sessions or the logon (${assessment.reason}): every session of the user and its unsaved data would be gone, and only the user can log on again. ${instead}. The user can allow logging off with SAP_ALLOW_LOGOFF=on.`,
     };
   }
   if (assessment.risk !== "commit") return { run: true };

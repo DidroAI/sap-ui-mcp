@@ -180,6 +180,9 @@ export interface Daemon {
 
 export const DEFAULT_IDLE_MINUTES = 30;
 
+/** How the daemon's MCP client names itself: the extension's side panel shows the title as the agent. */
+export const CLI_CLIENT = { name: "sap-ui-automation-cli", title: "sap-ui-automation CLI", version: SERVER_VERSION };
+
 export function idleMsFromEnv(env: Env): number {
   const raw = env.SAP_CLI_IDLE;
   if (raw === undefined || raw === "") return DEFAULT_IDLE_MINUTES * 60_000;
@@ -211,7 +214,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     // Each screen goes to a file the agent opens when it needs it: whole, never "as listed before".
     hints: false,
   });
-  const client = new Client({ name: "sap-gui-cli", version: SERVER_VERSION });
+  const client = new Client(CLI_CLIENT);
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
 

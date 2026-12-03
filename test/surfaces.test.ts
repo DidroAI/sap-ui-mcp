@@ -118,7 +118,7 @@ describe("the network reader on a machine several people log on to (G3)", () => 
   });
 
   test("doctor decides as the server does, for the same session", async () => {
-    const notStarted = async (env: Record<string, string>, session: SessionProbe) => (await doctorReport([scripting], "0.0.0", "win32", 100, { env, session })).text.includes("network reader (DIAG)\n  – not started");
+    const notStarted = async (env: Record<string, string>, session: SessionProbe) => (await doctorReport([scripting], "0.0.0", "win32", { env, session })).text.includes("network reader (DIAG)\n  – not started");
     for (const session of [rdp, atConsole, untold, services, disconnected]) {
       const reads = (await methods(sdkEnv, session)).includes("diag");
       expect(await notStarted(sdkEnv, session)).toBe(!reads);

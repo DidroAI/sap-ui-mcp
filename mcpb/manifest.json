@@ -34,6 +34,7 @@
         "SAP_BLOCK_TCODES": "${user_config.SAP_BLOCK_TCODES}",
         "SAP_ALLOW_ORIGINS": "${user_config.SAP_ALLOW_ORIGINS}",
         "SAP_SURFACES": "${user_config.SAP_SURFACES}",
+        "SAP_BROWSER": "${user_config.SAP_BROWSER}",
         "SAP_CHROME_CDP": "${user_config.SAP_CHROME_CDP}",
         "SAP_RECORD_DIR": "${user_config.SAP_RECORD_DIR}"
       }
@@ -47,7 +48,12 @@
     { "name": "sap_screenshot", "description": "Use for a requested picture or a chart that sap_look cannot read." },
     { "name": "sap_history", "description": "Use after a task to review recent actions and the outcomes SAP showed." },
     { "name": "sap_record", "description": "Use to start an explicit recording for a repeatable SAP regression test." },
-    { "name": "sap_replay", "description": "Use to repeat a saved recording, optionally with new input values." }
+    { "name": "sap_replay", "description": "Use to repeat a saved recording, optionally with new input values." },
+    { "name": "sap_systems", "description": "With SAP_BROWSER=extension: use to find a registered SAP system to open with sap_logon." },
+    { "name": "sap_logon", "description": "With SAP_BROWSER=extension: use to open a registered SAP system and log on. The extension handles credentials." },
+    { "name": "sap_library", "description": "With SAP_CODE_TOOLS=on: use to find a saved TypeScript workflow or inspect its code and inputs." },
+    { "name": "sap_workflow_save", "description": "With SAP_CODE_TOOLS=on: use to save a completed task as a reusable TypeScript workflow." },
+    { "name": "sap_workflow_run", "description": "With SAP_CODE_TOOLS=on: use to run a saved workflow with new inputs." }
   ],
   "tools_generated": true,
   "compatibility": {
@@ -106,10 +112,17 @@
       "default": "",
       "required": false
     },
+    "SAP_BROWSER": {
+      "type": "string",
+      "title": "Browser mode (SAP_BROWSER)",
+      "description": "launch (default): the server opens a Chrome window of its own for SAP. attach: your running Chrome or Edge, with remote debugging allowed in chrome://inspect. extension: your everyday Chrome through the SAP UI MCP extension.",
+      "default": "launch",
+      "required": false
+    },
     "SAP_CHROME_CDP": {
       "type": "string",
       "title": "Chrome DevTools endpoint (SAP_CHROME_CDP)",
-      "description": "A Chrome DevTools endpoint to attach to, for example http://127.0.0.1:9222. Empty: the running Chrome or Edge that allows remote debugging.",
+      "description": "A Chrome DevTools endpoint to attach to, for example http://127.0.0.1:9222; it wins over the browser mode. Empty: the browser mode decides.",
       "default": "",
       "required": false
     },

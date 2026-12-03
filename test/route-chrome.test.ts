@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 const browserSurfaces = (env: Env): Surface[] => [webguiSurface(env), fioriSurface(env)];
-const doctor = async (env: Env) => (await doctorReport(browserSurfaces(env), "0.0.0", "linux", 200, { env })).routes[0];
+const doctor = async (env: Env) => (await doctorReport(browserSurfaces(env), "0.0.0", "linux", { env })).routes[0];
 
 /** A port nothing listens on. */
 async function freePort(): Promise<number> {

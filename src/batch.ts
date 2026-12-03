@@ -15,12 +15,12 @@
  *   it goes on when the next action's id is on the new screen and it does
  *   not write);
  * - the step's `expect` is not met;
- * - SAP is still working on the step.
+ * - SAP is still working on the step, or its answer was lost (`lostAnswer`).
  *
  * A step says what it knows will happen with `expect`, and the batch goes on
  * through it: `{"screen":"4001"}` (also `transaction`, `title`),
  * `{"popup":true}`, `{"status":"W"}`; `{"screen":"*"}` is any screen. The server ends the batch too when an
- * action fails, is refused or waits for the user's yes (server.ts): each
+ * action fails or is refused (server.ts): each
  * action of a batch has its own guard decision, as if it were sent alone.
  *
  * This file is the part without a session: reading the batch, and the rules.
@@ -28,7 +28,7 @@
 import { LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
 import { okcodeKind } from "./core/guard.js";
 import { ActionError } from "./core/types.js";
-import { type ParsedScreen, stillWorking } from "./record/screen.js";
+import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 
 /** The most actions one call runs. */
 export const MAX_BATCH = 20;
@@ -172,14 +172,23 @@ export function parseBatch(input: unknown): BatchStep[] {
 
 /** Why a batch ends after a step. */
 export interface Stop {
-  why: "popup" | "status" | "screen" | "expect" | "busy";
+  why: "popup" | "status" | "screen" | "expect" | "busy" | "lost";
   text: string;
 }
+
+/**
+ * A view read after SAP's answer to a step was lost on the connection (the
+ * DIAG method): that look took the last screen read as the state, and actions
+ * go on from it. The agent sees that screen before anything acts on it: the
+ * session's real state is not known.
+ */
+export const lostAnswer = (view: string): boolean => /^NOTE SAP's answer to the last step was lost/m.test(view);
 
 const popups = (s: ParsedScreen) => s.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id));
 const number = (s: string | undefined) => (s ?? "").trim().replace(/^0+(?=\d)/, "");
 const same = (a: string | undefined, b: string | undefined) => (a ?? "").trim().toUpperCase() === (b ?? "").trim().toUpperCase();
-const where = (s: ParsedScreen) => [s.transaction, s.program && `program ${s.program}`, s.screen && `screen ${s.screen}`].filter(Boolean).join(", ") + (s.title ? ` ("${s.title}")` : "");
+/** Where a screen is, in words: "ZA02, program SAPMZA02, screen 300 (\"Check\")". */
+export const where = (s: ParsedScreen) => [s.transaction, s.program && `program ${s.program}`, s.screen && `screen ${s.screen}`].filter(Boolean).join(", ") + (s.title ? ` ("${s.title}")` : "");
 
 /**
  * Actions that type or mark and send nothing to SAP on SAP GUI: the status
@@ -205,11 +214,23 @@ function moved(before: ParsedScreen, after: ParsedScreen): boolean {
 }
 
 /**
+ * The same screen, for a write: the same place (`moved`), and the same popups, by title. One popup in place
+ * of another ("Information" gone, "Post document?" open) is another screen, whatever it counts.
+ */
+function samePlace(a: ParsedScreen, b: ParsedScreen): boolean {
+  if (moved(a, b)) return false;
+  const pa = popups(a);
+  const pb = popups(b);
+  return pa.length === pb.length && pa.every((w, i) => w.title === pb[i]?.title);
+}
+
+/**
  * Why the batch ends after this step, given the screen before and after it;
  * undefined when the next action may run.
  */
 export function stopAfter(action: NormalizedAction, before: ParsedScreen, after: ParsedScreen, expect?: Expect): Stop | undefined {
   if (stillWorking(after.text)) return { why: "busy", text: "SAP is still working on it: the screen is from before the step" };
+  if (lostAnswer(after.text)) return { why: "lost", text: "SAP's answer to it was lost on the connection: the screen is the last one read" };
   const pb = popups(before);
   const pa = popups(after);
   const top = pa.at(-1);
@@ -309,13 +330,13 @@ export function popupPart(view: string): string {
  */
 export function unseenWrite(step: BatchStep, start: ParsedScreen, now: ParsedScreen): string | undefined {
   if (step.unseen) return undefined;
-  if (!moved(start, now) && popups(start).length === popups(now).length) return undefined;
+  if (samePlace(start, now)) return undefined;
   return `it may write, on a screen you have not seen in this batch (${where(now)}). Read the screen below, then send it, or mark the step "unseen": true when you know that screen`;
 }
 
 /**
  * Why a write must not run: SAP is not on the screen the agent was last shown
- * (another transaction, program or screen, or another number of popups). A
+ * (another transaction, program or screen, or other popups). A
  * step that ended "nothing was sent" while SAP moved on, a timer, another
  * user of the session: the agent would write on a screen it decided nothing
  * about (live 2026-11-20, a stale Web GUI answer led a press into VD03).
@@ -323,6 +344,32 @@ export function unseenWrite(step: BatchStep, start: ParsedScreen, now: ParsedScr
  * the same action again after reading it runs.
  */
 export function staleWrite(seen: ParsedScreen, now: ParsedScreen): string | undefined {
-  if (!moved(seen, now) && popups(seen).length === popups(now).length) return undefined;
+  if (samePlace(seen, now)) return undefined;
   return `it may write, and SAP is not on the screen you last saw: it is now ${where(now)}. Read the screen below; send the action again only if it is still what you want here`;
+}
+
+/** A view as compared right before the act: toasts (Fiori) go away on a timer, and blanks at line ends are no part of the screen. */
+const steady = (view: string) =>
+  view
+    .split("\n")
+    .filter((l) => !l.startsWith('TOAST "'))
+    .map((l) => l.trimEnd())
+    .join("\n")
+    .trimEnd();
+
+/**
+ * Why an action must not run now, read right before the act (`now`, the
+ * compact view, read without waiting) against the view it was judged on
+ * (`judged`, the compact view too): SAP is working again, its answer was
+ * lost, or the screen is not the same. A wait between the guard's judgement
+ * and the act (the recorder's read did one) let F8, judged as Execute, run
+ * as Post on the screen that came next. The same dynpro can come back with
+ * another title, toolbar or popup, so the whole view is compared, not where
+ * it is: any change refuses. Undefined when the action may run.
+ */
+export function sinceJudged(judged: string, now: string): { why: "busy" | "lost" | "screen"; text: string } | undefined {
+  if (stillWorking(now)) return { why: "busy", text: "SAP began working again after it was judged, so the screen it would act on is not known yet. Look at the screen again in a moment (sap_look), then send it again" };
+  if (lostAnswer(now)) return { why: "lost", text: "SAP's answer to a step before it was lost on the connection after it was judged. Read the screen below and its NOTE, then send it again" };
+  if (steady(judged) === steady(now)) return undefined;
+  return { why: "screen", text: `the screen changed after it was judged: it is now ${where(parseScreen(now))}. Read the screen below; send it again only if it is still what you want here` };
 }

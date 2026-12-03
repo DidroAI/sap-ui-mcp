@@ -53,7 +53,7 @@ describe("setup", () => {
 describe("doctor report", () => {
   test("Chrome's checks appear once for Web GUI and Fiori; the fix that holds the route back is its one → step", async () => {
     const chrome = { ok: false, check: "Chrome", detail: "no Chrome with remote debugging allowed is running", fix: "open chrome://inspect" };
-    const r = await doctorReport([surface("webgui", [chrome]), surface("fiori", [chrome])], "0.0.0", "darwin", 100, { env: {} });
+    const r = await doctorReport([surface("webgui", [chrome]), surface("fiori", [chrome])], "0.0.0", "darwin", { env: {} });
     expect(r.ok).toBe(false);
     expect(r.routes).toEqual([{ route: "launch", label: "SAP window", stage: 1, found: "no Chrome with remote debugging allowed is running", check: "Chrome", next: "Open chrome://inspect." }]);
     // One line per item, nothing wrapped, the fix said once.
@@ -88,7 +88,7 @@ describe("doctor report", () => {
     ];
     // The SAP window is not open: discovery would have to open it.
     const closed = { ...surface("webgui", checks), discover: async () => Promise.reject(new NotOpenYet("The SAP window is not running.")) };
-    const r = await doctorReport([closed], "0.0.0", "linux", 100, { env: {}, home, windowStatus: async () => ({ exe: join(home, "chrome", "chrome") }) });
+    const r = await doctorReport([closed], "0.0.0", "linux", { env: {}, home, windowStatus: async () => ({ exe: join(home, "chrome", "chrome") }) });
     const lines = r.text.split("\n");
     expect(lines.slice(2, 7)).toEqual([
       "Chrome: Web GUI and Fiori",
@@ -104,31 +104,31 @@ describe("doctor report", () => {
       { ok: true, check: "Chrome", detail: "found at C:\\Users\\u\\chrome\\chrome.exe" },
       { ok: true, check: "Profile", detail: "C:\\Users\\u/profile, C:\\Users\\u2\\other" },
     ];
-    const r = await doctorReport([surface("webgui", checks)], "0.0.0", "win32", 100, { env: {}, home: "C:\\Users\\u" });
+    const r = await doctorReport([surface("webgui", checks)], "0.0.0", "win32", { env: {}, home: "C:\\Users\\u" });
     expect(r.text).toContain("\n  ✓ Chrome: found at ~\\chrome\\chrome.exe\n  ✓ Profile: ~/profile, C:\\Users\\u2\\other\n");
   });
   test("SAP GUI read both ways: one that works is enough, either one", async () => {
     const sapgui = (ok: boolean, method?: string) => ({ ...surface("sapgui", [{ ok, check: method ?? "scripting", detail: ok ? "on" : "off" }]), ...(method ? { method } : {}) });
-    const scriptingOnly = await doctorReport([sapgui(true), sapgui(false, "diag")], "0.0.0", "win32", 100);
+    const scriptingOnly = await doctorReport([sapgui(true), sapgui(false, "diag")], "0.0.0", "win32");
     expect(scriptingOnly.ok).toBe(true);
     expect(scriptingOnly.text).toContain("\nSAP GUI for Windows: network reader (DIAG), or scripting above: one is enough\n  ✗ diag: off\n");
-    expect((await doctorReport([sapgui(false), sapgui(true, "diag")], "0.0.0", "win32", 100)).ok).toBe(true);
-    expect((await doctorReport([sapgui(false), sapgui(false, "diag")], "0.0.0", "win32", 100)).ok).toBe(false);
-    expect((await doctorReport([sapgui(false)], "0.0.0", "win32", 100)).ok).toBe(false);
+    expect((await doctorReport([sapgui(false), sapgui(true, "diag")], "0.0.0", "win32")).ok).toBe(true);
+    expect((await doctorReport([sapgui(false), sapgui(false, "diag")], "0.0.0", "win32")).ok).toBe(false);
+    expect((await doctorReport([sapgui(false)], "0.0.0", "win32")).ok).toBe(false);
     // Left out on a Remote Desktop session (G3): doctor says why, and how to have it.
-    const rdp = await doctorReport([sapgui(true)], "0.0.0", "win32", 100, { env: { SESSIONNAME: "RDP-Tcp#3" } });
+    const rdp = await doctorReport([sapgui(true)], "0.0.0", "win32", { env: { SESSIONNAME: "RDP-Tcp#3" } });
     expect(rdp.ok).toBe(true);
     expect(rdp.text).toContain("SAP GUI for Windows: network reader (DIAG)\n  – not started: this is a Remote Desktop or Citrix session (RDP-Tcp#3)");
     expect(rdp.text).toContain("set SAP_DIAG_PORT to a port of your own");
-    expect((await doctorReport([sapgui(true)], "0.0.0", "win32", 100, { env: { SESSIONNAME: "Console" }, session: () => "Console" })).text).not.toContain("not started");
+    expect((await doctorReport([sapgui(true)], "0.0.0", "win32", { env: { SESSIONNAME: "Console" }, session: () => "Console" })).text).not.toContain("not started");
   });
   test("a check that could not run is marked –, and still counts as not passed", async () => {
-    const r = await doctorReport([surface("sapgui", [{ ok: false, check: "Scripting is allowed on the SAP system", detail: "not checked (SAP GUI scripting is not reachable)" }])], "0.0.0", "win32", 100, { env: {} });
+    const r = await doctorReport([surface("sapgui", [{ ok: false, check: "Scripting is allowed on the SAP system", detail: "not checked (SAP GUI scripting is not reachable)" }])], "0.0.0", "win32", { env: {} });
     expect(r.text).toContain("\n  – Scripting is allowed on the SAP system: not checked (SAP GUI scripting is not reachable)\n");
     expect(r.ok).toBe(false);
   });
   test("all checks good is not yet a read: the route says how far it is, the write mode of this shell; Not ready yet", async () => {
-    const r = await doctorReport([surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }])], "0.0.0", "linux", 100, { env: {} });
+    const r = await doctorReport([surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }])], "0.0.0", "linux", { env: {} });
     expect(r.ok).toBe(true);
     expect(r.text).not.toContain("Ready.");
     expect(r.text.split("\n").slice(-8, -1)).toEqual([
@@ -147,10 +147,15 @@ describe("doctor report", () => {
 
 describe("setup finds entries left from before the rename", () => {
   test("in JSON configs and in Codex's config.toml", async () => {
-    const { oldJsonEntries, oldCodexEntries } = await import("../src/cli/setup.js");
-    expect(oldJsonEntries(JSON.stringify({ mcpServers: { "sap-gui-mcp-server": {}, "sap-ui-automation": {} } }), "mcpServers")).toEqual(["sap-gui-mcp-server"]);
-    expect(oldJsonEntries(JSON.stringify({ servers: { "sap-gui": {} } }), "servers")).toEqual(["sap-gui"]);
-    expect(oldJsonEntries("not json", "mcpServers")).toEqual([]);
+    const { oldCodexEntries } = await import("../src/cli/setup.js");
+    const { addToJson } = await import("../src/cli/mcp-config.js");
+    const old = (text: string, key: string) => {
+      const e = addToJson(text, [key], {}, false);
+      return e.kind === "error" ? [] : e.old;
+    };
+    expect(old(JSON.stringify({ mcpServers: { "sap-gui-mcp-server": {}, "sap-ui-automation": {} } }), "mcpServers")).toEqual(["sap-gui-mcp-server"]);
+    expect(old(JSON.stringify({ servers: { "sap-gui": {} } }), "servers")).toEqual(["sap-gui"]);
+    expect(old("not json", "mcpServers")).toEqual([]);
     expect(oldCodexEntries('[mcp_servers.sap-ui-automation]\n\n[mcp_servers."sap-gui-mcp-server"]\ncommand = "node"\n')).toEqual(["sap-gui-mcp-server"]);
     expect(oldCodexEntries("[mcp_servers.sap-gui]\n")).toEqual(["sap-gui"]);
     expect(oldCodexEntries("[mcp_servers.sap-ui-automation]\n")).toEqual([]);

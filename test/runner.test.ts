@@ -334,6 +334,9 @@ describe("config", () => {
     expect(["a.sap.ts", "x/y/a.sap.mjs"].every((p) => m.test(p))).toBe(true);
     expect(m.test("a.ts")).toBe(false);
     expect(globToRegExp("e2e/*.sap.ts").test("e2e/sub/a.sap.ts")).toBe(false);
+    // An unclosed "{" is a plain character (it used to loop forever).
+    expect(globToRegExp("a{b*.ts").test("a{bc.ts")).toBe(true);
+    expect(globToRegExp("a{b*.ts").test("abc.ts")).toBe(false);
   });
 
   test("args", () => {

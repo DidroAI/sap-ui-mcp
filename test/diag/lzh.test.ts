@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { deflateRawSync } from "node:zlib";
+import { Budget } from "../../src/diag/budget.js";
 import { isLzh, LzhError, lzhCompress, lzhDecompress } from "../../src/diag/lzh.js";
 
 const TEXT = Buffer.from("Synthetic order ZT01, item 10, widget WIDGET-1. ".repeat(40));
@@ -61,5 +62,14 @@ describe("SAP LZH: the output is bounded", () => {
     block.writeUInt32LE(0xfffffff0, 0);
     expect(() => lzhDecompress(block)).toThrow(LzhError);
     expect(() => lzhDecompress(block)).toThrow("more than the 64 MB");
+  });
+
+  test("with a budget, what a block unpacks is taken from it; a block it cannot hold is refused before inflating", () => {
+    const budget = new Budget();
+    budget.bytes = TEXT.length + 10;
+    expect(lzhDecompress(lzhCompress(TEXT), budget).equals(TEXT)).toBe(true);
+    expect(budget.bytes).toBe(10);
+    expect(() => lzhDecompress(lzhCompress(TEXT), budget)).toThrow("more than the 10 bytes left of what one message may unpack");
+    expect(budget.bytes).toBe(10);
   });
 });

@@ -137,7 +137,7 @@ describe("FIORI-04: the guard around a draft", () => {
     ],
     ["Delete in a dialog, though its text is on the discard list's side", button("Discard and Delete", { dialog: { type: "sap.m.Dialog", title: "", text: "" } }), "commit", "text says it writes"],
     ["Delete in a popover that Cancel did not open", button("Delete", { dialog: { type: "sap.m.Popover", title: "", text: "Delete this item?", openedBy: `${V4}table::Items::LineItem::StandardAction::Delete` } }), "commit", "text says it writes"],
-    ["an unknown button in a popover that Delete opened", button("Proceed", { dialog: { type: "sap.m.Popover", title: "", text: "Sure?", openedBy: `${V4}table::Items::LineItem::StandardAction::Delete` } }), "commit", "button that is not known to be safe"],
+    ["an unknown button in a popover that Delete opened", button("Proceed", { dialog: { type: "sap.m.Popover", title: "", text: "Sure?", openedBy: `${V4}table::Items::LineItem::StandardAction::Delete` } }), "commit", "button of a dialog that is not known to be safe"],
   ];
   for (const [name, facts, risk, rule] of TABLE)
     test(name, () => {
@@ -303,6 +303,111 @@ describe("FIORI-08, FIORI-09, FIORI-10", () => {
     expect(view).toContain(`Input #a "a" {ctx:/C_Order(Order='1')}`);
     expect(view).toContain("DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000001',IsActiveEntity=false");
     expect(ui5Look({ compact: false })).toContain("IsActiveEntity=true");
+  });
+});
+
+describe("review S1, S9(b), S9(d): what the reader says about buttons, menu buttons and questions", () => {
+  test("combo on a button is refused: nothing is marked or clicked, and the answer says to press it", () => {
+    const save = new FakeControl({ type: "sap.m.Button", id: "so::Obj--activate", isA: ["sap.m.Button"], props: { text: "Save", enabled: true }, handlers: { press: ["onPress"] } });
+    const item7 = new FakeControl({ type: "sap.m.StandardListItem", id: "__item7", isA: ["sap.m.ListItemBase"], props: { title: "Sign Out" } });
+    installPage([save, item7]);
+    for (const handle of ["activate", "__item7"]) {
+      for (const value of [undefined, "x"]) {
+        const r = ui5Control({ handle, op: "combo", ...(value ? { value } : {}) });
+        expect(r.status).toBe("NOTFIT");
+        expect(r.note).toContain("is not a dropdown");
+        expect(r.note).toContain(`{"do":"press","id":"${handle}"}`);
+        expect(marked([save, item7])).toBeUndefined();
+      }
+    }
+  });
+  test("combo on an input with a value list still opens it, to pick the entry", () => {
+    const input = new FakeControl({ type: "sap.m.Input", id: "so::Obj--Plant", isA: ["sap.m.InputBase"], props: { value: "", enabled: true } });
+    const smart = new FakeControl({ type: "sap.ui.comp.smartfield.SmartField", id: "so::Obj--Type", props: { value: "", enabled: true } });
+    installPage([input, smart]);
+    expect(ui5Control({ handle: "Plant", op: "combo", value: "1010" }).status).toBe("TWOSTEP");
+    expect(ui5Control({ handle: "Type", op: "combo", value: "OR" }).status).toBe("TWOSTEP");
+  });
+  test("a split menu button: its main part runs the default action, with its handler; its arrow only opens", () => {
+    const menu = new FakeControl({ type: "sap.m.MenuButton", id: "app::Obj--Assign", isA: ["sap.m.MenuButton"], props: { text: "Assign", buttonMode: "Split" }, handlers: { defaultAction: ["onAssign"] } });
+    const splitBtn = new FakeControl({ type: "sap.m.SplitButton", id: "app::Obj--Assign-internalSplitBtn", isA: ["sap.m.SplitButton"], props: { text: "Assign" }, parent: menu });
+    const arrow = new FakeControl({ type: "sap.m.Button", id: "app::Obj--Assign-internalSplitBtn-arrowButton", isA: ["sap.m.Button"], props: { icon: "sap-icon://slim-arrow-down" }, parent: splitBtn });
+    const main = new FakeControl({ type: "sap.m.Button", id: "app::Obj--Assign-internalSplitBtn-textButton", isA: ["sap.m.Button"], props: { text: "Assign" }, parent: splitBtn });
+    splitBtn._getArrowButton = () => arrow;
+    installPage([menu, splitBtn, arrow, main]);
+    expect(ui5Control({ handle: "Assign", op: "facts" }).facts).toMatchObject({ menuOnly: false, handlers: ["onAssign"] });
+    expect(ui5Control({ handle: "Assign-internalSplitBtn-textButton", op: "facts" }).facts).toMatchObject({ menuOnly: false, handlers: ["onAssign"] });
+    expect(ui5Control({ handle: "Assign-internalSplitBtn-arrowButton", op: "facts" }).facts?.menuOnly).toBe(true);
+    const facts = ui5Control({ handle: "Assign", op: "facts" }).facts as ControlFacts;
+    expect(assessControl(facts, EN)).toMatchObject({ risk: "commit", rule: "button that is not known to be safe" });
+  });
+  test("a tile's target is read: one that runs a function code is a commit, a plain one opens its app", () => {
+    const post = new FakeControl({ type: "sap.m.GenericTile", id: "__tile1", isA: ["sap.m.GenericTile"], props: { header: "Post Goods Receipt", url: "#Shell-startGUI?sap-ui2-tcode=*MIGO%20DYNP_OKCODE=POST" } });
+    const viz = new FakeControl({ type: "sap.ushell.ui.launchpad.VizInstanceCdm", id: "__viz2", props: { title: "Stock", targetURL: "#Shell-startGUI?sap-ui2-tcode=*MMBE%20DYNP_OKCODE=ONLI" } });
+    const plain = new FakeControl({ type: "sap.m.GenericTile", id: "__tile3", isA: ["sap.m.GenericTile"], props: { header: "Create Sales Orders", url: "#SalesOrder-create" } });
+    installPage([post, viz, plain]);
+    const facts = (h: string) => ui5Control({ handle: h, op: "facts" }).facts as ControlFacts;
+    expect(facts("__tile1").href).toBe("#Shell-startGUI?sap-ui2-tcode=*MIGO%20DYNP_OKCODE=POST");
+    expect(assessAction({ do: "press", id: "__tile1" }, facts("__tile1"), EN)).toMatchObject({ risk: "commit", reason: expect.stringContaining("function code") });
+    expect(assessAction({ do: "press", id: "__viz2" }, facts("__viz2"), EN).risk).toBe("commit");
+    expect(assessAction({ do: "press", id: "__tile3" }, facts("__tile3"), EN)).toMatchObject({ risk: "navigate", reason: expect.stringContaining("row, tile") });
+  });
+  test("a message box's icon is read: the question icon makes its OK a commit in any language", () => {
+    const box = new FakeControl({ type: "sap.m.Dialog", id: "__mbox0", isA: ["sap.m.Dialog"], props: { title: "確認", icon: "sap-icon://sys-help-2" } });
+    box.getIcon = () => "sap-icon://sys-help-2";
+    const ok = new FakeControl({ type: "sap.m.Button", id: "__mbox-btn-0", isA: ["sap.m.Button"], props: { text: "OK", type: "Emphasized", enabled: true }, parent: box });
+    installPage([box, ok]);
+    const facts = ui5Control({ handle: "__mbox-btn-0", op: "facts" }).facts as ControlFacts;
+    expect(facts.dialog).toMatchObject({ type: "sap.m.Dialog", title: "確認", icon: "sys-help-2" });
+    expect(assessControl(facts, { language: "ja" })).toMatchObject({ risk: "commit", rule: "confirms a question" });
+  });
+});
+
+describe("review round 2: what the reader says about exports, long questions, search fields and object identifiers", () => {
+  test("a V4 table's Export is a split menu button: its main part, its arrow and the menu button read (live fixtures 015, 020)", () => {
+    const id = "so.manage::SalesOrderList--fe::table::SalesOrderManage::LineItem-export";
+    const menu = new FakeControl({ type: "sap.m.OverflowToolbarMenuButton", id, isA: ["sap.m.MenuButton", "sap.m.OverflowToolbarMenuButton"], props: { text: "Export", buttonMode: "Split", icon: "sap-icon://excel-attachment" }, handlers: { defaultAction: ["_onExport"] } });
+    const split = new FakeControl({ type: "sap.m.SplitButton", id: `${id}-internalSplitBtn`, isA: ["sap.m.SplitButton"], props: { text: "Export" }, parent: menu });
+    const main = new FakeControl({ type: "sap.m.Button", id: `${id}-internalSplitBtn-textButton`, isA: ["sap.m.Button"], props: { icon: "sap-icon://excel-attachment" }, parent: split });
+    const arrow = new FakeControl({ type: "sap.m.Button", id: `${id}-internalSplitBtn-arrowButton`, isA: ["sap.m.Button"], props: { icon: "sap-icon://slim-arrow-down" }, parent: split });
+    split._getArrowButton = () => arrow;
+    installPage([menu, split, main, arrow]);
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    for (const handle of ["LineItem-export", "LineItem-export-internalSplitBtn-textButton", "LineItem-export-internalSplitBtn-arrowButton"]) {
+      const facts = ui5Control({ handle, op: "facts" }).facts as ControlFacts;
+      const a = assessAction({ do: "press", id: handle }, facts, EN);
+      expect([handle, a.risk]).toEqual([handle, "read"]);
+      expect(decide(off, { do: "press", id: handle }, a).run).toBe(true);
+    }
+  });
+  test("a dialog's long text keeps its end: the question mark before the buttons is read", () => {
+    const box = new FakeControl({ type: "sap.m.Dialog", id: "__dialog4", isA: ["sap.m.Dialog"], props: { title: "Assignment" } });
+    const items = Array.from({ length: 12 }, (_, i) => `Order 47${10 + i}, item 10, material MAT-000123, quantity 5 PC.`).join(" ");
+    (box.dom as FakeEl).innerText = `Assignment ${items} Assign these orders to supplier 100? OK Cancel`;
+    const ok = new FakeControl({ type: "sap.m.Button", id: "__button41", isA: ["sap.m.Button"], props: { text: "OK", enabled: true }, parent: box });
+    installPage([box, ok]);
+    const facts = ui5Control({ handle: "__button41", op: "facts" }).facts as ControlFacts;
+    expect(facts.dialog?.text.length).toBeLessThan(420);
+    expect(facts.dialog?.text).toEndWith("supplier 100? OK Cancel");
+    expect(assessControl(facts, EN)).toMatchObject({ risk: "commit", rule: "confirms a question" });
+  });
+  test("a search field by another class name is flagged: set ends with Enter there, which may press the dialog's Delete", () => {
+    const search = new FakeControl({ type: "z.app.ProductSearch", id: "app--productSearch", isA: ["sap.m.SearchField", "sap.m.InputBase"], props: { value: "", enabled: true } });
+    search.dom = new FakeEl("app--productSearch", "input");
+    search.dom.setAttribute("data-sap-ui", "app--productSearch");
+    installPage([search]);
+    const r = ui5Control({ handle: "productSearch", op: "facts" });
+    expect(r.facts?.search).toBe(true);
+    expect(ui5Control({ handle: "productSearch", op: "fill", value: "x" }).enter).toBe(true);
+    const ctx = { ...EN, dialogDefault: button("Delete", { dialog: { type: "sap.m.Dialog", title: "Delete", text: "Delete order 4711?" } }) };
+    expect(assessAction(normalizeAction({ do: "set", id: "productSearch", value: "x" }), r.facts, ctx).risk).toBe("commit");
+  });
+  test("an object identifier's title press handler is read", () => {
+    const oi = new FakeControl({ type: "sap.m.ObjectIdentifier", id: "__identifier3", isA: ["sap.m.ObjectIdentifier"], props: { title: "4711" }, handlers: { titlePress: ["onAssign"] } });
+    installPage([oi]);
+    const facts = ui5Control({ handle: "__identifier3", op: "facts" }).facts as ControlFacts;
+    expect(facts.handlers).toEqual(["onAssign"]);
+    expect(assessControl(facts, EN).risk).toBe("commit");
   });
 });
 

@@ -187,7 +187,9 @@ installs the same skills.
   `--extension` it only adds `SAP_BROWSER=extension` to its env (see above).
 - It keeps the rest of a config file as it was: other servers, settings,
   comments (in the JSON files that allow them) and layout.
-- It keeps a `.bak` copy of a config file before it first changes it.
+- It keeps a `.bak` copy of a config file before it first changes it. The
+  file keeps its permissions, and a config that is a link (a dotfiles
+  repository) stays a link: the file it points to is written.
 - A file it cannot read safely is left alone, with the entry to add by hand.
 - It names an entry left under the server's old names (`sap-gui-mcp-server`,
   `sap-gui`) and says how to remove it.

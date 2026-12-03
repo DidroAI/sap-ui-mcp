@@ -474,7 +474,6 @@ function Op-Act($req) {
   $do = [string]$a['do']
   if (-not [SapScreen]::Foreground($top)) { throw 'NO_FOREGROUND: Windows did not let this window come to the front' }
   [SapScreen]::LeaveMenu($top)
-  $note = $null
   if ($do -eq 'okcode') {
     if ($wins.Count -gt 1) { throw 'POPUP: a popup is open; answer it first' }
     $edit = [IntPtr]::Zero
