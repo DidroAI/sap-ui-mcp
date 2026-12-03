@@ -40,6 +40,10 @@ server for SAP tabs. [Chrome DevTools MCP](https://github.com/ChromeDevTools/chr
 is in the same category as Playwright MCP. Both are methods in the
 benchmark harness.
 
+Teams that test SAP with Playwright Test (the test library, not the MCP
+server) will find what maps, what stays Playwright and a migration prompt
+in [Coming from Playwright](guides/from-playwright.md).
+
 ## Other SAP GUI MCP servers
 
 Open-source MCP servers for SAP GUI found on GitHub and PyPI in November
