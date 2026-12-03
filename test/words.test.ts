@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { actWord, commitCode, commitWord, discardsInput, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, okcodeKind, okcodeStart, safeCode, safeWord } from "../src/core/words.js";
+import { actWord, commitCode, commitWord, discardsInput, displayTitle, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, listTitle, okcodeKind, okcodeStart, plainText, safeCode, safeWord } from "../src/core/words.js";
 
 describe("words: commit", () => {
   test("verbs that write, in seven languages", () => {
@@ -45,6 +45,85 @@ describe("words: commit", () => {
       expect([text, commitWord(text)]).toEqual([text, undefined]);
     expect(commitWord("Post without reference")).toBe("post");
     expect(commitWord("", "Delete   (Shift+F2)")).toBe("delete");
+  });
+});
+
+describe("words: round 2 of the review of v0.6.1 (CW2)", () => {
+  test('a cancel word with anything after it but its key is a commit: "Cancel: Billing Document", "Cancel 10 items"', () => {
+    for (const text of ["Cancel: Billing Document", "Cancel 10 items", "Cancel - Invoice", "Cancel (Billing Document)", "Annuler 3 factures", "Cancelar: Factura"])
+      expect([text, commitWord(text), safeWord("EN", text)]).toEqual([text, "cancel a document", undefined]);
+    for (const text of ["Cancel", "Cancel   (F12)", "Cancel (Escape)", "Cancel  (Cancel   (F12))", "Cancel (Shift+F2)", "Annuler (Échap)", "Cancel...", "Cancel?", "Ca&ncel"])
+      expect([text, commitWord(text), safeWord("EN", text)]).toEqual([text, undefined, "cancel"]);
+  });
+  test("a negation excuses a commit word only when the text opens with it", () => {
+    for (const text of ["Doc No Delete", "Item No Post", "Weiter ohne Sichern", "Exit without save"]) expect([text, !!commitWord(text), safeWord("EN", text)]).toEqual([text, true, undefined]);
+    for (const text of ["Do not save", "Don't save", "Nicht sichern", "Ne pas enregistrer", "No grabar", "Without posting"]) expect([text, commitWord(text)]).toEqual([text, undefined]);
+    expect(endsLogon("Session No Log Off")).toBe(true);
+  });
+  test("SAP's & mnemonic and decomposed Unicode hide no word", () => {
+    expect(commitWord("S&ave")).toBe("save");
+    expect(commitWord("&Delete")).toBe("delete");
+    expect(commitWord("lo\u0308schen")).toBe("delete");
+    expect(endsLogon("Log &Off")).toBe(true);
+    expect(endsLogon("&Abmelden")).toBe(true);
+    expect(safeWord("EN", "&Back")).toBe("back");
+    expect(safeWord("EN", "B&ack")).toBe("back");
+    // "&&" is a written "&"; an "&" between words joins them.
+    expect(plainText("R&&D")).toBe("R&D");
+    expect(plainText("Save & Back")).toBe("Save & Back");
+    expect(plainText("A&B&C")).toBe("A&B&C");
+    expect(plainText("Zur\u0075\u0308ck")).toBe("Zurück");
+  });
+  test("a regex read with .test() keeps no state between calls (CW4)", () => {
+    for (let i = 0; i < 3; i++) {
+      expect(listTitle("Material Document List")).toBe(true);
+      expect(displayTitle("EN", "Display Material")).toBe(true);
+      expect(discardsInput("Data will be lost")).toBe(true);
+      expect(safeWord("EN", "Back")).toBe("back");
+    }
+  });
+});
+
+describe("words: round 2 of the review of v0.6.1 (CW1)", () => {
+  test("assigning or distributing work, and the abbreviations of execute, act beyond the screen", () => {
+    const cases: [string, string][] = [
+      ["Show and Assign", "assign"],
+      ["Next and Assign", "assign"],
+      ["Check and Assign", "assign"],
+      ["Assign Next", "assign"],
+      ["Reassign to Other Agent", "reassign"],
+      ["Check and Distribute", "distribute"],
+      ["Exe. Check", "exe."],
+      ["Exe.Check", "exe"],
+      ["Ausf. Prüfung", "ausf."],
+      ["Neu zuordnen", "zuordnen"],
+      ["Bearbeiter zuweisen", "zuweisen"],
+      ["Réaffecter", "réaffecter"],
+      ["Reasignar", "reasignar"],
+      ["Ejec. verificación", "ejec."],
+    ];
+    for (const [text, word] of cases) expect([text, actWord(text)]).toEqual([text, word]);
+    // The nouns name a tab or a field, not a function.
+    for (const text of ["Account Assignment", "Distribution Channel", "Kontierung", "Zuordnung"]) expect([text, actWord(text)]).toEqual([text, undefined]);
+  });
+  test("the ways SAP asks or offers to log off or end a session", () => {
+    for (const text of [
+      "Sign off",
+      "Do you want to end your session?",
+      "End Session",
+      "Voulez-vous vous déconnecter ?",
+      "Fermer la session",
+      "¿Desea finalizar la sesión?",
+      "Cerrar la sesión",
+      "Anmeldung beenden",
+      "Sitzung beenden",
+      "Modus beenden",
+      "Encerrar a sessão",
+      "Terminare la sessione",
+      "Sessie beëindigen",
+    ])
+      expect([text, endsLogon(text)]).toEqual([text, true]);
+    for (const text of ["Session list", "End date", "Sign", "Anmeldedaten", "Finalizar"]) expect([text, endsLogon(text)]).toEqual([text, false]);
   });
 });
 

@@ -173,13 +173,14 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
     // Logging off closes the user's sessions; unsaved data is lost.
     means: "log off",
     words: {
-      en: ["log off", "logoff", "log out", "logout", "sign out"],
-      de: ["abmelden", "abmeldung"],
-      fr: ["se déconnecter", "déconnexion", "fermer la session"],
-      es: ["cerrar sesión", "salir del sistema"],
-      pt: ["encerrar sessão", "efetuar logoff", "terminar sessão"],
-      it: ["disconnetti", "disconnettersi", "chiudi sessione"],
-      nl: ["afmelden", "uitloggen"],
+      // "End session" (System > End Session) closes one session; the questions before a log off say "end your session".
+      en: ["log off", "logoff", "log out", "logout", "sign out", "sign off", "signoff", "end session", "end your session", "end the session", "end this session"],
+      de: ["abmelden", "abmeldung", "anmeldung beenden", "sitzung beenden", "modus beenden"],
+      fr: ["se déconnecter", "vous déconnecter", "déconnecter", "déconnexion", "fermer la session", "fermer session", "terminer la session", "mettre fin à la session"],
+      es: ["cerrar sesión", "cerrar la sesión", "finalizar sesión", "finalizar la sesión", "terminar sesión", "terminar la sesión", "salir del sistema", "desconectar", "desconectarse"],
+      pt: ["encerrar sessão", "encerrar a sessão", "efetuar logoff", "terminar sessão", "terminar a sessão", "finalizar sessão", "finalizar a sessão", "sair do sistema", "desconectar"],
+      it: ["disconnetti", "disconnettersi", "chiudi sessione", "chiudere la sessione", "termina sessione", "terminare la sessione"],
+      nl: ["afmelden", "uitloggen", "sessie beëindigen", "sessie afsluiten"],
     },
   },
   {
@@ -202,14 +203,18 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
 ];
 
 /**
- * "Cancel" alone leaves a screen; "Cancel document", "Annuler la facture"
- * reverse something. A cancel word followed by another word is a commit.
+ * "Cancel" alone leaves a screen; "Cancel document", "Cancel: Billing
+ * Document", "Cancel 10 items", "Annuler la facture" reverse something. A
+ * cancel word followed by anything but its key ("Cancel (F12)") is a commit.
  * (German has two words: "Abbrechen" leaves, "Stornieren" reverses.)
  */
 const CANCEL_WORDS = ["cancel", "cancellation", "annuler", "cancelar", "annulla", "annullare", "annuleren"];
 
-/** "Do not save", "Nicht sichern", "Sans enregistrer": the opposite of the word that follows. */
-const NEGATION = /(?<![\p{L}\p{N}])(do not|don'?t|without|not|nicht|ohne|ne pas|sans|sin|no|sem|não|senza|non|niet|zonder)\s*$/iu;
+/**
+ * "Do not save", "Nicht sichern", "Sans enregistrer": the opposite of the word that follows. Only when the
+ * text opens with it: elsewhere "No" may be a number ("Doc No Delete"), and the commit word stands.
+ */
+const NEGATION = /^(do not|don'?t|without|not|nicht|ohne|ne pas|sans|sin|no|sem|não|senza|non|niet|zonder)\s*$/iu;
 
 export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
   { means: "back", words: { en: ["back"], de: ["zurück"], fr: ["retour"], es: ["atrás", "volver", "regresar"] } },
@@ -398,11 +403,29 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
 ];
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** Whole words: "post" is not in "postal" or "posting", "save" is not in "unsaved". */
-const wholeWords = (words: string[]) => new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, "giu");
+/** Whole words: "post" is not in "postal" or "posting", "save" is not in "unsaved". `g` only for a loop over exec. */
+const wholeWords = (words: string[], flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, flags);
 
-const COMMIT_RE = COMMIT_WORDS.map((row) => ({ means: row.means, re: wholeWords(Object.values(row.words).flat()) }));
-const CANCEL_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${CANCEL_WORDS.join("|")})\\s+(?!\\()[\\p{L}]`, "iu");
+const COMMIT_RE = COMMIT_WORDS.map((row) => ({ means: row.means, re: wholeWords(Object.values(row.words).flat(), "giu") }));
+/** A cancel word with anything after it that has a letter or a digit: "Cancel: Billing Document", "Cancel 10 items". */
+const CANCEL_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${CANCEL_WORDS.join("|")})(?![\\p{L}\\p{N}])[^\\p{L}\\p{N}]*[\\p{L}\\p{N}]`, "iu");
+/**
+ * A text without the key it ends with, nested as Web GUI writes it: "(F12)", "(Escape)", "(Cancel   (F12))".
+ * Only keys and cancel words go: "Cancel (Billing Document)" keeps its object.
+ */
+const KEY_PART = new RegExp(`^(${[...CANCEL_WORDS, "f\\d{1,2}", "esc", "escape", "échap", "shift", "ctrl", "strg", "umsch", "alt", "maj", "mayús"].join("|")})$`, "iu");
+function withoutKey(t: string): string {
+  const s = t.trimEnd();
+  if (!s.endsWith(")")) return t;
+  let i = s.length - 1;
+  for (let depth = 0; i >= 0; i--) {
+    if (s[i] === ")") depth++;
+    else if (s[i] === "(" && --depth === 0) break;
+  }
+  if (i < 0) return t;
+  const keys = s.slice(i + 1, -1).split(/[\s+()]+/).filter(Boolean);
+  return keys.every((w) => KEY_PART.test(w)) ? s.slice(0, i).trimEnd() : t;
+}
 /**
  * German writes "Status overview" as one word, "Statusübersicht": a whole-word
  * match on "übersicht" misses it. These nouns only show something, whatever
@@ -411,10 +434,19 @@ const CANCEL_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${CANCEL_WORDS.join("|")})\\s+
 const SAFE_COMPOUND_ENDS_DE = ["übersicht", "anzeige", "vorschau", "information", "informationen", "historie", "dokumentation", "hilfe"];
 const SAFE_RE = [
   ...SAFE_WORDS.map((row) => ({ means: row.means, re: wholeWords(Object.values(row.words).flat()) })),
-  { means: "show information", re: new RegExp(`(?<![\\p{L}\\p{N}])\\p{L}+(${SAFE_COMPOUND_ENDS_DE.join("|")})(?![\\p{L}\\p{N}])`, "giu") },
+  { means: "show information", re: new RegExp(`(?<![\\p{L}\\p{N}])\\p{L}+(${SAFE_COMPOUND_ENDS_DE.join("|")})(?![\\p{L}\\p{N}])`, "iu") },
 ];
 
-const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+/**
+ * A text as it reads: composed Unicode ("lo\u0308schen" is "löschen"), one space, and without the one "&" that
+ * marks a mnemonic letter in SAP's menus ("S&ave", "Log &Off"); "&&" is a written "&". A surface that takes
+ * words out of a text before it asks commitWord reads the text with this first.
+ */
+export function plainText(s: string | undefined): string {
+  const t = (s ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+  return !t.includes("&&") && t.indexOf("&") === t.lastIndexOf("&") ? t.replace(/&(?=[\p{L}\p{N}])/u, "") : t.replace(/&&/g, "&");
+}
+const clean = plainText;
 
 /** What a text means, if it means a commit: "save", "delete", "cancel a document"... */
 export function commitWord(...texts: (string | undefined)[]): string | undefined {
@@ -425,7 +457,7 @@ export function commitWord(...texts: (string | undefined)[]): string | undefined
       re.lastIndex = 0;
       for (let m = re.exec(t); m; m = re.exec(t)) if (!NEGATION.test(t.slice(0, m.index))) return means;
     }
-    if (CANCEL_RE.test(t)) return "cancel a document";
+    if (CANCEL_RE.test(withoutKey(t))) return "cancel a document";
   }
   return undefined;
 }
@@ -462,7 +494,6 @@ export function safeWord(language: string | undefined | null, ...texts: (string 
     const t = clean(text);
     if (!t) continue;
     for (const { means, re } of SAFE_RE) {
-      re.lastIndex = 0;
       if (re.test(t)) return means;
     }
   }
@@ -489,8 +520,6 @@ const CHANGE_TITLE_RE = wholeWords([
 export function displayTitle(language: string | undefined | null, title: string | undefined): boolean {
   if (!languageCovered(language)) return false;
   const t = clean(title);
-  DISPLAY_TITLE_RE.lastIndex = 0;
-  CHANGE_TITLE_RE.lastIndex = 0;
   return DISPLAY_TITLE_RE.test(t) && !CHANGE_TITLE_RE.test(t) && !commitWord(t);
 }
 
@@ -521,7 +550,6 @@ export function displayTransaction(tcode: string | undefined): boolean {
 export function displayScreen(language: string | undefined | null, title: string | undefined, tcode: string | undefined): boolean {
   if (displayTitle(language, title)) return true;
   if (!languageCovered(language) || !displayTransaction(tcode)) return false;
-  CHANGE_TITLE_RE.lastIndex = 0;
   return !CHANGE_TITLE_RE.test(clean(title)) && !commitWord(title);
 }
 
@@ -558,9 +586,6 @@ export function draftDocument(language: string | undefined | null, title: string
   const fields = DRAFT_TCODES.get((tcode ?? "").trim().toUpperCase());
   if (!fields) return false;
   const t = clean(title);
-  CREATE_TITLE_RE.lastIndex = 0;
-  DISPLAY_TITLE_RE.lastIndex = 0;
-  CHANGE_TITLE_RE.lastIndex = 0;
   if (!CREATE_TITLE_RE.test(t) || DISPLAY_TITLE_RE.test(t) || CHANGE_TITLE_RE.test(t)) return false;
   return fields.every((f) => !(numbers.get(f) ?? "").trim());
 }
@@ -607,7 +632,6 @@ const LINE_RE = wholeWords([
 export function deletesLines(language: string | undefined | null, question: string | undefined): boolean {
   if (!languageCovered(language)) return false;
   const t = clean(question);
-  LINE_RE.lastIndex = 0;
   return commitWord(t) === "delete" && LINE_RE.test(t) && !actWord(t);
 }
 
@@ -648,7 +672,6 @@ const VIEW_CRITERION_RE = wholeWords([
 export function removesViewCriterion(language: string | undefined | null, text: string | undefined): boolean {
   if (!languageCovered(language)) return false;
   const t = clean(text).replace(/\([^()]*\)\s*$/, "");
-  VIEW_CRITERION_RE.lastIndex = 0;
   return commitWord(t) === "delete" && VIEW_CRITERION_RE.test(t) && !actWord(t);
 }
 
@@ -682,17 +705,18 @@ export function showsOnly(language: string | undefined | null, text: string | un
 /**
  * Words for functions that do something beyond the screen without being a
  * commit word: printing and issuing output, running or scheduling a program,
- * starting a workflow, mass processing, closing a period. They are not
+ * starting a workflow, mass processing, closing a period, assigning or
+ * distributing work (to an agent, a processor). They are not
  * commits on their own ("Process" on an entry screen only goes on), but
  * where a rule lets unknown functions run because the screen only displays,
  * a function named like this is held back. German is matched inside
  * compounds ("Nachrichtenausgabe"); the others from the start of a word.
  */
 const ACT_WORDS: Record<SafeLanguage, string> = {
-  en: "print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|runs?|start\\p{L}*|process\\p{L}*|repeat\\p{L}*|generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*",
-  de: "\\p{L}*(druck|ausgabe|ausgeben|ausführ(?!lich)|starten|verarbeit|wiederhol|generier|übertrag|umbuch|kopier|einplan|auslös|massen|hintergrund|batch-input|job|mail|fax|workflow|archivier|reorganis|abschluss|verschieben|umsetz|abonnier)\\p{L}*",
-  fr: "imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|lancer|lancement|démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|générer|génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*",
-  es: "imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|generar|generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre",
+  en: "print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|exe\\.?|runs?|start\\p{L}*|process\\p{L}*|repeat\\p{L}*|generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*|(?:re)?assigns?|distribute|distributes",
+  de: "\\p{L}*(druck|ausgabe|ausgeben|ausführ(?!lich)|starten|verarbeit|wiederhol|generier|übertrag|umbuch|kopier|einplan|auslös|massen|hintergrund|batch-input|job|mail|fax|workflow|archivier|reorganis|abschluss|verschieben|umsetz|abonnier|zuordnen|zuweisen|verteilen)\\p{L}*|ausf\\.?",
+  fr: "imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|exéc\\.?|lancer|lancement|démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|générer|génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*|(?:ré)?affecter|(?:ré)?attribuer|distribuer|répartir",
+  es: "imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|ejec\\.?|iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|generar|generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre|(?:re)?asignar|distribuir|repartir",
 };
 const ACT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.values(ACT_WORDS).join("|")})(?![\\p{L}\\p{N}])`, "iu");
 
@@ -715,7 +739,6 @@ const LIST_RE = wholeWords([
 
 /** Does the title of a report say that it lists or shows something? */
 export function listTitle(title: string | undefined): boolean {
-  LIST_RE.lastIndex = 0;
   return LIST_RE.test(clean(title));
 }
 
@@ -776,16 +799,14 @@ const LOSS_WORDS = [
   ..."gaat verloren|gaan verloren".split("|"),
 ];
 
+const LOSS_RE = wholeWords(LOSS_WORDS);
+
 /** Does a popup's text say that unsaved input will be thrown away? */
 export function discardsInput(...texts: (string | undefined)[]): boolean {
-  const re = wholeWords(LOSS_WORDS);
-  return texts.some((t) => {
-    re.lastIndex = 0;
-    return re.test(clean(t));
-  });
+  return texts.some((t) => LOSS_RE.test(clean(t)));
 }
 
-const LOG_OFF_RE = wholeWords(Object.values(COMMIT_WORDS.find((r) => r.means === "log off")?.words ?? {}).flat());
+const LOG_OFF_RE = wholeWords(Object.values(COMMIT_WORDS.find((r) => r.means === "log off")?.words ?? {}).flat(), "giu");
 
 /**
  * Does a text mean logging off (Log Off, Abmelden...)? That ends the user's
