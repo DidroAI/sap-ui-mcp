@@ -153,7 +153,7 @@ export async function focusOf(session: WebGuiSession, known?: FocusedControl | n
   const unread: ReturnType<typeof viewerFocus> = { pressable: true, text: "", inner: true };
   const inner = viewer ? await viewer.frame.evaluate(viewerFocus).catch(() => unread) : unread;
   if (!inner) return { sid: fc.sid, type: "html", pressable: false, text: "" };
-  return { sid: fc.sid, type: "html", pressable: inner.pressable, text: inner.inner ? "an element of a frame the server cannot read" : inner.text, ...(inner.submits !== undefined ? { submits: inner.submits } : {}) };
+  return { sid: fc.sid, type: "html", pressable: inner.pressable, text: inner.inner ? "an element of a frame the server cannot read" : inner.text };
 }
 
 /** The line of the view for control `sid`; undefined when the view has none. */

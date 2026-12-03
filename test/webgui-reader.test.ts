@@ -308,7 +308,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     await p.close();
   });
 
-  test("Enter in a field of a form of an HTML viewer is judged as the form's button: with writing off it submits nothing", async () => {
+  test("Enter in a field of a form of an HTML viewer goes to the field's own page: with writing off it submits nothing", async () => {
     const p = await browser.newPage();
     await p.setContent(
       viewerPage(
@@ -335,11 +335,50 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     // A dropdown asked for its entries lists them, and chooses none.
     expect(await guarded(f, { do: "combo", id: "html[6]" })).toBe("wnd[0]/usr/cntlHTML/shellcont/shell/html[6] has 2 entries: A:Approve, :-");
     expect(await counted(p)).toBe("{}");
-    // A form whose button only searches is submitted.
+    // A form whose button only searches: the field's own keydown listener fires first, so it is not submitted either.
     expect(await guarded(f, { do: "focus", id: "html[4]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[4]");
-    expect(await guarded(f, enter)).toStartWith("key Enter");
-    expect(await counted(p)).toBe('{"found":1}');
+    expect(await guarded(f, enter)).toBe("not run");
+    expect(await counted(p)).toBe("{}");
     await p.close();
+  });
+
+  test("keys on an element of an HTML viewer whose listeners post (addEventListener): with writing off none runs, in a popup too", async () => {
+    const post = "parent.posts=(parent.posts||0)+1";
+    const listen = (id: string, ev: string) => `document.getElementById('${id}').addEventListener('${ev}',function(){${post}})`;
+    const body = [
+      "<form onsubmit='return false'><input id='q' title='Query'><input type='submit' value='Search'></form>",
+      "<div onclick='0'><input id='d' value='Display' title='Wrapped'></div>",
+      "<input type='checkbox' id='c' title='Release'>",
+      `<script>${listen("q", "keydown")};${listen("d", "keydown")};${listen("c", "click")}</script>`,
+    ].join("");
+    // The viewer on the main window: Enter in a form field, Enter and Space in a field inside a wrapper with onclick.
+    const p = await browser.newPage();
+    await p.setContent(viewerPage(body));
+    const f = p.mainFrame();
+    for (const [id, key] of [["html[1]", "Enter"], ["html[3]", "Enter"], ["html[3]", "Space"], ["html[4]", "Space"]] as const) {
+      expect(await guarded(f, { do: "focus", id })).toStartWith("focus ");
+      expect([id, key, await guarded(f, { do: "key", key })]).toEqual([id, key, "not run"]);
+    }
+    expect(await p.evaluate(() => (window as unknown as { posts?: number }).posts ?? 0)).toBe(0);
+    await p.close();
+    // The same viewer in a popup (wnd[1]): Space, Tab and the arrows have no button of the popup, so they reach the element.
+    const q = await browser.newPage();
+    await q.setContent(`<!doctype html><html lang="en"><body>
+<div id="cuaheader" lsdata="{1:'Change\\x20Synthetic\\x20Order'}">Change Synthetic Order</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div ct="PW" id="P1" style="position:absolute;z-index:6;top:100px;left:20px;width:500px" lsdata="{0:'x',5:${sid("wnd[1]", "GuiModalWindow", 1)}}"><span class="urPWTitleText" id="P1-ttltxt">Long text</span>
+<iframe id="V1" style="width:400px;height:160px" lsdata="{0:'x',20:${sid("wnd[1]/usr/cntlHTML/shellcont/shell", "GuiHtmlViewer", 1)}}" srcdoc="${body}"></iframe>
+<div tabindex="0" lsdata="{0:'Continue',19:'ENTER',28:${sid("wnd[1]/tbar[0]/btn[0]", "GuiButton", 1)}}" title="Continue (Enter)">Continue</div>
+</div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT02'}"></div>
+</body></html>`);
+    const g = q.mainFrame();
+    for (const [id, key] of [["html[4]", "Space"], ["html[3]", "Tab"], ["html[3]", "ArrowDown"], ["html[1]", "F2"]] as const) {
+      expect(await guarded(g, { do: "focus", id })).toStartWith("focus ");
+      expect([id, key, await guarded(g, { do: "key", key })]).toEqual([id, key, "not run"]);
+    }
+    expect(await q.evaluate(() => (window as unknown as { posts?: number }).posts ?? 0)).toBe(0);
+    await q.close();
   });
 
   test("an element of an HTML viewer whose id holds a quote is read: the view is not blanked", async () => {
