@@ -28,7 +28,7 @@
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
-import { actWord, CLOSES_SESSIONS, COMMIT_WORDS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { allControls } from "./resolve.js";
@@ -68,26 +68,13 @@ const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so 
 /** "Execute", "Ausführen", "Exécuter", "Ejecutar", "Start", "Run": what F8 does on a selection screen (it runs the report). */
 const EXECUTE_RE = /(?<![\p{L}\p{N}])(?:execute|exec\.?|run|start|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/giu;
 
-/** A row of core/words.ts COMMIT_WORDS as one regular expression of whole words. */
-function commitRow(means: string): RegExp {
-  const words = Object.values(COMMIT_WORDS.find((r) => r.means === means)?.words ?? {}).flat();
-  if (!words.length) return /(?!)/gu;
-  return new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, "giu");
-}
-const LOG_OFF_WORDS = commitRow("log off");
-const CONFIRM_WORDS = commitRow("confirm");
-
 /**
  * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
- * read for a commit word. In a popup's question `confirm` only asks for the answer ("Confirm" / "Do you want to log off?").
+ * read for a commit word, in every reading of SAP's "&" mnemonic ("Log &Off", "Sign-Off" stay log-offs). In a popup's
+ * question `confirm` only asks for the answer ("Confirm" / "Do you want to log off?").
  */
 function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): string | undefined {
-  return commitWord(
-    ...texts.map((t) => {
-      const c = clean(t).replace(LOG_OFF_WORDS, " ");
-      return question ? c.replace(CONFIRM_WORDS, " ") : c;
-    }),
-  );
+  return commitBesides(question ? ["log off", "confirm"] : ["log off"], ...texts);
 }
 
 /**

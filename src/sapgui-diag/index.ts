@@ -30,7 +30,7 @@
 import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, COMMIT_WORDS, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
@@ -106,24 +106,12 @@ function commitQuestion(s: DiagScreen): string | undefined {
 /** What a popup says or asks: its elements but buttons, checkboxes and radio buttons. */
 const popupLines = (w: DiagWindow) => w.elements.filter((e) => e.kind !== "button" && e.kind !== "checkbox" && e.kind !== "radio").map((e) => e.text);
 
-/** A row of core/words.ts COMMIT_WORDS as one regular expression of whole words, as words.ts matches them. */
-function commitRow(means: string): RegExp {
-  const words = Object.values(COMMIT_WORDS.find((r) => r.means === means)?.words ?? {}).flat();
-  if (!words.length) return /(?!)/gu;
-  return new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, "giu");
-}
-const LOG_OFF_WORDS = commitRow("log off");
-const CONFIRM_WORDS = commitRow("confirm");
-
-/** A text without its log-off words. */
-const offWords = (t: string | undefined) => clean(t).replace(LOG_OFF_WORDS, " ");
-
 /**
  * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
- * read for a commit word.
+ * read for a commit word, in every reading of SAP's "&" mnemonic ("Log &Off", "Sign-Off" stay log-offs).
  */
 function besidesLogoff(...texts: (string | undefined)[]): string | undefined {
-  return commitWord(...texts.map(offWords));
+  return commitBesides(["log off"], ...texts);
 }
 
 /**
@@ -131,7 +119,7 @@ function besidesLogoff(...texts: (string | undefined)[]): string | undefined {
  * ("Confirm" / "Do you want to log off?"); Save, Post... write too.
  */
 function answerWrites(...texts: (string | undefined)[]): string | undefined {
-  return commitWord(...texts.map((t) => offWords(t).replace(CONFIRM_WORDS, " ")));
+  return commitBesides(["log off", "confirm"], ...texts);
 }
 
 /** SAP Easy Access (or an older start menu) as the main window: Back, Exit and Cancel there bring SAP's Log Off popup. */
@@ -204,7 +192,7 @@ function logoffQuestion(s: DiagScreen, ctx: DiagContext = {}): { text: string; a
   const lines = [w.title, ...popupLines(w)];
   const lang = s.session.language;
   const taken = !endsLogon(...lines, clean(popupLines(w).join(" ")));
-  const also = commitWord(offWords(w.title).replace(CONFIRM_WORDS, " "), ...popupLines(w).map(offWords));
+  const also = answerWrites(w.title) ?? besidesLogoff(...popupLines(w));
   const overMenu = s.windows.length === 2 && menuMain(s);
   const followed = ctx.after === "menu-leave" && overMenu;
   if (taken && !followed && !(overMenu && !also && twoWay(w, lang)) && !lossUnclear(w, lang)) return undefined;
