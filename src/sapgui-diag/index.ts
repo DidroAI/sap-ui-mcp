@@ -134,53 +134,86 @@ function answerWrites(...texts: (string | undefined)[]): string | undefined {
   return commitWord(...texts.map((t) => offWords(t).replace(CONFIRM_WORDS, " ")));
 }
 
-/** SAP Easy Access (or an older start menu) right under the active popup: Back, Exit and Cancel there bring SAP's Log Off popup. */
-function overMenu(s: DiagScreen): boolean {
-  const main = s.windows[0];
-  const p = main?.program.toUpperCase() ?? "";
-  return s.windows.length === 2 && MENU_PROGRAMS.has(p) && p !== LOGON_PROGRAM;
-}
-
-/** A popup that asks a question: text and answers (buttons, or a Cancel or No key), nothing to fill in or choose from. */
-function asks(w: DiagWindow, lang: string | undefined): boolean {
-  if (!w.modal || w.list?.rows.length || w.tables.length || w.controls.length || w.tabstrips.length) return false;
-  const shown = w.elements.filter((e) => !e.hidden);
-  if (shown.some((e) => e.input && e.kind !== "button") || !shown.some((e) => e.kind !== "button" && clean(e.text))) return false;
-  return shown.some((e) => e.kind === "button") || [...w.toolbar, ...w.keys].some((k) => k.vkey === 12 || /^(no|cancel)$/.test(safeWord(lang, k.text, k.tooltip) ?? ""));
+/** SAP Easy Access (or an older start menu) as the main window: Back, Exit and Cancel there bring SAP's Log Off popup. */
+function menuMain(s: DiagScreen): boolean {
+  const p = s.windows[0]?.program.toUpperCase() ?? "";
+  return MENU_PROGRAMS.has(p) && p !== LOGON_PROGRAM;
 }
 
 /**
- * A popup that says unsaved data will be lost and asks nothing that writes, under a title that only asks to confirm or
- * with no word for leaving the editing: SAP's Log Off popup says the same ("Unsaved data will be lost. Do you want to
- * log off?"), so it is not taken for a question that only drops input ("Exit Editing" / "Data will be lost.").
+ * What the driver saw bring the popup on show: `menu-leave` when it was Back, Cancel or Exit (F3, F12, Shift+F3) sent on
+ * SAP Easy Access, and no screen came since. That popup is SAP's Log Off popup, whatever it says.
+ */
+export type DiagContext = { after?: "menu-leave" };
+
+/** A popup with nothing to fill in or choose from: text, answers and at most boxes to tick. */
+function plainPopup(w: DiagWindow): boolean {
+  if (!w.modal || w.list?.rows.length || w.tables.length || w.controls.length || w.tabstrips.length) return false;
+  const shown = w.elements.filter((e) => !e.hidden);
+  return !shown.some((e) => e.input && e.kind !== "button" && e.kind !== "checkbox" && e.kind !== "radio") && shown.some((e) => e.kind !== "button" && clean(e.text));
+}
+
+/**
+ * A popup that asks a two-way question (Yes / No): two answers or more, among its buttons and its labelled keys, and
+ * one of them is not known to only leave or acknowledge it (No, Cancel, Back, Exit, Help, Continue, OK; F3, F12,
+ * Shift+F3). An answer in words the lists do not know counts as one that acts (fail closed). A message with Continue
+ * and Cancel, or one Continue button, is no question.
+ */
+function twoWay(w: DiagWindow, lang: string | undefined): boolean {
+  if (!plainPopup(w)) return false;
+  const buttons = w.elements.filter((e) => !e.hidden && e.kind === "button").map((e) => ({ vkey: -1, text: e.text, tooltip: e.tooltip }));
+  const keys = [...w.toolbar, ...w.keys].filter((k) => clean(k.text || k.tooltip));
+  const answers = [...buttons, ...keys];
+  const leaves = (a: { vkey: number; text?: string | undefined; tooltip?: string | undefined }) => [3, 12, 15].includes(a.vkey) || /^(no|cancel|back|exit|help|enter)$/.test(safeWord(lang, a.text, a.tooltip) ?? "");
+  return answers.length >= 2 && answers.some((a) => !leaves(a));
+}
+
+/**
+ * The editing a "data will be lost" popup leaves, named: an allow list. Leaving the editing or the transaction is a
+ * discard; leaving the session or SAP is not, and what names neither is not taken for a discard.
+ */
+const EDITING_RE = /(?<![\p{L}\p{N}])(edit|editing|processing|transaction|bearbeitung|bearbeiten|erfassung|transaktion|traitement|saisie|édition|tratamiento|edición|transacción|procesamiento)(?![\p{L}\p{N}])/iu;
+
+/**
+ * A popup that says unsaved data will be lost and asks nothing that writes, and does not say that it only leaves the
+ * editing: SAP's Log Off popup says the same ("Unsaved data will be lost. Do you want to log off?"). It is a pure
+ * discard only when a line says it goes back or cancels (Back, Abbrechen...) or names the editing it leaves ("Exit
+ * Editing", "Leave Transaction", "Bearbeitung beenden"), and its title is not one that only asks to confirm. Words
+ * for ending the session ("Sitzung beenden", "finalizar la sesión", "exit SAP") are not enough (fail closed).
  */
 function lossUnclear(w: DiagWindow, lang: string | undefined): boolean {
   const lines = [w.title, ...popupLines(w)];
-  if (!discardsInput(...lines) || answerWrites(...lines)) return false;
-  return !!commitWord(w.title) || !lines.some((t) => safeWord(lang, t) === "exit");
+  const joined = clean(popupLines(w).join(" "));
+  if (!w.modal || w.list?.rows.length || w.tables.length || w.controls.length || !discardsInput(...lines, joined) || answerWrites(...lines)) return false;
+  if (commitWord(w.title)) return true;
+  const words = lines.flatMap((t) => clean(t).split(/[^\p{L}\p{N}]+/u));
+  return !(lines.some((t) => EDITING_RE.test(clean(t))) || words.some((x) => /^(back|cancel)$/.test(safeWord(lang, x) ?? "")));
 }
 
 /**
  * The active popup asks whether to log off: SAP's "Log Off" popup, or a question that says so under any title, answered by
- * buttons in its body or by its keys only. By its words, or by where it is when they are not known (fail closed): a
- * question over SAP Easy Access, where Back, Exit and Cancel bring the Log Off popup, or one that says unsaved data will
- * be lost and no more (lossUnclear). `also` is what else its Yes does ("Save the changes before you log off?");
- * `confirm` in the title only asks.
+ * buttons in its body or by its keys only. By its words (also across the lines SAP wraps its text in), or, when they
+ * are not known, by where it is (fail closed): any popup the driver saw come from Back, Cancel or Exit on SAP Easy
+ * Access (`ctx`); a two-way question over SAP Easy Access that does not ask to write ("Delete the favorite?" is that
+ * write, not a log-off); a popup that says unsaved data will be lost and no more (lossUnclear). `also` is what else its
+ * Yes does ("Save the changes before you log off?"); `confirm` in the title only asks.
  */
-function logoffQuestion(s: DiagScreen): { text: string; also?: string; taken?: true } | undefined {
+function logoffQuestion(s: DiagScreen, ctx: DiagContext = {}): { text: string; also?: string; taken?: true } | undefined {
   const w = active(s);
   if (!w.modal) return undefined;
   const lines = [w.title, ...popupLines(w)];
   const lang = s.session.language;
-  const taken = !endsLogon(...lines);
-  if (taken && !(asks(w, lang) && (overMenu(s) || lossUnclear(w, lang)))) return undefined;
+  const taken = !endsLogon(...lines, clean(popupLines(w).join(" ")));
   const also = commitWord(offWords(w.title).replace(CONFIRM_WORDS, " "), ...popupLines(w).map(offWords));
+  const overMenu = s.windows.length === 2 && menuMain(s);
+  const followed = ctx.after === "menu-leave" && overMenu;
+  if (taken && !followed && !(overMenu && !also && twoWay(w, lang)) && !lossUnclear(w, lang)) return undefined;
   return { text: clean(lines.join(" ")), ...(also ? { also } : {}), ...(taken ? { taken: true as const } : {}) };
 }
 
 /** Where an answer to a log-off question is: the popup, as the refusal names it. */
 function offPopup(off: { text: string; taken?: true }): string {
-  return `on the popup "${off.text.slice(0, 90)}"${off.taken ? ", taken as SAP's Log Off popup" : ""}`;
+  return `on the popup "${off.text.slice(0, 90)}"${off.taken ? ", taken as SAP's Log Off popup (to drop unsaved input instead: Cancel the popup, then okcode /n)" : ""}`;
 }
 
 /**
@@ -188,9 +221,9 @@ function offPopup(off: { text: string; taken?: true }): string {
  * writes. The scripting surface's rule (sapgui/assess.ts discardQuestion): answer buttons in its body, and no question
  * that saves, posts... or logs off.
  */
-function discardQuestion(s: DiagScreen): boolean {
+function discardQuestion(s: DiagScreen, ctx: DiagContext = {}): boolean {
   const w = active(s);
-  if (!w.modal || w.list || commitQuestion(s) || logoffQuestion(s)) return false;
+  if (!w.modal || w.list || commitQuestion(s) || logoffQuestion(s, ctx)) return false;
   return w.elements.some((e) => e.kind === "button") && discardsInput(w.title, ...popupLines(w));
 }
 
@@ -218,6 +251,22 @@ function messagePopup(w: DiagWindow): boolean {
   return lines.length > 0 && !commitWord(clean(w.title), ...lines);
 }
 
+/** The function key an action sends on its own: a key, a toolbar key pressed or named, an okcode /n with a key number. */
+function sentKey(s: DiagScreen, action: Action): number | undefined {
+  if (action.do === "key") return vkeyNumber(action.key ?? action.value);
+  if (action.do === "okcode") {
+    const m = /^\/(\d+)$/.exec(String(action.value ?? "").trim());
+    return m ? Number(m[1]) : undefined;
+  }
+  if (action.do === "toolbar") return toolbarKey(active(s), String(action.button ?? ""))?.vkey;
+  try {
+    const t = resolveTarget(s, action);
+    return t?.kind === "key" ? t.key.vkey : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function keyOf(w: DiagWindow, n: number): DiagKey | undefined {
   return [...w.toolbar, ...w.keys].find((k) => k.vkey === n);
 }
@@ -234,7 +283,7 @@ function displayOnly(s: DiagScreen): boolean {
   return keys.length > 0 && !keys.some((k) => SAVE_VKEYS.has(k.vkey) && k.enabled);
 }
 
-export function assessDiag(s: DiagScreen, action: Action, target?: Target): Assessment {
+export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: DiagContext = {}): Assessment {
   const w = active(s);
   const lang = s.session.language;
   const shows = !w.modal && displayOnly(s);
@@ -258,7 +307,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     // A popup that asks to log off, whatever its title: Enter and every key but No, Cancel, Back or Exit log off (one it
     // does not show too: never rated safer), also one labelled Confirm or Accept. No to "Save the changes before you log
     // off?" logs off too, without saving.
-    const off = logoffQuestion(s);
+    const off = logoffQuestion(s, ctx);
     if (off && n !== 12 && n !== 3 && n !== 15 && !/^(cancel|back|exit)$/.test(means ?? "") && (means !== "no" || off.also))
       return ending(`${named} ${offPopup(off)}`, means === "no" ? undefined : (answerWrites(k?.text, k?.tooltip) ?? off.also));
     if (n === 0 && messagePopup(w)) return { risk: "navigate", reason: `${named} acknowledges the message` };
@@ -279,7 +328,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     if (endsLogon(e.text, e.tooltip)) return ending(named, writes);
     // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off (Confirm only
     // answers it). No to "Save the changes before you log off?" logs off too, without saving.
-    const off = logoffQuestion(s);
+    const off = logoffQuestion(s, ctx);
     if (off && !["cancel", "back", "exit", "help", "display"].includes(means ?? "") && (means !== "no" || off.also))
       return ending(`${named} ${offPopup(off)}`, answerWrites(e.text, e.tooltip) ?? byCode ?? (means === "no" ? undefined : off.also));
     if (commitWord(e.text, e.tooltip) || commitCode(e.fcode)) return commit(named);
@@ -290,7 +339,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     // the scripting and Web GUI surfaces (sapgui/assess.ts), on the id scripting would give it.
     if (e.name && searchButton(`wnd[${w.index}]/usr/btn${e.name}`) && !actWord(...[e.text, e.tooltip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };
     // Yes on "Exit Editing" / "Data will be lost.": unsaved input is dropped, nothing is written (sapgui/assess.ts).
-    if (discardQuestion(s)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
+    if (discardQuestion(s, ctx)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
     if (shows && !actWord(e.text, e.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     return commit(`${named} is not known to be safe, so it is treated as a write`);
   };
@@ -1041,7 +1090,14 @@ export class DiagDriver implements Driver {
     const vkey = action.do === "key" ? vkeyNumber(action.key ?? action.value) : target?.kind === "key" ? target.key.vkey : undefined;
     const untyped = vkey === undefined ? undefined : untypedKey(vkey);
     if (untyped) throw new ActionError(untyped);
-    return assessDiag(s, action, target);
+    return assessDiag(s, action, target, this.context());
+  }
+
+  /** Back, Cancel or Exit the driver sent on SAP Easy Access, at the step of the screen it brought (DiagContext). */
+  private left: { step: number; mode: number } | undefined;
+  private context(): DiagContext {
+    const l = this.left;
+    return l && l.mode === this.mode && l.step === (this.conn.steps.get(this.mode) ?? 0) ? { after: "menu-leave" } : {};
   }
 
   timing(): string | undefined {
@@ -1360,7 +1416,7 @@ export class DiagDriver implements Driver {
         }
         // The guard judged the agent's word; the button found is judged too, and a write it was not rated as is refused.
         if (p.pressed) {
-          const rated = assessDiag(this.judging(s), action);
+          const rated = assessDiag(this.judging(s), action, undefined, this.context());
           const logsOff = endsLogon(...p.pressed);
           const pressed = clean(p.pressed[0] || p.pressed[1]);
           // One that also writes ("Save and log off") is refused whatever the word was rated (ending throws).
@@ -1416,7 +1472,10 @@ export class DiagDriver implements Driver {
     }
     // The typed values this step sends to SAP: checked on the screen it brings.
     const sent = plan.answer !== "no" && plan.steps.length ? (this.conn.typed.get(this.mode) ?? []).filter((x) => x.step === before) : [];
+    // Back, Cancel or Exit on SAP Easy Access: the popup it brings is SAP's Log Off popup (DiagContext).
+    const leaves = !active(s).modal && menuMain(s) && [3, 12, 15].includes(sentKey(s, action) ?? -1);
     const note = await this.run(s, plan, wins, o, t0);
+    if (leaves && (this.conn.steps.get(this.mode) ?? 0) !== before) this.left = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
     // A click or typing in a field, a box or a dropdown: SAP GUI's keyboard focus is there now, not where SAP set the cursor.
     if (/^(set|focus|check|combo)$/.test(action.do) && plan.steps.length) this.cursorMoved = { step: before, mode: this.mode };
     const after = this.conn.decoder.screen(this.mode);
