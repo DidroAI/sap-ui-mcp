@@ -190,7 +190,6 @@ export function extractLook(limits: {
   }
   /** The name of a field: its label, else the label of its SAP name, else "". */
   const nameOf = (el: Element, sid: string) => labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? "";
-  const usedLabels = new Set<string>();
 
   // SAP's message popup (a message shown in a window of its own): an icon label says its type, and the
   // text is cut over the labels MESSTXT1, MESSTXT2... The view gives it as the status bar's message is
@@ -361,7 +360,6 @@ export function extractLook(limits: {
           }
         }
         const lab = nameOf(el, sid) || (tip ? "" : colTitle);
-        if (lab) usedLabels.add(el.id);
         const described = describedBy.get(el.id);
         const ro = fieldLocked(el);
         // A password is never written out, whatever type SAP gives the field.
@@ -1172,7 +1170,7 @@ export function extractViewer(a: { start: number; text: number }): {
     const lab =
       norm(
         el.id
-          ? document.querySelector(`label[for="${el.id}"]`)?.textContent
+          ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent
           : "",
       ) ||
       norm(el.getAttribute("title")) ||
@@ -1871,27 +1869,19 @@ export function focusedControl(): FocusedControl | null {
 
 /**
  * Runs in an HTML viewer's frame: the element that has the focus there. `inner` when the focus is in a frame
- * further in. `submits` when it is a field of a form: Enter there submits the form, and the browser presses the
- * form's default button (its first submit button); the text of that button, "" when the form has none.
+ * further in. `pressable` only for a button or a link itself, with its text.
  */
-export function viewerFocus(): { pressable: boolean; text: string; inner: boolean; submits?: string } | null {
+export function viewerFocus(): { pressable: boolean; text: string; inner: boolean } | null {
   const norm = (s: string | null | undefined) => (s ?? "").replace(/[\s\u00a0]+/g, " ").replace(/^ | $/g, "");
   const ae = document.activeElement;
   if (!ae || ae === document.body || ae === document.documentElement) return null;
   if (ae.tagName === "IFRAME" || ae.tagName === "FRAME") return { pressable: true, text: "", inner: true };
-  let pressable = false;
-  for (let el: Element | null = ae; el && !pressable; el = el.parentElement) {
-    const type = (el as HTMLInputElement).type ?? "";
-    pressable = el.tagName === "BUTTON" || el.tagName === "A" || el.getAttribute("role") === "button" || el.hasAttribute("onclick") || (el.tagName === "INPUT" && /^(button|submit|image|reset)$/.test(type));
-  }
+  // Pressable only when the element itself is a button or a link: a wrapper's onclick or role does not make
+  // a field one, and a field is never judged by its value (the guard rates any other key there a write).
   const i = ae as HTMLInputElement;
-  const text = ae.tagName === "INPUT" ? (pressable ? norm(i.value) : "") : norm((ae as HTMLElement).innerText);
-  const form = ae.tagName === "INPUT" && !/^(button|submit|image|reset)$/.test(i.type) ? i.form : null;
-  const label = (b: Element) =>
-    (b.tagName === "BUTTON" ? norm((b as HTMLElement).innerText) : norm((b as HTMLInputElement).value) || norm(b.getAttribute("alt"))) || norm(b.getAttribute("title")) || norm(b.getAttribute("aria-label"));
-  const byDefault = form ? Array.from(form.elements).find((e) => (e.tagName === "BUTTON" && (e as HTMLButtonElement).type === "submit") || (e.tagName === "INPUT" && /^(submit|image)$/.test((e as HTMLInputElement).type))) : undefined;
-  const submits = form ? (byDefault ? label(byDefault) || "a button without a name" : "") : undefined;
-  return { pressable, text: text || norm(ae.getAttribute("title")) || norm(ae.getAttribute("aria-label")), inner: false, ...(submits !== undefined ? { submits } : {}) };
+  const pressable = ae.tagName === "BUTTON" || ae.tagName === "A" || (ae.tagName === "INPUT" && /^(button|submit|image|reset)$/.test(i.type));
+  const text = ae.tagName === "INPUT" ? (pressable ? norm(i.value) : "") : pressable ? norm((ae as HTMLElement).innerText) : "";
+  return { pressable, text: text || norm(ae.getAttribute("title")) || norm(ae.getAttribute("aria-label")), inner: false };
 }
 
 export interface Scrolled {

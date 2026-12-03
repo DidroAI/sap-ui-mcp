@@ -153,7 +153,7 @@ export async function focusOf(session: WebGuiSession, known?: FocusedControl | n
   const unread: ReturnType<typeof viewerFocus> = { pressable: true, text: "", inner: true };
   const inner = viewer ? await viewer.frame.evaluate(viewerFocus).catch(() => unread) : unread;
   if (!inner) return { sid: fc.sid, type: "html", pressable: false, text: "" };
-  return { sid: fc.sid, type: "html", pressable: inner.pressable, text: inner.inner ? "an element of a frame the server cannot read" : inner.text, ...(inner.submits !== undefined ? { submits: inner.submits } : {}) };
+  return { sid: fc.sid, type: "html", pressable: inner.pressable, text: inner.inner ? "an element of a frame the server cannot read" : inner.text };
 }
 
 /** The line of the view for control `sid`; undefined when the view has none. */
@@ -196,7 +196,17 @@ export function resolveIn(view: string, ident: string): string {
   if ("id" in r && /\/shell(cont)?(\[\d+\])?$/.test(ident.trim()) && !names(r.id, ident.trim().replace(/^wnd\[\d+\]\//, ""))) return ident.trim();
   if ("id" in r) return r.id;
   if ("several" in r) throw new ActionError(severalText(ident, r.several, shortIds(ids)));
-  return ident.trim();
+  // A field's SAP name (POST) that fits several controls of the topmost window, a field over its label: the
+  // page would press one, the guard might judge another. Refused with their full ids.
+  const want = ident.trim();
+  const lines = view.split("\n").filter((l) => l.startsWith("wnd[")).map((l) => ({ id: idOf(l), kind: l.split("  ")[1] ?? "" }));
+  const hits = lines.filter((x) => x.id.slice(x.id.lastIndexOf("/") + 1).replace(/^[a-z]+/, "") === want);
+  const own = hits.filter((x) => x.kind !== "label");
+  const pool = own.length ? own : hits;
+  const top = Math.max(...pool.map((x) => Number(/^wnd\[(\d+)\]/.exec(x.id)?.[1] ?? 0)));
+  const several = [...new Set(pool.filter((x) => x.id.startsWith(`wnd[${top}]/`)).map((x) => x.id))];
+  if (several.length > 1) throw new ActionError(severalText(ident, several, new Map(several.map((id) => [id, id]))));
+  return want;
 }
 
 /** The full view, read again unless one was read a moment ago. */

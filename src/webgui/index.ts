@@ -19,8 +19,6 @@ import { runningSince } from "./running.js";
 import { cookieIdentity, lookRead } from "./screen.js";
 import { endedText, WebGuiSession } from "./session.js";
 
-export { assessAction } from "./assess.js";
-
 type Env = Record<string, string | undefined>;
 
 const sessions = new WeakMap<Frame, WebGuiSession>();
