@@ -322,7 +322,8 @@ describe("bounded memory and time: what a message makes of what the window holds
     return { screens, ms: performance.now() - t0 };
   };
   // Each item looked through all a window held: a few KB of traffic stalled the router for minutes.
-  const QUICK = 3000;
+  // The slow, quadratic versions took minutes; a busy CI runner takes over 3 s for the linear ones.
+  const QUICK = 15_000;
 
   test("focus items find their element without visiting every element", () => {
     const focus = idItem(0x09, 0x0b, [1, 0, 1, 0, 1]);
