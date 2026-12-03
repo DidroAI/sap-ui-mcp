@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { MAX_OBJECTS } from "../../src/diag/budget.js";
 import { MAX_DEPTH } from "../../src/diag/classic.js";
+import type { Controls } from "../../src/diag/controls.js";
 import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
@@ -398,6 +399,23 @@ describe("bounded memory and time: what a message makes of what the window holds
     expect([...(controls?.values() ?? [])].find((c) => c.type === "SAP.TABControl.1")?.title).toBe("Last hits");
   });
 
+  test("in an update, element lists under a deep chain of long names join the chain once, not once a list", () => {
+    const long = (i: number) => String.fromCharCode(65 + (i % 26)).repeat(2040) + i;
+    const deep = Array.from({ length: MAX_DEPTH }, (_, i) => [areaLevel(0x03, 0, 0, 10, 10), areaName(long(i))]).flat();
+    const empty = idItem(0x09, 0x02, Buffer.alloc(0));
+    const run = (chain: Buffer[]) => timed([[1, message([...screenHead({ title: "Deep" }), RESET, ...chain, elementList(elem.label(0, 0, "x")), windowStart({ update: true }), RESET, ...chain, ...Array.from({ length: 250_000 }, () => empty), END], { compress: true })]]);
+    const short = run(Array.from({ length: MAX_DEPTH }, (_, i) => [areaLevel(0x03, 0, 0, 10, 10), areaName(`N${i}`)]).flat());
+    const lists = run(deep);
+    expect(lists.screens[0]?.windows[0]?.elements.map((e) => e.text)).toEqual(["x"]);
+    // Round 2 joined 64 KB of names for each list: 3 s for 7 KB of traffic, 60 times the same lists under short names.
+    expect(lists.ms).toBeLessThan(3 * short.ms + 250);
+    // A chain renamed before each list is joined anew each time: from the budget.
+    const renamed = Array.from({ length: 50_000 }, (_, i) => [areaName(`N${i}`), empty]).flat();
+    const again = timed([[1, message([...screenHead({ title: "Renamed" }), RESET, ...deep, elementList(elem.label(0, 0, "x")), windowStart({ update: true }), RESET, ...deep, ...renamed, END], { compress: true })]]);
+    expect(again.screens[0]?.unread?.some((u) => u.startsWith("element list not read"))).toBe(true);
+    expect(again.ms).toBeLessThan(QUICK);
+  });
+
   test("a table control's rows: what a row may not make is refused before it is built, and the rows after it too", () => {
     const head = Buffer.alloc(13);
     head.writeUInt16BE(0xffff, 11);
@@ -448,6 +466,31 @@ describe("bounded memory: what the modes hold across messages", () => {
     // The newest rows are kept.
     expect(rows.at(-1)?.index).toBe(19_999);
     expect(held(decoder)).toBeLessThanOrEqual(MAX_HELD);
+  });
+
+  test("grids made and destroyed one after another: those destroyed are not held nor weighed with the mode", () => {
+    const decoder = new DiagDecoder();
+    const unread: string[] = [];
+    decoder.onScreen = (x) => unread.push(...(x.unread ?? []));
+    const controls = () => (decoder as unknown as { modes: Map<number, { controls: Controls }> }).modes.get(0)?.controls;
+    const weights: number[] = [];
+    let id = 1000;
+    for (let round = 0; round < 66; round++) {
+      const q = new Queue();
+      const gui = q.object("2-");
+      const grid = q.value("SAPGUI.GridViewCtrl.1");
+      if (round > 0) q.verb(gui, "DestroyControl", "C", [id - 1]);
+      q.verb(gui, "CreateControl", "C", [id++, { at: grid }]);
+      decoder.push(1, message([...screenHead({ title: `Report ${round}` }), rfcItem(6, q.build()), END], { compress: true }));
+      // The rows of each report: put in place, as many messages would.
+      const c = controls()?.controls.get(id - 1);
+      for (let r = 0; r < 3000; r++) c?.grid?.cells.set(r, new Map(Array.from({ length: 5 }, (_, k) => [k, `value ${r}`])));
+      weights.push(held(decoder));
+    }
+    expect(controls()?.controls.size).toBe(1);
+    expect(unread.filter((u) => u === DROPPED || u.includes("oldest rows dropped"))).toEqual([]);
+    // Round 2 kept each destroyed grid, rows and all, until 66 were made: the mode grew past MAX_HELD.
+    expect(Math.max(...weights)).toBeLessThan(2 * (weights[0] ?? 0));
   });
 
   test("a value help's columns from one call times its hits from another: counted against the second message, not read", () => {

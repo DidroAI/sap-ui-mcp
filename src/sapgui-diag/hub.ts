@@ -19,7 +19,8 @@
  * what SAP system and user, how many sessions, and whether the reading went
  * well (lost bytes, what was not read, SNC). That reading never delays the
  * relay: it runs after the bytes went on. It reads at most MAX_DECODED
- * connections at once.
+ * connections at once; one that gave no screen nor SNC note yet gives its
+ * place to a new one, so connections held idle do not keep SAP GUI's unread.
  */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -37,7 +38,9 @@ export const KEPT_EVENTS = 5;
 /**
  * The most connections the hub reads for its status at once. Each decoder holds up to about 100 MB (decoder.ts
  * MAX_HELD, the RFC pieces and a frame) whatever its traffic; any local process may open connections through the
- * router. Those past it are relayed and given to subscribers as usual, only not read by the hub.
+ * router. Those past it are relayed and given to subscribers as usual, only not read by the hub. When all are taken,
+ * the oldest read connection that gave no screen and no SNC note yet (nothing SAP GUI's, so far) gives its place
+ * to the new one.
  */
 export const MAX_DECODED = 16;
 
@@ -151,8 +154,10 @@ export interface ConnectionStatus {
   /** Bytes kept for a reader that comes later, and whether that history is whole. */
   kept: number;
   replayable: boolean;
-  /** The SAP sessions ("modes") of the logon, and what they show of the system. */
+  /** The SAP sessions ("modes") of the logon, and what they show of the system. 0 when `unread`. */
   sessions: number;
+  /** Not read by the hub (MAX_DECODED): its sessions, system and user are not known, not none. */
+  unread?: true;
   system?: string;
   client?: string;
   user?: string;
@@ -174,7 +179,7 @@ class HubConnection {
   /** Number of the next chunk. */
   seq = 0;
   kept = 0;
-  readonly decoder: DiagDecoder | undefined;
+  decoder: DiagDecoder | undefined;
   private queue: Kept[] = [];
 
   constructor(
@@ -223,6 +228,22 @@ class HubConnection {
         // the status reading never matters to the relay
       }
     }
+  }
+
+  /** Read no more for the status: what it holds goes. */
+  unread(): void {
+    this.decoder = undefined;
+    this.queue = [];
+  }
+
+  /** Read and nothing SAP GUI's met yet: no screen, no SNC note. */
+  get blank(): boolean {
+    const d = this.decoder;
+    if (!d) return false;
+    this.drain();
+    if (d.screens().size) return false;
+    for (const k of d.notes.keys()) if (k.startsWith("encrypted message")) return false;
+    return true;
   }
 
   forget(): void {
@@ -359,11 +380,37 @@ export class RouterHub {
   }
 
   private connection(target: { host: string; service: string }): Tap {
-    const decode = !!this.o.decode && this.decoding < MAX_DECODED;
-    if (decode) this.decoding++;
-    else if (this.o.decode) this.log(`connection ${this.next} not read for the status: ${MAX_DECODED} connections are read already`);
-    const c = new HubConnection(this.next++, { host: target.host, service: target.service }, Date.now(), decode);
+    const id = this.next++;
+    let decode = !!this.o.decode && this.decoding < MAX_DECODED;
+    if (this.o.decode && !decode) {
+      // The oldest one read that gave nothing SAP GUI's yet makes room (conns are in the order they came).
+      for (const old of this.conns.values()) {
+        if (!old.blank) continue;
+        old.unread();
+        this.decoding--;
+        this.log(`connection ${old.id} not read for the status any more: no screen from it yet, connection ${id} is read instead`);
+        decode = true;
+        break;
+      }
+      if (!decode) this.log(`connection ${id} not read for the status: ${MAX_DECODED} connections are read already`);
+    }
+    const c = new HubConnection(id, { host: target.host, service: target.service }, Date.now(), decode);
+    // The place is taken once the connection is held, and given back by close (also when what follows throws).
+    if (c.decoder) this.decoding++;
     this.conns.set(c.id, c);
+    try {
+      return this.tap(c);
+    } catch (e) {
+      if (c.decoder) this.decoding--;
+      c.open = false;
+      c.forget();
+      this.conns.delete(c.id);
+      for (const f of this.followers) if (f.following.delete(c.id)) this.call(f, (x) => x.close(c.id));
+      throw e;
+    }
+  }
+
+  private tap(c: HubConnection): Tap {
     const capture = new Capture(this.o.env.SAP_DIAG_CAPTURE, `diag-${Date.now()}-${c.id}.bin`);
     let said = false;
     if (capture.warning) this.log(capture.warning);
@@ -473,6 +520,7 @@ export class RouterHub {
         replayable: c.replayable,
         sessions: screens.length,
       };
+      if (!c.decoder) out.unread = true;
       if (session?.system) out.system = session.system;
       if (session?.client) out.client = session.client;
       if (session?.user) out.user = session.user;

@@ -157,29 +157,71 @@ describe("the hub's status", () => {
     expect(c?.decoding).toMatchObject({ lostBytes: 0, losses: 0, snc: false });
   });
 
-  test(`reads at most ${MAX_DECODED} connections at once; one more is relayed, not read; once one closes the next is read`, async () => {
+  test(`reads at most ${MAX_DECODED} connections at once; one more is relayed, not read, said unread; once one closes the next is read`, async () => {
     const sap = await fakeSap();
     const events: string[] = [];
     const hub = await started({ log: (m) => events.push(m) });
     const guis: Socket[] = [];
-    for (let i = 0; i <= MAX_DECODED; i++) guis.push(await logon(hub, sap.port));
+    for (let i = 0; i < MAX_DECODED; i++) guis.push(await logon(hub, sap.port));
+    await until(() => sap.socks.length === MAX_DECODED);
+    const screen = screenMsg("Synthetic Past");
+    for (const s of sap.socks) s.write(screen);
+    // Each gave a screen: none makes room.
+    await until(() => hub.status().filter((c) => c.sessions > 0).length === MAX_DECODED);
+    guis.push(await logon(hub, sap.port));
     await until(() => sap.socks.length === MAX_DECODED + 1);
     const status = hub.status();
     expect(status.filter((c) => c.decoding).length).toBe(MAX_DECODED);
     const last = status.find((c) => c.id === MAX_DECODED);
     expect(last?.decoding).toBeUndefined();
+    expect(last?.unread).toBe(true);
+    expect(status.filter((c) => c.unread).length).toBe(1);
     expect(events).toContain(`connection ${MAX_DECODED} not read for the status: ${MAX_DECODED} connections are read already`);
     // Relayed all the same.
     const back: Buffer[] = [];
     guis[MAX_DECODED]?.on("data", (d: Buffer) => back.push(d));
-    const screen = screenMsg("Synthetic Past");
-    for (const s of sap.socks) s.write(screen);
+    sap.socks[MAX_DECODED]?.write(screen);
     await until(() => Buffer.concat(back).includes(screen));
     guis[0]?.destroy();
     await until(() => hub.openConnections === MAX_DECODED);
     await logon(hub, sap.port);
     await until(() => hub.openConnections === MAX_DECODED + 1);
     expect(hub.status().find((c) => c.id === MAX_DECODED + 1)?.decoding).toBeDefined();
+  });
+
+  test(`${MAX_DECODED} connections held idle do not keep the next one unread: the oldest that gave no screen makes room`, async () => {
+    const sap = await fakeSap();
+    const events: string[] = [];
+    const hub = await started({ log: (m) => events.push(m) });
+    for (let i = 0; i < MAX_DECODED; i++) await logon(hub, sap.port);
+    await until(() => sap.socks.length === MAX_DECODED);
+    await logon(hub, sap.port);
+    await until(() => hub.openConnections === MAX_DECODED + 1);
+    const status = hub.status();
+    expect(status.filter((c) => c.decoding).length).toBe(MAX_DECODED);
+    expect(status.find((c) => c.id === MAX_DECODED)?.decoding).toBeDefined();
+    expect(status.find((c) => c.id === 0)).toMatchObject({ unread: true });
+    expect(status.find((c) => c.id === 0)?.decoding).toBeUndefined();
+    expect(events).toContain(`connection 0 not read for the status any more: no screen from it yet, connection ${MAX_DECODED} is read instead`);
+  });
+
+  test("a connection whose reading could not start gives its place back: it is not held nor counted", async () => {
+    const sap = await fakeSap();
+    const hub = await started();
+    let failing = MAX_DECODED;
+    hub.onChange = () => {
+      if (failing > 0) {
+        failing--;
+        throw new Error("synthetic failure");
+      }
+    };
+    for (let i = 0; i < MAX_DECODED; i++) await logon(hub, sap.port);
+    await until(() => sap.socks.length === MAX_DECODED);
+    // Relayed unread, none held by the hub.
+    expect(hub.openConnections).toBe(0);
+    await logon(hub, sap.port);
+    await until(() => hub.openConnections === 1);
+    expect(hub.status()[0]?.decoding).toBeDefined();
   });
 
   test("an SNC-encrypted connection is relayed, and said as not readable", async () => {
