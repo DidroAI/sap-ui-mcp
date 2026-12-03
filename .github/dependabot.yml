@@ -50,6 +50,9 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # A new action version waits seven days too, as for bun and docker.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: ci
     groups:

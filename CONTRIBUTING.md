@@ -295,8 +295,9 @@ requirements in the README, and a line in `CHANGELOG.md`.
 ## Documentation site
 
 The site is [VitePress](https://vitepress.dev) in `docs/`, with its own
-`package.json` and lockfile. It loads nothing from other sites: no
-analytics, no hosted search, no external fonts.
+`package.json` and lockfile. It loads nothing from other sites (no
+analytics, no hosted search, no external fonts), with one exception: the
+home page embeds the launch video from `youtube-nocookie.com`.
 
 ```sh
 bun run docs:dev     # local preview with live reload
