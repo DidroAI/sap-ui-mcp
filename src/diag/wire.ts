@@ -153,7 +153,8 @@ function frameAt(buf: Buffer, i: number, strict: boolean): Verdict {
     if (have < 4) return "more";
     if (buf.readInt32BE(p) === -1) {
       if (n < OPENING_BLOCK + MESSAGE_HEADER) return "bad";
-      if (have < OPENING_BLOCK + MESSAGE_HEADER + 1) return "more";
+      // Its first item too, when it has one (a frame of the block and a header alone is whole at n).
+      if (have < Math.min(n, OPENING_BLOCK + MESSAGE_HEADER + 1)) return "more";
       if (buf.readUInt32LE(p + 30) !== n - OPENING_BLOCK) return "bad";
       h = p + OPENING_BLOCK;
     }

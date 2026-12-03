@@ -205,6 +205,15 @@ export class Controls {
   private handles = new Map<string, number>();
   /** Verbs of the last call that made controls, until SAP GUI answers with their handles: verb number to shell id. */
   private pending = new Map<number, number>();
+  /**
+   * The value help controls and the grids, in the order they were made, as pairs of shell id and the number it was
+   * made as (madeAs): the last one still held is the one there is (latest). Numbers only, so a control dropped is
+   * not kept by them (nor weighed with the mode); those dropped are passed over then.
+   */
+  private lastMade: { tabs: number[]; grids: number[] } = { tabs: [], grids: [] };
+  /** How many controls were made, and the number each held one was made as. */
+  private made = 0;
+  private madeAs = new WeakMap<ControlState, number>();
 
   constructor(private readonly note: (what: string) => void) {}
 
@@ -233,8 +242,6 @@ export class Controls {
     let lastUrl = "";
     let current: ControlState | undefined;
     let changed = false;
-    // The value help control and the grid made last, looked for once, and again only once controls were made or dropped.
-    let found: { tab?: ControlState; grid?: ControlState } | undefined;
     const resolve = (verb: Verb): ControlState | undefined => {
       const shell = made.get(verb.object) ?? (verb.params[0]?.name === "_OBJECT" ? this.handles.get(verb.params[0].value) : undefined);
       return shell === undefined ? undefined : this.controls.get(shell);
@@ -253,7 +260,9 @@ export class Controls {
         if (c.kind === "grid") c.grid = { columns: [], cells: new Map(), totalRows: 0 };
         if (c.kind === "tree") c.tree = { nodes: new Map(), order: [], expanded: new Set(), allExpanded: false, headers: [] };
         this.controls.set(id, c);
-        found = undefined;
+        this.madeAs.set(c, ++this.made);
+        if (/tabcontrol/i.test(type)) this.remember(this.lastMade.tabs, c);
+        if (c.grid) this.remember(this.lastMade.grids, c);
         if (verb.result) made.set(verb.result, id);
         this.pending.set(index + 1, id);
         current = c;
@@ -272,13 +281,15 @@ export class Controls {
       }
       if (HIT_LIST.has(verb.name)) {
         // The value help control: by its handle, else the one there is.
-        const c = resolve(verb) ?? (found ??= this.latest()).tab;
+        const c = resolve(verb) ?? this.latest(this.lastMade.tabs);
         if (c?.grid) changed = this.hitList(c, verb.name, arg, tables.get(lastUrl), revision, budget) || changed;
         return;
       }
       if (verb.name === "DestroyControl" || verb.name === "DeleteControl") {
-        if (this.controls.delete(Number(arg(0)))) {
-          found = undefined;
+        // What hangs in it goes with it.
+        const id = Number(arg(0));
+        if (this.controls.has(id)) {
+          this.dropTree(id, budget);
           changed = true;
         }
         return;
@@ -302,7 +313,7 @@ export class Controls {
           // A packet inserted again goes last: its cells are written once, where it was inserted last.
           dp.urls.delete(lastUrl);
           dp.urls.add(lastUrl);
-        } else this.loosePacket((found ??= this.latest()).grid, tables.get(lastUrl), revision, budget);
+        } else this.loosePacket(this.latest(this.lastMade.grids), tables.get(lastUrl), revision, budget);
         return;
       }
       if (verb.name === "AssignDataObjToShell") {
@@ -358,14 +369,34 @@ export class Controls {
     return changed;
   }
 
-  /** The value help control there is (the last one made), and the grid made last. */
-  private latest(): { tab?: ControlState; grid?: ControlState } {
-    const out: { tab?: ControlState; grid?: ControlState } = {};
-    for (const c of this.controls.values()) {
-      if (/tabcontrol/i.test(c.type)) out.tab = c;
-      if (c.grid) out.grid = c;
+  /** The control held under shell `id` if it is the one made as `n`. */
+  private heldAs(id: number, n: number): ControlState | undefined {
+    const c = this.controls.get(id);
+    return c && this.madeAs.get(c) === n ? c : undefined;
+  }
+
+  /** The last control of `made` still held: those dropped since are let go on the way. */
+  private latest(made: number[]): ControlState | undefined {
+    while (made.length >= 2) {
+      const c = this.heldAs(made[made.length - 2]!, made[made.length - 1]!);
+      if (c) return c;
+      made.length -= 2;
     }
-    return out;
+    return undefined;
+  }
+
+  /** Adds a control made to `made`; when most there were dropped, those go (each visited once for every one added). */
+  private remember(made: number[], c: ControlState): void {
+    made.push(c.id, this.madeAs.get(c)!);
+    if (made.length > 2 * (2 * this.controls.size + 64)) {
+      let to = 0;
+      for (let at = 0; at < made.length; at += 2) {
+        if (!this.heldAs(made[at]!, made[at + 1]!)) continue;
+        made[to++] = made[at]!;
+        made[to++] = made[at + 1]!;
+      }
+      made.length = to;
+    }
   }
 
   /**

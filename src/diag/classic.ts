@@ -18,7 +18,7 @@
  * in the notes.
  */
 import { Budget, OVER } from "./budget.js";
-import type { DiagArea, DiagContainer, DiagElement, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTabstrip } from "./screen.js";
+import type { DiagArea, DiagContainer, DiagElement, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTableRow, DiagTabstrip } from "./screen.js";
 import { bagTooltip, clean, cstringAt, cstrings, decode, iconText, keep, keyName } from "./text.js";
 import { type DiagItem, hasId, ID, ITEM, itemKey, UNREAD_IDS } from "./wire.js";
 
@@ -58,6 +58,11 @@ const FIELDS = new Set<number>([EL.inputField, EL.outputField, EL.label]);
 
 /** The most characters kept of a tab's id (SAP names screen elements with at most 132): the open tab's id is kept where heft does not see it. */
 const MAX_ID = 132;
+/** The most areas nested in one another (the captures nest at most 5): past it what they hold is not read. Each element, tabstrip and table holds the names of its chain. */
+export const MAX_DEPTH = 32;
+
+/** A place on the screen, as a key. */
+const place = (row: number, col: number): string => `${row},${col}`;
 
 interface Level extends DiagArea {
   kind: "subscreen" | "tabstrip" | "page" | "table" | "control" | "block";
@@ -162,6 +167,8 @@ interface TableBuild {
   refs: Map<number, { etype: number; attr: number }[]>;
   /** The description sent last, for a row that names none. */
   lastRefs?: { etype: number; attr: number }[];
+  /** For a row with no description at all: every column a read-only field. Made once (its columns were taken from the budget with the table). */
+  plain?: { etype: number; attr: number }[];
   /** The row about to come: its line on show (1-based) and the id of its cell description. */
   line?: { index: number; refs: number };
   /** The first line on show (0-based), from the table's scrolling item. */
@@ -181,6 +188,13 @@ export class ClassicState {
 
   private cur: WindowState | undefined;
   private path: Level[] = [];
+  /** Areas past MAX_DEPTH, not followed: what they hold is not read until the chain is emptied. */
+  private deep = 0;
+  /** The names of the chain, shared by what is placed in it until it changes. */
+  private named: string[] | undefined;
+  /** A number for each chain of names met since the last window start (chainKey), by names array and by the names joined. */
+  private keys = new WeakMap<string[], number>();
+  private chains = new Map<string, number>();
   private last: DiagElement | undefined;
   private build: TableBuild | undefined;
   /** The windows as they were before the last window start: a popup sent again as an update finds itself there. */
@@ -189,6 +203,17 @@ export class ClassicState {
   private carried = new Set<unknown>();
   /** The row of its container's origin each element was laid out with: a container that scrolls on its own moves it. */
   private origins = new WeakMap<DiagElement, number>();
+  /** Carried elements sent anew: they stay in the window's list, skipped, until it is settled (settle). */
+  private replaced = new Set<DiagElement>();
+  /**
+   * Lookups over what a window holds, made when first needed in a message (visiting what they cover, from its
+   * budget) and dropped after it: the elements by place, the carried ones by chain and origin row, the rows of
+   * the list by row, the names of the control areas. Without them each item would visit all a window holds.
+   */
+  private placed: { of: DiagElement[]; at: Map<string, DiagElement[]> } | undefined;
+  private moving: Map<number, Map<number, DiagElement[]>> | undefined;
+  private listRows: { of: DiagListRow[]; at: Map<number, DiagListRow> } | undefined;
+  private containerNames: { of: DiagContainer[]; names: Set<string> } | undefined;
   private listPos: { row: number; col: number } | undefined;
   /** The list format item before the next list text says it is a frame (line-drawing codes). */
   private listFrame = false;
@@ -243,20 +268,108 @@ export class ClassicState {
     return { row, col, top, left, bottom, right };
   }
 
+  /** The names of the chain: one array for all that is placed in it while it stays the same. */
   private names(): string[] {
-    return this.path.map((l) => l.name).filter(Boolean);
+    this.named ??= this.path.map((l) => l.name).filter(Boolean);
+    return this.named;
+  }
+
+  /**
+   * The chain of names `path` as a number, the same for the same names: joined once for each names array, the
+   * join taken from the budget. Undefined when it is spent.
+   */
+  private chainKey(path: string[], what: string): number | undefined {
+    let key = this.keys.get(path);
+    if (key !== undefined) return key;
+    let length = path.length;
+    for (const name of path) length += name.length;
+    if (!this.take(Math.ceil(length / 64), what)) return undefined;
+    const joined = path.join(">");
+    key = this.chains.get(joined);
+    if (key === undefined) this.chains.set(joined, (key = this.chains.size));
+    this.keys.set(path, key);
+    return key;
+  }
+
+  /** An area more in the chain; past MAX_DEPTH it is counted, not followed. */
+  private enter(level: Level): void {
+    if (this.deep || this.path.length >= MAX_DEPTH) {
+      if (!this.deep++) this.note(`areas nested more than ${MAX_DEPTH} deep: what they hold not read`);
+    } else {
+      this.path.push(level);
+      this.named = undefined;
+    }
+  }
+
+  /** The chain is emptied. */
+  private leave(): void {
+    this.path = [];
+    this.deep = 0;
+    this.named = undefined;
   }
 
   /** Applies the items of one message, or of an inner stream, in order. RFC items are the caller's. */
   apply(items: DiagItem[], budget = new Budget()): void {
     this.budget = budget;
-    for (const it of items) {
-      try {
-        this.item(it);
-      } catch (e) {
-        this.note(`item ${itemKey(it)} not read: ${e instanceof Error ? e.message : String(e)}`);
+    try {
+      for (const it of items) {
+        try {
+          this.item(it);
+        } catch (e) {
+          this.note(`item ${itemKey(it)} not read: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+    } finally {
+      this.unlook();
+    }
+  }
+
+  /** Drops the lookups made for the message. */
+  private unlook(): void {
+    this.placed = undefined;
+    this.listRows = undefined;
+    this.containerNames = undefined;
+  }
+
+  /** Takes the carried elements sent anew out of the window's list: before it is given out. */
+  settle(): void {
+    if (!this.replaced.size) return;
+    const w = this.cur;
+    if (w) w.elements = w.elements.filter((x) => !this.replaced.has(x));
+    this.replaced.clear();
+    this.placed = undefined;
+  }
+
+  /** The elements of `w` by place (each visited once, from the budget); undefined when the budget is spent. */
+  private places(w: WindowState, what: string): Map<string, DiagElement[]> | undefined {
+    if (this.placed?.of === w.elements) return this.placed.at;
+    if (!this.take(w.elements.length, what)) return undefined;
+    const at = new Map<string, DiagElement[]>();
+    for (const e of w.elements) {
+      if (this.replaced.has(e)) continue;
+      const k = place(e.row, e.col);
+      const list = at.get(k);
+      if (list) list.push(e);
+      else at.set(k, [e]);
+    }
+    this.placed = { of: w.elements, at };
+    return at;
+  }
+
+  /** The first element of `w` at a place that `ok` takes; those visited are taken from the budget. Null when the budget is spent. */
+  private elementAt(w: WindowState, row: number, col: number, ok: (e: DiagElement) => boolean, what: string): DiagElement | undefined | null {
+    const at = this.places(w, what);
+    if (!at) return null;
+    let visited = 0;
+    let found: DiagElement | undefined;
+    for (const e of at.get(place(row, col)) ?? []) {
+      visited++;
+      if (ok(e)) {
+        found = e;
+        break;
       }
     }
+    return this.take(visited, what) ? found : null;
   }
 
   /**
@@ -269,22 +382,28 @@ export class ClassicState {
     const w = this.windows[this.windows.length - 1];
     const sent: SentCell[] = [];
     if (!w) return sent;
-    const path = this.path;
-    this.path = [];
+    const { path, deep } = this;
+    this.leave();
     try {
       for (const it of items) {
         if (!hasId(it.type)) continue;
         if (it.id === ID.area) {
-          if (it.sid === 0x01) this.path = [];
+          if (it.sid === 0x01) this.leave();
           const kind = LEVELS.get(it.sid);
-          if (kind && it.value.length >= 9) this.path.push({ kind, name: "", row: it.value.readUInt16BE(1), col: it.value.readUInt16BE(3), width: it.value.readUInt16BE(5), height: it.value.readUInt16BE(7) });
-        } else if (it.id === ID.screen && it.sid === 0x02) this.clientElements(w, it.value);
-        else if (it.id === ID.screen && it.sid === 0x09) sent.push(...this.clientCells(w, it.value));
+          if (kind && it.value.length >= 9) this.enter({ kind, name: "", row: it.value.readUInt16BE(1), col: it.value.readUInt16BE(3), width: it.value.readUInt16BE(5), height: it.value.readUInt16BE(7) });
+        } else if (this.deep) continue;
+        else if (it.id === ID.screen && it.sid === 0x02) this.clientElements(w, it.value);
+        else if (it.id === ID.screen && it.sid === 0x09) {
+          for (const c of this.clientCells(w, it.value)) sent.push(c);
+        }
       }
     } catch (e) {
       this.note(`values from SAP GUI not read: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       this.path = path;
+      this.deep = deep;
+      this.named = undefined;
+      this.unlook();
     }
     return sent;
   }
@@ -295,10 +414,13 @@ export class ClassicState {
    */
   private clientCells(w: WindowState, v: Buffer): SentCell[] {
     const o = this.origin();
-    const table = w.tables.find((t) => t.row === o.row && t.col === o.col) ?? (w.tables.length === 1 ? w.tables[0] : undefined);
     const out: SentCell[] = [];
-    if (!table) return out;
+    if (!this.take(w.tables.length, "cells SAP GUI sent")) return out;
+    const table = w.tables.find((t) => t.row === o.row && t.col === o.col) ?? (w.tables.length === 1 ? w.tables[0] : undefined);
+    if (!table || !this.take(table.rows.length, "cells SAP GUI sent")) return out;
     const first = table.rows[0]?.index ?? 0;
+    const rows = new Map<number, DiagTableRow>();
+    for (const r of table.rows) if (!rows.has(r.index)) rows.set(r.index, r);
     for (let i = 0; i + 5 <= v.length; ) {
       const line = v.readUInt16BE(i);
       const column = v.readUInt16BE(i + 2) - 1;
@@ -311,7 +433,7 @@ export class ClassicState {
       const text = keep(clean(this.text(v.subarray(start, j))).trim());
       const index = first + line - 1;
       out.push({ table: table.name, index, column, text });
-      const cell = table.rows.find((r) => r.index === index)?.cells[column];
+      const cell = rows.get(index)?.cells[column];
       if (cell && cell.kind !== "checkbox" && cell.kind !== "radio") cell.text = text;
     }
     return out;
@@ -329,7 +451,8 @@ export class ClassicState {
       if ((etype !== EL.inputField && etype !== EL.outputField) || body.length < 6) continue;
       const row = o.row + a.readUInt16BE(8);
       const col = o.col + a.readUInt16BE(10);
-      const e = w.elements.find((x) => x.kind === "field" && x.input && !x.hidden && x.row === row && x.col === col);
+      const e = this.elementAt(w, row, col, (x) => x.kind === "field" && x.input && !x.hidden, "values from SAP GUI");
+      if (e === null) return;
       if (e) e.text = keep(clean(this.text(body.subarray(6, 6 + (body[2] ?? 0)))).trim());
     }
   }
@@ -400,6 +523,9 @@ export class ClassicState {
     const cols = v[15] ?? 0;
     if (!rows && !cols) return;
     const index = v[7] ?? 0;
+    // The windows below it it names without sending them are made empty.
+    if (!this.take(1 + Math.max(0, index - this.windows.length), "window")) return;
+    this.settle();
     const w = newWindow(index);
     w.modal = ((v[6] ?? 0) & 0x10) !== 0 || index > 0;
     w.windowSize = { rows, cols };
@@ -420,8 +546,19 @@ export class ClassicState {
     // error on the screen: the input fields and the message, not the labels, frames and buttons). What is not
     // sent again stays as it was. Seen in a capture: VA03's first screen after "not in the database".
     this.carried = new Set();
+    this.moving = undefined;
+    this.keys = new WeakMap();
+    this.chains.clear();
     // Byte 6 without 0x01 on a popup (0x10): the same, for the popup (XD01's initial popup after SAP GUI's type-ahead call).
-    if (((v[6] ?? 0) & 0x01) === 0 && before && (index === 0 || ((v[6] ?? 0) & 0x10) !== 0) && before.program && (index === 0 || before.modal)) {
+    // What is kept is copied: from the budget.
+    if (
+      ((v[6] ?? 0) & 0x01) === 0 &&
+      before &&
+      (index === 0 || ((v[6] ?? 0) & 0x10) !== 0) &&
+      before.program &&
+      (index === 0 || before.modal) &&
+      this.take(before.elements.length + before.tabstrips.length + before.tables.length + before.containers.length, "what an update keeps of its window")
+    ) {
       w.program = before.program;
       w.dynpro = before.dynpro;
       w.title = before.title;
@@ -438,7 +575,7 @@ export class ClassicState {
     while (this.windows.length < index) this.windows.push(newWindow(this.windows.length));
     this.windows[index] = w;
     this.cur = w;
-    this.path = [];
+    this.leave();
     this.last = undefined;
     this.build = undefined;
     this.scrollOf = undefined;
@@ -497,8 +634,8 @@ export class ClassicState {
       case 0x23: {
         // uint32 code page, a byte, then its number and name as strings: "4110", "utf-8".
         const parts = cstrings(v.subarray(5), false);
-        this.session.codepage = keep(parts[1] || parts[0] || String(v.readUInt32BE(0)));
         const number = v.length >= 4 ? v.readUInt32BE(0) : 4110;
+        this.session.codepage = keep(parts[1] || parts[0] || String(number));
         this.utf8 = number === 4110;
         if (number === 4102 || number === 4103) this.note(`code page ${number} (UTF-16): texts are read as UTF-8, unverified`);
         return;
@@ -553,6 +690,7 @@ export class ClassicState {
       case 0x06: {
         // Eight uint32 and a byte: rows, columns (twice), first row, first column, visible rows, visible columns.
         const level = this.path[this.path.length - 1];
+        if (this.deep) return;
         if (!level) this.win().scroll = { rows: i32(0), cols: i32(1), firstRow: i32(4), firstCol: i32(5), visibleRows: i32(6), visibleCols: i32(7) };
         else {
           // A subscreen or tab page larger than its area scrolls on its own.
@@ -594,10 +732,19 @@ export class ClassicState {
     if (!it.text && !it.icon) return;
     let row: DiagListRow | undefined = w.list.rows[w.list.rows.length - 1];
     if (!row || row.row !== pos.row) {
-      row = w.list.rows.find((r) => r.row === pos.row);
+      const rows = w.list.rows;
+      if (this.listRows?.of !== rows) {
+        // The rows by row, each visited once.
+        if (!this.take(rows.length, "list text")) return;
+        const at = new Map<number, DiagListRow>();
+        for (const r of rows) if (!at.has(r.row)) at.set(r.row, r);
+        this.listRows = { of: rows, at };
+      }
+      row = this.listRows.at.get(pos.row);
       if (!row) {
         row = { row: pos.row, cells: [] };
-        w.list.rows.push(row);
+        rows.push(row);
+        this.listRows.at.set(pos.row, row);
       }
     }
     row.cells.push({ col: pos.col, text: keep(it.text), width: this.listWidth || raw.length, ...(it.tooltip ? { tooltip: keep(it.tooltip) } : {}), ...(it.icon ? { icon: keep(it.icon) } : {}) });
@@ -632,15 +779,32 @@ export class ClassicState {
     this.chromeSent.set(w, this.revision);
     if (sid === 0x01 || sid === 0x02) {
       if (sid === 0x01) w.menus = [];
+      // Per menu level, its first entry of each number: made when first needed, each entry visited once.
+      const firsts = new Map<DiagMenuEntry[], Map<number, DiagMenuEntry>>();
+      const first = (level: DiagMenuEntry[]): Map<number, DiagMenuEntry> | undefined => {
+        let at = firsts.get(level);
+        if (at) return at;
+        if (!this.take(level.length, "menu entries")) return undefined;
+        at = new Map();
+        for (const m of level) {
+          const n = m.path[m.path.length - 1] ?? 0;
+          if (!at.has(n)) at.set(n, m);
+        }
+        firsts.set(level, at);
+        return at;
+      };
       for (const e of entries) {
         const node: DiagMenuEntry = { path: e.path, text: keep(e.text), accelerator: keep(e.accel), enabled: (e.flags & 0x02) !== 0, separator: (e.flags & 0x08) !== 0, children: [], ...((e.flags & 0x10) !== 0 && sid === 0x02 ? { vkey: e.vkey } : {}) };
         let level = w.menus;
         for (const p of e.path.slice(0, -1)) {
-          const parent = level.find((m) => m.path[m.path.length - 1] === p);
+          const parent = first(level)?.get(p);
           if (!parent) break;
           level = parent.children;
         }
         level.push(node);
+        const at = firsts.get(level);
+        const n = node.path[node.path.length - 1] ?? 0;
+        if (at && !at.has(n)) at.set(n, node);
       }
       return;
     }
@@ -663,29 +827,43 @@ export class ClassicState {
    */
   private area(sid: number, v: Buffer): void {
     if (sid === 0x01) {
-      this.path = [];
+      this.leave();
       this.build = undefined;
       return;
     }
     if (sid === 0x06) {
       const level = this.path[this.path.length - 1];
-      if (!level) return;
+      if (!level || this.deep) return;
       const [name = "", program = "", dynpro = ""] = cstrings(v, this.utf8);
       level.name = keep(level.kind === "subscreen" && program ? `${name}:${program}:${dynpro}` : name);
+      this.named = undefined;
       if (level.kind === "control") {
         const o = this.origin();
         const w = this.win();
-        if (!w.containers.some((c) => c.name === name)) w.containers.push({ name: level.name, row: o.row, col: o.col, width: level.width, height: level.height, path: this.names().slice(0, -1) });
+        if (this.containerNames?.of !== w.containers) {
+          if (!this.take(w.containers.length, "control areas")) return;
+          this.containerNames = { of: w.containers, names: new Set(w.containers.map((c) => c.name)) };
+        }
+        const names = this.containerNames.names;
+        if (!names.has(name) && this.take(1, "control areas")) {
+          w.containers.push({ name: level.name, row: o.row, col: o.col, width: level.width, height: level.height, path: this.names().slice(0, -1) });
+          names.add(level.name);
+        }
       }
       return;
     }
     const kind = LEVELS.get(sid);
     if (!kind || v.length < 9) return;
-    this.path.push({ kind, name: "", row: v.readUInt16BE(1), col: v.readUInt16BE(3), width: v.readUInt16BE(5), height: v.readUInt16BE(7) });
+    this.enter({ kind, name: "", row: v.readUInt16BE(1), col: v.readUInt16BE(3), width: v.readUInt16BE(5), height: v.readUInt16BE(7) });
   }
 
   /** Screen element items, by sub-id. */
   private screenItem(sid: number, v: Buffer): void {
+    // In areas nested too deep: neither elements, tabstrips nor tables (the note was given).
+    if (this.deep && (sid === 0x02 || sid === 0x10 || sid === 0x0f || sid === 0x0e)) {
+      if (sid === 0x0e) this.build = undefined;
+      return;
+    }
     switch (sid) {
       case 0x02:
         return this.elementList(v, false);
@@ -696,19 +874,19 @@ export class ClassicState {
       case 0x0e:
         return this.tableHeader(v);
       case 0x0d: {
+        // Column i is columns[i]: as many visited as the item names.
         const names = cstrings(v, this.utf8);
-        this.build?.table.columns.forEach((c) => {
-          const name = names[c.index];
-          if (name !== undefined) c.name = keep(name);
-        });
+        const columns = this.build?.table.columns ?? [];
+        for (let i = 0; i < Math.min(names.length, columns.length); i++) (columns[i] as DiagTable["columns"][number]).name = keep(names[i] as string);
         return;
       }
       case 0x15: {
         const bags = cstrings(v, this.utf8);
-        this.build?.table.columns.forEach((c) => {
-          const tip = bagTooltip(bags[c.index] ?? "");
-          if (tip) c.tooltip = keep(tip);
-        });
+        const columns = this.build?.table.columns ?? [];
+        for (let i = 0; i < Math.min(bags.length, columns.length); i++) {
+          const tip = bagTooltip(bags[i] as string);
+          if (tip) (columns[i] as DiagTable["columns"][number]).tooltip = keep(tip);
+        }
         return;
       }
       case 0x11: {
@@ -733,7 +911,7 @@ export class ClassicState {
           const row = v.readUInt16BE(1);
           const col = v.readUInt16BE(3);
           const w = this.win();
-          const el = w.elements.find((e) => e.row === row && e.col === col && e.kind !== "label" && e.kind !== "group");
+          const el = this.elementAt(w, row, col, (e) => e.kind !== "label" && e.kind !== "group", "focus");
           if (el) w.focus = { row, col, ...(el.name ? { name: el.name } : {}) };
         }
         return;
@@ -772,25 +950,23 @@ export class ClassicState {
     const path = this.names();
     // An update after a container scrolled on its own (XD01's address tab): what is kept of it moves with it.
     if (this.carried.size) {
-      const key = path.join(">");
-      for (const x of w.elements) {
-        const was = this.origins.get(x);
-        if (!this.carried.has(x) || was === undefined || was === o.row || x.path.join(">") !== key) continue;
-        x.row += o.row - was;
-        this.origins.set(x, o.row);
-        const out = x.row < o.top || x.row >= o.bottom || x.col < o.left || x.col >= o.right;
-        if (out) x.scrolledOut = true;
-        else delete x.scrolledOut;
-      }
+      const key = this.chainKey(path, "element list");
+      if (key === undefined || !this.moveCarried(w, o, key)) return;
     }
     let strip = tabs ? w.tabstrips[w.tabstrips.length - 1] : undefined;
     if (tabs && (!strip || this.carried.has(strip))) {
       strip = this.newTabstrip();
-      this.pushTabstrip(w, strip);
+      if (!this.pushTabstrip(w, strip)) return;
     }
     if (strip && this.tabsKept.has(strip)) {
       strip.tabs = [];
       this.tabsKept.delete(strip);
+    }
+    // Where the next tab starts: after the tabs before it, each its text and 3 more.
+    let before = 0;
+    if (strip) {
+      if (!this.take(strip.tabs.length, "element list")) return;
+      for (const t of strip.tabs) before += t.text.length + 3;
     }
     let lastTab: DiagTab | undefined;
     let i = 0;
@@ -824,13 +1000,17 @@ export class ClassicState {
       }
       if (etype === EL.tab && strip) {
         // Width, height and one more byte, then where the function code, the text and the tab's id start, counted from the element's first byte.
+        if (body.length < 9) {
+          this.note("tab breaks off");
+          continue;
+        }
         const fcodeAt = body.readUInt16BE(3);
         const textAt = body.readUInt16BE(5);
         const idAt = body.readUInt16BE(7);
         const it = iconText(clean(cstringAt(a, textAt, this.utf8, fcodeAt > textAt ? fcodeAt : a.length)));
-        const before = strip.tabs.reduce((sum, t) => sum + t.text.length + 3, 0);
         lastTab = { id: keep(cstringAt(a, idAt, this.utf8), MAX_ID), name: "", text: keep(it.text), fcode: keep(cstringAt(a, fcodeAt, this.utf8).replace(/^=/, "")), active: (flags & 0x40) !== 0, index: strip.tabs.length, row: strip.row, col: strip.col + 1 + before, ...(it.icon ? { icon: keep(it.icon) } : {}), ...(it.tooltip ? { tooltip: keep(it.tooltip) } : {}) };
         strip.tabs.push(lastTab);
+        before += lastTab.text.length + 3;
         this.last = undefined;
         continue;
       }
@@ -843,8 +1023,11 @@ export class ClassicState {
       // Its texts are parts of the element's bytes, made into texts of their own to be kept.
       for (const [k, x] of Object.entries(el)) if (typeof x === "string") (el as unknown as Record<string, string>)[k] = keep(x);
       if (this.carried.size) {
-        const at = w.elements.findIndex((x) => this.carried.has(x) && x.row === el.row && x.col === el.col);
-        const old = w.elements[at];
+        // The carried elements came before the others: one at the place is the first there.
+        const places = this.places(w, "element list");
+        if (!places) break;
+        const first = places.get(place(el.row, el.col))?.[0];
+        const old = first && this.carried.has(first) ? first : undefined;
         // In an update a label comes with no text (00 00 00 00 00 00): it keeps the text it had. So does a field
         // sent without its text (its length 0, the width given): SAP GUI keeps showing what it held (FB50 closes
         // its header fields after a warning and sends them so).
@@ -854,12 +1037,68 @@ export class ClassicState {
           if (old.icon) el.icon = old.icon;
           if (old.tooltip) el.tooltip = old.tooltip;
         }
-        if (at >= 0) w.elements.splice(at, 1);
+        // It leaves the list when the window is settled; at once from the places.
+        if (old) {
+          this.replaced.add(old);
+          places.get(place(old.row, old.col))?.shift();
+        }
       }
       w.elements.push(el);
+      if (this.placed?.of === w.elements) {
+        const k = place(el.row, el.col);
+        const here = this.placed.at.get(k);
+        if (here) here.push(el);
+        else this.placed.at.set(k, [el]);
+      }
       this.last = el;
     }
     if (strip) this.markActiveTab(strip);
+  }
+
+  /**
+   * In an update, moves the carried elements of the chain `key` laid out at another origin row to the one of
+   * now. They are grouped by chain and origin row when first needed (each visited once); each one moved is
+   * taken from the budget. False when the budget is spent.
+   */
+  private moveCarried(w: WindowState, o: ReturnType<ClassicState["origin"]>, key: number): boolean {
+    if (!this.moving) {
+      if (!this.take(w.elements.length, "element list")) return false;
+      const moving = new Map<number, Map<number, DiagElement[]>>();
+      for (const x of w.elements) {
+        const was = this.origins.get(x);
+        if (!this.carried.has(x) || this.replaced.has(x) || was === undefined) continue;
+        const k = this.chainKey(x.path, "element list");
+        if (k === undefined) return false;
+        let rows = moving.get(k);
+        if (!rows) moving.set(k, (rows = new Map()));
+        const list = rows.get(was);
+        if (list) list.push(x);
+        else rows.set(was, [x]);
+      }
+      this.moving = moving;
+    }
+    const rows = this.moving.get(key);
+    if (!rows) return true;
+    let here = rows.get(o.row);
+    for (const [was, list] of rows) {
+      if (was === o.row) continue;
+      if (!this.take(list.length, "element list")) return false;
+      rows.delete(was);
+      here ??= [];
+      for (const x of list) {
+        if (this.replaced.has(x)) continue;
+        x.row += o.row - was;
+        this.origins.set(x, o.row);
+        const out = x.row < o.top || x.row >= o.bottom || x.col < o.left || x.col >= o.right;
+        if (out) x.scrolledOut = true;
+        else delete x.scrolledOut;
+        here.push(x);
+      }
+      // Their places changed.
+      this.placed = undefined;
+    }
+    if (here) rows.set(o.row, here);
+    return true;
   }
 
   /** The body of one element, by its type. */
@@ -893,7 +1132,7 @@ export class ClassicState {
       if (!el.width) el.width = raw.length;
       return;
     }
-    if (etype === EL.button) {
+    if (etype === EL.button && body.length >= 6) {
       // Width, height, then where the function code and the text start, counted from the element's first byte:
       // 08 01 00 1c 00 13 "Save    " 00 "=SAVE" 00 is an 8-wide button "Save" with function code SAVE.
       const fcodeAt = body.readUInt16BE(2);
@@ -907,7 +1146,7 @@ export class ClassicState {
       el.fcode = cstringAt(a, fcodeAt, this.utf8).replace(/^=/, "");
       return;
     }
-    if (etype === EL.box) {
+    if (etype === EL.box && body.length >= 4) {
       // Height and width (2 bytes each), then the title: 00 05 00 3c "Organizational Data".
       el.kind = "group";
       el.height = body.readUInt16BE(0);
@@ -949,10 +1188,10 @@ export class ClassicState {
       el.width = el.key.length;
       return;
     }
-    // A type not seen in the captures: the readable text, nothing more.
+    // A type not seen in the captures (or a button or box too short for its type): the readable text, nothing more.
     el.text = iconText(this.text(body).replace(/[\x00-\x1f]+/g, " ").trim()).text;
     el.width = el.text.length;
-    this.note(`element type ${etype}`);
+    this.note(etype === EL.button || etype === EL.box ? `element type ${etype} breaks off` : `element type ${etype}`);
   }
 
   /** The screen is another one after all: nothing of the last one stays. */
@@ -963,6 +1202,10 @@ export class ClassicState {
     w.containers = [];
     delete w.list;
     this.carried.clear();
+    this.replaced.clear();
+    this.moving = undefined;
+    this.keys = new WeakMap();
+    this.chains.clear();
   }
 
   private newTabstrip(): DiagTabstrip {
@@ -995,10 +1238,12 @@ export class ClassicState {
    * its description without its tab buttons (FB50 after a warning): it keeps the tabs it had, until a tab
    * list comes for it.
    */
-  private pushTabstrip(w: WindowState, strip: DiagTabstrip): void {
+  private pushTabstrip(w: WindowState, strip: DiagTabstrip): boolean {
+    // It, and in an update the tabstrips it is looked for among.
+    if (!this.take(1 + (this.carried.size ? w.tabstrips.length : 0), "tabstrip")) return false;
     if (this.carried.size) {
       const old = w.tabstrips.find((x) => this.carried.has(x) && x.name === strip.name);
-      if (old && !strip.tabs.length && old.tabs.length) {
+      if (old && !strip.tabs.length && old.tabs.length && this.take(old.tabs.length, "tabstrip")) {
         strip.tabs = old.tabs.map((t) => ({ ...t }));
         this.tabsKept.add(strip);
         this.markActiveTab(strip);
@@ -1006,6 +1251,7 @@ export class ClassicState {
       w.tabstrips = w.tabstrips.filter((x) => !(this.carried.has(x) && x.name === strip.name));
     }
     w.tabstrips.push(strip);
+    return true;
   }
 
   /** Tabstrips whose tabs were kept from the last sending: a tab list for them replaces those tabs. */
@@ -1015,7 +1261,7 @@ export class ClassicState {
 
   private markActiveTab(strip: DiagTabstrip): void {
     const id = this.activeTab.get(strip);
-    if (id && strip.tabs.some((t) => t.id === id)) for (const t of strip.tabs) t.active = t.id === id;
+    if (id && this.take(strip.tabs.length, "tabstrip") && strip.tabs.some((t) => t.id === id)) for (const t of strip.tabs) t.active = t.id === id;
     // The open page comes after the tabs: its area is taken when it does.
   }
 
@@ -1034,8 +1280,9 @@ export class ClassicState {
     const level = this.path[this.path.length - 1];
     const u16 = (at: number) => (at + 2 <= v.length ? v.readUInt16BE(at) : 0);
     const count = u16(11);
-    // Up to 65,535 columns, each made again in every row: a few bytes could ask for millions of cells.
-    if (!this.take(count, "table control")) {
+    // Up to 65,535 columns, each made again in every row: a few bytes could ask for millions of cells. In an
+    // update, the tables it is looked for among too.
+    if (!this.take(1 + count + (this.carried.size ? w.tables.length : 0), "table control")) {
       // Its rows are not read either.
       this.build = undefined;
       return;
@@ -1083,8 +1330,12 @@ export class ClassicState {
   private tableRow(v: Buffer): void {
     const b = this.build;
     if (!b) return;
-    const refs = (b.line ? b.refs.get(b.line.refs) : undefined) ?? b.lastRefs ?? b.table.columns.map(() => ({ etype: EL.inputField, attr: BIT.readOnly }));
-    if (!this.take(refs.length, `table ${b.table.name}: a row`)) return;
+    const refs = (b.line ? b.refs.get(b.line.refs) : undefined) ?? b.lastRefs ?? (b.plain ??= b.table.columns.map(() => ({ etype: EL.inputField, attr: BIT.readOnly })));
+    if (!this.take(refs.length, `table ${b.table.name}: rows`)) {
+      // Nor the rows after it.
+      this.build = undefined;
+      return;
+    }
     const tokens = this.text(v).split("\0");
     const cells: DiagTableCell[] = [];
     let t = 0;
