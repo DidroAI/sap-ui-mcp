@@ -300,6 +300,10 @@ change the tools or the view format.
 - First-run instructions explain client approval behavior and how to
   preserve unsaved work when opening a transaction.
 - The Linux Node 24 CI check runs the browser tests against Chromium.
+- Extension 0.4.3: on first run, the first system's password field stayed
+  off when the helper was installed after the extension (the usual order:
+  extension from the store, then `setup --extension`). An open form now
+  follows the helper, and the field opens up within seconds.
 
 ### Changed
 
@@ -410,15 +414,6 @@ change the tools or the view format.
   text; an icon with a quick info shows the text. 17% fewer characters over
   the screens of two captured runs (46% on Easy Access). The full view and a
   look by id keep everything.
-
-## Unreleased
-
-### Fixed
-
-- Extension 0.4.3: on first run, the first system's password field stayed
-  off when the helper was installed after the extension (the usual order:
-  extension from the store, then `setup --extension`). An open form now
-  follows the helper, and the field opens up within seconds.
 
 ## 0.4.1 (2026-11-26)
 
