@@ -18,7 +18,8 @@
  * With `decode`, the hub reads every connection itself too, for its status:
  * what SAP system and user, how many sessions, and whether the reading went
  * well (lost bytes, what was not read, SNC). That reading never delays the
- * relay: it runs after the bytes went on.
+ * relay: it runs after the bytes went on. It reads at most MAX_DECODED
+ * connections at once.
  */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -33,6 +34,12 @@ import { type RouterOptions, startRouter, type Tap } from "./router.js";
 export const HISTORY_LIMIT = 64 << 20;
 /** The most router messages kept. */
 export const KEPT_EVENTS = 5;
+/**
+ * The most connections the hub reads for its status at once. Each decoder holds up to about 100 MB (decoder.ts
+ * MAX_HELD, the RFC pieces and a frame) whatever its traffic; any local process may open connections through the
+ * router. Those past it are relayed and given to subscribers as usual, only not read by the hub.
+ */
+export const MAX_DECODED = 16;
 
 /** Said whenever a capture is on: the files hold the logon. */
 export const CAPTURE_WARNING = "SAP_DIAG_CAPTURE is on: its files hold the raw SAP traffic, including the logon (user and password). Keep them private, delete them when done, and unset SAP_DIAG_CAPTURE.";
@@ -288,6 +295,8 @@ export class RouterHub {
   private draining: ReturnType<typeof setImmediate> | undefined;
   private stopped = false;
   private readonly limit: number;
+  /** Open connections the hub reads (MAX_DECODED). */
+  private decoding = 0;
 
   constructor(private readonly o: HubOptions) {
     this.limit = o.historyLimit ?? HISTORY_LIMIT;
@@ -350,7 +359,10 @@ export class RouterHub {
   }
 
   private connection(target: { host: string; service: string }): Tap {
-    const c = new HubConnection(this.next++, { host: target.host, service: target.service }, Date.now(), !!this.o.decode);
+    const decode = !!this.o.decode && this.decoding < MAX_DECODED;
+    if (decode) this.decoding++;
+    else if (this.o.decode) this.log(`connection ${this.next} not read for the status: ${MAX_DECODED} connections are read already`);
+    const c = new HubConnection(this.next++, { host: target.host, service: target.service }, Date.now(), decode);
     this.conns.set(c.id, c);
     const capture = new Capture(this.o.env.SAP_DIAG_CAPTURE, `diag-${Date.now()}-${c.id}.bin`);
     let said = false;
@@ -381,6 +393,7 @@ export class RouterHub {
       close: () => {
         if (!c.open) return;
         c.open = false;
+        if (c.decoder) this.decoding--;
         c.forget();
         this.conns.delete(c.id);
         for (const f of this.followers) {

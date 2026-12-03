@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, type Socket } from "node:net";
-import { type HubOpen, type HubSubscriber, RouterHub } from "../../src/sapgui-diag/hub.js";
+import { type HubOpen, type HubSubscriber, MAX_DECODED, RouterHub } from "../../src/sapgui-diag/hub.js";
 import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
 import { END, message, screenHead } from "../diag/build.js";
 
@@ -155,6 +155,31 @@ describe("the hub's status", () => {
     const [c] = hub.status();
     expect(c).toMatchObject({ id: 0, target: `127.0.0.1:${sap.port}`, replayable: true, sessions: 1, system: "XYZ", client: "100", user: "TESTER" });
     expect(c?.decoding).toMatchObject({ lostBytes: 0, losses: 0, snc: false });
+  });
+
+  test(`reads at most ${MAX_DECODED} connections at once; one more is relayed, not read; once one closes the next is read`, async () => {
+    const sap = await fakeSap();
+    const events: string[] = [];
+    const hub = await started({ log: (m) => events.push(m) });
+    const guis: Socket[] = [];
+    for (let i = 0; i <= MAX_DECODED; i++) guis.push(await logon(hub, sap.port));
+    await until(() => sap.socks.length === MAX_DECODED + 1);
+    const status = hub.status();
+    expect(status.filter((c) => c.decoding).length).toBe(MAX_DECODED);
+    const last = status.find((c) => c.id === MAX_DECODED);
+    expect(last?.decoding).toBeUndefined();
+    expect(events).toContain(`connection ${MAX_DECODED} not read for the status: ${MAX_DECODED} connections are read already`);
+    // Relayed all the same.
+    const back: Buffer[] = [];
+    guis[MAX_DECODED]?.on("data", (d: Buffer) => back.push(d));
+    const screen = screenMsg("Synthetic Past");
+    for (const s of sap.socks) s.write(screen);
+    await until(() => Buffer.concat(back).includes(screen));
+    guis[0]?.destroy();
+    await until(() => hub.openConnections === MAX_DECODED);
+    await logon(hub, sap.port);
+    await until(() => hub.openConnections === MAX_DECODED + 1);
+    expect(hub.status().find((c) => c.id === MAX_DECODED + 1)?.decoding).toBeDefined();
   });
 
   test("an SNC-encrypted connection is relayed, and said as not readable", async () => {
