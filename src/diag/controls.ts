@@ -205,8 +205,15 @@ export class Controls {
   private handles = new Map<string, number>();
   /** Verbs of the last call that made controls, until SAP GUI answers with their handles: verb number to shell id. */
   private pending = new Map<number, number>();
-  /** The value help controls and the grids, in the order they were made: the last one still held is the one there is (latest). Those dropped are passed over then. */
-  private lastMade: { tabs: ControlState[]; grids: ControlState[] } = { tabs: [], grids: [] };
+  /**
+   * The value help controls and the grids, in the order they were made, as pairs of shell id and the number it was
+   * made as (madeAs): the last one still held is the one there is (latest). Numbers only, so a control dropped is
+   * not kept by them (nor weighed with the mode); those dropped are passed over then.
+   */
+  private lastMade: { tabs: number[]; grids: number[] } = { tabs: [], grids: [] };
+  /** How many controls were made, and the number each held one was made as. */
+  private made = 0;
+  private madeAs = new WeakMap<ControlState, number>();
 
   constructor(private readonly note: (what: string) => void) {}
 
@@ -253,6 +260,7 @@ export class Controls {
         if (c.kind === "grid") c.grid = { columns: [], cells: new Map(), totalRows: 0 };
         if (c.kind === "tree") c.tree = { nodes: new Map(), order: [], expanded: new Set(), allExpanded: false, headers: [] };
         this.controls.set(id, c);
+        this.madeAs.set(c, ++this.made);
         if (/tabcontrol/i.test(type)) this.remember(this.lastMade.tabs, c);
         if (c.grid) this.remember(this.lastMade.grids, c);
         if (verb.result) made.set(verb.result, id);
@@ -361,22 +369,33 @@ export class Controls {
     return changed;
   }
 
+  /** The control held under shell `id` if it is the one made as `n`. */
+  private heldAs(id: number, n: number): ControlState | undefined {
+    const c = this.controls.get(id);
+    return c && this.madeAs.get(c) === n ? c : undefined;
+  }
+
   /** The last control of `made` still held: those dropped since are let go on the way. */
-  private latest(made: ControlState[]): ControlState | undefined {
-    for (let c = made.at(-1); c; c = made.at(-1)) {
-      if (this.controls.get(c.id) === c) return c;
-      made.pop();
+  private latest(made: number[]): ControlState | undefined {
+    while (made.length >= 2) {
+      const c = this.heldAs(made[made.length - 2]!, made[made.length - 1]!);
+      if (c) return c;
+      made.length -= 2;
     }
     return undefined;
   }
 
   /** Adds a control made to `made`; when most there were dropped, those go (each visited once for every one added). */
-  private remember(made: ControlState[], c: ControlState): void {
-    made.push(c);
-    if (made.length > 2 * this.controls.size + 64) {
-      const held = made.filter((x) => this.controls.get(x.id) === x);
-      made.length = 0;
-      for (const x of held) made.push(x);
+  private remember(made: number[], c: ControlState): void {
+    made.push(c.id, this.madeAs.get(c)!);
+    if (made.length > 2 * (2 * this.controls.size + 64)) {
+      let to = 0;
+      for (let at = 0; at < made.length; at += 2) {
+        if (!this.heldAs(made[at]!, made[at + 1]!)) continue;
+        made[to++] = made[at]!;
+        made[to++] = made[at + 1]!;
+      }
+      made.length = to;
     }
   }
 
