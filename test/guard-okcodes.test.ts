@@ -44,7 +44,8 @@ const block = policyFromEnv({ SAP_BLOCK_TCODES: "SE38" });
 const allow = policyFromEnv({ SAP_ALLOW_TCODES: "VA03" });
 
 describe("S10: the first word decides whether an okcode closes sessions", () => {
-  const closing = ["/nex x", "/nend x", "/n ex x", "/nEND;x", "/nex.", "/oex", "*ex", "/n/nex", "/i 1", "/i1 x", "/ix", "/n/i", "/IWFND/MAINT_SERVICE"];
+  // "/nende" and the function code "%ex" ask whether to log off (round 2 of the review, CW3).
+  const closing = ["/nex x", "/nend x", "/n ex x", "/nEND;x", "/nex.", "/oex", "*ex", "/n/nex", "/i 1", "/i1 x", "/ix", "/n/i", "/IWFND/MAINT_SERVICE", "/nENDE", "/n ende x", "%EX", "/n%EX", "%ex x"];
 
   test("every surface says it closes sessions", () => {
     for (const v of closing) for (const r of ratings(v)) expect([v, r.closes]).toEqual([v, true]);
@@ -71,7 +72,7 @@ describe("S10: the first word decides whether an okcode closes sessions", () => 
   test("a transaction that starts with EX, END or a namespace that starts with I is no close", () => {
     for (const [v, t] of [
       ["/nexit", "EXIT"],
-      ["/nENDE", "ENDE"],
+      ["/nENDER", "ENDER"],
       ["/n ex_1", "EX_1"],
       ["/n/IWFND/MAINT_SERVICE", "/IWFND/MAINT_SERVICE"],
     ] as const) {

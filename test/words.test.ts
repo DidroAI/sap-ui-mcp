@@ -219,7 +219,7 @@ describe("words: function codes", () => {
     for (const v of ["/nex x", "/nend x", "/n ex x", "/nEND;x", "/nex.", "/oex", "*ex", "/n/nex", "/i 1", "/i1 x", "/ix", "/n/i", "/IWFND/MAINT_SERVICE"]) expect([v, kind(v)]).toEqual([v, "closes"]);
     for (const [v, t] of [
       ["/nexit", "EXIT"],
-      ["/nENDE", "ENDE"],
+      ["/nENDER", "ENDER"],
       ["/n/IWFND/MAINT_SERVICE", "/IWFND/MAINT_SERVICE"],
       ["/n/nVA03", "VA03"],
     ] as const)

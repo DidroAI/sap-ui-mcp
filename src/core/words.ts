@@ -969,11 +969,12 @@ export function okcodeStart(value: string): { starts: string[]; name: string; re
 }
 
 /**
- * Entries that close sessions, read by their first word as SAP reads it: "/nex", "/nend" (also "/n ex x",
- * "/nend;x", "/oex", "*ex", "/n/nex") end the logon; "/i" closes a session, whatever follows it ("/i3",
- * "/i 1", "/IWFND/..." written without "/n"), and after a start too ("/n/i"), unless a namespace follows.
+ * Entries that close sessions, read by their first word as SAP reads it: "/nex", "/nend", "/nende" (also
+ * "/n ex x", "/nend;x", "/oex", "*ex", "/n/nex") end the logon; "%ex" (the log-off function code, also
+ * after a start) asks to; "/i" closes a session, whatever follows it ("/i3", "/i 1", "/IWFND/..." written
+ * without "/n"), and after a start too ("/n/i"), unless a namespace follows.
  */
-const CLOSES = /^\/I|^(?:(?:\/[NO*]|\*)\s*)+(?:(?:EX|END)(?![A-Z0-9_])|\/I(?![A-Z0-9_]+\/[A-Z0-9_.]))/;
+const CLOSES = /^\/I|^(?:(?:\/[NO*]|\*)\s*)*%EX(?![A-Z0-9_])|^(?:(?:\/[NO*]|\*)\s*)+(?:(?:EX|ENDE?)(?![A-Z0-9_])|\/I(?![A-Z0-9_]+\/[A-Z0-9_.]))/;
 
 /**
  * What an entry in the command field is:
