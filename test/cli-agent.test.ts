@@ -390,14 +390,15 @@ describe("the daemon's settings", () => {
 
 describe("the daemon's life", () => {
   test("it exits after the idle time without a call", async () => {
-    const { surface, run, daemons } = setup({}, 150);
+    // Wide margins: a slow Windows runner takes over 100 ms for one call.
+    const { surface, run, daemons } = setup({}, 1000);
     surface.add({ id: "chrome:1", system: "XYZ" });
     await run(["look"]);
     let closed = false;
     void daemons[0]!.closed.then(() => (closed = true));
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 500));
     await run(["look"]);
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 600));
     // The second call put the idle time back to its start.
     expect(closed).toBe(false);
     await daemons[0]!.closed;

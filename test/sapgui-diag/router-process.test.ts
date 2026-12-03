@@ -65,7 +65,8 @@ afterAll(async () => {
   for (const c of children) c.kill("SIGKILL");
   await askRouter(routerAddress(env, Number(env.SAP_DIAG_PORT)), { op: "stop", by: "the test's cleanup" }).catch(() => undefined);
   for (const pid of routers) if (alive(pid)) process.kill(pid, "SIGKILL");
-  rmSync(dir, { recursive: true, force: true });
+  // Windows keeps the folder locked for a moment after the router's process is killed.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 async function status(): Promise<RouterStatus> {
