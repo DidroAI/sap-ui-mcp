@@ -40,6 +40,7 @@ const SILENCE_LIMIT_MS = 65000; // three pings without any frame back: drop
 // that just started is found within seconds. A refusal (wrong code, busy) waits up to 30 s between tries.
 const MAX_BACKOFF_MS = 3000;
 const MAX_REFUSED_BACKOFF_MS = 30000;
+const REFUSALS = ["wrong_code", "busy"]; // a relay answered and said no: asking again at once changes nothing
 const ALARM = "bridge-wake";
 const TARGETS_CACHE_MS = 150; // how stale the tab URL checked before each cdp command may be
 
@@ -47,7 +48,6 @@ const TARGETS_CACHE_MS = 150; // how stale the tab URL checked before each cdp c
 
 let ws = null; // the authenticated relay socket, or null
 let chan = null; // its encrypted channel
-let wsPort = null;
 let connecting = null; // promise of a scan in progress
 let failures = 0;
 let retryTimer = null;
@@ -65,7 +65,7 @@ let scope = { patterns: [], granted: [], managed: [], wildcard: false, paused: f
 const recentlyClosed = new Set();
 // Tabs the extension is logging on in: never shared until the logon page is gone.
 const privateTabs = new Set();
-// The shared tab the server sent its last command to, for the popup.
+// The shared tab the server sent its last command to, for the side panel.
 let agentTab = null; // { tabId, at }
 
 // Per attached tab:
@@ -675,7 +675,7 @@ async function handleRequest(m) {
       }
       if (!attached.has(tabId) || privateTabs.has(tabId)) throw rpcError(`tab ${tabId} is not attached`);
       const target = sessionTarget(tabId, m.sessionId);
-      noteAgentTab(tabId, m.method);
+      noteAgentTab(tabId);
       try {
         const result = await chrome.debugger.sendCommand(target, m.method, m.params || {});
         if (m.method === "Page.enable") {
@@ -973,7 +973,6 @@ async function adopt(r, port) {
   if (sock.readyState !== WebSocket.OPEN || r.chan.dead) return false;
   ws = sock;
   chan = r.chan;
-  wsPort = port;
   lastHeard = Date.now();
   ws.onclose = (ev) => {
     // The channel closes the socket itself when a frame fails to decrypt.
@@ -1074,7 +1073,6 @@ async function teardown(sock, state, refused) {
   if (ws !== sock) return;
   ws = null;
   chan = null;
-  wsPort = null;
   clearInterval(pingTimer);
   pingTimer = null;
   known = new Map();
@@ -1107,7 +1105,7 @@ function ensureConnected({ force = false } = {}) {
     .then((ok) => {
       connecting = null;
       if (ok) failures = 0;
-      else scheduleRetry();
+      else scheduleRetry(REFUSALS.includes(status.state));
       return ok;
     });
   return connecting;
@@ -1138,8 +1136,6 @@ async function reconnect() {
 // itself (single sign-on, certificates), so no password is kept. passwordIn:
 // "keychain" (the helper's OS keychain), "profile" (chrome.storage.local) or
 // null. The password itself is never part of a system object.
-
-const KINDS = ["webgui", "fiori", "other"];
 
 function validSystems(list) {
   if (!Array.isArray(list)) return [];
@@ -1178,7 +1174,7 @@ function cleanSapUrl(u) {
   return url.toString();
 }
 
-// What the popup proposes for the tab the user is on.
+// What the side panel proposes for the tab the user is on.
 function suggestionFor(tab) {
   let url;
   try {
@@ -1476,10 +1472,14 @@ async function tabUrl(tabId, t) {
   return (target && target.url) || null;
 }
 
-// Tabs held back by an earlier worker: held again before anything is shared.
-async function restorePrivate() {
+// Tabs held back by an earlier worker: held again before anything is shared, watched again only once the
+// earlier worker's attachments are released (released after, the guard's own session would go with them).
+async function restorePrivate(released) {
   const { privateTabs: stored = [] } = await chrome.storage.session.get("privateTabs");
-  for (const tabId of stored) if (Number.isInteger(tabId)) guardTab(tabId, { attachedOwn: false });
+  const ids = stored.filter((tabId) => Number.isInteger(tabId));
+  for (const tabId of ids) privateTabs.add(tabId);
+  await released;
+  for (const tabId of ids) guardTab(tabId, { attachedOwn: false });
 }
 
 // ---------------------------------------------------------------- logging on
@@ -1490,7 +1490,7 @@ const LOGON_TIMEOUT_MS = 60000;
 const IDP_WAIT_MS = 20000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Why a logon stopped. The relay's error carries it as `reason`; the popup shows it in the system's row.
+// Why a logon stopped. The relay's error carries it as `reason`; the side panel shows it in the system's row.
 //   not_registered, paused, password_unreadable: before anything is opened;
 //   wrong_password, user_locked, refused: SAP's logon page answered with this message;
 //   password_change: SAP asks for a new password; multiple_logon: SAP asks about the user's other logons;
@@ -1548,7 +1548,7 @@ function agentText(reason, sys, sapMessage = "", extra = {}) {
 }
 
 // An earlier answer of SAP that stands until the user acts: a refused password until a new one is saved,
-// a locked user until the user clicks Log On again. The server never gets past it; the popup only past a lock.
+// a locked user until the user clicks Log On again. The server never gets past it; the side panel only past a lock.
 function heldIssue(sys, by) {
   const i = sys.logonIssue;
   if (!i) return null;
@@ -1743,7 +1743,7 @@ const LOGON_SELECTORS = {
 
 const logons = new Map(); // system id -> running logon promise
 
-// Opens a system and logs on to it. by: "server" (the relay asked) or "user" (the popup).
+// Opens a system and logs on to it. by: "server" (the relay asked) or "user" (the side panel).
 // otherLogons: "keep" when the user said to keep their other logons (SAP's multiple logon question).
 // newSession: another session of the system in a new window, even when a tab is logged on already
 // (an agent working in several sessions at once).
@@ -1782,7 +1782,7 @@ async function doLogon(sys, by, otherLogons, newSession = false) {
   // A refused password or a lock stays until that password works again; anything else is over.
   const kept = sys.logonIssue && ["wrong_password", "user_locked"].includes(sys.logonIssue.reason) && r.state !== "logged_on";
   if (!kept) await setIssue(sys.id, null);
-  // The agent asked for this system: the popup names it as where the agent works.
+  // The agent asked for this system: the side panel names it as where the agent works.
   if (by === "server" && Number.isInteger(r.tabId)) noteAgentTab(r.tabId);
   if (Number.isInteger(r.tabId)) await focusTab(r.tabId);
   // The server names Chrome tabs by their target id ("chrome:<targetId>" sessions).
@@ -1802,7 +1802,7 @@ async function doLogonSteps(sys, by, otherLogons, newSession = false) {
   // A page of the system that SAP shows logged on: the launchpad or Easy Access; any page for an "other" system.
   const isApp = (s) => s.host === host && (s.kind === "app" || (s.kind === "page" && (sys.kind || kindOf(sys.url)) === "other"));
   let password = null;
-  // Nothing SAP says goes to the agent, the popup or storage with the password in it.
+  // Nothing SAP says goes to the agent, the side panel or storage with the password in it.
   const scrub = (m) => {
     let t = String(m || "");
     if (password) {
@@ -1981,11 +1981,11 @@ function noteAgentTab(tabId) {
   agentTab = { tabId, at: Date.now() };
 }
 
-// ---------------------------------------------------------------- popup
+// ---------------------------------------------------------------- side panel
 
 const AGENT_TAB_FRESH_MS = 10 * 60 * 1000;
 
-async function popupState(tabId) {
+async function panelState(tabId) {
   const cfg = await getConfig();
   const { allowed, all } = await computeAllowed();
   const h = await helperInfo();
@@ -2041,13 +2041,13 @@ function cleanSystemInput(input) {
   return { name, url: url.toString(), kind: kindOf(url.toString()), client, language, user, sso: !!input.sso };
 }
 
-async function handlePopup(msg) {
+async function handlePanel(msg) {
   switch (msg && msg.cmd) {
     case "wake":
-      ensureConnected({ force: true }); // the popup opened: look for a server now, not at the next retry
+      ensureConnected({ force: true }); // the side panel opened: look for a server now, not at the next retry
       return { ok: true };
     case "state":
-      return popupState(msg.tabId);
+      return panelState(msg.tabId);
     case "pair": {
       const r = await pairWithHelper();
       if (r.ok) reconnect();
@@ -2064,7 +2064,7 @@ async function handlePopup(msg) {
       return { ok: true, code };
     }
     case "saveSystem": {
-      // The popup asked Chrome for the site (chrome.permissions.request) in the click itself.
+      // The side panel asked Chrome for the site (chrome.permissions.request) in the click itself.
       const fields = cleanSystemInput(msg.system || {});
       const pattern = systemPattern(fields.url);
       if (!(await chrome.permissions.contains({ origins: [pattern] }))) throw new Error("Chrome did not allow the extension on this site.");
@@ -2144,7 +2144,7 @@ async function handlePopup(msg) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
-  handlePopup(msg).then(sendResponse, (e) => sendResponse({ error: e.message || String(e) }));
+  handlePanel(msg).then(sendResponse, (e) => sendResponse({ error: e.message || String(e) }));
   return true;
 });
 
@@ -2202,10 +2202,11 @@ chrome.runtime.onInstalled.addListener(() => {
 // first, then connect.
 const bootInfo = { at: Date.now(), released: [] };
 // Held tabs come back before the relay may ask anything (an alarm can connect before the boot is through).
-const privateRestored = restorePrivate().catch(() => {});
+const leftoversReleased = releaseLeftovers().catch((e) => (console.warn("releaseLeftovers", e), []));
+const privateRestored = restorePrivate(leftoversReleased).catch(() => {});
 const booted = (async () => {
   await ensureAlarm().catch(() => {});
-  bootInfo.released = await releaseLeftovers().catch((e) => (console.warn("releaseLeftovers", e), []));
+  bootInfo.released = await leftoversReleased;
   await privateRestored;
   await migrateSites().catch((e) => console.warn("migrateSites", e));
   await migrateProfilePasswords().catch(() => {});
@@ -2219,6 +2220,6 @@ globalThis.bridge = {
   bootInfo,
   status: () => ({ ...status, attached: [...attached], known: [...known.keys()], children: Object.fromEntries([...children].map(([t, k]) => [t, [...k.keys()]])) }),
   reconnect,
-  command: handlePopup,
+  command: handlePanel,
   normalizeCode,
 };
