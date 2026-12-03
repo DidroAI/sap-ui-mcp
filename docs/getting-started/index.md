@@ -96,3 +96,6 @@ CHANGED 1 of 18 lines (same screen; sap_look shows all of it):
   a test on your own SAP, in VA03 with writes off.
 - [Your first session](first-session.md): open SAP, ask, and see what the
   agent does.
+- [Coming from Playwright](../guides/from-playwright.md): move SAP tests
+  from Playwright Test to the test runner, with a prompt that has an agent
+  do it.

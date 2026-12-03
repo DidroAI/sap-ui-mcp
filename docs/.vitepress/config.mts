@@ -114,6 +114,7 @@ export default defineConfig({
           { text: "Several sessions at once", link: "/guides/sessions" },
           { text: "Recording and replay", link: "/guides/record-replay" },
           { text: "Writing tests with the SDK", link: "/guides/sdk-tests" },
+          { text: "Coming from Playwright", link: "/guides/from-playwright" },
           { text: "Reusable workflows", link: "/guides/workflows" },
           { text: "Trace viewer", link: "/guides/trace-viewer" },
           { text: "Running in CI", link: "/guides/ci" },

@@ -16,6 +16,8 @@ This page is the guide. Every method, option and matcher is in the
 [Test runner](../reference/test-runner.md) reference. The
 [tutorial](../getting-started/tutorial.md) ends with a test made from a
 recording, on your own SAP.
+Coming from Playwright Test? [Coming from Playwright](from-playwright.md)
+maps its config, fixtures, locators and assertions to these.
 
 ## Set up
 
