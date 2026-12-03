@@ -474,4 +474,13 @@ describe("SAP GUI: round-2 verification, toolbar menu entries", () => {
       expect([b, v, entry(b!, v!)]).toEqual([b, v, "navigate"]);
     for (const [b, v] of [["&MB_EXPORT", "%PC"], ["&MB_EXPORT", "Spreadsheet..."], ["&MB_SUM", "Overwrite"]]) expect([b, v, entry(b!, v!)]).toEqual([b, v, "commit"]);
   });
+  test("a criterion's text takes it out of the view only on ALV's filter menu: elsewhere it may delete a condition", () => {
+    const grid = (id: string, text: string): Control => ({ id: GRID, type: "GuiShell", name: "shell", text: "", tip: "", sub: "GridView", buttons: [{ id, text, tip: text, type: "Menu" }] });
+    const pick = (id: string, text: string, value: string) => assess(s, { do: "toolbar", id: GRID, button: id, value }, grid(id, text));
+    for (const [b, t, v] of [["ZCOND", "Conditions", "Delete Condition"], ["ZCOND", "Conditions", "Remove Conditions"], ["ZACTIONS", "Actions", "Delete Criteria"], ["ZACTIONS", "Actions", "Delete Filter"], ["ZACTIONS", "Actions", "Remove Filter"], ["&MB_FILTER", "Filter", "Delete Filter Variant"]]) {
+      const a = pick(b!, t!, v!);
+      expect([b, v, a.risk, decide(policyFromEnv({ SAP_WRITE: "off" }), { do: "toolbar", id: GRID, button: b!, value: v! }, a).run]).toEqual([b, v, "commit", false]);
+    }
+    expect(pick("&MB_FILTER", "Filter", "Delete Filter").risk).toBe("navigate");
+  });
 });

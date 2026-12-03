@@ -343,8 +343,9 @@ function assessEntry(screen: Screen, entry: string, id: string, label: string, q
     if (safeCode(entry) || ALV_VIEW_CODES.has(entry)) return { risk: "navigate", reason: named };
     return commitCode(entry) ? commit(`${named} (a function code that saves, posts or deletes)`) : notSafe(`${named} {${id}}`);
   }
-  // "Delete Filter" by its text, as &DELETE_FILTER by its code: the criterion leaves the list's view.
-  if (removesViewCriterion(screen.language, entry)) return { risk: "navigate", reason: `${named} takes a criterion out of the list's view` };
+  // "Delete Filter" by its text on ALV's own filter menu, as &DELETE_FILTER by its code: the criterion leaves
+  // the list's view. Not on any other menu, where "Delete Condition" may delete a pricing condition.
+  if (id === "&MB_FILTER" && ALV_FILTER_OFF.test(entry)) return { risk: "navigate", reason: `${named} takes a criterion out of the list's view` };
   if (commitWord(entry)) return commit(named);
   const safe = safeTexts(screen.language, entry);
   if (safe === true) return { risk: "navigate", reason: named };
@@ -354,6 +355,8 @@ function assessEntry(screen: Screen, entry: string, id: string, label: string, q
   return notSafe(`${named} {${id}}`);
 }
 
+/** ALV's filter menu (&MB_FILTER): its entry that takes the filter off, and only that one. */
+const ALV_FILTER_OFF = /^(?:delete filter|remove filter|filter löschen|supprimer (?:le )?filtre|borrar filtro|eliminar filtro)$/iu;
 /** ALV's totals menu (&MB_SUM): mean value, maximum, minimum change only what the list shows. */
 const ALV_VIEW_CODES: ReadonlySet<string> = new Set(["&AVERAGE", "&MAXIMUM", "&MINIMUM"]);
 /**
