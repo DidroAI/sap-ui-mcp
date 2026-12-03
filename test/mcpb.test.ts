@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { allowedOrigins } from "../src/browser/classify.js";
+import { browserMode } from "../src/browser/launch.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
+import { createServer } from "../src/server.js";
 import { surfacesFromEnv } from "../src/surfaces.js";
 import { downloadDir } from "../src/webgui/files.js";
+import { FakeSurface } from "./fakes.js";
 
 const root = join(import.meta.dir, "..");
 const manifest = JSON.parse(readFileSync(join(root, "mcpb", "manifest.json"), "utf8"));
@@ -77,6 +82,31 @@ describe("Claude Desktop extension manifest", () => {
     expect(allowedOrigins(env)).toBeUndefined();
     expect(recorderOptionsFromEnv(env, "t", "/w").dir).toBe(join("/w", "sap-tests"));
     expect(downloadDir(env, "/w")).toBe(downloadDir({}, "/w"));
+    expect(browserMode(env)).toBe(browserMode({}));
+  });
+
+  test("SAP_BROWSER is a setting, and SAP_CHROME_CDP left blank leaves the choice to it", () => {
+    expect(manifest.user_config.SAP_BROWSER).toBeDefined();
+    expect(browserMode(envFor({ SAP_BROWSER: "extension" }))).toBe("extension");
+    expect(manifest.user_config.SAP_CHROME_CDP.description).not.toContain("the running Chrome");
+  });
+
+  test("the tools list names every tool the server can register (extension and workflow tools included)", async () => {
+    const saved = process.env.SAP_CODE_TOOLS;
+    process.env.SAP_CODE_TOOLS = "on";
+    try {
+      const systems = { list: async () => [], logon: async () => { throw new Error("not in this test"); } };
+      const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [new FakeSurface("webgui")], systems: systems as never });
+      const client = new Client({ name: "test", version: "0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(a), client.connect(b)]);
+      const registered = (await client.listTools()).tools.map((t) => t.name).sort();
+      await client.close();
+      expect((manifest.tools as { name: string }[]).map((t) => t.name).sort()).toEqual(registered);
+    } finally {
+      if (saved === undefined) delete process.env.SAP_CODE_TOOLS;
+      else process.env.SAP_CODE_TOOLS = saved;
+    }
   });
 
   test("an empty SAP_WRITE is the default (on), not an error", () => {
