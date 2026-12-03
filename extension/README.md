@@ -274,12 +274,15 @@ The extension attaches `chrome.debugger` to the shared tabs and relays the
 Chrome DevTools Protocol over one WebSocket to the server's relay, which
 gives Playwright a browser endpoint. The logon flow, its answers and the
 security rules are in [PROTOCOL.md](PROTOCOL.md); the review that shaped
-this version is in [REVIEW.md](REVIEW.md).
+this version is in
+[REVIEW.md](https://github.com/DidroAI/sap-ui-mcp/blob/main/extension/REVIEW.md)
+(in the repository, not the npm package).
 
 The side panel's look is "Ledger": warm paper, dark ink for text and the main
 action, one deep blue for the agent's presence, and a warm dark theme that
 follows the system's. The typeface is DM Sans, with Geist Mono for SAP's codes
 (both bundled in `fonts/` under the SIL Open Font License, see
 `fonts/DMSans-OFL.txt` and `fonts/GeistMono-OFL.txt`; nothing is fetched). Its
-icons and mark (a soft lit pointer on a navy tile) are drawn for this extension; no SAP
-artwork.
+line icons (`icons.js`) are drawn for this extension, with no SAP artwork. The
+extension's icon (`icons/*.png`, also the mark at the top of the panel) is the
+SAP logo with a pointer on a navy tile.

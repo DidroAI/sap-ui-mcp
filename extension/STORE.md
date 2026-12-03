@@ -78,10 +78,10 @@ local automation (such as Playwright's MCP bridge) follow the same model.
   `assets/readme-icon.png`.
 - Screenshots (1280×800): the side panel beside a page (working, logging on
   and a rejected password, first run, settings), made against made-up SAP
-  pages for each release and placed on a plain background; never SAP's logo
-  or a real customer system.
-- Small promo tile (440×280): the mark and the name, no SAP blue gradient or
-  SAP logo.
+  pages for each release and placed on a plain background; the SAP logo only
+  in the extension's own icon, never a real customer system.
+- Small promo tile (440×280): the extension's icon and the name, no SAP blue
+  gradient and no other SAP artwork.
 - Both are made by `SAP_TEST_CHROME=<chrome> node scripts/extension-screenshots.mjs`
   into `store-assets/` (not committed): the real side panel, fed made-up systems on
   `sap.example.com`.
