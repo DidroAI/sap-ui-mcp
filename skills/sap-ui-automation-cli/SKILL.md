@@ -72,13 +72,14 @@ sap-ui-automation look --id mbar | --id 'menu[2]'   the menus and their entries;
 sap-ui-automation act '<json>' [--full]          one action (below); '[...]' one screen's actions (20 at most)
 sap-ui-automation okcode /nVA03                same as act okcode: starts a transaction (no Enter after it)
 sap-ui-automation open '#Intent-action'        same as act open: a Fiori launchpad app
+sap-ui-automation new-session VA03 [--session <source-id>]   open another SAP session on a transaction; it becomes the active one
 sap-ui-automation screenshot                     a PNG (charts, HTML panels the text cannot show)
 sap-ui-automation record start "<name>" | assert '<json>' | stop | list | status   a repeatable test
 sap-ui-automation replay <file>                  run a recorded test again, no model
 sap-ui-automation daemon status | stop
 ```
 
-`look`, `act`, `okcode`, `open`, `screenshot` and `record` take
+`look`, `act`, `okcode`, `open`, `new-session`, `screenshot` and `record` take
 `--session <ref>`. Exit codes: 0 done, 1 error or refused (the message is
 on stderr), 2 usage.
 
