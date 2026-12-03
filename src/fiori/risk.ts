@@ -349,10 +349,21 @@ const P13N_TITLE =
 const personalizes = (f: ControlFacts, ctx: RuleContext) => {
   const d = f.dialog;
   if (!d || commitText(d.title)) return false;
-  if (p13nType(kindOf(d)) || ID_READ.test(d.openedBy ?? "") || P13N_TITLE.test(d.title.trim())) return true;
+  if (p13nType(kindOf(d)) || ID_READ.test(d.openedBy ?? "")) return true;
+  // A title is the app's own words. A settings title counts only for a dialog that says nothing else ("Select
+  // Date" over "New delivery date for order 4711" may reschedule it); a filter or sort title only over a text
+  // that neither asks nor names a write ("Filter" over "Delete the 20 filtered items?" deletes).
+  if (P13N_TITLE.test(d.title.trim())) return saysOnlyTitle(d);
+  if (asks(f, ctx) || commitText(d.text) || actWord(d.text)) return false;
   const means = !actWord(d.title) && safeWord(ctx.language, d.title);
   return means === "filter" || means === "sort" || means === "list layout";
 };
+/** Does the dialog's text hold nothing but its title and the labels of its buttons? Not known when the reader did not list them. */
+function saysOnlyTitle(d: NonNullable<ControlFacts["dialog"]>): boolean {
+  if (!d.buttons) return !/[\p{L}\p{N}]/u.test(d.text.replace(d.title, " "));
+  const rest = [d.title, ...d.buttons].filter((t) => t.trim()).reduce((t, w) => t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(w.trim())}(?![\\p{L}\\p{N}])`, "giu"), " "), d.text);
+  return !/[\p{L}\p{N}]/u.test(rest);
+}
 
 /** A dialog, a message box or a popover (a responsive popover is a dialog on a phone): not an action sheet or a menu, whose entries are judged by their texts. */
 const DIALOG_LIKE = /Dialog$|MessageBox$|Popover$/;

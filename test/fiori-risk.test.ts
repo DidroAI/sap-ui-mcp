@@ -751,6 +751,16 @@ describe("review round 3, verifier: allow lists that fail closed", () => {
     const vsd = box("", "", { buttons: ["OK", "Cancel"], kind: "sap.m.ViewSettingsDialog" });
     expect(assessControl(button("OK", vsd), EN).risk).toBe("navigate");
     expect(assessControl(button("Reset", vsd), EN).risk).toBe("navigate");
+    // A settings title over a text that says more is the app's own wording: its OK is not known to be safe.
+    for (const [t, text] of [
+      ["Select Date", "New delivery date for order 4711 15.12.2026 OK Cancel"],
+      ["Group", "Create collective invoice 4711 from 20 invoices? OK Cancel"],
+      ["About", "Assign order 4711 to supplier 100? OK Cancel"],
+      ["Filter", "Delete the 20 filtered items? OK Cancel"],
+    ]) {
+      const a = assessControl(button("OK", box(t!, text!, { buttons: ["OK", "Cancel"] })), EN);
+      expect([t, a.risk, decide(policyFromEnv({ SAP_WRITE: "off" }), normalizeAction({ do: "press", id: "z--b" }), a).run]).toEqual([t, "commit", false]);
+    }
     // A warning with one button may still act on its OK; an untitled settings dialog not known by its class is not safe.
     expect(assessControl(button("OK", box("Warning", "Order 4711 will be released.", { icon: "alert", buttons: ["OK"] }, "sap.m.MessageBox")), EN).risk).toBe("commit");
   });
