@@ -115,30 +115,72 @@ function commitRow(means: string): RegExp {
 const LOG_OFF_WORDS = commitRow("log off");
 const CONFIRM_WORDS = commitRow("confirm");
 
+/** A text without its log-off words. */
+const offWords = (t: string | undefined) => clean(t).replace(LOG_OFF_WORDS, " ");
+
 /**
  * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
- * read for a commit word. In a popup's question `confirm` only asks for the answer ("Confirm" / "Do you want to log off?").
+ * read for a commit word.
  */
-function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): string | undefined {
-  return commitWord(
-    ...texts.map((t) => {
-      const c = clean(t).replace(LOG_OFF_WORDS, " ");
-      return question ? c.replace(CONFIRM_WORDS, " ") : c;
-    }),
-  );
+function besidesLogoff(...texts: (string | undefined)[]): string | undefined {
+  return commitWord(...texts.map(offWords));
+}
+
+/**
+ * What an answer to a log-off popup does besides: one labelled Confirm, Bestätigen... only answers the question
+ * ("Confirm" / "Do you want to log off?"); Save, Post... write too.
+ */
+function answerWrites(...texts: (string | undefined)[]): string | undefined {
+  return commitWord(...texts.map((t) => offWords(t).replace(CONFIRM_WORDS, " ")));
+}
+
+/** SAP Easy Access (or an older start menu) right under the active popup: Back, Exit and Cancel there bring SAP's Log Off popup. */
+function overMenu(s: DiagScreen): boolean {
+  const main = s.windows[0];
+  const p = main?.program.toUpperCase() ?? "";
+  return s.windows.length === 2 && MENU_PROGRAMS.has(p) && p !== LOGON_PROGRAM;
+}
+
+/** A popup that asks a question: text and answers (buttons, or a Cancel or No key), nothing to fill in or choose from. */
+function asks(w: DiagWindow, lang: string | undefined): boolean {
+  if (!w.modal || w.list?.rows.length || w.tables.length || w.controls.length || w.tabstrips.length) return false;
+  const shown = w.elements.filter((e) => !e.hidden);
+  if (shown.some((e) => e.input && e.kind !== "button") || !shown.some((e) => e.kind !== "button" && clean(e.text))) return false;
+  return shown.some((e) => e.kind === "button") || [...w.toolbar, ...w.keys].some((k) => k.vkey === 12 || /^(no|cancel)$/.test(safeWord(lang, k.text, k.tooltip) ?? ""));
+}
+
+/**
+ * A popup that says unsaved data will be lost and asks nothing that writes, under a title that only asks to confirm or
+ * with no word for leaving the editing: SAP's Log Off popup says the same ("Unsaved data will be lost. Do you want to
+ * log off?"), so it is not taken for a question that only drops input ("Exit Editing" / "Data will be lost.").
+ */
+function lossUnclear(w: DiagWindow, lang: string | undefined): boolean {
+  const lines = [w.title, ...popupLines(w)];
+  if (!discardsInput(...lines) || answerWrites(...lines)) return false;
+  return !!commitWord(w.title) || !lines.some((t) => safeWord(lang, t) === "exit");
 }
 
 /**
  * The active popup asks whether to log off: SAP's "Log Off" popup, or a question that says so under any title, answered by
- * buttons in its body or by its keys only. `also` is what else its Yes does ("Save the changes before you log off?").
+ * buttons in its body or by its keys only. By its words, or by where it is when they are not known (fail closed): a
+ * question over SAP Easy Access, where Back, Exit and Cancel bring the Log Off popup, or one that says unsaved data will
+ * be lost and no more (lossUnclear). `also` is what else its Yes does ("Save the changes before you log off?");
+ * `confirm` in the title only asks.
  */
-function logoffQuestion(s: DiagScreen): { text: string; also?: string } | undefined {
+function logoffQuestion(s: DiagScreen): { text: string; also?: string; taken?: true } | undefined {
   const w = active(s);
   if (!w.modal) return undefined;
   const lines = [w.title, ...popupLines(w)];
-  if (!endsLogon(...lines)) return undefined;
-  const also = besidesLogoff(true, ...lines);
-  return { text: clean(lines.join(" ")), ...(also ? { also } : {}) };
+  const lang = s.session.language;
+  const taken = !endsLogon(...lines);
+  if (taken && !(asks(w, lang) && (overMenu(s) || lossUnclear(w, lang)))) return undefined;
+  const also = commitWord(offWords(w.title).replace(CONFIRM_WORDS, " "), ...popupLines(w).map(offWords));
+  return { text: clean(lines.join(" ")), ...(also ? { also } : {}), ...(taken ? { taken: true as const } : {}) };
+}
+
+/** Where an answer to a log-off question is: the popup, as the refusal names it. */
+function offPopup(off: { text: string; taken?: true }): string {
+  return `on the popup "${off.text.slice(0, 90)}"${off.taken ? ", taken as SAP's Log Off popup" : ""}`;
 }
 
 /**
@@ -204,7 +246,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     // A toolbar button may have only a tooltip ("List Width Right"): named by it, not as "".
     const named = k ? `${how} "${clean(k.text || k.tooltip)}"` : how;
     // Logging off, by the key's text (Ctrl+S "Save and Log Off" saves too), or Shift+F3 of SAP Easy Access in any language.
-    if (k && endsLogon(k.text, k.tooltip)) return ending(named, SAVE_VKEYS.has(n) ? "save" : besidesLogoff(false, k.text, k.tooltip));
+    if (k && endsLogon(k.text, k.tooltip)) return ending(named, SAVE_VKEYS.has(n) ? "save" : besidesLogoff(k.text, k.tooltip));
     if (n === 15 && logoffMenu) return ending(`${named}: Log off (Shift+F3 on SAP Easy Access)`, k ? commitWord(k.text, k.tooltip) : undefined);
     if (SAVE_VKEYS.has(n)) return commit(`${how}: Save (Ctrl+S)`);
     // Enter presses the push button SAP put the cursor on (a popup's default answer): judged as pressing it when
@@ -212,14 +254,15 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     const f = n === 0 && cursor ? w.elements.find((e) => (e.kind === "button" || (e.kind === "other" && !!e.fcode)) && atFocus(w, e)) : undefined;
     const pressed = f ? assessButton(f, `${how} with SAP's cursor on the button `) : undefined;
     if (pressed?.risk === "commit") return pressed;
-    if (n === 0 && messagePopup(w)) return { risk: "navigate", reason: `${named} acknowledges the message` };
-    if (k && commitWord(k.text, k.tooltip)) return commit(named);
     const means = k ? safeWord(lang, k.text) : undefined;
     // A popup that asks to log off, whatever its title: Enter and every key but No, Cancel, Back or Exit log off (one it
-    // does not show too: never rated safer). No to "Save the changes before you log off?" logs off too, without saving.
+    // does not show too: never rated safer), also one labelled Confirm or Accept. No to "Save the changes before you log
+    // off?" logs off too, without saving.
     const off = logoffQuestion(s);
     if (off && n !== 12 && n !== 3 && n !== 15 && !/^(cancel|back|exit)$/.test(means ?? "") && (means !== "no" || off.also))
-      return ending(`${named} on the popup "${off.text.slice(0, 90)}"`, means === "no" ? undefined : off.also);
+      return ending(`${named} ${offPopup(off)}`, means === "no" ? undefined : (answerWrites(k?.text, k?.tooltip) ?? off.also));
+    if (n === 0 && messagePopup(w)) return { risk: "navigate", reason: `${named} acknowledges the message` };
+    if (k && commitWord(k.text, k.tooltip)) return commit(named);
     const q = n === 0 || (k && !/^(no|cancel|back|exit)$/.test(means ?? "")) ? commitQuestion(s) : undefined;
     if (q && n !== 12 && n !== 3 && n !== 15) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
@@ -231,13 +274,14 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     const named = `${how}"${clean(e.text || e.tooltip) || e.fcode || e.name}"`;
     const means = safeWord(lang, e.text, e.tooltip);
     // What the button writes besides logging off: by its text ("Save and Log Off") or its function code.
-    const writes = besidesLogoff(false, e.text, e.tooltip) ?? (commitCode(e.fcode) ? `write (function code ${e.fcode})` : undefined);
+    const byCode = commitCode(e.fcode) ? `write (function code ${e.fcode})` : undefined;
+    const writes = besidesLogoff(e.text, e.tooltip) ?? byCode;
     if (endsLogon(e.text, e.tooltip)) return ending(named, writes);
-    // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off. No to "Save the
-    // changes before you log off?" logs off too, without saving.
+    // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off (Confirm only
+    // answers it). No to "Save the changes before you log off?" logs off too, without saving.
     const off = logoffQuestion(s);
     if (off && !["cancel", "back", "exit", "help", "display"].includes(means ?? "") && (means !== "no" || off.also))
-      return ending(`${named} on the popup "${off.text.slice(0, 90)}"`, writes ?? (means === "no" ? undefined : off.also));
+      return ending(`${named} ${offPopup(off)}`, answerWrites(e.text, e.tooltip) ?? byCode ?? (means === "no" ? undefined : off.also));
     if (commitWord(e.text, e.tooltip) || commitCode(e.fcode)) return commit(named);
     const q = commitQuestion(s);
     if (q && !["no", "cancel", "back", "exit", "help", "display"].includes(means ?? "")) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
@@ -283,7 +327,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     if (target?.kind === "cell" && (target.cellKind === "button" || target.cellKind === "other")) {
       const text = clean(target.window.tables.find((t) => t.name === target.table)?.rows.find((r) => r.index === target.index)?.cells[target.column]?.text);
       const reason = `${action.do} on ${target.cellKind === "button" ? `the button "${text}"` : "an element this reader cannot classify"} in row ${target.index} of the table ${target.table} is treated as a write`;
-      return endsLogon(text) ? ending(reason, besidesLogoff(false, text)) : commit(reason);
+      return endsLogon(text) ? ending(reason, besidesLogoff(text)) : commit(reason);
     }
   }
   switch (action.do) {
@@ -336,7 +380,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
       const k = toolbarKey(w, b);
       if (k) return assessKey(k.vkey, `toolbar button "${clean(k.text || k.tooltip)}"`);
       if (safeCode(b)) return { risk: "navigate", reason: `toolbar button ${b}` };
-      if (endsLogon(b)) return ending(`toolbar button "${b}"`, besidesLogoff(false, b));
+      if (endsLogon(b)) return ending(`toolbar button "${b}"`, besidesLogoff(b));
       if (commitWord(b) || commitCode(b)) return commit(`toolbar button "${b}"`);
       if (safeWord(lang, b)) return { risk: "navigate", reason: `toolbar button "${b}"` };
       return commit(`toolbar button "${b}" is not known to be safe, so it is treated as a write`);
@@ -1318,7 +1362,7 @@ export class DiagDriver implements Driver {
           const logsOff = endsLogon(...p.pressed);
           const pressed = clean(p.pressed[0] || p.pressed[1]);
           // One that also writes ("Save and log off") is refused whatever the word was rated (ending throws).
-          if (logsOff) ending(`the button "${clean(p.pressed.find((t) => endsLogon(t)))}" found for "${String(action.button ?? "")}"`, besidesLogoff(false, ...p.pressed));
+          if (logsOff) ending(`the button "${clean(p.pressed.find((t) => endsLogon(t)))}" found for "${String(action.button ?? "")}"`, besidesLogoff(...p.pressed));
           if ((commitWord(...p.pressed) && rated.risk !== "commit") || (logsOff && !rated.closes))
             throw new ActionError(`The button found for "${String(action.button ?? "")}" is "${pressed}", which ${logsOff ? "ends the logon" : "may write to SAP"}: nothing was pressed. Name it by its own text so that it is judged as what it is.`);
         }

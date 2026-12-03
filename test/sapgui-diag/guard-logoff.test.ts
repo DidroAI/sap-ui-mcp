@@ -105,7 +105,8 @@ describe("logging off closes the logon (S6(d))", () => {
   });
   test("a save question and a plain Back stay what they were", () => {
     const save = { ...LOGOFF_POPUP, title: "Save changes", elements: [el({ name: "T1", text: "Do you want to save the changes?", row: 1, col: 2, width: 45 }), ...LOGOFF_POPUP.elements.filter((e) => e.kind === "button")] } as DiagWindow;
-    const yes = judge(screen(win(), save), { do: "press", id: "{OPT1}" });
+    // over a transaction: over SAP Easy Access a question is taken as SAP's Log Off popup (see below)
+    const yes = judge(screen(win({ title: "Change Sales Order", program: "SAPMV45A" }), save), { do: "press", id: "{OPT1}" });
     expect(yes).toMatchObject({ risk: "commit" });
     expect(yes.closes).toBeUndefined();
     expect(judge(screen(win()), { do: "key", key: 3 })).toMatchObject({ risk: "navigate" });
@@ -200,5 +201,63 @@ describe("Shift+F3 on SAP Easy Access logs off in any logon language (review of 
     expect(judge(japanese(win({ program: "SAPMV45A", title: "受注照会", keys: exit })), { do: "key", key: 15 })).toMatchObject({ risk: "navigate" });
     const popup = win({ index: 1, modal: true, title: "選択", program: "SAPLSMTR_NAVIGATION", dynpro: "0200", keys: exit });
     expect(judge(japanese(win(), popup), { do: "key", key: 15 }).closes).toBeUndefined();
+  });
+});
+
+describe("SAP's Log Off popup by where it is, not only by its words (review of v0.6.1, round 2)", () => {
+  const order = win({ title: "Change Sales Order", program: "SAPMV45A" });
+  const yesNo = (title: string, text: string, yes = "Yes", no = "No", lines = ["Unsaved data will be lost."]) =>
+    win({
+      index: 1,
+      modal: true,
+      title,
+      program: "SAPLSPO1",
+      dynpro: "0100",
+      keys: [{ vkey: 12, key: "F12", text: "Cancel", tooltip: "", icon: "", enabled: true }],
+      elements: [
+        ...lines.map((t, i) => el({ name: `SPOP-DIAG${i}`, text: t, row: i, col: 2, width: 45 })),
+        el({ name: "SPOP-TEXTLINE1", text, row: 2, col: 2, width: 45 }),
+        el({ kind: "button", name: "SPOP-OPTION1", text: yes, fcode: "OPT1", input: true, row: 4, col: 2, width: 8 }),
+        el({ kind: "button", name: "SPOP-OPTION2", text: no, fcode: "OPT2", input: true, row: 4, col: 12, width: 8 }),
+      ],
+    });
+  test("unsaved data will be lost, under a title that only asks to confirm: Yes and Enter are taken as logging off", () => {
+    for (const [lang, title, loss, text, yes, no] of [
+      ["F", "Confirmer", "Les données non sauvegardées seront perdues.", "Voulez-vous continuer ?", "Oui", "Non"],
+      ["S", "Confirmar", "Se perderán los datos no grabados.", "¿Desea continuar?", "Sí", "No"],
+      ["D", "Bestätigen", "Nicht gesicherte Daten gehen verloren.", "Möchten Sie fortfahren?", "Ja", "Nein"],
+      ["E", "Confirm", "Unsaved data will be lost.", "Do you want to continue?", "Yes", "No"],
+    ] as const) {
+      const s = { ...screen(order, yesNo(title, text, yes, no, [loss])), session: { system: "XYZ", client: "100", user: "U", language: lang } } as DiagScreen;
+      closesLogon(s, { do: "press", id: "{OPT1}" });
+      closesLogon(s, { do: "key", key: 0 });
+      expect(judge(s, { do: "press", id: "{OPT1}" }).reason).toContain("taken as SAP's Log Off popup");
+      expect(judge(s, { do: "key", key: 12 }).closes).toBeUndefined();
+    }
+  });
+  test("unsaved data will be lost with no word for leaving the editing: taken as the Log Off popup; Exit Editing stays a discard", () => {
+    closesLogon(screen(order, yesNo("Note", "Do you want to leave the system now?")), { do: "press", id: "{OPT1}" });
+    const exitEditing = yesNo("Exit Editing", "Do you want to exit editing?");
+    expect(judge(screen(order, exitEditing), { do: "press", id: "{OPT1}" })).toMatchObject({ risk: "navigate" });
+  });
+  test("any question over SAP Easy Access, in words the lists do not know", () => {
+    const s = japanese(win(), yesNo("確認", "ログオフしますか?", "はい", "いいえ", []));
+    closesLogon(s, { do: "press", id: "{OPT1}" });
+    closesLogon(s, { do: "key", key: 0 });
+    expect(judge(s, { do: "key", key: 12 }).closes).toBeUndefined();
+    // answered by its keys only
+    const keys = win({ index: 1, modal: true, title: "確認", program: "SAPMSDYP", dynpro: "0010", keys: [{ vkey: 0, key: "Enter", text: "続行", tooltip: "", icon: "", enabled: true }, { vkey: 12, key: "F12", text: "取消", tooltip: "", icon: "", enabled: true }], elements: [el({ name: "MESSTXT1", text: "ログオフしますか?", row: 0, col: 2, width: 40 })] });
+    closesLogon(japanese(win(), keys), { do: "key", key: 0 });
+    // a message over SAP Easy Access (Enter only) is acknowledged; a save question there is refused outright
+    const message = win({ index: 1, modal: true, title: "System Messages", program: "SAPMSDYP", dynpro: "0010", keys: [{ vkey: 0, key: "Enter", text: "Continue", tooltip: "", icon: "", enabled: true }], elements: [el({ name: "MESSTXT1", text: "Maintenance tonight from 22:00.", row: 0, col: 2, width: 40 })] });
+    expect(judge(screen(win(), message), { do: "key", key: 0 })).toMatchObject({ risk: "navigate" });
+    expect(() => judge(screen(win(), yesNo("Save changes", "Do you want to save the changes?", "Yes", "No", [])), { do: "press", id: "{OPT1}" })).toThrow(/would save and log off at once/);
+  });
+  test("an answer labelled Confirm or Bestätigen logs off; a question that confirms an order too is refused", () => {
+    const keysOnly = (title: string, text: string, enter: string) =>
+      win({ index: 1, modal: true, title, program: "SAPMSDYP", dynpro: "0010", toolbar: [{ vkey: 0, key: "Enter", text: enter, tooltip: "", icon: "", enabled: true }], keys: [{ vkey: 12, key: "F12", text: "Cancel", tooltip: "", icon: "", enabled: true }], elements: [el({ name: "MESSTXT1", text, row: 0, col: 2, width: 40 })] });
+    closesLogon(screen(order, keysOnly("Log Off", "Do you want to log off?", "Confirm")), { do: "key", key: 0 });
+    closesLogon(screen(order, keysOnly("Abmelden", "Wollen Sie sich abmelden?", "Bestätigen")), { do: "key", key: 0 });
+    expect(() => judge(screen(order, yesNo("Log Off", "Confirm the production order and log off?", "Yes", "No", [])), { do: "press", id: "{OPT1}" })).toThrow(/would confirm and log off at once/);
   });
 });
