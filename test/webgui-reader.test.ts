@@ -321,10 +321,11 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     );
     const f = p.mainFrame();
     const enter = { do: "key", key: "Enter" };
-    // The field of the form with "Approve all": focused, or typed into (the focus stays in it).
+    // The field of the form with "Approve all": focused, or typed into with writing on (the focus stays in it).
     expect(await guarded(f, { do: "focus", id: "html[1]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[1]");
     expect(await guarded(f, enter)).toBe("not run");
-    expect(await guarded(f, { do: "set", id: "html[1]", value: "x" })).toStartWith("set wnd[0]/usr/cntlHTML/shellcont/shell/html[1]");
+    expect(await guarded(f, { do: "set", id: "html[1]", value: "x" })).toBe("not run");
+    expect(await guarded(f, { do: "set", id: "html[1]", value: "x" }, "on")).toStartWith("set wnd[0]/usr/cntlHTML/shellcont/shell/html[1]");
     expect(await guarded(f, enter)).toBe("not run");
     // The only field of a form without a button: Enter submits that form too.
     expect(await guarded(f, { do: "focus", id: "html[3]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[3]");
@@ -337,6 +338,37 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     expect(await guarded(f, { do: "focus", id: "html[4]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[4]");
     expect(await guarded(f, enter)).toStartWith("key Enter");
     expect(await counted(p)).toBe('{"found":1}');
+    await p.close();
+  });
+
+  test("an element of an HTML viewer whose own events post: with writing off nothing that fires them runs", async () => {
+    const p = await browser.newPage();
+    const post = "parent.clicks=(parent.clicks||0)+1";
+    await p.setContent(
+      viewerPage(
+        [
+          `<form onsubmit='${post};return false'><select id='s' title='Decision' onchange='this.form.requestSubmit()'><option value=''>-</option><option value='A'>Approve</option></select></form>`,
+          `<input type='checkbox' id='c' title='Release' onclick='${post}'>`,
+          `<input id='k' title='Scan' onkeydown='if(event.key==&quot;Enter&quot;){${post}}'>`,
+          `<input id='q' title='Quantity' onchange='${post}'>`,
+          `<input type='radio' name='r' id='r' title='Post now' onclick='${post}'>`,
+        ].join(""),
+      ),
+    );
+    const f = p.mainFrame();
+    expect(await guarded(f, { do: "combo", id: "html[1]", key: "A" })).toBe("not run");
+    expect(await guarded(f, { do: "check", id: "html[2]", value: true })).toBe("not run");
+    expect(await guarded(f, { do: "press", id: "html[2]" })).toBe("not run");
+    expect(await guarded(f, { do: "select", id: "html[5]" })).toBe("not run");
+    // A field outside any form whose keydown posts on Enter: the focus is a read, the key is not.
+    expect(await guarded(f, { do: "focus", id: "html[3]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[3]");
+    expect(await guarded(f, { do: "key", key: "Enter" })).toBe("not run");
+    // Typing fires the field's change when the focus leaves it, at the next action.
+    expect(await guarded(f, { do: "set", id: "html[4]", value: "7" })).toBe("not run");
+    // Reading the viewer still works: the dropdown's entries, the view.
+    expect(await guarded(f, { do: "combo", id: "html[1]" })).toBe("wnd[0]/usr/cntlHTML/shellcont/shell/html[1] has 2 entries: :-, A:Approve");
+    expect(await webguiLookInFrame(f, false)).toContain("html[2]  checkbox  [ ] Release");
+    expect(await counted(p)).toBe("{}");
     await p.close();
   });
 

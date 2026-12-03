@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Action } from "../src/core/types.js";
 import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton } from "../src/webgui/assess.js";
 import type { MenuEntry } from "../src/webgui/page.js";
+import { resolveIn } from "../src/webgui/screen.js";
 
 // Synthetic screens in the reader's full format: no SAP data.
 const EDIT = [
@@ -331,7 +332,16 @@ describe("assess: Enter and Space press the control that has the focus", () => {
     expect(risk({ do: "key", key: 0 }, EDIT, MENUS, html(true, "Approve request"))).toBe("commit");
     expect(risk({ do: "key", key: "Space" }, EDIT, MENUS, html(true, "Do something"))).toBe("commit");
     expect(risk({ do: "key", key: 0 }, EDIT, MENUS, html(true, "Show details"))).toBe("navigate");
-    expect(risk({ do: "key", key: 0 }, EDIT, MENUS, html(false, ""))).toBe("navigate");
+  });
+  test("inside an HTML viewer: any other key goes to its page, which may act on it: a write", () => {
+    const html = (pressable: boolean, text: string): AssessContext => ({ language: "EN", focus: { sid: "wnd[0]/usr/cntlHTML/shellcont/shell", type: "html", pressable, text } });
+    // A field outside any form whose keydown handler posts on Enter (addEventListener cannot be seen).
+    for (const key of [0, "Enter", "Space", "Tab", 3, "F8", "ArrowDown"]) expect([key, risk({ do: "key", key }, EDIT, MENUS, html(false, ""))]).toEqual([key, "commit"]);
+    expect(reason({ do: "key", key: "Enter" }, EDIT, MENUS, html(false, ""))).toContain("its page may act on any key: press its buttons and links by id, or focus a field of the SAP screen first");
+    // Keys other than Enter and Space go to the page from a button or a link too.
+    expect(risk({ do: "key", key: "Tab" }, EDIT, MENUS, html(true, "Show details"))).toBe("commit");
+    // With the focus on the SAP screen, keys are as before.
+    expect(risk({ do: "key", key: 3 }, EDIT, MENUS, { language: "EN", focus: { sid: "wnd[0]/usr/ctxtZHDR-TYPE", type: "GuiCTextField" } })).toBe("navigate");
   });
   test("inside an HTML viewer: Enter in a field of a form submits it, and is judged as the form's button", () => {
     const field = (submits: string): AssessContext => ({ language: "EN", focus: { sid: "wnd[0]/usr/cntlHTML/shellcont/shell", type: "html", pressable: false, text: "", submits } });
@@ -343,9 +353,9 @@ describe("assess: Enter and Space press the control that has the focus", () => {
     // A form without a button is submitted all the same: what it does is unknown.
     expect(risk({ do: "key", key: "Enter" }, EDIT, MENUS, field(""))).toBe("commit");
     expect(reason({ do: "key", key: "Enter" }, EDIT, MENUS, field(""))).toContain("has no button that says what it does");
-    // A safe button submits safely; Space types a blank into the field and submits nothing.
+    // A safe button submits safely. Space goes to the field, where the page may act on it.
     expect(risk({ do: "key", key: "Enter" }, EDIT, MENUS, field("Search"))).toBe("navigate");
-    expect(risk({ do: "key", key: "Space" }, EDIT, MENUS, field("Approve all"))).toBe("navigate");
+    expect(risk({ do: "key", key: "Space" }, EDIT, MENUS, field("Search"))).toBe("commit");
   });
   test("Space with the focus unknown cannot be ruled safe; Enter is still Enter", () => {
     expect(risk({ do: "key", key: "Space" })).toBe("commit");
@@ -522,6 +532,108 @@ describe("assess: a word for a function that acts outweighs a safe word", () => 
   });
 });
 
+describe("assess: a button's words decide before its key, and every word beside Close counts", () => {
+  const menuOf = (text: string, key = ""): MenuEntry[] => [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text, key }];
+  const pick = { do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" };
+  test("a button bound to a safe key (F8, F12, Shift+F3) whose words name something else is judged by its words", () => {
+    for (const text of ["Close Period (F8)", "Execute Check (F8)", "Print Overview (F12)", "Close Order (Shift+F3)"]) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "commit"]);
+      expect([text, risk(pick, EDIT, menuOf(text.replace(/ \(.*$/, ""), /\((.*)\)/.exec(text)?.[1] ?? ""))]).toEqual([text, "commit"]);
+    }
+    for (const [n, text] of [[8, "Close Period"], [8, "Print Overview"], [12, "Close Posting Period"], [15, "Copy Details"], [3, "Start Workflow"]] as const) {
+      const view = EDIT.replace(/^wnd\[0\]\/tbar\[1\]\/btn\[8\] .*$/m, `wnd[0]/tbar[1]/btn[${n}]  button  ${text}`);
+      expect([n, text, risk({ do: "press", id: `wnd[0]/tbar[1]/btn[${n}]` }, view)]).toEqual([n, text, "commit"]);
+    }
+    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Close Period (F8)"))).toBe('button "Close Period (F8)": "close period" names a function that acts beyond the screen, so it is treated as a write');
+  });
+  test("the key still decides for a button without words, or with the key's own name", () => {
+    for (const text of ["Execute (F8)", "Change (F8)", "Back (F3)", "Cancel (F12)", "Exit (Shift+F3)", "(F8)", "Ausführen (F8)"])
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language: text.startsWith("Aus") ? "DE" : "EN" })]).toEqual([text, "navigate"]);
+    expect(risk({ do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toBe("navigate"); // Execute (F8)
+    expect(risk(pick, EDIT, menuOf("Execute", "F8"))).toBe("navigate");
+    // Words a covered language cannot read (Japanese): the key decides, as before.
+    expect(risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "実行 (F8)"), MENUS, { language: "JA" })).toBe("navigate");
+  });
+  test('every word beside "Close" must name a part of the screen or be safe: one safe word among them is not enough', () => {
+    const closes: [string, string][] = [
+      ["Close Previous Period", "EN"],
+      ["Close Next Period", "EN"],
+      ["Close Other Periods", "EN"],
+      ["Close Order Display", "EN"],
+      ["Close Order Overview", "EN"],
+      ["Close Help Desk Ticket", "EN"],
+      ["Close All Orders", "EN"],
+      ["Vorherige Periode schließen", "DE"],
+      ["Cerrar período siguiente", "ES"],
+      ["Fermer la période suivante", "FR"],
+    ];
+    for (const [text, language] of closes) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "commit"]);
+      expect([text, risk(pick, EDIT, menuOf(text), { language })]).toEqual([text, "commit"]);
+    }
+    const leaves: [string, string][] = [["Close window", "EN"], ["Close and Display", "EN"], ["Close Details", "EN"], ["Fenster schließen", "DE"], ["Fermer la fenêtre", "FR"], ["Cerrar ventana", "ES"]];
+    for (const [text, language] of leaves) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "navigate"]);
+  });
+  test("a tooltip's words count: only a shortcut in parentheses is left out", () => {
+    // The view writes a button as "Text  (Tooltip)" when the tooltip does not start with the text.
+    const texts: [string, string][] = [
+      ["Schließen  (Periode schließen)", "DE"],
+      ["Close  (Period close)", "EN"],
+      ["Close  (Open/close posting periods)", "EN"],
+      ["Close  (Posting Period (F8))", "EN"],
+    ];
+    for (const [text, language] of texts) {
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "commit"]);
+    }
+    for (const text of ["Close  (Close the window)", "Close (F12)", "Close  ((Ctrl+F2))"]) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "navigate"]);
+  });
+  test("a preview excuses only the words that say what it shows (print, output)", () => {
+    for (const text of ["Execute Print Preview", "Start Job Preview", "Copy Print Preview", "Transfer Preview", "Imprimir vista previa"])
+      expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language: text.startsWith("Imp") ? "ES" : "EN" })]).toEqual([text, "commit"]);
+    for (const text of ["Print Output Preview", "Header output preview", "Print preview"]) expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text))]).toEqual([text, "navigate"]);
+  });
+  test("on a screen that only displays, a function whose safe word was outweighed is held back", () => {
+    const DISPLAY = ["TRANSACTION ZT03  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Display Synthetic Order: Overview"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[0]/btn[3]  button  Back (F3)"];
+    for (const text of ["Close Posting Period", "Close Order"]) expect([text, risk({ do: "press", id: "btnBT_X" }, [...DISPLAY, `wnd[0]/usr/btnBT_X  button  ${text}`].join("\n"))]).toEqual([text, "commit"]);
+    expect(risk({ do: "press", id: "btnBT_X" }, [...DISPLAY, "wnd[0]/usr/btnBT_X  button  Partners"].join("\n"))).toBe("navigate");
+  });
+});
+
+describe("assess: an element of an HTML viewer", () => {
+  const VIEWER = [
+    ...EDIT.split("\n"),
+    'wnd[0]/usr/cntlHTML/shellcont/shell/html[3]  dropdown  Decision = "" -  options: :-, A:Approve',
+    "wnd[0]/usr/cntlHTML/shellcont/shell/html[4]  checkbox  [ ] Release",
+    "wnd[0]/usr/cntlHTML/shellcont/shell/html[5]  radio  [ ] Post now",
+    'wnd[0]/usr/cntlHTML/shellcont/shell/html[6]  field  Scan = ""  (edit)',
+  ].join("\n");
+  test("an action that fires its page's events (change, click) is a write: the page may submit on them", () => {
+    const writes: Action[] = [
+      { do: "combo", id: "html[3]", key: "A" },
+      { do: "set", id: "html[3]", value: "A" },
+      { do: "check", id: "html[4]", value: true },
+      { do: "press", id: "html[4]" },
+      { do: "select", id: "html[5]" },
+      { do: "check", id: "html[5]", value: true },
+      { do: "press", id: "html[6]" },
+      { do: "dblclick", id: "html[6]" },
+      { do: "set", id: "html[6]", value: "4711" }, // its change fires when the focus leaves, at the next action
+      { do: "check", id: "html[9]", value: true }, // not in the view
+      { do: "set", id: "html[9]", value: "x" },
+    ];
+    for (const a of writes) expect([a, risk(a, VIEWER)]).toEqual([a, "commit"]);
+    expect(reason({ do: "combo", id: "html[3]", key: "A" }, VIEWER)).toContain('dropdown "Decision = \"\" -');
+    expect(reason({ do: "check", id: "html[4]", value: true }, VIEWER)).toContain("fires its page's own events");
+  });
+  test("reading it and pressing a link by its text work as before", () => {
+    expect(risk({ do: "combo", id: "html[3]" }, VIEWER)).toBe("read");
+    expect(risk({ do: "focus", id: "html[6]" }, VIEWER)).toBe("read");
+    expect(risk({ do: "focus", id: "html[4]" }, VIEWER)).toBe("read");
+    expect(risk({ do: "press", id: "html[2]" }, VIEWER)).toBe("navigate"); // "Show details"
+    expect(risk({ do: "press", id: "html[1]" }, VIEWER)).toBe("commit"); // "Approve request"
+  });
+});
+
 describe("assess: an HTML viewer itself", () => {
   test("a click on it is a commit: it would land on whatever its page shows in the middle", () => {
     for (const d of ["press", "select", "click", "dblclick"]) {
@@ -569,6 +681,24 @@ describe("assess: reading the view", () => {
     expect(findControl(w, "ZHDR-TYPE")?.id).toBe("wnd[0]/usr/ctxtZHDR-TYPE");
     expect(findControl(w, "SPOP-OPTION1")?.window).toBe(1);
     expect(findControl(w, "nothing")).toBeUndefined();
+  });
+  test("a SAP name that fits several controls of one window names none, and the reader refuses it with their ids", () => {
+    // POST: a read-only field in one subscreen, a button in another. The page would press the button.
+    const view = [
+      ...EDIT.split("\n"),
+      'wnd[0]/usr/subA:ZPROG:0300/txtPOST  field  Posted = "X"  (read-only)',
+      "wnd[0]/usr/subB:ZPROG:0400/btnPOST  button  Post",
+      "wnd[0]/usr/lblZHDR-TYPE  label  Order Type",
+    ].join("\n");
+    expect(findControl(parseView(view), "POST")).toBeUndefined();
+    expect(risk({ do: "press", id: "POST" }, view)).toBe("commit");
+    expect(() => resolveIn(view, "POST")).toThrow('"POST" names 2 controls on this screen: wnd[0]/usr/subA:ZPROG:0300/txtPOST, wnd[0]/usr/subB:ZPROG:0400/btnPOST. Use one of these ids.');
+    // A field and its label share a name: the field is meant.
+    expect(findControl(parseView(view), "ZHDR-TYPE")?.id).toBe("wnd[0]/usr/ctxtZHDR-TYPE");
+    expect(resolveIn(view, "ZHDR-TYPE")).toBe("wnd[0]/usr/ctxtZHDR-TYPE");
+    // A popup's control wins over the window behind it.
+    const popup = `${view}\nWINDOW wnd[1]  "Post"\nwnd[1]/usr/btnPOST  button  Post`;
+    expect(findControl(parseView(popup), "POST")?.id).toBe("wnd[1]/usr/btnPOST");
   });
   test("keyName gives one spelling to every way a shortcut is written", () => {
     expect(keyName("Control+s")).toBe("CTRL_S");

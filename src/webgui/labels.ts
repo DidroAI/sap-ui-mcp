@@ -53,6 +53,22 @@ export function shortcutText(text: string): string | undefined {
   return last?.replace(/\s+/g, "");
 }
 
+/**
+ * A button's name and tooltip without their shortcuts and the reader's notes:
+ * "Close Period (F8)" -> "Close Period", "Close  (Period close (F8))" ->
+ * "Close  (Period close)". The tooltip stays: its words say what the button does.
+ */
+export function withoutShortcuts(text: string): string {
+  const parts = text.split("  ");
+  while (parts.length > 1 && NOTE.test(parts[parts.length - 1] ?? "")) parts.pop();
+  let t = parts.join("  ");
+  for (let before = ""; before !== t; ) {
+    before = t;
+    t = t.replace(KEY_IN_PARENS, " ").replace(/\(\s*\)/g, " ");
+  }
+  return t;
+}
+
 /** A button's name without the screen-reader noise of S/4HANA 2025, and with an empty tooltip's shortcut folded in. */
 function cleanName(name: string, tip: string | undefined): { name: string; tip: string | undefined } {
   let n = name;
