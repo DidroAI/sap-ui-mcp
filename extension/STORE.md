@@ -101,7 +101,7 @@ local automation (such as Playwright's MCP bridge) follow the same model.
 ## Building the upload
 
 ```sh
-npm run pack:extension                      # ui-automation-for-sap-<version>.zip
+npm run pack:extension                      # sap-ui-automation-extension-<version>.zip
 ```
 
 The zip holds what the extension runs, `LICENSE` and `PRIVACY.md`; the

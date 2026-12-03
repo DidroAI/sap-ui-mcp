@@ -497,7 +497,7 @@ export class FioriDriver implements Driver {
     const { ui5, webgui: wf } = await this.frames();
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) return webguiAssessInFrame(frame, action);
-    // A key the surface does not have fails here, before the user is asked to confirm it.
+    // A key the surface does not have fails here, before the guard judges it.
     if (action.do === "key" && ui5.length && !keyOf(action)) throw unknownKey(action);
     if (WEBGUI_ONLY.has(action.do)) {
       // An okcode that names an app, a grid row: judged as the Fiori action it becomes.
