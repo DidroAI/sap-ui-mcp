@@ -227,11 +227,6 @@ function objectText(e) {
   if (e.do === "okcode") return e.value.replace(/^\/[no]/i, "");
   return [e.label, e.value].filter(Boolean).join(" ");
 }
-function objectNode(e) {
-  if (e.do === "okcode") return el("b", {}, objectText(e));
-  if (e.do === "key") return el("span", {}, objectText(e));
-  return el("span", {}, e.label || "", e.label && e.value ? " " : "", e.value ? el("b", {}, e.value) : null);
-}
 
 /** One step on one line; a click shows where and when. */
 function stepRow(e, open) {
@@ -832,6 +827,7 @@ function renderSettings(s) {
       fact("Systems: ", el("b", {}, p.systems.length ? p.systems.join(", ") : "any you open")),
       ...(p.transactions.length ? [fact("Only these transactions: ", ...tags(p.transactions))] : []),
       ...(p.blocked.length ? [fact("Blocked: ", ...tags(p.blocked))] : []),
+      fact("Logging off: ", el("b", {}, p.logoff ? "allowed" : "refused")),
     );
     $("can-hint").textContent = `Set in ${info.agent || "your agent"}'s settings for this tool.`;
   }

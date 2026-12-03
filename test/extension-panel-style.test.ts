@@ -88,7 +88,7 @@ describe("the side panel's look", () => {
     for (const l of labels) expect({ l, ok: sentenceCase(l) }).toEqual({ l, ok: true });
   });
 
-  test("the product's own name and mark: no SAP logo or artwork", () => {
+  test("the product's own name; the panel draws no SAP logo or artwork", () => {
     for (const src of [html, js, icons]) expect(src).not.toMatch(/sap-logo|sapLogo|00b1eb/i);
     // A third party's name says "for SAP", never starts with it (SAP's trademark guidelines; the Web Store's impersonation policy).
     expect(manifest.name).toBe("SAP UI MCP");
@@ -104,12 +104,38 @@ describe("the side panel's look", () => {
     expect(html + js).not.toMatch(/Pause sharing|Resume sharing/i);
   });
 
-  test("every icon the panel names exists", async () => {
+  test("every icon the panel names exists, and every icon is named", async () => {
     const { ICONS } = (await import(resolve(dir, "icons.js"))) as { ICONS: Record<string, string> };
     const named = new Set(
-      [...html.matchAll(/data-icon="(\w+)"/g), ...js.matchAll(/icon\("(\w+)"\)/g), ...js.matchAll(/setIcon\([^,]+, "(\w+)"\)/g), ...js.matchAll(/\bicon: "(\w+)"/g), ...js.matchAll(/setIcon\([^,]+, [^;]*?"(\w+)" : "(\w+)"\)/g)].flatMap((m) => m.slice(1)).filter(Boolean) as string[],
+      [...html.matchAll(/data-icon="(\w+)"/g), ...js.matchAll(/icon\("(\w+)"\)/g), ...js.matchAll(/setIcon\([^,]+, "(\w+)"\)/g), ...js.matchAll(/\bicon: "(\w+)"/g), ...js.matchAll(/setIcon\([^,]+, [^;]*?"(\w+)" : "(\w+)"\)/g), ...js.matchAll(/item\("[^"]+", "(\w+)"/g)].flatMap((m) => m.slice(1)).filter(Boolean) as string[],
     );
     expect(named.size).toBeGreaterThan(10);
     for (const n of named) expect({ n, ok: n in ICONS }).toEqual({ n, ok: true });
+    for (const n of Object.keys(ICONS)) expect({ n, named: named.has(n) }).toEqual({ n, named: true });
+  });
+
+  test("no dead style: every token is used, every class is in the panel, no rule repeats a more specific one", () => {
+    const bare = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/url\([^)]*\)/g, "");
+    for (const v of new Set([...bare.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]!))) expect({ v, used: bare.includes(`var(${v}`) }).toEqual({ v, used: true });
+    for (const c of new Set([...bare.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]!))) expect({ c, used: new RegExp(`\\b${c}\\b`).test(html + js) }).toEqual({ c, used: true });
+    const ruleList = [...bare.matchAll(/^([^{}@\n][^{}\n]*)\{([^{}]*)\}/gm)].map((m) => ({ sels: m[1]!.split(",").map((x) => x.trim()), decls: m[2]!.split(";").map((d) => d.trim()).filter(Boolean) }));
+    for (const a of ruleList)
+      for (const b of ruleList)
+        for (const sa of a.sels)
+          for (const sb of b.sels)
+            if (a !== b && (sb.endsWith(` ${sa}`) || (sb === sa && ruleList.indexOf(a) < ruleList.indexOf(b)))) {
+              expect({ sa, sb, repeated: a.decls.every((d) => b.decls.includes(d)) }).toEqual({ sa, sb, repeated: false });
+            }
+  });
+
+  test("the extension's home page is the Chrome guide of the docs", () => {
+    const u = new URL(manifest.homepage_url);
+    expect(u.origin + u.pathname.replace(/\/guides\/.*/, "/")).toBe("https://docs.didro.ai/sap-ui-automation/");
+    expect(existsSync(resolve(import.meta.dir, "../docs", `${u.pathname.replace(/^\/sap-ui-automation\//, "")}.md`))).toBe(true);
+  });
+
+  test("the settings list every policy line the server sends, logging off included", () => {
+    const settings = js.slice(js.indexOf("function renderSettings("), js.indexOf("\n}\n", js.indexOf("function renderSettings(")));
+    for (const k of ["p.write", "p.systems", "p.transactions", "p.blocked", "p.logoff"]) expect({ k, shown: settings.includes(k) }).toEqual({ k, shown: true });
   });
 });
