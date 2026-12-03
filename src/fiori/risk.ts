@@ -352,9 +352,10 @@ const personalizes = (f: ControlFacts, ctx: RuleContext) => {
   if (p13nType(kindOf(d)) || ID_READ.test(d.openedBy ?? "")) return true;
   // A title is the app's own words. A settings title counts only for a dialog that says nothing else ("Select
   // Date" over "New delivery date for order 4711" may reschedule it); a filter or sort title only over a text
-  // that neither asks nor names a write ("Filter" over "Delete the 20 filtered items?" deletes).
+  // that asks nothing ("Filter" over "Delete the 20 filtered items?" deletes). Its field list may hold any word
+  // ("Release Status", "Approved"): that is no question.
   if (P13N_TITLE.test(d.title.trim())) return saysOnlyTitle(d);
-  if (asks(f, ctx) || commitText(d.text) || actWord(d.text)) return false;
+  if (asks(f, ctx)) return false;
   const means = !actWord(d.title) && safeWord(ctx.language, d.title);
   return means === "filter" || means === "sort" || means === "list layout";
 };
