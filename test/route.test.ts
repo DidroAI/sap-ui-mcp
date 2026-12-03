@@ -5,7 +5,7 @@
  * browser routes run on FakeSurface (test/fakes.ts), SAP GUI scripting on the fake SAP GUI host
  * (test/sapgui/fixtures.ts). Then doctor and setup show it, with the write mode.
  *
- * The DIAG network reader is not covered: PR #47 rewrites its router and who owns it.
+ * The DIAG network reader is not covered: it is not a route yet (src/cli/route.ts).
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -376,7 +376,7 @@ describe("doctor", () => {
     const { webgui, surfaces } = browser();
     webgui.add({ id: "chrome:T1", system: "ABA", client: "800" }, { view: VA03 });
     const gui = new FakeSurface("sapgui");
-    const r = await doctorReport([gui, ...surfaces], "0.0.0", "win32", 200, { env: { SAP_WRITE: "off" } });
+    const r = await doctorReport([gui, ...surfaces], "0.0.0", "win32", { env: { SAP_WRITE: "off" } });
     expect(r.routes.map((x) => [x.route, x.stage])).toEqual([
       ["scripting", 2],
       ["launch", 4],
@@ -398,14 +398,14 @@ describe("doctor", () => {
   });
   test("no route read yet: Not ready yet, pointing at the steps; one → per route", async () => {
     const { surfaces } = browser();
-    const r = await doctorReport([new FakeSurface("sapgui"), ...surfaces], "0.0.0", "win32", 200, { env: {} });
+    const r = await doctorReport([new FakeSurface("sapgui"), ...surfaces], "0.0.0", "win32", { env: {} });
     expect(r.text.split("\n").at(-1)).toBe("Not ready yet: do one of the → steps above, then run doctor again.");
     expect(r.text.split("\n").filter((l) => l.startsWith("    → "))).toHaveLength(2);
     expect(r.ok).toBe(true);
   });
   test("a SAP_WRITE the server does not start with: the route's step, and ✗ in Writes", async () => {
     const { surfaces } = browser();
-    const r = await doctorReport(surfaces, "0.0.0", "linux", 200, { env: { SAP_WRITE: "maybe" } });
+    const r = await doctorReport(surfaces, "0.0.0", "linux", { env: { SAP_WRITE: "maybe" } });
     expect(r.text).toContain('\n  • SAP window  1/4 installed: the server does not start with this setting\n    → Fix the setting: SAP_WRITE must be on or off (got "maybe").\n');
     expect(r.text).toContain("\n  ✗ this shell  SAP_WRITE=maybe is not on or off: the server does not start. Each agent's MCP entry sets its own.\n");
   });
@@ -514,4 +514,4 @@ describe("setup", () => {
   });
 });
 
-test.todo("the DIAG route: installed, waiting for sign-in, attached, first screen read, and a different process owning the router port (PR #47 rewrites the router and its ownership)");
+test.todo("the DIAG route: installed, waiting for sign-in, attached, first screen read, and a different process owning the router port (once the DIAG router, separate since PR #47, is probed as a route)");

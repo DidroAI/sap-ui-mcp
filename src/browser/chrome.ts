@@ -16,7 +16,7 @@
  *    we keep one connection.
  *
  * With SAP_BROWSER=extension, none of these: the server reaches Chrome through the
- * sap-ui-automation extension and its local relay (src/browser/extension/).
+ * SAP UI MCP extension and its local relay (src/browser/extension/).
  *
  * Nothing else is tried. In attach mode in particular the server does not attach to
  * 127.0.0.1:9222 on its own: a browser listening there may be another tool's
@@ -309,7 +309,7 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
     const endpoint = await extensionEndpoint(env);
     const c = await attach(endpoint);
     if (c) return c;
-    throw new Error(`The sap-ui-automation extension is connected, but the server could not attach through it (${errors.join("; ")}).`);
+    throw new Error(`The SAP UI MCP extension is connected, but the server could not attach through it (${errors.join("; ")}).`);
   }
   // <<< SAP_BROWSER=extension
   // 2. The SAP window: the one that runs, else a Chrome started now.
@@ -337,7 +337,7 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
   );
 }
 
-/** SAP_BROWSER=extension: Chrome is reached through the sap-ui-automation extension (src/browser/extension/). */
+/** SAP_BROWSER=extension: Chrome is reached through the SAP UI MCP extension (src/browser/extension/). */
 export const extensionMode = (env: Env): boolean => env.SAP_BROWSER?.trim().toLowerCase() === "extension" && !env.SAP_CHROME_CDP?.trim();
 
 /** The SAP window's DevTools port, as last seen: where SAP_CHROME_INSPECT relays to. */

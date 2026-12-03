@@ -132,7 +132,8 @@ export async function extensionCommand(args: string[], out: (l: string) => void 
     }
     // An older copy goes first, so that files this version no longer has do not stay behind.
     if (isOurCopy(to)) rmSync(to, { recursive: true, force: true });
-    cpSync(from, to, { recursive: true, filter: (p) => !/STORE\.md$/i.test(p) });
+    // The notes for the store's maintainers and reviewers stay out (as in scripts/pack-extension.mjs).
+    cpSync(from, to, { recursive: true, filter: (p) => !/(?:STORE|REVIEW)\.md$/i.test(p) });
     out(`Copied the extension to ${to}`);
     await rememberFolder(to, o);
     const { installNativeHost } = await import("../browser/extension/native.js");

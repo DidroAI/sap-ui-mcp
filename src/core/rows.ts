@@ -338,7 +338,7 @@ export function skippedNote(before: Page | undefined, from: number): string {
   const shown = before?.rows.map((r) => r.n) ?? [];
   if (!shown.length) return "";
   const last = Math.max(...shown);
-  if (from <= last + 1 || Math.min(...shown) > last) return "";
+  if (from <= last + 1) return "";
   const a = last + 1;
   const b = from - 1;
   return ` The screen showed rows up to ${last}: row${a === b ? ` ${a} is` : `s ${a} to ${b} are`} not in this read ("rows":"${a}-${b}" reads ${a === b ? "it" : "them"}).`;

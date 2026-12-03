@@ -34,16 +34,6 @@ import { type Style, style } from "./style.js";
 export { NAME, OLD_NAMES };
 const PACKAGE = "sap-ui-automation";
 
-/** The old names a JSON config holds under `key`. */
-export function oldJsonEntries(text: string, key: string): string[] {
-  try {
-    const servers = (JSON.parse(text) as Record<string, unknown> | null)?.[key];
-    return typeof servers === "object" && servers !== null && !Array.isArray(servers) ? OLD_NAMES.filter((n) => n in servers) : [];
-  } catch {
-    return [];
-  }
-}
-
 /** The old names a Codex config.toml has a table for. */
 export function oldCodexEntries(text: string): string[] {
   return OLD_NAMES.filter((n) => new RegExp(`^\\s*\\[mcp_servers\\.(?:${n}|"${n}"|'${n}')\\]`, "m").test(text));
@@ -810,7 +800,7 @@ export function parseSetupArgs(args: string[]): SetupArgs | { error: string } {
       if (!v || v.startsWith("-")) return { error: `${a} needs agent ids, e.g. ${a} claude-code,codex (or '*' for every agent found).` };
       r.named.push(v);
     } else if (a.startsWith("--agent=")) r.named.push(a.slice(8));
-    else if (a.startsWith("-") && a !== "*") return { error: `Unknown option ${a}. setup takes --agent <ids>, --yes, --dry-run, --verbose, --no-skills, --no-mcp, --extension.` };
+    else if (a.startsWith("-")) return { error: `Unknown option ${a}. setup takes --agent <ids>, --yes, --dry-run, --verbose, --no-skills, --no-mcp, --extension.` };
     else r.named.push(a);
   }
   if (!r.mcp && !r.skills) return { error: "--no-mcp and --no-skills together leave nothing to do." };
