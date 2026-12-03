@@ -205,6 +205,8 @@ export class Controls {
   private handles = new Map<string, number>();
   /** Verbs of the last call that made controls, until SAP GUI answers with their handles: verb number to shell id. */
   private pending = new Map<number, number>();
+  /** The value help controls and the grids, in the order they were made: the last one still held is the one there is (latest). Those dropped are passed over then. */
+  private lastMade: { tabs: ControlState[]; grids: ControlState[] } = { tabs: [], grids: [] };
 
   constructor(private readonly note: (what: string) => void) {}
 
@@ -233,8 +235,6 @@ export class Controls {
     let lastUrl = "";
     let current: ControlState | undefined;
     let changed = false;
-    // The value help control and the grid made last, looked for once, and again only once controls were made or dropped.
-    let found: { tab?: ControlState; grid?: ControlState } | undefined;
     const resolve = (verb: Verb): ControlState | undefined => {
       const shell = made.get(verb.object) ?? (verb.params[0]?.name === "_OBJECT" ? this.handles.get(verb.params[0].value) : undefined);
       return shell === undefined ? undefined : this.controls.get(shell);
@@ -253,7 +253,8 @@ export class Controls {
         if (c.kind === "grid") c.grid = { columns: [], cells: new Map(), totalRows: 0 };
         if (c.kind === "tree") c.tree = { nodes: new Map(), order: [], expanded: new Set(), allExpanded: false, headers: [] };
         this.controls.set(id, c);
-        found = undefined;
+        if (/tabcontrol/i.test(type)) this.remember(this.lastMade.tabs, c);
+        if (c.grid) this.remember(this.lastMade.grids, c);
         if (verb.result) made.set(verb.result, id);
         this.pending.set(index + 1, id);
         current = c;
@@ -272,13 +273,15 @@ export class Controls {
       }
       if (HIT_LIST.has(verb.name)) {
         // The value help control: by its handle, else the one there is.
-        const c = resolve(verb) ?? (found ??= this.latest()).tab;
+        const c = resolve(verb) ?? this.latest(this.lastMade.tabs);
         if (c?.grid) changed = this.hitList(c, verb.name, arg, tables.get(lastUrl), revision, budget) || changed;
         return;
       }
       if (verb.name === "DestroyControl" || verb.name === "DeleteControl") {
-        if (this.controls.delete(Number(arg(0)))) {
-          found = undefined;
+        // What hangs in it goes with it.
+        const id = Number(arg(0));
+        if (this.controls.has(id)) {
+          this.dropTree(id, budget);
           changed = true;
         }
         return;
@@ -302,7 +305,7 @@ export class Controls {
           // A packet inserted again goes last: its cells are written once, where it was inserted last.
           dp.urls.delete(lastUrl);
           dp.urls.add(lastUrl);
-        } else this.loosePacket((found ??= this.latest()).grid, tables.get(lastUrl), revision, budget);
+        } else this.loosePacket(this.latest(this.lastMade.grids), tables.get(lastUrl), revision, budget);
         return;
       }
       if (verb.name === "AssignDataObjToShell") {
@@ -358,14 +361,23 @@ export class Controls {
     return changed;
   }
 
-  /** The value help control there is (the last one made), and the grid made last. */
-  private latest(): { tab?: ControlState; grid?: ControlState } {
-    const out: { tab?: ControlState; grid?: ControlState } = {};
-    for (const c of this.controls.values()) {
-      if (/tabcontrol/i.test(c.type)) out.tab = c;
-      if (c.grid) out.grid = c;
+  /** The last control of `made` still held: those dropped since are let go on the way. */
+  private latest(made: ControlState[]): ControlState | undefined {
+    for (let c = made.at(-1); c; c = made.at(-1)) {
+      if (this.controls.get(c.id) === c) return c;
+      made.pop();
     }
-    return out;
+    return undefined;
+  }
+
+  /** Adds a control made to `made`; when most there were dropped, those go (each visited once for every one added). */
+  private remember(made: ControlState[], c: ControlState): void {
+    made.push(c);
+    if (made.length > 2 * this.controls.size + 64) {
+      const held = made.filter((x) => this.controls.get(x.id) === x);
+      made.length = 0;
+      for (const x of held) made.push(x);
+    }
   }
 
   /**

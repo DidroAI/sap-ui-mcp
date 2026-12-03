@@ -405,6 +405,19 @@ describe("DiagDecoder: controls", () => {
     expect(kinds(screens[1])).toEqual(["115 container", "116 grid"]);
   });
 
+  test("a control destroyed: what hung in it goes with it", () => {
+    const destroy = new Queue();
+    destroy.verb(destroy.object("2-"), "DestroyControl", "C", [115]);
+    const { decoder } = run(
+      message([rfcItem(0, editorQueue().build()), END], { compress: true }),
+      [0, message([rfcItem(1, queueAnswer({ 1: "10" })), END], { info: 0 })],
+      message([...screenHead(), ...custom("GRID1", 2), END]),
+      message([rfcItem(6, destroy.build()), ...screenHead(), ...custom("GRID1", 2), END]),
+    );
+    const held = (decoder as unknown as { modes: Map<number, { controls: { controls: Map<number, unknown> } }> }).modes.get(0)?.controls.controls;
+    expect([...(held?.keys() ?? [])]).toEqual([]);
+  });
+
   test("an ALV grid: columns by position with their header texts, rows, total row count", () => {
     const { screens } = run(message([rfcItem(0, gridQueue().build()), END], { compress: true }), [0, message([rfcItem(1, queueAnswer({ 1: "10", 3: "11" })), END], { info: 0 })], message([...screenHead(), ...custom("GRID1", 2), END]));
     expect(screens.length).toBe(1);
