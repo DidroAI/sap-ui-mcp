@@ -687,12 +687,18 @@ function Toolbar-Act($o, $a) {
     }
   }
   if (-not $want) { return @{ done = $true; menu = $entries } }
+  # The guard judged the value as the host reads it (sapgui/assess.ts entryCode): no lower case and no space is a
+  # function code, matched as it is; anything else is an entry's text. Never one taken for the other.
+  $isCode = $want -cmatch '^[A-Z0-9&%_+\-=./*]+$'
   $code = $null
-  foreach ($e in $entries) { if ($e[0] -eq $want) { $code = $e[0] } }
-  if ($null -eq $code) { foreach ($e in $entries) { if ($e[1] -ieq $want) { $code = $e[0] } } }
-  # A code the menu did not list (no entries could be read): SAP GUI is asked for it as it is.
-  if ($null -eq $code -and $entries.Count -eq 0) { $code = $want }
-  if ($null -eq $code) { throw ("NOT_FOUND: no entry `"$want`" in the menu of $b; its entries: " + (($entries | ForEach-Object { $_[1] }) -join ', ')) }
+  if ($isCode) { foreach ($e in $entries) { if ($e[0] -ceq $want) { $code = $e[0] } } }
+  else { foreach ($e in $entries) { if ($e[1] -ieq $want) { $code = $e[0] } } }
+  # A code the menu did not list (no entries could be read): SAP GUI is asked for it as it is. A text is not sent as a code.
+  if ($null -eq $code -and $isCode -and $entries.Count -eq 0) { $code = $want }
+  if ($null -eq $code) {
+    if ($entries.Count -eq 0) { throw "NOT_FOUND: SAP GUI gave none of the entries of the menu of $b, so `"$want`" cannot be chosen by its text. Name the entry by its function code." }
+    throw ("NOT_FOUND: no entry `"$want`" in the menu of $b; its entries: " + (($entries | ForEach-Object { $_[1] + ' {' + $_[0] + '}' }) -join ', ') + '. Name one by its text or its code.')
+  }
   M $o 'SelectContextMenuItem' @($code)
   @{ done = $true }
 }
