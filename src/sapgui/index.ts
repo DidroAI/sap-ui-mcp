@@ -9,9 +9,11 @@
  * Actions: set, press, key, select, check, combo (without a key: the
  * entries), okcode, f4, focus, dblclick, tree (double, select, expand,
  * collapse), grid (double, select), toolbar and scroll (a grid, a table
- * control, a list, a long tree). "select" with "row" selects a table
- * control's or a grid's row; "set" with "row" and "col" types into a table
- * control's or a grid's cell (table.ts). Tab and Space, which SAP GUI has no
+ * control, a list, a long tree, an ABAP editor). "select" with "row"
+ * selects a table control's or a grid's row; "set" with "row" and "col"
+ * types into a table control's or a grid's cell (table.ts); "set" with
+ * "row" replaces one line of an ABAP editor (lines from 1), and without
+ * "row" types at its cursor. Tab and Space, which SAP GUI has no
  * virtual key for, become a focus, a tick or a row selection. Ids are the ones the view shows; handles
  * and SAP field names work too (resolve.ts), and an id that names several
  * controls is refused with the list of them.
@@ -97,12 +99,14 @@ function explain(e: unknown): Error {
     case "BUSY":
       return new ActionError('SAP GUI is still busy with the last step. Look again in a moment (sap_look); a long step can be given more time with "timeout" (seconds).');
     case "NOT_FOUND":
-      // A row the grid does not have, or a control that went away between the read and the action.
-      return new ActionError(/^row \d+:/.test(e.message) ? `${e.message}.` : `${e.message}. Use an id from the screen you are on (it may have changed since your last look).`);
+      // A row the grid does not have, a line the editor does not have, or a control that went away between the read and the action.
+      return new ActionError(/^(row|line) \d+:/.test(e.message) ? `${e.message}.` : `${e.message}. Use an id from the screen you are on (it may have changed since your last look).`);
     case "NOT_SELECTABLE":
       return new ActionError(`${e.message}. Tick the row's checkbox with "check" on its cell id, or select by a row button if the screen has one.`);
+    case "READONLY":
+      return new ActionError(e.message);
     case "NO_SCROLL":
-      return new ActionError(`${e.message}: "scroll" works on a grid, a table control, a tree or a list.`);
+      return new ActionError(`${e.message}: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     default:
       return new ActionError(`SAP GUI refused: ${e.message}`);
   }
@@ -245,13 +249,14 @@ class SapguiDriver implements Driver {
       this.last = undefined;
       return `scrolled ${id}: nodes ${first} to ${Math.min(first + page, t.shown) - 1} of ${t.shown}`;
     }
-    const scrolls = (target.type === "GuiShell" && target.sub === "GridView") || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && target.scroll);
-    if (!scrolls) throw new ActionError(`${id} does not scroll: "scroll" works on a grid, a table control, a tree or a list.`);
+    const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && target.scroll);
+    if (!scrolls) throw new ActionError(`${id} does not scroll: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     this.last = undefined;
     const r = await this.ask<{ from?: number; first?: number; visible?: number; total?: number }>("act", { action: { do: "scroll", id, to } }, timeoutMs);
     if (r.first === undefined) return `scrolled ${id}`;
     const last = Math.min((r.first ?? 0) + (r.visible ?? 1), r.total ?? Number.MAX_SAFE_INTEGER) - 1;
-    return r.first === r.from ? `${id} is already there: rows ${r.first} to ${last} of ${r.total}` : `scrolled ${id}: rows ${r.first} to ${last} of ${r.total}`;
+    const unit = target.sub === "AbapEditor" ? "lines" : "rows";
+    return r.first === r.from ? `${id} is already there: ${unit} ${r.first} to ${last} of ${r.total}` : `scrolled ${id}: ${unit} ${r.first} to ${last} of ${r.total}`;
   }
 
   /** The control an action's id means: on the screen read, or asked from SAP GUI (menu entries are not in the read). */
@@ -324,8 +329,8 @@ class SapguiDriver implements Driver {
     const screen = now;
     if (doing === "scroll" && (typeof action.id !== "string" || !action.id.trim())) {
       // Without an id: the one control of the screen that scrolls.
-      const all = screen.windows.flatMap((w) => w.controls).filter((c) => (c.type === "GuiShell" && (c.sub === "GridView" || c.sub === "Tree")) || c.type === "GuiTableControl" || (c.type === "GuiUserArea" && c.scroll));
-      if (all.length !== 1) throw new ActionError(all.length ? `scroll needs "id": one of ${all.map((c) => c.id).join(", ")}.` : "Nothing on this screen scrolls: no grid, table, tree or list.");
+      const all = screen.windows.flatMap((w) => w.controls).filter((c) => (c.type === "GuiShell" && (c.sub === "GridView" || c.sub === "Tree" || c.sub === "AbapEditor")) || c.type === "GuiTableControl" || (c.type === "GuiUserArea" && c.scroll));
+      if (all.length !== 1) throw new ActionError(all.length ? `scroll needs "id": one of ${all.map((c) => c.id).join(", ")}.` : "Nothing on this screen scrolls: no grid, table, tree, list or ABAP editor.");
       return this.scroll(all[0] as Control, (action.to ?? "next") as number | string, timeoutMs);
     }
     if (typeof action.id !== "string" || !action.id.trim()) throw new ActionError(`${doing} needs "id": a control id from sap_look`);
@@ -361,6 +366,17 @@ class SapguiDriver implements Driver {
           return this.run({ do: "cell", id, row: action.row, col, value: single.text }, `set row ${action.row}, column ${col} of ${id} = "${single.text}"${single.had ? ` (${ONE_LINE_NOTE})` : ""}`, timeoutMs);
         }
         if (target.type === "GuiShell" && target.sub === "TextEdit") return this.run({ do: "set", id, value: String(action.value ?? "").replace(/\r\n?|\n/g, "\r\n") }, `set ${id}`, timeoutMs);
+        if (target.type === "GuiShell" && target.sub === "AbapEditor") {
+          // Lines are the editor's own numbers, from 1. A value with line breaks replaces the line with several.
+          const value = String(action.value ?? "").replace(/\r\n?|\n/g, "\r\n");
+          if (action.row !== undefined) {
+            if (!Number.isInteger(action.row) || action.row < 1) throw new ActionError(`${id} is an ABAP editor: "row" is the line number from 1, as "line N:" shows it.`);
+            const count = target.editor?.lineCount;
+            if (typeof count === "number" && count > 0 && action.row > count) throw new ActionError(`line ${action.row}: ${id} has ${count} lines (1 to ${count}).`);
+            return this.run({ do: "editor", id, row: action.row, value }, `set line ${action.row} of ${id}`, timeoutMs);
+          }
+          return this.run({ do: "editor", id, value }, `typed into ${id}`, timeoutMs);
+        }
         if (!SET_TYPES.has(target.type))
           throw new ActionError(`${id} is a ${target.type}, not a field: "set" types into fields only, or into a table's or grid's cell given "row" and "col". Use "press" for a button, "select" for a tab or a menu entry.`);
         // SAP GUI answers a read-only field with "The method got an invalid argument": say why instead.

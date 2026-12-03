@@ -105,6 +105,8 @@ Everything else is JSON:
 {"do":"tree","id":"...","node":"<key>","how":"double|select|expand|collapse"}
 {"do":"toolbar","id":"...","button":"<id>"}         <id> is the {id} on that grid's toolbar line
 {"do":"scroll","id":"...","to":120}                 a row from 0, or next/prev/first/last
+{"do":"set","id":"<abap editor>","row":12,"value":"WRITE 'hi'."}   replace line 12; an editor counts from 1
+{"do":"scroll","id":"<abap editor>","to":12}        an ABAP editor line, from 1
 {"do":"open","app":"#SalesOrder-manage"}            Fiori: a launchpad app by its intent
 ```
 

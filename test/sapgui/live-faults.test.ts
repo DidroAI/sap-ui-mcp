@@ -316,3 +316,57 @@ describe("sapgui: an ALV grid's toolbar", () => {
     expect(grid).toContain("Create New Item {ITEM_CREATE}");
   });
 });
+
+describe("sapgui: an ABAP editor", () => {
+  const E = "wnd[0]/usr/cntlEDITOR/shellcont/shell";
+  const screen = one([
+    {
+      id: E,
+      type: "GuiShell",
+      name: "shell",
+      sub: "AbapEditor",
+      editor: { lineCount: 2400, first: 120, last: 121, cursorLine: 13, cursorCol: 1, lines: ["PROCESS BEFORE OUTPUT.", "MODULE x."] },
+    },
+  ]);
+  test("the editor prints line N", async () => {
+    const { d } = await on(screen);
+    const view = await d.look({ compact: false });
+    expect(view).toContain(`${E}  abap-editor  2400 lines, cursor 13:1; lines 120 to 121 of 2400`);
+    expect(view).toContain("  line 120: PROCESS BEFORE OUTPUT.");
+    expect(view).toContain("  line 121: MODULE x.");
+    expect(view).toContain("  ... 2279 more lines (shown: 120 to 121; scroll for the others)");
+  });
+  test("a whole source window does not say of itself", async () => {
+    const short = one([
+      {
+        id: E,
+        type: "GuiShell",
+        name: "shell",
+        sub: "AbapEditor",
+        editor: { lineCount: 2, first: 1, last: 2, cursorLine: 1, cursorCol: 1, lines: ["REPORT z.", "WRITE 'hi'."] },
+      },
+    ]);
+    const { d } = await on(short);
+    const view = await d.look({ compact: false });
+    expect(view).toContain(`${E}  abap-editor  2 lines, cursor 1:1; lines 1 to 2`);
+    expect(view).not.toContain("of 2");
+    expect(view).toContain("  line 1: REPORT z.");
+    expect(view).toContain("  line 2: WRITE 'hi'.");
+  });
+  test("set of a line, typing at the cursor, and scroll go to the editor", async () => {
+    const { d, acts } = await on(screen);
+    await d.act({ do: "set", id: E, row: 120, value: "MODULE y." });
+    await d.act({ do: "set", id: E, value: "DATA x TYPE i." });
+    await d.act({ do: "scroll", id: E, to: 200 });
+    expect(acts).toEqual([
+      { do: "editor", id: E, row: 120, value: "MODULE y." },
+      { do: "editor", id: E, value: "DATA x TYPE i." },
+      { do: "scroll", id: E, to: 200 },
+    ]);
+  });
+  test("a line number of 0 is refused before the host", async () => {
+    const { d, acts } = await on(screen);
+    await expect(d.act({ do: "set", id: E, row: 0, value: "x" })).rejects.toThrow("the line number from 1");
+    expect(acts).toEqual([]);
+  });
+});

@@ -270,6 +270,91 @@ function Grid-Toolbar($o, $n) {
   if ($btns.Count -gt 0) { $n.buttons = $btns }
 }
 
+# The visible window of an ABAP editor, capped like a grid page. Lines are numbered from 1.
+function Editor-Facts($o, $n) {
+  $c = T $o 'GetLineCount'
+  if ($null -eq $c) { return }
+  $lc = [int]$c
+  $first = 1
+  $fv = T $o 'GetFirstVisibleLine'
+  if ($null -ne $fv -and [int]$fv -gt 0) { $first = [int]$fv }
+  $visLast = $first
+  $lv = T $o 'GetLastVisibleLine'
+  if ($null -ne $lv -and [int]$lv -ge $first) { $visLast = [int]$lv }
+  $end = if ($lc -lt 1) { 0 } else { [Math]::Min($lc, [Math]::Min($visLast, $first + $script:maxGridRows - 1)) }
+  $lines = New-List
+  for ($i = $first; $i -le $end; $i++) {
+    try { [void]$lines.Add([string](G $o 'GetLineText' @($i))) } catch { [void]$lines.Add('') }
+  }
+  $cl = 1
+  $cc = 1
+  $p = T $o 'GetCursorLinePosition'
+  if ($null -ne $p -and [int]$p -gt 0) { $cl = [int]$p }
+  $q = T $o 'GetCursorColumnPosition'
+  if ($null -ne $q -and [int]$q -gt 0) { $cc = [int]$q }
+  $n.editor = @{ lineCount = $lc; first = $(if ($end -ge $first) { $first } else { 1 }); last = $end; cursorLine = $cl; cursorCol = $cc; lines = $lines }
+}
+
+# Replace one line, or type at the cursor. A display-mode editor refuses the call: say so, as a read-only field does.
+function Editor-Act($o, $a, $id) {
+  $text = ([string]$a['value']) -replace "`r`n|`n|`r", "`r`n"
+  try {
+    if ($a.ContainsKey('row') -and $null -ne $a['row'] -and "$($a['row'])" -ne '') {
+      $line = [int]$a['row']
+      $lc = [int](G $o 'GetLineCount' $null)
+      if ($line -lt 1 -or ($lc -gt 0 -and $line -gt $lc)) { throw "NOT_FOUND: line ${line}: the editor has $lc lines (1 to $lc)" }
+      $existing = if ($line -ge 1) { [string](G $o 'GetLineText' @($line)) } else { '' }
+      $endCol = [Math]::Max(1, $existing.Length + 1)
+      M $o 'SelectRange' @($line, 1, $line, $endCol)
+      M $o 'ReplaceSelection' @($text)
+    }
+    else {
+      $sel = [string](G $o 'GetSelectedText' $null)
+      if ($sel) { M $o 'ReplaceSelection' @($text) }
+      else {
+        $line = 1
+        $col = 1
+        $p = T $o 'GetCursorLinePosition'
+        if ($null -ne $p -and [int]$p -gt 0) { $line = [int]$p }
+        $q = T $o 'GetCursorColumnPosition'
+        if ($null -ne $q -and [int]$q -gt 0) { $col = [int]$q }
+        M $o 'InsertText' @($text, $line, $col)
+      }
+    }
+  }
+  catch {
+    $msg = Error-Text $_
+    if ($msg -like 'NOT_FOUND:*' -or $msg -like 'READONLY:*') { throw $msg }
+    throw "READONLY: $id is read-only on this screen: it takes no input here (a display, or a field SAP fills in). Change mode or another screen may have it."
+  }
+  @{ done = $true }
+}
+
+# Scroll an editor to a line (from 1). next and prev move by the visible window.
+function Editor-Scroll($o, $a) {
+  $lc = [int](G $o 'GetLineCount' $null)
+  if ($lc -lt 1) { return @{ done = $true; from = 1; first = 1; visible = 0; total = 0 } }
+  $first = 1
+  $fv = T $o 'GetFirstVisibleLine'
+  if ($null -ne $fv -and [int]$fv -gt 0) { $first = [int]$fv }
+  $last = $first
+  $lv = T $o 'GetLastVisibleLine'
+  if ($null -ne $lv -and [int]$lv -ge $first) { $last = [int]$lv }
+  $page = [Math]::Max(1, $last - $first + 1)
+  $max = [Math]::Max(1, $lc - $page + 1)
+  $target = Scroll-Target $a['to'] $first $page $max
+  if ($target -lt 1) { $target = 1 }
+  if ($target -gt $max) { $target = $max }
+  if ($target -ne $first) { M $o 'ScrollToLine' @($target) }
+  $nf = $target
+  $nv = T $o 'GetFirstVisibleLine'
+  if ($null -ne $nv -and [int]$nv -gt 0) { $nf = [int]$nv }
+  $nl = $nf
+  $nlast = T $o 'GetLastVisibleLine'
+  if ($null -ne $nlast -and [int]$nlast -ge $nf) { $nl = [int]$nlast }
+  @{ done = $true; from = $first; first = $nf; visible = [Math]::Max(1, $nl - $nf + 1); total = $lc }
+}
+
 function Shell-Facts($o, $n) {
   $sub = [string](T $o 'SubType')
   $n.sub = $sub
@@ -343,6 +428,10 @@ function Shell-Facts($o, $n) {
     }
     elseif ($sub -eq 'TextEdit') {
       $n.text = [string](T $o 'Text')
+    }
+    elseif ($sub -eq 'AbapEditor') {
+      # Text is the control's name, not the source. Lines are numbered from 1, as the editor shows them.
+      Editor-Facts $o $n
     }
     elseif ($sub -eq 'Toolbar') {
       $btns = New-List
@@ -546,6 +635,7 @@ function Op-Act($req) {
   $id = [string]$a['id']
   $o = T $ses 'FindById' @($id, $false)
   if ($null -eq $o) { throw "NOT_FOUND: no control $id" }
+  if ($do -eq 'editor') { return (Editor-Act $o $a $id) }
   if ($do -eq 'set') {
     # A password is never typed by this server.
     if ([string](T $o 'Type') -eq 'GuiPasswordField') { throw "PASSWORD: $id is a password field" }
@@ -580,7 +670,9 @@ function Op-Act($req) {
     # A grid moves by its first visible row; a table control and a list by their scrollbar.
     $res = @{ done = $true }
     if ([string](T $o 'Type') -eq 'GuiShell') {
-      if ([string](T $o 'SubType') -ne 'GridView') { throw "NO_SCROLL: $id does not scroll" }
+      $sub = [string](T $o 'SubType')
+      if ($sub -eq 'AbapEditor') { return (Editor-Scroll $o $a) }
+      if ($sub -ne 'GridView') { throw "NO_SCROLL: $id does not scroll" }
       $rc = [int](G $o 'RowCount')
       $page = 1
       $v = T $o 'VisibleRowCount'

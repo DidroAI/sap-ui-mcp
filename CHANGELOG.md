@@ -148,6 +148,10 @@ change the tools or the view format.
 
 - SAP GUI for Windows: an ALV grid's own toolbar buttons are listed on the
   grid, each with the id to press.
+- SAP GUI for Windows: an ABAP editor shows the visible source as `line N:`
+  (numbered from 1). `set` with `row` replaces that line; without `row` it
+  types at the cursor. `scroll` and `sap_look` with `rows` use those line
+  numbers.
 - Guide: [Coming from Playwright](docs/guides/from-playwright.md) maps
   Playwright Test's config, fixtures, locators, actions, waits, assertions,
   codegen, traces and CI to the runner and SDK, shows a VA03 test before and
