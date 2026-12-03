@@ -151,6 +151,23 @@ describe("finding 1: every action on a push button is judged as pressing it", ()
   });
 });
 
+describe("a choice in a dropdown with a function code is judged as set is (review of v0.6.1, round 2)", () => {
+  // SAP GUI sends the dropdown's function code when its value changes: combo was a plain input change before.
+  const m = screen([main({ elements: [el({ kind: "dropdown", name: "ZHDR-ACTION", text: "", fcode: "ZACT", row: 4, col: 20, width: 12 }), el({ kind: "dropdown", name: "ZHDR-TYPE", text: "", row: 4, col: 40, width: 12 })] })]);
+  test("combo and set on the dropdown with a function code: a write; without one, input; without a choice, a read", () => {
+    expect(assess(m, { do: "set", id: "ZHDR-ACTION", value: "B" }).risk).toBe("commit");
+    expect(assess(m, { do: "combo", id: "ZHDR-ACTION", key: "B" }).risk).toBe("commit");
+    expect(assess(m, { do: "combo", id: "ZHDR-ACTION", value: "Book" }).risk).toBe("commit");
+    expect(assess(m, { do: "combo", id: "ZHDR-TYPE", key: "B" }).risk).toBe("navigate");
+    expect(assess(m, { do: "combo", id: "ZHDR-ACTION" }).risk).toBe("read");
+  });
+  test("on a screen that only displays, a choice that sends a function code moves to another view, as set does", () => {
+    const shows = screen([main({ title: "Display Standard Order 1: Overview", keys: [{ vkey: 3, key: "F3", text: "Back", tooltip: "", icon: "", enabled: true }], elements: [el({ kind: "dropdown", name: "ZHDR-VIEW", text: "", fcode: "TAB01", row: 4, col: 20, width: 12 })] })]);
+    expect(assess(shows, { do: "combo", id: "ZHDR-VIEW", key: "B" }).risk).toBe("navigate");
+    expect(assess(shows, { do: "set", id: "ZHDR-VIEW", value: "B" }).risk).toBe("navigate");
+  });
+});
+
 describe("finding 7: an element this reader cannot classify is never rated safer than a button", () => {
   const m = screen();
   test("a click or press on it: a write, with a short look for SAP's answer", () => {
