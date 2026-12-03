@@ -26,8 +26,9 @@ mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, ...
 
 (Web GUI, transaction VA01.) SAP's messages appear as a `sbar  status`
 line. Checkbox states, tree nodes, ALV grid cells, table controls and
-popups, with what is behind them, are all part of the view. A popup is a
-window of its own (`WINDOW wnd[1]`) after the main one. The ids are
+popups, with what is behind them, are all part of the view. An ALV grid's
+own toolbar buttons are on the next line of that grid, each as text `{id}`.
+A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
 explained in [Ids and handles](ids.md).
 
 ## Asking for a view

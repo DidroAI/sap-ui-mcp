@@ -252,6 +252,24 @@ function Shown($tree, [string]$k, $seen) {
   $ok
 }
 
+# A GridView's toolbar buttons. An empty id is a separator. A failure here must not drop the rows already read.
+function Grid-Toolbar($o, $n) {
+  $bc = T $o 'ToolbarButtonCount'
+  if ($null -eq $bc -or [int]$bc -lt 1) { return }
+  $btns = New-List
+  for ($i = 0; $i -lt [int]$bc; $i++) {
+    try {
+      $bid = [string](G $o 'GetToolbarButtonId' @($i))
+      if (-not $bid) { continue }
+      $txt = [string](G $o 'GetToolbarButtonText' @($i))
+      $tip = [string](G $o 'GetToolbarButtonTooltip' @($i))
+      $bt = [string](T $o 'GetToolbarButtonType' @($i))
+      [void]$btns.Add(@{ id = $bid; text = $txt; tip = $tip; type = $bt })
+    } catch { }
+  }
+  if ($btns.Count -gt 0) { $n.buttons = $btns }
+}
+
 function Shell-Facts($o, $n) {
   $sub = [string](T $o 'SubType')
   $n.sub = $sub
@@ -278,6 +296,8 @@ function Shell-Facts($o, $n) {
         [void]$rows.Add($cells)
       }
       $n.grid = @{ cols = $cols; titles = $titles; rowCount = $rc; rows = $rows; first = $first }
+      # The grid's own toolbar is methods on the grid, not a child control. A grid with none costs one call.
+      Grid-Toolbar $o $n
     }
     elseif ($sub -eq 'Tree') {
       $all = Strings (G $o 'GetAllNodeKeys')

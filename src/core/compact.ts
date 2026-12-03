@@ -789,7 +789,10 @@ export function controlBlock(full: string, id: string): string | undefined {
   if (windowLine) out.push(windowLine);
   if (at >= 0) {
     out.push(lines[at] ?? "");
-    for (let i = at + 1; i < lines.length && ((lines[i] ?? "").startsWith("  ") || mine(lines[i] ?? "")); i++) out.push(lines[i] ?? "");
+    let i = at + 1;
+    for (; i < lines.length && ((lines[i] ?? "").startsWith("  ") || mine(lines[i] ?? "")); i++) out.push(lines[i] ?? "");
+    // A grid's toolbar is a second line on the same id, after its rows.
+    if ((lines[i] ?? "").startsWith(`${id}  toolbar`)) out.push(lines[i] ?? "");
   } else out.push(...lines.filter(mine));
   return out.join("\n");
 }

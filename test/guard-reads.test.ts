@@ -189,6 +189,27 @@ describe("SAP GUI: ALV list functions that only change the view run with writes 
   });
 });
 
+describe("SAP GUI: an ALV grid's own toolbar", () => {
+  const GRID = "wnd[0]/usr/cntlITEM_ALV/shellcont/shell";
+  const grid = gui("ZORD", "Order", [
+    ...SYSTEM_TOOLBAR(true),
+    {
+      id: GRID,
+      type: "GuiShell",
+      name: "shell",
+      sub: "GridView",
+      buttons: [
+        { id: "ITEM_CREATE", text: "", tip: "Create New Item", type: "Button" },
+        { id: "&DETAIL", text: "", tip: "Detail", type: "Button" },
+      ],
+    },
+  ]);
+  test("Create New Item is a commit; a standard ALV code stays navigate", () => {
+    expect(risk(grid, { do: "toolbar", id: GRID, button: "ITEM_CREATE" })).toBe("commit");
+    expect(risk(grid, { do: "toolbar", id: GRID, button: "&DETAIL" })).toBe("navigate");
+  });
+});
+
 // ---- Web GUI: full views ----------------------------------------------------------------------
 
 const web = (action: Action, view: string): Risk => webAssess(action, view, [], { language: "EN" }).risk;

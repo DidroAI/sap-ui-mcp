@@ -9,7 +9,7 @@
  * with two spaces between the parts. Containers give no line. An ALV grid
  * gives its columns, then one indented line per row; a tree, one indented
  * line per node that is on show, with its key as {node <key>}; a text editor
- * its text; a toolbar inside a container its buttons, each with its function
+ * its text; a toolbar, or an ALV grid's own toolbar, its buttons, each with its function
  * code as {<code>}. A password field never shows its content. The Web GUI
  * reader writes the same format, and core/compact.ts shortens both.
  */
@@ -40,6 +40,11 @@ export function esc(s: unknown): string {
     .replace(EDGES, "");
 }
 
+/** One toolbar's buttons, as the view prints them: text or tip, then the id to press. */
+function toolbarText(buttons: NonNullable<Control["buttons"]>): string {
+  return buttons.map((b) => `${esc(b.text) || esc(b.tip)} {${b.id}}${b.type === "Menu" ? " (menu)" : b.type === "ButtonAndMenu" ? " (also a menu)" : ""}`).join(", ");
+}
+
 function shellLines(c: Control): string[] {
   if (c.error !== undefined) return [`${c.id}  shell error ${esc(c.error)}`];
   const out: string[] = [];
@@ -49,6 +54,8 @@ function shellLines(c: Control): string[] {
     out.push(`${c.id}  grid  ${g.rowCount} rows; columns: ${g.cols.map((col, i) => `${col}=${esc(g.titles[i])}`).join(" | ")}`);
     g.rows.forEach((cells, r) => out.push(`  row ${first + r}: ${cells.map(esc).join(" | ")}`));
     if (g.rowCount > g.rows.length) out.push(`  ... ${g.rowCount - g.rows.length} more rows (shown: ${first} to ${first + g.rows.length - 1}; scroll for the others)`);
+    // The id is the grid: {"do":"toolbar","button":"..."} presses one of these.
+    if (c.buttons?.length) out.push(`${c.id}  toolbar  ${toolbarText(c.buttons)}`);
   } else if (c.sub === "Tree" && c.tree) {
     const heads = c.tree.headers.map(esc).filter(Boolean);
     // A tree longer than the host reads at once says which part this is.
@@ -63,8 +70,7 @@ function shellLines(c: Control): string[] {
   } else if (c.sub === "TextEdit") {
     out.push(`${c.id}  text-editor  "${esc(c.text).slice(0, 2000)}"`);
   } else if (c.sub === "Toolbar") {
-    const buttons = (c.buttons ?? []).map((b) => `${esc(b.text) || esc(b.tip)} {${b.id}}${b.type === "Menu" ? " (menu)" : b.type === "ButtonAndMenu" ? " (also a menu)" : ""}`);
-    if (buttons.length) out.push(`${c.id}  toolbar  ${buttons.join(", ")}`);
+    if (c.buttons?.length) out.push(`${c.id}  toolbar  ${toolbarText(c.buttons)}`);
   } else if (c.sub === "HTMLViewer") {
     out.push(`${c.id}  html-viewer`);
   } else {
