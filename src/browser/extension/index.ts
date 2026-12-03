@@ -1,5 +1,5 @@
 /**
- * The sap-ui-automation extension as a way into the user's Chrome: no remote
+ * The SAP UI MCP extension as a way into the user's Chrome: no remote
  * debugging switch, no "Allow?" prompt per connection, and only the tabs of
  * the sites the user allowed in the extension.
  *
