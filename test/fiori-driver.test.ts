@@ -292,6 +292,11 @@ describe("fiori: a launchpad tab whose Web GUI app runs a blocked transaction (r
     const same = "https://fiori.test/sap/bc/ui2/flp?sap-client=100#Shell-startGUI?sap-ui2-tcode=VA03&sap-ui2-tcode=va03";
     await expect((await startGuiTab(undefined, { address: same })).driver.assess({ do: "set", id: "order", value: "4711" })).resolves.toBeDefined();
   });
+  test("review round 3, verifier: escaped parameter names count; a read is not refused", async () => {
+    const address = "https://fiori.test/sap/bc/ui2/flp?sap-client=100#Shell-startGUI?sap%2Dui2%2Dtcode=VA03&sap%2Dui2%2Dtcode=SE38";
+    await expect((await startGuiTab(undefined, { address })).driver.assess({ do: "set", id: "order", value: "4711" })).rejects.toThrow("starts more than one transaction (VA03, SE38)");
+    await expect((await startGuiTab(undefined, { address })).driver.assess({ do: "scroll" })).resolves.toMatchObject({ risk: "read" });
+  });
   test("SAP_BLOCK_TCODES=SE38 refuses sap_act in that tab, and nothing is sent", async () => {
     for (const frame of [undefined, "SE38"]) {
       const o = await startGuiTab(frame);
@@ -471,5 +476,22 @@ describe("fiori driver: Enter with the app in an iframe of the launchpad (review
       const a = await d.assess(action);
       expect([action.do, a.risk, decide(off, action, a).run]).toEqual([action.do, "commit", false]);
     }
+  });
+  test("review round 3, verifier: the app's frame does not answer: Enter is not known to land somewhere safe", async () => {
+    const app = appControls();
+    const shell = new FakeControl({ type: "sap.ushell.ui.launchpad.ApplicationContainer", id: "application-SalesOrder-manage" });
+    const iframe = new FakeEl("app-frame", "iframe");
+    iframe.parentElement = shell.dom;
+    const top = frame([shell], () => iframe, "https://fiori.test/sap/bc/ui2/flp?sap-client=100#SalesOrder-manage");
+    const inner = frame(app.all, () => app.field.dom, "https://fiori.test/app/index.html");
+    const ask = inner.evaluate;
+    inner.evaluate = async (fn: (...a: unknown[]) => unknown, arg?: unknown) => {
+      if (fn.name === "ui5Control" && (arg as { handle?: string })?.handle === "") throw new Error("Execution context was destroyed");
+      return ask(fn, arg);
+    };
+    const d = new FioriDriver(tab([top, inner]), INFO, 1, { recordReplay: false, idleTimeoutMs: 500 });
+    const a = await d.assess(ENTER);
+    expect([a.risk, a.reason]).toEqual(["commit", expect.stringContaining("did not answer")]);
+    expect(decide(off, ENTER, a).run).toBe(false);
   });
 });

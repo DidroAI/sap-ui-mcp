@@ -900,9 +900,10 @@ export interface ControlFacts {
   /**
    * The dialog or popover the control sits in; its icon names the kind of a message box ("sys-help-2": a question,
    * "error"; a dialog's state as its icon). `buttons`: the texts of its buttons, in order. `asks`: its whole text
-   * holds a question mark, also where `text` (its start and its end) cuts it out.
+   * holds a question mark, also where `text` (its start and its end) cuts it out. `kind`: the popup around it, where
+   * that is another control (a ViewSettingsDialog, a SelectDialog around their sap.m.Dialog).
    */
-  dialog?: { type: string; title: string; text: string; openedBy?: string; icon?: string; buttons?: string[]; asks?: boolean };
+  dialog?: { type: string; title: string; text: string; openedBy?: string; icon?: string; buttons?: string[]; asks?: boolean; kind?: string };
   /** A sap.m.MenuButton whose press only opens its menu (not the split kind, whose main part runs an action). */
   menuOnly?: boolean;
   /** Names of the control's press handlers (a split menu button's default action too), where the page shows them. */
@@ -913,8 +914,12 @@ export interface ControlFacts {
   search?: boolean;
   /** A field by its UI5 class (an input, a select, a check box...), whatever the class is named. */
   field?: boolean;
-  /** Names of what Enter runs in the field: its submit (Input) and search (SearchField) handlers. */
+  /** Names of what Enter runs in the field: its submit handlers (Input). "(anonymous)": a handler with no name. */
   enterHandlers?: string[];
+  /** Names of a search field's search handlers. */
+  searchHandlers?: string[];
+  /** Names of a field's change, select and selectionChange handlers: they run as the value is left, picked or ticked. */
+  changeHandlers?: string[];
 }
 
 export interface ControlRequest {
@@ -1014,6 +1019,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     "sap.ui.comp.smartfield.SmartField",
     "sap.ui.mdc.field.FieldBase",
   ];
+  /** The popups that hold a sap.m.Dialog of their own: their class says what the dialog is for. */
+  const OUTER_POPUP = /ViewSettingsDialog$|P13nDialog$|\.p13n\.|SelectDialog$|ValueHelpDialog$/;
   const factsOf = (c: C): ControlFacts => {
     const f: ControlFacts = {
       type: name(c),
@@ -1051,14 +1058,16 @@ export function ui5Control(a: ControlRequest): ControlResult {
           text: all.length > 400 ? `${all.slice(0, 250)} … ${all.slice(-150)}` : all,
         };
         // A question the cut leaves out still asks (the "?" of risk.ts, in any script).
-        if (all.length > 400 && /\?(?=[\s"'”’»)\]]|$)|[？¿؟՞፧‽⸮\u037e]/u.test(all)) f.dialog.asks = true;
+        if (all.length > 400 && /\?(?=[\s"'”’»)\]]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u.test(all)) f.dialog.asks = true;
         const STATE_ICON: Record<string, string> = { Error: "error", Warning: "alert", Success: "sys-enter-2", Information: "information" };
         const icon = (typeof p.getIcon === "function" ? String(p.getIcon() ?? "").replace("sap-icon://", "") : "") || (STATE_ICON[String(prop(p, "state") ?? "")] ?? "");
         if (icon) f.dialog.icon = icon;
         // Its buttons, by their texts: how many it offers, and which words of its text are their labels.
         let btns: C[] = [];
         try {
-          btns = [p.getBeginButton?.(), ...(p.getButtons?.() ?? []), p.getEndButton?.()].filter(Boolean);
+          // A dialog's buttons hold its begin and end buttons too (UI5 1.x): each once.
+          const own: C[] = p.getButtons?.() ?? [];
+          btns = [...new Set(own.length ? own : [p.getBeginButton?.(), p.getEndButton?.()])].filter(Boolean);
           if (!btns.length) btns = Array.from(d?.querySelectorAll("footer .sapMBtn, .sapMDialogFooter .sapMBtn") ?? []).map((e) => byId((e as Element).id)).filter(Boolean);
         } catch {
           btns = [];
@@ -1073,14 +1082,18 @@ export function ui5Control(a: ControlRequest): ControlResult {
         }
         const byId_: string = by?.getId?.() ?? by?.id ?? "";
         if (byId_) f.dialog.openedBy = String(byId_);
-      }
+        // A ViewSettingsDialog keeps its sap.m.Dialog ("<id>-dialog") outside its own tree: known by that id.
+        const outer: C = /-dialog$/.test(p.getId?.() ?? "") ? byId(String(p.getId()).replace(/-dialog$/, "")) : null;
+        if (outer && OUTER_POPUP.test(name(outer))) f.dialog.kind = name(outer);
+      } else if (f.dialog && !f.dialog.kind && OUTER_POPUP.test(t)) f.dialog.kind = t;
     }
     const names: string[] = [];
     const read = (x: C, events: string[]) => {
       for (const ev of events)
         for (const h of x?.mEventRegistry?.[ev] ?? []) {
+          // A handler with no name (".onPay($event)" in XML, an arrow function) is one: it is not known to only move.
           const n = String(h?.fFunction?.name ?? "").replace(/^bound /, "");
-          if (n && n !== "anonymous") names.push(n);
+          names.push(n && n !== "anonymous" ? n : "(anonymous)");
         }
     };
     try {
@@ -1091,13 +1104,20 @@ export function ui5Control(a: ControlRequest): ControlResult {
       /* handlers are optional */
     }
     if (names.length) f.handlers = names.splice(0);
-    // What Enter runs in a field: an input's submit ("onPostGoodsReceipt" of a scan field), a search field's search.
-    try {
-      read(c, ["submit", "search"]);
-    } catch {
-      /* handlers are optional */
+    // What a field runs: an input's submit on Enter ("onPostGoodsReceipt" of a scan field), a search field's search,
+    // and change or select as the value is left, picked or ticked.
+    for (const [key, events] of [
+      ["enterHandlers", ["submit"]],
+      ["searchHandlers", ["search"]],
+      ["changeHandlers", ["change", "select", "selectionChange"]],
+    ] as const) {
+      try {
+        read(c, [...events]);
+      } catch {
+        /* handlers are optional */
+      }
+      if (names.length) f[key] = names.splice(0);
     }
-    if (names.length) f.enterHandlers = names;
     if (isPassword(c)) f.password = true;
     return f;
   };
@@ -1112,7 +1132,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (!dialogs.length) dialogs = all.filter((c) => isA(c, "sap.m.Dialog") && c.isOpen?.());
     const d = dialogs[dialogs.length - 1];
     if (!d) return undefined;
-    let buttons: C[] = [d.getBeginButton?.(), ...(d.getButtons?.() ?? []), d.getEndButton?.()].filter(Boolean);
+    const own: C[] = d.getButtons?.() ?? [];
+    let buttons: C[] = [...new Set(own.length ? own : [d.getBeginButton?.(), d.getEndButton?.()])].filter(Boolean);
     // A dialog with a footer toolbar of its own keeps its buttons there.
     if (!buttons.length) {
       const dom: Element | null = d.getDomRef?.() ?? null;
