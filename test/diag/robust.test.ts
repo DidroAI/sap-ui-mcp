@@ -5,11 +5,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import { MAX_OBJECTS } from "../../src/diag/budget.js";
+import { MAX_DEPTH } from "../../src/diag/classic.js";
 import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
 import { NiFramer } from "../../src/diag/wire.js";
-import { END, elem, elementList, idItem, keys, menus, message, Queue, RESET, rfcCall, rfcItem, screenHead, sessionInfo, title } from "./build.js";
+import { areaLevel, areaName, END, elem, elementList, idItem, keys, menus, message, Queue, RESET, rfcCall, rfcItem, screenHead, sessionInfo, tableControl, title, windowStart } from "./build.js";
 
 type Rec = [0 | 1, Buffer];
 
@@ -267,7 +268,8 @@ describe("bounded memory: what one message may unpack and make", () => {
     expect(t?.columns.length).toBe(0xffff);
     expect((t?.columns.length ?? 0) + (t?.rows.reduce((n, r) => n + r.cells.length, 0) ?? 0)).toBeLessThanOrEqual(MAX_OBJECTS);
     expect(t?.rows.length).toBe(2);
-    expect(screens[0]?.unread).toContain(`table : a row not read: more than one message may make (${MAX_OBJECTS} parts) (18 times)`);
+    // The first row refused stops the table: said once.
+    expect(screens[0]?.unread).toContain(`table : rows not read: more than one message may make (${MAX_OBJECTS} parts)`);
   });
 
   test("a data provider table whose fields times rows ask for more cells than a message may make is not read", () => {
@@ -276,6 +278,133 @@ describe("bounded memory: what one message may unpack and make", () => {
     q.table("SAPR3://ZBIG", fields, Array.from({ length: 600 }, () => []));
     const { screens } = feed([[1, message([...screenHead({ title: "Cells" }), rfcItem(6, q.build()), RESET, elementList(elem.label(1, 1, "Cells")), END], { compress: true })]]);
     expect(screens[0]?.unread).toContain(`data provider table of 600 rows and 600 fields not read: more than one message may make (${MAX_OBJECTS} parts)`);
+  });
+});
+
+describe("bounded memory and time: what a message makes of what the window holds", () => {
+  test(`areas nested more than ${MAX_DEPTH} deep: not followed, what they hold not read, said; after a reset read again`, () => {
+    // Each level with an element list: every element held the names of its whole chain (K levels, K²/2 slots).
+    const levels = Array.from({ length: 3000 }, (_, i) => [areaLevel(0x0a, 0, 0, 10, 10), areaName(`C${i}`), elementList(elem.label(0, 0, `L${i}`))]).flat();
+    const { screens } = feed([[1, message([...screenHead({ title: "Deep" }), ...levels, RESET, elementList(elem.label(1, 1, "After"), elem.label(2, 1, "Too")), END], { compress: true })]]);
+    const w = screens[0]?.windows[0];
+    expect(w?.elements.length).toBe(MAX_DEPTH + 2);
+    expect(Math.max(...(w?.elements ?? []).map((e) => e.path.length))).toBe(MAX_DEPTH);
+    expect(w?.containers.length).toBe(MAX_DEPTH);
+    expect(w?.elements.slice(-2).map((e) => [e.text, e.path])).toEqual([
+      ["After", []],
+      ["Too", []],
+    ]);
+    expect(screens[0]?.unread).toContain(`areas nested more than ${MAX_DEPTH} deep: what they hold not read`);
+  });
+
+  test("a button, frame or tab too short for its type: read as other, the rest of its list still read", () => {
+    const short = (etype: number) => Buffer.from([0, 15, 0, 0, etype, 0, 1, 0, 0, 1, 0, 1, 0, 0x41, 0x42]);
+    const list = (...l: Buffer[]) => idItem(0x09, 0x02, Buffer.concat(l), true);
+    const { screens } = feed([[1, message([...screenHead({ title: "Short" }), RESET, list(short(115), short(127), elem.label(2, 1, "After")), idItem(0x09, 0x10, Buffer.concat([short(116), elem.label(3, 1, "Tabs")])), END])]]);
+    expect(screens[0]?.windows[0]?.elements.map((e) => [e.kind, e.text])).toEqual([
+      ["other", "AB"],
+      ["other", "AB"],
+      ["label", "After"],
+      ["label", "Tabs"],
+    ]);
+    expect(screens[0]?.unread).toEqual(expect.arrayContaining(["element type 115 breaks off", "element type 127 breaks off", "tab breaks off"]));
+  });
+
+  /** `n` labels without text at one place, in one element list. */
+  const labels = (n: number, row: number, col: number): Buffer => {
+    const one = Buffer.from([0, 13, 0, 0, 0x84, 0, 1, 0, row >> 8, row & 0xff, col >> 8, col & 0xff, 1]);
+    return idItem(0x09, 0x02, Buffer.concat(Array.from({ length: n }, () => one)), true);
+  };
+  const timed = (recs: Rec[]): { screens: DiagScreen[]; ms: number } => {
+    const t0 = performance.now();
+    const { screens } = feed(recs);
+    return { screens, ms: performance.now() - t0 };
+  };
+  // Each item looked through all a window held: a few KB of traffic stalled the router for minutes.
+  const QUICK = 3000;
+
+  test("focus items find their element without visiting every element", () => {
+    const focus = idItem(0x09, 0x0b, [1, 0, 1, 0, 1]);
+    const { screens, ms } = timed([[1, message([...screenHead({ title: "Focus" }), labels(100_000, 0, 0), ...Array.from({ length: 100_000 }, () => focus), END], { compress: true })]]);
+    expect(screens[0]?.windows[0]?.elements.length).toBe(100_000);
+    expect(ms).toBeLessThan(QUICK);
+  });
+
+  test("in an update, an element sent anew finds the one it replaces without visiting every element", () => {
+    const { screens, ms } = timed([[1, message([...screenHead({ title: "Update" }), labels(30_000, 0, 0), windowStart({ update: true }), labels(30_000, 1, 1), END], { compress: true })]]);
+    expect(screens[0]?.windows[0]?.elements.length).toBe(60_000);
+    expect(ms).toBeLessThan(QUICK);
+    // Replaced: the carried ones at the place go, in order, the others stay.
+    const again = feed([[1, message([...screenHead({ title: "Update" }), elementList(elem.label(0, 0, "A"), elem.label(1, 0, "B"), elem.label(0, 0, "C"), elem.label(2, 0, "D")), windowStart({ update: true }), elementList(elem.label(0, 0, "a"), elem.label(0, 0, "c"), elem.label(0, 0, "x")), END])]]);
+    expect(again.screens[0]?.windows[0]?.elements.map((e) => e.text)).toEqual(["B", "D", "a", "c", "x"]);
+  });
+
+  test("in an update, element lists move what moves with their area without visiting every element", () => {
+    const empty = idItem(0x09, 0x02, Buffer.alloc(0));
+    const { screens, ms } = timed([[1, message([...screenHead({ title: "Lists" }), labels(60_000, 0, 0), windowStart({ update: true }), ...Array.from({ length: 60_000 }, () => empty), END], { compress: true })]]);
+    expect(screens[0]?.windows[0]?.elements.length).toBe(60_000);
+    expect(ms).toBeLessThan(QUICK);
+  });
+
+  test("control areas, menu entries and the cells SAP GUI sends are looked up, not looked for", () => {
+    const n = 60_000;
+    const areas = Array.from({ length: n }, (_, i) => [RESET, areaLevel(0x0a, 0, 0, 10, 10), areaName(`C${i}`)]).flat();
+    const tops = menus(1, Array.from({ length: n }, () => [[1], "Top"] as [number[], string]));
+    const subs = menus(2, Array.from({ length: n }, () => [[2, 1], "Lost"] as [number[], string]));
+    const table = tableControl({ program: "ZP", name: "TC", title: "Rows", columns: [{ name: "F", title: "F", width: 4 }], rows: Array.from({ length: n }, () => ({ values: ["x"] })) });
+    const more = { compress: true, info: 2 };
+    const t0 = performance.now();
+    const { decoder, screens } = feed([
+      [1, message([...screenHead({ title: "Many" }), ...areas, END], more)],
+      [1, message([tops, subs, END], more)],
+      [1, message([RESET, ...table, END], { compress: true })],
+    ]);
+    // SAP GUI sends cells of lines past the table's rows: each looked for among all of them.
+    const cells = Buffer.concat(Array.from({ length: n }, () => Buffer.from([0xea, 0x60, 0, 1, 0x65, 0x79, 0])));
+    decoder.push(0, message([RESET, idItem(0x09, 0x09, cells, true), END], { info: 0 }));
+    const ms = performance.now() - t0;
+    expect(screens[0]?.windows[0]?.containers.length).toBe(n);
+    // An entry whose menu is not there goes on the bar.
+    expect(screens[0]?.windows[0]?.menus.length).toBe(2 * n);
+    expect(decoder.sentCells(0).length).toBe(n);
+    expect(ms).toBeLessThan(QUICK);
+  });
+
+  test("the value help control and the grid there are are kept as controls are made, not looked for among all", () => {
+    const decoder = new DiagDecoder();
+    let id = 100_000;
+    for (let m = 0; m < 10; m++) {
+      const q = new Queue();
+      const gui = q.object("2-");
+      const type = q.value("SAPGUI.ContainerCtrl.1");
+      for (let i = 0; i < 9_000; i++) q.verb(gui, "CreateControl", "C", [id++, { at: type }]);
+      decoder.push(1, message([...screenHead({ title: "Fill" }), rfcItem(6, q.build()), END], { compress: true }));
+    }
+    // Each control made dropped what was found; each createTab then looked through every control (verbs up to 9999).
+    const q = new Queue();
+    const gui = q.object("2-");
+    const nobody = q.object("NOBODY");
+    const [grid, tab, hits] = [q.value("SAPGUI.GridViewCtrl.1"), q.value("SAP.TABControl.1"), q.value("Hits")];
+    for (let i = 0; i < 4_900; i++) {
+      q.verb(gui, "CreateControl", "C", [id++, { at: i === 3_000 ? tab : grid }]);
+      q.verb(nobody, "createTab", "C", [i === 4_899 ? "Last hits" : { at: hits }]);
+    }
+    const t0 = performance.now();
+    decoder.push(1, message([...screenHead({ title: "Pairs" }), rfcItem(6, q.build()), END], { compress: true }));
+    expect(performance.now() - t0).toBeLessThan(QUICK);
+    const controls = (decoder as unknown as { modes: Map<number, { controls: { controls: Map<number, { type: string; title?: string }> } }> }).modes.get(0)?.controls.controls;
+    expect(controls?.size).toBe(94_900);
+    // The last value help control made took the captions after it.
+    expect([...(controls?.values() ?? [])].find((c) => c.type === "SAP.TABControl.1")?.title).toBe("Last hits");
+  });
+
+  test("a table control's rows: what a row may not make is refused before it is built, and the rows after it too", () => {
+    const head = Buffer.alloc(13);
+    head.writeUInt16BE(0xffff, 11);
+    const row = idItem(0x09, 0x08, "x");
+    const { screens, ms } = timed([[1, message([...screenHead({ title: "Wide" }), RESET, idItem(0x09, 0x0e, head), ...Array.from({ length: 40_000 }, () => row), END], { compress: true })]]);
+    expect(screens[0]?.windows[0]?.tables[0]?.rows.length).toBe(2);
+    expect(ms).toBeLessThan(QUICK);
   });
 });
 

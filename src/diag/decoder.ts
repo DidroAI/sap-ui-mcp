@@ -344,6 +344,7 @@ export class DiagDecoder {
     mode.classic.apply(plain, budget);
     if (msg.header[5] === 1 && !waitsForAnswer) {
       // A screen given out holds every column of every grid row: what the modes hold is weighed first.
+      mode.classic.settle();
       this.weigh(mode);
       if (this.modes.get(number) === mode && mode.classic.windows.length) this.emit(number, mode);
       else this.trouble(number);
@@ -437,8 +438,10 @@ export class DiagDecoder {
       const elements = w.elements.map((e) => ({ ...e }));
       pairLabels(elements);
       const mine: DiagControl[] = [];
+      const areas = new Map<string, (typeof w.containers)[number]>();
+      for (const k of w.containers) if (!areas.has(k.name)) areas.set(k.name, k);
       for (const c of controls) {
-        const area = w.containers.find((k) => k.name === c.container);
+        const area = c.container === undefined ? undefined : areas.get(c.container);
         if (area) mine.push({ ...c, area: { row: area.row, col: area.col, width: area.width, height: area.height } });
       }
       // A control tied to the dynpro itself draws the whole popup: its caption is the title the user sees.
@@ -465,7 +468,10 @@ export class DiagDecoder {
     const stale =
       since !== undefined &&
       (mode.classic.windows.some((w) => (mode.classic.chromeSent.get(w) ?? -1) <= since) ||
-        windows.some((w) => w.controls.some((c) => mode.suspects.has(c.id) || (mode.controls.controls.get(c.id)?.touched ?? -1) === since) || w.containers.some((k) => !w.controls.some((c) => c.container === k.name))));
+        windows.some((w) => {
+          const filled = new Set(w.controls.map((c) => c.container));
+          return w.controls.some((c) => mode.suspects.has(c.id) || (mode.controls.controls.get(c.id)?.touched ?? -1) === since) || w.containers.some((k) => !filled.has(k.name));
+        }));
     const damaged = mode.hit || stale;
     mode.hit = false;
     const unread = [...mode.unread].map(([what, n]) => (n > 1 ? `${what} (${n} times)` : what));
