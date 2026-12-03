@@ -315,7 +315,9 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target): Asse
     const a = assessKey(2, "double-click (F2)");
     if (a.risk === "commit") return a;
   }
-  if (/^(focus|f4|set|check|press|click|dblclick|select)$/.test(action.do) && !onRowOrNode) {
+  // A choice in a dropdown is judged as set is: a dropdown with a function code sends it when its value changes.
+  const chooses = action.do === "combo" && (action.key !== undefined || action.value !== undefined);
+  if ((chooses || /^(focus|f4|set|check|press|click|dblclick|select)$/.test(action.do)) && !onRowOrNode) {
     if (target?.kind === "key") return assessKey(target.key.vkey, `${action.do} on button "${clean(target.key.text || target.key.tooltip)}"`);
     if (target?.kind === "element") {
       const e = target.element;
