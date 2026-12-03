@@ -141,7 +141,7 @@ async function main(argv: string[]): Promise<number> {
             ? "Checking… (if Chrome asks whether to allow remote debugging, click Allow)\n"
             : "Checking…\n",
       );
-    const report = await doctorReport(surfaces, SERVER_VERSION, process.platform, undefined, { env });
+    const report = await doctorReport(surfaces, SERVER_VERSION, process.platform, { env });
     console.log(report.text);
     return report.ok ? 0 : 1;
   }

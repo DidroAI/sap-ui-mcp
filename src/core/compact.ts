@@ -68,8 +68,6 @@ export interface CompactOptions {
   shortRows?: boolean;
   /** Empty table rows in a run on one line (default true). */
   emptyRuns?: boolean;
-  /** A grid shows this many columns, and names the others; 0 shows all. Default GRID_COLUMNS where empty columns are folded (a screen's view), else 0 (a read of rows). */
-  gridColumns?: number;
   /** Cut row lines when the view is longer than this many characters; 0 never cuts (default 20000). */
   maxChars?: number;
   /**
@@ -759,9 +757,8 @@ export function compact(full: string, options: CompactOptions = {}): string {
   });
   if (opt.repeatedButtons) text = foldRepeatedButtons(text);
   if (opt.emptyColumns) text = foldEmptyColumns(text);
-  // Not in a read of rows (core/rows.ts: no empty columns folded there either), which picks its columns with "cols".
-  const gridColumns = opt.gridColumns ?? (opt.emptyColumns ? GRID_COLUMNS : 0);
-  if (gridColumns > 0) text = foldWideGrids(text, gridColumns);
+  // A grid shows GRID_COLUMNS columns and names the others; not in a read of rows (core/rows.ts: no empty columns folded there either), which picks its columns with "cols".
+  if (opt.emptyColumns) text = foldWideGrids(text, GRID_COLUMNS);
   // How the user writes numbers, once, under the header: "1.000" is a thousand with a decimal comma and one with a point.
   if (opt.numbers !== false && /^TRANSACTION /.test(text[0] ?? "") && !text.some((l) => l.startsWith("NUMBERS "))) {
     const shown = opt.decimal ? undefined : decimalOf(text.join("\n"));

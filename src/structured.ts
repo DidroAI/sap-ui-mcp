@@ -77,11 +77,6 @@ export function screenOf(view: string): { screen: ScreenSummary; status?: { type
   return p.status?.text ? { screen, status: { ...(p.status.type ? { type: p.status.type } : {}), text: p.status.text } } : { screen };
 }
 
-/** Where a session is, from what the registry knows (no view read). */
-export function screenOfInfo(info: SessionInfo): ScreenSummary {
-  return defined({ transaction: info.transaction, title: info.title });
-}
-
 export function sessionsData(sessions: SessionInfo[], active: string | undefined) {
   return {
     sessions: sessions.map((s, i) => defined({ n: i + 1, active: s.id === active, id: s.id, surface: s.surface, system: s.system, client: s.client, user: s.user, transaction: s.transaction, title: s.title, where: s.where })),

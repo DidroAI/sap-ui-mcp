@@ -10,7 +10,7 @@
  *   synthetic Web GUI screens, a sap_act answer that is a diff, a refusal,
  *   sap_sessions.
  *
- *   bun test/dev/tool-tokens.ts [--json FILE] [--dump DIR] [--show] [--write off|confirm|on]
+ *   bun test/dev/tool-tokens.ts [--json FILE] [--dump DIR] [--show] [--write off|on]
  *
  * Tokens come from the Anthropic count_tokens API when ANTHROPIC_API_KEY is
  * set (tokens.ts). Without a key they are estimated as characters / 4 and
