@@ -18,6 +18,18 @@ describe("NI frames", () => {
   });
 });
 
+describe("NI frames: the opening block", () => {
+  test("a frame of the opening block and a header alone is whole at its length, not held for a byte more", () => {
+    const empty = message([], { dp: true, info: 0 });
+    expect(empty.length).toBe(4 + 208);
+    const next = message([title("Next"), END]);
+    for (const chunks of [[Buffer.concat([empty, next])], [empty, next]]) {
+      const framer = new NiFramer();
+      expect(chunks.flatMap((c) => framer.read(c))).toEqual([{ payload: empty.subarray(4) }, { payload: next.subarray(4) }]);
+    }
+  });
+});
+
 describe("DIAG messages", () => {
   const payload = (frame: Buffer) => frame.subarray(4);
 
