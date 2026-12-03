@@ -30,6 +30,7 @@
 import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
+import { safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
@@ -303,6 +304,9 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     const q = n === 0 || (k && !/^(no|cancel|back|exit)$/.test(means ?? "")) ? commitQuestion(s) : undefined;
     if (q && n !== 12 && n !== 3 && n !== 15) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
+    // A key's words decide before the key: "Close Period" on F8 is no Execute (core/safe-text.ts).
+    const outweighs = k ? safeTexts(lang, k.text, k.tooltip) : undefined;
+    if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
     if (SAFE_VKEYS.has(n) || (k && safeWord(lang, k.text, k.tooltip))) return { risk: "navigate", reason: named };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     return commit(`${named} is not known to be safe, so it is treated as a write`);
@@ -322,6 +326,9 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     if (commitWord(e.text, e.tooltip) || commitCode(e.fcode)) return commit(named);
     const q = commitQuestion(s);
     if (q && !["no", "cancel", "back", "exit", "help", "display"].includes(means ?? "")) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
+    // A safe word outweighed: "Close Order", "Refresh and Settle" (core/safe-text.ts, as the other surfaces read it).
+    const outweighs = safeTexts(lang, e.text, e.tooltip);
+    if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
     if (safeCode(e.fcode) || means) return { risk: "navigate", reason: named };
     // A search button by its SAP name (BP's locator "Start", BUS_LOCA_SRCH01-GO), unless its text says it acts: the rule of
     // the scripting and Web GUI surfaces (sapgui/assess.ts), on the id scripting would give it.
@@ -421,6 +428,8 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
       if (safeCode(b)) return { risk: "navigate", reason: `toolbar button ${b}` };
       if (endsLogon(b)) return ending(`toolbar button "${b}"`, besidesLogoff(b));
       if (commitWord(b) || commitCode(b)) return commit(`toolbar button "${b}"`);
+      const outweighs = safeTexts(lang, b);
+      if (typeof outweighs === "string") return commit(`toolbar button "${b}": ${outweighs}, so it is treated as a write`);
       if (safeWord(lang, b)) return { risk: "navigate", reason: `toolbar button "${b}"` };
       return commit(`toolbar button "${b}" is not known to be safe, so it is treated as a write`);
     }

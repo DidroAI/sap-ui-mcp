@@ -147,3 +147,18 @@ describe("Web GUI: on a screen that only displays", () => {
     }
   });
 });
+
+describe("the shared safe-word rule holds on DIAG as on SAP GUI (COM)", () => {
+  test("Close with an object, a joined verb that acts, an act word: a write, refused under off", () => {
+    for (const text of ["Close Order", "Close and Next", "Close Period", "Refresh and Settle", "Email Preview", "Close Task and Show Next"]) {
+      const [, r] = ratings(text).find(([s]) => s === "diag")!;
+      expect([text, r.risk, decide(off, press, r).run]).toEqual([text, "commit", false]);
+    }
+  });
+  test("Close alone, a part of the screen, a print preview: still navigate", () => {
+    for (const text of ["Close", "Close Tree", "Close Window", "Print Preview", "Exit Without Saving"]) {
+      const [, r] = ratings(text).find(([s]) => s === "diag")!;
+      expect([text, r.risk]).toEqual([text, "navigate"]);
+    }
+  });
+});
