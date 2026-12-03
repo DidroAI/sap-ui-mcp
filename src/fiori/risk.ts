@@ -14,12 +14,14 @@
  * Display, Find, Refresh, Next, Sort, Filter, Go...), and only when the
  * page's language is one that table covers and no word names a function
  * that acts (Print, Copy, Execute: actWord); in any other language a button
- * is safe by its id alone. OK on a question ("?" in any script, or the
- * question icon), in a dialog, a popover or an action sheet, is not known to
- * be safe in any language. "Close" is safe only with what names a part of the
- * screen ("Close Dialog", not "Close Previous Period"); a link's press handler
- * only moves when its name says so word for word ("onNavToDetail", not
- * "onReopen").
+ * is safe by its id alone. OK, Continue or Yes of a dialog or a message box
+ * is a commit unless the dialog is known to be safe (a message that only tells,
+ * with one button; a value help; a filter, sort or layout dialog), whatever its
+ * text asks or says; in a popover or an action sheet, when it asks ("?" in any
+ * script, or the question icon). "Close" is safe only with what names a part
+ * of the screen ("Close Dialog", not "Close Previous Period"); a link's press
+ * handler only moves when its name says so word for word ("onNavToDetail", not
+ * "onReopen" or "onPayLinkPress").
  *
  * set, combo and check on what is not a field land on the control itself
  * (combo opens a dropdown with a click): they are judged as its press.
@@ -43,7 +45,7 @@ export interface RuleContext {
 }
 
 /** "Yes" to a dialog: the dialog's own text says what that does. */
-const YES_TEXT = /^(yes|ja|oui|sí|si|sim|ja)$/i;
+const YES_TEXT = /^(yes|ja|oui|sí|si|sim|sì)$/i;
 
 /** Icons of buttons that have no text, where the icon alone says the button only moves or shows. */
 const ICON_SAFE = /^(search|filter|sort|sort-ascending|sort-descending|refresh|nav-back|navigation-(left|right|up|down)-arrow|slim-arrow-(left|right|up|down)|expand|collapse|expand-all|collapse-all|expand-group|collapse-group|full-screen|exit-full-screen|sys-help|sys-help-2|value-help|overflow|menu2|drop-down-list|action-settings)$/i;
@@ -82,7 +84,12 @@ const STRONG_TYPE = /^(Emphasized|Accept|Reject)$/;
 const isButton = (f: ControlFacts) => BUTTON_LIKE.test(f.type) || (/ListItem$/.test(f.type) && /Popover$|ActionSheet$|Menu$/.test(f.dialog?.type ?? ""));
 /** Not a button, a row or a field, yet it reacts to a press: an icon, an image, an avatar, a custom control. */
 const isPressable = (f: ControlFacts) => (f.handlers ?? []).length > 0;
-const isField = (f: ControlFacts) => FIELD_LIKE.test(f.type) && !isButton(f);
+/**
+ * A field by its class: the reader's flag (what the control inherits from), or, where no reader said, a class of
+ * SAPUI5 itself named like one. A control with press handlers is pressed, whatever it is named ("z.app.ApproveSelect").
+ */
+const fieldType = (f: ControlFacts) => (f.field ?? (/^sap\./.test(f.type) && FIELD_LIKE.test(f.type))) && !isPressable(f);
+const isField = (f: ControlFacts) => fieldType(f) && !isButton(f);
 const commitText = (s: string | undefined) => commitWord(s);
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -120,7 +127,7 @@ const FINISH = /(?<![\p{L}\p{N}])(terminer|finalizar)(?![\p{L}\p{N}])/iu;
 /** What "Close" may name and still only close a part of the screen (a dialog, a window, a column, the full screen mode), and the articles between. */
 const VIEW_PARTS = [
   ..."dialog|window|popup|pop-up|popover|panel|side panel|pane|column|page|tab|view|full screen|fullscreen|full-screen|screen|mode|menu|bar|toolbar|sidebar|header|area|section".split("|"),
-  ..."dialogfenster|fenster|vollbild|vollbildmodus|modus|spalte|seite|registerkarte|ansicht|bereich|seitenbereich|menü|leiste".split("|"),
+  ..."dialogfenster|fenster|vollbild|vollbildmodus|modus|spalte|seite|registerkarte|ansicht|bereich|seitenbereich|kopfbereich|detailbereich|menü|leiste".split("|"),
   ..."dialogue|fenêtre|plein écran|colonne|onglet|vue|panneau|volet|barre|zone".split("|"),
   ..."diálogo|ventana|pantalla completa|pantalla|modo|columna|página|pestaña|vista|menú|barra|área|sección".split("|"),
   ..."the|this|of|das|den|die|dieses|diese|der|la|le|les|ce|cette|de|du|des|el|los|las|este|esta|del".split("|"),
@@ -130,16 +137,20 @@ const VIEW_SAFE = wordsOf("display", "help", "show information", "value help", "
   (w) => !/^(status|statut|estado)$/i.test(w),
 );
 const VIEW_WORDS = new Set([...VIEW_PARTS, ...VIEW_SAFE].map((w) => w.toLowerCase()));
-/** German compounds that name a view ("Positionsübersicht", "Detailansicht", "Ausgabevorschau"). */
-const VIEW_COMPOUND = /^\p{L}+(übersicht|anzeige|ansicht|vorschau|informationen?|historie|dokumentation|hilfe|fenster|bereich|leiste)$/iu;
+/** German compounds that name a view ("Positionsübersicht", "Detailansicht", "Ausgabevorschau"); not "-bereich" ("Periodenbereich" is a range of periods). */
+const VIEW_COMPOUND = /^\p{L}+(übersicht|anzeige|ansicht|vorschau|informationen?|historie|dokumentation|hilfe|fenster|leiste)$/iu;
+/** A shortcut in parentheses at the end of a text, as SAP writes it: "(Esc)", "(Shift+F3)", "(Strg+F4)". A letter alone needs a modifier. */
+const MOD = "(?:Ctrl|Control|Strg|Shift|Umsch|Umschalt|Alt)";
+const SHORTCUT_END = new RegExp(`\\(\\s*(?:(?:${MOD}\\s*\\+\\s*)*(?:F(?:[1-9]|1[0-9]|2[0-4])|Enter|Return|Escape|Esc|Tab)|(?:${MOD}\\s*\\+\\s*)+[A-Z0-9])\\s*\\)\\s*$`, "i");
 /**
  * "Close", "Close Dialog", "Exit Full Screen Mode", "Fenster schließen" close a part of the screen: every word
  * besides the exit word names one. "Close Order", "Close Previous Period", "Close Task and Show Next",
- * "Auftrag beenden" act on the object they name.
+ * "Auftrag beenden" act on the object they name; so does what a parenthesis adds ("Close (Posting Period)"): only a
+ * shortcut is left out ("Close (Esc)").
  */
 function closesView(text: string): boolean {
   const words = text
-    .replace(/\([^()]*\)\s*$/, "")
+    .replace(SHORTCUT_END, "")
     .replace(EXIT, " ")
     .replace(/(?<![\p{L}])[ld]['’]/giu, " ")
     .split(/[^\p{L}\p{N}-]+/u)
@@ -174,20 +185,8 @@ const MOVE_VERBS = new Set(["nav", "navigate", "navigation", "go", "goto", "show
 const MOVE_NOUNS = new Set(
   "to|back|with|data|field|path|target|intent|semantic|object|item|detail|details|page|external|internal|cross|app|apps|popover|quick|view|quickview|dialog|info|help|card|contact|contacts|link|links|url|popup|more|related|panel|side|press|pressed|click|clicked|button|event".split("|"),
 );
-/** Words of a handler's name that say it does something: then it is no link's mere press ("onAssignLinkPress"). */
-const HANDLER_ACTS = new Set(
-  "and|then|plus|und|assign|unassign|reassign|claim|unclaim|release|forward|reopen|unlink|reset|close|complete|cancel|block|unblock|lock|unlock|confirm|accept|decline|execute|run|start|stop|trigger|book|park|hold|copy|move|transfer|mark|flag|set|update|change|edit|add|remove|insert|upload|import|withdraw|resubmit|escalate|suspend|resume|finish|done|apply|clear|toggle|select|deselect".split(
-    "|",
-  ),
-);
-/**
- * Is a press handler named for moving or showing only? Its name read as words ("onDataFieldWithNavigationPath":
- * data field with navigation path): a word that moves (MOVE_VERBS) and only words of where it goes and what it
- * shows (MOVE_NOUNS); or a link's press ("_linkPressed", "pressLink", "onDraftLinkPressed") that names nothing it
- * does. "onReopen", "onUnlink", "onLinkDocument", "onOpenPeriod", "onAssignDetail", "onShowAndClaim" and
- * "onAssignLinkPress" are not: they name what they do.
- */
-function movesOnly(handler: string): boolean {
+/** A handler's name as words: "onDataFieldWithNavigationPath" -> data field with navigation path. */
+const handlerWords = (handler: string) => {
   const words = handler
     .replace(/^bound\s+/, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -196,12 +195,33 @@ function movesOnly(handler: string): boolean {
     .filter(Boolean)
     .map((w) => w.toLowerCase());
   while (words[0] === "on" || words[0] === "handle" || words[0] === "fn") words.shift();
-  if (words.join(" ") === "press link") return true;
-  if (/^link (press|pressed|click|clicked)$/.test(words.slice(-2).join(" ")) && !HANDLER_COMMIT.test(handler) && !words.slice(0, -2).some((w) => HANDLER_ACTS.has(w))) return true;
+  return words;
+};
+/** A link's press that names nothing else: "onLinkPress", "handleLinkPress", "onLinkPressed", "pressLink". */
+const LINK_PRESS = /^(link (press|pressed|click|clicked)|press link)$/;
+const genericLinkPress = (handler: string) => LINK_PRESS.test(handlerWords(handler).join(" "));
+/**
+ * Is a press handler named for moving or showing only? Its name read as words ("onDataFieldWithNavigationPath":
+ * data field with navigation path): a word that moves (MOVE_VERBS) and only words of where it goes and what it
+ * shows (MOVE_NOUNS); or a link's press whose other words are all such ("onDetailLinkPress", "onDraftLinkPressed").
+ * "onReopen", "onUnlink", "onLinkDocument", "onOpenPeriod", "onAssignDetail", "onShowAndClaim", "onPayLinkPress"
+ * and "onUndoLinkPress" are not: they name what they do, or a word not known to only move.
+ */
+function movesOnly(handler: string): boolean {
+  const words = handlerWords(handler);
+  const known = (w: string) => MOVE_VERBS.has(w) || MOVE_NOUNS.has(w) || w === "draft";
+  const tail = words.slice(-2).join(" ");
+  if (/^link (press|pressed|click|clicked)$/.test(tail) && words.length > 2) return words.slice(0, -2).every(known);
   return words.some((w) => MOVE_VERBS.has(w)) && words.every((w) => MOVE_VERBS.has(w) || MOVE_NOUNS.has(w));
 }
-/** No press handler the page shows, or only handlers named for moving or showing: a link like that only navigates. */
-const onlyMoves = (f: ControlFacts) => (f.handlers ?? []).every(movesOnly);
+/** A text that is a value, not a word: a number or a key ("4711", "4500001234/10"). */
+const VALUE_TEXT = /^[\p{N}\p{P}\p{S}\s]*\p{N}[\p{N}\p{P}\p{S}\s]*$/u;
+/**
+ * No press handler the page shows, or only handlers named for moving or showing: a link like that only navigates.
+ * A link's press that names nothing ("onLinkPress") moves only on a link that shows a value ("4711"); on any other
+ * text the link is judged by that text, as a button ("Pay Invoice", "Undo Posting", "Retry").
+ */
+const onlyMoves = (f: ControlFacts) => (f.handlers ?? []).every((h) => movesOnly(h) || (genericLinkPress(h) && VALUE_TEXT.test(f.text)));
 /**
  * An address a link goes to; "javascript:" is none, the press handler does the work. Read as the browser reads
  * it: without tabs and line breaks, and without the spaces and control characters it starts with ("java\tscript:").
@@ -235,7 +255,8 @@ const bodyOf = (d: NonNullable<ControlFacts["dialog"]>) => (d.title && d.text.st
  * A dialog, popover or action sheet that asks: a question mark in its title or text, or the question icon of
  * MessageBox.confirm. A value help asks nothing.
  */
-const asks = (f: ControlFacts, ctx: RuleContext) => !!f.dialog && !f.inValueHelp && (asksIn(ctx, `${f.dialog.title} ${f.dialog.text}`) || QUESTION_ICON.test(f.dialog.icon ?? ""));
+const asks = (f: ControlFacts, ctx: RuleContext) =>
+  !!f.dialog && !f.inValueHelp && (f.dialog.asks === true || asksIn(ctx, `${f.dialog.title} ${f.dialog.text}`) || QUESTION_ICON.test(f.dialog.icon ?? ""));
 /** A table or a list as a whole: a press on it lands on one of its rows, which opens that row's object. */
 const TABLE_LIKE = /\.(Table|List|Tree|TreeTable|AnalyticalTable|GridList|SmartTable)$/;
 /**
@@ -259,11 +280,15 @@ const GOES_ON =
 const leavesWithLoss = (f: ControlFacts, ctx: RuleContext) => {
   const d = f.dialog;
   if (!isButton(f) || !d || !/Dialog$|MessageBox$/.test(d.type) || commitText(`${f.text} ${d.title} ${d.text}`) || !discardsInput(d.text)) return false;
+  // A handler of its own that writes or does more ("onSubmitAndLeave"): judged as a press of it.
+  if ((f.handlers ?? []).some((h) => HANDLER_COMMIT.test(h) || ALSO.test(handlerWords(h).join(" ")))) return false;
   if (LEAVE_ANSWER.test(f.text.trim())) return true;
   if (!agrees(f, ctx) && !YES_TEXT.test(f.text.trim()) && !/^(proceed|fortfahren)$/i.test(f.text.trim())) return false;
   const said = `${d.title}. ${bodyOf(d)}`;
-  return LEAVE_WORDS.test(said) && questions(ctx, said).every((q) => LEAVE_WORDS.test(q) || discardsInput(q) || GOES_ON.test(q.trim()));
+  return LEAVE_WORDS.test(said) && questions(ctx, said).every((q) => (LEAVE_WORDS.test(q) && !ALSO.test(q)) || discardsInput(q) || GOES_ON.test(q.trim()));
 };
+/** Words that join a second thing to do to a question ("Leave the page and assign the order?"). */
+const ALSO = /(?<![\p{L}\p{N}])(and|then|und|dann|et|puis|y|luego|e)(?![\p{L}\p{N}])/iu;
 
 /**
  * A dialog that only changes how a list or a filter bar looks: Adapt Filters, sort, group, columns,
@@ -279,6 +304,18 @@ const personalizes = (f: ControlFacts, ctx: RuleContext) => {
   const means = !actWord(d.title) && safeWord(ctx.language, d.title);
   return means === "filter" || means === "sort" || means === "list layout";
 };
+
+/** A popover, an action sheet or a menu: what it holds is judged by its question, not as a dialog's. */
+const POPOVER_LIKE = /Popover$|ActionSheet$|Menu$/;
+/** The icons of a message that only tells: information, success, error (MessageBox, and a dialog's state). Not a warning. */
+const TELLS_ICON = /^(information|message-information|hint|sys-enter-2|message-success|error|message-error)$/;
+/**
+ * A dialog whose OK is known to be safe: a message that only tells and offers that one button, a value help, a
+ * filter bar's, and a filter, sort or layout dialog. Any other dialog's OK may do what its text says, in any
+ * words or language, also where the text is cut or asks without a question mark.
+ */
+const safeDialog = (f: ControlFacts, ctx: RuleContext) =>
+  !!f.inValueHelp || !!f.inFilterBar || personalizes(f, ctx) || (!!f.dialog && TELLS_ICON.test(f.dialog.icon ?? "") && f.dialog.buttons?.length === 1);
 
 export interface Rule {
   /** Short name, shown in tests and used in the reason. */
@@ -325,7 +362,9 @@ export const RULES: Rule[] = [
   // OK, Continue or the emphasized button of a question ("Assign order 4711 to supplier 100?", "削除しますか？"), in a
   // dialog, a popover or an action sheet: what it agrees to is not known to be safe. No, Cancel or Close declines it.
   { name: "confirms a question", risk: "commit", when: (f, ctx) => isButton(f) && (agrees(f, ctx) || STRONG_TYPE.test(f.buttonType ?? "")) && !declines(f, ctx) && asks(f, ctx) },
-  { name: "agrees to a dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && !!f.dialog },
+  { name: "agrees to a dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && !!f.dialog && (POPOVER_LIKE.test(f.dialog.type) || safeDialog(f, ctx)) },
+  // OK, Continue or Yes of any other dialog: what it agrees to is not known, whether its text asks or not.
+  { name: "agrees to a dialog that is not known to be safe", risk: "commit", when: (f, ctx) => isButton(f) && (agrees(f, ctx) || YES_TEXT.test(f.text.trim())) && !!f.dialog },
   { name: "button of a filter bar or value help", risk: "read", when: (f) => isButton(f) && (!!f.inFilterBar || !!f.inValueHelp) },
   { name: "text says it does not write", risk: "navigate", when: (f, ctx) => (isButton(f) || isPressable(f)) && safeText(f, ctx) },
   { name: "emphasized button of a footer toolbar", risk: "commit", when: (f) => isButton(f) && !!f.inFooter && STRONG_TYPE.test(f.buttonType ?? "") },
@@ -351,16 +390,37 @@ export function assessControl(f: ControlFacts, ctx: RuleContext = {}): Assessmen
 /** The launchpad's Sign Out entry by its id (old and new user menu), in any language. */
 const ID_LOGOFF = /(?:^|-)logoutBtn$/;
 
+/** An address that ends the logon: the ICF logoff service, or a session command that logs off. */
+const LOGOFF_ADDRESS = /\/sap\/public\/bc\/icf\/logoff|[?&;]sap-sessioncmd=logoff|#Shell-logout\b/i;
+const logsOffTo = (href: string) => {
+  const rounds = decodeRounds(href);
+  // What it goes to is not known: it may be the logoff.
+  return rounds === undefined || [href, ...rounds].some((t) => LOGOFF_ADDRESS.test(t));
+};
+/** A dialog's text without its title and without its buttons' labels, which the reader's text ends with. */
+function bodyWithoutButtons(d: NonNullable<ControlFacts["dialog"]>): string {
+  let body = bodyOf(d).trimEnd();
+  for (const label of [...(d.buttons ?? [])].reverse()) if (label && body.endsWith(label)) body = body.slice(0, -label.length).trimEnd();
+  return body;
+}
 /**
- * Does pressing it end the logon? "Sign Out", "Log Off" by its text; the launchpad's entry by its id; a button,
- * not known to be safe, of a dialog or popover whose title or one of whose sentences is about signing out ("Sign
- * Out", "Are you sure you want to sign out?", "You are about to sign out. Continue?": its OK or Yes; Cancel is
- * safe). The labels of the other buttons, last in its text and with no full stop ("Continue Working Sign Out" of a
- * session timeout), say nothing about what this one does.
+ * Does pressing it end the logon? "Sign Out", "Log Off" by its text (a button, a list entry, anything pressed but a
+ * field); the launchpad's entry by its id; a handler named for it ("onLogout", "onSignOut"); a link to the logoff
+ * address; a button, not known to be safe, of a dialog or popover whose title or one of whose sentences is about
+ * signing out ("Sign Out", "Are you sure you want to sign out", "You are about to sign out. Continue?": its OK or
+ * Yes; Cancel is safe). The labels of the other buttons, last in its text ("Continue Working Sign Out" of a session
+ * timeout), say nothing about what this one does: left out where the reader names them, else a sentence must end.
  */
-const endsSession = (f: ControlFacts, risk: Risk) =>
-  ID_LOGOFF.test(f.id) ||
-  ((isButton(f) || isPressable(f)) && (endsLogon(f.text) || (risk === "commit" && !!f.dialog && (endsLogon(f.dialog.title) || sentences(bodyOf(f.dialog)).some((x) => ended(x) && endsLogon(x))))));
+const endsSession = (f: ControlFacts, risk: Risk) => {
+  if (ID_LOGOFF.test(f.id)) return true;
+  if (isField(f)) return false;
+  if (endsLogon(f.text) || (f.handlers ?? []).some((h) => endsLogon(handlerWords(h).join(" ")))) return true;
+  const to = address(f);
+  if (to && logsOffTo(to)) return true;
+  if (risk !== "commit" || !f.dialog || !(isButton(f) || isPressable(f))) return false;
+  if (endsLogon(f.dialog.title)) return true;
+  return f.dialog.buttons ? sentences(bodyWithoutButtons(f.dialog)).some((x) => endsLogon(x)) : sentences(bodyOf(f.dialog)).some((x) => ended(x) && endsLogon(x));
+};
 
 /** A press of one control; ending the logon is refused on its own rule (core/guard.ts, SAP_ALLOW_LOGOFF). */
 function pressOf(f: ControlFacts, ctx: RuleContext): Assessment {
@@ -435,11 +495,26 @@ export function intentOf(app: unknown): string | undefined {
   return /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+(?:[?&~/][^\s#]*)?$/.test(h) && !/[<>"'`\\]|\/\/|javascript:/i.test(h) ? h : undefined;
 }
 
-/** What the page says about the place a key would land: the focused control and the open dialog's default button. */
+/**
+ * What the page says about the place a key would land: the focused control and the open dialog's default button.
+ * `alsoFocused`, `alsoDefaults`: what other frames of the page say, when they say something else: which one gets
+ * the key is not known, so each is judged.
+ */
 export interface KeyContext extends RuleContext {
   focused?: ControlFacts | undefined;
   dialogDefault?: ControlFacts | undefined;
+  alsoFocused?: ControlFacts[] | undefined;
+  alsoDefaults?: ControlFacts[] | undefined;
 }
+
+/** Words a field's submit or search handler may hold and still only search or move. */
+const SEARCH_WORDS = new Set("search|searched|filter|filters|find|query|lookup|suggest|suggestion|suggestions|live|change|changed|value|field|input|basic|bar|term|text|submit|enter|clear".split("|"));
+const SEARCH_VERBS = new Set(["search", "filter", "find", "query", "lookup", "suggest"]);
+/** Is what Enter runs in a field (its submit or search handler) named for searching or moving only ("onSearch", "onBasicSearch")? "onSubmit" names nothing: no. */
+const searchesOnly = (handler: string) => {
+  const words = handlerWords(handler);
+  return movesOnly(handler) || (words.some((w) => SEARCH_VERBS.has(w)) && words.every((w) => SEARCH_WORDS.has(w) || MOVE_VERBS.has(w) || MOVE_NOUNS.has(w)));
+};
 
 /**
  * The answer for an id the screen does not have, as the driver gives it when an action cannot find its
@@ -468,14 +543,22 @@ export function assessAction(action: Action, facts: ControlFacts | undefined, ct
     const k = keyOf(action);
     if (!k) return { risk: "commit", reason: `key ${JSON.stringify(action.key ?? action.value ?? "")} is not one the Fiori surface knows` };
     if (k.risk === "commit") return { risk: "commit", reason: `key ${k.press} saves in Fiori apps` };
+    const focused = [ctx.focused, ...(ctx.alsoFocused ?? [])];
     if (k.name === "delete" || k.name === "backspace") {
       const f = ctx.focused;
-      if (f && FIELD_LIKE.test(f.type) && !isButton(f)) return { risk: "navigate", reason: `key ${k.press} in ${label(f)}` };
+      if (f && focused.every((x) => !!x && fieldType(x) && !isButton(x))) return { risk: "navigate", reason: `key ${k.press} in ${label(f)}` };
       return { risk: "commit", reason: `key ${k.press} outside a field or a token may delete what is selected` };
+    }
+    if (k.name === "enter") {
+      // Enter in a field runs its submit or search handler: a press of what they do.
+      for (const f of focused) {
+        const runs = (f?.enterHandlers ?? []).find((h) => !searchesOnly(h));
+        if (f && runs) return { risk: "commit", reason: `${k.press} in ${label(f)} runs its handler ${runs}, not known to only search or move` };
+      }
     }
     if (k.name === "enter" || k.name === "space") {
       // Enter and Space press the focused button; Enter also presses the default button of an open dialog.
-      for (const f of k.name === "enter" ? [ctx.focused, ctx.dialogDefault] : [ctx.focused]) {
+      for (const f of k.name === "enter" ? [...focused, ctx.dialogDefault, ...(ctx.alsoDefaults ?? [])] : focused) {
         if (!f || !(isButton(f) || isPressable(f) || ID_LOGOFF.test(f.id))) continue;
         const a = pressOf(f, ctx);
         if (a.risk === "commit") return { risk: "commit", reason: `${k.press} would press ${a.reason}`, ...(a.closes ? { closes: true } : {}) };
@@ -500,13 +583,13 @@ export function assessAction(action: Action, facts: ControlFacts | undefined, ct
     // On what is not a field (a button, a toggle button, a row, an icon) they land on the control itself: combo
     // opens a dropdown with a click. Judged as a press of it. An action select is a dropdown to combo (its API picks).
     // An input list item holds the input that set types into.
-    const field = d === "combo" ? FIELD_LIKE.test(facts.type) : isField(facts) || (d === "set" && /InputListItem$/.test(facts.type));
+    const field = d === "combo" ? fieldType(facts) : isField(facts) || (d === "set" && /InputListItem$/.test(facts.type));
     const where = facts.inValueHelp ? "value help" : facts.inFilterBar ? "filter" : "";
     const typed: Assessment = !field ? pressOf(facts, ctx) : where ? { risk: "read", reason: `${where} field` } : { risk: "navigate", reason: `unsaved input in ${label(facts)}` };
     // set ends with Enter when asked ("enter": true) and in a search field (the reader's flag, subclasses too):
     // Enter may press the open dialog's default button.
     if (d === "set" && (action.enter === true || facts.search === true || /SearchField$/.test(facts.type))) {
-      const enter = assessAction({ do: "key", key: "Enter" }, undefined, { ...ctx, focused: facts });
+      const enter = assessAction({ do: "key", key: "Enter" }, undefined, { ...ctx, focused: facts, alsoFocused: [] });
       if (enter.risk === "commit") return { ...enter, reason: `set ends with Enter: ${enter.reason}` };
     }
     return typed;

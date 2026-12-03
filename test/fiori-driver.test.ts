@@ -6,11 +6,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ChromeTab } from "../src/browser/chrome.js";
-import { policyFromEnv } from "../src/core/guard.js";
+import { normalizeAction } from "../src/core/action.js";
+import { decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError, type SessionInfo } from "../src/core/types.js";
 import { FioriDriver, fioriGridOp, fioriIntentOfOkcode, HOME_INTENT, ui5RowOf } from "../src/fiori/driver.js";
 import { ui5Logon } from "../src/fiori/ui5.js";
 import { createServer } from "../src/server.js";
+import { FakeControl, FakeEl, installPage, removePage } from "./fiori-fixtures.js";
 import { surfaceOf } from "./contract/contract.js";
 import { openFiori } from "./contract/methods/fiori.js";
 import { ORDER_EN } from "./contract/scenario.js";
@@ -235,21 +237,25 @@ describe("fiori: combo on a button never presses it (review S1)", () => {
 
 describe("fiori: a launchpad tab whose Web GUI app runs a blocked transaction (review F8)", () => {
   const ADDRESS = "https://fiori.test/sap/bc/ui2/flp?sap-client=100#Shell-startGUI?sap-ui2-tcode=SE38";
-  /** The fake tab after a tile opened ADDRESS; `frame`: what its shown Web GUI frame says it runs (none: the frame still loads). */
-  async function startGuiTab(frame?: string) {
+  /**
+   * The fake tab after a tile opened ADDRESS; `frame`: what its shown Web GUI frame says it runs (none: the frame
+   * still loads). `at`: the address of the tab, the path of the frame and the intent, when not those of Shell-startGUI.
+   */
+  async function startGuiTab(frame?: string, at: { address?: string; frameUrl?: string; intent?: string } = {}) {
     const o = await openFiori(ORDER_EN, "entry");
     const base = o.world.run.bind(o.world);
-    o.world.run = (fn, arg) => (fn.name === "ui5Info" ? { ui5: true, launchpad: true, title: "ABAP Editor", intent: "Shell-startGUI", system: "S4D", client: "100", sources: {} } : base(fn, arg));
+    o.world.run = (fn, arg) => (fn.name === "ui5Info" ? { ui5: true, launchpad: true, title: "ABAP Editor", intent: at.intent ?? "Shell-startGUI", system: "S4D", client: "100", sources: {} } : base(fn, arg));
     const tab = o.world.tab();
     const page = tab.page as unknown as { url: () => string; frames: () => unknown[] };
-    page.url = () => ADDRESS;
+    page.url = () => at.address ?? ADDRESS;
     if (frame !== undefined) {
       const top = page.frames();
       const gui = {
         isDetached: () => false,
-        url: () => "https://fiori.test/sap/bc/gui/sap/its/webgui?sap-client=100",
+        url: () => at.frameUrl ?? "https://fiori.test/sap/bc/gui/sap/its/webgui?sap-client=100",
         frameElement: async () => ({ evaluate: async () => true }),
-        evaluate: async (fn: (...a: unknown[]) => unknown) => (fn.name === "extractFacts" ? { webgui: true, transaction: frame } : undefined),
+        // A Web GUI page by what it holds (its [lsdata] elements), and the facts its reader gives.
+        evaluate: async (fn: (...a: unknown[]) => unknown) => (fn.name === "extractFacts" ? { webgui: true, transaction: frame } : String(fn).includes("lsdata") ? "webgui" : undefined),
         waitForLoadState: async () => {},
       };
       page.frames = () => [...top, gui];
@@ -263,6 +269,28 @@ describe("fiori: a launchpad tab whose Web GUI app runs a blocked transaction (r
     expect((await startGuiTab("SE38")).driver.info.gui).toBe("SE38");
     // /n inside Web GUI: the frame is on its start screen while the address still says SE38.
     expect((await startGuiTab("SESSION_MANAGER")).driver.info.gui).toBe("SESSION_MANAGER");
+  });
+  test("review round 3, FR7: a Web GUI frame under an ICF alias and another intent is known by what it holds", async () => {
+    const at = { address: "https://fiori.test/sap/bc/ui2/flp?sap-client=100#ZReport-run", frameUrl: "https://fiori.test/sap/zgui?sap-client=100", intent: "ZReport-run" };
+    const o = await startGuiTab("SE38", at);
+    expect(o.driver.info).toMatchObject({ transaction: "ZReport-run", gui: "SE38" });
+    const { server } = createServer({ policy: policyFromEnv({ SAP_BLOCK_TCODES: "SE38" }), surfaces: [surfaceOf("fiori", o)] });
+    const client = new Client({ name: "t", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const r = (await client.callTool({ name: "sap_act", arguments: { do: "set", id: "order", value: "4711" } })) as { isError?: boolean; content: { text?: string }[] };
+    expect(r.isError).toBe(true);
+    expect(r.content.map((c) => c.text ?? "").join("\n")).toContain("transaction SE38 (run by the Web GUI app in this launchpad tab) is blocked");
+    expect(o.sent()).toEqual([]);
+  });
+  test("review round 3, FR7: an address with two sap-ui2-tcode values that differ is refused while the frame loads", async () => {
+    const address = "https://fiori.test/sap/bc/ui2/flp?sap-client=100#Shell-startGUI?sap-ui2-tcode=VA03&sap-ui2-tcode=SE38";
+    const o = await startGuiTab(undefined, { address });
+    await expect(o.driver.assess({ do: "set", id: "order", value: "4711" })).rejects.toThrow("starts more than one transaction (VA03, SE38)");
+    // Once the frame says which one runs, its own is checked (and the same value twice is one).
+    await expect((await startGuiTab("VA03", { address })).driver.assess({ do: "set", id: "order", value: "4711" })).resolves.toBeDefined();
+    const same = "https://fiori.test/sap/bc/ui2/flp?sap-client=100#Shell-startGUI?sap-ui2-tcode=VA03&sap-ui2-tcode=va03";
+    await expect((await startGuiTab(undefined, { address: same })).driver.assess({ do: "set", id: "order", value: "4711" })).resolves.toBeDefined();
   });
   test("SAP_BLOCK_TCODES=SE38 refuses sap_act in that tab, and nothing is sent", async () => {
     for (const frame of [undefined, "SE38"]) {
@@ -383,5 +411,65 @@ describe("ui5Logon", () => {
   test("no visible password input: not a logon page", () => {
     expect(page([], true)).toBe(false);
     expect(page([el(false)], true)).toBe(false);
+  });
+});
+
+describe("fiori driver: Enter with the app in an iframe of the launchpad (review round 3, FR1)", () => {
+  type C = InstanceType<typeof FakeControl>;
+  /** The app's controls: a dialog whose default button is Delete, and a field in it. */
+  function appControls() {
+    const dlg = new FakeControl({ type: "sap.m.Dialog", id: "app--confirm", isA: ["sap.m.Dialog"], props: { title: "Item" }, methods: { isOpen: () => true, getButtons: () => [del, cancel] } as never });
+    const field = new FakeControl({ type: "sap.m.Input", id: "app--note", isA: ["sap.m.InputBase", "sap.m.Input"], props: { value: "", editable: true }, parent: dlg });
+    const del = new FakeControl({ type: "sap.m.Button", id: "app--del", isA: ["sap.m.Button"], props: { text: "Delete", type: "Emphasized", enabled: true }, parent: dlg, handlers: { press: ["onDelete"] } });
+    const cancel = new FakeControl({ type: "sap.m.Button", id: "app--cancel", isA: ["sap.m.Button"], props: { text: "Cancel", type: "Default", enabled: true }, parent: dlg });
+    for (const k of [field, del, cancel]) (k.dom as FakeEl).parentElement = dlg.dom;
+    return { all: [dlg, field, del, cancel] as C[], field };
+  }
+  function frame(controls: C[], active: () => unknown, url: string) {
+    return {
+      isDetached: () => false,
+      url: () => url,
+      evaluate: async (fn: (...a: unknown[]) => unknown, arg?: unknown) => {
+        if (fn.name === "ui5Idle") return "idle";
+        if (fn.name === "ui5Logon") return false;
+        if (fn.name === "ui5Info") return { ui5: true, launchpad: true, title: "Sales Orders", intent: "SalesOrder-manage", system: "S4D", client: "100", user: "T", sources: {} };
+        installPage(controls);
+        (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement = active();
+        try {
+          return fn(arg);
+        } finally {
+          removePage();
+        }
+      },
+      waitForLoadState: async () => {},
+    };
+  }
+  function tab(frames: ReturnType<typeof frame>[]): ChromeTab {
+    const page = {
+      frames: () => frames,
+      mainFrame: () => frames[0],
+      url: () => "https://fiori.test/sap/bc/ui2/flp?sap-client=100#SalesOrder-manage",
+      title: async () => "Sales Orders",
+      keyboard: { press: async () => {} },
+      waitForTimeout: async () => {},
+      waitForLoadState: async () => {},
+    };
+    return { id: "T1", title: "Sales Orders", url: page.url(), page } as unknown as ChromeTab;
+  }
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  const SET = normalizeAction({ do: "set", id: "note", value: "x", enter: true });
+  const ENTER = normalizeAction({ do: "key", key: "Enter" });
+  test("set with enter and key Enter in the app's dialog would press its Delete: refused with writes off", async () => {
+    const app = appControls();
+    const shell = new FakeControl({ type: "sap.ushell.ui.launchpad.ApplicationContainer", id: "application-SalesOrder-manage" });
+    const iframe = new FakeEl("app-frame", "iframe");
+    iframe.parentElement = shell.dom;
+    const top = frame([shell], () => iframe, "https://fiori.test/sap/bc/ui2/flp?sap-client=100#SalesOrder-manage");
+    const inner = frame(app.all, () => app.field.dom, "https://fiori.test/app/index.html");
+    const d = new FioriDriver(tab([top, inner]), INFO, 1, { recordReplay: false, idleTimeoutMs: 500 });
+    for (const action of [SET, ENTER]) {
+      const a = await d.assess(action);
+      expect([action.do, a.risk, decide(off, action, a).run]).toEqual([action.do, "commit", false]);
+    }
   });
 });

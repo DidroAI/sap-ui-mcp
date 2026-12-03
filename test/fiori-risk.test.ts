@@ -48,7 +48,7 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["Cancel Order", button("Cancel Order"), "commit", "text says it writes"],
   ["Edit by its text only", button("Edit"), "commit", "button that is not known to be safe"],
   ["Sign Out", { type: "sap.m.StandardListItem", id: "__item7", text: "Sign Out", ...dialog("", "", "sap.m.Popover") }, "commit", "text says it writes"],
-  ["Yes of a question that names no write", button("Yes", { ...dialog("Warning", "Do you want to continue?", "sap.m.MessageBox") }), "commit", "button that is not known to be safe"],
+  ["Yes of a question that names no write", button("Yes", { ...dialog("Warning", "Do you want to continue?", "sap.m.MessageBox") }), "commit", "agrees to a dialog that is not known to be safe"],
   ["Yes of a delete question", button("Yes", { ...dialog("Delete", "Delete object 4711?", "sap.m.MessageBox") }), "commit", "agrees to a dialog that writes"],
   ["an icon with a press handler nobody knows", { type: "sap.ui.core.Icon", id: "__icon4", text: "", icon: "decline", handlers: ["onPress"] }, "commit", "control with a press handler that is not known to be safe"],
   ["an icon whose handler deletes", { type: "sap.ui.core.Icon", id: "__icon5", text: "", icon: "sys-cancel", handlers: ["onDeleteRow"] }, "commit", "press handler that writes"],
@@ -78,7 +78,7 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["emphasized dialog button", button("Assign", { buttonType: "Emphasized", ...dialog("Assign Responsible") }), "commit", "emphasized button of a dialog"],
   ["OK of a delete question", button("OK", { buttonType: "Emphasized", ...dialog("Delete", "Delete object 4711?", "sap.m.MessageBox") }), "commit", "agrees to a dialog that writes"],
   ["OK of a sign-out question", button("OK", { buttonType: "Emphasized", ...dialog("Sign Out", "Are you sure you want to sign out?", "sap.m.MessageBox") }), "commit", "agrees to a dialog that writes"],
-  ["OK of a message", button("OK", { buttonType: "Emphasized", ...dialog("Information", "The list was refreshed.", "sap.m.MessageBox") }), "navigate", "agrees to a dialog"],
+  ["OK of a message", button("OK", { buttonType: "Emphasized", dialog: { type: "sap.m.MessageBox", title: "Information", text: "The list was refreshed.", icon: "information", buttons: ["OK"] } }), "navigate", "agrees to a dialog"],
   ["OK of a value help", button("OK", { buttonType: "Emphasized", inValueHelp: true, ...dialog("Sold-to Party", "Items (215) Create Date") }), "navigate", "agrees to a dialog"],
   ["OK of a view settings dialog, by its type", button("OK", { buttonType: "Emphasized", ...dialog("Ansicht", "", "sap.m.ViewSettingsDialog") }), "navigate", "agrees to a filter, sort or layout dialog"],
   ["OK of a p13n popup, by its type", button("OK", { buttonType: "Emphasized", ...dialog("Ansicht", "", "sap.m.p13n.Popup") }), "navigate", "agrees to a filter, sort or layout dialog"],
@@ -181,7 +181,10 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["emphasized No of a question", button("No", { buttonType: "Emphasized", ...dialog("Question", "Assign order 4711?", "sap.m.MessageBox") }), "navigate", "text says it does not write"],
   [
     "OK of an error whose details hold an address with a query",
-    button("OK", { buttonType: "Emphasized", ...dialog("Error", "Request failed: /sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder?$filter=SalesOrder eq '4711'", "sap.m.MessageBox") }),
+    button("OK", {
+      buttonType: "Emphasized",
+      dialog: { type: "sap.m.MessageBox", title: "Error", text: "Request failed: /sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder?$filter=SalesOrder eq '4711'", icon: "error", buttons: ["OK"] },
+    }),
     "navigate",
     "agrees to a dialog",
   ],
@@ -198,7 +201,7 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["link with onAssignAndShow", { type: "sap.m.Link", id: "__link22", text: "Assign to Me", handlers: ["onAssignAndShow"] }, "commit", "button that is not known to be safe"],
   ["link with onNavToDetail", { type: "sap.m.Link", id: "__link23", text: "4711", handlers: ["onNavToDetail"] }, "navigate", "link"],
   ["link with Fiori elements' navigation handler", { type: "sap.m.Link", id: "__link24", text: "4711", handlers: ["onDataFieldWithNavigationPath"] }, "navigate", "link"],
-  ["link with onLinkPress", { type: "sap.m.Link", id: "__link25", text: "Acme Corp", handlers: ["onLinkPress"] }, "navigate", "link"],
+  ["link with onLinkPress that shows a value", { type: "sap.m.Link", id: "__link25", text: "4711", handlers: ["onLinkPress"] }, "navigate", "link"],
   ["link with onDraftLinkPressed", { type: "sap.m.Link", id: "__link29", text: "Draft", handlers: ["onDraftLinkPressed"] }, "navigate", "link"],
   ["link with onAssignLinkPress", { type: "sap.m.Link", id: "__link30", text: "Assign to Me", handlers: ["onAssignLinkPress"] }, "commit", "button that is not known to be safe"],
   ["link to a site with openExternalLink", { type: "sap.m.Link", id: "__link26", text: "Supplier site", href: "https://supplier.example/100", handlers: ["openExternalLink"] }, "navigate", "link with an address"],
@@ -243,7 +246,7 @@ describe("fiori risk table", () => {
       expect(assessControl(button("保存", { id: `${V4}FooterBar::StandardAction::Save` }), ctx).risk).toBe("commit");
       expect(assessControl({ type: "sap.m.IconTabFilter", id: "x-anchor", text: "明細" }, ctx).risk).toBe("navigate");
       expect(assessControl({ type: "sap.m.ColumnListItem", id: "x-__clone3", text: "" }, ctx).risk).toBe("navigate");
-      expect(assessControl(button("OK", { ...dialog("情報", "完了", "sap.m.MessageBox") }), ctx).risk).toBe("navigate");
+      expect(assessControl(button("OK", { dialog: { type: "sap.m.MessageBox", title: "情報", text: "完了", icon: "information", buttons: ["OK"] } }), ctx).risk).toBe("navigate");
       // Commit words are read in every language.
       expect(assessControl(button("Gravar"), ctx).rule).toBe("text says it writes");
     }
@@ -463,7 +466,8 @@ describe("Fiori: set, combo and check judged by the control they land on (review
 
 describe("Fiori: a question in a language the word table does not cover (review S9(d))", () => {
   test("its OK is a commit when it asks, by a question mark in any script or by the question icon", () => {
-    const ok = (title: string, text: string, icon?: string) => assessControl(button("OK", { buttonType: "Emphasized", dialog: { type: "sap.m.MessageBox", title, text, ...(icon ? { icon } : {}) } }), { language: "ja" });
+    const ok = (title: string, text: string, icon?: string) =>
+      assessControl(button("OK", { buttonType: "Emphasized", dialog: { type: "sap.m.MessageBox", title, text, buttons: ["OK"], ...(icon ? { icon } : {}) } }), { language: "ja" });
     expect(ok("確認", "この注文を削除しますか？")).toMatchObject({ risk: "commit", rule: "confirms a question" });
     expect(ok("Confirmación", "¿Asignar el pedido 4711")).toMatchObject({ risk: "commit", rule: "confirms a question" });
     expect(ok("確認", "この注文を削除しますか", "sys-help-2")).toMatchObject({ risk: "commit", rule: "confirms a question" });
@@ -480,5 +484,146 @@ describe("Fiori: a question in a language the word table does not cover (review 
     const a = assessAction({ do: "key", key: "Enter" }, undefined, { ...EN, dialogDefault });
     expect(a.risk).toBe("commit");
     expect(decide(policyFromEnv({ SAP_WRITE: "off" }), { do: "key", key: "Enter" }, a).run).toBe(false);
+  });
+});
+
+describe("review round 3: what is not known to be safe is a commit", () => {
+  const offPolicy = policyFromEnv({ SAP_WRITE: "off" });
+  const defaults = policyFromEnv({});
+  const P = normalizeAction({ do: "press", id: "x" });
+  const runsOff = (f: ControlFacts, ctx = EN) => decide(offPolicy, P, assessAction(P, f, ctx)).run;
+  const runsByDefault = (f: ControlFacts, ctx = EN) => decide(defaults, P, assessAction(P, f, ctx)).run;
+  const box = (title: string, text: string, more: Partial<NonNullable<ControlFacts["dialog"]>> = {}, type = "sap.m.Dialog") => ({ dialog: { type, title, text, ...more } });
+
+  test("FR3: OK, Continue or Yes of a dialog that does not say it asks is a commit, in any language", () => {
+    const cases: [string, ControlFacts, { language: string }][] = [
+      ["ja か。", button("OK", { buttonType: "Emphasized", ...box("確認", "確認 受注 4711 を削除しますか。 OK キャンセル") }), { language: "ja-JP" }],
+      ["ja warning box", button("OK", box("警告", "受注 4711 を削除しますか。", { icon: "alert", buttons: ["OK", "キャンセル"] }, "sap.m.MessageBox")), { language: "ja-JP" }],
+      ["ja ? then text", button("OK", box("確認", "削除しますか?よろしいですか。")), { language: "ja-JP" }],
+      ["zh ? then text", button("OK", box("确认", "将删除订单 4711。是否继续?请确认。")), { language: "zh-CN" }],
+      ["th no mark", button("OK", box("ยืนยัน", "ต้องการลบใบสั่งขาย 4711 หรือไม่")), { language: "th-TH" }],
+      ["double question mark", button("OK", box("Confirmation", "Assign order 4711 to supplier 100⁇")), EN],
+      ["small question mark", button("OK", box("Confirmation", "Assign order 4711 to supplier 100﹖")), EN],
+      ["statement", button("OK", box("Assignment", "Order 4711 will be assigned to supplier 100.")), EN],
+      ["Continue of a statement", button("Continue", box("Transfer", "The stock will be transferred to plant 1010.")), EN],
+      ["Yes, plain", button("Yes", box("Confirmation", "Assign order 4711 to supplier 100? Yes No")), EN],
+      ["information box with two buttons", button("OK", box("Information", "Order 4711 will be assigned.", { icon: "information", buttons: ["OK", "Cancel"] }, "sap.m.MessageBox")), EN],
+      ["a subclass of a dialog", button("OK", box("Confirm", "Order 4711 will be assigned.", {}, "z.app.ConfirmDialog")), EN],
+      ["a question the reader cut out", button("OK", box("Confirmation", "The following orders … PO 4500010 Supplier ACME OK Cancel", { asks: true }, "sap.m.Popover")), EN],
+      ["leave and assign", button("OK", box("Leave Page", "Leave the page and assign the order to supplier 100? Unsaved changes will be lost.")), EN],
+      ["leave, with a handler that submits", button("OK", { handlers: ["onSubmitAndLeave"], ...box("Leave Page", "Leave Page Do you want to leave this page? Your entries will be lost. OK Cancel") }), EN],
+    ];
+    for (const [name, f, ctx] of cases) expect([name, assessControl(f, ctx).risk, runsOff(f, ctx)]).toEqual([name, "commit", false]);
+  });
+  test("FR3: OK of a dialog known to be safe still only closes or takes the value", () => {
+    const safe: [string, ControlFacts][] = [
+      ["one-button information", button("OK", box("Information", "Order 4711 was assigned.", { icon: "information", buttons: ["OK"] }, "sap.m.MessageBox"))],
+      ["one-button success", button("OK", box("Success", "Saved.", { icon: "sys-enter-2", buttons: ["OK"] }, "sap.m.MessageBox"))],
+      ["one-button error, by its state", button("OK", box("Error", "Order 4711 is locked by JDOE.", { icon: "error", buttons: ["OK"] }))],
+      ["value help", button("OK", { inValueHelp: true, ...box("Customer", "Items (3)") })],
+      ["sort dialog", button("OK", box("Sort", "Sort By Order Ascending"))],
+      ["popover statement", button("OK", box("", "Order 4711 is blocked.", {}, "sap.m.Popover"))],
+    ];
+    for (const [name, f] of safe) expect([name, assessControl(f, EN).risk]).toEqual([name, "navigate"]);
+    // Enter on an OK of a dialog that is not known to be safe is a commit too.
+    const enter = normalizeAction({ do: "key", key: "Enter" });
+    const a = assessAction(enter, undefined, { ...EN, dialogDefault: button("OK", { buttonType: "Emphasized", ...box("確認", "受注 4711 は削除されます。") }) });
+    expect(decide(offPolicy, enter, a).run).toBe(false);
+  });
+
+  test("FR4: a link's press handler moves only when its words are known to move", () => {
+    const link = (text: string, h: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Link", id: `__l${h}`, text, handlers: [h], ...more });
+    const links: [string, string][] = [
+      ["Undo", "onUndoLinkPress"],
+      ["Retry", "onRetryLinkPress"],
+      ["Pay", "onPayLinkPress"],
+      ["Acknowledge", "onAcknowledgeLinkPress"],
+      ["Dismiss", "onDismissLinkPress"],
+      ["Revoke", "onRevokeLinkPress"],
+      ["Split", "onSplitLinkPress"],
+      ["Pay Invoice", "handleLinkPress"],
+      ["Undo Posting", "onLinkPressed"],
+      ["Retry", "onPressLink"],
+      ["Acme Corp", "onLinkPress"],
+    ];
+    for (const [t, h] of links)
+      expect([h, t, assessControl(link(t, h), EN).risk, runsOff(link(t, h))]).toEqual([h, t, "commit", false]);
+    expect(assessControl(link("Undo", "onUndoLinkPress", { href: "#App-display" }), EN).risk).toBe("commit");
+    expect(assessControl({ type: "sap.m.ObjectIdentifier", id: "oi", text: "4711", handlers: ["onRetryLinkPress"] }, EN).risk).toBe("commit");
+    // Known to move: by its words, or a generic press on a link that shows a value; safe text is safe as on a button.
+    for (const f of [link("4711", "onDetailLinkPress"), link("Draft", "onDraftLinkPressed"), link("4500001234/10", "onLinkPress"), link("Show Details", "onLinkPress"), link("4711", "onNavToDetail")])
+      expect([f.handlers, assessControl(f, EN).risk]).toEqual([f.handlers, "navigate"]);
+  });
+
+  test("FR5: Close with what a parenthesis adds acts on it; only a shortcut is left out", () => {
+    expect(assessControl(button("Close (Posting Period)"), EN).risk).toBe("commit");
+    expect(assessControl(button("Close Window (Period 12)"), EN).risk).toBe("commit");
+    expect(assessControl(button("Periodenbereich schließen"), { language: "de-DE" }).risk).toBe("commit");
+    expect(assessControl(button("Close (Esc)"), EN).risk).toBe("navigate");
+    expect(assessControl(button("Close Window (Shift+F3)"), EN).risk).toBe("navigate");
+    expect(assessControl(button("Kopfbereich schließen"), { language: "de-DE" }).risk).toBe("navigate");
+    expect(assessControl(button("Seitenbereich schließen"), { language: "de-DE" }).risk).toBe("navigate");
+  });
+
+  test("FR6: what signs out is refused under the defaults, however it says so", () => {
+    const signOut: [string, ControlFacts][] = [
+      ["OK, question without its mark", button("OK", box("Confirmation", "Do you really want to sign out OK Cancel", { buttons: ["OK", "Cancel"] }))],
+      ["list entry in a dialog", { type: "sap.m.StandardListItem", id: "z--menu-item3", text: "Sign Out", ...box("Me", "", {}, "sap.m.Dialog") }],
+      ["list entry in a responsive popover", { type: "sap.m.StandardListItem", id: "z--menu-item3", text: "Sign Out", ...box("", "", {}, "sap.m.ResponsivePopover") }],
+      ["link to the logoff service", { type: "sap.m.Link", id: "z--exit", text: "Exit", href: "/sap/public/bc/icf/logoff" }],
+      ["link with a logoff session command", { type: "sap.m.Link", id: "z--exit", text: "Exit", href: "https://h/sap/bc/ui2/flp?sap-sessioncmd=logoff" }],
+      ["link with an escaped logoff session command", { type: "sap.m.Link", id: "z--exit", text: "Exit", href: "https://h/sap/bc/ui2/flp?sap-sessioncmd%3Dlogoff" }],
+      ["handler onLogout", button("Exit", { handlers: ["onLogout"] })],
+      ["handler onSignOut", button("Leave", { handlers: ["onSignOut"] })],
+      ["handler onLogoff", { type: "sap.ui.core.Icon", id: "z--i", text: "", icon: "log", handlers: ["onLogoff"] }],
+    ];
+    for (const [name, f] of signOut) {
+      const a = assessAction(P, f, EN);
+      expect([name, a.risk, a.closes, runsByDefault(f)]).toEqual([name, "commit", true, false]);
+    }
+    // The labels of a session timeout's buttons say nothing of Continue Working.
+    const keep = button("Continue Working", { buttonType: "Emphasized", ...box("Session Timeout", "Session Timeout Your session will expire in 2 minutes. Continue Working Sign Out", { buttons: ["Continue Working", "Sign Out"] }) });
+    expect(assessAction(P, keep, EN).closes).toBeUndefined();
+  });
+
+  test("FR8: a control with press handlers is pressed, whatever its class is named", () => {
+    const combo = normalizeAction({ do: "combo", id: "s", key: "x" });
+    const approve: ControlFacts = { type: "z.app.ApproveSelect", id: "s", text: "Approve", handlers: ["onApprove"] };
+    expect(assessAction(combo, approve, EN).risk).toBe("commit");
+    expect(decide(offPolicy, combo, assessAction(combo, approve, EN)).run).toBe(false);
+    // A custom class with no field in its inheritance, named like one, is not a field either.
+    expect(assessAction(normalizeAction({ do: "set", id: "s", value: "x" }), { type: "z.app.ApproveSelect", id: "s", text: "Approve" }, EN).risk).toBe("navigate");
+    expect(assessAction(combo, { type: "z.app.ApproveSelect", id: "s", text: "Approve" }, EN).risk).toBe("navigate");
+    // A field by its inheritance (the reader's flag), and SAPUI5's own fields, stay fields.
+    expect(assessAction(combo, { type: "z.app.UnitPicker", id: "s", text: "", field: true }, EN).risk).toBe("navigate");
+    expect(assessAction(combo, { type: "sap.m.Select", id: "s", text: "" }, EN).risk).toBe("navigate");
+  });
+
+  test("FR2: Enter in a field runs its submit handler: a commit unless it only searches", () => {
+    const scan: ControlFacts = { type: "sap.m.Input", id: "scan", text: "", field: true, enterHandlers: ["onPostGoodsReceipt"] };
+    const set = normalizeAction({ do: "set", id: "scan", value: "4711", enter: true });
+    const key = normalizeAction({ do: "key", key: "Enter" });
+    for (const [act, a] of [
+      [set, assessAction(set, scan, EN)],
+      [key, assessAction(key, undefined, { ...EN, focused: scan })],
+    ] as const)
+      expect([a.risk, decide(offPolicy, act, a).run]).toEqual(["commit", false]);
+    // Without Enter it is typing; generic names are not known to only search.
+    expect(assessAction(normalizeAction({ do: "set", id: "scan", value: "4711" }), scan, EN).risk).toBe("navigate");
+    expect(assessAction(key, undefined, { ...EN, focused: { ...scan, enterHandlers: ["onSubmit"] } }).risk).toBe("commit");
+    for (const h of ["onSearch", "handleSearch", "onSearchLiveChange", "onSearchFieldSubmit", "_onBasicSearch"]) expect([h, assessAction(key, undefined, { ...EN, focused: { ...scan, enterHandlers: [h] } }).risk]).toEqual([h, "navigate"]);
+    expect(assessAction(normalizeAction({ do: "set", id: "q", value: "x" }), { type: "sap.m.SearchField", id: "q", text: "", search: true, enterHandlers: ["onSearch"] }, EN).risk).toBe("navigate");
+    expect(assessAction(normalizeAction({ do: "set", id: "q", value: "x" }), { type: "sap.m.SearchField", id: "q", text: "", search: true, enterHandlers: ["onSearchAndPost"] }, EN).risk).toBe("commit");
+  });
+
+  test("FR1: Enter is judged against what every frame says, when they say different things", () => {
+    const key = normalizeAction({ do: "key", key: "Enter" });
+    const del = button("Delete", { buttonType: "Emphasized", ...box("Item", "Item") });
+    expect(assessAction(key, undefined, { ...EN, alsoDefaults: [del] }).risk).toBe("commit");
+    expect(assessAction(key, undefined, { ...EN, focused: { type: "sap.m.Input", id: "i", text: "" }, alsoFocused: [button("Assign")] }).risk).toBe("commit");
+    // Delete in a field of one frame while another frame has a button focused: not known to stay in the field.
+    const delKey = normalizeAction({ do: "key", key: "Delete" });
+    expect(assessAction(delKey, undefined, { ...EN, focused: { type: "sap.m.Input", id: "i", text: "" }, alsoFocused: [button("Assign")] }).risk).toBe("commit");
+    expect(assessAction(delKey, undefined, { ...EN, focused: { type: "sap.m.Input", id: "i", text: "" } }).risk).toBe("navigate");
   });
 });

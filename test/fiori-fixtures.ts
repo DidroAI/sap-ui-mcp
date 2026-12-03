@@ -18,6 +18,9 @@ export class FakeEl {
     public id: string,
     public tag = "div",
   ) {}
+  get tagName() {
+    return this.tag.toUpperCase();
+  }
   getBoundingClientRect() {
     return { width: 100, height: 20, top: 10, left: 10, bottom: 30, right: 110 };
   }
