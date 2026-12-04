@@ -37,10 +37,10 @@ export function pendingFacts(): { title: string; password: boolean; text: string
 const ANSWER_MS = 2500;
 
 /** What a tab that is not a launchpad shows; "silent" when the page does not answer in time. */
-export async function readPending(tab: Pick<ChromeTab, "page" | "title">): Promise<PendingFacts> {
+export async function readPending(tab: Pick<ChromeTab, "page" | "title">, answerMs = ANSWER_MS): Promise<PendingFacts> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ANSWER_MS);
+    timer = setTimeout(() => resolve(undefined), answerMs);
   });
   const asked = Promise.resolve()
     .then(() => tab.page.mainFrame().evaluate(pendingFacts))
@@ -83,11 +83,12 @@ export class PendingTab implements Driver {
   constructor(
     private tab: ChromeTab,
     info: SessionInfo,
+    private answerMs = ANSWER_MS,
   ) {
     this.info = info;
   }
   private facts(): Promise<PendingFacts> {
-    return readPending(this.tab);
+    return readPending(this.tab, this.answerMs);
   }
   async refresh(): Promise<SessionInfo> {
     this.info = { ...pendingSession({ id: this.tab.id, url: this.tab.page.url(), title: this.tab.title }, await this.facts()), where: this.info.where };

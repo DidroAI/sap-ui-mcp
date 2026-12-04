@@ -18,11 +18,11 @@
  * entry, toggles a row selector. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import type { Driver } from "../src/core/types.js";
-import { webguiActInFrame, webguiLookInFrame } from "../src/webgui/index.js";
+import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../src/webgui/index.js";
 import { view } from "../src/webgui/reader.js";
-import { WebGuiSession } from "../src/webgui/session.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:0,SID:'${id}',Type:'${type}'${modal ? "" : ""}}`;
@@ -132,23 +132,23 @@ const refusal = (p: Promise<unknown>): Promise<string> =>
   );
 
 describe.skipIf(!exe)("Web GUI reader: control states as Web GUI draws them, in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   const fullView = async () => ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
   const compactView = async () => ((await webguiLookInFrame(page.mainFrame(), true)) ?? "").split("\n");
-  const look: Driver["look"] = (options) => view(new WebGuiSession(page.mainFrame()), options);
+  const look: Driver["look"] = (options) => view(webguiSessionOf(page.mainFrame()), options);
   const actRaw = (a: Parameters<typeof webguiActInFrame>[1]) => webguiActInFrame(page.mainFrame(), a);
   // The test page never sends a request to SAP, so every answer ends with the
   // "Nothing was sent to SAP" or "(Set in the page…)" line; these tests read the note before it.
   const NOTHING_SENT = /\n(?:Nothing was sent to SAP for this action|\(Set in the page: SAP gets it)[^\n]*$/;
   const act = async (a: Parameters<typeof webguiActInFrame>[1]) => (await actRaw(a)).replace(NOTHING_SENT, "");
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
-    page = await browser.newPage({ viewport: { width: 1200, height: 1400 } });
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 1400 } }));
+    fastWebGuiFrame(page.mainFrame());
     await page.setContent(PAGE);
   });
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("a dropdown is read-only only when its frame says so, and the view says which", async () => {

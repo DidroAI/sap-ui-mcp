@@ -420,7 +420,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
           // The menu bar's menu can keep its top level open (the focus was in the submenu that closed): its Menu button closes it.
           if (still === "menubar" && !session.started) {
             await session.frame.locator("#cua2sapmenu_btn").click({ timeout: 3000 }).catch(() => {});
-            await session.page.waitForTimeout(150);
+            await session.page.waitForTimeout(session.uiWait(150));
             still = await session.frame.evaluate(openOverlay).catch(() => "" as const);
           }
           if (session.started) return `key ${k} (a ${what} was open: Escape went to it)`;
@@ -769,7 +769,7 @@ async function chooseMenu(session: WebGuiSession, id: string): Promise<string> {
     if (!last && (await isOpen(sids[i + 1] as string))) continue;
     // A submenu is drawn a moment after its parent is clicked.
     const t0 = Date.now();
-    while (!(await isOpen(sid)) && Date.now() - t0 < MENU_ROW_MS) await session.page.waitForTimeout(50);
+    while (!(await isOpen(sid)) && Date.now() - t0 < MENU_ROW_MS) await session.page.waitForTimeout(session.uiWait(50));
     if (!(await isOpen(sid))) {
       await session.pressKey("Escape").catch(() => {});
       throw new ActionError(`Menu entry ${sid} did not appear when its menu was opened (it may be hidden on this screen). Nothing was chosen. {"id":"mbar"} with sap_look lists the entries.`);
@@ -783,14 +783,14 @@ async function chooseMenu(session: WebGuiSession, id: string): Promise<string> {
       if (await f.evaluate(openOverlay).catch(() => "")) await f.locator("#cua2sapmenu_btn").click({ timeout: 3000 }).catch(() => {});
       throw failed instanceof ActionError ? failed : new ActionError(`Menu entry ${sid} could not be clicked (${(failed instanceof Error ? failed.message : String(failed)).split("\n")[0]}). Nothing was chosen, and the menu was closed again. {"id":"mbar"} with sap_look lists the entries.`);
     }
-    if (!last) await session.page.waitForTimeout(100);
+    if (!last) await session.page.waitForTimeout(session.uiWait(100));
   }
   // An entry with a submenu sends SAP nothing, and its entries show within a moment: then there is no request
   // to wait for (on S/4HANA 2025 that wait lasted its 5 s). Any other entry sends its request at once.
   let submenu = false;
   for (let k = 0; k < 8 && session.posts === before && !submenu; k++) {
     submenu = await f.evaluate(submenuOpen, full).catch(() => false);
-    if (!submenu) await session.page.waitForTimeout(100);
+    if (!submenu) await session.page.waitForTimeout(session.uiWait(100));
   }
   await session.waitRoundtrip(submenu ? 300 : SURE_START_MS, before);
   // An entry with a submenu only opens it: its entries are in the view now, each with its path.

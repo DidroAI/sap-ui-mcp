@@ -49,7 +49,7 @@ function setup(env: Env = {}, idleMs = 60_000) {
   const base: Env = { SAP_CLI_STATE_DIR: join(dir, "state"), SAP_RECORD_DIR: join(dir, "tests"), ...env };
   cleanups.push(async () => {
     for (const d of daemons) await d.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
   const run = async (argv: string[], more: Env = {}) => {
     const out: string[] = [];

@@ -460,6 +460,7 @@ describe("an action sent while SAP is still working on a step before it", () => 
       policy: policyFromEnv({ SAP_WRITE: "off", ...env }),
       surfaces: [sap],
       record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, SAP_RECORD: record ? "on" : "off" }, "test"),
+      pollMs: 5,
     });
     const client = new Client({ name: "test", version: "0" });
     const [a, b] = InMemoryTransport.createLinkedPair();

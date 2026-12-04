@@ -201,9 +201,9 @@ describe("installing the helper", () => {
 const ECC: ExtensionSystem = { id: "s1", name: "ECC dev", url: "http://localhost:8010/sap/bc/gui/sap/its/webgui", kind: "webgui", client: "800", language: "EN", user: "JDOE", logon: "password", open: false };
 const S4: ExtensionSystem = { id: "s2", name: "S/4 sandbox", url: "https://s4.example.com/sap/bc/ui2/flp", kind: "fiori", client: "100", language: "", user: "", logon: "sso", open: true };
 
-async function setup(systems?: SystemsAccess) {
+async function setup(systems?: SystemsAccess, pollMs?: number) {
   const surface = new FakeSurface("webgui");
-  const { server } = createServer({ policy: policyFromEnv({}), surfaces: [surface], ...(systems ? { systems } : {}) });
+  const { server } = createServer({ policy: policyFromEnv({}), surfaces: [surface], ...(systems ? { systems } : {}), ...(pollMs !== undefined ? { pollMs } : {}) });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -296,7 +296,7 @@ describe("sap_systems and sap_logon", () => {
         surface.add({ id: "chrome:T8", title: "SAP Easy Access" });
         return { system: "ECC dev", client: "800", user: "JDOE", state: "logged_on", tabId: 8, targetId: "T8" };
       },
-    });
+    }, 5);
     surface = ctx.surface;
     const r = await ctx.call("sap_logon", { system: "ECC dev", newSession: true });
     expect(r.text).toContain("Session chrome:T8: new; not verified yet: SAP shows no system, client or user in the tab");
@@ -349,8 +349,10 @@ describe("sap_systems and sap_logon", () => {
 
   test("sap_logon: a tab the server may not look at (SAP_ALLOW_ORIGINS) is said, not waited for", async () => {
     const { call } = await setup({ list: async () => [S4], logon: async () => ({ system: "S/4 sandbox", client: "100", user: "", state: "sso", tabId: 4, targetId: "T4" }), looksAt: () => false });
+    const t0 = Date.now();
     const r = await call("sap_logon", { system: "S/4 sandbox" });
     expect(r.text).toContain("This server does not look at https://s4.example.com: SAP_ALLOW_ORIGINS leaves it out.");
+    expect(Date.now() - t0).toBeLessThan(1000);
   }, 20_000);
 });
 

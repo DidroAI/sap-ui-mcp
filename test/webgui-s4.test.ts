@@ -17,8 +17,9 @@
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { webguiActInFrame, webguiLookInFrame } from "../src/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 /** An lsdata attribute value as S/4HANA 2025 writes it: JSON, quotes escaped for HTML. */
@@ -131,7 +132,7 @@ const MENU = `${HEAD}
   <tr lsdata='${JSON.stringify({ "1": "Status...", "18": { SID: "wnd[0]/mbar/menu[1]/menu[0]", Type: "GuiMenu" } })}'></tr></xmp></span>
 <table id="M1" style="position:absolute;top:-9999px;left:10px;background:#fff">
   ${mrow("wnd[0]/mbar/menu[0]", "Edit", "", "")}
-  ${mrow("wnd[0]/mbar/menu[1]", "System", "", "setTimeout(function(){document.getElementById('M2').style.top='130px'},150)")}
+  ${mrow("wnd[0]/mbar/menu[1]", "System", "", "setTimeout(function(){document.getElementById('M2').style.top='130px'},25)")}
   <tr id="tbmnuentryAbout" ct="POMNI" role="menuitem" lsdata="${ls({ "1": "About SAP GUI for HTML", "18": { SID: "wnd[0]/mbar/[3]", Type: "GuiMenu" } })}"><td>About SAP GUI for HTML</td></tr>
 </table>
 <table id="M2" style="position:absolute;top:-9999px;left:200px;background:#fff">
@@ -181,7 +182,7 @@ const LIST_POPUP = `${HEAD}
 </body></html>`;
 
 describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   const fullView = async () => ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
   const compactView = async () => (await webguiLookInFrame(page.mainFrame(), true)) ?? "";
@@ -195,11 +196,11 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
   };
   const pressed = () => page.evaluate(() => (window as unknown as { pressed?: string[] }).pressed ?? []);
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
-    page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 900 } }));
+    fastWebGuiFrame(page.mainFrame(), { uiScale: 0.1 });
   });
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("a popup (ct PW_standards, controls without ModalNo) is a window with its title", async () => {

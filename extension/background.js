@@ -342,6 +342,8 @@ function originOf(u) {
 // Serialized; bursts of tab events are coalesced.
 let recomputeChain = Promise.resolve();
 let recomputeQueued = false;
+let blankUrlRetries = 0;
+let blankUrlTimer = null;
 function scheduleRecompute() {
   if (recomputeQueued) return recomputeChain;
   recomputeQueued = true;
@@ -380,6 +382,20 @@ async function recompute() {
   }
   known = new Map(allowed);
   recentlyClosed.clear();
+  // During a cross-process navigation Chromium can transiently report url: "" on a page target;
+  // fail closed now, then re-check briefly so the tab is shared once the URL commits.
+  const hasBlankUrl = [...all.values()].some((t) => t.url === "" && !privateTabs.has(t.tabId));
+  if (hasBlankUrl && ws && blankUrlRetries < 8) {
+    blankUrlRetries++;
+    if (!blankUrlTimer) {
+      blankUrlTimer = setTimeout(() => {
+        blankUrlTimer = null;
+        scheduleRecompute();
+      }, 100);
+    }
+  } else if (!hasBlankUrl) {
+    blankUrlRetries = 0;
+  }
 }
 
 // ---------------------------------------------------------------- debugger
@@ -632,9 +648,19 @@ async function handleRequest(m) {
     }
     case "attach": {
       const tabId = requireTabId(m);
-      const { allowed } = await computeAllowed();
-      const tab = allowed.get(tabId);
-      if (!tab) throw rpcError(`tab ${tabId} is not shared with sap-ui-automation`);
+      let { allowed, all } = await computeAllowed();
+      let tab = allowed.get(tabId);
+      // During a cross-process navigation Chromium's getTargets() can transiently report url: ""
+      // right after tabAdded was sent; wait briefly for the URL to commit before deciding.
+      for (let i = 0; !tab && i < 10 && all.get(tabId)?.url === "" && !privateTabs.has(tabId); i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        ({ allowed, all } = await computeAllowed());
+        tab = allowed.get(tabId);
+      }
+      if (!tab) {
+        scheduleRecompute();
+        throw rpcError(`tab ${tabId} is not shared with sap-ui-automation`);
+      }
       attachedTargets.set(tabId, tab.targetId);
       try {
         await attachTab(tabId);
@@ -676,16 +702,21 @@ async function handleRequest(m) {
       if (!attached.has(tabId) || privateTabs.has(tabId)) throw rpcError(`tab ${tabId} is not attached`);
       const target = sessionTarget(tabId, m.sessionId);
       noteAgentTab(tabId);
+      const enablePage = m.method === "Page.enable";
+      const childEntry = enablePage && m.sessionId ? children.get(tabId)?.get(m.sessionId) : undefined;
+      const hadPage = enablePage ? (childEntry ? childEntry.clientPage : rootClientPage.has(tabId)) : false;
+      if (enablePage) {
+        if (childEntry) childEntry.clientPage = true;
+        else if (!m.sessionId) rootClientPage.add(tabId);
+      }
       try {
         const result = await chrome.debugger.sendCommand(target, m.method, m.params || {});
-        if (m.method === "Page.enable") {
-          if (m.sessionId) {
-            const c = children.get(tabId)?.get(m.sessionId);
-            if (c) c.clientPage = true;
-          } else rootClientPage.add(tabId);
-        }
         return { result: result || {} };
       } catch (e) {
+        if (enablePage && !hadPage) {
+          if (childEntry) childEntry.clientPage = false;
+          else if (!m.sessionId) rootClientPage.delete(tabId);
+        }
         throw cdpError(e);
       }
     }

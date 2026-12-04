@@ -16,7 +16,7 @@ const dirs: string[] = [];
 const procs: ChildProcess[] = [];
 afterEach(() => {
   for (const p of procs.splice(0)) p.kill("SIGKILL");
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 const scratch = () => {
   const d = mkdtempSync(join(tmpdir(), "sap-local-"));
@@ -59,8 +59,8 @@ describe("underLock", () => {
     expect(Date.now() - t).toBeLessThan(1000);
     writeFileSync(join(dir, "new.lock"), "999999999");
     t = Date.now();
-    await underLock(join(dir, "new.lock"), async () => {}, { staleMs: 300 });
-    expect(Date.now() - t).toBeGreaterThanOrEqual(250);
+    await underLock(join(dir, "new.lock"), async () => {}, { staleMs: 150 });
+    expect(Date.now() - t).toBeGreaterThanOrEqual(120);
     expect(existsSync(join(dir, "new.lock.break"))).toBe(false);
   });
 
@@ -75,9 +75,9 @@ describe("underLock", () => {
           await sleep(ms);
           order.push(`${n} out`);
         },
-        { staleMs: 100 },
+        { staleMs: 60 },
       );
-    const a = hold("a", 500);
+    const a = hold("a", 220);
     await sleep(20);
     await Promise.all([a, hold("b", 10)]);
     expect(order).toEqual(["a in", "a out", "b in", "b out"]);
@@ -107,7 +107,7 @@ describe("underLock across processes", () => {
     const log = join(dir, "log");
     leftOver(lock);
     // They all start at the same moment, once each process has loaded.
-    const at = Date.now() + 2500;
+    const at = Date.now() + 800;
     const runs = Array.from({ length: 6 }, () => locker(lock, log, at, 30, 2000));
     expect(await Promise.all(runs.map((r) => r.exited))).toEqual([0, 0, 0, 0, 0, 0]);
     const got = lines(log);
@@ -125,14 +125,14 @@ describe("underLock across processes", () => {
     const dir = scratch();
     const lock = join(dir, "x.lock");
     const log = join(dir, "log");
-    const holder = locker(lock, log, 0, 60_000, 300);
+    const holder = locker(lock, log, 0, 60_000, 150);
     await until(() => lines(log).length === 1, 10_000);
     // Waited for three times staleMs: the holder touched it all along.
-    await expect(underLock(lock, async () => {}, { staleMs: 300, waitMs: 900 })).rejects.toThrow("is held by another sap-ui-automation process");
+    await expect(underLock(lock, async () => {}, { staleMs: 150, waitMs: 450 })).rejects.toThrow("is held by another sap-ui-automation process");
     holder.p.kill("SIGKILL");
     await holder.exited;
     const t = Date.now();
-    expect(await underLock(lock, async () => "ran", { staleMs: 300, waitMs: 5000 })).toBe("ran");
+    expect(await underLock(lock, async () => "ran", { staleMs: 150, waitMs: 5000 })).toBe("ran");
     expect(Date.now() - t).toBeLessThan(2000);
     expect(lines(log)).toHaveLength(1);
   }, 20_000);

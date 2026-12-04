@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CompilerOptions } from "typescript";
+import type { CompilerOptions, Program, SourceFile } from "typescript";
 import { staticFacts } from "./code-checks.js";
 import { ts } from "./workflow-compiler.js";
 import { workflowDiagnostics } from "./workflow-diagnostics.js";
@@ -66,6 +66,15 @@ function readable(name: string): boolean {
   return DECLARATION.test(f) && moduleFolders.some((d) => f.startsWith(d));
 }
 
+const baseHost = ts.createCompilerHost(options);
+const baseGetSourceFile = baseHost.getSourceFile.bind(baseHost);
+const baseFileExists = baseHost.fileExists.bind(baseHost);
+const baseReadFile = baseHost.readFile.bind(baseHost);
+const sourceFileCache = new Map<string, SourceFile | undefined>();
+const fileExistsCache = new Map<string, boolean>();
+const readFileCache = new Map<string, string | undefined>();
+let previousProgram: Program | undefined;
+
 /** Check the workflow text in memory, even when its library lives outside
  * the package tree. The compiler reads only what `readable` allows. */
 function workflowTypeProblems(code: string, inputNames?: string[], outputNames?: string[]): string[] {
@@ -79,14 +88,40 @@ function workflowTypeProblems(code: string, inputNames?: string[], outputNames?:
     return [`line ${file.getLineAndCharacterOfPosition(mode.pos).line + 1}: Remove @ts-nocheck so the workflow can be checked against the SDK.`];
   if (file.referencedFiles.length || file.typeReferenceDirectives.length || file.libReferenceDirectives.length || file.hasNoDefaultLib)
     return ["Use types exported by the SDK. Workflow files cannot reference external declarations with a triple-slash directive."];
-  const host = ts.createCompilerHost(options);
-  const getSourceFile = host.getSourceFile.bind(host);
-  const fileExists = host.fileExists.bind(host);
-  const readFile = host.readFile.bind(host);
-  host.getSourceFile = (name, ...args) => (name === virtualFile ? file : readable(name) ? getSourceFile(name, ...args) : undefined);
-  host.fileExists = (name) => readable(name) && fileExists(name);
-  host.readFile = (name) => (readable(name) ? readFile(name) : undefined);
-  const program = ts.createProgram([virtualFile], options, host);
+  const host: typeof baseHost = {
+    ...baseHost,
+    getSourceFile: (name, languageVersion, ...args) => {
+      if (name === virtualFile) return file;
+      if (!readable(name)) return undefined;
+      const version = typeof languageVersion === "object" ? languageVersion.languageVersion : languageVersion;
+      const key = `${norm(name)}|${version}`;
+      if (sourceFileCache.has(key)) return sourceFileCache.get(key);
+      const parsed = baseGetSourceFile(name, languageVersion, ...args);
+      sourceFileCache.set(key, parsed);
+      return parsed;
+    },
+    fileExists: (name) => {
+      if (name === virtualFile) return true;
+      if (!readable(name)) return false;
+      const key = norm(name);
+      const cached = fileExistsCache.get(key);
+      if (cached !== undefined) return cached;
+      const exists = baseFileExists(name);
+      fileExistsCache.set(key, exists);
+      return exists;
+    },
+    readFile: (name) => {
+      if (name === virtualFile) return code;
+      if (!readable(name)) return undefined;
+      const key = norm(name);
+      if (readFileCache.has(key)) return readFileCache.get(key);
+      const text = baseReadFile(name);
+      readFileCache.set(key, text);
+      return text;
+    },
+  };
+  const program = ts.createProgram([virtualFile], options, host, previousProgram);
+  previousProgram = program;
   const diagnostics = [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)];
   const problems = diagnostics.map(diagnostic => {
     const { line, character } = file.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
@@ -97,5 +132,18 @@ function workflowTypeProblems(code: string, inputNames?: string[], outputNames?:
   return problems.concat(workflowDiagnostics(file, program.getTypeChecker(), fixtures, inputNames, outputNames));
 }
 
-const job = workerData as CheckJob;
-parentPort!.postMessage(job.task === "static" ? staticFacts(job.code) : workflowTypeProblems(job.code, job.inputNames, job.outputNames));
+function runJob(job: CheckJob): unknown {
+  return job.task === "static" ? staticFacts(job.code) : workflowTypeProblems(job.code, job.inputNames, job.outputNames);
+}
+
+if (workerData && typeof workerData === "object" && "task" in (workerData as Record<string, unknown>)) {
+  parentPort!.postMessage(runJob(workerData as CheckJob));
+} else {
+  parentPort!.on("message", (msg: { id: number; job: CheckJob }) => {
+    try {
+      parentPort!.postMessage({ id: msg.id, result: runJob(msg.job) });
+    } catch (error) {
+      parentPort!.postMessage({ id: msg.id, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+}

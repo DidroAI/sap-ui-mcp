@@ -22,7 +22,7 @@ import { endedText, WebGuiSession } from "./session.js";
 type Env = Record<string, string | undefined>;
 
 const sessions = new WeakMap<Frame, WebGuiSession>();
-function sessionOf(frame: Frame): WebGuiSession {
+export function webguiSessionOf(frame: Frame): WebGuiSession {
   let s = sessions.get(frame);
   if (!s) {
     s = new WebGuiSession(frame);
@@ -30,6 +30,7 @@ function sessionOf(frame: Frame): WebGuiSession {
   }
   return s;
 }
+const sessionOf = webguiSessionOf;
 
 /** A tab Chrome has frozen or discarded never answers: discovery must not wait for it. */
 const FACTS_TIMEOUT_MS = 3000;

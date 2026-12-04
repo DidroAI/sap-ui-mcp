@@ -42,7 +42,7 @@ function logonPage(error = ""): string {
 ${error ? `<div class="lsMessageBar--typeError" role="note"><span id="m2-txt">${error}</span></div>` : ""}
 <div id="LOGON_BUTTON" role="button" style="display:inline-block;padding:4px" onclick="document.loginForm.submit()">Log On</div>
 </form>
-<script>addEventListener("load", () => setTimeout(() => { document.getElementById("slot").innerHTML = '<input id="sap-user" name="sap-user"><input id="sap-password" name="sap-password" type="password">'; }, 300));</script>
+<script>addEventListener("load", () => setTimeout(() => { document.getElementById("slot").innerHTML = '<input id="sap-user" name="sap-user"><input id="sap-password" name="sap-password" type="password">'; }, 50));</script>
 </body></html>`;
 }
 
@@ -176,12 +176,27 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     await context?.close().catch(() => {});
     await relay?.close().catch(() => {});
     for (const site of sites) await new Promise((r) => site.close(r));
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
 
   test("pairs through its helper: no code copied", async () => {
-    await panel.click("#pair").catch(() => {}); // shown while not paired; the worker may have paired by itself already
-    expect(await relay.waitForExtension(20_000)).toBe(true);
+    const stop = { done: false };
+    const clicker = (async () => {
+      while (!stop.done) {
+        const btn = panel.locator("#pair");
+        if (await btn.isVisible().catch(() => false)) {
+          await btn.click({ timeout: 1000 }).catch(() => {});
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    })();
+    try {
+      expect(await relay.waitForExtension(20_000)).toBe(true);
+    } finally {
+      stop.done = true;
+      await clicker;
+    }
     await panel.waitForFunction(async () => (await chrome.runtime.sendMessage({ cmd: "state" })).status === "connected", undefined, { timeout: 10_000 });
     // No system yet: the panel asks for the first one.
     expect(await panel.textContent("#status-title")).toBe("Add your first SAP system");
@@ -298,7 +313,11 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     // The event as the relay got it: no body, and the body cannot be fetched by its id.
     const ev = wire.map((w) => JSON.parse(w) as { method?: string; params?: { requestId?: string; request?: { url?: string; postData?: string } } }).find((m) => m.method === "Network.requestWillBeSent" && m.params?.request?.url?.endsWith("/echo") && wire.indexOf(JSON.stringify(m)) > mark);
     expect(ev?.params?.request?.postData).toBeUndefined();
-    await expect(cdp.send("Network.getRequestPostData", { requestId: ev!.params!.requestId! })).rejects.toThrow(/password/);
+    const postErr = await cdp.send("Network.getRequestPostData", { requestId: ev!.params!.requestId! }).then(
+      () => "",
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+    expect(postErr).toMatch(/password/);
     expect(wire.join("\n")).not.toContain("Third-secret");
     await cdp.detach().catch(() => {});
     await page.goBack().catch(() => {});
@@ -329,7 +348,7 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     expect(posts.length).toBe(before + 1);
     expect((await relay.systems()).find((x) => x.name === "Bad")?.issue?.reason).toBe("wrong_password");
     // The tab stays at SAP's logon page, where the user may type a password: the server never gets it.
-    await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, 500));
     expect(pw.contexts().flatMap((c) => c.pages()).filter((p) => p.url().startsWith(origins[2]!))).toEqual([]);
     expect(wire.join("\n")).not.toContain("not it");
   }, 90_000);
@@ -400,10 +419,10 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
       const now = await panel.evaluate(async () => (await chrome.tabs.query({})).map((t) => ({ id: t.id, url: (t as { url?: string }).url })));
       fresh = now.filter((t) => !before.includes(t.id) && t.url?.startsWith(origins[1]!));
       if (fresh.length) break;
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 100));
     }
     expect(fresh.length).toBe(1);
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 500));
     expect(pw.contexts().flatMap((c) => c.pages()).filter((p) => !p.isClosed() && p.url().startsWith(`${origins[1]}${WEBGUI}`) && !p.url().includes("/app"))).toEqual([]);
   }, 60_000);
 
@@ -430,7 +449,7 @@ async function waitForPages(b: Browser, match: (p: Page) => boolean, n: number, 
   for (;;) {
     const pages = b.contexts().flatMap((c) => c.pages()).filter(match);
     if (pages.length >= n || Date.now() > end) return pages;
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 50));
   }
 }
 

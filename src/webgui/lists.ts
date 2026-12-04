@@ -121,7 +121,7 @@ export async function selectRow(session: WebGuiSession, sid: string, row: number
     while (Date.now() - t0 < SELECTION_SHOWN_MS) {
       const r = await evalLs(session, markSelector, target).catch(() => "");
       if (typeof r !== "string" && r.selected === on) break;
-      await session.page.waitForTimeout(25);
+      await session.page.waitForTimeout(session.pollMs);
     }
   }, 800);
   const now = await evalLs(session, markSelector, target).catch(() => "");
@@ -155,11 +155,11 @@ export async function entriesOf(session: WebGuiSession, sid: string): Promise<{ 
   const { loc } = await locate(session, sid);
   await loc.click();
   // Not tuned: the time the list takes to open.
-  await session.page.waitForTimeout(400);
+  await session.page.waitForTimeout(session.uiWait(400));
   const out = await listed(session.frame.locator("[ct='LIB_I'],[role='option']").filter({ visible: true }));
   // Escape closes the open list; with no list open it would be Cancel (F12), so it is sent only to a list.
   if (out.length > 0) await session.page.keyboard.press("Escape");
-  await session.page.waitForTimeout(150);
+  await session.page.waitForTimeout(session.uiWait(150));
   return out;
 }
 
@@ -204,11 +204,11 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
   const before = await comboShown(loc);
   await loc.click();
   // Not tuned: the time the list takes to open (and to load its entries).
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(session.uiWait(300));
   // Some lists open from the arrow next to the field.
   if (!(await items.count())) {
     await f.locator(`[id="${await loc.getAttribute("id")}-btn"]`).first().click({ timeout: 3000 }).catch(() => {});
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(session.uiWait(300));
   }
   const entries = await listed(items);
   const texts = entries.map((e) => e.text.toLowerCase());

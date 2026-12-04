@@ -53,7 +53,7 @@ async function lab(o: { idleMs?: number; historyLimit?: number; env?: Record<str
   const host = await start();
   cleanups.push(async () => {
     for (const h of hosts) await h.close("test over");
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
   return { env, address, host, hosts, spawn: () => void start() };
 }
@@ -339,7 +339,7 @@ describe("when attaching fails", () => {
     cleanups.push(() => {
       s.close?.();
       fake.close();
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
     return { s, fake, env, address, spawned: () => spawned };
   }

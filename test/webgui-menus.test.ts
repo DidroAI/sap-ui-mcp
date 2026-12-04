@@ -9,12 +9,13 @@
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome. Without it the tests are skipped.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { menuSid, shortIds } from "../src/core/ids.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiLookInFrame } from "../src/webgui/index.js";
 import { act, assess } from "../src/webgui/reader.js";
 import { WebGuiSession } from "../src/webgui/session.js";
+import { fastWebGuiSession, sharedChrome } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -103,17 +104,17 @@ describe.skipIf(!exe)("the menu bar, in a browser", () => {
   let page: Page;
   let session: WebGuiSession;
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe as string, headless: true, args: ["--no-sandbox"] });
+    browser = await sharedChrome();
   }, 60_000);
   afterAll(async () => {
-    await browser?.close();
+    await page?.context().close();
   });
   async function open(): Promise<void> {
     await page?.context().close();
     page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
     await page.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ contentType: "text/plain", body: "ok" }) : r.fulfill({ contentType: "text/html", body: PAGE })));
     await page.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
-    session = new WebGuiSession(page.mainFrame());
+    session = fastWebGuiSession(new WebGuiSession(page.mainFrame()));
   }
   const chosen = () => page.evaluate(() => (window as unknown as { chosen?: string }).chosen);
   const menuLines = async () => ((await webguiLookInFrame(page.mainFrame(), true)) ?? "").split("\n").filter((l) => / {2}menu {2}/.test(l));

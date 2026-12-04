@@ -55,7 +55,7 @@ test("module loading and a test that disables its timeout still obey the workflo
   const target = new FakeSap();
   const registry = new Registry([target], policy);
   for (const code of ['await new Promise(() => {});', 'test("wait", () => { test.setTimeout(0); return new Promise(() => {}); });']) {
-    const execute = runIsolatedWorkflow(await job(target, code, 650), registry, policy);
+    const execute = runIsolatedWorkflow(await job(target, code, 500), registry, policy);
     const error = await execute.then(() => undefined, error => error as Error);
     expect(error?.message).toMatch(/deadline.*sap_look on session fake:1.*before retrying a write/);
   }
@@ -72,13 +72,13 @@ test("timeout answers while the lane drains an already dispatched action; a late
     open: async (): Promise<Driver> => ({ ...driver, act: async action => { started.release(); await resume.done; return driver.act(action); } }),
   };
   const registry = new Registry([surface], policy);
-  const run = await job(target, 'test("wait", async ({sap}) => { test.setTimeout(1500); await sap.okcode("/nZA03"); await sap.key("Enter"); });', 9000);
+  const run = await job(target, 'test("wait", async ({sap}) => { test.setTimeout(450); await sap.okcode("/nZA03"); await sap.key("Enter"); });', 9000);
   const queue = new SessionQueue();
   const result = queue.run(target.info.id, "workflow", turn => runIsolatedWorkflow(run, registry, policy, turn.holdUntil));
   try {
     await Promise.race([started.done, result]);
     const error = await result.then(() => undefined, error => error as Error);
-    expect(error?.message).toContain("Test timeout of 1500 ms exceeded");
+    expect(error?.message).toContain("Test timeout of 450 ms exceeded");
     expect(queue.busy(target.info.id)).toBe(true);
   } finally { resume.release(); }
   await queue.run(target.info.id, "inspect", async () => {});
@@ -98,13 +98,13 @@ test("an expired workflow cannot dispatch an action whose host assessment is sti
     } }),
   };
   const registry = new Registry([surface], policy);
-  const run = await job(target, 'test("wait", async ({sap}) => { test.setTimeout(1500); await sap.okcode("/nZA03"); });', 9000);
+  const run = await job(target, 'test("wait", async ({sap}) => { test.setTimeout(450); await sap.okcode("/nZA03"); });', 9000);
   let draining: Promise<unknown> | undefined;
   const result = runIsolatedWorkflow(run, registry, policy, op => { draining = op; });
   try {
     await Promise.race([assessing.done, result]);
     const error = await result.then(() => undefined, error => error as Error);
-    expect(error?.message).toContain("Test timeout of 1500 ms exceeded");
+    expect(error?.message).toContain("Test timeout of 450 ms exceeded");
     expect(draining).toBeDefined();
   } finally { resume.release(); }
   await draining;
@@ -143,7 +143,7 @@ test("the host refuses a write even if the worker's local policy would allow it"
 test("timing out during lock publication preserves the other writer's file and permits a later verification", async () => {
   const target = new FakeSap();
   const registry = new Registry([target], policy);
-  const run = await job(target, 'test("verify", async ({sap}) => { test.setTimeout(1000); await sap.okcode("/nZA03"); });', 9000);
+  const run = await job(target, 'test("verify", async ({sap}) => { test.setTimeout(450); await sap.okcode("/nZA03"); });', 9000);
   const pending = run.lockFile + ".pending";
   await writeFile(pending, "existing writer");
   let draining: Promise<unknown> | undefined;

@@ -548,7 +548,7 @@ export class ExtensionRelay {
       case "tabAdded":
         if (isObject(msg.tab) && typeof msg.tab.tabId === "number") {
           const state = this.remember(msg.tab as unknown as ExtensionTab);
-          if (this.cdp && this.autoAttach) this.attachTab(state.tab.tabId).catch(() => {});
+          if (this.cdp && this.autoAttach) this.autoAttachTab(state.tab.tabId);
         }
         return;
       case "tabRemoved":
@@ -581,6 +581,22 @@ export class ExtensionRelay {
     this.toCdp({ method, params, sessionId: sessionId ?? `tab-${tabId}` });
   }
 
+  /** Auto-attaches a newly shared tab; retries once on a transient attach error (e.g. a tab mid-navigation). */
+  private autoAttachTab(tabId: number): void {
+    const cdp = this.cdp;
+    this.attachTab(tabId).catch((e: unknown) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/logon page|not shared|not connected|disconnected/i.test(msg)) return;
+      if (this.cdp !== cdp || !this.cdp || !this.autoAttach || !this.tabs.has(tabId)) return;
+      const timer = setTimeout(() => {
+        if (this.cdp === cdp && this.cdp && this.autoAttach && this.tabs.has(tabId) && !this.tabs.get(tabId)?.attached) {
+          this.attachTab(tabId).catch(() => {});
+        }
+      }, 200);
+      timer.unref?.();
+    });
+  }
+
   /** Attaches the debugger to a tab once; announces it to Playwright when root auto-attach is on. */
   private attachTab(tabId: number): Promise<void> {
     if (this.tabs.get(tabId)?.attached) return Promise.resolve();
@@ -591,8 +607,8 @@ export class ExtensionRelay {
       const result = await this.request("attach", { tabId });
       const tab = isObject(result) && isObject(result.tab) ? (result.tab as unknown as ExtensionTab) : this.tabs.get(tabId)?.tab;
       if (!tab) throw new CdpError(`The extension did not describe tab ${tabId}`);
-      if (this.cdp !== cdp || !this.cdp) {
-        // Playwright left while the debugger attached: leave the tab as it was.
+      if (this.cdp !== cdp || !this.cdp || !this.tabs.has(tabId)) {
+        // Playwright left or the tab was removed while the debugger attached: leave the tab as it was.
         this.request("detach", { tabId }).catch(() => {});
         return;
       }

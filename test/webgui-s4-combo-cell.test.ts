@@ -7,8 +7,9 @@
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui-s4-combo-cell.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { webguiActInFrame, webguiLookInFrame } from "../src/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const SID = "wnd[0]/usr/tblZPROGTC_ITEMS/cmbZITEM-MWSKZ[8,0]";
@@ -28,15 +29,15 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 </body></html>`;
 
 describe.skipIf(!exe)("Web GUI reader: a dropdown cell drawn as a text box span (S/4HANA)", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
-    page = await browser.newPage();
+    ({ context, page } = await openTestPage());
+    fastWebGuiFrame(page.mainFrame());
     await page.setContent(PAGE);
   });
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("the cell is listed as a dropdown, with its key, its text and its entries", async () => {

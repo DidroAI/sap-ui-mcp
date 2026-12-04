@@ -1,5 +1,6 @@
-// Load the compiler in a short-lived worker so a save never blocks SAP calls
-// on other sessions. Serialize saves to bound the memory used by the compiler.
+// Load the compiler in a worker so a save never blocks SAP calls on other
+// sessions. Reuse one warm worker while saves arrive and stop it when idle to
+// bound memory; serialize checks through `previous`.
 import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type { StaticFacts } from "./code-checks.js";
@@ -15,9 +16,33 @@ let previous: Promise<void> = Promise.resolve();
 
 /** How long one check may take; a worker still running then is stopped. */
 const CHECK_MS = 60_000;
+/** Stop the warm checker worker after this much idle time so its compiler memory is freed. */
+const IDLE_MS = 30_000;
 
-/** Runs one job in a new worker (`url`: the checker; tests give their own). */
-export function check<T>(job: CheckJob, ms = CHECK_MS, url: URL = workerUrl): Promise<T> {
+let warmWorker: Worker | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let nextJobId = 0;
+
+function dropWarm(worker?: Worker): void {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+  const target = worker ?? warmWorker;
+  if (target && target === warmWorker) warmWorker = undefined;
+  if (target) void target.terminate().catch(() => {});
+}
+
+function scheduleIdle(worker: Worker): void {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined;
+    if (warmWorker === worker) dropWarm(worker);
+  }, IDLE_MS);
+  idleTimer.unref?.();
+}
+
+function runOneShot<T>(job: CheckJob, ms: number, url: URL): Promise<T> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(url, { workerData: job, execArgv: [] });
     let result: T | undefined;
@@ -32,11 +57,68 @@ export function check<T>(job: CheckJob, ms = CHECK_MS, url: URL = workerUrl): Pr
     worker.once("exit", status => {
       clearTimeout(timer);
       if (failure) reject(failure);
-      else if (result && (status === 0 || late)) resolve(result);
+      else if (result !== undefined && (status === 0 || late)) resolve(result);
       else if (late) reject(new Error(`The workflow checker took more than ${Math.round(ms / 1000)} s and was stopped. Retry, or make the code shorter; nothing was saved or run.`));
       else reject(new Error(`The workflow checker exited without a result (status ${status}). Retry; nothing was saved or run.`));
     });
   });
+}
+
+function runWarm<T>(job: CheckJob, ms: number): Promise<T> {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+  const worker = warmWorker ?? (warmWorker = new Worker(workerUrl, { execArgv: [] }));
+  worker.ref?.();
+  const id = ++nextJobId;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let late = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      worker.off("message", onMessage);
+      worker.off("error", onError);
+      worker.off("exit", onExit);
+    };
+    const onMessage = (msg: { id: number; result?: T; error?: string }) => {
+      if (!msg || msg.id !== id || settled) return;
+      settled = true;
+      cleanup();
+      worker.unref?.();
+      scheduleIdle(worker);
+      if (msg.error !== undefined) reject(new Error(msg.error));
+      else resolve(msg.result as T);
+    };
+    const onError = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      dropWarm(worker);
+      reject(error);
+    };
+    const onExit = (status: number) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (warmWorker === worker) warmWorker = undefined;
+      if (late) reject(new Error(`The workflow checker took more than ${Math.round(ms / 1000)} s and was stopped. Retry, or make the code shorter; nothing was saved or run.`));
+      else reject(new Error(`The workflow checker exited without a result (status ${status}). Retry; nothing was saved or run.`));
+    };
+    const timer = setTimeout(() => {
+      late = true;
+      dropWarm(worker);
+    }, ms);
+    worker.on("message", onMessage);
+    worker.once("error", onError);
+    worker.once("exit", onExit);
+    worker.postMessage({ id, job });
+  });
+}
+
+/** Runs one job in the checker worker (`url`: custom checker; tests give their own). */
+export function check<T>(job: CheckJob, ms = CHECK_MS, url: URL = workerUrl): Promise<T> {
+  return url === workerUrl ? runWarm<T>(job, ms) : runOneShot<T>(job, ms, url);
 }
 
 function queued<T>(job: CheckJob): Promise<T> {

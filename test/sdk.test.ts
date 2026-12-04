@@ -6,6 +6,7 @@ import { type NormalizedAction, normalizeAction } from "../src/core/action.js";
 import type { Action, Assessment, Driver, SessionInfo, Surface } from "../src/core/types.js";
 import { parseTest } from "../src/record/format.js";
 import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, Refused } from "../src/sdk/index.js";
+import { withPollMs } from "../src/sdk/session.js";
 import { FAKE_PNG, FakeSap } from "./record-fakes.js";
 
 const quick = { timeout: 300 };
@@ -56,7 +57,7 @@ describe("acting and asserting", () => {
   });
   test("the guard applies to scripts: a save is refused with writes off", async () => {
     const fake = new FakeSap();
-    const sap = await connect({ surfaces: [fake], write: "off" });
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "off" }, 5));
     await sap.okcode("/nZA01");
     await sap.set("ctxtZORD-KUNNR", "2200");
     await sap.key(0);
@@ -251,7 +252,7 @@ describe("an action sent while SAP is still working on a step before it (review 
   test("writes off, with a trace: F8 is judged on the screen it acts on, where it posts, and is refused", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sdk-busy-"));
     const fake = new Working(0);
-    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "busy" } });
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "off", trace: { dir, name: "busy" } }, 5));
     // A step sent before F8 still runs: the page shows LIST, locked, for three more reads.
     fake.busy = 3;
     await bunExpect(sap.key(8)).rejects.toBeInstanceOf(Refused);
@@ -262,7 +263,7 @@ describe("an action sent while SAP is still working on a step before it (review 
     const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
     const fake = new Working(0);
     fake.next = LIST;
-    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "relock" } });
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "off", trace: { dir, name: "relock" } }, 5));
     fake.relock = { busy: 6, next: CHECK };
     await bunExpect(sap.key(8)).rejects.toThrow('The screen changed after {"do":"key","key":8} was judged, so nothing was done: it is now ZA02, program SAPMZA02, screen 300');
     bunExpect(fake.posted).toBe(false);
@@ -274,7 +275,7 @@ describe("an action sent while SAP is still working on a step before it (review 
     const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
     const fake = new Working(0);
     fake.next = LIST;
-    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "relock" } });
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "off", trace: { dir, name: "relock" } }, 5));
     fake.relock = { busy: 4, next: SAME_DYNPRO_POST };
     await bunExpect(sap.key(8)).rejects.toThrow('The screen changed after {"do":"key","key":8} was judged, so nothing was done: it is now ZA02, program SAPMZA02, screen 200 ("Change Order: Check")');
     bunExpect(fake.posted).toBe(false);
@@ -284,7 +285,7 @@ describe("an action sent while SAP is still working on a step before it (review 
     const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
     const fake = new Working(0);
     fake.next = LIST;
-    const sap = await connect({ surfaces: [fake], write: "off", trace: { dir, name: "repair" } });
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "off", trace: { dir, name: "repair" } }, 5));
     const perform = (sap as unknown as { perform(a: NormalizedAction, rated: Assessment): Promise<unknown> }).perform.bind(sap);
     // SAP locks right after perform's first read, and the trace's read waits it out.
     fake.onLook = () => {
@@ -303,7 +304,7 @@ describe("an action sent while SAP is still working on a step before it (review 
     const fake = new Working(0);
     fake.next = LIST;
     fake.waitsOut = true;
-    const sap = await connect({ surfaces: [fake], write: "off" });
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "off" }, 5));
     fake.relock = { busy: 2, next: CHECK };
     await bunExpect(sap.key(8)).rejects.toThrow('SAP began working again after {"do":"key","key":8} was judged');
     bunExpect(fake.posted).toBe(false);
@@ -311,7 +312,7 @@ describe("an action sent while SAP is still working on a step before it (review 
   });
   test("SAP still working after 15 s: nothing is judged and nothing runs", async () => {
     const fake = new Working(Number.POSITIVE_INFINITY);
-    const sap = await connect({ surfaces: [fake], write: "off" });
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "off" }, 5));
     const t0 = Date.now();
     setSystemTime(new Date(t0));
     const tick = setInterval(() => setSystemTime(new Date(Date.now() + 5_000)), 50);

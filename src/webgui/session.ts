@@ -398,6 +398,27 @@ export class WebGuiSession {
   quietMs = QUIET_MS;
   /** The tab is in the background: input reaches it late (see `framesSlow`). */
   slow = false;
+  /** How long to wait for a step's request to leave when the event queue is not watched (ms). */
+  leaveMs = LEAVE_MS;
+  /** The second look before "nothing was sent" is said (ms). */
+  lateMs = LATE_MS;
+  /** How long to wait for a late POST when Enter required one (ms). */
+  requirePostMs = QUEUE_MAX_MS;
+  /** Quiet period after traffic ends in a foreground tab (ms). */
+  baseQuietMs = QUIET_MS;
+  /** Initial pause before polling for idle (ms). */
+  leadMs = 100;
+  /** How often waits poll the page (ms). */
+  pollMs = POLL_MS;
+  /** How long to wait after bringing the page back to front from a popup window (ms). */
+  frontMs = FRONT_MS;
+  /** Scale for fixed UI-animation delays (1 in production; < 1 only in synthetic tests). */
+  uiScale = 1;
+
+  /** Scales a fixed UI-animation delay; unchanged in production (`uiScale === 1`). */
+  uiWait(ms: number): number {
+    return this.uiScale === 1 ? ms : Math.max(5, Math.round(ms * this.uiScale));
+  }
   /** Did the last `waitRoundtrip` see a request that carries a function leave for SAP? */
   started = false;
   /** The user's date format ("DD.MM.YYYY"), from the dates the screens read so far showed. */
@@ -483,16 +504,16 @@ export class WebGuiSession {
         break;
       }
       if (handled !== undefined) {
-        if (st.queue === undefined && Date.now() - handled >= LEAVE_MS) break;
-        if (st.queue === "idle" && empty && this.traffic.posts === before && Date.now() - handled >= leaveMs) break;
+        if (st.queue === undefined && Date.now() - handled >= this.leaveMs) break;
+        if (st.queue === "idle" && empty && this.traffic.posts === before && Date.now() - handled >= Math.min(leaveMs, this.leaveMs)) break;
       }
       empty = handled !== undefined && st.queue === "idle";
-      await this.pause(POLL_MS);
+      await this.pause(this.pollMs);
     }
     const seen = Date.now();
     this.traffic.maxGap = 0;
     // Nothing left and nothing is under way: no round trip to wait for.
-    if (sent || this.traffic.inflight > 0 || this.traffic.posts > before) await this.waitIdle(this.quietMs, false, sent ? 0 : 100, "answer");
+    if (sent || this.traffic.inflight > 0 || this.traffic.posts > before) await this.waitIdle(this.quietMs, false, sent ? 0 : this.leadMs, "answer");
     this.started = this.traffic.posts > before;
     this.account(t0, seen, before);
     const failed = this.traffic.failed;
@@ -538,11 +559,11 @@ export class WebGuiSession {
    */
   async sentLate(before: number, requirePost = false): Promise<boolean> {
     // Enter can briefly lock the page or fetch suggestions before its own request leaves.
-    const ms = requirePost ? QUEUE_MAX_MS : LATE_MS;
+    const ms = requirePost ? this.requirePostMs : this.lateMs;
     const t0 = Date.now();
     let sent = this.traffic.posts > before || (!requirePost && this.traffic.inflight > 0);
     while (!sent && Date.now() - t0 < ms) {
-      await this.pause(POLL_MS * 4);
+      await this.pause(this.pollMs * 4);
       sent = this.traffic.posts > before;
       if (!sent && !requirePost) {
         const st = await this.state();
@@ -658,7 +679,7 @@ export class WebGuiSession {
    * on two looks in a row; the lead and the quiet period were there for
    * pages that do not say.
    */
-  async waitIdle(quietMs = this.quietMs, timed = true, leadMs = 100, after?: "answer" | "typing"): Promise<void> {
+  async waitIdle(quietMs = this.quietMs, timed = true, leadMs = this.leadMs, after?: "answer" | "typing"): Promise<void> {
     const start = Date.now();
     if (timed) {
       try {
@@ -675,7 +696,7 @@ export class WebGuiSession {
         return st.queue !== undefined && st.locked === false && this.traffic.inflight === 0;
       };
       if (await free()) {
-        await this.pause(POLL_MS);
+        await this.pause(this.pollMs);
         if (await free()) return;
       }
     }
@@ -717,7 +738,7 @@ export class WebGuiSession {
           }
         }
       }
-      await this.pause(POLL_MS);
+      await this.pause(this.pollMs);
     }
     throw new ActionError(
       `SAP was still working after ${Math.round(this.idleTimeoutMs / 1000)} s. The step may still finish: look at the screen again in a moment (sap_look), or give a long step more time with "timeout" (seconds, up to ${MAX_IDLE_TIMEOUT_MS / 1000}).`,
@@ -742,10 +763,10 @@ export class WebGuiSession {
       const since = Date.now() - this.traffic.openedAt;
       this.traffic.openedAt = 0;
       await this.page.bringToFront().catch(() => {});
-      await this.pause(Math.max(FRONT_MS - since, 300));
+      await this.pause(Math.max(this.frontMs - since, Math.min(300, this.frontMs)));
     } else if (await hidden(this.frame)) await this.page.bringToFront().catch(() => {});
-    this.slow = await this.framesSlow();
-    this.quietMs = this.slow ? QUIET_SLOW_MS : QUIET_MS;
+    this.slow = this.uiScale === 1 ? await this.framesSlow() : false;
+    this.quietMs = this.slow ? QUIET_SLOW_MS : this.baseQuietMs;
     // The step before may still be running (it was given up on, or the user started one): input would be lost.
     // The same look starts the watch of Web GUI's event queue, before any input of this action.
     let busy = (await this.state(true)).locked === true;

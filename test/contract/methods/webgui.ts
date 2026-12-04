@@ -8,11 +8,12 @@
  *
  * Needs SAP_TEST_CHROME=<path to Chrome or Chromium>; without it the fixture says so and its tests are skipped.
  */
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import type { Action, Driver, SessionInfo } from "../../../src/core/types.js";
 import { webguiView } from "../../../src/webgui/index.js";
 import { act, assess } from "../../../src/webgui/reader.js";
 import { WebGuiSession } from "../../../src/webgui/session.js";
+import { fastWebGuiSession, sharedChrome } from "../../shared-chrome.js";
 import type { MethodFixture, Opened } from "../contract.js";
 import type { Field, Items, Place, Scenario } from "../scenario.js";
 
@@ -101,7 +102,7 @@ export function pageHtml(s: Scenario, inner: string): string {
   }
   document.addEventListener('keydown', function (e) {
     // Enter's request leaves a moment after the key, as in Web GUI.
-    if (e.key === 'Enter') setTimeout(function () { post('vkey/0'); }, 40);
+    if (e.key === 'Enter') setTimeout(function () { post('vkey/0'); }, 10);
   });
 </script></body></html>`;
 }
@@ -113,7 +114,7 @@ export class WebGuiWorld {
   /** The steps the page posted, with the values of its fields. */
   posts: { post: string; values: Record<string, string> }[] = [];
   /** How long SAP takes to answer a step, in ms. */
-  answerMs = 150;
+  answerMs = 20;
   constructor(
     readonly s: Scenario,
     at: Place,
@@ -133,19 +134,11 @@ export class WebGuiWorld {
   }
 }
 
-let browser: Browser | undefined;
-async function chrome(): Promise<Browser> {
-  browser ??= await chromium.launch({ executablePath: CHROME as string, headless: true, args: ["--no-sandbox"] });
-  return browser;
-}
-export async function closeChrome(): Promise<void> {
-  await browser?.close();
-  browser = undefined;
-}
+export async function closeChrome(): Promise<void> {}
 
 /** A Web GUI driver as src/webgui/index.ts builds one, on a page of this test's browser. */
 function driverOn(page: Page, info: SessionInfo): Driver {
-  const session = new WebGuiSession(page.mainFrame());
+  const session = fastWebGuiSession(new WebGuiSession(page.mainFrame()), { leaveMs: 60, lateMs: 30 });
   return {
     info,
     refresh: async () => info,
@@ -159,7 +152,7 @@ function driverOn(page: Page, info: SessionInfo): Driver {
 }
 
 export async function openWebGui(s: Scenario, at: Place, world = new WebGuiWorld(s, at)): Promise<Opened & { world: WebGuiWorld; page: Page }> {
-  const context = await (await chrome()).newContext({ viewport: { width: 1200, height: 1000 } });
+  const context = await (await sharedChrome()).newContext({ viewport: { width: 1200, height: 1000 } });
   const page = await context.newPage();
   await page.route("**/*", async (r) => {
     if (r.request().method() === "POST") {

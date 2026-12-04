@@ -91,6 +91,13 @@ export interface ConnectOptions {
   surfaces?: Surface[];
 }
 
+const pollOverrides = new WeakMap<ConnectOptions, number>();
+/** Attaches a test-only busy-screen poll interval without extending the public ConnectOptions interface. */
+export function withPollMs<T extends ConnectOptions>(options: T, pollMs: number): T {
+  pollOverrides.set(options, pollMs);
+  return options;
+}
+
 /** One action the script ran: what it was, the line that repeats it, and how long it took. */
 export interface Done {
   action: NormalizedAction;
@@ -164,6 +171,7 @@ export class Sap {
   private recorder: Recorder | undefined;
   private driverInfo: SessionInfo | undefined;
   private verifier: Verifier | undefined;
+  private readonly pollMs: number | undefined;
 
   constructor(
     readonly registry: Registry,
@@ -174,6 +182,7 @@ export class Sap {
     private ownsSurfaces = false,
   ) {
     this.timeout = options.timeout ?? 5000;
+    this.pollMs = pollOverrides.get(options);
   }
 
   /** Opens the driver and, when asked, starts the trace. */
@@ -182,7 +191,7 @@ export class Sap {
     this.driverInfo = info;
     const t = this.options.trace;
     if (t) {
-      this.recorder = new Recorder({ dir: t.dir, auto: false, by: `sap-ui-automation sdk ${SDK_VERSION}`, trace: { screens: true, screenshots: t.screenshots ?? false } });
+      this.recorder = new Recorder({ dir: t.dir, auto: false, by: `sap-ui-automation sdk ${SDK_VERSION}`, trace: { screens: true, screenshots: t.screenshots ?? false }, ...(this.pollMs !== undefined ? { pollMs: this.pollMs } : {}) });
       await this.recorder.start(driver, info, t.name, undefined, true);
     }
     if (this.options.verify) await this.useLock(this.options.verify);
@@ -231,7 +240,7 @@ export class Sap {
   async screen(): Promise<ParsedScreen> {
     await this.checkpoint();
     const d = await this.driver();
-    const screen = await readSettled(() => d.look({ compact: false }));
+    const screen = await readSettled(() => d.look({ compact: false }), 15_000, this.pollMs);
     this.verifier?.observedScreen(screen);
     return screen;
   }
@@ -282,7 +291,7 @@ export class Sap {
   private readonly host: VerifyHost = {
     landingTimeout: () => this.timeout,
     perform: (a, rated) => this.perform(a, rated),
-    screen: async () => readSettled(async () => (await this.driver()).look({ compact: false })),
+    screen: async () => readSettled(async () => (await this.driver()).look({ compact: false }), 15_000, this.pollMs),
     look: async () => (await this.driver()).look({ compact: true }),
     driver: () => this.driver(),
   };
@@ -331,7 +340,7 @@ export class Sap {
       const waited = stillWorking(view);
       const until = Date.now() + 15_000;
       while (stillWorking(view) && Date.now() < until) {
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, this.pollMs ?? 250));
         view = await driver.look({ compact: true });
       }
       if (stillWorking(view)) throw new ActionError(`SAP is still working on a step sent before ${actionText(action)} (waited 15 s), so nothing was done. If it stays busy, the session may have lost its connection to SAP.`);
@@ -344,7 +353,7 @@ export class Sap {
     const here = sessionRefusal(this.policy, info);
     if (here && !leavesTransaction(this.policy, action)) throw new Refused(`this session is in a transaction scripts may not work in: ${here}`);
     if (action.do === "open" && info.surface !== "fiori") throw new ActionError('open works in a Fiori launchpad tab only; elsewhere use okcode("/n<transaction>").');
-    const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false })) : undefined;
+    const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     const assessment = rated ?? (await driver.assess(action));
     this.allowed(action, assessment);
     const t0 = Date.now();

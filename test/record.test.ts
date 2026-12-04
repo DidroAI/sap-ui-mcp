@@ -193,7 +193,7 @@ async function setup(env: Record<string, string> = {}, sap = new FakeSap()) {
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   record.now = () => new Date("2026-01-02T03:04:05Z");
   const policy = policyFromEnv({ SAP_WRITE: "off", ...env });
-  const { server } = createServer({ policy, surfaces: [sap], record });
+  const { server } = createServer({ policy, surfaces: [sap], record, pollMs: 5 });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -267,7 +267,7 @@ describe("sap_record", () => {
     expect(t.steps.map((s) => `${s.after?.transaction} ${s.after?.program}/${s.after?.screen}`)).toEqual(["ZA03 SAPMZA03/100", "ZA03 SAPMZA03/100", "ZA03 SAPMZA03/300"]);
     // And the replay waits the same way before it compares.
     sap.lag = 2;
-    const r = await replay(sap.driver(), policy, t);
+    const r = await replay(sap.driver(), policy, t, { pollMs: 5 });
     expect(resultText(r).split("\n")[0]).toStartWith("PASS  late");
   });
 
@@ -375,7 +375,7 @@ describe("replay", () => {
   test("runs the same actions with no model and passes; a created document flows to the later steps", async () => {
     const { test: t, sap, policy } = await recordCreateAndDisplay();
     sap.acts = [];
-    const r = await replay(sap.driver(), policy, t);
+    const r = await replay(sap.driver(), policy, t, { pollMs: 5 });
     expect(resultText(r)).toContain("PASS");
     expect(r.passed).toBe(true);
     // The replay created order 5002 and displayed that one, not the recorded 5001.
@@ -421,7 +421,7 @@ describe("replay", () => {
   test("a failed check fails the step", async () => {
     const { test: t, sap, policy } = await recordCreateAndDisplay();
     t.steps[7]!.expect![0]!.value = "9999";
-    const r = await replay(sap.driver(), policy, t);
+    const r = await replay(sap.driver(), policy, t, { pollMs: 5 });
     expect(r.steps[7]?.outcome).toBe("fail");
     expect(r.steps[7]?.failures[0]).toContain('is not "9999" (it is "2200")');
   });
@@ -429,7 +429,7 @@ describe("replay", () => {
   test("a field that moved to another subscreen is found by its name, and the step says so", async () => {
     const { test: t, sap, policy } = await recordCreateAndDisplay();
     sap.moved = true;
-    const r = await replay(sap.driver(), policy, t);
+    const r = await replay(sap.driver(), policy, t, { pollMs: 5 });
     expect(r.passed).toBe(true);
     expect(r.steps[7]?.warnings[0]).toContain("was found as wnd[0]/usr/subNEW:SAPMZA03:0310/ctxtZORD-KUNNR");
   });
@@ -594,7 +594,7 @@ describe("replay: windows the recording does not have", () => {
 
   test("a run like the recording has a plain first line", async () => {
     const { test: t, sap, policy } = await recordDisplay();
-    const r = await replay(sap.driver(), policy, t);
+    const r = await replay(sap.driver(), policy, t, { pollMs: 5 });
     expect(r.passed).toBe(true);
     expect(resultText(r).split("\n")[0]).not.toContain("WITH NOTES");
   });
@@ -662,7 +662,7 @@ describe("replay: windows the recording does not have", () => {
     expect(stepLine({ action: { do: "key", key: 0 }, ms: 812 }, 2)).toBe('3. {"do":"key","key":0}  (812 ms)');
     expect(stepLine({ action: { do: "key", key: 0 }, ms: 2400 }, 2)).toBe('3. {"do":"key","key":0}  (2.4 s)');
     expect((await rec("status")).text).toContain("No recording");
-    const r = await replay(sap.driver(), policy, t);
+    const r = await replay(sap.driver(), policy, t, { pollMs: 5 });
     expect(r.passed).toBe(true);
     expect(r.steps.every((s) => s.recordedMs !== undefined && s.actMs !== undefined && !s.slower)).toBe(true);
     expect(resultText(r)).toMatch(/^ok {3}1\. \{"do":"okcode","value":"\/nZA03"\} {2}\(\d+ ms; recorded \d+ ms\)$/m);

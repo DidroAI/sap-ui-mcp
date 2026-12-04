@@ -6,7 +6,7 @@
  * The browser part needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { resolveId } from "../src/core/ids.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiLookInFrame } from "../src/webgui/index.js";
@@ -14,6 +14,7 @@ import { markControl, normalizeLsdata } from "../src/webgui/page.js";
 import { behindPopup, closedByMessage, popupName, statusMessage, terminationIn, topPopup } from "../src/webgui/popups.js";
 import { act } from "../src/webgui/reader.js";
 import { WebGuiSession } from "../src/webgui/session.js";
+import { fastWebGuiSession, openTestPage } from "./shared-chrome.js";
 
 const VIEW = [
   "TRANSACTION VL01N  PROGRAM SAPMV50A  SCREEN 1000",
@@ -124,18 +125,17 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 </body></html>`;
 
 describe.skipIf(!exe)("actions on a control behind a popup, in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   let session: WebGuiSession;
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe as string, headless: true, args: ["--no-sandbox"] });
-    page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 900 } }));
     await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: PAGE }));
     await page.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
-    session = new WebGuiSession(page.mainFrame());
+    session = fastWebGuiSession(new WebGuiSession(page.mainFrame()));
   }, 60_000);
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
   const refused = async (action: Parameters<typeof act>[1]): Promise<{ message: string; ms: number }> => {
     const t0 = Date.now();
@@ -214,16 +214,15 @@ const ABORT = `<!doctype html><html lang="en"><head><title>Synthetic</title></he
 </body></html>`;
 
 describe.skipIf(!exe)("a termination message, in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe as string, headless: true, args: ["--no-sandbox"] });
-    page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 900 } }));
     await page.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ contentType: "text/plain", body: "ok" }) : r.fulfill({ contentType: "text/html", body: ABORT })));
     await page.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
   }, 60_000);
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("the popup's message is one line with its type, marked as a termination; confirming it says the transaction ended", async () => {
@@ -232,7 +231,7 @@ describe.skipIf(!exe)("a termination message, in a browser", () => {
       "wnd[1]/usr/txtMESSTXT1  label  A: Date 17.11.2026 is after the end of factory calendar AM  (termination message: SAP ends the transaction when it is confirmed, and unsaved input is lost)",
     );
     expect(view).not.toContain("txtMESSTXT2");
-    const note = await act(new WebGuiSession(page.mainFrame()), { do: "key", key: 0 });
+    const note = await act(fastWebGuiSession(new WebGuiSession(page.mainFrame())), { do: "key", key: 0 });
     expect(note).toContain('key Enter (pressed wnd[1]/tbar[0]/btn[0] "Exit (Enter)")');
     expect(note).toContain('SAP ended transaction ZT01 after the termination message "Date 17.11.2026 is after the end of factory calendar AM": input that was not saved there is lost.');
   }, 30_000);
@@ -266,20 +265,19 @@ const WARNED = `<!doctype html><html lang="en"><head><title>Synthetic</title></h
 </body></html>`;
 
 describe.skipIf(!exe)("a warning in the status bar and an empty grid, in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe as string, headless: true, args: ["--no-sandbox"] });
-    page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 900 } }));
     await page.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ contentType: "text/plain", body: "ok" }) : r.fulfill({ contentType: "text/html", body: WARNED })));
     await page.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
   }, 60_000);
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("set is refused with the warning as the reason, and Enter as the way on", async () => {
-    const e = await act(new WebGuiSession(page.mainFrame()), { do: "set", id: "ctxtZRV45A-MABNR", value: "M-01" }).catch((x: unknown) => x);
+    const e = await act(fastWebGuiSession(new WebGuiSession(page.mainFrame())), { do: "set", id: "ctxtZRV45A-MABNR", value: "M-01" }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ActionError);
     expect((e as Error).message).toBe(
       'wnd[0]/usr/ctxtZRV45A-MABNR is read-only now: the status bar shows the warning "The purchase order date lies in the future", and SAP keeps fields closed until a warning is answered: Enter ({"do":"key","key":0}) accepts it, then set the field.',
@@ -294,7 +292,7 @@ describe.skipIf(!exe)("a warning in the status bar and an empty grid, in a brows
   test("press on the status bar clicks its message, which opens the long text; never the logo beside it", async () => {
     for (const action of [{ do: "press", id: "sbar" }, { do: "dblclick", id: "wnd[0]/sbar" }]) {
       await page.evaluate(() => Object.assign(window, { help: 0 }));
-      expect(await act(new WebGuiSession(page.mainFrame()), action)).toContain("clicked the message of wnd[0]/sbar");
+      expect(await act(fastWebGuiSession(new WebGuiSession(page.mainFrame())), action)).toContain("clicked the message of wnd[0]/sbar");
       expect(await page.evaluate(() => (window as unknown as { help?: number }).help)).toBe(1);
     }
     // The click was not held back (the text was drawn with "&nbsp;"), and the support message was not started.
