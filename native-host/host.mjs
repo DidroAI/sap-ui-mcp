@@ -118,22 +118,24 @@ const secretTool = {
   },
 };
 
-// DPAPI: the file can be decrypted only by this Windows user on this machine. Passwords travel
-// over stdin/stdout as ASCII base64 of UTF-8 bytes so Windows PowerShell 5.1's OEM console code
-// page never corrupts non-ASCII characters.
+// DPAPI: the file can be decrypted only by this Windows user on this machine. Calls .NET's
+// ProtectedData directly (no PowerShell modules, so a PowerShell 7 PSModulePath cannot break it)
+// with UTF-16LE bytes in base64 over stdin/stdout (immune to PowerShell 5.1's OEM console code page)
+// and writes the same hex DPAPI blob format as ConvertFrom-SecureString.
 const dpapiFile = (id) => win32.join(configDir(), "secrets", `${id}.dpapi`);
 const PS = ["-NoProfile", "-NonInteractive", "-Command"];
 export const DPAPI_SET_PS =
   "$ErrorActionPreference='Stop';" +
-  "$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()));" +
-  "ConvertTo-SecureString -String $s -AsPlainText -Force|ConvertFrom-SecureString";
+  "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Security');" +
+  "$p=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
+  "$c=[System.Security.Cryptography.ProtectedData]::Protect($p,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);" +
+  "[Console]::Out.Write([Convert]::ToBase64String($c))";
 export const DPAPI_GET_PS =
   "$ErrorActionPreference='Stop';" +
-  "$b=[Console]::In.ReadToEnd().Trim();" +
-  "$p=ConvertTo-SecureString -String $b;" +
-  "$ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($p);" +
-  "try{[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr))))}" +
-  "finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)}";
+  "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Security');" +
+  "$c=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
+  "$p=[System.Security.Cryptography.ProtectedData]::Unprotect($c,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);" +
+  "[Console]::Out.Write([Convert]::ToBase64String($p))";
 // Windows PowerShell 5.1 by its full path, as src/sapgui/host.ts (powershellExe): not whatever is first on PATH.
 export function powershellExe(env = process.env) {
   const root = env.SystemRoot ?? env.windir;
@@ -143,16 +145,19 @@ const dpapi = {
   name: "Windows (DPAPI)",
   available: () => process.platform === "win32",
   set(id, value) {
-    const r = run(powershellExe(), [...PS, DPAPI_SET_PS], Buffer.from(value, "utf8").toString("base64"));
-    if (r.status !== 0 || !r.stdout.trim()) throw new Error(`Windows could not protect the password (${(r.stderr || "").trim().split("\n")[0] || r.status})`);
+    const r = run(powershellExe(), [...PS, DPAPI_SET_PS], Buffer.from(value, "utf16le").toString("base64"));
+    const out = (r.stdout || "").trim();
+    if (r.status !== 0 || !out) throw new Error(`Windows could not protect the password (${(r.stderr || "").trim().split("\n")[0] || r.status})`);
     mkdirSync(win32.dirname(dpapiFile(id)), { recursive: true });
-    writeFileSync(dpapiFile(id), r.stdout.trim());
+    writeFileSync(dpapiFile(id), Buffer.from(out, "base64").toString("hex"));
   },
   get(id) {
     if (!existsSync(dpapiFile(id))) return null;
     const blob = readFileSync(dpapiFile(id), "utf8").trim();
-    const r = run(powershellExe(), [...PS, DPAPI_GET_PS], blob);
-    return r.status === 0 && r.stdout.trim() ? Buffer.from(r.stdout.trim(), "base64").toString("utf8") : null;
+    if (!blob || blob.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(blob)) return null;
+    const r = run(powershellExe(), [...PS, DPAPI_GET_PS], Buffer.from(blob, "hex").toString("base64"));
+    const out = (r.stdout || "").trim();
+    return r.status === 0 && out ? Buffer.from(out, "base64").toString("utf16le") : null;
   },
   delete(id) {
     rmSync(dpapiFile(id), { force: true });

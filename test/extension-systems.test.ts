@@ -164,16 +164,19 @@ describe("the helper's keychain encodings", () => {
     }
   });
 
-  test("Windows DPAPI commands use UTF-8 base64 over ASCII stdio, zero BSTR, and carry no double quotes", async () => {
+  test("Windows DPAPI commands use .NET ProtectedData over ASCII base64 stdio without PowerShell modules or double quotes", async () => {
     const { DPAPI_SET_PS, DPAPI_GET_PS } = await loadHelper();
     for (const ps of [DPAPI_SET_PS, DPAPI_GET_PS]) {
-      expect(ps).toContain("[Text.Encoding]::UTF8");
+      expect(ps).toContain("ProtectedData");
+      expect(ps).toContain("FromBase64String");
+      expect(ps).toContain("ToBase64String");
       expect(ps).toContain("$ErrorActionPreference='Stop'");
+      expect(ps).not.toContain("ConvertTo-SecureString");
+      expect(ps).not.toContain("ConvertFrom-SecureString");
       expect(ps).not.toContain('"');
     }
-    expect(DPAPI_SET_PS).toContain("FromBase64String");
-    expect(DPAPI_GET_PS).toContain("ToBase64String");
-    expect(DPAPI_GET_PS).toContain("ZeroFreeBSTR");
+    expect(DPAPI_SET_PS).toContain("::Protect(");
+    expect(DPAPI_GET_PS).toContain("::Unprotect(");
   });
 });
 
