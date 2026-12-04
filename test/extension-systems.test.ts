@@ -164,17 +164,15 @@ describe("the helper's keychain encodings", () => {
     }
   });
 
-  test("Windows DPAPI commands use UTF-8 streams (not OEM Console), zero BSTR, and carry no double quotes", async () => {
+  test("Windows DPAPI commands use UTF-8 base64 over ASCII stdio, zero BSTR, and carry no double quotes", async () => {
     const { DPAPI_SET_PS, DPAPI_GET_PS } = await loadHelper();
     for (const ps of [DPAPI_SET_PS, DPAPI_GET_PS]) {
-      expect(ps).toContain("System.Text.UTF8Encoding($false)");
-      expect(ps).toContain("[Console]::OpenStandardInput()");
-      expect(ps).toContain("[Console]::OpenStandardOutput()");
-      expect(ps).not.toContain("[Console]::In");
-      expect(ps).not.toContain("[Console]::Out");
+      expect(ps).toContain("[Text.Encoding]::UTF8");
       expect(ps).toContain("$ErrorActionPreference='Stop'");
       expect(ps).not.toContain('"');
     }
+    expect(DPAPI_SET_PS).toContain("FromBase64String");
+    expect(DPAPI_GET_PS).toContain("ToBase64String");
     expect(DPAPI_GET_PS).toContain("ZeroFreeBSTR");
   });
 });

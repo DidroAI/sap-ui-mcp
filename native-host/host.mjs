@@ -118,26 +118,21 @@ const secretTool = {
   },
 };
 
-// DPAPI: the file can be decrypted only by this Windows user on this machine. Passwords go through
-// UTF-8 stdio streams rather than [Console]::In/Out, which default to the OEM code page in Windows
-// PowerShell 5.1 and corrupt non-ASCII characters.
+// DPAPI: the file can be decrypted only by this Windows user on this machine. Passwords travel
+// over stdin/stdout as ASCII base64 of UTF-8 bytes so Windows PowerShell 5.1's OEM console code
+// page never corrupts non-ASCII characters.
 const dpapiFile = (id) => win32.join(configDir(), "secrets", `${id}.dpapi`);
 const PS = ["-NoProfile", "-NonInteractive", "-Command"];
 export const DPAPI_SET_PS =
   "$ErrorActionPreference='Stop';" +
-  "$u=New-Object System.Text.UTF8Encoding($false);" +
-  "$s=(New-Object System.IO.StreamReader([Console]::OpenStandardInput(),$u)).ReadToEnd();" +
-  "$h=ConvertTo-SecureString -String $s -AsPlainText -Force|ConvertFrom-SecureString;" +
-  "$w=New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(),$u);" +
-  "$w.Write($h);$w.Flush()";
+  "$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()));" +
+  "ConvertTo-SecureString -String $s -AsPlainText -Force|ConvertFrom-SecureString";
 export const DPAPI_GET_PS =
   "$ErrorActionPreference='Stop';" +
-  "$u=New-Object System.Text.UTF8Encoding($false);" +
-  "$b=(New-Object System.IO.StreamReader([Console]::OpenStandardInput(),$u)).ReadToEnd().Trim();" +
+  "$b=[Console]::In.ReadToEnd().Trim();" +
   "$p=ConvertTo-SecureString -String $b;" +
   "$ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($p);" +
-  "try{$w=New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(),$u);" +
-  "$w.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr));$w.Flush()}" +
+  "try{[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr))))}" +
   "finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)}";
 // Windows PowerShell 5.1 by its full path, as src/sapgui/host.ts (powershellExe): not whatever is first on PATH.
 export function powershellExe(env = process.env) {
@@ -148,8 +143,8 @@ const dpapi = {
   name: "Windows (DPAPI)",
   available: () => process.platform === "win32",
   set(id, value) {
-    const r = run(powershellExe(), [...PS, DPAPI_SET_PS], value);
-    if (r.status !== 0 || !r.stdout.trim()) throw new Error("Windows could not protect the password");
+    const r = run(powershellExe(), [...PS, DPAPI_SET_PS], Buffer.from(value, "utf8").toString("base64"));
+    if (r.status !== 0 || !r.stdout.trim()) throw new Error(`Windows could not protect the password (${(r.stderr || "").trim().split("\n")[0] || r.status})`);
     mkdirSync(win32.dirname(dpapiFile(id)), { recursive: true });
     writeFileSync(dpapiFile(id), r.stdout.trim());
   },
@@ -157,7 +152,7 @@ const dpapi = {
     if (!existsSync(dpapiFile(id))) return null;
     const blob = readFileSync(dpapiFile(id), "utf8").trim();
     const r = run(powershellExe(), [...PS, DPAPI_GET_PS], blob);
-    return r.status === 0 ? r.stdout : null;
+    return r.status === 0 && r.stdout.trim() ? Buffer.from(r.stdout.trim(), "base64").toString("utf8") : null;
   },
   delete(id) {
     rmSync(dpapiFile(id), { force: true });
