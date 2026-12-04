@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const dirs = ["src/sapgui/ps", "src/sapgui-diag/ps"];
 const scripts = dirs.flatMap((d) => readdirSync(d).filter((f) => f.endsWith(".ps1")).map((f) => join(d, f)));
@@ -20,6 +20,16 @@ describe("PowerShell scripts parse", () => {
     expect(r.stdout.trim()).toBe("");
     expect(r.status).toBe(0);
     // A cold powershell.exe on a CI runner can take longer than bun's 5 s default.
+  }, 60_000);
+
+  test.skipIf(!onWindows)("native-host/host.mjs inline DPAPI commands", async () => {
+    const { DPAPI_SET_PS, DPAPI_GET_PS } = (await import(resolve(import.meta.dir, "../../native-host/host.mjs"))) as { DPAPI_SET_PS: string; DPAPI_GET_PS: string };
+    const ps = "$s = [Console]::In.ReadToEnd(); $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$e); if ($e) { $e | ForEach-Object { $_.Message }; exit 1 }";
+    for (const cmd of [DPAPI_SET_PS, DPAPI_GET_PS]) {
+      const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { input: cmd, encoding: "utf8" });
+      expect(r.stdout.trim()).toBe("");
+      expect(r.status).toBe(0);
+    }
   }, 60_000);
 
   test("the list of scripts is not empty", () => {
