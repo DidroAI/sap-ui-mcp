@@ -34,7 +34,7 @@ import { codeOf } from "./sdk/code.js";
 import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
 
 export const SERVER_NAME = "sap-ui-automation";
-export const SERVER_VERSION = "0.6.1";
+export const SERVER_VERSION = "0.6.2";
 /** Claude Code defers MCP tools until searched for, except those marked so. */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
 
