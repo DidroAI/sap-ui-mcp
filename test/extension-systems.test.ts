@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -65,7 +65,7 @@ const [cmd, ...a] = process.argv.slice(2);
 const attrs = a.filter((x) => !x.startsWith("--"));
 const key = attrs.join("|");
 fs.appendFileSync(f + ".argv", JSON.stringify(process.argv.slice(2)) + "\\n");
-if (cmd === "store") { let s = ""; process.stdin.on("data", (d) => (s += d)); process.stdin.on("end", () => { db[key] = s; fs.writeFileSync(f, JSON.stringify(db)); }); }
+if (cmd === "store") { const c = []; process.stdin.on("data", (d) => c.push(d)); process.stdin.on("end", () => { db[key] = Buffer.concat(c).toString("utf8"); fs.writeFileSync(f, JSON.stringify(db)); }); }
 else if (cmd === "lookup") { if (key in db) process.stdout.write(db[key]); else process.exit(1); }
 else if (cmd === "clear") { delete db[key]; fs.writeFileSync(f, JSON.stringify(db)); }
 `,
@@ -103,10 +103,12 @@ describe.skipIf(process.platform !== "linux")("the helper (native messaging host
     expect(first.ok).toBe(true);
     expect(first.code).toBe(readOrCreateCode({ XDG_CONFIG_HOME: join(home, ".config") }, "linux", home).code);
     expect((await callHost(host, { cmd: "pair" }, env)).code).toBe(first.code as string);
-    // The server's own code, when the file existed first, is the one given.
+    // The server's own code, when the file existed first, is the one given — and open permissions are tightened to 0600.
     const home2 = temp();
-    const server = readOrCreateCode({ XDG_CONFIG_HOME: join(home2, ".config") }, "linux", home2).code;
-    expect((await callHost(host, { cmd: "pair" }, { PATH: process.env.PATH, HOME: home2, XDG_CONFIG_HOME: join(home2, ".config") })).code).toBe(server);
+    const server = readOrCreateCode({ XDG_CONFIG_HOME: join(home2, ".config") }, "linux", home2);
+    chmodSync(server.file!, 0o644);
+    expect((await callHost(host, { cmd: "pair" }, { PATH: process.env.PATH, HOME: home2, XDG_CONFIG_HOME: join(home2, ".config") })).code).toBe(server.code);
+    expect(statSync(server.file!).mode & 0o777).toBe(0o600);
   });
 
   test("passwords go to the keychain through stdin, never on the command line; read back, deleted", async () => {
@@ -114,10 +116,11 @@ describe.skipIf(process.platform !== "linux")("the helper (native messaging host
     const bin = fakeSecretTool(home);
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
     expect((await callHost(host, { cmd: "hello" }, env)).keychain).toBe("Secret Service (secret-tool)");
-    const secret = "Made-up pw 1!";
-    expect(await callHost(host, { cmd: "secret.set", id: "s1", value: secret, label: "ECC dev" }, env)).toEqual({ ok: true, keychain: "Secret Service (secret-tool)" });
-    expect(readFileSync(join(home, "secrets.json.argv"), "utf8")).not.toContain(secret);
-    expect(await callHost(host, { cmd: "secret.get", id: "s1" }, env)).toEqual({ ok: true, value: secret });
+    for (const secret of ["Made-up pw 1!", "Pässwörd € 日本語!"]) {
+      expect(await callHost(host, { cmd: "secret.set", id: "s1", value: secret, label: "ECC dev" }, env)).toEqual({ ok: true, keychain: "Secret Service (secret-tool)" });
+      expect(readFileSync(join(home, "secrets.json.argv"), "utf8")).not.toContain(secret);
+      expect(await callHost(host, { cmd: "secret.get", id: "s1" }, env)).toEqual({ ok: true, value: secret });
+    }
     expect(await callHost(host, { cmd: "secret.delete", id: "s1" }, env)).toEqual({ ok: true });
     expect((await callHost(host, { cmd: "secret.get", id: "s1" }, env)).ok).toBe(false);
   });
@@ -135,6 +138,64 @@ describe.skipIf(process.platform !== "linux")("the helper (native messaging host
     expect((await callHost(host, { cmd: "secret.get", id: "../x" }, env)).ok).toBe(false);
     expect(await callHost(host, { cmd: "eval" }, env)).toEqual({ ok: false, error: "unknown command" });
   });
+});
+
+describe("the helper's keychain encodings", () => {
+  type HelperExports = {
+    encodeMacosSecret(value: string): string;
+    decodeMacosSecret(stored: string): string;
+    DPAPI_SET_PS: string;
+    DPAPI_GET_PS: string;
+  };
+  const loadHelper = () => import(bundledHostScript()) as Promise<HelperExports>;
+
+  test("macOS: printable ASCII stays raw; non-ASCII, control chars and prefixed secrets stay printable ASCII and round-trip", async () => {
+    const { encodeMacosSecret, decodeMacosSecret } = await loadHelper();
+    for (const raw of ["Made-up pw 1!", 'a"b\\c', "c3a4", "deadbeef"]) {
+      const encoded = encodeMacosSecret(raw);
+      expect(encoded).toBe(raw);
+      expect(decodeMacosSecret(encoded)).toBe(raw);
+    }
+    for (const special of ["Pässwörd € 日本語!", "café", "line1\nline2", "a\tb", "sap-ui-b64:literal"]) {
+      const encoded = encodeMacosSecret(special);
+      expect(encoded).not.toBe(special);
+      expect(encoded).toMatch(/^[\x20-\x7e]+$/);
+      expect(decodeMacosSecret(encoded)).toBe(special);
+    }
+  });
+
+  test("Windows DPAPI commands use .NET ProtectedData over ASCII base64 stdio without PowerShell modules or double quotes", async () => {
+    const { DPAPI_SET_PS, DPAPI_GET_PS } = await loadHelper();
+    for (const ps of [DPAPI_SET_PS, DPAPI_GET_PS]) {
+      expect(ps).toContain("ProtectedData");
+      expect(ps).toContain("FromBase64String");
+      expect(ps).toContain("ToBase64String");
+      expect(ps).toContain("$ErrorActionPreference='Stop'");
+      expect(ps).not.toContain("ConvertTo-SecureString");
+      expect(ps).not.toContain("ConvertFrom-SecureString");
+      expect(ps).not.toContain('"');
+    }
+    expect(DPAPI_SET_PS).toContain("::Protect(");
+    expect(DPAPI_GET_PS).toContain("::Unprotect(");
+  });
+});
+
+describe.skipIf(process.platform !== "win32")("the helper on Windows (DPAPI)", () => {
+  test(
+    "stores and reads back ASCII and non-ASCII passwords with DPAPI",
+    async () => {
+      const appData = temp();
+      const env = { ...process.env, APPDATA: appData };
+      expect((await callHost(host, { cmd: "hello" }, env)).keychain).toBe("Windows (DPAPI)");
+      for (const secret of ["Made-up pw 1!", "Pässwörd € 日本語!"]) {
+        expect(await callHost(host, { cmd: "secret.set", id: "s1", value: secret, label: "ECC dev" }, env)).toEqual({ ok: true, keychain: "Windows (DPAPI)" });
+        expect(await callHost(host, { cmd: "secret.get", id: "s1" }, env)).toEqual({ ok: true, value: secret });
+      }
+      expect(await callHost(host, { cmd: "secret.delete", id: "s1" }, env)).toEqual({ ok: true });
+      expect((await callHost(host, { cmd: "secret.get", id: "s1" }, env)).ok).toBe(false);
+    },
+    60_000,
+  );
 });
 
 describe("installing the helper", () => {

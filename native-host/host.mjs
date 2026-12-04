@@ -9,7 +9,7 @@
 // Plain Node.js with no dependencies: `sap-ui-automation extension install` copies it next to the pairing file.
 import { spawnSync } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 
@@ -34,13 +34,21 @@ function configDir(platform = process.platform, env = process.env, home = homedi
   return posix.join(env.XDG_CONFIG_HOME || posix.join(home, ".config"), SERVICE);
 }
 
+function ownerOnly(file) {
+  if (process.platform === "win32") return;
+  if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
+}
+
 // The same rules as readOrCreateCode: read the file, else make a code with mode 0600.
 function pairingCode() {
   const dir = configDir();
   const file = (process.platform === "win32" ? win32 : posix).join(dir, "extension-pairing");
   try {
     const code = normalizeCode(readFileSync(file, "utf8"));
-    if (code.length === CODE_LENGTH) return code;
+    if (code.length === CODE_LENGTH) {
+      ownerOnly(file);
+      return code;
+    }
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -48,6 +56,7 @@ function pairingCode() {
   for (let i = 0; i < CODE_LENGTH; i++) code += CROCKFORD[randomInt(32)];
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(file, `${formatCode(code)}\n`, { mode: 0o600 });
+  ownerOnly(file);
   return code;
 }
 
@@ -62,12 +71,22 @@ function onPath(cmd) {
 
 const run = (cmd, args, input) => spawnSync(cmd, args, { input: input ?? "", encoding: "utf8", windowsHide: true, timeout: 20_000 });
 
+// `/usr/bin/security find-generic-password -w` prints lowercase hex instead of UTF-8 whenever a
+// stored password holds non-ASCII or control bytes (ambiguous with a password that looks like hex).
+// Printable ASCII stays raw (readable in Keychain Access and compatible with earlier installs);
+// anything else is stored as printable ASCII with a prefix so `-w` always returns it verbatim.
+const MACOS_B64 = "sap-ui-b64:";
+export const encodeMacosSecret = (value) =>
+  /^[\x20-\x7e]+$/.test(value) && !value.startsWith(MACOS_B64) ? value : `${MACOS_B64}${Buffer.from(value, "utf8").toString("base64")}`;
+export const decodeMacosSecret = (stored) =>
+  stored.startsWith(MACOS_B64) ? Buffer.from(stored.slice(MACOS_B64.length), "base64").toString("utf8") : stored;
+
 const macos = {
   name: "macOS Keychain",
   available: () => process.platform === "darwin" && existsSync("/usr/bin/security"),
   // `security -i` reads its command from stdin, and -X takes the password in hex: it never shows in the process list.
   set(id, value, label) {
-    const hex = Buffer.from(value, "utf8").toString("hex");
+    const hex = Buffer.from(encodeMacosSecret(value), "utf8").toString("hex");
     // One line of `security -i` input: no quote, backslash or line break may get into it.
     const quote = (s) => `"${String(s).replace(/["\\\r\n]/g, " ")}"`;
     const r = run("/usr/bin/security", ["-i"], `add-generic-password -U -a ${quote(id)} -s ${quote(SERVICE)} -l ${quote(label)} -X ${hex}\n`);
@@ -76,7 +95,7 @@ const macos = {
   get(id) {
     const r = run("/usr/bin/security", ["find-generic-password", "-a", id, "-s", SERVICE, "-w"]);
     if (r.status !== 0) return null;
-    return r.stdout.replace(/\n$/, "");
+    return decodeMacosSecret(r.stdout.replace(/\n$/, ""));
   },
   delete(id) {
     run("/usr/bin/security", ["delete-generic-password", "-a", id, "-s", SERVICE]);
@@ -99,9 +118,24 @@ const secretTool = {
   },
 };
 
-// DPAPI: the file can be decrypted only by this Windows user on this machine. Passwords go through stdin.
+// DPAPI: the file can be decrypted only by this Windows user on this machine. Calls .NET's
+// ProtectedData directly (no PowerShell modules, so a PowerShell 7 PSModulePath cannot break it)
+// with UTF-16LE bytes in base64 over stdin/stdout (immune to PowerShell 5.1's OEM console code page)
+// and writes the same hex DPAPI blob format as ConvertFrom-SecureString.
 const dpapiFile = (id) => win32.join(configDir(), "secrets", `${id}.dpapi`);
 const PS = ["-NoProfile", "-NonInteractive", "-Command"];
+export const DPAPI_SET_PS =
+  "$ErrorActionPreference='Stop';" +
+  "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Security');" +
+  "$p=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
+  "$c=[System.Security.Cryptography.ProtectedData]::Protect($p,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);" +
+  "[Console]::Out.Write([Convert]::ToBase64String($c))";
+export const DPAPI_GET_PS =
+  "$ErrorActionPreference='Stop';" +
+  "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Security');" +
+  "$c=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
+  "$p=[System.Security.Cryptography.ProtectedData]::Unprotect($c,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);" +
+  "[Console]::Out.Write([Convert]::ToBase64String($p))";
 // Windows PowerShell 5.1 by its full path, as src/sapgui/host.ts (powershellExe): not whatever is first on PATH.
 export function powershellExe(env = process.env) {
   const root = env.SystemRoot ?? env.windir;
@@ -111,16 +145,19 @@ const dpapi = {
   name: "Windows (DPAPI)",
   available: () => process.platform === "win32",
   set(id, value) {
-    const r = run(powershellExe(), [...PS, "$s = [Console]::In.ReadToEnd(); ConvertTo-SecureString -String $s -AsPlainText -Force | ConvertFrom-SecureString"], value);
-    if (r.status !== 0 || !r.stdout.trim()) throw new Error("Windows could not protect the password");
+    const r = run(powershellExe(), [...PS, DPAPI_SET_PS], Buffer.from(value, "utf16le").toString("base64"));
+    const out = (r.stdout || "").trim();
+    if (r.status !== 0 || !out) throw new Error(`Windows could not protect the password (${(r.stderr || "").trim().split("\n")[0] || r.status})`);
     mkdirSync(win32.dirname(dpapiFile(id)), { recursive: true });
-    writeFileSync(dpapiFile(id), r.stdout.trim());
+    writeFileSync(dpapiFile(id), Buffer.from(out, "base64").toString("hex"));
   },
   get(id) {
     if (!existsSync(dpapiFile(id))) return null;
     const blob = readFileSync(dpapiFile(id), "utf8").trim();
-    const r = run(powershellExe(), [...PS, "$b = [Console]::In.ReadToEnd().Trim(); $p = ConvertTo-SecureString -String $b; [Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p)))"], blob);
-    return r.status === 0 ? r.stdout : null;
+    if (!blob || blob.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(blob)) return null;
+    const r = run(powershellExe(), [...PS, DPAPI_GET_PS], Buffer.from(blob, "hex").toString("base64"));
+    const out = (r.stdout || "").trim();
+    return r.status === 0 && out ? Buffer.from(out, "base64").toString("utf16le") : null;
   },
   delete(id) {
     rmSync(dpapiFile(id), { force: true });
