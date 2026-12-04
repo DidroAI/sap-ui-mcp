@@ -4,7 +4,7 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
-## Unreleased
+## 0.6.2 (2026-12-04)
 
 ### Fixed
 
@@ -142,7 +142,11 @@ change the tools or the view format.
   30 s instead of every few seconds, and private tabs wait for leftover
   tabs to be released at start.
 - Chrome extension helper: DPAPI runs the system's `powershell.exe` by its
-  full path.
+  full path, calls `.NET`'s `ProtectedData` directly over base64 stdio
+  (preserving non-ASCII passwords like `äöüß` and `€` and avoiding PowerShell 7
+  `PSModulePath` conflicts), macOS Keychain encodes non-ASCII and
+  control-character passwords safely for `security -w`, and `pair` tightens
+  existing pairing files to mode `0600` on POSIX.
 
 ### Added
 

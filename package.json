@@ -1,6 +1,6 @@
 {
   "name": "sap-ui-automation",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "MCP server, CLI and SDK that let an AI agent see and interact with SAP screens: SAP GUI for Windows, SAP GUI for HTML (Web GUI) and SAP Fiori, in a compact text view. Optional read-only mode.",
   "license": "MIT",
   "author": "Didro",
