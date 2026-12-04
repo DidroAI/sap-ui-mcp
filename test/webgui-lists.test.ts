@@ -9,11 +9,11 @@
  * Without SAP_TEST_CHROME the tests are skipped. No SAP data: the page is made up.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import type { Driver } from "../src/core/types.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../src/webgui/index.js";
 import { view } from "../src/webgui/reader.js";
-import { WebGuiSession } from "../src/webgui/session.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -73,18 +73,18 @@ const refusal = (p: Promise<unknown>): Promise<string> =>
   );
 
 describe.skipIf(!exe)("Web GUI reader: lists, dropdowns and handles, in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   const compactView = async () => ((await webguiLookInFrame(page.mainFrame(), true)) ?? "").split("\n");
   const fullView = async () => ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
-  const look: Driver["look"] = (options) => view(new WebGuiSession(page.mainFrame()), options);
+  const look: Driver["look"] = (options) => view(webguiSessionOf(page.mainFrame()), options);
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
-    page = await browser.newPage();
+    ({ context, page } = await openTestPage());
+    fastWebGuiFrame(page.mainFrame());
     await page.setContent(PAGE);
   });
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("a classic list is read: a line for the list, then each cell by column and row", async () => {

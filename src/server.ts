@@ -223,6 +223,8 @@ export interface ServerOptions {
    * saves each screen to a file the agent opens only when it needs it, so nothing is known to have been read.
    */
   hints?: boolean;
+  /** Poll pause for discovery and busy-screen waits, in ms (tests). Default: 500 ms / 250 ms. */
+  pollMs?: number;
 }
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
@@ -317,10 +319,11 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, hints = true }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, hints = true, pollMs }: ServerOptions) {
   const registry = new Registry(surfaces, policy);
   const views = new Views(view, hints);
-  const recorder = new Recorder(record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`));
+  const recordOpts = record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`);
+  const recorder = new Recorder(pollMs !== undefined && recordOpts.pollMs === undefined ? { ...recordOpts, pollMs } : recordOpts);
   const server = new McpServer(
     {
       name: SERVER_NAME,
@@ -574,6 +577,10 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
           // An extension older than newSession reuses the open tab: said as a failure, never as a new session.
           if (newSession && r.state === "already")
             return fail(`${head} No new session was opened: the Chrome extension reused the open tab, so it does not know newSession yet. Ask the user to update the extension (npx -y sap-ui-automation extension install, then reload it in chrome://extensions).`);
+          // SAP_ALLOW_ORIGINS narrows what the server looks at, below what the extension shares: check before waiting.
+          const sys = systems.looksAt ? (await systems.list().catch(() => [])).find((x) => x.name === r.system) : undefined;
+          if (sys && !systems.looksAt!(sys.url))
+            return text(`${head} This server does not look at ${new URL(sys.url).origin}: SAP_ALLOW_ORIGINS leaves it out. Ask whoever set up the server to add it there, or to remove SAP_ALLOW_ORIGINS (the extension already limits the server to the registered systems).`);
           // The tab is shared again once SAP's logon page is gone: find its session, and wait until SAP shows who is logged on.
           const id = r.targetId ? `chrome:${r.targetId}` : undefined;
           let info: SessionInfo | undefined;
@@ -581,13 +588,9 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
             const { sessions } = await registry.discover();
             info = sessions.find((s) => s.id === id);
             if (info && (info.system || info.surface !== "webgui")) break;
-            await new Promise((res) => setTimeout(res, 500));
+            await new Promise((res) => setTimeout(res, pollMs ?? 500));
           }
           if (!info) {
-            // SAP_ALLOW_ORIGINS narrows what the server looks at, below what the extension shares.
-            const sys = systems.looksAt ? (await systems.list().catch(() => [])).find((x) => x.name === r.system) : undefined;
-            if (sys && !systems.looksAt!(sys.url))
-              return text(`${head} This server does not look at ${new URL(sys.url).origin}: SAP_ALLOW_ORIGINS leaves it out. Ask whoever set up the server to add it there, or to remove SAP_ALLOW_ORIGINS (the extension already limits the server to the registered systems).`);
             return text(`${head} Its tab is not listed as a SAP session yet: call sap_sessions in a moment.`);
           }
           registry.active = info.id;
@@ -806,7 +809,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
             return withData(text(await said(driver, child.id, v, msg)), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, child: child.id, outcome: "opened" } })));
           }
         }
-        await new Promise(r => setTimeout(r, 500));
+        await new Promise(r => setTimeout(r, pollMs ?? 500));
       }
       const v = await d.look({ compact: true });
       if (sessionLimitShown(v)) return limitResult(v, 1);
@@ -1073,7 +1076,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     const until = Date.now() + 15_000;
     let view = first ?? (await d.look({ compact: true }));
     while (stillWorking(view) && Date.now() < until) {
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, pollMs ?? 250));
       view = await d.look({ compact: true });
     }
     return view;

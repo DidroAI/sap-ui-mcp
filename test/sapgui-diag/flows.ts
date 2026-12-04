@@ -418,7 +418,7 @@ export async function runFlow(flow: Flow): Promise<{ measured: Measured[]; prefi
     },
     async close() {},
   } as Transport;
-  const shared = { bound: new Map<number, string>(), live: () => true, routedTitles: () => [screen().windows[0]?.title ?? ""], env: { SAP_DIAG_REQUEST_MS: "300" } };
+  const shared = { bound: new Map<number, string>(), live: () => true, routedTitles: () => [screen().windows[0]?.title ?? ""], env: { SAP_DIAG_REQUEST_MS: "40", SAP_DIAG_QUIET_MS: "0" } };
   const describe = (m: number, s: DiagScreen): SessionInfo => ({
     id: `sapgui:diag:0:${m}`,
     surface: "sapgui",

@@ -102,7 +102,7 @@ describe("FIORI-12: a tab at a launchpad address that shows no launchpad", () =>
   });
   test("a tab that does not answer is said to be that, within a few seconds", async () => {
     const t = tab("never");
-    const d = new PendingTab(t, pendingSession(t, { kind: "silent", title: "Home", text: "" }));
+    const d = new PendingTab(t, pendingSession(t, { kind: "silent", title: "Home", text: "" }), 50);
     const t0 = Date.now();
     expect(await d.look()).toContain("the tab does not answer");
     expect(Date.now() - t0).toBeLessThan(4000);

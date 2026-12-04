@@ -15,7 +15,7 @@ const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { ri
 /** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` counts it). */
 async function setup(env: Record<string, string> = {}, canAsk = false) {
   const surface = new FakeSurface("webgui");
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface] });
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5 });
   const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
   const asked: unknown[] = [];
   if (canAsk)

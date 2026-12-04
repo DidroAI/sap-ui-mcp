@@ -5,12 +5,13 @@
  * case it stands for. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { compact } from "../src/core/compact.js";
 import { webguiActInFrame, webguiLookInFrame } from "../src/webgui/index.js";
 import { coveredBy, plainTimeout, view } from "../src/webgui/reader.js";
 import { menuLines } from "../src/webgui/screen.js";
 import { WebGuiSession } from "../src/webgui/session.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -103,7 +104,7 @@ const GREY = `
 const page0 = (body: string) => `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>${HEAD}${body}</body></html>`;
 
 describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   const show = async (body: string) => {
     await page.setContent(page0(body));
@@ -111,11 +112,11 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
   };
   const full = async () => (await webguiLookInFrame(page.mainFrame(), false)) ?? "";
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
-    page = await browser.newPage();
+    ({ context, page } = await openTestPage());
+    fastWebGuiFrame(page.mainFrame());
   });
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("ECCSCR-03: a text editor takes the lines of a value, and no Enter key is pressed", async () => {
@@ -255,8 +256,8 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     const v = await full();
     expect(v).toContain("wnd[0]/usr/btnZROLE  button  Role Detail  (greyed out: SAP does not offer it now)");
     expect(v).toContain("wnd[0]/usr/btnZGO  button  Go");
-    await expect(webguiActInFrame(f, { do: "press", id: "btnZROLE" })).rejects.toThrow("wnd[0]/usr/btnZROLE is greyed out: SAP does not offer it on this screen now");
-    await expect(webguiActInFrame(f, { do: "select", id: "menu[0]/menu[7]" })).rejects.toThrow('menu entry wnd[0]/mbar/menu[0]/menu[7] "More Functions..." is greyed out');
+    expect(await webguiActInFrame(f, { do: "press", id: "btnZROLE" }).catch((e: Error) => e.message)).toContain("wnd[0]/usr/btnZROLE is greyed out: SAP does not offer it on this screen now");
+    expect(await webguiActInFrame(f, { do: "select", id: "menu[0]/menu[7]" }).catch((e: Error) => e.message)).toContain('menu entry wnd[0]/mbar/menu[0]/menu[7] "More Functions..." is greyed out');
     // Nothing was clicked: neither the button nor the Menu button that opens the menu.
     expect(await page.evaluate(() => (window as unknown as { greyClicked?: number; menuOpened?: number }).greyClicked ?? (window as unknown as { menuOpened?: number }).menuOpened)).toBeUndefined();
     const menus = (await menuLines(new WebGuiSession(f))).split("\n");

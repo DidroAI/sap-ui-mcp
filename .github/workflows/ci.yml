@@ -36,17 +36,35 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
+      # Typecheck and the unit/browser suite run under Bun 1.4.4 (the same runtime on both Node versions),
+      # so run them once per OS on Node 24. Node 22 is exercised below on the built/packed package and e2e.
+      - if: matrix.node == 24
+        run: bun run typecheck
+      - name: Playwright Chromium version
+        id: pw
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        shell: bash
+        run: echo "version=$(node -p 'require("./node_modules/playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-chromium-${{ steps.pw.outputs.version }}
       - name: Install Chromium for the browser tests
         if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         shell: bash
         run: |
-          bun x --no-install playwright-core install --with-deps --no-shell chromium
           browser=$(node -p 'require("playwright-core").chromium.executablePath()')
+          if [ ! -x "$browser" ]; then
+            bun x --no-install playwright-core install --no-shell chromium
+          fi
+          bun x --no-install playwright-core install-deps chromium
           test -x "$browser"
           echo "SAP_TEST_CHROME=$browser" >> "$GITHUB_ENV"
       # Linux/Node 24 exercises Web GUI, Fiori and the extension against synthetic pages.
-      - run: bun run test
+      - if: matrix.node == 24
+        run: bun run test
       - run: bun run build
       - name: The built command runs on plain Node
         run: |

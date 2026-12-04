@@ -7,7 +7,7 @@
  * Without SAP_TEST_CHROME the browser tests are skipped.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Frame, type Page } from "playwright-core";
+import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
@@ -15,6 +15,7 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src
 import { extractFacts, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
 import { vkeyNumber } from "../src/webgui/keys.js";
 import { vkey } from "../src/webgui/reader.js";
+import { fastWebGuiFrame, openTestPage, sharedChrome } from "./shared-chrome.js";
 
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
 
@@ -108,11 +109,16 @@ const refusal = (p: Promise<unknown>): Promise<string> =>
   );
 
 describe.skipIf(!exe)("Web GUI reader in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
+  const newPage = async (): Promise<Page> => {
+    const p = await context.newPage();
+    fastWebGuiFrame(p.mainFrame());
+    return p;
+  };
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
-    page = await browser.newPage();
+    ({ context, page } = await openTestPage());
+    fastWebGuiFrame(page.mainFrame());
     // Web GUI's own String.prototype.trim is slow on long text: the reader must not call it.
     await page.addInitScript(() => {
       String.prototype.trim = () => {
@@ -122,7 +128,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     await page.setContent(PAGE);
   });
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("the full view has one line per control, by window", async () => {
@@ -274,7 +280,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
   const counted = (p: Page) => p.evaluate(() => JSON.stringify(window, ["clicks", "submits", "lone", "found", "changes"]));
 
   test("focus and f4 on an element of an HTML viewer click nothing, also with writing off (Fiori's Web GUI frames take the same path)", async () => {
-    const p = await browser.newPage();
+    const p = await newPage();
     await p.setContent(viewerPage("<button id='go' onclick='parent.clicks=(parent.clicks||0)+1'>Approve all</button><a id='off' href='#x' onclick='parent.clicks=(parent.clicks||0)+1;return false'>Log off</a>"));
     const f = p.mainFrame();
     const run = (raw: unknown) => guarded(f, raw);
@@ -291,7 +297,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
   });
 
   test("a click on an HTML viewer itself is never made: it would land on whatever its page shows in the middle", async () => {
-    const p = await browser.newPage();
+    const p = await newPage();
     await p.setContent(viewerPage("<body style='margin:0'><button style='width:100%;height:100vh' onclick='parent.clicks=(parent.clicks||0)+1'>Approve all</button></body>"));
     const f = p.mainFrame();
     const viewer = "wnd[0]/usr/cntlHTML/shellcont/shell";
@@ -309,7 +315,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
   });
 
   test("Enter in a field of a form of an HTML viewer goes to the field's own page: with writing off it submits nothing", async () => {
-    const p = await browser.newPage();
+    const p = await newPage();
     await p.setContent(
       viewerPage(
         [
@@ -352,7 +358,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
       `<script>${listen("q", "keydown")};${listen("d", "keydown")};${listen("c", "click")}</script>`,
     ].join("");
     // The viewer on the main window: Enter in a form field, Enter and Space in a field inside a wrapper with onclick.
-    const p = await browser.newPage();
+    const p = await newPage();
     await p.setContent(viewerPage(body));
     const f = p.mainFrame();
     for (const [id, key] of [["html[1]", "Enter"], ["html[3]", "Enter"], ["html[3]", "Space"], ["html[4]", "Space"]] as const) {
@@ -362,7 +368,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     expect(await p.evaluate(() => (window as unknown as { posts?: number }).posts ?? 0)).toBe(0);
     await p.close();
     // The same viewer in a popup (wnd[1]): Space, Tab and the arrows have no button of the popup, so they reach the element.
-    const q = await browser.newPage();
+    const q = await newPage();
     await q.setContent(`<!doctype html><html lang="en"><body>
 <div id="cuaheader" lsdata="{1:'Change\\x20Synthetic\\x20Order'}">Change Synthetic Order</div>
 <input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
@@ -382,7 +388,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
   });
 
   test("an element of an HTML viewer whose id holds a quote is read: the view is not blanked", async () => {
-    const p = await browser.newPage();
+    const p = await newPage();
     await p.setContent(viewerPage("<label for='q&quot;1'>Quantity</label><input id='q&quot;1'><a href='#x'>Show details</a>"));
     const view = (await webguiLookInFrame(p.mainFrame(), false)) ?? "";
     expect(view).toContain('html[1]  field  Quantity = ""  (edit)');
@@ -391,7 +397,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
   });
 
   test("an element of an HTML viewer whose own events post: with writing off nothing that fires them runs", async () => {
-    const p = await browser.newPage();
+    const p = await newPage();
     const post = "parent.clicks=(parent.clicks||0)+1";
     await p.setContent(
       viewerPage(
@@ -448,7 +454,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
   });
 
   test("the logon page: nothing is read out, and every action is refused", async () => {
-    const logon = await browser.newPage();
+    const logon = await newPage();
     await logon.setContent(
       `<html lang="en"><head><title>Logon</title></head><body><form name="loginForm"><input id="sap-user" name="sap-user" value="ME"><input id="sap-password" name="sap-password" type="password" value="hunter5"><input type="submit" id="LOGON_BUTTON" value="Log On" onclick="window.sent=1;return false"></form></body></html>`,
     );
@@ -469,7 +475,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
   });
 
   test("the logon screen inside Web GUI (program SAPMSYST) is refused too, and its view holds no field", async () => {
-    const inner = await browser.newPage();
+    const inner = await newPage();
     await inner.setContent(
       `<html lang="en"><body><div id="cuaheader" lsdata="{1:'SAP'}">SAP</div><input id="ToolbarOkCode" lsdata="{0:'x',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
 <input id="U" value="ME" lsdata="{0:'x',20:${sid("wnd[0]/usr/txtRSYST-BNAME", "GuiTextField")}}"><input id="P" type="password" value="hunter6" lsdata="{0:'x',20:${sid("wnd[0]/usr/pwdRSYST-BCODE", "GuiPasswordField")}}">
@@ -488,7 +494,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
 
   test("the logon language comes from the address, then from the page", async () => {
     expect((await page.evaluate(extractFacts)).language).toBe("en");
-    const other = await browser.newPage();
+    const other = await newPage();
     await other.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: '<html lang="en"><body><input id="ToolbarOkCode" lsdata="{0:\'x\'}"></body></html>' }));
     await other.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100&sap-language=JA");
     expect((await other.evaluate(extractFacts)).language).toBe("JA");
@@ -496,7 +502,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
   });
 
   test("a page that is not Web GUI gives null", async () => {
-    const other = await browser.newPage();
+    const other = await newPage();
     await other.setContent("<html><body><input id='q'></body></html>");
     expect(await webguiLookInFrame(other.mainFrame(), true)).toBeNull();
     await other.close();
@@ -521,15 +527,13 @@ const KEY_POPUP = `<!doctype html><html lang="en"><head><title>Synthetic</title>
 describe.skipIf(!exe)("a key spelled out, on a popup, in a browser", () => {
   let browser: Browser;
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
-  });
-  afterAll(async () => {
-    await browser?.close();
+    browser = await sharedChrome();
   });
   const open = async (): Promise<Page> => {
     const p = await (await browser.newContext()).newPage();
     await p.route("**/*", (r) => (r.request().method() === "POST" ? r.fulfill({ contentType: "text/plain", body: "ok" }) : r.fulfill({ contentType: "text/html", body: KEY_POPUP })));
     await p.goto("http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100");
+    fastWebGuiFrame(p.mainFrame());
     return p;
   };
   const run = async (f: Frame, raw: unknown, write: "on" | "off"): Promise<string> => {
@@ -542,7 +546,7 @@ describe.skipIf(!exe)("a key spelled out, on a popup, in a browser", () => {
     const p = await open();
     for (const key of [8, "F8", 12, "Escape", "F12"]) expect([key, await run(p.mainFrame(), { do: "key", key }, "off")]).toEqual([key, "not run"]);
     expect(await p.evaluate(() => (window as unknown as { hits: string[] }).hits)).toEqual([]);
-    await p.close();
+    await p.context().close();
   });
 
   test("writing on: F8 presses btn[8] by its id, as 8 does", async () => {
@@ -550,6 +554,6 @@ describe.skipIf(!exe)("a key spelled out, on a popup, in a browser", () => {
     // (The page is not Web GUI: nothing changes after the click, and the answer says so on its next line.)
     expect((await run(p.mainFrame(), { do: "key", key: "F8" }, "on")).split("\n")[0]).toBe('key F8 (pressed wnd[1]/tbar[0]/btn[8] "Post")');
     expect(await p.evaluate(() => (window as unknown as { hits: string[] }).hits)).toEqual(["post"]);
-    await p.close();
+    await p.context().close();
   });
 });

@@ -41,7 +41,7 @@ describe("sapgui host process", () => {
 
   test("the timeout says what may be going on, and blames no dialog it did not see", async () => {
     const host = new PsHost(process.env, launch);
-    const e = (await host.request("hang", {}, 1200).catch((x: unknown) => x)) as Error;
+    const e = (await host.request("hang", {}, 600).catch((x: unknown) => x)) as Error;
     expect(e).toBeInstanceOf(HostTimeout);
     expect(e.message).toStartWith("SAP GUI did not answer within 1 s (a long-running report or a modal dialog)");
     expect(e.message).not.toContain("script is trying");
@@ -52,13 +52,13 @@ describe("sapgui host process", () => {
   test("requests are sent one at a time, and a request's clock starts when it is sent", async () => {
     const host = new PsHost(process.env, launch);
     await host.request("ping"); // the host is up
-    // Three requests of 250 ms each, each with a limit of 600 ms: queued behind each other, the third waits 500 ms before it is sent.
+    // Three requests of 100 ms each, each with a limit of 400 ms: queued behind each other, the third waits 200 ms before it is sent.
     const t0 = Date.now();
-    const all = await Promise.all([1, 2, 3].map(() => host.request<{ at: number }>("slow", { ms: 250 }, 600)));
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(700);
+    const all = await Promise.all([1, 2, 3].map(() => host.request<{ at: number }>("slow", { ms: 100 }, 400)));
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(280);
     // The host received each one only after it had answered the one before.
-    expect(all[1]!.at - all[0]!.at).toBeGreaterThanOrEqual(240);
-    expect(all[2]!.at - all[1]!.at).toBeGreaterThanOrEqual(240);
+    expect(all[1]!.at - all[0]!.at).toBeGreaterThanOrEqual(90);
+    expect(all[2]!.at - all[1]!.at).toBeGreaterThanOrEqual(90);
     host.close();
   });
 
@@ -77,8 +77,8 @@ describe("sapgui host process", () => {
   test("what a killed host still writes is ignored", async () => {
     const host = new PsHost(process.env, launch);
     // The first host ignores the kill and answers late, also under the id of the next request.
-    const stuck = host.request("linger", { ms: 600 }, 200).catch((x: unknown) => x);
-    const next = host.request<{ pid: number; late?: boolean; at?: number }>("slow", { ms: 800 }, 5000);
+    const stuck = host.request("linger", { ms: 300 }, 100).catch((x: unknown) => x);
+    const next = host.request<{ pid: number; late?: boolean; at?: number }>("slow", { ms: 400 }, 5000);
     expect(await stuck).toBeInstanceOf(HostTimeout);
     const answer = await next;
     expect(answer.late).toBeUndefined();
@@ -115,8 +115,8 @@ describe("closing the host", () => {
     const { pid } = await host.request<Pong>("ping");
     const stuck = host.request("stuck").catch((x: unknown) => (x as Error).message);
     const t0 = Date.now();
-    await host.close(200);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(150);
+    await host.close(100);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(75);
     expect(await stuck).toBe("The SAP GUI host was closed.");
     for (let i = 0; i < 50 && alive(pid); i++) await new Promise((r) => setTimeout(r, 20));
     expect(alive(pid)).toBe(false);

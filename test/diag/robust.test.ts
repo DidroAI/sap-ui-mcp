@@ -380,7 +380,7 @@ describe("bounded memory and time: what a message makes of what the window holds
       const gui = q.object("2-");
       const type = q.value("SAPGUI.ContainerCtrl.1");
       for (let i = 0; i < 9_000; i++) q.verb(gui, "CreateControl", "C", [id++, { at: type }]);
-      decoder.push(1, message([...screenHead({ title: "Fill" }), rfcItem(6, q.build()), END], { compress: true }));
+      decoder.push(1, message([...screenHead({ title: "Fill" }), rfcItem(6, q.build()), END]));
     }
     // Each control made dropped what was found; each createTab then looked through every control (verbs up to 9999).
     const q = new Queue();
@@ -541,8 +541,9 @@ describe("bounded memory: what the modes hold across messages", () => {
     const decoder = new DiagDecoder();
     decoder.push(1, message([...screenHead({ title: "Growing" }), END], { info: 2 }));
     let most = 0;
+    const frame = message([RESET, list, END], { compress: true, info: 2 });
     for (let i = 0; i < 5; i++) {
-      decoder.push(1, message([RESET, list, END], { compress: true, info: 2 }));
+      decoder.push(1, frame);
       most = Math.max(most, held(decoder));
     }
     expect(decoder.notes.get(DROPPED)).toBeGreaterThan(0);

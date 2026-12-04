@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { parseGrid } from "../../src/sdk/locators.js";
-import { connect } from "../../src/sdk/session.js";
+import { connect, withPollMs } from "../../src/sdk/session.js";
 import { STILL_WORKING } from "../../src/webgui/index.js";
 import { contract, surfaceOf } from "./contract.js";
 import { CHROME, closeChrome, openWebGui, webgui, WebGuiWorld } from "./methods/webgui.js";
@@ -38,13 +38,13 @@ describe.skipIf(!CHROME)("Web GUI: settling after an action", () => {
 
   test("a look while SAP still works on a step says the screen is from before it; the SDK reads again until it is over", async () => {
     const o = await openWebGui(ORDER_EN, "display");
-    const sap = await connect({ surfaces: [surfaceOf("webgui", o)], env: {}, timeout: 2000 });
+    const sap = await connect(withPollMs({ surfaces: [surfaceOf("webgui", o)], env: {}, timeout: 2000 }, 5));
     try {
       await o.page.evaluate(() => {
         (window as unknown as { stuck: boolean }).stuck = true;
         setTimeout(() => {
           (window as unknown as { stuck: boolean }).stuck = false;
-        }, 800);
+        }, 200);
       });
       expect(await o.driver.look({ compact: true })).toEndWith(STILL_WORKING);
       const screen = await sap.screen();
@@ -131,7 +131,7 @@ describe.skipIf(!CHROME)("Web GUI: virtualized rows", () => {
 
   test("the SDK reads a cell of a row that is not drawn", async () => {
     const o = await open();
-    const sap = await connect({ surfaces: [surfaceOf("webgui", o)], env: {}, timeout: 2000 });
+    const sap = await connect(withPollMs({ surfaces: [surfaceOf("webgui", o)], env: {}, timeout: 2000 }, 5));
     try {
       expect(await sap.grid("tblZITEMS").cell(22, "Material")).toBe("M-22");
       expect(await sap.grid("tblZITEMS").cell(22, "VBAP-POSNR")).toBe("230");

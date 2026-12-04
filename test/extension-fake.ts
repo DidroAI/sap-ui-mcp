@@ -92,6 +92,7 @@ export class FakeExtension {
   /** The SAP systems registered in it, as its "systems" answer lists them. */
   systems: { name: string; logon?: string }[] = [];
   onCdp: CdpHandler = () => ({});
+  onAttach?: (req: Msg) => Msg | Promise<Msg>;
   private constructor(
     readonly client: Client,
     tabs: ExtensionTab[],
@@ -119,9 +120,12 @@ export class FakeExtension {
       if (req.type === "tabs") result = { tabs: this.tabs };
       else if (req.type === "systems") result = { systems: this.systems };
       else if (req.type === "attach") {
-        const tab = this.tabs.find((t) => t.tabId === req.tabId);
-        if (!tab) throw new Error("tab not allowed");
-        result = { tab };
+        if (this.onAttach) result = await this.onAttach(req);
+        else {
+          const tab = this.tabs.find((t) => t.tabId === req.tabId);
+          if (!tab) throw new Error("tab not allowed");
+          result = { tab };
+        }
       } else if (req.type === "detach") result = {};
       else if (req.type === "cdp") result = { result: await this.onCdp(req) };
       else throw new Error(`unknown ${req.type}`);

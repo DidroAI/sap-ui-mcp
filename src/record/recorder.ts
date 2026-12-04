@@ -36,6 +36,8 @@ export interface RecorderOptions {
    * recordings made to be replayed: the screens make the file large.
    */
   trace?: { screens: boolean; screenshots?: boolean };
+  /** Poll pause while waiting for a busy screen to settle, in ms (tests). Default: 250 ms. */
+  pollMs?: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -65,8 +67,8 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
 
 /** The screen as it is, once the step before it is over: never one from before that step. */
-async function screenOf(driver: Driver): Promise<ParsedScreen> {
-  return readSettled(() => driver.look({ compact: false }));
+async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
+  return readSettled(() => driver.look({ compact: false }), 15_000, pollMs);
 }
 
 /** One line per step, for the agent to read back what it recorded. */
@@ -176,7 +178,7 @@ export class Recorder {
     if (this.test) throw new Error(`A recording is already on ("${this.test.name}", ${this.test.steps.length} steps). Stop it first with {"op":"stop"}.`);
     const path = this.pathOf(name);
     if (!replace && (await lstat(path).then(() => true, () => false))) throw new Error(`${path} exists. Choose another name, or pass replace=true to record over it.`);
-    const screen = await screenOf(driver);
+    const screen = await screenOf(driver, this.options.pollMs);
     if (screen.logon) throw new Error("The session is on the logon screen: log on first.");
     this.test = {
       format: FORMAT,
@@ -219,12 +221,12 @@ export class Recorder {
       return run();
     }
     // Recording must never break the action: a screen that cannot be read leaves gaps, not errors.
-    const before = await screenOf(driver).catch(() => undefined);
+    const before = await screenOf(driver, this.options.pollMs).catch(() => undefined);
     const started = this.options.now?.() ?? new Date();
     const t0 = performance.now();
     const note = await run();
     const ms = Math.round(performance.now() - t0);
-    const after = await screenOf(driver).catch(() => undefined);
+    const after = await screenOf(driver, this.options.pollMs).catch(() => undefined);
     this.last = { before, after };
     // "do" first: the file is read by people.
     const { do: verb, ...rest } = action;
@@ -281,7 +283,7 @@ export class Recorder {
 
   async assert(driver: Driver, input: AssertInput): Promise<string> {
     const test = this.need();
-    const screen = await screenOf(driver);
+    const screen = await screenOf(driver, this.options.pollMs);
     const given = (["equals", "contains", "matches"] as Op[]).filter((op) => input[op] !== undefined);
     if (given.length > 1) throw new Error("Give one of equals, contains or matches.");
     const c: Check = { check: input.check, op: given[0] ?? "equals", value: given[0] ? String(input[given[0]]) : "" };
@@ -313,7 +315,7 @@ export class Recorder {
   async capture(driver: Driver, input: CaptureInput): Promise<string> {
     const test = this.need();
     if (!NAME.test(input.name)) throw new Error("A variable name is letters, digits and _, not starting with a digit.");
-    const screen = await screenOf(driver);
+    const screen = await screenOf(driver, this.options.pollMs);
     const c: Capture = { var: input.name, from: input.from, ...(input.pattern ? { pattern: input.pattern } : {}) };
     if (input.from === "field") {
       if (!input.id) throw new Error('A capture from a field needs "id".');

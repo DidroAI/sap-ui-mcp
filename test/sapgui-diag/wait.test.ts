@@ -215,7 +215,7 @@ describe("an action runs on the screen it was judged on", () => {
   /** A step SAP has not answered when the action that follows it is judged. */
   async function pending(l: Lab, d: Awaited<ReturnType<typeof driverOf>>) {
     l.host.onAct = () => l.gui(request());
-    expect(await d.act({ do: "key", key: 8, timeout: 0.3 })).toContain("SAP has not answered within 0.3 s");
+    expect(await d.act({ do: "key", key: 8, timeout: 0.1 })).toContain("SAP has not answered within 0.1 s");
     delete l.host.onAct;
   }
 
@@ -226,7 +226,7 @@ describe("an action runs on the screen it was judged on", () => {
     const a = { do: "key", key: 0 };
     await d.assess(a);
     const before = inputs(l);
-    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 150);
+    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 60);
     await expect(d.act(a)).rejects.toThrow("The screen changed after this action was chosen");
     expect(inputs(l)).toBe(before);
     expect(await d.look({ compact: true })).toContain("Synthetic Order: Post Document");
@@ -250,7 +250,7 @@ describe("an action runs on the screen it was judged on", () => {
     const d = await driverOf(l);
     await pending(l, d);
     const before = inputs(l);
-    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 150);
+    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 60);
     await expect(d.act({ do: "key", key: 0 })).rejects.toThrow("The screen changed after this action was chosen");
     expect(inputs(l)).toBe(before);
   });
@@ -289,7 +289,7 @@ describe("an action runs on the screen it was judged on", () => {
     const l = await lab();
     const d = await driverOf(l);
     await pending(l, d);
-    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 150);
+    setTimeout(() => l.sap(screenMsg("Synthetic Order: Post Document")), 60);
     l.host.onAct = (x) => {
       if (x.do !== "okcode") return;
       l.gui(request());

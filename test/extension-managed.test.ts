@@ -26,10 +26,7 @@ const CODE = "ABCDE-FGHJK-MNPQR-STVWX-YZ012-3";
 const LOGON = `<!doctype html><html><head><title>Logon</title></head><body><form method="POST"><input name="sap-user"><input type="password" name="sap-password"></form></body></html>`;
 const APP = `<!doctype html><html><head><title>SAP Easy Access</title></head><body><input id="ToolbarOkCode"></body></html>`;
 
-// Skipped in CI: on the 2-CPU runner the shared tab sometimes never reaches the relay (the attach is refused
-// as "not shared" and not retried), so these tests fail about one run in three. Run them locally; the race
-// is open, see https://github.com/DidroAI/sap-ui-mcp/issues/77.
-describe.skipIf(!exe || !!process.env.CI)("a site shared by IT's policy, without Chrome's grant", () => {
+describe.skipIf(!exe)("a site shared by IT's policy, without Chrome's grant", () => {
   let dir: string;
   let site: Server;
   let origin: string;
@@ -80,13 +77,13 @@ describe.skipIf(!exe || !!process.env.CI)("a site shared by IT's policy, without
     await context?.close().catch(() => {});
     await relay?.close().catch(() => {});
     if (site) await new Promise((r) => site.close(r));
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
 
   test("the tab is shared, and chrome.tabs does not show the extension its address", async () => {
     const tab = await context.newPage();
     await tab.goto(`${origin}/app`);
-    expect(await (await waitForPage(pw, (p) => p.url() === `${origin}/app`)).title()).toBe("SAP Easy Access");
+    expect(await (await waitForPage(pw, (p) => p.url() === `${origin}/app`, () => JSON.stringify({ info: relay.extensionInfo(), ext: fromExtension.slice(-10) }))).title()).toBe("SAP Easy Access");
     const panel = await context.newPage();
     await panel.goto(`chrome-extension://${EXTENSION_IDS[0]}/panel.html`);
     const urls = await panel.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.url));
@@ -95,8 +92,12 @@ describe.skipIf(!exe || !!process.env.CI)("a site shared by IT's policy, without
   }, 30_000);
 
   test("a shared tab that comes to a logon page (a timeout): the server loses it, the user logs on in a new tab", async () => {
-    const tab = context.pages().find((p) => p.url() === `${origin}/app`)!;
-    const agent = await waitForPage(pw, (p) => p.url() === `${origin}/app`);
+    let tab = context.pages().find((p) => p.url() === `${origin}/app`);
+    if (!tab) {
+      tab = await context.newPage();
+      await tab.goto(`${origin}/app`);
+    }
+    const agent = await waitForPage(pw, (p) => p.url() === `${origin}/app`, () => JSON.stringify({ info: relay.extensionInfo(), ext: fromExtension.slice(-10) }));
     await agent.goto(`${origin}/logon?timeout`).catch(() => {});
     const fresh = await waitFor(() => context.pages().filter((p) => p !== tab && p.url() === `${origin}/logon?timeout`), 15_000);
     expect(fresh.length).toBe(1);
@@ -114,7 +115,8 @@ describe.skipIf(!exe || !!process.env.CI)("a site shared by IT's policy, without
     const request = (relay as unknown as { request(type: string, fields: Record<string, unknown>): Promise<unknown> }).request.bind(relay);
     await expect(request("cdp", { tabId: added.tab.tabId, method: "Runtime.evaluate", params: { expression: "document.title", returnByValue: true } })).rejects.toThrow(/not shared|not attached/);
     expect(tab.isClosed()).toBe(true);
-    expect(context.pages().filter((p) => p.url() === `${origin}/logon?direct`).length).toBe(1);
+    const replacement = await waitFor(() => context.pages().filter((p) => p.url() === `${origin}/logon?direct`), 10_000);
+    expect(replacement.length).toBe(1);
   }, 40_000);
 });
 
@@ -124,12 +126,12 @@ async function waitFor<T>(f: () => T, ms: number): Promise<T> {
   for (;;) {
     const v = f();
     if ((Array.isArray(v) ? v.length : v) || Date.now() > end) return v;
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 100));
   }
 }
 
-async function waitForPage(b: Browser, match: (p: Page) => boolean, ms = 20_000): Promise<Page> {
+async function waitForPage(b: Browser, match: (p: Page) => boolean, detail?: () => string, ms = 20_000): Promise<Page> {
   const [p] = await waitFor(() => b.contexts().flatMap((c) => c.pages()).filter(match), ms);
-  if (!p) throw new Error(`no such page: ${b.contexts().flatMap((c) => c.pages()).map((x) => x.url())}`);
+  if (!p) throw new Error(`no such page: ${b.contexts().flatMap((c) => c.pages()).map((x) => x.url())}${detail ? ` (${detail()})` : ""}`);
   return p;
 }

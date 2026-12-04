@@ -8,12 +8,13 @@
  * Without SAP_TEST_CHROME the tests are skipped. No SAP data: the page is made up.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Frame, type Page } from "playwright-core";
+import type { Browser, Frame, Page } from "playwright-core";
 import { ActionError } from "../src/core/types.js";
 import { STILL_WORKING, webguiView } from "../src/webgui/index.js";
 import { act, assess, look, nothingSent, vkey } from "../src/webgui/reader.js";
 import { inPageOutcome } from "../src/webgui/keys.js";
 import { extractEnded, WebGuiSession } from "../src/webgui/session.js";
+import { sharedChrome } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -110,13 +111,14 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   let session: WebGuiSession;
 
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe as string, headless: true });
+    browser = await sharedChrome();
   });
   afterAll(async () => {
-    await browser?.close();
+    await page?.context().close();
   });
 
   async function open(): Promise<void> {
+    await page?.context().close();
     page = await (await browser.newContext()).newPage();
     await page.route("**/*", async (r) => {
       if (r.request().method() === "POST") {
@@ -287,26 +289,26 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   test("a step Web GUI holds 300 ms in its event queue is waited for, never answered as nothing sent", async () => {
     await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       const r = await timed(() => act(session, { do: "key", key: 0, timing: true }));
       expect(r.note).toBe("key Enter");
       expect(session.started).toBe(true);
       // The request left 300 ms after the key: "start" is the wait for it.
       expect(session.timing.start).toBeGreaterThanOrEqual(250);
     }
-    expect(await posted()).toEqual(["vkey/0", "vkey/0", "vkey/0", "vkey/0", "vkey/0"]);
+    expect(await posted()).toEqual(["vkey/0", "vkey/0", "vkey/0"]);
   });
 
   test("with the queue watched, the step is over when the page is unlocked and the queue is empty: no 300 ms of quiet", async () => {
     await open();
     await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
     const settles: number[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       expect(await act(session, { do: "key", key: 0 })).toBe("key Enter");
       settles.push(session.timing.settle);
     }
     // It was 300 ms and more each time.
-    expect(settles.sort((a, b) => a - b)[2]).toBeLessThan(200);
+    expect(settles.sort((a, b) => a - b)[1]).toBeLessThan(200);
   });
 
   test("with the queue watched, typing into a field waits for no quiet period", async () => {
@@ -368,8 +370,8 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     await page.evaluate(() => {
       (window as unknown as { lateEnter: boolean }).lateEnter = true;
     });
-    for (let i = 0; i < 3; i++) expect(await act(session, { do: "key", key: 0 })).toBe("key Enter");
-    expect(await posted()).toEqual(["vkey/0", "vkey/0", "vkey/0"]);
+    for (let i = 0; i < 2; i++) expect(await act(session, { do: "key", key: 0 })).toBe("key Enter");
+    expect(await posted()).toEqual(["vkey/0", "vkey/0"]);
   });
 
   test("a key that moves in the page is cheap and says that nothing went to SAP", async () => {

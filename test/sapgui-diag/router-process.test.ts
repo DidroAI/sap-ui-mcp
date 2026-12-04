@@ -62,10 +62,26 @@ let env: Record<string, string | undefined> = {};
 
 afterAll(async () => {
   for (const s of sockets) s.destroy();
-  for (const c of children) c.kill("SIGKILL");
+  const waits: Promise<unknown>[] = [];
+  for (const c of children) {
+    if (c.exitCode === null && c.signalCode === null) {
+      waits.push(new Promise((r) => c.once("exit", r)));
+      try {
+        c.kill("SIGKILL");
+      } catch {}
+    }
+  }
   await askRouter(routerAddress(env, Number(env.SAP_DIAG_PORT)), { op: "stop", by: "the test's cleanup" }).catch(() => undefined);
-  for (const pid of routers) if (alive(pid)) process.kill(pid, "SIGKILL");
-  // Windows can keep the folder locked for seconds after the router's process is killed; a temp folder left
+  for (const pid of routers) {
+    if (alive(pid)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+  }
+  await Promise.race([Promise.all(waits), sleep(3_000)]);
+  for (const pid of routers) await until(() => !alive(pid), 3_000).catch(() => {});
+  // Windows can keep the folder locked briefly after a killed process; a temp folder left
   // behind is harmless, a failed cleanup is not a failed test.
   try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });

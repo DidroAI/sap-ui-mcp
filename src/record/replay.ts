@@ -51,6 +51,8 @@ export interface ReplayOptions {
   leaveOnFailure?: boolean;
   /** Called after each step, for progress output. */
   onStep?: (r: StepResult) => void;
+  /** Poll pause while waiting for a busy screen to settle, in ms (tests). Default: 250 ms. */
+  pollMs?: number;
 }
 
 export interface StepResult {
@@ -111,8 +113,8 @@ const first = (e: unknown) => (e instanceof Error ? e.message : String(e)).split
 const where = (r: { transaction?: string | undefined; program?: string | undefined; screen?: string | undefined }) => `${r.transaction ?? "?"} ${r.program ?? "?"}/${r.screen ?? "?"}`;
 
 /** The screen a step led to: read once the step is over (see readSettled). */
-async function read(driver: Driver): Promise<ParsedScreen> {
-  return readSettled(() => driver.look({ compact: false }));
+async function read(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
+  return readSettled(() => driver.look({ compact: false }), 15_000, pollMs);
 }
 
 /** The run cannot start, for a reason said as it is. */
@@ -281,14 +283,14 @@ const DAMAGED_MS = 5000;
  * within the step's own timeout (seconds) or DAMAGED_MS. Still damaged then:
  * undefined, and the step fails for that reason, not on a check.
  */
-async function undamaged(driver: Driver, screen: ParsedScreen, timeout: unknown): Promise<ParsedScreen | undefined> {
+async function undamaged(driver: Driver, screen: ParsedScreen, timeout: unknown, pollMs?: number): Promise<ParsedScreen | undefined> {
   if (!screen.damaged) return screen;
   const t = Number(timeout);
   const until = Date.now() + (Number.isFinite(t) && t > 0 ? t * 1000 : DAMAGED_MS);
   let now = screen;
   while (now.damaged && Date.now() < until) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    now = await read(driver);
+    await new Promise((resolve) => setTimeout(resolve, pollMs ?? 250));
+    now = await read(driver, pollMs);
   }
   return now.damaged ? undefined : now;
 }
@@ -337,6 +339,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     return finish(`the test was recorded through ${method(test.recorded.method)}; this session is read through ${method(info.method)}. The two name controls differently: replay it with the method it was recorded with`);
 
   /** A clean start: popups left open are closed, and the recording's first transaction is opened fresh. */
+  const readNow = () => read(driver, options.pollMs);
   const cleanStart = async (at: ParsedScreen): Promise<ParsedScreen> => {
     let screen = at;
     // A popup left open blocks the command field: an Information popup is confirmed, any other is cancelled
@@ -346,7 +349,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       const pass = d?.kind === "pass" && d.action;
       await guarded(driver, policy, pass ? (d.action as NormalizedAction) : normalizeAction({ do: "key", key: 12 }));
       (result.before ??= []).push(`${d?.what ?? "a popup"} was open: ${pass ? d.answer : "cancelled it (key 12)"}`);
-      screen = await read(driver);
+      screen = await readNow();
     }
     const left = popupOf(screen);
     if (left) throw new Abort(`a popup is open and the replay could not close it: "${left.title}". Answer it, then run the replay again`);
@@ -356,7 +359,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     const t = test.start.transaction;
     if (!startsClean && t && !HOME.has(t.toUpperCase()) && info.surface !== "fiori") {
       await guarded(driver, policy, normalizeAction({ do: "okcode", value: `/n${t}` }));
-      screen = await read(driver);
+      screen = await readNow();
       if (strict && test.start.program && screen.program && (screen.program !== test.start.program || screen.screen !== test.start.screen))
         throw new Abort(`/n${t} opened ${where(screen)}, but the recording started on ${where(test.start)}: record the test from /n${t} on`);
     }
@@ -365,7 +368,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
 
   let screen: ParsedScreen;
   try {
-    screen = await read(driver);
+    screen = await readNow();
     if (screen.logon) return finish("the session is on the logon screen: log on first");
     // A resumed run goes on from the screen as it is: what is open there is the step's business.
     if (!resumed) screen = await cleanStart(screen);
@@ -400,7 +403,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (open?.kind === "choice" && options.choices !== "continue")
           throw new RepairRefused(`SAP shows ${a(open.what)} that offers a choice (${(open.ways ?? []).join("; ")}): which one is taken decides what is saved, so a repair does not take it. Record the test on data that shows this screen`);
         if (repair.actions?.length) {
-          const run = await runRepairActions(driver, test, step, repair, vars, screen, (a, rated) => guarded(driver, policy, a, rated), () => read(driver), test.steps[i - 1]).catch((e) => {
+          const run = await runRepairActions(driver, test, step, repair, vars, screen, (a, rated) => guarded(driver, policy, a, rated), readNow, test.steps[i - 1]).catch((e) => {
             // An action SAP did not take: the repair was tried and did not work.
             if (!(e instanceof RepairRefused) && !(e instanceof GuardRefusal) && r.repair) r.repair.outcome = "failed";
             throw e;
@@ -446,11 +449,11 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           const a0 = Date.now();
           await guarded(driver, policy, action);
           r.actMs = Date.now() - a0;
-          screen = await read(driver);
+          screen = await readNow();
         }
         phase = "landing";
         // A screen with bytes lost on the way is not judged: the next whole one is waited for.
-        const whole = await undamaged(driver, screen, action.timeout);
+        const whole = await undamaged(driver, screen, action.timeout, options.pollMs);
         if (!whole) {
           r.failures.push(DAMAGED_TEXT);
           throw undefined;
@@ -472,8 +475,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           }
           await guarded(driver, policy, d.action);
           r.warnings.push(`SAP showed ${a(d.what)} that the recording does not have: the replay ${d.answer}${d.kind === "choice" ? ', as "choices":"continue" asked; what was saved may differ from the recording' : ""}`);
-          screen = await read(driver);
-          const after = await undamaged(driver, screen, action.timeout);
+          screen = await readNow();
+          const after = await undamaged(driver, screen, action.timeout, options.pollMs);
           if (!after) {
             r.failures.push(DAMAGED_TEXT);
             throw undefined;
@@ -493,8 +496,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         }
         if (!r.failures.length) implicit(judged, screen, strict, r, vars);
       } else if (!repair) {
-        screen = await read(driver);
-        const whole = await undamaged(driver, screen, undefined);
+        screen = await readNow();
+        const whole = await undamaged(driver, screen, undefined, options.pollMs);
         if (!whole) {
           r.failures.push(DAMAGED_TEXT);
           throw undefined;

@@ -294,6 +294,7 @@ async function request(address: DaemonAddress, make: (token: string) => Request,
       started = true;
       deadline = Date.now() + wait;
       await (ctx.start ?? spawnDaemon)(address, ctx);
+      if (ctx.start) continue;
     } else if (Date.now() > deadline) {
       throw new Error(`The sap-ui-automation daemon did not start within ${Math.round(wait / 1000)} s. Its log: ${address.logFile}`);
     }

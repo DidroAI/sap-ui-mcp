@@ -1191,10 +1191,11 @@ export class DiagDriver implements Driver {
     let answered = false;
     const timing: ActTiming = { total: 0, input: inputEnd - tIn, start: 0, sap: 0, settle: 0, decode: 0, requests: 0 };
     if (plan.answer !== "no" && plan.steps.length) {
-      const r = await traffic.wait(this.mode, mark, inputEnd, { ...o, requestMs: plan.answer === "yes" ? o.requestMs : MAYBE_REQUEST_MS }, plan.answer === "yes" ? last : mark);
+      const reqMs = plan.answer === "yes" ? o.requestMs : Math.min(MAYBE_REQUEST_MS, o.requestMs);
+      const r = await traffic.wait(this.mode, mark, inputEnd, { ...o, requestMs: reqMs }, plan.answer === "yes" ? last : mark);
       Object.assign(timing, { start: r.start, sap: r.sap, settle: r.settle, requests: r.requests });
       answered = r.answered;
-      const miss = waitNote(r, { ...o, requestMs: plan.answer === "yes" ? o.requestMs : MAYBE_REQUEST_MS }, plan.answer === "yes");
+      const miss = waitNote(r, { ...o, requestMs: reqMs }, plan.answer === "yes");
       if (miss) note += `; ${miss}`;
     }
     const after = this.conn.decoder.screen(this.mode);

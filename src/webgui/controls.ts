@@ -157,7 +157,7 @@ const listCovers = (e: unknown): boolean => {
 export async function closeList(session: WebGuiSession): Promise<boolean> {
   if ((await session.frame.evaluate(openOverlay).catch(() => "")) !== "list") return false;
   await session.pressKey("Escape").catch(() => {});
-  await session.page.waitForTimeout(150);
+  await session.page.waitForTimeout(session.uiWait(150));
   return (await session.frame.evaluate(openOverlay).catch(() => "")) !== "list";
 }
 
@@ -214,7 +214,7 @@ export async function setTokenField(session: WebGuiSession, c: MarkedControl, va
   for (let i = 0; i < 20 && (await tokens.count()) > 0; i++) {
     await tokens.last().click({ timeout: 3000 });
     await session.page.keyboard.press("Backspace");
-    await session.page.waitForTimeout(150);
+    await session.page.waitForTimeout(session.uiWait(150));
   }
   if ((await tokens.count()) > 0) throw new ActionError(`${c.sid} still holds its old value: it could not be removed. Look at the screen.`);
   for (let i = 0; i < 40; i++) {
@@ -260,8 +260,8 @@ export async function typeInto(session: WebGuiSession, loc: Locator, value: stri
   }
   // With line breaks, or long: inserted as text, as a paste is (no key is pressed, so no Enter).
   if (lines && (text.includes("\n") || text.length > TYPE_KEYS_MAX)) await session.page.keyboard.insertText(text);
-  else if (text) await loc.pressSequentially(text, { delay: 15 });
-  await session.waitIdle(session.quietMs, true, 100, "typing");
+  else if (text) await loc.pressSequentially(text, { delay: session.uiScale === 1 ? 15 : 0 });
+  await session.waitIdle(session.quietMs, true, session.leadMs, "typing");
   await session.closeSuggestions();
   const notes: string[] = [];
   if (!lines && single.had) notes.push(ONE_LINE_NOTE);
@@ -324,7 +324,7 @@ export async function clickListLine(session: WebGuiSession, click: () => Promise
   const before = session.posts;
   await click();
   const t0 = Date.now();
-  while (session.posts === before && Date.now() - t0 < LIST_CLICK_MS) await session.page.waitForTimeout(25);
+  while (session.posts === before && Date.now() - t0 < session.uiWait(LIST_CLICK_MS)) await session.page.waitForTimeout(session.pollMs);
   await session.waitRoundtrip(1200, before);
 }
 
@@ -358,11 +358,11 @@ export async function pressOverflow(session: WebGuiSession, c: MarkedControl): P
     for (let i = 0; i < 10; i++) {
       if (await clickMenuRow(session, `${c.dom}-BtnMenu`)) return `pressed ${c.sid} (from the ">>" menu of its toolbar)`;
       if ((await session.frame.evaluate(openOverlay).catch(() => "")) === "menu" && i >= 2) break;
-      await session.page.waitForTimeout(100);
+      await session.page.waitForTimeout(session.uiWait(100));
     }
     // The menu did not show the entry: close it (Escape goes to an open menu only; else ">>" again), then send the button's function key.
     if ((await session.frame.evaluate(openOverlay).catch(() => "")) === "menu") await session.pressKey("Escape");
-    await session.page.waitForTimeout(150);
+    await session.page.waitForTimeout(session.uiWait(150));
   }
   const k = /\/tbar\[\d\]\/btn\[(\d+)\]$/.exec(c.sid)?.[1];
   if (k === undefined) throw new ActionError(`${c.sid} is behind the toolbar's ">>" button and its entry could not be found there. Look at the screen.`);

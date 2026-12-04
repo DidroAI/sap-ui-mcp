@@ -36,7 +36,11 @@ test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens the clean entry URL and
       expect(otherUser.id).not.toBe(opened.id);
       // Even if the cached attachment has an identity, do not open from a screen that no longer shows one.
       await source.locator("#sysInfoAreaMenuItemSAPITS_MBAR_SYSTEM").evaluate(el => el.remove());
-      await expect(driver.openWebGuiTab!()).rejects.toThrow("Verify the source system and client");
+      const err = await driver.openWebGuiTab!().then(
+        () => "",
+        (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      );
+      expect(err).toContain("Verify the source system and client");
       expect(context.pages()).toHaveLength(3);
     } finally {
       await disconnectChrome();
@@ -44,6 +48,6 @@ test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens the clean entry URL and
     }
   } finally {
     site.stop(true);
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   }
 }, 20_000);

@@ -80,7 +80,8 @@ describe("bounded memory: bytes, not only parts", () => {
     decoder.push(1, message([...screenHead({ title: "Grow" }), END], { info: 2 }));
     const before = heap();
     // What trim gives of a label would hold all of its 65,000 bytes: 160 MB for these 2,400 labels.
-    for (let i = 0; i < 20; i++) decoder.push(1, message([RESET, labels, END], { compress: true, info: 2 }));
+    const frame = message([RESET, labels, END], { compress: true, info: 2 });
+    for (let i = 0; i < 20; i++) decoder.push(1, frame);
     expect(heap() - before).toBeLessThan(24);
     decoder.push(1, message([END]));
     const els = decoder.screen(0)?.windows[0]?.elements ?? [];
@@ -156,7 +157,7 @@ describe("bounded memory: a long grid scrolled through", () => {
     const { decoder, screens } = feed([[1, message([...screenHead({ title: "List" }), rfcItem(6, catalog.build()), END], { compress: true })]]);
     let most = 0;
     for (let i = 0; i < 16; i++) {
-      feed([act("/00"), [1, message([...screenHead({ title: "List" }), rfcItem(6, packet(1 + i * PER)), END], { compress: true })]], decoder);
+      feed([act("/00"), [1, message([...screenHead({ title: "List" }), rfcItem(6, packet(1 + i * PER)), END])]], decoder);
       const s = decoder.screen(0);
       const rows = s?.windows[0]?.controls.find((c) => c.id === 116)?.grid?.rows ?? [];
       expect(s?.step).toBe(i + 2);

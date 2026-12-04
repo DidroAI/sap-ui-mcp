@@ -1,17 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { type Browser, chromium, type Page } from "playwright-core";
+import type { Browser, BrowserContext, Page } from "playwright-core";
 import { logonState } from "../src/fiori/driver.js";
+import { sharedChrome } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 
 describe.skipIf(!exe)("Fiori: is the launchpad still logged on", () => {
   let browser: Browser;
+  const contexts: BrowserContext[] = [];
   const servers: { stop(force?: boolean): void }[] = [];
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe as string, headless: true, args: ["--no-sandbox"] });
+    browser = await sharedChrome();
   });
   afterAll(async () => {
-    await browser?.close();
+    for (const c of contexts) await c.close().catch(() => {});
     for (const s of servers) s.stop(true);
   });
 
@@ -25,7 +27,9 @@ describe.skipIf(!exe)("Fiori: is the launchpad still logged on", () => {
           : new Response("<!doctype html><title>Home</title>", { headers: { "content-type": "text/html" } }),
     });
     servers.push(server);
-    const page = await (await browser.newContext()).newPage();
+    const context = await browser.newContext();
+    contexts.push(context);
+    const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${server.port}/sap/bc/ui2/flp`);
     return page;
   }
@@ -67,6 +71,7 @@ describe.skipIf(!exe)("Fiori: is the launchpad still logged on", () => {
     });
     servers.push(server);
     const context = await browser.newContext();
+    contexts.push(context);
     await context.addCookies([{ name: "sap-usercontext", value: "sap-language=EN&sap-client=800", domain: "127.0.0.1", path: "/" }]);
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${server.port}/sap/bc/ui2/flp?sap-client=100`);

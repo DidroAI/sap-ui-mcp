@@ -9,10 +9,10 @@
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui-table-rows.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { webguiActInFrame, webguiLookInFrame } from "../src/webgui/index.js";
+import type { BrowserContext, Page } from "playwright-core";
+import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../src/webgui/index.js";
 import { view } from "../src/webgui/reader.js";
-import { WebGuiSession } from "../src/webgui/session.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
@@ -69,7 +69,7 @@ const refusal = (p: Promise<unknown>): Promise<string> =>
   );
 
 describe.skipIf(!exe)("Web GUI table control: one row number for the view and the actions, in a browser", () => {
-  let browser: Browser;
+  let context: BrowserContext;
   let page: Page;
   const compactView = async () => ((await webguiLookInFrame(page.mainFrame(), true)) ?? "").split("\n");
   const fullView = async () => ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
@@ -77,12 +77,12 @@ describe.skipIf(!exe)("Web GUI table control: one row number for the view and th
   const act = async (a: Parameters<typeof webguiActInFrame>[1]) => (await webguiActInFrame(page.mainFrame(), a)).replace(NOTHING_SENT, "");
   const state = () => page.evaluate(() => ({ first: (window as unknown as { first: number }).first, sel: Object.entries((window as unknown as { sel: Record<string, boolean> }).sel).filter(([, on]) => on).map(([n]) => Number(n)), mat: (window as unknown as { mat: Record<string, string> }).mat }));
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
-    page = await browser.newPage({ viewport: { width: 1200, height: 1400 } });
+    ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 1400 } }));
+    fastWebGuiFrame(page.mainFrame());
     await page.setContent(PAGE);
   });
   afterAll(async () => {
-    await browser?.close();
+    await context?.close();
   });
 
   test("scrolled to 10, the view numbers the rows 10 to 14 and prints no cell row", async () => {
@@ -130,7 +130,7 @@ describe.skipIf(!exe)("Web GUI table control: one row number for the view and th
 
   test("a read of rows leaves the table where it was", async () => {
     await act({ do: "scroll", id: "tblZVIEWS", to: 7 });
-    const out = (await view(new WebGuiSession(page.mainFrame()), { compact: true, id: "tblZVIEWS", rows: { from: 0, to: 29 } })).split("\n");
+    const out = (await view(webguiSessionOf(page.mainFrame()), { compact: true, id: "tblZVIEWS", rows: { from: 0, to: 29 } })).split("\n");
     expect(out.filter((l) => /^ {2}row \d+[ :]/.test(l)).length).toBe(30);
     // The head says where the table is now: where it was before the read.
     expect(out[2]).toStartWith("tblZVIEWS  table  rows 30 (visible 5, first 7);");

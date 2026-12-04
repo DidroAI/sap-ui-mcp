@@ -464,6 +464,36 @@ describe("CDP emulation", () => {
     expect((await cdp.event("Target.detachedFromTarget")).params).toEqual({ sessionId: "tab-7", targetId: "T7" });
     expect((await cdp.call("Page.enable", {}, "tab-7")).error.message).toContain("No session");
   });
+  test("tabAdded retries once after a transient attach failure, and tabRemoved during attach does not re-add it", async () => {
+    const { cdp, ext } = await attachedSetup();
+    const tab9: ExtensionTab = { tabId: 9, targetId: "T9", url: "https://sap.example/retry", title: "Retry" };
+    let attempts = 0;
+    ext.onAttach = (req) => {
+      if (req.tabId === 9 && ++attempts === 1) throw new Error("cannot attach to tab 9: target busy");
+      return { tab: tab9 };
+    };
+    ext.send({ type: "tabAdded", tab: tab9 });
+    const added = await cdp.event("Target.attachedToTarget");
+    expect(added.params).toMatchObject({ sessionId: "tab-9", targetInfo: { targetId: "T9", url: tab9.url } });
+    expect(attempts).toBe(2);
+
+    // A tabRemoved arriving while attach is in flight detaches and never announces the removed tab.
+    const tab10: ExtensionTab = { tabId: 10, targetId: "T10", url: "https://sap.example/gone", title: "Gone" };
+    let release!: () => void;
+    ext.onAttach = async () => {
+      await new Promise<void>((r) => (release = r));
+      return { tab: tab10 };
+    };
+    ext.send({ type: "tabAdded", tab: tab10 });
+    while (!release) await new Promise((r) => setTimeout(r, 5));
+    ext.send({ type: "tabRemoved", tabId: 10, reason: "closed" });
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    const deadline = Date.now() + 2000;
+    while (!ext.of("detach").some((r) => r.tabId === 10) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(ext.of("detach").some((r) => r.tabId === 10)).toBe(true);
+    expect((await cdp.call("Page.enable", {}, "tab-10")).error.message).toContain("No session");
+  });
   test("tabs, windows and contexts are never created or closed", async () => {
     const { cdp } = await attachedSetup();
     for (const method of ["Target.createTarget", "Target.closeTarget", "Target.createBrowserContext", "Browser.close"])

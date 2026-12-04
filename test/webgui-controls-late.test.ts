@@ -23,10 +23,11 @@
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome. Without it the tests are skipped.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
 import { act as actRaw } from "../src/webgui/reader.js";
 import { WebGuiSession } from "../src/webgui/session.js";
+import { fastWebGuiSession, sharedChrome } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -170,12 +171,12 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
   const inPage = <T>(expr: string) => page.evaluate(expr) as Promise<T>;
 
   beforeAll(async () => {
-    browser = await chromium.launch({ executablePath: exe as string, headless: true, args: ["--no-sandbox"] });
+    browser = await sharedChrome();
   });
   afterAll(async () => {
-    await browser?.close();
+    await page?.context().close();
   });
-  async function open(): Promise<void> {
+  async function open(opts?: { realListWait?: boolean }): Promise<void> {
     await page?.context().close();
     page = await (await browser.newContext({ viewport: { width: 1200, height: 1400 } })).newPage();
     await page.route("**/*", async (r) => {
@@ -186,7 +187,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
       return r.fulfill({ contentType: "text/html", body: PAGE });
     });
     await page.goto(URL_);
-    session = new WebGuiSession(page.mainFrame());
+    session = fastWebGuiSession(new WebGuiSession(page.mainFrame()), opts?.realListWait ? { uiScale: 1 } : undefined);
   }
 
   test("a row that shows its selection 350 ms after the click is waited for: no false \"still not selected\"", async () => {
@@ -300,14 +301,14 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
   });
 
   test("a double-click on a popup's list line that only gave it the cursor is made once more, after its late request", async () => {
-    await open();
+    await open({ realListWait: true });
     expect(await act({ do: "dblclick", id: "wnd[1]/usr/lbl[4,5]" })).toBe("double-clicked wnd[1]/usr/lbl[4,5] (twice: the first double-click only gave the list the cursor)");
     expect(await inPage<string[]>("window.posted")).toEqual(["action/1", "action/1"]);
     expect(await inPage<string>("document.getElementById('P1').style.display")).toBe("none");
   });
 
   test("a double-click that changed the popup is not made again", async () => {
-    await open();
+    await open({ realListWait: true });
     expect(await act({ do: "dblclick", id: "wnd[1]/usr/lbl[4,6]" })).toBe("double-clicked wnd[1]/usr/lbl[4,6]");
     expect(await inPage<string[]>("window.posted")).toEqual(["action/1"]);
     expect(await fullView()).toContain("wnd[1]/usr/lbl[4,7]  label  marked");
