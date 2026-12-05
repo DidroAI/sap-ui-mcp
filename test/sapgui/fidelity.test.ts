@@ -11,7 +11,7 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { forAgent, fullView, GREYED_BUTTON } from "../../src/sapgui/format.js";
+import { forAgent, fullView, GREYED_BUTTON, HTML_UNREAD } from "../../src/sapgui/format.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 
 const c = (id: string, type: string, more: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), ...more });
@@ -275,5 +275,15 @@ describe("fields with no label", () => {
     expect(s).toEqual(screen());
     expect(verdicts(s, actions)).toEqual(before);
     expect(before.map((v) => v[2])).toEqual(["navigate", "commit"]);
+  });
+});
+
+describe("HTML viewer", () => {
+  test("its line says that its content is not read, so an empty line is not taken for an empty page", () => {
+    const s = one([c("wnd[0]/shellcont/shell", "GuiShell", { sub: "HTMLViewer" }), c("wnd[0]/usr/cntlHTML/shellcont/shell", "GuiShell", { sub: "HTMLViewer" })]);
+    expect(line(fullView(s), "wnd[0]/shellcont/shell")).toBe(`wnd[0]/shellcont/shell  html-viewer  ${HTML_UNREAD}`);
+    const view = compact(fullView(forAgent(s)));
+    expect(view).toContain(`shellcont/shell  html-viewer  ${HTML_UNREAD}`);
+    expect(view).toContain(`cntlHTML/shell  html-viewer  ${HTML_UNREAD}`);
   });
 });

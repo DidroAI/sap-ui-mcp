@@ -34,6 +34,9 @@ const SKIP = new Set([
 /** A button SAP shows greyed out: the Web GUI reader's words (webgui/page.ts), so that both views say it alike. */
 export const GREYED_BUTTON = "(greyed out: SAP does not offer it now)";
 
+/** An HTML viewer's line: what it shows is not in the view. */
+export const HTML_UNREAD = "(its content cannot be read through SAP GUI scripting)";
+
 const BLANK = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+";
 const EDGES = new RegExp(`^${BLANK}|${BLANK}$`, "g");
 
@@ -85,7 +88,8 @@ function shellLines(c: Control): string[] {
     e.lines.forEach((line, i) => out.push(`  line ${e.first + i}: ${String(line).replace(/\n/g, " ")}`));
     if (e.lineCount > to) out.push(`  ... ${e.lineCount - to} more lines (shown: ${from} to ${to}; scroll for the others)`);
   } else if (c.sub === "HTMLViewer") {
-    out.push(`${c.id}  html-viewer`);
+    // SAP GUI scripting gives no way into the page (ME23N's help pane): said, so that an empty line is not read as an empty page.
+    out.push(`${c.id}  html-viewer  ${HTML_UNREAD}`);
   } else {
     out.push(`${c.id}  shell ${c.sub ?? ""}`);
   }
