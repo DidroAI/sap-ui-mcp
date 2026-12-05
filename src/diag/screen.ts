@@ -276,6 +276,8 @@ export interface DiagTableRow {
 }
 
 export interface DiagTable extends DiagArea {
+  /** In a subscreen that scrolls on its own (XD01's taxes, on its billing tab): as DiagElement.scroll. */
+  scroll?: DiagElementScroll;
   name: string;
   program: string;
   title: string;

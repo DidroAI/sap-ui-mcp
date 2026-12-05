@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { DiagDecoder } from "../../src/diag/decoder.js";
-import { areaLevel, areaName, elem, elementList, END, message, RESET, screenHead, scrollState, windowStart } from "./build.js";
+import { areaLevel, areaName, elem, elementList, END, message, RESET, screenHead, scrollState, tableControl, windowStart } from "./build.js";
 
 const page = (first: number, update: boolean, rows = 14) =>
   message([
@@ -47,5 +47,14 @@ describe("an element of a subscreen that scrolls on its own", () => {
     const d = new DiagDecoder();
     d.push(1, message([...screenHead({ tcode: "XD01", program: "SAPMF02D", dynpro: "7000", title: "T" }), RESET, elementList(elem.field(2, 22, "", { width: 20 }), elem.name(2, 22, "RF02D-KUNNR")), END]));
     expect(find(d, "RF02D-KUNNR")?.scroll).toBeUndefined();
+  });
+  test("a table control in it carries the subscreen's too (XD01's taxes on its billing tab), not its own lines", () => {
+    const table = tableControl({ program: "SAPMF02D", name: "TCTRL_STEUERN", title: "", columns: [{ name: "KNVI-ALAND", title: "Country", width: 3 }, { name: "KNVI-TAXKD", title: "Tax classification", width: 1 }], rows: [{ values: ["AR", ""] }, { values: ["DE", ""] }], total: 8 });
+    const d = new DiagDecoder();
+    d.push(1, message([...screenHead({ tcode: "XD01", program: "SAPMF02D", dynpro: "7000", title: "T" }), RESET, areaLevel(3, 4, 0, 90, 6), areaName("BILLING", "SAPMF02D", "7350"), scrollState(14, 90, 2, 0, 6, 90), areaLevel(5, 10, 1, 60, 4), areaName("TCTRL_STEUERN", "SAPMF02D", "7350"), ...table, END]));
+    const t = d.screen()?.windows[0]?.tables[0];
+    expect(t?.scroll).toEqual({ top: 4, bottom: 10, left: 0, right: 90, by: 2, rows: 14 });
+    // Its row: 4 + 10 - 2.
+    expect(t?.row).toBe(12);
   });
 });

@@ -266,7 +266,7 @@ export class ClassicState {
       if (l.height) bottom = Math.min(bottom, row + l.height);
       if (l.width) right = Math.min(right, col + l.width);
       // The innermost area that scrolls on its own and is taller than it shows.
-      if (l.firstRow !== undefined && l.height && (l.rows ?? 0) > l.height) scroll = { top: row, bottom: row + l.height, left: col, right: col + (l.width || 0), by: l.firstRow, rows: l.rows as number };
+      if (l.kind !== "table" && l.kind !== "control" && l.firstRow !== undefined && l.height && (l.rows ?? 0) > l.height) scroll = { top: row, bottom: row + l.height, left: col, right: col + (l.width || 0), by: l.firstRow, rows: l.rows as number };
       row -= l.firstRow ?? 0;
       col -= l.firstCol ?? 0;
     }
@@ -1296,7 +1296,7 @@ export class ClassicState {
       this.build = undefined;
       return;
     }
-    const table: DiagTable = { name: clean(decode(v.subarray(100, 130), false)).trim() || (level?.name ?? ""), program: clean(decode(v.subarray(60, 100), false)).trim(), title: "", row: o.row, col: o.col, width: level?.width || u16(6), height: level?.height || u16(8), columns: [], rows: [], totalRows: u16(13), visibleRows: u16(15), path: this.names().slice(0, -1) };
+    const table: DiagTable = { name: clean(decode(v.subarray(100, 130), false)).trim() || (level?.name ?? ""), program: clean(decode(v.subarray(60, 100), false)).trim(), title: "", row: o.row, col: o.col, width: level?.width || u16(6), height: level?.height || u16(8), columns: [], rows: [], totalRows: u16(13), visibleRows: u16(15), path: this.names().slice(0, -1) , ...(o.scroll ? { scroll: o.scroll } : {}) };
     const orderAt = u16(17) || 131;
     const widthsAt = u16(29) || orderAt + 2 * count + 2 * (count + 2);
     // A table without a title (ME23N's items) has 0 at 48: its column titles start right after the widths.

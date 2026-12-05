@@ -174,3 +174,43 @@ describe("scroll screen over such a subscreen", () => {
     expect(sent(f)).not.toContain("type");
   });
 });
+
+describe("a table control in such a subscreen (XD01's taxes, on its billing tab)", () => {
+  // The tab shows rows 7 to 18; the table's lines are rows 21 to 26 with nothing scrolled: under its bottom.
+  const sc = { top: 7, bottom: 19, left: 0, right: 148, by: 0, rows: 26 };
+  const BILL = ["SUBTAB", "BILLING:SAPMF02D:7350"];
+  const table = {
+    name: "TCTRL_STEUERN",
+    program: "SAPMF02D",
+    title: "",
+    row: 20,
+    col: 1,
+    width: 80,
+    height: 8,
+    scroll: sc,
+    columns: [
+      { index: 0, position: 0, name: "KNVI-ALAND", title: "Country", width: 3, col: 2, visible: true },
+      { index: 1, position: 1, name: "KNVI-TAXKD", title: "Tax classification", width: 1, col: 60, visible: true },
+    ],
+    rows: ["AR", "CN", "DE", "FR", "GB", "HK"].map((c, i) => ({ index: i, row: 21 + i, empty: false, cells: [{ column: 0, text: c, kind: "field", input: false, hidden: false }, { column: 1, text: "", kind: "field", input: true, hidden: false }] })),
+    totalRows: 8,
+    visibleRows: 6,
+    path: BILL,
+  };
+  const w = {
+    ...win(0),
+    elements: [{ kind: "field", name: "KNVV-KTGRD", text: "", row: 17, col: 21, width: 2, input: true, hidden: false, path: BILL, etype: 130, scroll: sc }],
+    tables: [table],
+  } as unknown as DiagWindow;
+  const s = { ...scr(0), windows: [w] } as DiagScreen;
+  test("a cell under the subscreen's bottom: the wheel brings its line up, the click at the row that brings", () => {
+    const a = { do: "set", id: "KNVI-TAXKD[2]", value: "1" };
+    const p = planPlain(s, a, resolveTarget(s, a), geo);
+    expect(p.steps.map((x) => x.do)).toEqual(["wheel", "wheel", "set"]);
+    // Row 23: two notches (6 rows), row 17.
+    expect(notches(p)).toEqual([Math.ceil(14 / WHEEL_ROWS) + 1, -2]);
+    expect(p.steps[2]).toMatchObject({ y: y(17) });
+    // The wheel turns right of the table, never over it.
+    expect((p.steps[0] as { x: number }).x).toBeGreaterThan(cellPoint(AREA, { rows: 20, cols: 156 }, 0, 82, 1, CELLS)[0]);
+  });
+});

@@ -889,8 +889,11 @@ export function scrolledOutRefusal(w: DiagWindow, e: DiagElement | undefined, wh
   return `${what} is in a part of the screen that SAP GUI has scrolled out of view, where a click lands elsewhere: nothing was done. Scroll it ${down ? "down" : "up"} ({"do":"scroll","id":"screen","to":"${down ? "next" : "prev"}"}), send Enter, then act on it.`;
 }
 
+/** What scrollerPlace needs of an element, or of a table cell (its row, column and width; the table's path and scroll). */
+export type Placed = Pick<DiagElement, "row" | "col" | "width" | "path" | "scroll">;
+
 /** scrollerPlace for a target on SAP GUI's main window area: undefined too when the row it comes to is not on show in the window. */
-function onShow(x: { window: DiagWindow; element: DiagElement }, g: Geometry, sure = false): ReturnType<typeof scrollerPlace> {
+function onShow(x: { window: DiagWindow; element: Placed }, g: Geometry, sure = false): ReturnType<typeof scrollerPlace> {
   const p = scrollerPlace(x.window, x.element, g);
   if (!p || (sure && !p.sure)) return undefined;
   const shown = p.row - scrolledRows(x.window);
@@ -913,7 +916,7 @@ export const WHEEL_ROWS = 3;
  * brought by the wheel down to within two rows of that end is not sure: a set checks its caret on the row and
  * types nothing when it is wrong, a click (a box, a dropdown) cannot check, so it is not made there.
  */
-export function scrollerPlace(w: DiagWindow, e: DiagElement, g: Geometry): { steps: Step[]; row: number; down: number; sure: boolean } | undefined {
+export function scrollerPlace(w: DiagWindow, e: Placed, g: Geometry): { steps: Step[]; row: number; down: number; sure: boolean } | undefined {
   const sc = e.scroll;
   if (!sc) return undefined;
   const h = sc.bottom - sc.top;
@@ -929,7 +932,9 @@ export function scrollerPlace(w: DiagWindow, e: DiagElement, g: Geometry): { ste
   // now, the wheel goes to the subscreen, never into a dropdown or a table of it.
   const key = e.path.join(">");
   const mine = w.elements.filter((o) => o.path.join(">") === key);
-  const busy = (c: number) => mine.some((o) => c >= o.col - 1 && c <= o.col + Math.max(1, o.width) + 1);
+  // A table there takes the wheel for its own rows: never over one.
+  const tables = w.tables.filter((t) => t.path.join(">") === key || t.scroll);
+  const busy = (c: number) => mine.some((o) => c >= o.col - 1 && c <= o.col + Math.max(1, o.width) + 1) || tables.some((t) => c >= t.col - 1 && c <= t.col + t.width + 1);
   let col = -1;
   for (let c = (sc.right > sc.left ? sc.right : w.size.cols) - 3; c > sc.left; c--)
     if (!busy(c)) {
@@ -1291,13 +1296,17 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       if (x.kind === "cell" && !x.input && (x.cellKind ?? "field") === "field")
         throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${table && x.index !== undefined && x.column !== undefined ? kinColumn(table, x.index, x.column) + closedLines(s, table, x.column) : ""}`);
       // A field of a subscreen that scrolls on its own: the wheel brings it where its row is known, then the click.
-      const place = x.kind === "element" ? onShow(x, g) : undefined;
-      if (place && x.kind === "element") {
+      // A cell of a table in such a subscreen (XD01's taxes on its billing tab) likewise.
+      const placed: Placed | undefined = x.kind === "element" ? x.element : table?.scroll ? { row: x.row, col: x.col, width: x.width, path: table.path, scroll: table.scroll } : undefined;
+      const place = placed ? onShow({ window: x.window, element: placed }, g) : undefined;
+      if (place && placed) {
         const single = oneLine(String(action.value ?? ""));
-        const [px, py] = g.at(x.window, place.row, x.col, x.element.width);
+        const [px, py] = g.at(x.window, place.row, x.col, placed.width);
         const half = Math.floor(g.cells.cw / 2);
-        const row = x.window.elements.some((e) => e !== x.element && e.kind === "dropdown" && !e.hidden && e.row === x.row && e.path.join(">") === x.element.path.join(">"));
-        const w = Math.max(1, x.element.width);
+        const row =
+          x.window.elements.some((e) => e !== placed && e.kind === "dropdown" && !e.hidden && e.row === x.row && e.path.join(">") === placed.path.join(">")) ||
+          (!!table && table.rows.some((r) => r.row === x.row && table.columns.some((c) => c.visible && r.cells[c.index]?.kind === "dropdown")));
+        const w = Math.max(1, placed.width);
         const slack = Math.round(g.cells.cw * 1.5);
         const edges = row ? { left: g.at(x.window, place.row, x.col, 1)[0] - half - slack, right: g.at(x.window, place.row, x.col + w - 1, 1)[0] + half + slack } : {};
         return {
