@@ -119,3 +119,46 @@ describe("compact size: tokenizers, the shell bar, app component prefixes", () =
     expect(ui5Look({ compact: false })).toContain(`id=${a0.getId()}`);
   });
 });
+
+describe("a responsive table's columns: the ones drawn, the ones under each row, none drawn nowhere", () => {
+  // Business Partner and City drawn; Street popped in under each row; Role neither drawn nor popped in (hiddenInPopin).
+  const col = (id: string, title: string, how: "shown" | "popin" | "hidden") => ({
+    getId: () => `app--${id}`,
+    getVisible: () => true,
+    getHeader: () => ({ getText: () => title }),
+    isHidden: () => how !== "shown",
+    isPopin: () => how === "popin",
+  });
+  const cols = [col("BP", "Business Partner", "shown"), col("Street", "Street", "popin"), col("City", "City", "shown"), col("Role", "Role", "hidden")];
+  const cell = (t: string) => ({ getDomRef: () => Object.assign(new FakeEl(`c-${t}`, "input"), { value: t, type: "text" }) });
+  const page = (rows: string[][]) => {
+    const table = new FakeControl({ type: "sap.m.Table", id: "app--table", isA: ["sap.m.Table", "sap.m.ListBase"], props: { text: "" }, methods: { getColumns: () => cols, getMode: () => "None", getItems: () => items } as never });
+    const items = rows.map(
+      (r, i) => new FakeControl({ type: "sap.m.ColumnListItem", id: `app--table-row${i}`, isA: ["sap.m.ColumnListItem", "sap.m.ListItemBase"], parent: table, methods: { getCells: () => r.map(cell), getType: () => "Inactive" } as never }),
+    );
+    installPage([table, ...items]);
+  };
+  test("an empty table lists the drawn columns, and the pop-in ones as such (audit: Street and Role on an empty table)", () => {
+    page([]);
+    expect(ui5Look({ compact: true })).toContain("Table #table columns: Business Partner | City; under each row: Street");
+  });
+  test("a row's cells follow that order; a read by column finds the pop-in one and not the hidden one", () => {
+    page([["1000", "Main St 1", "Berlin", "Customer"]]);
+    expect(ui5Look({ compact: true })).toContain("row: 1000 | Berlin | Main St 1");
+    const r = ui5Look({ compact: true, id: "table", cols: ["Street", "Role"] });
+    expect(r).toContain('NOTE no column "role"; the columns are: Business Partner | City | Street.');
+    expect(r).toContain("row 0 #table-row0: Main St 1");
+  });
+});
+
+describe("a table's search field is in the compact view", () => {
+  test("empty, with UI5's own placeholder on its input", () => {
+    const sf = new FakeControl({ type: "sap.m.SearchField", id: "app--Table::Toolbar::SearchField", isA: ["sap.m.SearchField"], props: { value: "" }, handlers: { search: ["onSearch"] } });
+    const inp = new FakeEl("app--Table::Toolbar::SearchField-I", "input");
+    inp.setAttribute("placeholder", "Search");
+    (sf.dom as FakeEl).querySelector = (() => inp) as never;
+    installPage([sf]);
+    expect(ui5Look({ compact: true })).toContain('SearchField #SearchField placeholder="Search"');
+    expect(ui5Control({ handle: "SearchField", op: "facts" }).facts).toMatchObject({ search: true, searchHandlers: ["onSearch"] });
+  });
+});

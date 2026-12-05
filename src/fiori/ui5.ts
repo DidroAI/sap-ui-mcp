@@ -381,10 +381,35 @@ export function ui5Look(opts: Ui5LookOptions): string {
    * The cells of a table row, one per column the header shows: a responsive table's row holds a cell for
    * each column, also for one that is hidden (live 2026-11-23: 11 cells under 10 titles, every value shifted).
    */
+  /**
+   * The columns of a responsive table in the order a row's line gives its cells: the ones drawn in the header, then
+   * the ones UI5 moved under each row (pop-in, Column.isPopin()). A column too wide for the screen that UI5 does not
+   * pop in (Column.isHidden(), hiddenInPopin) is drawn nowhere: left out (audit 2026-12-04: Street and Role listed
+   * on an empty table that showed 4 columns). Indexes are those of getColumns(), which a row's cells follow.
+   */
+  const mColumns = (tbl: C): { i: number; col: C; popin: boolean }[] => {
+    const out: { i: number; col: C; popin: boolean }[] = [];
+    (tbl?.getColumns?.() ?? []).forEach((col: C, i: number) => {
+      if (col.getVisible?.() === false) return;
+      let hidden = false;
+      let popin = false;
+      try {
+        hidden = col.isHidden?.() === true;
+        popin = hidden && col.isPopin?.() === true;
+      } catch {
+        hidden = false;
+      }
+      if (!hidden || popin) out.push({ i, col, popin });
+    });
+    return [...out.filter((x) => !x.popin), ...out.filter((x) => x.popin)];
+  };
+  const mTitle = (x: C) => norm(x.getHeader?.()?.getText?.() ?? x.getHeader?.()?.getDomRef?.()?.innerText ?? "");
   const rowCells = (c: C): C[] | null => {
     if (isA(c, "sap.m.ColumnListItem")) {
-      const cols: C[] = c.getParent?.()?.getColumns?.() ?? [];
-      return (c.getCells?.() ?? []).filter((_x: C, i: number) => !cols[i] || cols[i].getVisible?.() !== false);
+      const tbl = c.getParent?.();
+      const cells: C[] = c.getCells?.() ?? [];
+      if (!(tbl?.getColumns?.() ?? []).length) return cells;
+      return mColumns(tbl).map((x) => cells[x.i]);
     }
     if (isA(c, "sap.ui.table.Row")) return c.getCells?.() ?? [];
     return null;
@@ -428,8 +453,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const tableHead = (c: C): string => {
     try {
       if (isA(c, "sap.m.Table")) {
-        const cols = (c.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false);
-        return cols.map((x: C) => norm(x.getHeader?.()?.getText?.() ?? x.getHeader?.()?.getDomRef?.()?.innerText ?? "")).join(" | ");
+        const cols = mColumns(c);
+        const under = cols.filter((x) => x.popin).map((x) => mTitle(x.col));
+        return `${cols.filter((x) => !x.popin).map((x) => mTitle(x.col)).join(" | ")}${under.length ? `; under each row: ${under.join(" | ")}` : ""}`;
       }
       if (isA(c, "sap.ui.table.Table")) {
         const cols = (c.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false);
@@ -647,7 +673,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (/-internalBtn$/.test(c.getId()) && isA(c.getParent?.(), "sap.m.MenuButton") && (pr.text || pr.tooltip || c.getParent().getTooltip_AsString?.())) return;
         // Column headers are on the table's line already.
         if (el.closest("th, .sapMListTblHeaderCell, .sapUiTableColHdrCnt") && !isA(c, "sap.m.CheckBox") && !isA(c, "sap.m.Button")) return;
-        const field = isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox") || isA(c, "sap.m.Switch") || isA(c, "sap.m.DynamicDateRange");
+        // A search field is a field: empty, with its placeholder from UI5's texts, it has no property to show
+        // (audit 2026-12-04: a table's search on 5 apps was in the full view only).
+        const field = isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox") || isA(c, "sap.m.Switch") || isA(c, "sap.m.DynamicDateRange") || isA(c, "sap.m.SearchField");
         // A field inside a field (DynamicDateRange's input, a SmartField's inner input) is the same field.
         if (field) {
           let outer = false;
@@ -687,6 +715,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
           .filter(([k]) => k !== "tooltip")
           .map(([, v]) => String(v));
         if (others.some((v) => v && tip.includes(v)) || (others.length > 0 && tip.length > 60)) delete shownProps.tooltip;
+      }
+      // A search field's placeholder from UI5's own texts ("Search") is on its input only.
+      if (shownProps.placeholder === undefined && shownProps.value === undefined && isA(c, "sap.m.SearchField")) {
+        const ph = norm((el.querySelector("input") as HTMLInputElement | null)?.getAttribute?.("placeholder") ?? "");
+        if (ph) shownProps.placeholder = ph;
       }
       // A field whose value is not a text property (a date range): what its input shows.
       if (shownProps.value === undefined && isA(c, "sap.m.DynamicDateRange")) {
@@ -783,16 +816,15 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const notes: string[] = [];
     // The columns: their titles, and which cells of a row they are.
     let titles: string[] = [];
-    if (responsive || grid) {
-      const all: C[] = (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false);
-      titles = all.map((x: C) => norm(responsive ? (x.getHeader?.()?.getText?.() ?? x.getHeader?.()?.getDomRef?.()?.innerText ?? "") : (x.getLabel?.()?.getText?.() ?? x.getMultiLabels?.()?.[0]?.getText?.() ?? "")));
-    }
+    // The columns of a responsive table in its rows' order (mColumns); a grid table's visible ones.
+    const tableCols: C[] = responsive ? mColumns(t).map((x) => x.col) : grid ? (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false) : [];
+    titles = tableCols.map((x: C) => (responsive ? mTitle(x) : norm(x.getLabel?.()?.getText?.() ?? x.getMultiLabels?.()?.[0]?.getText?.() ?? "")));
     let keep = titles.map((_x, i) => i);
     if (opts.cols?.length) {
       if (!titles.length) notes.push(`NOTE ${short(typeName(t))} #${handleOf(t.getId())} has no columns: "cols" was not used.`);
       else {
         const want = opts.cols.map((x) => norm(x).toLowerCase()).filter(Boolean);
-        const colIds: string[] = (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false).map((x: C) => String(x.getId?.() ?? "").toLowerCase());
+        const colIds: string[] = tableCols.map((x: C) => String(x.getId?.() ?? "").toLowerCase());
         const hit = (w: string) => titles.findIndex((x, i) => x.toLowerCase() === w || colIds[i]?.endsWith(`-${w}`) || colIds[i]?.endsWith(`::${w}`) || colIds[i]?.endsWith(`--${w}`));
         const found = want.map(hit);
         const missing = want.filter((_w, i) => (found[i] ?? -1) < 0);
