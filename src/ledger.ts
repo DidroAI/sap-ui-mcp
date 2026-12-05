@@ -1,0 +1,237 @@
+/**
+ * The ledger: one JSON line per action sent to SAP or refused by the guard,
+ * in a local file per day. What an agent, a replay or a script did, as you,
+ * in which system, and what SAP answered: under SAP_WRITE=off it also shows
+ * which writes were left for you (the refusals).
+ *
+ * Every action reaches SAP through a driver's `act`, so the registry hands
+ * each driver to `watch` (core/registry.ts), which wraps `act`: the server's
+ * tools, replays, workflows and SDK scripts are covered alike, and so is an
+ * action the server sends itself (the /n that leaves a refused transaction).
+ * Refusals never reach a driver: the guard's three places say them here
+ * (`refusedOn`). The status bar after an action is taken from the next screen
+ * read, which every caller makes right after acting: the ledger reads nothing
+ * from SAP itself.
+ *
+ * Local only, never sent anywhere. It holds typed values, as a recording
+ * does; SAP_LEDGER=off turns it off. Writing never fails an action: a ledger
+ * that cannot be written says so once on stderr.
+ */
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { NormalizedAction } from "./core/action.js";
+import type { Action, Assessment, Driver, SessionInfo } from "./core/types.js";
+import { parseScreen } from "./record/screen.js";
+
+export type LedgerVia = "mcp" | "replay" | "sdk";
+
+export interface LedgerEntry {
+  at: string;
+  via: LedgerVia;
+  /** The MCP client that asked ("Claude Code"), when known. */
+  agent?: string;
+  outcome: "ran" | "failed" | "refused";
+  session: string;
+  surface: string;
+  system?: string;
+  client?: string;
+  user?: string;
+  transaction?: string;
+  action: Record<string, unknown>;
+  /** The guard's rating, when it rated this action: "commit" may write. */
+  risk?: string;
+  /** What the driver said it did, why it failed, or why the guard refused. */
+  note?: string;
+  /** SAP's status bar after the action. */
+  status?: { type?: string; text: string };
+  ms?: number;
+}
+
+const MAX_TEXT = 300;
+const cut = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s);
+
+/** The action as written: its fields, long texts cut. */
+function actionOf(a: Action): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(a)) if (v !== undefined) out[k] = typeof v === "string" ? cut(v) : v;
+  return out;
+}
+
+/** Where the ledger goes by default: the user's local state, per platform. */
+export function defaultLedgerDir(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
+  if (platform === "win32") return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "sap-ui-automation", "ledger");
+  if (platform === "darwin") return join(home, "Library", "Logs", "sap-ui-automation", "ledger");
+  return join(env.XDG_STATE_HOME || join(home, ".local", "state"), "sap-ui-automation", "ledger");
+}
+
+const WATCHED = Symbol("ledger");
+type Watched = Driver & { [WATCHED]?: Ledger };
+
+export class Ledger {
+  /** The MCP client's name, asked when an entry is written (it is known only after the client says it). */
+  agent: (() => string) | undefined;
+  private warned = false;
+
+  constructor(
+    readonly dir: string,
+    readonly via: LedgerVia,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /** Today's file. */
+  file(at: Date = this.now()): string {
+    return join(this.dir, `${at.toISOString().slice(0, 10)}.jsonl`);
+  }
+
+  write(e: Omit<LedgerEntry, "at" | "via" | "agent">): void {
+    const at = this.now();
+    const agent = this.agent?.();
+    const entry: LedgerEntry = { at: at.toISOString(), via: this.via, ...(agent ? { agent } : {}), ...e };
+    try {
+      mkdirSync(this.dir, { recursive: true });
+      appendFileSync(this.file(at), `${JSON.stringify(entry)}\n`);
+    } catch (err) {
+      if (!this.warned) process.stderr.write(`sap-ui-automation: the ledger could not be written to ${this.dir}: ${(err as Error).message}. Set SAP_LEDGER_DIR to a folder you can write, or SAP_LEDGER=off.\n`);
+      this.warned = true;
+    }
+  }
+
+  /** An action the guard refused on this session. */
+  refused(info: SessionInfo, action: Action, reason: string, risk?: string): void {
+    this.write({ outcome: "refused", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), note: cut(reason) });
+  }
+
+  /**
+   * Wraps the driver's `act` (and `assess`, for the rating of the action that follows) so that each action is written.
+   * An entry waits for the next screen read for its status bar; the next act, a close or 2 s write it without one.
+   */
+  watch(d: Driver): Driver {
+    const w = d as Watched;
+    if (w[WATCHED]) return d;
+    w[WATCHED] = this;
+    const act = d.act.bind(d);
+    const assess = d.assess.bind(d);
+    const look = d.look.bind(d);
+    const close = d.close.bind(d);
+    let rated: { key: string; risk: string } | undefined;
+    let pending: { entry: Omit<LedgerEntry, "at" | "via" | "agent">; timer: ReturnType<typeof setTimeout> } | undefined;
+    const flush = (status?: LedgerEntry["status"]) => {
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      const { entry } = pending;
+      pending = undefined;
+      this.write(status ? { ...entry, status } : entry);
+    };
+    d.assess = async (action: Action): Promise<Assessment> => {
+      const a = await assess(action);
+      rated = { key: JSON.stringify(action), risk: a.risk };
+      return a;
+    };
+    d.act = async (action: Action): Promise<string> => {
+      flush();
+      const risk = rated?.key === JSON.stringify(action) ? rated.risk : undefined;
+      rated = undefined;
+      const t0 = Date.now();
+      const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}) };
+      try {
+        const note = await act(action);
+        pending = { entry: { outcome: "ran", ...base, note: cut(note), ms: Date.now() - t0 }, timer: setTimeout(() => flush(), 2000) };
+        pending.timer.unref?.();
+        return note;
+      } catch (e) {
+        this.write({ outcome: "failed", ...base, note: cut((e as Error).message ?? String(e)), ms: Date.now() - t0 });
+        throw e;
+      }
+    };
+    d.look = async (options) => {
+      const view = await look(options);
+      if (pending) {
+        const s = parseScreen(view).status;
+        flush(s?.text ? { ...(s.type ? { type: s.type } : {}), text: cut(s.text) } : undefined);
+      }
+      return view;
+    };
+    d.close = async () => {
+      flush();
+      return close();
+    };
+    return d;
+  }
+}
+
+/** The ledger watching this driver, if any. */
+export function ledgerOf(d: Driver): Ledger | undefined {
+  return (d as Watched)[WATCHED];
+}
+
+/** Says a refusal in the ledger of the driver it was refused on, if that driver is watched. */
+export function refusedOn(d: Driver, action: NormalizedAction | Action, reason: string, risk?: string): void {
+  ledgerOf(d)?.refused(d.info, action, reason, risk);
+}
+
+function where(info: SessionInfo) {
+  const { id, surface, system, client, user, transaction } = info;
+  return { session: id, surface, ...(system ? { system } : {}), ...(client ? { client } : {}), ...(user ? { user } : {}), ...(transaction ? { transaction } : {}) };
+}
+
+/**
+ * The ledger the environment asks for: on by default, SAP_LEDGER=off turns it off, SAP_LEDGER_DIR moves it.
+ * Undefined when off.
+ */
+export function ledgerFromEnv(via: LedgerVia, env: Record<string, string | undefined> = process.env): Ledger | undefined {
+  const mode = (env.SAP_LEDGER?.trim() || "on").toLowerCase();
+  if (mode !== "on" && mode !== "off") throw new Error(`SAP_LEDGER must be on or off (got "${env.SAP_LEDGER}")`);
+  if (mode === "off") return undefined;
+  return new Ledger(env.SAP_LEDGER_DIR?.trim() || defaultLedgerDir(env), via);
+}
+
+export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--json] [--path]
+                                what was sent to SAP or refused, one line each (today by default): when, ran / failed /
+                                refused, system, transaction, the action, SAP's status bar after it. --json: the lines as
+                                written; --path: where the ledger is. SAP_LEDGER=off turns it off, SAP_LEDGER_DIR moves it`;
+
+/** One entry as a line a person reads. */
+export function ledgerLine(e: LedgerEntry): string {
+  const a = e.action;
+  const what = [a.do, a.id, a.key, a.value !== undefined ? JSON.stringify(a.value) : undefined, a.app]
+    .filter((x) => x !== undefined && x !== "")
+    .map(String)
+    .join(" ");
+  const where = [e.system && `${e.system}${e.client ? `/${e.client}` : ""}`, e.transaction].filter(Boolean).join(" ");
+  const tail = e.outcome === "ran" ? (e.status ? `→ ${e.status.type ? `${e.status.type}: ` : ""}${e.status.text}` : "") : `→ ${e.note ?? ""}`;
+  return [e.at.replace("T", " ").slice(0, 19), e.outcome.padEnd(7), where, `${what}${e.risk === "commit" ? " (may write)" : ""}`, tail, `· ${e.agent ?? e.via}`].filter(Boolean).join("  ");
+}
+
+/** `sap-ui-automation ledger`: prints a day of the ledger. */
+export async function ledgerCommand(argv: string[], env: Record<string, string | undefined> = process.env, out: (s: string) => void = console.log): Promise<number> {
+  const dir = env.SAP_LEDGER_DIR?.trim() || defaultLedgerDir(env);
+  const unknown = argv.filter((a, n) => a.startsWith("-") && !["--day", "--json", "--path"].includes(a) && argv[n - 1] !== "--day");
+  if (unknown.length) throw new Error(`Unknown option ${unknown[0]}: use --day YYYY-MM-DD, --json or --path.`);
+  if (argv.includes("--path")) return out(dir), 0;
+  const i = argv.indexOf("--day");
+  const day = i >= 0 ? argv[i + 1] : new Date().toISOString().slice(0, 10);
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`--day takes a date as YYYY-MM-DD (got ${day ?? "nothing"}).`);
+  const file = join(dir, `${day}.jsonl`);
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    const off = (env.SAP_LEDGER ?? "").trim().toLowerCase() === "off";
+    out(`Nothing in the ledger for ${day} (${file}).${off ? " SAP_LEDGER=off: nothing is written." : ""}`);
+    return 0;
+  }
+  for (const raw of text.split("\n")) {
+    if (!raw.trim()) continue;
+    if (argv.includes("--json")) {
+      out(raw);
+      continue;
+    }
+    try {
+      out(ledgerLine(JSON.parse(raw) as LedgerEntry));
+    } catch {
+      out(`(a line that is not JSON: ${raw.slice(0, 80)})`);
+    }
+  }
+  return 0;
+}

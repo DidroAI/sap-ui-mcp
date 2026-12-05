@@ -26,6 +26,7 @@ import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
 import { extensionMode, headlessLogon, wantInspect } from "../browser/chrome.js";
+import type { Ledger } from "../ledger.js";
 import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock, userTag } from "./local.js";
 
 export { DaemonUnreachable, type Env, underLock };
@@ -79,6 +80,8 @@ export const SETTINGS = [
   "SAP_FIORI_URL",
   "SAP_FIORI_WAIT",
   "SAP_GUI_METHOD",
+  "SAP_LEDGER",
+  "SAP_LEDGER_DIR",
   "SAP_RECORD",
   "SAP_RECORD_DIR",
   "SAP_START_URL",
@@ -160,6 +163,8 @@ export interface DaemonStatus {
 }
 
 export interface DaemonOptions {
+  /** The local ledger of actions (src/ledger.ts); the CLI passes ledgerFromEnv. Default: none. */
+  ledger?: Ledger | undefined;
   address: DaemonAddress;
   /** The environment of the call that started it: its SAP_* settings are the daemon's for its whole life. */
   env: Env;
@@ -211,6 +216,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     record: recorderOptionsFromEnv(o.env, `${SERVER_NAME} ${SERVER_VERSION} (cli)`, o.cwd),
     ...(systems ? { systems: systems(o.env) } : {}),
     logon: headlessLogon(o.env),
+    ledger: o.ledger,
     // Each screen goes to a file the agent opens when it needs it: whole, never "as listed before".
     hints: false,
   });

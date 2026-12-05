@@ -20,6 +20,7 @@
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
+import { ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
@@ -182,7 +183,9 @@ async function surfacesOf(o: ConnectOptions): Promise<{ surfaces: Surface[]; our
 export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   const policy = policyOf(options);
   const { surfaces, ours } = await surfacesOf(options);
-  const registry = new Registry(surfaces, policy);
+  // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
+  const ledger = ours ? ledgerFromEnv("sdk", options.env ?? process.env) : undefined;
+  const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const { sessions, errors } = await registry.discover();
   const wanted = options.surface ? ([] as SurfaceName[]).concat(options.surface) : SURFACES;
   const [sys, cl] = (options.system ?? "").toUpperCase().split("/");
@@ -391,11 +394,19 @@ export class Sap {
     }
     this.driverInfo = info;
     const here = sessionRefusal(this.policy, info);
-    if (here && !leavesTransaction(this.policy, action)) throw new Refused(`this session is in a transaction scripts may not work in: ${here}`);
+    if (here && !leavesTransaction(this.policy, action)) {
+      const why = `this session is in a transaction scripts may not work in: ${here}`;
+      refusedOn(driver, action, why);
+      throw new Refused(why);
+    }
     if (action.do === "open" && info.surface !== "fiori") throw new ActionError('open works in a Fiori launchpad tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     const assessment = rated ?? (await driver.assess(action));
-    this.allowed(action, assessment);
+    const verdict = decide(this.policy, action, assessment);
+    if (!verdict.run) {
+      refusedOn(driver, action, verdict.refused, assessment.risk);
+      throw new Refused(`${actionText(action)}: ${verdict.refused}`);
+    }
     const t0 = Date.now();
     // Nothing may wait for SAP between the judgement and the act (the recorder's read waits): the screen is read again
     // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
@@ -524,12 +535,6 @@ export class Sap {
     if (d?.kind !== "pass" || !d.action) return false;
     await this.act(d.action);
     return true;
-  }
-
-  /** The guard on one assessed action: returns when it may run, throws `Refused` when not. */
-  private allowed(action: NormalizedAction, assessment: Assessment): void {
-    const verdict = decide(this.policy, action, assessment);
-    if (!verdict.run) throw new Refused(`${actionText(action)}: ${verdict.refused}`);
   }
 
   /** Types a command into the command field: "/nVA03", "/n", "/11". */

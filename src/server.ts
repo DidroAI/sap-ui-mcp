@@ -27,6 +27,7 @@ import { ActionError, type Driver, type LookOptions, type SessionInfo, type Surf
 import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
+import { type Ledger, refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
 import { registerRecordTools } from "./record/tools.js";
 import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
@@ -203,6 +204,8 @@ export interface ServerOptions {
   view?: ViewMode;
   /** Where recordings go and whether every session is recorded; default: from SAP_RECORD_DIR and SAP_RECORD. */
   record?: RecorderOptions;
+  /** Writes each action and refusal to the local ledger (src/ledger.ts); the entry points pass ledgerFromEnv. Default: none. */
+  ledger?: Ledger | undefined;
   /**
    * Ends each answer of an action that ran with the SDK line that repeats it.
    * Default (undefined): only while a recording is on, where the agent is
@@ -319,8 +322,8 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, hints = true, pollMs }: ServerOptions) {
-  const registry = new Registry(surfaces, policy);
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, hints = true, pollMs }: ServerOptions) {
+  const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const views = new Views(view, hints);
   const recordOpts = record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`);
   const recorder = new Recorder(pollMs !== undefined && recordOpts.pollMs === undefined ? { ...recordOpts, pollMs } : recordOpts);
@@ -335,6 +338,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
     { instructions: instructions(policy, !!systems, logon) });
   // The extension's side panel learns who the agent is once the client said its name.
   const agent = () => agentName(server.server.getClientVersion());
+  if (ledger) ledger.agent = () => (server.server.getClientVersion() ? agent() : "");
   if (systems?.panel) {
     const tellPanel = () => systems.panel?.({ agent: server.server.getClientVersion() ? agent() : "", policy: panelPolicy(policy) });
     tellPanel();
@@ -1022,7 +1026,10 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
       } catch (e) {
         return withTurn(await failedOn(at, e), turn);
       }
-      if ("refused" in j) return withTurn(fail(`Refused: ${j.refused}`), turn);
+      if ("refused" in j) {
+        refusedOn(j.driver, action, String(j.refused));
+        return withTurn(fail(`Refused: ${j.refused}`), turn);
+      }
       if ("unsettled" in j && j.unsettled) return withTurn(fail(`Not run: ${unsettledText(j.unsettled.why, "this action", "send it again")}.\n\n${views.present(j.info.id, j.unsettled.screen)}`), turn);
       const { driver, info, assessment, verdict, screen } = j;
       // A write goes only to the screen the agent was last shown (staleWrite); before any first view there is nothing to compare.
@@ -1041,6 +1048,7 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         return withTurn(r, turn);
       }
       tell(info, action, "refused");
+      refusedOn(driver, action, verdict.refused, assessment.risk);
       return withTurn(fail(`Refused: ${verdict.refused}`), turn);
     });
   }
@@ -1156,11 +1164,13 @@ export function createServer({ policy, surfaces, view = "diff", record, code = c
         // The screen the first action is judged on: shown in the answer when it does not run.
         if (j.screen !== undefined) view = j.screen;
         if ("refused" in j) {
+          refusedOn(j.driver, s.action, String(j.refused));
           end = { why: "refused", text: `${what} was refused: ${j.refused}`, error: true, next: n + 1 };
           break;
         }
         if (!j.verdict.run) {
           tell(j.info, s.action, "refused");
+          refusedOn(j.driver, s.action, j.verdict.refused, j.assessment.risk);
           end = { why: "refused", text: `${what} was refused: ${j.verdict.refused}`, error: true, next: n + 1 };
           break;
         }

@@ -280,6 +280,31 @@ for everyone else. Tell the user about the edits and the lock. Leaving with
 screen. Discard only disposable input you entered on a clean screen or
 edits the user authorized you to discard.
 
+## The ledger
+
+Every action sent to SAP, and every action the guard refused, is one line
+in a local file: when, which agent (the MCP client's name) or `replay` or
+`sdk`, the system, client, user and transaction, the action as sent, the
+guard's rating, and SAP's status bar after it ("Standard Order 12345 has
+been saved"). Agents, replays, workflows and SDK scripts all write to it.
+
+With `SAP_WRITE=off`, the refused writes are the ones left for you: the
+agent prepares the screen, you press Save. The ledger shows what it
+prepared and what it left.
+
+```sh
+npx sap-ui-automation ledger                 # today, one line per action
+npx sap-ui-automation ledger --day 2026-12-05 --json
+```
+
+It is one file per day (`2026-12-05.jsonl`) in your local state folder
+(`ledger --path` prints it), never sent anywhere. It holds the values that
+were typed, as a recording does: treat it like the system's data.
+`SAP_LEDGER=off` turns it off and `SAP_LEDGER_DIR` moves it
+([Configuration](../reference/configuration.md#recording-and-files)). It
+records what went through this server; what you do in SAP yourself is in
+SAP's own change documents.
+
 ## What it does not catch
 
 This is a safety net, not a guarantee. A custom button whose name is on the

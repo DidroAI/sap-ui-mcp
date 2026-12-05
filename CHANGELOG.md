@@ -6,6 +6,17 @@ change the tools or the view format.
 
 ## Unreleased
 
+### Added
+
+- The ledger: a local log of every action sent to SAP and every action the
+  guard refused, one JSON line each in a file per day. It says who asked
+  (the MCP client, `replay` or `sdk`), where (system, client, user,
+  transaction), what was sent, the guard's rating, and SAP's status bar
+  after it. With `SAP_WRITE=off` the refused writes show what was left for
+  you to do. `sap-ui-automation ledger` prints a day. On by default and
+  never sent anywhere; `SAP_LEDGER=off` turns it off, `SAP_LEDGER_DIR`
+  moves it.
+
 ### Fixed
 
 - Test runner and SDK: the process environment is a ceiling for the guard.

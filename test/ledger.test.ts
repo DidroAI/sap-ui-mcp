@@ -1,0 +1,185 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { policyFromEnv } from "../src/core/guard.js";
+import { Registry } from "../src/core/registry.js";
+import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine } from "../src/ledger.js";
+import { recorderOptionsFromEnv } from "../src/record/recorder.js";
+import { createServer } from "../src/server.js";
+import { FakeSap } from "./record-fakes.js";
+
+const DAY = "2026-12-05";
+const clock = () => new Date(`${DAY}T10:00:00Z`);
+
+async function ledgerIn() {
+  const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+  const ledger = new Ledger(dir, "mcp", clock);
+  const entries = async (): Promise<LedgerEntry[]> =>
+    (await readFile(join(dir, `${DAY}.jsonl`), "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as LedgerEntry);
+  return { dir, ledger, entries };
+}
+
+async function server(write: "on" | "off") {
+  const { dir, ledger, entries } = await ledgerIn();
+  const sap = new FakeSap();
+  const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test");
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write }), surfaces: [sap], record, ledger, pollMs: 5 });
+  const client = new Client({ name: "Claude Code", version: "0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+    return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+  };
+  const act = (action: Record<string, unknown>) => call("sap_act", { action });
+  return { sap, act, call, entries, dir };
+}
+
+describe("the ledger, through the MCP server", () => {
+  test("each action that ran is one line: who, where, what, and SAP's status bar after it", async () => {
+    const s = await server("on");
+    await s.act({ do: "okcode", value: "/nZA01" });
+    await s.act({ do: "set", id: "ctxtZORD-KUNNR", value: "2200" });
+    await s.act({ do: "key", key: 0 });
+    const saved = await s.act({ do: "key", key: 11 });
+    expect(saved.error).toBe(false);
+    const e = await s.entries();
+    expect(e.map((x) => [x.outcome, x.action.do])).toEqual([
+      ["ran", "okcode"],
+      ["ran", "set"],
+      ["ran", "key"],
+      ["ran", "key"],
+    ]);
+    const save = e[3]!;
+    expect(save).toMatchObject({ via: "mcp", agent: "Claude Code", surface: "webgui", system: "ABA", client: "800", action: { do: "key", key: 11 }, risk: "commit" });
+    expect(save.status?.text).toMatch(/Order \d+ has been saved/);
+    expect(save.status?.type).toBe("S");
+    expect(e[1]!.action).toEqual({ do: "set", id: "ctxtZORD-KUNNR", value: "2200" });
+    expect(e[0]!.at).toBe(`${DAY}T10:00:00.000Z`);
+  });
+
+  test("SAP_WRITE=off: the refused save is in the ledger, with why: the write left for the user", async () => {
+    const s = await server("off");
+    await s.act({ do: "okcode", value: "/nZA01" });
+    await s.act({ do: "set", id: "ctxtZORD-KUNNR", value: "2200" });
+    await s.act({ do: "key", key: 0 });
+    expect((await s.act({ do: "key", key: 11 })).error).toBe(true);
+    const last = (await s.entries()).at(-1)!;
+    expect(last).toMatchObject({ outcome: "refused", action: { do: "key", key: 11 }, risk: "commit", transaction: "ZA01" });
+    expect(last.note).toContain("writes are off");
+    expect(s.sap.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
+  });
+
+  test("a batch: each action is a line, and the refused one too", async () => {
+    const s = await server("off");
+    // A batch stops when the screen changes (Enter leads to the overview), so it starts there.
+    await s.call("sap_act", { actions: [{ do: "okcode", value: "/nZA01" }, { do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 }] });
+    await s.call("sap_look", {});
+    const r = await s.call("sap_act", { actions: [{ do: "key", key: 11 }] });
+    expect(r.text).toContain("refused");
+    expect((await s.entries()).map((x) => `${x.outcome} ${x.action.do}`)).toEqual(["ran okcode", "ran set", "ran key", "refused key"]);
+  });
+
+  test("an action SAP could not do is a failed line with the reason", async () => {
+    const s = await server("on");
+    await s.act({ do: "okcode", value: "/nZA03" });
+    await s.act({ do: "set", id: "ctxtNOPE-FIELD", value: "1" });
+    const last = (await s.entries()).at(-1);
+    // Either the guard or the driver says no; neither runs it, and the ledger says which.
+    expect(last?.action).toMatchObject({ do: "set", id: "ctxtNOPE-FIELD" });
+    expect(["failed", "refused"]).toContain(last!.outcome);
+    expect(last!.note).toBeTruthy();
+  });
+});
+
+describe("Ledger.watch", () => {
+  test("without a screen read after it, an action is written anyway: at the next act or at close", async () => {
+    const { ledger, entries } = await ledgerIn();
+    const sap = new FakeSap();
+    const registry = new Registry([sap], policyFromEnv({}), (d) => ledger.watch(d));
+    const { driver } = await registry.session();
+    await driver.act({ do: "okcode", value: "/nZA03" });
+    expect(await entries()).toEqual([]);
+    await driver.act({ do: "okcode", value: "/n" });
+    expect((await entries()).length).toBe(1);
+    await registry.closeAll();
+    expect((await entries()).map((e) => e.action.value)).toEqual(["/nZA03", "/n"]);
+  });
+
+  test("a driver is watched once, however often it is handed over", async () => {
+    const { ledger, entries } = await ledgerIn();
+    const { driver } = await new Registry([new FakeSap()], policyFromEnv({})).session();
+    ledger.watch(driver);
+    ledger.watch(driver);
+    await driver.act({ do: "okcode", value: "/nZA03" });
+    await driver.close();
+    expect((await entries()).length).toBe(1);
+  });
+
+  test("a ledger it cannot write never fails the action", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    await writeFile(join(dir, "file"), "");
+    const ledger = new Ledger(join(dir, "file", "below"), "sdk", clock);
+    const { driver } = await new Registry([new FakeSap()], policyFromEnv({}), (d) => ledger.watch(d)).session();
+    const err = process.stderr.write;
+    const said: string[] = [];
+    process.stderr.write = ((s: string) => (said.push(s), true)) as typeof process.stderr.write;
+    try {
+      await driver.act({ do: "okcode", value: "/nZA03" });
+      await driver.close();
+    } finally {
+      process.stderr.write = err;
+    }
+    expect(said.join("")).toContain("the ledger could not be written");
+  });
+});
+
+describe("settings and reading", () => {
+  test("SAP_LEDGER: on by default, off turns it off, anything else is an error; SAP_LEDGER_DIR moves it", () => {
+    expect(ledgerFromEnv("mcp", { SAP_LEDGER_DIR: "/x" })?.dir).toBe("/x");
+    expect(ledgerFromEnv("mcp", { SAP_LEDGER: "off" })).toBeUndefined();
+    expect(() => ledgerFromEnv("mcp", { SAP_LEDGER: "yes" })).toThrow('SAP_LEDGER must be on or off (got "yes")');
+  });
+
+  test("the default folder is the user's local state, per platform", () => {
+    expect(defaultLedgerDir({ LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" }, "win32", "C:\\Users\\a")).toContain(join("sap-ui-automation", "ledger"));
+    expect(defaultLedgerDir({}, "darwin", "/Users/a")).toBe(join("/Users/a", "Library", "Logs", "sap-ui-automation", "ledger"));
+    expect(defaultLedgerDir({}, "linux", "/home/a")).toBe(join("/home/a", ".local", "state", "sap-ui-automation", "ledger"));
+    expect(defaultLedgerDir({ XDG_STATE_HOME: "/s" }, "linux", "/home/a")).toBe(join("/s", "sap-ui-automation", "ledger"));
+  });
+
+  test("ledger prints a day as lines a person reads; --json as written", async () => {
+    const s = await server("off");
+    await s.act({ do: "okcode", value: "/nZA01" });
+    await s.act({ do: "set", id: "ctxtZORD-KUNNR", value: "2200" });
+    await s.act({ do: "key", key: 0 });
+    await s.act({ do: "key", key: 11 });
+    const out: string[] = [];
+    expect(await ledgerCommand(["--day", DAY], { SAP_LEDGER_DIR: s.dir }, (l) => out.push(l))).toBe(0);
+    // The transaction is the one the action was sent from.
+    expect(out[0]).toBe(`${DAY} 10:00:00  ran      ABA/800 SMEN  okcode "/nZA01"  · Claude Code`);
+    expect(out[3]).toMatch(/^2026-12-05 10:00:00 {2}refused {2}ABA\/800 ZA01 {2}key 11 \(may write\) {2}→ .*writes are off.* · Claude Code$/);
+    const json: string[] = [];
+    await ledgerCommand(["--day", DAY, "--json"], { SAP_LEDGER_DIR: s.dir }, (l) => json.push(l));
+    expect(JSON.parse(json[0]!).action).toEqual({ do: "okcode", value: "/nZA01" });
+  });
+
+  test("ledger says when a day has nothing, and refuses an unknown option or a bad date", async () => {
+    const out: string[] = [];
+    await ledgerCommand(["--day", "2020-01-01"], { SAP_LEDGER_DIR: "/nonexistent-ledger" }, (l) => out.push(l));
+    expect(out[0]).toContain("Nothing in the ledger for 2020-01-01");
+    await expect(ledgerCommand(["--all"], {}, () => {})).rejects.toThrow("Unknown option --all");
+    await expect(ledgerCommand(["--day", "yesterday"], {}, () => {})).rejects.toThrow("--day takes a date as YYYY-MM-DD");
+  });
+
+  test("ledgerLine shows a status bar after an action that ran", () => {
+    const line = ledgerLine({ at: `${DAY}T10:00:00.000Z`, via: "sdk", outcome: "ran", session: "s", surface: "sapgui", system: "DEV", client: "100", transaction: "VA01", action: { do: "key", key: 11 }, risk: "commit", status: { type: "S", text: "Standard Order 12345 has been saved" } });
+    expect(line).toBe(`${DAY} 10:00:00  ran      DEV/100 VA01  key 11 (may write)  → S: Standard Order 12345 has been saved  · sdk`);
+  });
+});
