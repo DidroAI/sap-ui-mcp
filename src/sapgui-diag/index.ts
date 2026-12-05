@@ -1587,7 +1587,7 @@ export class DiagDriver implements Driver {
     if (action.do === "scroll" && (/^(screen|usr|wnd\[0\](\/usr)?)$/i.test(String(action.id ?? "")) || ((action.id === undefined || action.id === "") && !scrollables(s).length && (screenScrolls(active(s)) || active(s).elements.some((e) => e.scrolledOut && !e.hidden))))) {
       const wins = await this.windows(s);
       const plan = planScreenScroll(active(s), action.to, this.geometry(s, wins));
-      this.screenMoved = { step: step0, mode: this.mode, why: "wheel" };
+      if (plan.steps.length) this.screenMoved = { step: step0, mode: this.mode, why: "wheel" };
       return this.run(s, plan, wins, waitOptions(action, this.shared.env, MAX_TIMEOUT_MS), t0);
     }
     if (action.do === "scroll") {

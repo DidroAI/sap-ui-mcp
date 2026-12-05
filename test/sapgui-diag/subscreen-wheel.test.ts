@@ -1,0 +1,158 @@
+/**
+ * A subscreen that scrolls on its own (XD01's address tab, its sales area data): SAP GUI scrolls it by itself to the
+ * field with the cursor after SAP's screen, and the wheel scrolls it unknown to SAP, so the rows SAP laid it out at
+ * are not where SAP GUI shows them (MD-01, live 2026-12-05: the view said the tab's first row, SAP GUI showed it two
+ * rows down; the language dropdown "did not take" five times, the pricing procedure took no text four times). So a
+ * set, combo or click there first turns the wheel up to the subscreen's top, where its rows are SAP's with nothing
+ * scrolled, then down by whole notches for an element under its bottom, then clicks at the row that brings: the
+ * caret is still checked on that row before anything is typed.
+ */
+import { describe, expect, test } from "bun:test";
+import type { Action } from "../../src/core/types.js";
+import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/index.js";
+import { cellMetrics, cellPoint } from "../../src/sapgui-diag/geometry.js";
+import { resolveTarget } from "../../src/sapgui-diag/index.js";
+import { type Geometry, planCombo, planPlain, planScreenScroll, scrollerPlace, WHEEL_ROWS } from "../../src/sapgui-diag/plan.js";
+import { HostError } from "../../src/sapgui/host.js";
+import { fakeDriver, sent } from "./fake-driver.js";
+
+const PATH = ["SUBTAB:SAPLATAB:0100", "TABSTRIP100", "SUBSC", "ADDRESS:SAPLSZA1:0300"];
+/** The address tab: rows 4 to 15 on show, 33 rows of content. `by`: SAP's scroll position. */
+const area = (by: number) => ({ top: 4, bottom: 16, left: 0, right: 148, by, rows: 33 });
+/** An element at row `u` with nothing scrolled, as the view lays it out when SAP says the tab is scrolled by `by`. */
+const el = (by: number, e: Partial<DiagElement> & { name: string; u: number; col: number }): DiagElement => {
+  const { u, ...rest } = e;
+  const row = u - by;
+  return { kind: "field", text: "", width: 10, input: true, hidden: false, path: PATH, etype: 130, row, scroll: area(by), ...(row < 4 || row >= 16 ? { scrolledOut: true } : {}), ...rest } as DiagElement;
+};
+const win = (by: number): DiagWindow =>
+  ({
+    index: 0,
+    modal: false,
+    title: "Create Customer: General Data",
+    program: "SAPMF02D",
+    dynpro: "7000",
+    guiStatus: "",
+    guiStatusProgram: "",
+    size: { rows: 20, cols: 156 },
+    scroll: { rows: 17, cols: 148, firstRow: 0, firstCol: 0, visibleRows: 20, visibleCols: 156 },
+    menus: [],
+    toolbar: [],
+    keys: [],
+    elements: [
+      { kind: "field", name: "RF02D-KUNNR", text: "C1", row: 0, col: 16, width: 10, input: false, hidden: false, path: ["SUBKOPF:SAPMF02D:7001"], etype: 130 },
+      el(by, { kind: "dropdown", name: "SZA1_D0100-TITLE_MEDI", key: "", valueList: "T", u: 6, col: 23 }),
+      el(by, { name: "ADDR1_DATA-NAME1", u: 7, col: 23 }),
+      el(by, { name: "ADDR1_DATA-CITY1", u: 15, col: 34 }),
+      el(by, { name: "ADDR1_DATA-COUNTRY", u: 16, col: 23 }),
+      el(by, { kind: "button", name: "", text: "More fields", fcode: "$2OC", u: 17, col: 80, width: 4 }),
+      el(by, { kind: "dropdown", name: "ADDR1_DATA-LANGU", key: "EN", valueList: "L", u: 25, col: 23 }),
+      el(by, { name: "SZA1_D0100-TEL_NUMBER", u: 26, col: 23, width: 30 }),
+      el(by, { kind: "checkbox", name: "ADDR1_DATA-FLAG", u: 27, col: 2, width: 1 }),
+      el(by, { name: "ADDR1_DATA-EXTENSION2", u: 36, col: 23 }),
+    ],
+    tabstrips: [],
+    tables: [],
+    controls: [],
+    containers: [],
+  }) as unknown as DiagWindow;
+const scr = (by: number) => ({ mode: 0, step: 1, session: { system: "ABA", client: "800", user: "U", language: "E" }, windows: [win(by)] }) as DiagScreen;
+const AREA: [number, number, number, number] = [8, 128, 1264, 571];
+const CELLS = cellMetrics(AREA, { rows: 20, cols: 156 }, { cw: 8, ch: 27 });
+const geo: Geometry = { at: (w, row, col, width = 1) => cellPoint(AREA, w.size, row, col, width, CELLS), cells: CELLS, controls: [] };
+const plan = (by: number, a: Action) => planPlain(scr(by), a, resolveTarget(scr(by), a), geo);
+const y = (row: number) => cellPoint(AREA, { rows: 20, cols: 156 }, row, 0, 1, CELLS)[1];
+const notches = (p: { steps: { do: string }[] }) => p.steps.filter((x) => x.do === "wheel").map((x) => (x as { notches: number }).notches);
+
+describe("set in a subscreen that scrolls on its own", () => {
+  test("a field on show with nothing scrolled: the wheel to the top, then the click at its row", () => {
+    const p = plan(0, { do: "set", id: "ADDR1_DATA-CITY1", value: "Heidelberg" });
+    expect(p.steps.map((x) => x.do)).toEqual(["wheel", "set"]);
+    // Up (positive) far enough for the whole content: 33 - 12 rows, by 3 a notch, and one more.
+    expect(notches(p)).toEqual([Math.ceil(21 / WHEEL_ROWS) + 1]);
+    expect(p.steps[1]).toMatchObject({ do: "set", y: y(15), value: "Heidelberg" });
+  });
+  test("SAP said it is scrolled (the view's rows moved up): the click is at the row with nothing scrolled", () => {
+    // The view: the city at row 3, out of view; SAP GUI may show anything, the wheel to the top makes it row 15.
+    const p = plan(12, { do: "set", id: "ADDR1_DATA-CITY1", value: "X" });
+    expect(p.steps.map((x) => x.do)).toEqual(["wheel", "set"]);
+    expect(p.steps[1]).toMatchObject({ y: y(15) });
+  });
+  test("a field under the bottom: down by whole notches, the click at the row they bring it to", () => {
+    // The country: row 16 with nothing scrolled; one notch (3 rows) brings it to row 13. No Tab chain, no refusal.
+    const p = plan(0, { do: "set", id: "ADDR1_DATA-COUNTRY", value: "DE" });
+    expect(p.steps.map((x) => x.do)).toEqual(["wheel", "wheel", "set"]);
+    expect(notches(p)).toEqual([8, -1]);
+    expect(p.steps[2]).toMatchObject({ y: y(13) });
+    // The telephone, row 26: four notches, row 14.
+    expect(plan(0, { do: "set", id: "SZA1_D0100-TEL_NUMBER", value: "1" }).steps[2]).toMatchObject({ y: y(14) });
+  });
+  test("the wheel stops at the content's end: the row is counted from there", () => {
+    // Row 36 needs seven notches (21 rows), and the content scrolls 21 rows at most: row 15.
+    const p = plan(0, { do: "set", id: "ADDR1_DATA-EXTENSION2", value: "1" });
+    expect(notches(p)).toEqual([8, -7]);
+    expect(p.steps[2]).toMatchObject({ y: y(15) });
+    const w = { ...win(0), elements: win(0).elements.map((e) => (e.scroll ? { ...e, scroll: { ...e.scroll, rows: 30 } } : e)) } as DiagWindow;
+    const ext = w.elements.find((e) => e.name === "ADDR1_DATA-EXTENSION2") as DiagElement;
+    // 30 rows: 18 at most, so row 36 - 18 = 18 is under the bottom: not brought on show.
+    expect(scrollerPlace(w, ext, geo)).toBeUndefined();
+  });
+  test("the wheel turns over a column of the subscreen where none of its elements is", () => {
+    const p = plan(0, { do: "set", id: "ADDR1_DATA-CITY1", value: "X" });
+    const wheel = p.steps[0] as { x: number; y: number };
+    const col = Math.round((wheel.x - AREA[0] - CELLS.x0) / CELLS.cw);
+    for (const e of win(0).elements.filter((o) => o.scroll)) expect(col < e.col - 1 || col > e.col + e.width + 1).toBe(true);
+    expect(col).toBeLessThan(148);
+    expect(wheel.y).toBe(y(4));
+  });
+  test("a field outside the subscreen is clicked as before", () => {
+    const s = scr(0);
+    const kunnr = { ...s, windows: [{ ...win(0), elements: [{ ...(win(0).elements[0] as DiagElement), input: true }] }] } as DiagScreen;
+    const a = { do: "set", id: "RF02D-KUNNR", value: "1" };
+    expect(planPlain(kunnr, a, resolveTarget(kunnr, a), geo).steps.map((x) => x.do)).toEqual(["set"]);
+  });
+});
+
+describe("combo and click in such a subscreen", () => {
+  test("a dropdown scrolled out of view is chosen after the wheel brings it on show, not refused", () => {
+    const p = planCombo(scr(0), { do: "combo", id: "ADDR1_DATA-LANGU", key: "DE" }, geo);
+    expect(p.steps.map((x) => x.do)).toEqual(["wheel", "wheel", "combo"]);
+    // Row 25: four notches (12 rows) bring it to row 13.
+    expect(notches(p)).toEqual([8, -4]);
+    expect(p.steps[2]).toMatchObject({ do: "combo", y: y(13) });
+  });
+  test("a dropdown SAP says is on show is chosen at its row with nothing scrolled", () => {
+    const p = planCombo(scr(2), { do: "combo", id: "SZA1_D0100-TITLE_MEDI", key: "Mr." }, geo);
+    expect(p.steps.map((x) => x.do)).toEqual(["wheel", "combo"]);
+    expect(p.steps[1]).toMatchObject({ y: y(6) });
+  });
+  test("check and click too", () => {
+    const c = plan(0, { do: "check", id: "ADDR1_DATA-FLAG" });
+    expect(c.steps.map((x) => x.do)).toEqual(["wheel", "wheel", "click"]);
+    expect(c.steps[2]).toMatchObject({ y: y(15) });
+  });
+});
+
+describe("scroll screen over such a subscreen", () => {
+  test("turns nothing and says set, combo and click get there by themselves", () => {
+    const p = planScreenScroll(win(0), "next", geo);
+    expect(p.steps).toEqual([]);
+    expect(p.note).toContain("set, combo and click scroll it to their field by themselves");
+  });
+  test("the driver then acts at once: no Enter is asked for first", async () => {
+    const f = fakeDriver(scr(0));
+    expect(await f.d.act({ do: "scroll", id: "screen", to: "next" })).toContain("nothing scrolled");
+    expect(await f.d.act({ do: "set", id: "ADDR1_DATA-COUNTRY", value: "DE" })).toContain('set ADDR1_DATA-COUNTRY = "DE"');
+    expect(sent(f)).toEqual(["wheel", "wheel", "set"]);
+  });
+  test("a set whose caret did not come to the row types nothing (the input host's NOT_INPUT)", async () => {
+    const f = fakeDriver(scr(0), [], undefined, {
+      act: (a) => {
+        if (a.do === "set") throw new HostError("NOT_INPUT: the text cursor did not come to this point: nothing was typed (caret at 10,10)");
+      },
+    });
+    const r = await f.d.act({ do: "set", id: "ADDR1_DATA-COUNTRY", value: "DE" }).then(String, (e: Error) => e.message);
+    expect(r).toContain("took no text");
+    expect(sent(f)).not.toContain("type");
+  });
+});
