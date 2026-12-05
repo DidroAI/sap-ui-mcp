@@ -42,8 +42,13 @@ explained in [Ids and handles](ids.md).
 | `full: true` | every id, every column, each toolbar button and its key on a line of its own (larger) |
 | `diff: true` | only what changed since the view the agent got last |
 | `id` | one control, whole: all the entries of a dropdown, all the rows read of a grid, table, tree or list; `id: "mbar"` lists every menu entry |
-| `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0. An ABAP editor's lines are counted from 1, the same numbers as `line N:`. The control is scrolled there (200 rows at most per call) |
-| `id` and `cols: "VBELN,NETWR"` | only these columns of a grid or table control, by id or title; without `rows`, the first 50 rows |
+| `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0. An ABAP editor's lines are counted from 1, the same numbers as `line N:`. The control is scrolled there (200 rows at most per call: a longer range is cut, with a note) |
+| `id` and `cols: "VBELN,NETWR"` | only these columns of a grid or table control, by id, title, field part (`POSNR` for `VBAP-POSNR`) or position from 0; without `rows`, the first 50 rows. A name that matches no column gives every column, with a note |
+| `rows` or `cols` without `id` | the only grid, table, tree or list of the screen; with several, the screen and their ids |
+
+The same reads run inside `sap_act`: a step `{"do":"look","id":"GRID1","rows":"0-60"}`
+answers as `sap_look` does, on the screen after the step before it. It is
+never judged by the guard, and changes no other step's verdict.
 
 `sap_look` with an `id` reads one control and does not count as a view of
 the screen: the next diff is still counted from the last whole view.
@@ -125,7 +130,7 @@ Nothing the screen shows is left out without a way to get it:
 | A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |
 | A grid names the columns that are empty in every row shown once, with their titles | `full: true` gives every cell |
 | Behind a popup, the main window keeps values, checked boxes, the selected tab and the status bar | `full: true`; buttons and menus there cannot be used until the popup closes |
-| A view longer than 20,000 characters cuts the rows of its longest controls, and says how many | `sap_look` with the control's `id`, or with `id` and `rows` |
+| A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |
 | The menu bar is one line with the menus' names | Web GUI (and the `diag` method): `sap_look` with `id: "mbar"` lists every entry with its id |
 
 ## Long lists
@@ -136,12 +141,13 @@ drawn, and says how many there are:
 ```
 cntlGRID1/shell  grid  93 rows; columns: VBELN=Sales Document | AUDAT=Doc. Date | ...
   row 0: 4711 | 02.01.2024 | ...
-  ... 68 more rows (shown: 0 to 24; scroll for the others)
+  ... 68 more rows (shown: 0 to 24): sap_look {"id":"cntlGRID1/shell","rows":"25-92"} reads them
 ```
 
 - `{"do":"scroll","id":"cntlGRID1/shell","to":60}` moves the list to a row
   (counted from 0), or by a page with `"next"` and `"prev"`, or to
-  `"first"` and `"last"`. The answer says which rows are shown.
+  `"first"` and `"last"`. The answer says which rows are shown, and lists
+  up to 15 of them when the rest of the answer does not.
 - `sap_look` with `"id": "cntlGRID1/shell", "rows": "30-59"` reads those
   rows, scrolling as far as needed (200 rows at most per call).
 - A `grid` action on a row that is not drawn scrolls to it first. A row

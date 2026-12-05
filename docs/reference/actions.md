@@ -427,6 +427,6 @@ cannot classify is treated as a write.
 | Actions per `actions` batch | 20 |
 | Rows per `sap_look` with `rows` | 200 |
 | Rows with `cols` and no `rows` | 50 (rows 0 to 49) |
-| Compact view | rows of the longest controls cut beyond 20,000 characters |
+| Compact view | every row of a control up to 120, else 50; rows of the longest controls cut beyond 30,000 characters |
 | New session after `/o` | looked for during 5 s |
 | Repair actions per step | 4 |

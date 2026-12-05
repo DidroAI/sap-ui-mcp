@@ -8,12 +8,16 @@ export interface FakeSession {
   assess?: (a: Action) => Assessment;
   /** What `act` does to the session (e.g. change the transaction). */
   onAct?: (a: Action, s: FakeSession) => void;
+  /** What `act` answers; default: "did <do>". */
+  actNote?: (a: Action) => string;
   /** Set to false to make the driver say it is no longer on its session. */
   valid?: boolean;
   /** Set to make `refresh` fail. */
   broken?: string;
   /** The compact view `look` answers with; default: one line naming the transaction. */
   view?: string;
+  /** What `look` with an id answers; default: "ONE <id>" and the rows asked for. */
+  lookId?: (o: LookOptions) => string;
   /** What `act` throws, to play an action that cannot run. */
   failAct?: Error;
   /** How long `act` takes, in milliseconds. */
@@ -67,6 +71,7 @@ export class FakeSurface implements Surface {
       look: async (options) => {
         // The plain compact look is what every test before the look options counted: it stays without options.
         log.push(options.compact && !options.id ? { op: "look" } : { op: "look", options });
+        if (options.id && s.lookId) return s.lookId(options);
         if (options.id) return `ONE ${options.id}${options.rows ? ` rows ${options.rows.from}-${options.rows.to}` : ""}`;
         if (!options.compact) return `FULL ${s.view ?? s.info.transaction ?? ""}`;
         return s.view ?? `SCREEN ${s.info.transaction ?? ""}`;
@@ -83,7 +88,7 @@ export class FakeSurface implements Surface {
         }
         if (s.failAct) throw s.failAct;
         s.onAct?.(a, s);
-        return `did ${a.do}`;
+        return s.actNote?.(a) ?? `did ${a.do}`;
       },
       ...(s.timing ? { timing: () => s.timing } : {}),
       ...(s.notation ? { notation: async () => s.notation } : {}),

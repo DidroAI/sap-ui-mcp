@@ -4,6 +4,7 @@
  * the focused control, and the logon and logoff pages.
  */
 import type { Frame, Page } from "playwright-core";
+import { ROW_CAP } from "../core/compact.js";
 import { names, resolveId, severalText, shortIds } from "../core/ids.js";
 import { dateFormatOf } from "../core/notation.js";
 import { ActionError } from "../core/types.js";
@@ -15,7 +16,8 @@ import { buttonLine } from "./labels.js";
 import { type ClientPopup, extractClientPopups, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
 import { endedText, extractEnded, type WebGuiSession } from "./session.js";
 
-const MAX_GRID_ROWS = 50;
+/** The rows of a grid a view reads (those drawn, at most): the classic views' cap, core/compact.ts ROW_CAP. */
+const MAX_GRID_ROWS = ROW_CAP;
 const MAX_TREE_NODES = 300;
 /** How long a screen read may serve the step that follows it (assess, then act). */
 const FRESH_MS = 1500;

@@ -27,6 +27,7 @@
  */
 import { LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
 import { okcodeKind } from "./core/guard.js";
+import { type ReadArgs, readArgsOf } from "./core/reads.js";
 import { ActionError } from "./core/types.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 
@@ -57,6 +58,11 @@ export interface BatchStep {
   show: boolean;
   /** This step may write on a screen the agent has not seen in this batch (see `unseenWrite`). */
   unseen: boolean;
+  /**
+   * A read, not an action: `{"do":"look","id":..,"rows":..,"cols":..}`. It answers what sap_look with those
+   * arguments would, on the screen after the step before it. It is never judged by the guard and never acts.
+   */
+  read?: ReadArgs;
 }
 
 const EXPECT_KEYS = ["screen", "transaction", "title", "status", "popup"];
@@ -129,6 +135,9 @@ const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0
  *
  * Two habits of agents are taken as meant rather than refused:
  * - `{"do":"look"}` asks for the screen after the step before it (`show`);
+ *   with "id", "rows", "cols" or "full" it is a read step (`read`): what
+ *   sap_look with them answers (bench 2026-12-04: 360 such steps were sent,
+ *   and each cost the agent a sap_look of its own);
  * - a bare Enter right after an okcode does not run: the okcode already
  *   submitted. Live, 110 batches sent both; 42 then hit an error status, and
  *   once the extra Enter went past VF01's first screen and billed the wrong
@@ -141,6 +150,11 @@ export function parseBatch(input: unknown): BatchStep[] {
   for (const [i, raw] of input.entries()) {
     const n = i + 1;
     if (isLook(raw)) {
+      const read = readArgsOf(raw);
+      if (read) {
+        steps.push({ n, action: { do: LOOK } as unknown as NormalizedAction, show: false, unseen: false, read });
+        continue;
+      }
       const prev = steps.at(-1);
       if (prev) prev.show = true;
       continue;

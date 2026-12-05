@@ -1,0 +1,288 @@
+/**
+ * Reads that cost no second call: the arguments of a read (`sap_look` with
+ * "id", "rows", "cols"; the same inside `sap_act`), taken as agents write
+ * them, and what an action's answer adds so that the agent does not look
+ * again (the rows a scroll brought into view, a table cell read back).
+ *
+ * Bench 2026-12-04: agents sent `{"do":"look","id":..,"rows":..}` inside
+ * `sap_act` 360 times, and 402 looks right after an act read rows or a
+ * control. Each extra call costs some 20k tokens of re-read prefix; a few
+ * hundred characters more in an answer cost far less.
+ */
+import { ActionError } from "./types.js";
+
+/** What a read asks for: `sap_look`'s "id", "rows", "cols" and "full". */
+export interface ReadArgs {
+  id?: string;
+  rows?: string;
+  cols?: string;
+  full?: boolean;
+}
+
+/**
+ * A control with this many rows or fewer shows them all in a view of the screen, while the view stays within
+ * VIEW_BUDGET characters: the same cap on every classic view (core/compact.ts for SAP GUI scripting and Web GUI,
+ * diag/view.ts for DIAG). One more call costs some 20k tokens; 120 rows of a list cost far less.
+ */
+export const ROW_CAP = 120;
+/** The rows a control longer than ROW_CAP shows; a line after them names the call that reads the others. */
+export const STUB_ROWS = 50;
+/** The characters a view may have before the rows of its longest controls are cut. */
+export const VIEW_BUDGET = 30_000;
+
+/** The most rows one read takes (the server scrolls page by page). */
+export const MAX_READ_ROWS = 200;
+
+/** Quotes and blanks around a value: agents send `"'POSNR'"`, `" 0-9 "`. */
+const unquote = (s: string) => s.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+
+/**
+ * The read a `{"do":"look",...}` step asks for, when it names more than the
+ * screen: an id, rows, columns or the full view. Undefined for a bare look
+ * (the screen after the step before it). Numbers and lists are taken as
+ * text: `"rows":5`, `"cols":["POSNR","MATNR"]`.
+ */
+export function readArgsOf(raw: unknown): ReadArgs | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown): string | undefined => {
+    if (typeof v === "number") return String(v);
+    if (typeof v === "string") return unquote(v) || undefined;
+    if (Array.isArray(v)) return v.map((x) => String(x)).join(",") || undefined;
+    return undefined;
+  };
+  const out: ReadArgs = {};
+  const id = str(r.id);
+  const rows = str(r.rows);
+  const cols = str(r.cols);
+  if (id) out.id = id;
+  if (rows) out.rows = rows;
+  if (cols) out.cols = cols;
+  if (r.full === true) out.full = true;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * "120-180", "120", "120 to 180": the first and last row, counted from 0.
+ * Quotes are trimmed; a range written backwards is turned round; a range
+ * longer than MAX_READ_ROWS is cut to its first MAX_READ_ROWS rows. Either
+ * is said in `note`, with the call that goes on.
+ */
+export function readRange(rows: string): { from: number; to: number; note?: string } {
+  const m = /^\s*(\d+)\s*(?:(?:-|to|\.\.|:)\s*(\d+))?\s*$/.exec(unquote(rows));
+  if (!m) throw new ActionError('"rows" is a range counted from 0, such as "120-180".');
+  let from = Number(m[1]);
+  let to = m[2] === undefined ? from : Number(m[2]);
+  const notes: string[] = [];
+  if (to < from) {
+    [from, to] = [to, from];
+    notes.push(`read as "${from}-${to}"`);
+  }
+  if (to - from >= MAX_READ_ROWS) {
+    const asked = to;
+    to = from + MAX_READ_ROWS - 1;
+    notes.push(`cut to "${from}-${to}": a read takes ${MAX_READ_ROWS} rows at most; "rows":"${to + 1}-${Math.min(asked, to + MAX_READ_ROWS)}" reads on`);
+  }
+  return { from, to, ...(notes.length ? { note: `("rows" ${notes.join("; ")})` } : {}) };
+}
+
+/** "VBELN, 'NETWR'" or ["VBELN","NETWR"]: the column names, trimmed. */
+export function readCols(cols: string): string[] {
+  return cols
+    .split(",")
+    .map(unquote)
+    .filter(Boolean);
+}
+
+/** The exact call that reads rows `from` to `to` (at most MAX_READ_ROWS of them) of a control. */
+export function lookCall(id: string, from: number, to: number): string {
+  const end = Math.min(to, from + MAX_READ_ROWS - 1);
+  return `sap_look ${JSON.stringify({ id, rows: from === end ? String(from) : `${from}-${end}` })}`;
+}
+
+/** A control of a view that has rows: its id as an action takes it, its kind, and the line its head is on. */
+export interface RowControl {
+  id: string;
+  kind: "grid" | "table" | "tree" | "list";
+  at: number;
+}
+
+/**
+ * The controls with rows on a compact view: the format of core/compact.ts
+ * (`<handle>  grid  ...`), and the DIAG view's (`r5  table NAME ...`,
+ * `grid GRID1 (shell 3)  ...`, `list  54 rows`).
+ */
+export function rowControls(view: string): RowControl[] {
+  const out: RowControl[] = [];
+  view.split("\n").forEach((l, at) => {
+    let m = /^(\S+) {2}(grid|table|tree|list) {2}/.exec(l);
+    if (m) {
+      out.push({ id: m[1] as string, kind: m[2] as RowControl["kind"], at });
+      return;
+    }
+    m = /^(?:r\d+ {2})?table (\S+)/.exec(l);
+    if (m) {
+      out.push({ id: m[1] as string, kind: "table", at });
+      return;
+    }
+    m = /^(?:r\d+ {2})?(grid|tree) (?:(\S+) )?\(shell (\d+)\)/.exec(l);
+    if (m) {
+      out.push({ id: m[2] ?? `shell ${m[3]}`, kind: m[1] as RowControl["kind"], at });
+      return;
+    }
+    if (/^list {2}\d+ rows/.test(l)) out.push({ id: "list", kind: "list", at });
+  });
+  return out;
+}
+
+/** The control of a view an id names: the same id, or one ends with the other after a "/" (any case). */
+export function rowControl(view: string, id: string): RowControl | undefined {
+  const want = id.trim().toLowerCase();
+  if (!want) return undefined;
+  const all = rowControls(view);
+  return all.find((c) => c.id.toLowerCase() === want) ?? all.find((c) => c.id.toLowerCase().endsWith(`/${want}`) || want.endsWith(`/${c.id.toLowerCase()}`));
+}
+
+/** The row lines of a control of a view (`  row N...`), with their numbers. */
+export function rowLines(view: string, c: RowControl): { n: number; text: string }[] {
+  const lines = view.split("\n");
+  const out: { n: number; text: string }[] = [];
+  for (let i = c.at + 1; i < lines.length; i++) {
+    const l = lines[i] ?? "";
+    if (!l.startsWith(" ")) break;
+    const m = /^ {2}row (\d+)\b/.exec(l);
+    if (m) out.push({ n: Number(m[1]), text: l });
+  }
+  return out;
+}
+
+/** The most rows a scroll's answer lists. */
+export const SCROLL_ROWS = 15;
+
+/**
+ * What a scroll's answer adds, from its note ("scrolled X: rows 40 to 55 of
+ * 120", "X is already there: rows ..."), the view after it and what the
+ * answer already shows (`shown`): the rows it brought into view, up to
+ * SCROLL_ROWS, that the answer does not show; for a scroll that moved
+ * nothing, which rows are not on screen and the call that reads them.
+ * "" when there is nothing to add.
+ */
+export function scrollAddition(note: string, view: string, shown: string): string {
+  const m = /(?:^|\b)(?:scrolled (\S+?)|(\S+) is already there): (?:rows|lines) (\d+) to (\d+)(?: of (\d+))?/.exec(note);
+  if (!m) return "";
+  const id = (m[1] ?? m[2] ?? "").replace(/:$/, "");
+  const from = Number(m[3]);
+  const to = Number(m[4]);
+  const total = m[5] === undefined ? undefined : Number(m[5]);
+  if (m[2] !== undefined) {
+    const off: string[] = [];
+    if (from > 0) off.push(`rows 0 to ${from - 1} (${lookCall(id, 0, from - 1)})`);
+    if (total !== undefined && to + 1 < total) off.push(`rows ${to + 1} to ${total - 1} (${lookCall(id, to + 1, total - 1)})`);
+    return off.length ? `nothing moved; not on screen: ${off.join(", ")}` : "nothing moved: every row is on screen";
+  }
+  const c = rowControl(view, id);
+  if (!c) return "";
+  const rows = rowLines(view, c).filter((r) => r.n >= from && r.n <= to);
+  const fresh = rows.filter((r) => !shown.includes(r.text.trim()));
+  if (!fresh.length) return "";
+  const listed = fresh.slice(0, SCROLL_ROWS);
+  const more = fresh.length > listed.length ? `\n  (${fresh.length - listed.length} more: ${lookCall(id, (listed.at(-1)?.n ?? from) + 1, to)})` : "";
+  return `rows now in view:\n${listed.map((r) => r.text).join("\n")}${more}`;
+}
+
+/**
+ * A one-line read-back of a table cell a set wrote, from the view after it:
+ * "read back: row 3 Material=[M-01]". Only for a set with "row" and "col"
+ * (or a DIAG cell id "NAME[row]") on a control the view shows that row of,
+ * and only when the answer does not already show that row. "" otherwise.
+ */
+export function cellReadBack(action: { do: string; id?: unknown; row?: unknown; col?: unknown }, view: string, shown: string): string {
+  if (action.do !== "set" || typeof action.id !== "string") return "";
+  let id = action.id;
+  let row = typeof action.row === "number" ? action.row : undefined;
+  let col = typeof action.col === "string" ? action.col : undefined;
+  const cell = /^([^[\]/]+)\[(\d+)\]$/.exec(id);
+  if (row === undefined && cell) {
+    col = cell[1];
+    row = Number(cell[2]);
+    // A DIAG cell names its column: the table is the one whose head lists it.
+    const lines = view.split("\n");
+    const t = rowControls(view).find((c) => c.kind === "table" && new RegExp(`(?:^|[\\s|:])${escape(col ?? "")}(?:$|[\\s|])`).test(lines[c.at] ?? ""));
+    if (!t) return "";
+    id = t.id;
+  }
+  if (row === undefined) return "";
+  const c = rowControl(view, id);
+  if (!c) return "";
+  const line = rowLines(view, c).find((r) => r.n === row);
+  if (!line || shown.includes(line.text.trim())) return "";
+  const value = col ? cellOf(view, c, line.text, col) : undefined;
+  return `read back: ${c.id} ${value ?? line.text.trim()}`;
+}
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The cell of column `col` in a row line, said as "row N Title=value"; undefined when the column cannot be told. */
+function cellOf(view: string, c: RowControl, line: string, col: string): string | undefined {
+  const lines = view.split("\n");
+  const head = lines[c.at] ?? "";
+  const m = /^ {2}(row \d+)(?: r\d+)?(?: \([^)]*\))*: (.*)$/.exec(line);
+  if (!m) return undefined;
+  const [, label, body = ""] = m;
+  const want = col.toLowerCase().replace(/^(?:ctxt|txt|chk|rad|cmb|pwd)/, "");
+  if (c.kind === "grid") {
+    const colsAt = head.indexOf("columns: ");
+    if (colsAt < 0) return undefined;
+    const names = head
+      .slice(colsAt + 9)
+      .split(/; /)[0]
+      ?.split(" | ")
+      .map((x) => (x.split("=", 1)[0] ?? "").toLowerCase());
+    const i = names?.indexOf(want) ?? -1;
+    const cells = body.split(" | ");
+    return i >= 0 && i < cells.length ? `${label} ${col}=${cells[i]}` : undefined;
+  }
+  // A table control: the legend (compact) or the head (DIAG) gives the column's title.
+  const legend = lines.slice(c.at + 1, c.at + 3).find((l) => l.startsWith("  columns: ")) ?? "";
+  const byLegend = [...legend.matchAll(/(?:^ {2}columns: |, )\d+ ([^=]+?)=([^\s,;]+)/g)].find((x) => (x[2] ?? "").toLowerCase().replace(/^(?:ctxt|txt|chk|rad|cmb|pwd)/, "") === want)?.[1];
+  const byHead = new RegExp(`(?:: |\\| )([^|:]+?) ${escape(col)}(?: |$)`, "i").exec(head)?.[1];
+  const title = (byLegend ?? byHead)?.trim();
+  if (!title) return undefined;
+  const cellText = body.split("; ").find((x) => x.startsWith(`${title}=`) || x.startsWith(`${title}(`) || x.startsWith(`${title} [col`));
+  return cellText ? `${label} ${cellText}` : `${label} ${title} is empty`;
+}
+
+/** A column of a grid or a table control, as a read picks it: its id (field name), title and position. */
+export interface Column {
+  id: string;
+  title: string;
+  index: number;
+}
+
+/** A column id without the prefix of its cell ids ("txtVBAP-POSNR" is vbap-posnr), lower case. */
+const bare = (s: string) => s.replace(/^(?:ctxt|txt|chk|rad|cmb|btn|lbl|pwd)(?=[A-Z0-9_%])/, "").toLowerCase();
+/** The field part of a column id: "POSNR" of "txtVBAP-POSNR". */
+const fieldPart = (s: string) => {
+  const b = bare(s);
+  return b.slice(b.lastIndexOf("-") + 1);
+};
+
+/**
+ * The columns `want` names, in the control's order: by id or title (any case, a cell id's prefix such as
+ * "txt" left out); a name that matches none of those, by its field part ("POSNR" is VBAP-POSNR); a number
+ * that matches none, by position (from 0). `missing` are the names that matched nothing.
+ */
+export function pickColumns(columns: Column[], want: string[]): { picked: Column[]; missing: string[] } {
+  const picked = new Set<Column>();
+  const missing: string[] = [];
+  for (const raw of want) {
+    const w = raw.trim().toLowerCase();
+    if (!w) continue;
+    let hit = columns.filter((c) => c.id.toLowerCase() === w || c.title.toLowerCase() === w || bare(c.id) === bare(w));
+    if (!hit.length) hit = columns.filter((c) => fieldPart(c.id) === fieldPart(w));
+    if (!hit.length && /^\d+$/.test(w)) hit = columns.filter((c) => c.index === Number(w));
+    if (!hit.length) missing.push(raw.trim());
+    for (const c of hit) picked.add(c);
+  }
+  return { picked: columns.filter((c) => picked.has(c)), missing };
+}

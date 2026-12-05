@@ -13,6 +13,7 @@
  * The answer is the method's own view (src/diag/view.ts) of a screen that
  * holds only that control.
  */
+import { pickColumns } from "../core/reads.js";
 import { type LookOptions, ActionError } from "../core/types.js";
 import { type DiagControl, type DiagList, type DiagScreen, type DiagTable, type DiagTableRow, type DiagWindow, diagView } from "../diag/index.js";
 import { type Named, namedControl, position, scrollables, shownNodes } from "./plan.js";
@@ -50,24 +51,50 @@ function only(s: DiagScreen, w: DiagWindow, part: Partial<DiagWindow>): DiagScre
 
 function view(s: DiagScreen, note?: string): string {
   const text = diagView(s, { maxRows: 1_000_000, chrome: false });
-  return note ? `${text}\n${note}` : text;
+  const said = colsSaid;
+  colsSaid = "";
+  return [text, note, said].filter(Boolean).join("\n");
 }
 
-/** The kept columns of a grid, by id or title; all when `cols` is empty. */
+/**
+ * What a read of columns says when names match no column: said after the view. When none matches, every
+ * column is kept (the read still answers, with what the columns are).
+ */
+let colsSaid = "";
+
+/**
+ * The kept columns of a grid, by id or title, by field part or position (core/reads.ts pickColumns); all when
+ * `cols` is empty or matches none.
+ */
 function keepGrid(c: DiagControl, cols: string[] | undefined): DiagControl {
   if (!c.grid || !cols?.length) return c;
   const want = cols.map(lower).filter(Boolean);
   const columns = [...c.grid.columns].sort((a, b) => a.position - b.position);
-  const keep = columns.map((col, i) => ({ col, i })).filter(({ col }) => want.includes(lower(col.name)) || want.includes(lower(col.title)) || col.titles.some((t) => want.includes(lower(t))));
-  if (!keep.length) throw new ActionError(`None of the columns ${cols.join(", ")} is in the grid: its columns are ${columns.map((x) => `${x.name}=${x.title}`).join(" | ")}.`);
+  const byTitle = columns.map((col, i) => ({ col, i })).filter(({ col }) => col.titles.some((t) => want.includes(lower(t))));
+  const { picked, missing } = pickColumns(columns.map((col, index) => ({ id: col.name, title: col.title, index })), want);
+  const keep = columns.map((col, i) => ({ col, i })).filter(({ i }) => picked.some((p) => p.index === i) || byTitle.some((b) => b.i === i));
+  const all = columns.map((x) => `${x.name}=${x.title}`).join(" | ");
+  if (!keep.length) {
+    colsSaid = `(no column ${cols.join(", ")} in the grid, so every column is here: its columns are ${all})`;
+    return c;
+  }
+  const lost = missing.filter((m) => !byTitle.length || !columns.some((col) => col.titles.some((t) => lower(t) === m)));
+  if (lost.length) colsSaid = `(no column ${lost.join(", ")} in the grid: its columns are ${all})`;
   return { ...c, grid: { ...c.grid, columns: keep.map(({ col }, j) => ({ ...col, position: j })), rows: c.grid.rows.map((r) => ({ ...r, cells: keep.map(({ i }) => r.cells[i] ?? "") })) } };
 }
 
 function keepTable(t: DiagTable, cols: string[] | undefined): DiagTable {
   if (!cols?.length) return t;
   const want = cols.map(lower).filter(Boolean);
-  const keep = new Set(t.columns.filter((c) => want.includes(lower(c.name)) || want.includes(lower(c.title))).map((c) => c.index));
-  if (!keep.size) throw new ActionError(`None of the columns ${cols.join(", ")} is in the table: its columns are ${t.columns.map((x) => `${x.name}=${x.title}`).join(" | ")}.`);
+  const ordered = [...t.columns].sort((a, b) => a.position - b.position);
+  const { picked, missing } = pickColumns(ordered.map((c, index) => ({ id: c.name, title: c.title, index })), want);
+  const keep = new Set(picked.map((p) => ordered[p.index]?.index as number));
+  const all = t.columns.map((x) => `${x.name}=${x.title}`).join(" | ");
+  if (!keep.size) {
+    colsSaid = `(no column ${cols.join(", ")} in the table, so every column is here: its columns are ${all})`;
+    return t;
+  }
+  if (missing.length) colsSaid = `(no column ${missing.join(", ")} in the table: its columns are ${all})`;
   // The view names a cell by its column's place in the table: the other cells are blanked, not removed.
   return { ...t, rows: t.rows.map((r) => ({ ...r, cells: r.cells.map((c) => (keep.has(c.column) ? c : { ...c, text: "", hidden: true })) })) };
 }
@@ -81,6 +108,7 @@ function named(s: DiagScreen, id: string): Named {
 }
 
 export async function lookControl(src: RowSource, options: LookOptions): Promise<string> {
+  colsSaid = "";
   try {
     return await readControl(src, options);
   } catch (e) {

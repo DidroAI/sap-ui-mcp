@@ -105,19 +105,22 @@ describe("sap_look", () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: screen() });
     await call("sap_look", { id: "cntlGRID1/shell", cols: "VBELN, NETWR" });
-    expect(surface.log.filter((l) => l.options).map((l) => l.options)).toEqual([{ compact: true, id: "cntlGRID1/shell", rows: { from: 0, to: 49 }, cols: ["VBELN", " NETWR"] }]);
-    expect((await call("sap_look", { cols: "VBELN" })).text).toContain('"cols" needs "id"');
+    expect(surface.log.filter((l) => l.options).map((l) => l.options)).toEqual([{ compact: true, id: "cntlGRID1/shell", rows: { from: 0, to: 49 }, cols: ["VBELN", "NETWR"] }]);
+    // No id and no control with rows on the screen: the screen, with what to send (SAP-58).
+    expect((await call("sap_look", { cols: "VBELN" })).text).toStartWith('"cols" reads a grid, table, tree or list, and this screen has none.');
   });
   test("rows without an id, or a range that is not one, is refused", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" });
-    expect((await call("sap_look", { rows: "0-9" })).text).toContain('"rows" needs "id"');
+    expect((await call("sap_look", { rows: "0-9" })).text).toStartWith('"rows" reads a grid, table, tree or list, and this screen has none. The screen:\n\nSCREEN ZT01');
     expect((await call("sap_look", { id: "x", rows: "ten" })).text).toContain('"rows" is a range counted from 0');
     expect(parseRows("120-180")).toEqual({ from: 120, to: 180 });
     expect(parseRows(" 7 ")).toEqual({ from: 7, to: 7 });
     expect(parseRows("5 to 9")).toEqual({ from: 5, to: 9 });
-    expect(() => parseRows("9-5")).toThrow("ends before it starts");
-    expect(() => parseRows("0-200")).toThrow("200 rows at most");
+    // Tolerant (SAP-58): a range backwards is turned round, a long one cut to 200 rows, each with a note.
+    expect(parseRows("9-5")).toEqual({ from: 5, to: 9, note: '("rows" read as "5-9")' });
+    expect(parseRows("0-250")).toEqual({ from: 0, to: 199, note: '("rows" cut to "0-199": a read takes 200 rows at most; "rows":"200-250" reads on)' });
+    expect(parseRows("'3-4'")).toEqual({ from: 3, to: 4 });
   });
 });
 

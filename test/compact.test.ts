@@ -279,7 +279,8 @@ describe("compact: grids", () => {
       "cntlG/shell  grid  500 rows; columns: A=Doc | C=Type | F=Value; empty in these rows: B=Valid from | D=Reason | E=Block",
       "  row 0: 1 | OR | 5",
       "  row 1: 2 | OR | ",
-      "  ... 498 more rows (shown: 0 to 1; scroll for the others)",
+      // The reader's line for rows it did not read names the call that reads them (SAP-58).
+      '  ... 498 more rows (shown: 0 to 1): sap_look {"id":"cntlG/shell","rows":"2-201"} reads them (200 at a time)',
     ]);
   });
   test("fewer than three empty columns, or a row that does not split into the columns: left alone", () => {
@@ -298,13 +299,21 @@ describe("compact: very large screens", () => {
     expect(c[2]).toBe("cntlG/shell  grid  200 rows; columns: A=A | B=B");
     expect(c.at(-1)).toBe("sbar  status  S: ok");
     const note = c.find((l) => l.startsWith("  ..."));
-    expect(note).toMatch(/^ {2}\.\.\. \d+ more lines of cntlG\/shell are left out to keep the view short: sap_look with id "cntlG\/shell" shows it whole$/);
+    // The note names the exact call that reads the rows left out (SAP-58): the cut is past the 120-row cap, at 50 rows.
+    expect(note).toMatch(/^ {2}\.\.\. \d+ more rows of cntlG\/shell are left out to keep the view short: sap_look \{"id":"cntlG\/shell","rows":"\d+-49"\} reads them$/);
+    expect(c.filter((l) => l.startsWith("  ...")).at(-1)).toBe('  ... 150 more rows of cntlG/shell are left out (more than 120 rows): sap_look {"id":"cntlG/shell","rows":"50-199"} reads them');
     const kept = c.filter((l) => l.startsWith("  row ")).length;
-    expect(kept + Number(/\d+/.exec(note ?? "")?.[0])).toBe(200);
+    expect(kept + Number(/\d+/.exec(note ?? "")?.[0])).toBe(50);
   });
-  test("a view that fits, or no limit: nothing is cut", () => {
+  test("no limit: nothing is cut; 120 rows or fewer within the budget: every row", () => {
     expect(compact(big, { maxChars: 0 }).split("\n").length).toBe(204);
-    expect(compact(big).split("\n").length).toBe(204);
+    const some = big.replace("200 rows", "120 rows").split("\n").filter((l) => !/^ {2}row (1[2-9]\d)\b/.test(l)).join("\n");
+    expect(compact(some).split("\n").length).toBe(124);
+  });
+  test("more than 120 rows: the first 50 and the exact call for the others", () => {
+    const c = compact(big).split("\n");
+    expect(c.filter((l) => l.startsWith("  row ")).length).toBe(50);
+    expect(c).toContain('  ... 150 more rows of cntlG/shell are left out (more than 120 rows): sap_look {"id":"cntlG/shell","rows":"50-199"} reads them');
   });
   test("controlBlock: one control with its rows, under the header and window lines", () => {
     const b = controlBlock(big, "wnd[0]/usr/cntlG/shellcont/shell")?.split("\n") ?? [];
