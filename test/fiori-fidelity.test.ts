@@ -36,3 +36,21 @@ describe("value help: a field with a value-help icon says (f4)", () => {
     expect(assessAction({ do: "f4", id: "Plant" }, facts).risk).toBe("read");
   });
 });
+
+describe("a header item whose ariaLabelledBy is a string property", () => {
+  test("is read, not printed as a JS error; the number in red says (error)", () => {
+    // sap.m.HeaderContainerItemContainer has a string property ariaLabelledBy (often ""), not the association.
+    const item = new FakeControl({ type: "sap.m.HeaderContainerItemContainer", id: "__container2", props: { position: 1 }, methods: { getAriaLabelledBy: () => "" } });
+    const named = new FakeControl({ type: "sap.m.HeaderContainerItemContainer", id: "__container3", props: { position: 2 }, methods: { getAriaLabelledBy: () => "app--lblA app--lblB" } });
+    const lblA = new FakeControl({ type: "sap.m.Text", id: "app--lblA", props: { text: "Open" }, hidden: true });
+    const lblB = new FakeControl({ type: "sap.m.Text", id: "app--lblB", props: { text: "Amount" }, hidden: true });
+    const num = new FakeControl({ type: "sap.m.ObjectNumber", id: "app--Balance", isA: ["sap.m.ObjectNumber"], parent: item, props: { number: "0.00", unit: "USD", state: "Error" } });
+    const amount = new FakeControl({ type: "sap.m.ObjectNumber", id: "app--Open", isA: ["sap.m.ObjectNumber"], parent: named, props: { number: "5.00", state: "None" }, methods: { getAriaLabelledBy: () => ["app--lblA"] } });
+    installPage([item, num, named, amount, lblA, lblB]);
+    const view = ui5Look({ compact: true });
+    expect(view).not.toContain("not read");
+    expect(view).toContain('ObjectNumber #Balance number="0.00" unit="USD" (error)');
+    expect(view).toContain('ObjectNumber #Open "Open": number="5.00"');
+    expect(view).toContain('HeaderContainerItemContainer #__container3 "Open Amount":');
+  });
+});

@@ -181,7 +181,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
     // SmartField / mdc Field: the label points at the wrapper, the input is inside.
     for (let p = c.getParent?.(), i = 0; !l && p && i < 3; p = p.getParent?.(), i++) l = labelOf.get(p.getId?.());
     if (!l) {
-      const ids: string[] = c.getAriaLabelledBy?.() ?? [];
+      // An association (ids), or a string property of the same name (sap.m.HeaderContainerItemContainer: "" or
+      // ids with spaces). The audit of 2026-12-04 found "[not read: ... .map is not a function]" for the string.
+      const aria: unknown = c.getAriaLabelledBy?.();
+      const ids: string[] = Array.isArray(aria) ? aria : typeof aria === "string" ? aria.split(/\s+/).filter(Boolean) : [];
       const t = ids.map((id) => byId(id)?.getText?.()).filter(Boolean);
       if (t.length) l = norm(t.join(" "));
     }
@@ -235,6 +238,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (g("enabled") === false) s.push("(disabled)");
     if (g("editable") === false && (isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox"))) s.push("(read-only)");
     if (g("required") === true) s.push("(required)");
+    // A number or a status in colour (a balance in red): its state is what the colour says.
+    if ((isA(c, "sap.m.ObjectNumber") || isA(c, "sap.m.ObjectStatus")) && /^(Error|Warning|Success|Information)$/.test(String(g("state") ?? ""))) s.push(`(${String(g("state")).toLowerCase()})`);
     const vs = g("valueState");
     if (vs && vs !== "None") s.push(`(${String(vs).toLowerCase()}${norm(g("valueStateText")) ? `: ${norm(g("valueStateText"))}` : ""})`);
     if (g("selected") === true && !s.some((x) => /checked|selected/.test(x))) s.push("(selected)");
