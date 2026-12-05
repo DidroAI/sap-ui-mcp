@@ -800,6 +800,23 @@ export function closedByStatus(s: DiagScreen): string {
   return ` The status bar shows ${m.type}: "${clean(m.text)}"${id}: after ${m.type === "E" ? "an error" : "a warning"} SAP keeps the other fields closed. ${m.type === "E" ? "Correct the field it names, then Enter" : "Enter accepts the warning"}; the fields open again, then set this one.`;
 }
 
+/**
+ * After an error, a table whose column takes input in no row on show while it has lines not on show: the line SAP's
+ * message is about, the one it keeps open, may be among those (XD01's taxes, MD-01 2026-12-05: eight countries, six
+ * on show, the classification missing in a seventh; four turns spent on the six closed ones).
+ */
+function closedLines(s: DiagScreen, table: DiagTable, column: number): string {
+  if (s.message?.type !== "E" || !table.rows.length || table.rows.some((r) => r.cells[column]?.input)) return "";
+  const shown = table.rows.map((r) => r.index);
+  const first = Math.min(...shown);
+  const last = Math.max(...shown);
+  const total = table.totalRows ?? 0;
+  const below = total > last + 1;
+  if (!below && first <= 0) return "";
+  const [a, b] = below ? [last + 1, total - 1] : [0, first - 1];
+  return ` No line of ${table.name} on show takes input in this column: the line SAP's message is about may be one not on show (${a === b ? `line ${a}` : `lines ${a} to ${b}`}). Scroll the table there ({"do":"scroll","id":"${table.name}","to":${a}}) and set it.`;
+}
+
 /** The column of a table row that takes input beside a read-only one: of the same structure, its name starting alike (MIGO's SLoc GOITEM-LGOBE for GOITEM-LGORT). */
 function kinColumn(table: DiagTable, index: number, column: number): string {
   const name = table.columns.find((c) => c.index === column)?.name ?? "";
@@ -1268,7 +1285,7 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       if (x.kind === "element" && !x.element.input) throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${besideNote(x.window, x.element)}`);
       // A cell SAP sent closed for input: a click there brings no text cursor (VA01's material of an item already created).
       if (x.kind === "cell" && !x.input && (x.cellKind ?? "field") === "field")
-        throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${table && x.index !== undefined && x.column !== undefined ? kinColumn(table, x.index, x.column) : ""}`);
+        throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${table && x.index !== undefined && x.column !== undefined ? kinColumn(table, x.index, x.column) + closedLines(s, table, x.column) : ""}`);
       // A field of a subscreen that scrolls on its own: the wheel brings it where its row is known, then the click.
       const place = x.kind === "element" ? onShow(x, g) : undefined;
       if (place && x.kind === "element") {
