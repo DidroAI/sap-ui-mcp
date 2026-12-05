@@ -3,9 +3,10 @@
  * or wrong. Synthetic controls (test/fiori-fixtures.ts): no SAP data.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { focusIn } from "../src/fiori/driver.js";
+import { normalizeAction } from "../src/core/action.js";
+import { FioriDriver, focusIn } from "../src/fiori/driver.js";
 import { assessAction } from "../src/fiori/risk.js";
-import { ui5Control, ui5Look } from "../src/fiori/ui5.js";
+import { ui5Control, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
 
 afterAll(removePage);
@@ -200,5 +201,33 @@ describe("a Web Dynpro app in the launchpad: one honest line, and keys into it a
     expect(await focusIn([frame(false) as never])).toBe(false);
     expect(await focusIn([frame(false) as never, frame(true) as never])).toBe(true);
     expect(await focusIn([frame("throws") as never])).toBe(true);
+  });
+});
+
+describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () => {
+  // Web Dynpro draws with Lightspeed too: its frame has [lsdata], as a Web GUI frame has.
+  const tab = (focusInWda: boolean) => {
+    const frame = (url: string, kind: string, focused: boolean) => ({
+      isDetached: () => false,
+      url: () => url,
+      evaluate: async (fn: (...a: unknown[]) => unknown) => {
+        if (fn === (ui5Logon as unknown)) return false;
+        if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
+        return kind;
+      },
+      frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused : true) }),
+      waitForLoadState: async () => {},
+    });
+    const frames = [frame("https://host/sap/bc/ui2/flp", "ui5", false), frame("https://host/sap/bc/webdynpro/sap/Z_INBOX?sap-client=001", "webgui", focusInWda)];
+    const page = { frames: () => frames, mainFrame: () => frames[0], url: () => "https://host/sap/bc/ui2/flp#Inbox-show", waitForTimeout: async () => {}, waitForLoadState: async () => {} };
+    return { id: "T1", title: "Inbox", url: page.url(), page } as never;
+  };
+  const drive = (focused: boolean) => new FioriDriver(tab(focused), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+  test("Enter with the focus in it is judged commit; Tab is a read; with the focus elsewhere Enter is a key", async () => {
+    const enter = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
+    expect(enter.risk).toBe("commit");
+    expect(enter.reason).toContain("a frame this server does not read");
+    expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
+    expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
   });
 });
