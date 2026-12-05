@@ -330,10 +330,17 @@ interface Table {
   columns: Map<number, { id: string; ro: Set<number>; edit: Set<number> }>;
   /** Row 0 here is this row of the table. */
   first: number;
+  /** Columns the reader says are off screen (SAP GUI gives their cells too): left out of the view, and named. */
+  off: Set<number>;
+  /** The id the view gives the table. */
+  handle: string;
 }
 
 /** Up to `n` numbers, then "...". */
 const some = (xs: number[], n = 5) => `${xs.slice(0, n).join(",")}${xs.length > n ? ",..." : ""}`;
+
+/** The columns off screen a table's legend names; the call after them reads them all. */
+const OFF_NAMED = 40;
 
 /** The column legend of a table: the id of each column on screen, and which columns are scrolled out. */
 function legend(t: Table): string {
@@ -345,14 +352,21 @@ function legend(t: Table): string {
     const state = ro.length && !col.edit.size ? " (read-only)" : ro.length ? ` (read-only in rows ${some(ro)})` : "";
     return `${c} ${t.titles[c] || col.id.replace(/^[a-z]+/, "")}=${col.id}${state}`;
   });
-  const lo = drawn[0] ?? 0;
-  const hi = drawn[drawn.length - 1] ?? 0;
-  const left = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i < lo && !t.columns.has(c.i));
-  const right = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i > hi && !t.columns.has(c.i));
+  // Columns off screen are not "to scroll to": what is beyond them is.
+  const lo = Math.min(drawn[0] ?? 0, ...t.off);
+  const hi = Math.max(drawn[drawn.length - 1] ?? 0, ...t.off);
+  const left = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i < lo && !t.columns.has(c.i) && !t.off.has(c.i));
+  const right = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i > hi && !t.columns.has(c.i) && !t.off.has(c.i));
   const names = (cs: { x: string; i: number }[]) => `${cs.slice(0, 12).map((c) => c.x || "?").join(", ")}${cs.length > 12 ? ", ..." : ""}`;
   const out = [`  columns: ${parts.join(", ")}`];
   if (left.length) out.push(`; ${left.length} more to the left (scroll "to":"left"): ${names(left)}`);
   if (right.length) out.push(`; ${right.length} more to the right (scroll "to":"right"): ${names(right)}`);
+  if (t.off.size) {
+    // Off screen, with their cells read (SAP GUI): one call reads them, no scroll (VA03's items: 88 of 103 columns).
+    const off = [...t.off].sort((a, b) => a - b);
+    const named = off.slice(0, OFF_NAMED).map((i) => `${i} ${t.titles[i] || "?"}`);
+    out.push(`; ${off.length} more columns off screen, not shown here: ${named.join(", ")}${off.length > OFF_NAMED ? ", ..." : ""}; sap_look ${JSON.stringify({ id: t.handle, cols: off.join(",") })} reads them all (or some, by number or title)`);
+  }
   return out.join("");
 }
 
@@ -659,7 +673,9 @@ export function compact(full: string, options: CompactOptions = {}): string {
         }
         cell = val ? `${col}=${val}` : null;
       }
-      if (t) {
+      // A column off screen: its cells are named in the legend, not drawn.
+      const off = t?.off.has(c) === true;
+      if (t && !off) {
         let info = t.columns.get(c);
         if (!info) {
           info = { id: `${g.ctl}${g.name}`, ro: new Set(), edit: new Set() };
@@ -678,7 +694,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
       // A cell the reader wrote twice (a display cell and the label in it: "View=Basic Data 1; View=Basic Data 1"): once.
       // With empty runs folded (the default), an unticked checkbox alone leaves a row empty.
       const unticked = opt.emptyRuns === true && cell !== null && cell.endsWith(" [ ]");
-      if (cell && !cells.some((x) => x.c === c && x.text === cell)) cells.push({ c, text: cell, ...(button ? { button } : {}), ...(unticked ? { unticked } : {}) });
+      if (cell && !off && !cells.some((x) => x.c === c && x.text === cell)) cells.push({ c, text: cell, ...(button ? { button } : {}), ...(unticked ? { unticked } : {}) });
       continue;
     }
     if (l.includes("  table  rows ")) {
@@ -690,9 +706,16 @@ export function compact(full: string, options: CompactOptions = {}): string {
       const first = Number(/\(visible [^()]*\bfirst (\d+)\)/.exec(l)?.[1] ?? 0);
       const selected = new Set((/; selected rows ([\d,]+)/.exec(l)?.[1] ?? "").split(",").filter(Boolean).map(Number));
       const own = (l.split("  table  ")[1] ?? "").split("; columns: ", 1)[0] ?? "";
+      // The reader's columns off screen (SAP GUI): left out of the view, named in the legend; a read of rows keeps them.
+      const offAt = opt.emptyColumns ? /; off screen: columns ([\d,-]+)/.exec(own) : null;
       const t: Table = {
         id,
-        head: `${h}  table  ${own}`,
+        head: `${h}  table  ${offAt ? own.replace(offAt[0], "") : own}`,
+        off: new Set((offAt?.[1] ?? "").split(",").filter(Boolean).flatMap((r) => {
+          const [a = 0, b = a] = r.split("-").map(Number);
+          return Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
+        })),
+        handle: h,
         titles,
         selected,
         columns: new Map(),

@@ -458,9 +458,15 @@ $CELL_ID = [regex]'/(txt|ctxt|pwd|chk|rad|cmb|btn|lbl)([^/\[]+)\[\d+,\d+\]$'
 function Walk($o, $list) {
   $id = Rel ([string](T $o 'Id'))
   $cm = $CELL_ID.Match($id)
-  if ($cm.Success -and $id.Contains('/tbl')) { $t = $CELL_TYPES[$cm.Groups[1].Value]; $nm = $cm.Groups[2].Value }
+  $cell = $cm.Success -and $id.Contains('/tbl')
+  if ($cell) { $t = $CELL_TYPES[$cm.Groups[1].Value]; $nm = $cm.Groups[2].Value }
   else { $t = [string](T $o 'Type'); $nm = [string](T $o 'Name') }
   $n = @{ id = $id; type = $t; name = $nm }
+  # A table control and its first row's cells say where they are: the view tells the columns scrolled out of view.
+  if ($t -eq 'GuiTableControl' -or ($cell -and $id.EndsWith(',0]'))) {
+    $sl = T $o 'ScreenLeft'; $sw = T $o 'Width'
+    if ($null -ne $sl -and $null -ne $sw) { $n.left = [int]$sl; $n.width = [int]$sw }
+  }
   [void]$list.Add($n)
   if ($t -eq 'GuiShell') { Shell-Facts $o $n }
   elseif ($t -eq 'GuiUserArea') {

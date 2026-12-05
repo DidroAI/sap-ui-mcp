@@ -10,7 +10,8 @@ import { compact } from "../../src/core/compact.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
+import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
+import { sapguiSurface } from "../../src/sapgui/index.js";
 import { forAgent, fullView, GREYED_BUTTON, HTML_UNREAD } from "../../src/sapgui/format.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 
@@ -313,5 +314,71 @@ describe("column trees", () => {
     expect(fullView(tree(["", "Any text?"], [{ text: "Header note", items: ["Header note", "x"] }]))).toContain("columns:  | Any text?\n  Header note | x  {node 1}");
     const odd = fullView(tree(["Structure"], [{ text: "", items: ["", "", "Implementation Guide"] }]));
     expect(odd).toContain("  Implementation Guide  {node 1}");
+  });
+});
+
+describe("wide table controls", () => {
+  const T = "wnd[0]/usr/tblZPROGTC_WIDE";
+  const TITLES = ["Item", "Material", "Qty", "Net value", "Currency", "Route"];
+  const FIELDS = ["POSNR", "MATNR", "QTY", "NETWR", "WAERK", "ROUTE"];
+  // The table is 300 pixels wide from x=10; each column 100: columns 0 to 2 are on screen, 3 to 5 to the right of it.
+  const screen = (places = true): Screen =>
+    one([
+      c(T, "GuiTableControl", { rowCount: 2, visibleRowCount: 2, columns: TITLES, ...(places ? { left: 10, width: 300 } : {}) }),
+      ...[0, 1].flatMap((r) =>
+        FIELDS.map((f, i) =>
+          c(`${T}/txtZW-${f}[${i},${r}]`, "GuiTextField", { text: `${f.toLowerCase()}${r}`, changeable: false, ...(places && r === 0 ? { left: 10 + 100 * i, width: 100 } : {}) }),
+        ),
+      ),
+    ]);
+
+  test("the full view says which columns are off screen and keeps their cells", () => {
+    const full = fullView(screen());
+    expect(line(full, T)).toBe(`${T}  table  rows 2 (visible 2); off screen: columns 3-5; columns: ${TITLES.join(" | ")}`);
+    expect(full).toContain(`${T}/txtZW-ROUTE[5,1]  field   = "route1"  (read-only)`);
+  });
+
+  test("the compact view leaves their cells out and names them, with the call that reads them", () => {
+    const view = compact(fullView(forAgent(screen())));
+    expect(view).toContain("tblZPROGTC_WIDE  table  rows 2 (visible 2)  (cell id");
+    expect(view).not.toContain("off screen: columns 3-5");
+    expect(view).toContain(
+      '  columns: 0 Item=txtZW-POSNR (read-only), 1 Material=txtZW-MATNR (read-only), 2 Qty=txtZW-QTY (read-only); 3 more columns off screen, not shown here: 3 Net value, 4 Currency, 5 Route; sap_look {"id":"tblZPROGTC_WIDE","cols":"3,4,5"} reads them all (or some, by number or title)',
+    );
+    expect(view).toContain("  row 0: Item=posnr0; Material=matnr0; Qty=qty0\n  row 1: Item=posnr1; Material=matnr1; Qty=qty1");
+    expect(view).not.toContain("netwr0");
+  });
+
+  test("the host reads the place of a table control and of its first row's cells only", () => {
+    expect(walk).toContain("if ($t -eq 'GuiTableControl' -or ($cell -and $id.EndsWith(',0]'))) {");
+    expect(walk).toContain("$sl = T $o 'ScreenLeft'; $sw = T $o 'Width'");
+    // Before the text field's early return: a cell is a field.
+    expect(walk.indexOf("$sl = T $o 'ScreenLeft'")).toBeLessThan(walk.indexOf("elseif ($t -eq 'GuiTextField'"));
+  });
+
+  test("with no places from the host, every column is drawn as before", () => {
+    const view = compact(fullView(forAgent(screen(false))));
+    expect(view).toContain("Route=route0");
+    expect(view).not.toContain("off screen");
+  });
+
+  test("the call the view names reads the columns off screen; their cells are still acted on by id", async () => {
+    const host: Transport = {
+      async request<R>(op: string): Promise<R> {
+        if (op === "screen") return screen() as R;
+        if (op === "describe") return { found: false } as R;
+        return { done: true, from: 0, first: 0, visible: 2, total: 2 } as R;
+      },
+      close() {},
+    };
+    const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
+    const read = await d.look({ compact: true, id: "tblZPROGTC_WIDE", rows: { from: 0, to: 1 }, cols: ["3", "4", "5"] });
+    expect(read).toContain("row 0: Net value=netwr0; Currency=waerk0; Route=route0");
+    expect(read).toContain("row 1: Net value=netwr1; Currency=waerk1; Route=route1");
+    const actions: Action[] = [{ do: "set", id: "txtZW-ROUTE[5,0]", value: "R1" }, { do: "key", key: 11 }];
+    const before = verdicts(screen(), actions.map((a) => (a.id ? { ...a, id: `${T}/${a.id}` } : a)));
+    expect(before.map((v) => v[2])).toEqual(["navigate", "commit"]);
+    expect((await d.assess(actions[0]!)).risk).toBe("navigate");
+    expect((await d.assess(actions[1]!)).risk).toBe("commit");
   });
 });

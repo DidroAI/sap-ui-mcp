@@ -27,6 +27,12 @@ export interface Control {
   /** Table control. */
   rowCount?: number | null;
   visibleRowCount?: number | null;
+  /**
+   * Table control, and the cells of its first row: the place on the screen (ScreenLeft, Width, in pixels),
+   * which tells the columns scrolled out of view.
+   */
+  left?: number;
+  width?: number;
   /** Table control: the row its first line shows (its scrollbar's position). */
   firstRow?: number;
   columns?: string[];

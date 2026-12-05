@@ -118,7 +118,7 @@ function shellLines(c: Control): string[] {
 }
 
 /** The lines one control gives: none for a container, several for a grid or a tree. */
-export function controlLines(c: Control): string[] {
+export function controlLines(c: Control, offScreen: number[] = []): string[] {
   const t = c.type;
   if (t === "GuiShell") return shellLines(c);
   const id = c.id;
@@ -163,7 +163,9 @@ export function controlLines(c: Control): string[] {
   }
   if (t === "GuiBox") return text ? [`${id}  group  ${text}`] : [];
   if (t === "GuiTableControl")
-    return [`${id}  table  rows ${c.rowCount ?? "None"} (visible ${c.visibleRowCount ?? "None"}${c.firstRow ? `, first ${c.firstRow}` : ""}); columns: ${(c.columns ?? []).map(esc).join(" | ")}`];
+    return [
+      `${id}  table  rows ${c.rowCount ?? "None"} (visible ${c.visibleRowCount ?? "None"}${c.firstRow ? `, first ${c.firstRow}` : ""})${offScreen.length ? `; off screen: columns ${ranges(offScreen)}` : ""}; columns: ${(c.columns ?? []).map(esc).join(" | ")}`,
+    ];
 
   if (t === "GuiOkCodeField") return [`${id}  command-field`];
   return text ? [`${id}  ${t.slice(3).toLowerCase()}  ${text}`] : [];
@@ -333,11 +335,50 @@ function forTabs(controls: Control[]): Control[] {
   return out;
 }
 
+/** "3,5,16-102": numbers in order, runs as ranges. */
+function ranges(xs: number[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    let j = i;
+    while (j + 1 < xs.length && xs[j + 1] === (xs[j] ?? 0) + 1) j++;
+    out.push(j > i ? `${xs[i]}-${xs[j]}` : String(xs[i]));
+    i = j;
+  }
+  return out.join(",");
+}
+
+const CELL = /\[(\d+),(\d+)\]$/;
+
+/**
+ * The columns of each table control that are outside its frame on the screen.
+ * SAP GUI gives a cell for every column, also those scrolled out of view to
+ * the right (VA03's items: 103 columns, some 15 on screen); where the host
+ * gives the place of the table and of its first row's cells, a column whose
+ * cell lies wholly outside the table's frame is off screen. None when it does
+ * not give them.
+ */
+function offScreenColumns(controls: Control[]): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  for (const t of controls) {
+    if (t.type !== "GuiTableControl" || t.left === undefined || !t.width) continue;
+    const right = t.left + t.width;
+    const off: number[] = [];
+    for (const x of controls) {
+      const m = CELL.exec(x.id);
+      if (!m || m[2] !== "0" || parentOf(x.id) !== t.id || x.left === undefined || x.width === undefined) continue;
+      if (x.left >= right || x.left + x.width <= t.left) off.push(Number(m[1]));
+    }
+    if (off.length) out.set(t.id, [...new Set(off)].sort((a, b) => a - b));
+  }
+  return out;
+}
+
 export function fullView(s: Screen): string {
   const out = [`TRANSACTION ${s.transaction}  PROGRAM ${s.program}  SCREEN ${s.screen}`];
   for (const w of s.windows) {
     out.push(`WINDOW ${w.id}  "${esc(w.title)}"`);
-    for (const c of forTabs(w.controls)) out.push(...controlLines(c));
+    const off = offScreenColumns(w.controls);
+    for (const c of forTabs(w.controls)) out.push(...controlLines(c, off.get(c.id)));
   }
   return out.join("\n");
 }
