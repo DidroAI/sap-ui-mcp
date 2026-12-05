@@ -88,7 +88,7 @@ describe("diagView", () => {
   const lines = view([message(SCREEN, { compress: true })]);
 
   test("header, window, status, menus, keys and toolbar", () => {
-    expect(lines.slice(0, 6)).toEqual(["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)  USER TESTER  MODE 0", "sbar  status  S: Order 4711 saved", 'WINDOW 0  "Synthetic Order: Overview"  area 20x100', 'menu: Order | Edit  (every entry: sap_look id "mbar")', "keys: Back (F3)", "toolbar: Copy: Copy the order (F8)"]);
+    expect(lines.slice(0, 7)).toEqual(["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)  USER TESTER  MODE 0", "sbar  status  S: Order 4711 saved", 'WINDOW 0  "Synthetic Order: Overview"  area 20x100', "okcd  command-field", 'menu: Order | Edit  (every entry: sap_look id "mbar")', "keys: Back (F3)", "toolbar: Copy: Copy the order (F8)"]);
   });
 
   test("one line per screen row: labels, fields by SAP name and column, their state", () => {

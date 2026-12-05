@@ -140,6 +140,8 @@ view](../concepts/screen-view.md)):
 
 - the status bar as an `sbar` line (an error or warning comes first in an
   answer);
+- the command field as `okcd  command-field` while no popup is open: it
+  takes `{"do":"okcode"}`;
 - what SAP greys out, marked `(greyed out)`;
 - every menu entry, with `sap_look` and `id "mbar"`;
 - empty read-only fields as `NAME@col=""`.

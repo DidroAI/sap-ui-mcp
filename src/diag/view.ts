@@ -16,6 +16,9 @@
  *   <text>{FCODE}@70                a push button and its function code
  *   -- text --                      a group box
  *
+ * The main window's command field is an `okcd  command-field` line while
+ * no popup is open ({"do":"okcode"} types into it).
+ *
  * What SAP shows greyed out is kept and marked "(greyed out)": a push
  * button, a tree node, a top menu; keys and toolbar buttons are listed on a
  * line of their own. A value typed in SAP GUI that SAP has not received yet
@@ -294,6 +297,8 @@ function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows
 function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>): string[] {
   const place = w.position ? `  at r${w.position.row} c${w.position.col}` : "";
   const out = [`WINDOW ${w.index}${w.modal ? " popup" : ""}  ${quote(w.title)}${w.index > 0 ? `  ${w.program} ${w.dynpro}` : ""}${place}  area ${w.size.rows}x${w.size.cols}`];
+  // The main window's command field, as the other surfaces name it: {"do":"okcode"} types into it. A popup has none.
+  if (o.chrome && top && w.index === 0) out.push("okcd  command-field");
   if (o.chrome) {
     if (w.menus.length) out.push(`menu: ${w.menus.map((m) => `${one(m.text)}${m.enabled ? "" : ` ${GREYED}`}`).join(" | ")}${w.index === 0 ? '  (every entry: sap_look id "mbar")' : ""}`);
     // SAP Easy Access: the command field is what is used there, not its keys.
