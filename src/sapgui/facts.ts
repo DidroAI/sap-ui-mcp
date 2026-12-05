@@ -15,6 +15,8 @@ export interface Control {
   tip?: string;
   changeable?: boolean;
   selected?: boolean;
+  /** A field or dropdown the user must fill (not read for a table control's cells). */
+  required?: boolean;
   /** Text of the label to the left of a field or dropdown. */
   label?: string;
   /** Dropdown: selected key, and every entry as [key, text]. */

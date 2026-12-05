@@ -489,6 +489,8 @@ function Walk($o, $list) {
       $n.tip = [string](T $o 'Tooltip')
       $lab = T $o 'LeftLabel'
       if ($null -ne $lab) { $n.label = [string](T $lab 'Text') }
+      # A field the user must fill (SAP GUI draws a tick or a "?" in it); said only when it is one.
+      if ([bool](T $o 'Required')) { $n.required = $true }
     }
     # A field has no children: not asked (a failed COM call costs as much as a read).
     return
@@ -506,6 +508,7 @@ function Walk($o, $list) {
     $n.changeable = [bool](T $o 'Changeable')
     $lab = T $o 'LeftLabel'
     if ($null -ne $lab) { $n.label = [string](T $lab 'Text') }
+    if (-not $n.id.EndsWith(']') -and [bool](T $o 'Required')) { $n.required = $true }
     $entries = New-List
     try {
       foreach ($e in (Items (G $o 'Entries'))) { [void]$entries.Add(@([string](G $e 'Key'), [string](G $e 'Value'))) }

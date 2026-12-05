@@ -80,6 +80,7 @@ if (real) {
 
   r = await act({ do: "set", id: "ctxtVBAK-AUART", value: "RE" }, "sapgui:/app/con[0]/ses[0]");
   check("set a field", r.text.includes('ctxtVBAK-AUART  field  Order Type = "RE"  (edit)'), `${r.ms} ms`);
+  check("a required field says so", r.text.includes('ctxtVBAK-AUART  field  Order Type = "RE"  (edit)  required'));
   r = await act({ do: "press", id: "tbar[0]/btn[0]" }, "sapgui:/app/con[0]/ses[0]");
   check("press a button", r.text.includes("status  S: fake: Press wnd[0]/tbar[0]/btn[0]"));
   r = await act({ do: "press", id: "tbar[1]/btn[8]" }, "sapgui:/app/con[0]/ses[0]");

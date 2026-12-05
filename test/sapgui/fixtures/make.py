@@ -68,7 +68,7 @@ def popup(n: int, title: str, *usr, buttons=()) -> dict:
 VA01 = chrome(
     "Create Sales Order: Initial Screen",
     N("lblVBAK-AUART", "GuiLabel", Text="Order Type"),
-    N("ctxtVBAK-AUART", "GuiCTextField", Text="OR", Tooltip="Sales Document Type", Changeable=True, label="Order Type"),
+    N("ctxtVBAK-AUART", "GuiCTextField", Text="OR", Tooltip="Sales Document Type", Changeable=True, Required=True, label="Order Type"),
     N("txtTVAKT-BEZEI", "GuiTextField", Text="Standard Order", Changeable=False),
     N("boxORG", "GuiBox", Text="Organizational Data"),
     N("lblVBAK-VKORG", "GuiLabel", Text="Sales Organization"),

@@ -145,3 +145,40 @@ describe("tabs", () => {
     expect(strip).not.toContain("return");
   });
 });
+
+describe("required", () => {
+  const screen = (): Screen =>
+    one([
+      c("wnd[0]/usr/ctxtZHDR-TYPE", "GuiCTextField", { text: "", label: "Type", changeable: true, required: true }),
+      c("wnd[0]/usr/txtZHDR-NOTE", "GuiTextField", { text: "", label: "Note", changeable: true }),
+      c("wnd[0]/usr/cmbZHDR-AREA", "GuiComboBox", { text: "", key: "", label: "Area", changeable: true, required: true, entries: [["N", "North"]] }),
+    ]);
+
+  test("a field or dropdown the user must fill says so, as the Web GUI view does", () => {
+    const full = fullView(screen());
+    expect(line(full, "wnd[0]/usr/ctxtZHDR-TYPE")).toBe('wnd[0]/usr/ctxtZHDR-TYPE  field  Type = ""  (edit)  required');
+    expect(line(full, "wnd[0]/usr/txtZHDR-NOTE")).toBe('wnd[0]/usr/txtZHDR-NOTE  field  Note = ""  (edit)');
+    expect(line(full, "wnd[0]/usr/cmbZHDR-AREA")).toBe('wnd[0]/usr/cmbZHDR-AREA  dropdown  Area = ""   (edit)  required  1 options: N:North');
+    const view = compact(fullView(forAgent(screen())));
+    expect(view).toContain('ctxtZHDR-TYPE  field  Type = ""  (edit)  required');
+    expect(view).toContain('cmbZHDR-AREA  dropdown  Area = ""   (edit)  required  (1 options)');
+  });
+
+  test("setting a required field is rated as before", () => {
+    const s = screen();
+    const actions: Action[] = [{ do: "set", id: "wnd[0]/usr/ctxtZHDR-TYPE", value: "A" }, { do: "key", key: 11 }];
+    const before = verdicts(s, actions);
+    compact(fullView(forAgent(s)));
+    expect(verdicts(s, actions)).toEqual(before);
+    expect(before.map((v) => v[2])).toEqual(["navigate", "commit"]);
+  });
+
+  test("the host reads Required for fields and dropdowns outside a table control", () => {
+    const field = walk.slice(walk.indexOf("elseif ($t -eq 'GuiTextField'"), walk.indexOf("elseif ($t -eq 'GuiCheckBox'"));
+    // Inside the block a table control's cells skip: no COM call more per cell.
+    const own = field.slice(field.indexOf("if (-not $n.id.EndsWith(']')"));
+    expect(own).toContain("if ([bool](T $o 'Required')) { $n.required = $true }");
+    const combo = walk.slice(walk.indexOf("elseif ($t -eq 'GuiComboBox')"), walk.indexOf("elseif ($t -eq 'GuiButton')"));
+    expect(combo).toContain("if (-not $n.id.EndsWith(']') -and [bool](T $o 'Required')) { $n.required = $true }");
+  });
+});

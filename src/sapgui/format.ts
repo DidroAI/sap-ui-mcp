@@ -107,7 +107,7 @@ export function controlLines(c: Control): string[] {
   if (SKIP.has(t)) return [];
   if (t === "GuiTextField" || t === "GuiCTextField" || t === "GuiPasswordField") {
     const value = t === "GuiPasswordField" ? "" : text;
-    return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})`];
+    return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}`];
   }
   // A value shown as text, named by the label before it (forAgent gives it that label).
   if (t === "GuiLabel") return text ? [`${id}  label  ${c.label && esc(c.label) !== text ? `${esc(c.label)}: ` : ""}${text}`] : [];
@@ -119,7 +119,7 @@ export function controlLines(c: Control): string[] {
     const all = c.entries ?? [];
     const options = all.slice(0, 30).map(([k, v]) => `${esc(k)}:${esc(v)}`);
     const state = c.changeable === undefined ? "" : `  (${c.changeable ? "edit" : "read-only"})`;
-    return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}${state}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
+    return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}${state}${c.required ? "  required" : ""}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
   }
   if (t === "GuiButton") return [`${id}  button  ${text || tip}${text && tip && tip !== text ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}`];
   // A tab that shows an icon only is named by its tooltip; forTabs marks the open one.

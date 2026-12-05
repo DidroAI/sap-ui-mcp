@@ -193,6 +193,7 @@
            "Text": "OR",
            "Tooltip": "Sales Document Type",
            "Changeable": true,
+           "Required": true,
            "label": "Order Type",
            "kids": [],
            "Id": "/app/con[0]/ses[0]/wnd[0]/usr/ctxtVBAK-AUART",
