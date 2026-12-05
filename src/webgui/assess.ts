@@ -561,10 +561,11 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
 
 /**
  * The names SAP gives the function of a safe key that are not safe words themselves:
- * "Execute (F8)", "Change (F8)" (XD03's initial popup), "Copy (Enter)" (a hit list).
+ * "Execute (F8)", "Change (F8)" (XD03's initial popup), "Copy (Enter)" (a hit list), "Adopt (Enter)"
+ * (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on other releases).
  */
 const KEY_NAMES: Record<string, string[]> = {
-  ENTER: ["copy", "übernehmen", "copier", "reprendre", "copiar", "aceptar"],
+  ENTER: ["copy", "adopt", "übernehmen", "copier", "reprendre", "copiar", "aceptar"],
   F8: ["execute", "ausführen", "exécuter", "ejecutar", "change", "ändern", "modifier", "modificar"],
 };
 /** "Execute" on F8 and what it runs, a program or a report: "Programm ausführen (F8)", "Execute  (Execute report (F8))". */
