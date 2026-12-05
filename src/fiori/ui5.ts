@@ -657,6 +657,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
       if (opts.compact && !pr.text && !pr.title && !pr.tooltip && typeof c.getIcon?.() === "string" && c.getIcon() && inter)
         bits.push(`icon=${String(c.getIcon()).replace("sap-icon://", "")}`);
       bits.push(...st);
+      // A field with a value-help icon: "(f4)" says that {"do":"f4"} opens its value help (the icon itself is layout).
+      if (isA(c, "sap.m.InputBase") || isA(c, "sap.m.DynamicDateRange")) {
+        const vhi: Element | null = c.getDomRef?.("vhi") ?? el.querySelector?.("[id$='-vhi']") ?? null;
+        if (vhi && visible(vhi)) bits.push("(f4)");
+      }
       // Tokens a field holds but does not show (folded behind "1 more"): the shown ones have lines of their own.
       if (typeof c.getTokens === "function" && isA(c, "sap.m.MultiInput")) {
         const hiddenTokens = (c.getTokens() as C[]).filter((t) => !visible(t.getDomRef?.())).map((t) => `"${norm(t.getText?.())}"`);
