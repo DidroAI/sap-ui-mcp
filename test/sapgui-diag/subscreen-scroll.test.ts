@@ -53,7 +53,7 @@ describe("an element of a subscreen scrolled out of view", () => {
   test("set reaches it with Tab from the field on show before it, when only fields lie between (SAP GUI scrolls to it)", () => {
     // Round 3, MD-01: the country right after the city, which is on show.
     const p = plan({ do: "set", id: "ADDR1_DATA-COUNTRY", value: "DE" });
-    expect(p.steps.map((x) => x.do)).toEqual(["click", "vk", "vk", "vk", "vk", "type"]);
+    expect(p.steps.map((x) => x.do)).toEqual(["click", "vk", "caret", "vk", "vk", "vk", "type"]);
     expect(p.steps[1]).toMatchObject({ vk: 9, count: 1 });
     expect(p.note).toContain("reached with Tab from ADDR1_DATA-CITY1");
     const [x] = cellPoint(AREA, w.size, 15, 34, 10, CELLS);
@@ -101,9 +101,9 @@ describe("the field that has the cursor, in a part scrolled out of view", () => 
     const withFocus = { ...s, windows: [{ ...w, focus: { row: 16, col: 23, name: "ADDR1_DATA-COUNTRY" } }] } as DiagScreen;
     const f = fakeDriver(withFocus);
     expect(await f.d.act({ do: "set", id: "ADDR1_DATA-COUNTRY", value: "DE" })).toContain('set ADDR1_DATA-COUNTRY = "DE"');
-    expect(sent(f)).toEqual(["vk", "vk", "vk", "type"]);
+    expect(sent(f)).toEqual(["caret", "vk", "vk", "vk", "type"]);
     // After an input the cursor may have moved: reached with Tab from the city instead.
     expect(await f.d.act({ do: "set", id: "ADDR1_DATA-COUNTRY", value: "DE" })).toContain('set ADDR1_DATA-COUNTRY = "DE"');
-    expect(sent(f).slice(4)).toEqual(["click", "vk", "vk", "vk", "vk", "type"]);
+    expect(sent(f).slice(5)).toEqual(["click", "vk", "caret", "vk", "vk", "vk", "type"]);
   });
 });

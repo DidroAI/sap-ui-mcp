@@ -538,7 +538,21 @@ function Op-Act($req) {
     if (-not [SapScreen]::IsWindowEnabled($hit)) { throw "DISABLED: the button $name is disabled" }
     [SapScreen]::PushButton($hit)
   }
-  elseif ($do -eq 'click' -or $do -eq 'dblclick') { $p = Point $a; [SapScreen]::Click($p[0], $p[1], ($do -eq 'dblclick')) }
+  elseif ($do -eq 'click' -or $do -eq 'dblclick') {
+    $p = Point $a
+    [SapScreen]::Click($p[0], $p[1], ($do -eq 'dblclick'))
+    # "field": the anchor of a Tab chain. The Tabs count from it, so it must be an input field on the click's row.
+    if ($a['field']) {
+      Start-Sleep -Milliseconds 200
+      if (-not [SapScreen]::HasCaret($top)) { throw 'NOT_INPUT: no text cursor appeared at this point: it is not a field that takes input' }
+      if (-not [SapScreen]::CaretAt($top, $p[1], 16)) { throw ('NOT_INPUT: the text cursor did not come to this point: nothing was typed (caret at ' + [SapScreen]::CaretPos($top) + ')') }
+    }
+  }
+  elseif ($do -eq 'caret') {
+    # Sends nothing: after Tab the cursor may be on a button or a box (no caret there), where typing would press or tick it.
+    if (-not [SapScreen]::HasCaret($top)) { throw 'NOT_INPUT: after Tab no text cursor is in a field that takes input: nothing was typed' }
+    if ($null -ne $a['y'] -and -not [SapScreen]::CaretAt($top, [int]$a['y'], 16)) { throw ('NOT_INPUT: after Tab the text cursor is not on the row of the field: nothing was typed (caret at ' + [SapScreen]::CaretPos($top) + ')') }
+  }
   elseif ($do -eq 'f4') { $p = Point $a; [SapScreen]::Click($p[0], $p[1], $false); Start-Sleep -Milliseconds 150; [SapScreen]::Key(0x73, $false, $false, $false) }
   elseif ($do -eq 'set') {
     $p = Point $a

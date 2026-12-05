@@ -39,7 +39,7 @@ import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } fro
 import type { Transport } from "../sapgui/facts.js";
 import { tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
-import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarKey, untypedKey } from "./plan.js";
+import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { Hop, Tap } from "./router.js";
@@ -964,14 +964,8 @@ function atFocus(w: DiagWindow, e: DiagElement): boolean {
 
 /** Typing into the field the cursor is in: its text selected and replaced, no click. */
 function cursorPlan(what: string, value: string): Plan {
-  const single = oneLine(value);
   return {
-    steps: [
-      { do: "vk", vk: 0x24, settle: 40 },
-      { do: "vk", vk: 0x23, shift: true, settle: 40 },
-      { do: "vk", vk: 0x2e, settle: 40 },
-      { do: "type", value: single.text, settle: 150 },
-    ],
+    steps: typeHere(value),
     note: `typed into ${what}, where SAP put the cursor`,
     answer: "no",
   };
@@ -1307,12 +1301,18 @@ export class DiagDriver implements Driver {
     // A mark before the last input too: the request it makes is the one whose answer ends the wait.
     let last = mark;
     const tIn = Date.now();
-    // Input goes out from here (a click that brought no text cursor too): SAP's cursor may have moved since.
-    if (plan.steps.length) this.lastInput = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
     // More SAP GUI windows for this session than the traffic has: a window SAP GUI draws itself is on top, and a click goes to it.
     this.onTop = main && wins.length > 1 ? (wins[wins.length - 1]?.title ?? "") : undefined;
+    const isTab = (x: Step) => x.do === "vk" && x.vk === VK.TAB;
+    // A field reached with Tab under such a window: the Tabs would go to it, and the typing after them too.
+    if (this.onTop !== undefined && plan.steps.some(isTab) && plan.steps.some((x) => x.do === "type"))
+      throw new ActionError(`Another window is on top of the SAP GUI window${this.onTop ? ` ("${clean(this.onTop)}")` : ""}: this field is reached with Tab, which would go to that window. Nothing was done. Next: see it with sap_screenshot and close it in SAP GUI, then set the field again.`);
+    // Input goes out from here (a click that brought no text cursor too): SAP's cursor may have moved since.
+    const at = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
+    if (plan.steps.length) this.lastInput = at;
     for (const [i, step] of plan.steps.entries()) {
       if (i === 0) this.stillJudged();
+      if (isTab(step)) this.tabSent = at;
       if (i === plan.steps.length - 1) last = traffic.mark();
       await this.send(session, main, step).catch(async (e: unknown) => {
         // SAP GUI shows a popup the traffic did not describe (a message SAP GUI draws itself, such as a termination): say what to do.
@@ -1436,6 +1436,7 @@ export class DiagDriver implements Driver {
     const judged = this.judged && [this.judged.action, this.judged.resolved].includes(JSON.stringify(given)) ? this.judged.step : (this.conn.steps.get(this.mode) ?? 0);
     this.judged = undefined;
     const anyScreen = given.do === "okcode" && okcodeKind(String(given.value ?? "")).kind === "transaction";
+    this.tabSent = undefined;
     try {
       return await this.acting(given, anyScreen ? undefined : judged);
     } catch (e) {
@@ -1447,8 +1448,15 @@ export class DiagDriver implements Driver {
     } finally {
       this.staged = undefined;
       this.expected = undefined;
+      // A Tab went (a set reached with Tab, whether it typed or failed): SAP GUI's cursor may be on any Tab stop, a push
+      // button too, as after the agent's own Tab. The next Enter is judged so (DiagContext tabbed).
+      if (this.tabSent) this.tabbed = this.tabSent;
+      this.tabSent = undefined;
     }
   }
+
+  /** The step at which this action's plan sent Tab or Shift+Tab (run), if it did. */
+  private tabSent: { step: number; mode: number } | undefined;
 
   /** A set whose text cursor never came to the field: what happened, that nothing is pending of it, and the next call. */
   private notInputText(action: Action, e: NotInput): string {
@@ -1463,11 +1471,17 @@ export class DiagDriver implements Driver {
     const what = t && "what" in t ? t.what : id;
     const left = this.typed();
     const earlier = left.length ? ` The ${left.length} value${left.length === 1 ? "" : "s"} typed before ${left.length === 1 ? "is" : "are"} still pending (${left.map((x) => (x.table ? `${x.name}[${x.table.index}]` : x.name)).join(", ")}).` : "";
-    const why = /no text cursor appeared/.test(e.message) ? "no text cursor appeared where it was clicked" : `the text cursor did not come to it${/aimed again/.test(e.message) ? ` (${e.message.replace(/^.*?(aimed again)/, "$1")})` : ""}`;
+    const tabbed = /after Tab/.test(e.message);
+    const why = tabbed
+      ? "the Tab keys did not bring the text cursor to it"
+      : /no text cursor appeared/.test(e.message)
+        ? "no text cursor appeared where it was clicked"
+        : `the text cursor did not come to it${/aimed again/.test(e.message) ? ` (${e.message.replace(/^.*?(aimed again)/, "$1")})` : ""}`;
     if (this.onTop !== undefined)
       return `${what} took no text: another window is on top of the SAP GUI window${this.onTop ? ` ("${clean(this.onTop)}")` : ""}, and the click went to it. Nothing was typed, and nothing of this set is pending.${earlier} Next: see it with sap_screenshot and close it in SAP GUI, then set ${id} again.`;
-    const next = t?.kind === "cell" ? `sap_look {"id":"${t.table}"} reads the row as SAP has it; then set the cell again, or reach it with Tab ({"do":"key","key":"Tab"}) from the cell before it` : `sap_screenshot shows what SAP GUI has there (the field may be elsewhere, or closed); then set it again`;
-    return `${what} took no text: ${why}. Nothing was typed, and nothing of this set is pending (Enter would not send it).${earlier} Next: ${next}.`;
+    const next = t?.kind === "cell" ? `sap_look {"id":"${t.table}"} reads the row as SAP has it; then set the cell again` : `sap_screenshot shows what SAP GUI has there (the field may be elsewhere, or closed); then set it again`;
+    const moved = this.tabSent ? " The Tabs moved SAP GUI's cursor, maybe onto a button: Enter is judged as pressing it until a field is set by a click." : "";
+    return `${what} took no text: ${why}. Nothing was typed, and nothing of this set is pending (Enter would not send it).${earlier}${moved} Next: ${next}.`;
   }
 
   /** For the action act runs: the step it was judged on and the typed values before it, checked again before its first input (run). */
@@ -1547,6 +1561,9 @@ export class DiagDriver implements Driver {
       const plan = t?.kind === "cell" && table ? planTabOn(table, t.index, chain.column, t.column, t.what, String(action.value ?? "")) : undefined;
       if (plan && t?.kind === "cell") {
         const wins = await this.windows(s);
+        // The caret must end on the cell's row: the step before it typed there (planTabOn's last steps are typeHere's).
+        const caret = plan.steps.find((x) => x.do === "caret");
+        if (caret?.do === "caret") caret.y = this.geometry(s, wins).at(t.window, t.row, t.col, t.width)[1];
         plan.note = this.keepTyped(t, String(action.value ?? ""), s).replace("(typed,", "(typed on with Tab,");
         this.tabCell = { ...chain, column: t.column, acts: this.acts };
         return this.run(s, plan, wins, waitOptions(action, this.shared.env, MAX_TIMEOUT_MS), t0);

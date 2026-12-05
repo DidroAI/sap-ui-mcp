@@ -44,7 +44,7 @@ describe("a field under the window's bottom edge", () => {
     expect(lastClickRow(w)).toBe(15);
     for (const [id, tabs] of [["S_LGORT-LOW", 1], ["S_CHARG-LOW", 2], ["P_VARI", 3]] as const) {
       const p = plan(w, { do: "set", id, value: "0001" });
-      expect(kinds(p.steps)).toEqual(["click", `vk9x${tabs}`, "vk36", "vk35", "vk46", "type"]);
+      expect(kinds(p.steps)).toEqual(["click", `vk9x${tabs}`, "caret", "vk36", "vk35", "vk46", "type"]);
       expect(p.note).toContain("reached with Tab from S_WERKS-LOW");
       expect(p.scrolls).toMatchObject({ name: id });
       expect(p.answer).toBe("no");
@@ -89,11 +89,11 @@ describe("a field under the window's bottom edge", () => {
   test("the driver: the next field goes on with Tab from the one typed, a click is refused until Enter", async () => {
     const f = fakeDriver(screen([tall()]));
     expect(await f.d.act({ do: "set", id: "S_LGORT-LOW", value: "0001" })).toContain('set S_LGORT-LOW = "0001"');
-    expect(sent(f)).toEqual(["click", "vk", "vk", "vk", "vk", "type"]);
+    expect(sent(f)).toEqual(["click", "vk", "caret", "vk", "vk", "vk", "type"]);
     expect(await f.d.act({ do: "set", id: "P_VARI", value: "/X" })).toContain("typed on with Tab");
     const acts = f.log.filter((x) => x.op === "act").map((x) => x.action as { do: string; vk?: number; count?: number });
     // No click: on with two Tabs from S_LGORT-LOW (S_CHARG-LOW, P_VARI).
-    expect(kinds(acts.slice(6))).toEqual(["vk9x2", "vk36", "vk35", "vk46", "type"]);
+    expect(kinds(acts.slice(7))).toEqual(["vk9x2", "caret", "vk36", "vk35", "vk46", "type"]);
     // SAP GUI scrolled the screen: a click waits for SAP's next screen.
     expect(f.d.act({ do: "set", id: "S_WERKS-LOW", value: "1000" })).rejects.toThrow("to a field under the window's edge reached with Tab");
   });

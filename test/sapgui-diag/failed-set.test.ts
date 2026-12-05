@@ -9,7 +9,9 @@
  * - sap_look with an id while values are typed answers the page on show with them in it;
  * - read-only refusals quote an E/W status and name the input field beside;
  * - a cell far right of its row's first input, in a table whose Tab stops were checked live, is reached with Tab;
- * - the guard: a set refused never reaches the input host, and a Tab chain sends no Enter.
+ * - the guard: a set refused never reaches the input host, and a Tab chain sends no Enter;
+ * - a Tab chain types only where a caret shows (on the cell's row when known), never under a window SAP GUI drew
+ *   itself, and the Enter after it is judged as after the agent's own Tab.
  */
 import { describe, expect, test } from "bun:test";
 import { commandFieldRefusal, decide, policyFromEnv } from "../../src/core/guard.js";
@@ -88,6 +90,8 @@ describe("a set whose text cursor never came", () => {
     const err = await f.d.act({ do: "set", id: "ZPOS-MENGE[1]", value: "5" }).catch((e: Error) => e.message);
     expect(err).toContain("took no text: the text cursor did not come to it. Nothing was typed, and nothing of this set is pending");
     expect(err).toContain('Next: sap_look {"id":"TC_ITEMS"}');
+    // No action types where an agent's Tab left the cursor: the answer never sends the agent there.
+    expect(err).not.toContain("reach it with Tab");
     expect(f.typed.get(0) ?? []).toEqual([]);
   });
 
@@ -203,7 +207,7 @@ describe("a cell far right of its row's first input", () => {
     // ZPOS-KOSTL: 5 columns right of the material, 4 Tab stops on the way (SLoc, read-only, is none).
     expect(farReach(table("SAPLFSKB"), 1, 5)).toMatchObject({ tabs: 4, anchor: { name: "ZPOS-MATNR" } });
     const p = plan(s, { do: "set", id: "ZPOS-KOSTL[1]", value: "1000" });
-    expect(kinds(p.steps)).toEqual(["click", "vk9x4", "vk36", "vk35", "vk46", "type"]);
+    expect(kinds(p.steps)).toEqual(["click", "vk9x4", "caret", "vk36", "vk35", "vk46", "type"]);
     expect(p.steps[0]).toMatchObject({ field: true, x: at(12, 2, 18)[0], y: at(12, 2, 18)[1] });
     expect(p.tabbed).toBe("TC_ITEMS");
     expect(p.sideways).toBeUndefined();
@@ -223,9 +227,9 @@ describe("a cell far right of its row's first input", () => {
     } as Partial<DiagTable>);
     const f = fakeDriver(screen([main({ tables: [wide] })]));
     await f.d.act({ do: "set", id: "ZPOS-KOSTL[1]", value: "1000" });
-    expect(sent(f)).toEqual(["click", "vk", "vk", "vk", "vk", "type"]);
+    expect(sent(f)).toEqual(["click", "vk", "caret", "vk", "vk", "vk", "type"]);
     await f.d.act({ do: "set", id: "ZPOS-AUFNR[1]", value: "4711" });
-    expect(sent(f).slice(6)).toEqual(["vk", "vk", "vk", "vk", "type"]);
+    expect(sent(f).slice(7)).toEqual(["vk", "caret", "vk", "vk", "vk", "type"]);
     expect(f.typed.get(0)).toHaveLength(2);
   });
 });
@@ -264,5 +268,80 @@ describe("the guard", () => {
     });
     await expect(guarded(f, { do: "set", id: "ZHDR-REF", value: "X" })).rejects.toThrow("Nothing was typed");
     expect((await guarded(f, { do: "key", key: 0 })).run).toBe(false);
+  });
+});
+
+describe("a Tab chain", () => {
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  const POST = el({ kind: "button", name: "BT_POST", text: "Post", fcode: "ZPOST", row: 4, col: 2, width: 8 });
+  const posting = () => screen([main({ elements: [...FIELDS, POST], tables: [table("SAPLFSKB", { columns: [...table().columns, { index: 6, position: 6, name: "ZPOS-AUFNR", title: "Order", width: 12, col: 75, visible: true }], rows: [0, 1, 2].map((i) => ({ index: i, row: 11 + i, empty: false, cells: [cell(0, `M-0${i}`), cell(1, ""), cell(2, "0001", "field", false), cell(3, ""), cell(4, ""), cell(5, ""), cell(6, "")] })) } as Partial<DiagTable>)] })]);
+  const steps = (f: Fake) => f.log.filter((x) => x.op === "act").map((x) => x.action as Record<string, unknown>);
+  const enter = async (f: Fake) => decide(off, { do: "key", key: 0 }, await f.d.assess({ do: "key", key: 0 }));
+
+  test("the caret is checked before typing: on the anchor's row for a far cell, on the cell's row when going on", async () => {
+    const f = fakeDriver(posting());
+    await f.d.act({ do: "set", id: "ZPOS-KOSTL[1]", value: "1000" });
+    await f.d.act({ do: "set", id: "ZPOS-AUFNR[1]", value: "4711" });
+    const all = steps(f);
+    const y = at(12, 2, 18)[1];
+    expect(all[0]).toMatchObject({ do: "click", field: true, y });
+    expect(all.filter((x) => x.do === "caret")).toEqual([
+      { do: "caret", y, settle: 0 },
+      { do: "caret", y: at(12, 75, 12)[1], settle: 0 },
+    ]);
+    // Every type comes right after a caret check and its three keys.
+    all.forEach((x, i) => x.do === "type" && expect(all[i - 4]?.do).toBe("caret"));
+  });
+
+  test("no caret after the Tabs (a button or a box has the cursor): nothing typed, NOT_INPUT, and Enter stays a write", async () => {
+    const f = fakeDriver(posting(), [], undefined, {
+      act: (a) => {
+        if (a.do === "caret") throw notInput("after Tab no text cursor is in a field that takes input: nothing was typed");
+      },
+    });
+    expect((await enter(f)).run).toBe(true);
+    const err = await f.d.act({ do: "set", id: "ZPOS-KOSTL[1]", value: "1000" }).catch((e: Error) => e.message);
+    expect(err).toStartWith("ZPOS-KOSTL in row 1 took no text");
+    expect(err).toContain("took no text: the Tab keys did not bring the text cursor to it. Nothing was typed");
+    expect(err).toContain("Enter is judged as pressing it");
+    expect(steps(f).some((x) => x.do === "type" || x.do === "vk" && x.vk === 0x24)).toBe(false);
+    expect(f.typed.get(0) ?? []).toEqual([]);
+    const v = await enter(f);
+    expect(v.run).toBe(false);
+    expect(JSON.stringify(v)).toContain("after Tab");
+  });
+
+  test("the anchor click brings no caret on its row: no Tab, nothing typed", async () => {
+    const f = fakeDriver(posting(), [], undefined, {
+      act: (a) => {
+        if (a.do === "click" && a.field) throw notInput("the text cursor did not come to this point: nothing was typed (caret at 10,10)");
+      },
+    });
+    await expect(f.d.act({ do: "set", id: "ZPOS-KOSTL[1]", value: "1000" })).rejects.toThrow("Nothing was typed");
+    expect(sent(f)).toEqual(["click"]);
+    expect(f.typed.get(0) ?? []).toEqual([]);
+    // No Tab went: Enter is judged on the cursor SAP set, as before.
+    expect((await enter(f)).run).toBe(true);
+  });
+
+  test("after a chain that typed, Enter with a Post button on the screen is judged as after Tab: refused with SAP_WRITE=off", async () => {
+    const f = fakeDriver(posting());
+    expect(await f.d.act({ do: "set", id: "ZPOS-KOSTL[1]", value: "1000" })).toContain("(typed");
+    expect((await enter(f)).run).toBe(false);
+    // Going on with Tab keeps it so.
+    await f.d.act({ do: "set", id: "ZPOS-AUFNR[1]", value: "4711" });
+    expect((await enter(f)).run).toBe(false);
+    // A field set by a click puts the cursor in it: Enter is plain Enter again.
+    await f.d.act({ do: "set", id: "ZHDR-REF", value: "R" });
+    expect((await enter(f)).run).toBe(true);
+  });
+
+  test("refused while a window SAP GUI drew itself is on top: nothing sent", async () => {
+    const f = fakeDriver(posting(), [], undefined, { onTop: ["Information"] });
+    const err = await f.d.act({ do: "set", id: "ZPOS-KOSTL[1]", value: "1000" }).catch((e: Error) => e.message);
+    expect(err).toContain('Another window is on top of the SAP GUI window ("Information")');
+    expect(err).toContain("Nothing was done");
+    expect(sent(f)).toEqual([]);
+    expect(f.typed.get(0) ?? []).toEqual([]);
   });
 });

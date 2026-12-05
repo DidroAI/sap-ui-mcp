@@ -28,6 +28,18 @@ describe("keyboard host", () => {
     expect(set.indexOf("if (-not (& $there)) { throw")).toBeLessThan(set.indexOf("[SapScreen]::Type("));
   });
 
+  test("a Tab chain: its anchor click must bring the caret to its row, and the caret step checks before typing", () => {
+    const click = lib.slice(lib.indexOf("elseif ($do -eq 'click' -or $do -eq 'dblclick')"), lib.indexOf("elseif ($do -eq 'caret')"));
+    expect(click).toContain("if ($a['field'])");
+    expect(click).toContain("if (-not [SapScreen]::HasCaret($top)) { throw 'NOT_INPUT:");
+    expect(click).toContain("if (-not [SapScreen]::CaretAt($top, $p[1], 16)) { throw ('NOT_INPUT:");
+    const caret = lib.slice(lib.indexOf("elseif ($do -eq 'caret')"), lib.indexOf("elseif ($do -eq 'f4')"));
+    expect(caret).toContain("if (-not [SapScreen]::HasCaret($top)) { throw 'NOT_INPUT: after Tab");
+    expect(caret).toContain("if ($null -ne $a['y'] -and -not [SapScreen]::CaretAt($top, [int]$a['y'], 16)) { throw ('NOT_INPUT: after Tab");
+    // It only checks: no key, no click.
+    expect(caret).not.toMatch(/\[SapScreen\]::(Key|Click|Type)\(/);
+  });
+
   test("maximize: a session window only, never one maximized or minimized already (IsZoomed, IsIconic)", () => {
     const fn = lib.slice(lib.indexOf("public static bool Maximize(IntPtr h)"), lib.indexOf("[DllImport(\"user32.dll\")] static extern uint MapVirtualKey"));
     expect(fn).toContain("if (IsIconic(h) || IsZoomed(h)) return false;");

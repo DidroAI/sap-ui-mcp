@@ -185,6 +185,13 @@ change the tools or the view format.
   three columns right of the row's first input on show is reached with Tab
   from that input, as cells right of the table's edge are; a click there
   drifted into the next cell.
+- Network reader: a field or cell reached with Tab is typed into only when
+  the click it starts from brought the text cursor to that row and, after
+  the Tabs, a text cursor shows (on the cell's row in a table): SAP GUI
+  shows none on a button or a box, where a typed space would press or tick
+  it. It is refused while a window SAP GUI drew itself is on top. After
+  such a `set`, typed or not, Enter is judged as after the agent's own Tab
+  (as pressing the riskiest button the cursor may be on).
 
 - Test runner and SDK: the process environment is a ceiling for the guard.
   Under `SAP_WRITE=off`, a test's `test.use({ write: "on" })`, a project's

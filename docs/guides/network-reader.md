@@ -251,7 +251,10 @@ Each refusal says what to do instead.
   (send Enter), except the next ones in the same row (Tab or Shift+Tab on
   from the cell typed last). Elsewhere it is refused.
   The fixed columns stay on show and stay in reach (FB50's G/L account, D/C
-  and amount), and the view follows the scroll.
+  and amount), and the view follows the scroll. Before typing, the driver
+  checks that a text cursor shows on the cell's row (none shows on a button
+  or a box), else it types nothing; after such a `set`, Enter is judged as
+  after a Tab of the agent's.
 - A click on an element of a subscreen scrolled out of view (the view marks
   its row `(scrolled out of view)`): the refusal gives the scroll.
 - A click at a row under the window's scroll bars (the last row of a screen

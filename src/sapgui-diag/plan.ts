@@ -44,12 +44,17 @@ export type Step = (
   | { do: "key"; key: number }
   /** A Windows key, `count` times. */
   | { do: "vk"; vk: number; ctrl?: boolean; shift?: boolean; alt?: boolean; count?: number; gap?: number }
-  /** `field`: a click into an input field, the anchor of a Tab chain (SAP GUI sends nothing to SAP for it). */
+  /** `field`: a click into an input field, the anchor of a Tab chain (SAP GUI sends nothing to SAP for it): NOT_INPUT unless the caret comes to its row. */
   | { do: "click" | "dblclick" | "f4"; x: number; y: number; field?: true }
   /** `left`, `right`: on a row with a dropdown, the field's edges in pixels, where the caret must come (else the dropdown chosen before keeps it). */
   /** `caretY`: the row, in pixels, where the caret must come when it is not the click's (a click aimed again: see Plan.reaim). */
   | { do: "set"; x: number; y: number; value: string; left?: number; right?: number; caretY?: number }
   | { do: "type"; value: string }
+  /**
+   * Checks, and sends nothing: a text caret shows (SAP GUI shows one only in a field that takes input, never on a
+   * button or a box) and, with `y`, is on that row (screen pixels). Else NOT_INPUT. Before typing at the end of a Tab chain.
+   */
+  | { do: "caret"; y?: number }
   /** The mouse wheel over a point, `notches` times (negative: down): SAP GUI scrolls a screen taller than its window. */
   | { do: "wheel"; x: number; y: number; notches: number }
   /** A dropdown in one input: click (opens its list), type the entry's text, Enter. `index`: its place in the list. */
@@ -1008,8 +1013,13 @@ export function belowReach(w: DiagWindow, e: DiagElement): { anchor: DiagElement
   return undefined;
 }
 
-/** The keys that replace a field's text where the cursor is (Home, Shift+End, Delete), then type the value. */
-const typeHere = (value: string): Step[] => [
+/**
+ * The keys that replace a field's text where the cursor is (Home, Shift+End, Delete), then type the value; first the
+ * check that the cursor is in a field that takes input (on the row `y`, in pixels, when known): after Tab it may be
+ * on a button or a box, where a typed space would press or tick it.
+ */
+export const typeHere = (value: string, y?: number): Step[] => [
+  { do: "caret", ...(y !== undefined ? { y } : {}), settle: 0 },
   { do: "vk", vk: VK.HOME, settle: 40 },
   { do: "vk", vk: VK.END, shift: true, settle: 40 },
   { do: "vk", vk: VK.DELETE, settle: 40 },
@@ -1110,18 +1120,12 @@ export function tabsBetween(t: DiagTable, index: number, from: number, to: numbe
 }
 
 /** set in a cell right of the one the cursor was left in by the last set (reached with Tab): on with Tab, no click. */
-export function planTabOn(t: DiagTable, index: number, from: number, to: number, what: string, value: string): Plan | undefined {
+/** `y`: the row's middle in screen pixels, where the caret must be after the Tabs. */
+export function planTabOn(t: DiagTable, index: number, from: number, to: number, what: string, value: string, y?: number): Plan | undefined {
   const tabs = tabsBetween(t, index, from, to);
   if (!tabs) return undefined;
-  const single = oneLine(value);
   return {
-    steps: [
-      { do: "vk", vk: VK.TAB, count: Math.abs(tabs), ...(tabs < 0 ? { shift: true } : {}), gap: TAB_GAP_MS, settle: 150 },
-      { do: "vk", vk: VK.HOME, settle: 40 },
-      { do: "vk", vk: VK.END, shift: true, settle: 40 },
-      { do: "vk", vk: VK.DELETE, settle: 40 },
-      { do: "type", value: single.text, settle: 150 },
-    ],
+    steps: [{ do: "vk", vk: VK.TAB, count: Math.abs(tabs), ...(tabs < 0 ? { shift: true } : {}), gap: TAB_GAP_MS, settle: 150 }, ...typeHere(value, y)],
     note: `typed into ${what}, on with ${tabs < 0 ? "Shift+Tab" : "Tab"} from the cell typed before; SAP gets it with the next Enter or function key`,
     answer: "no",
     sideways: t.name,
@@ -1164,14 +1168,7 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
         const [ax, ay] = g.at(x.window, reach.row, reach.anchor.col, reach.anchor.width);
         const single = oneLine(String(action.value ?? ""));
         return {
-          steps: [
-            { do: "click", x: ax, y: ay, field: true, settle: 150 },
-            { do: "vk", vk: VK.TAB, count: reach.tabs, gap: TAB_GAP_MS, settle: 150 },
-            { do: "vk", vk: VK.HOME, settle: 40 },
-            { do: "vk", vk: VK.END, shift: true, settle: 40 },
-            { do: "vk", vk: VK.DELETE, settle: 40 },
-            { do: "type", value: single.text, settle: 150 },
-          ],
+          steps: [{ do: "click", x: ax, y: ay, field: true, settle: 150 }, { do: "vk", vk: VK.TAB, count: reach.tabs, gap: TAB_GAP_MS, settle: 150 }, ...typeHere(single.text, ay)],
           note: `typed into ${x.what}, reached with Tab from ${reach.anchor.name} (SAP GUI scrolled the table sideways); SAP gets it with the next Enter or function key`,
           answer: "no",
           sideways: table.name,
@@ -1192,7 +1189,7 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
         if (low) throw new ActionError(low);
         const [ax, ay] = g.at(x.window, far.row, far.anchor.col, far.anchor.width);
         return {
-          steps: [{ do: "click", x: ax, y: ay, field: true, settle: 150 }, { do: "vk", vk: VK.TAB, count: far.tabs, gap: TAB_GAP_MS, settle: 150 }, ...typeHere(String(action.value ?? ""))],
+          steps: [{ do: "click", x: ax, y: ay, field: true, settle: 150 }, { do: "vk", vk: VK.TAB, count: far.tabs, gap: TAB_GAP_MS, settle: 150 }, ...typeHere(String(action.value ?? ""), ay)],
           note: `typed into ${x.what}, reached with Tab from ${far.anchor.name} in its row; SAP gets it with the next Enter or function key`,
           answer: "no",
           tabbed: table.name,
@@ -1205,14 +1202,8 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
         const [ax, ay] = g.at(x.window, reach.anchor.row, reach.anchor.col, reach.anchor.width);
         const single = oneLine(String(action.value ?? ""));
         return {
-          steps: [
-            { do: "click", x: ax, y: ay, field: true, settle: 150 },
-            { do: "vk", vk: VK.TAB, count: reach.tabs, gap: TAB_GAP_MS, settle: 200 },
-            { do: "vk", vk: VK.HOME, settle: 40 },
-            { do: "vk", vk: VK.END, shift: true, settle: 40 },
-            { do: "vk", vk: VK.DELETE, settle: 40 },
-            { do: "type", value: single.text, settle: 150 },
-          ],
+          // The subscreen scrolls to the field: its row in pixels is not known, the caret's presence is checked.
+          steps: [{ do: "click", x: ax, y: ay, field: true, settle: 150 }, { do: "vk", vk: VK.TAB, count: reach.tabs, gap: TAB_GAP_MS, settle: 200 }, ...typeHere(single.text)],
           note: `typed into ${x.what}, reached with Tab from ${reach.anchor.name} (SAP GUI scrolls to it); SAP gets it with the next Enter or function key`,
           answer: "no",
         };
