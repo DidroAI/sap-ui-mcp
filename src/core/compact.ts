@@ -543,9 +543,9 @@ function foldWideGrids(lines: string[], max: number): string[] {
   return out;
 }
 
-/** The number a row line says ("  row 60: ..."), if it says one. */
+/** The number a row line says ("  row 60: ..."; an editor's "  line 60: ..."), if it says one. */
 const rowNumber = (l: string | undefined): number | undefined => {
-  const m = /^ {2}row (\d+)\b/.exec(l ?? "");
+  const m = /^ {2}(?:row|line) (\d+)\b/.exec(l ?? "");
   return m ? Number(m[1]) : undefined;
 };
 

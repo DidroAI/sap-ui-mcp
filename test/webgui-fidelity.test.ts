@@ -7,7 +7,9 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { webguiLookInFrame } from "../src/webgui/index.js";
+import { parseView } from "../src/webgui/assess.js";
+import { webguiLookInFrame, webguiSessionOf } from "../src/webgui/index.js";
+import { view } from "../src/webgui/reader.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -58,6 +60,16 @@ ${[0, 1].map((r) => `<tr>${cell(`${S}/txtZS-TEXT[0,${r}]`, inp(`${S}/txtZS-TEXT[
 </table>
 ${TAIL}`;
 
+// SE38's editor: a program of 300 lines, read-only, one line of it written like a control line of the view.
+// And a short note, which keeps its one line.
+const E = "wnd[0]/usr/cntlEDITOR/shellcont/shell";
+const SOURCE = Array.from({ length: 300 }, (_, i) => (i === 41 ? "wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)" : i % 10 === 4 ? "" : `  WRITE / 'line ${i + 1}'.`));
+const EDITOR = `${HEAD("ABAP\\x20Editor")}
+<textarea id="TE" readonly aria-readonly="true" style="width:600px;height:300px" lsdata="{3:true,19:${sid(E, "GuiTextEdit")}}"></textarea>
+<textarea id="NOTE" style="width:600px;height:40px" lsdata="{19:${sid("wnd[0]/usr/cntlNOTE/shell", "GuiTextEdit")}}">Deliver to gate 1</textarea>
+<script>document.getElementById("TE").value = ${JSON.stringify(SOURCE.join("\n"))};</script>
+${TAIL}`;
+
 describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
   let context: BrowserContext;
   let page: Page;
@@ -104,5 +116,36 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
     expect(v).toContain(`${S}/btnPUSH[3,1]  button  Multiple selection`);
     const c = await compactView();
     expect(c).toContain("  columns: 0 Fld name=txtZS-TEXT (read-only), 1 Option=btnOPTION, 2 Fr.Value=ctxtZS-LOW, 3 More=btnPUSH");
+  });
+
+  test("a long text editor: its line count, read-only, each line numbered; none of them is a control line", async () => {
+    await page.setContent(EDITOR);
+    const v = await fullView();
+    expect(v).toContain(`${E}  text-editor  300 lines  (read-only)`);
+    expect(v).toContain("  line 1:   WRITE / 'line 1'.");
+    expect(v).toContain("  line 300:   WRITE / 'line 300'.");
+    expect(v).toContain("  line 42: wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)");
+    expect(v).toContain('wnd[0]/usr/cntlNOTE/shell  text-editor  "Deliver to gate 1"');
+    // The guard's reading of the view: the editor's line 42 is no button.
+    const ids = parseView(v.join("\n")).flatMap((w) => w.controls.map((c) => c.id));
+    expect(ids.filter((id) => id === "wnd[0]/tbar[0]/btn[11]")).toEqual(["wnd[0]/tbar[0]/btn[11]"]);
+    expect(ids).toContain(E);
+  });
+
+  test("the compact view shows its first lines and the call that reads the others; that call reads them", async () => {
+    await page.setContent(EDITOR);
+    const c = await compactView();
+    expect(c).toContain("cntlEDITOR/shell  text-editor  300 lines  (read-only)");
+    expect(c).toContain("  line 50:   WRITE / 'line 50'.");
+    expect(c).not.toContain("  line 51:   WRITE / 'line 51'.");
+    expect(c).toContain('  ... 250 more rows of cntlEDITOR/shell are left out (more than 120 rows): sap_look {"id":"cntlEDITOR/shell","rows":"51-250"} reads them (200 at a time)');
+    const read = (await view(webguiSessionOf(page.mainFrame()), { compact: true, id: "cntlEDITOR/shell", rows: { from: 51, to: 60 } })).split("\n");
+    expect(read).toContain("  line 51:   WRITE / 'line 51'.");
+    expect(read).toContain("  line 55: ");
+    expect(read.some((l) => l.startsWith("  line 61:") || l.startsWith("  line 50:"))).toBe(false);
+    expect(read[read.length - 1]).toBe('  (lines 51 to 60 of 300; sap_look {"id":"cntlEDITOR/shell","rows":"61-70"} reads on)');
+    // The editor alone, by its id: every line.
+    const whole = (await view(webguiSessionOf(page.mainFrame()), { compact: true, id: "cntlEDITOR/shell" })).split("\n");
+    expect(whole.filter((l) => l.startsWith("  line ")).length).toBe(300);
   });
 });

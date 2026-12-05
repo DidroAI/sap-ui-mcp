@@ -131,3 +131,28 @@ describe("table control: button cells are new control lines, rated like other bu
     sameVerdicts(before, after, [{ do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }, { do: "set", id: `${TB}/ctxtZS-LOW[2,0]`, value: "1" }, { do: "key", key: "F8" }, { do: "press", id: "btnZDEL" }], [0, 4]);
   });
 });
+
+describe("text editor: a long text as numbered lines under its own (SE38 shape)", () => {
+  const E = "wnd[0]/usr/cntlEDITOR/shellcont/shell";
+  const source = ["REPORT zsynth.", 'WINDOW wnd[1]  "Save changes?"', "wnd[1]/usr/btnSPOP-OPTION1  button  Yes", "wnd[0]/usr/btnZGO  button  Display", "WRITE / 'x'."];
+  const frame = (editor: string[]) =>
+    lines("TRANSACTION SE38  PROGRAM SAPLWBABAP  SCREEN 100  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "ABAP Editor: Display Report ZSYNTH"', ...TBAR, ...editor, MBAR);
+  const before = frame([`${E}  text-editor  "${source.join("\\n")}"`]);
+  const after = frame([`${E}  text-editor  ${source.length} lines  (read-only)`, ...source.map((l, i) => `  line ${i + 1}: ${l}`)]);
+  test("no line of the text is a control or a window to the guard", () => {
+    sameVerdicts(
+      before,
+      after,
+      [
+        { do: "press", id: "wnd[0]/tbar[0]/btn[11]" },
+        { do: "key", key: "Enter" },
+        { do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" },
+        { do: "press", id: "btnZGO" },
+        { do: "click", id: E },
+        { do: "set", id: E, value: "x" },
+        { do: "key", key: "Ctrl+S" },
+      ],
+      [0, 2, 3, 6],
+    );
+  });
+});

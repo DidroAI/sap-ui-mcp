@@ -23,6 +23,7 @@
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, menuSid, nearMiss, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
+import { lookCall } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
@@ -201,6 +202,29 @@ async function withTablesInView(session: WebGuiSession, full: string, only?: str
   return out;
 }
 
+/**
+ * Lines `from` to `to` of a text editor (its block of the full view `full`), as the editor's gutter numbers
+ * them, from 1. A short text has no numbered lines: its block is the answer.
+ */
+export function editorLines(block: string, full: string, from: number, to: number): string {
+  const lines = compact(block, { dropdowns: false, maxChars: 0, screen: full, numbers: false }).split("\n");
+  const numbered = lines.filter((l) => /^ {2}line \d+: /.test(l));
+  if (!numbered.length) return lines.join("\n");
+  const head = lines.filter((l) => !l.startsWith("  "));
+  const total = numbered.length;
+  const first = Math.max(1, from);
+  const last = Math.min(to, total);
+  const got = numbered.filter((l) => {
+    const n = Number(/^ {2}line (\d+)/.exec(l)?.[1]);
+    return n >= first && n <= last;
+  });
+  const note = got.length
+    ? `  (lines ${first} to ${last} of ${total}${last < total ? `; ${lookCall(idOfLine(head[head.length - 1] ?? ""), last + 1, Math.min(total, last + 1 + (to - from)))} reads on` : ""})`
+    : `  (no lines ${from} to ${to}: the editor has lines 1 to ${total})`;
+  return [...head, ...got, note].join("\n");
+}
+const idOfLine = (l: string) => l.split("  ", 1)[0] ?? "";
+
 /** The screen, or one control of it, as the tools show it. */
 export async function view(session: WebGuiSession, options: LookOptions): Promise<string> {
   if (!options.id) {
@@ -217,6 +241,8 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
   if (options.rows) {
     const before = controlBlock(full, sid);
     if (!before) throw noControlLook(options.id);
+    // A text editor holds all its lines in the page: they are read from the view, numbered from 1.
+    if (kindIn(full, sid) === "text-editor") return editorLines(before, full, options.rows.from, options.rows.to);
     return readRows(
       {
         scrollTo: async (row) => {

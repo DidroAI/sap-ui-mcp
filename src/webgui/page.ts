@@ -525,18 +525,29 @@ export function extractLook(limits: {
         out(modal, `${sid}  command-field`);
         break;
       case "GuiTextEdit": {
-        // The lines of the text, with "\n" between them (a backslash and an n: the view has one line per control).
+        // Web GUI keeps the whole text in the page (SE38's source: some 1,250 lines), so every line can be read.
         const raw = (h as HTMLTextAreaElement).value ?? h.innerText ?? "";
-        const v =
-          (h as HTMLInputElement).type === "password"
-            ? "***"
-            : raw
-                .split(/\r\n?|\n/)
-                .map((x) => norm(x))
-                .join("\\n")
-                .replace(/(\\n)+$/, "")
-                .slice(0, 2000);
-        out(modal, `${sid}  text-editor  "${v}"`);
+        const ro = (h as HTMLTextAreaElement).readOnly === true || el.getAttribute("aria-readonly") === "true" || /--readonly\b|Ro\b/.test(typeof h.className === "string" ? h.className : "");
+        const state = ro ? "  (read-only)" : "";
+        if ((h as HTMLInputElement).type === "password") {
+          out(modal, `${sid}  text-editor  "***"${state}`);
+          break;
+        }
+        // Its lines as the editor shows them: indents kept, blanks at the end of a line and at the end of the text gone.
+        const all = raw.split(/\r\n?|\n/).map((x) => x.replace(/[\t\u00a0]/g, " ").replace(/\s+$/, ""));
+        while (all.length && !all[all.length - 1]) all.pop();
+        const quoted = all.map((x) => norm(x)).join("\\n");
+        // A short text (a note) on one line, "\n" between its lines (a backslash and an n).
+        if (quoted.length <= 2000) {
+          out(modal, `${sid}  text-editor  "${quoted}"${state}`);
+          break;
+        }
+        // A long one (a program's source): its line count, then each line under it, numbered from 1 as the
+        // editor's gutter numbers them. The lines are indented: none of them is a control line of the view.
+        const MAX_LINES = 3000;
+        out(modal, `${sid}  text-editor  ${all.length} lines${state}`);
+        all.slice(0, MAX_LINES).forEach((x, i) => out(modal, `  line ${i + 1}: ${x.slice(0, 255)}`));
+        if (all.length > MAX_LINES) out(modal, `  ... ${all.length - MAX_LINES} more lines: the view reads the first ${MAX_LINES} only`);
         break;
       }
       case "GuiHtmlViewer":
