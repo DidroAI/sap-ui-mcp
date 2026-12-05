@@ -221,3 +221,59 @@ describe("icons", () => {
     expect(view).toContain('row 1: Session=WEEKLY; Status=icon "Errors"');
   });
 });
+
+describe("fields with no label", () => {
+  const screen = (): Screen =>
+    one([
+      c("wnd[0]/usr/lblFROM", "GuiLabel", { text: "From" }),
+      c("wnd[0]/usr/lblFROMDATE", "GuiLabel", { text: "", tip: "Date" }),
+      c("wnd[0]/usr/ctxtZJOB-FROM_DATE", "GuiCTextField", { text: "01.01.2026", changeable: true, tip: "", label: "" }),
+      c("wnd[0]/usr/lblZJOB-OWNER", "GuiLabel", { text: "Owner" }),
+      c("wnd[0]/usr/ctxtZJOB-OTHER", "GuiCTextField", { text: "", changeable: true, tip: "", label: "" }),
+      c("wnd[0]/usr/ctxtZJOB-OWNER", "GuiCTextField", { text: "", changeable: true, tip: "", label: "" }),
+      c("wnd[0]/usr/btnPICK", "GuiButton", { text: "Pick", tip: "", changeable: true }),
+      c("wnd[0]/usr/txtZJOB-AFTER_BUTTON", "GuiTextField", { text: "", changeable: true, tip: "", label: "" }),
+      c("wnd[0]/usr/tblZT", "GuiTableControl", { rowCount: 1, visibleRowCount: 1, columns: ["Item", "Qty"] }),
+      c("wnd[0]/usr/tblZT/txtZT-ITEM[0,0]", "GuiTextField", { text: "10", changeable: false }),
+      c("wnd[0]/usr/tblZT/txtZT-QTY[1,0]", "GuiTextField", { text: "", changeable: true }),
+    ]);
+  // A popup that asks for one value: its name is a read-only text in the cell before the input.
+  const P = "wnd[0]/usr/sub:ZPOP:0300";
+  const popup = (): Screen =>
+    one([
+      c(`${P}/txtZVAL-KEYTEXT[0,0]`, "GuiTextField", { text: "Controlling Area", changeable: false }),
+      c(`${P}/ctxtZVAL-VALUE[0,21]`, "GuiCTextField", { text: "", changeable: true }),
+    ]);
+
+  test("a field the user types into takes the text right before it, and that text's line goes", () => {
+    const view = compact(fullView(forAgent(screen())));
+    expect(view).toContain('ctxtZJOB-FROM_DATE  field  From = "01.01.2026"  (edit)');
+    expect(view).not.toContain("lblFROM  label");
+    // The icon between stays.
+    expect(view).toContain('lblFROMDATE  label  icon "Date"');
+    const asked = compact(fullView(forAgent(popup())));
+    expect(asked).toContain('ctxtZVAL-VALUE[0,21]  field  Controlling Area = ""  (edit)');
+    expect(asked).not.toContain('= "Controlling Area"');
+  });
+
+  test("no label that belongs to another field, none across a button, none in a table control", () => {
+    const view = compact(fullView(forAgent(screen())));
+    // "Owner" is lblZJOB-OWNER: ctxtZJOB-OWNER's by its name, not ctxtZJOB-OTHER's.
+    expect(view).toContain('ctxtZJOB-OTHER  field   = ""  (edit)');
+    expect(view).toContain('ctxtZJOB-OWNER  field  Owner = ""  (edit)');
+    expect(view).toContain('txtZJOB-AFTER_BUTTON  field   = ""  (edit)');
+    expect(view).toContain("row 0: Item=10");
+    expect(view).toContain("Qty=txtZT-QTY");
+  });
+
+  test("the full view and the screen read keep what SAP GUI gave; setting the field is rated as before", () => {
+    const s = screen();
+    const actions: Action[] = [{ do: "set", id: "wnd[0]/usr/ctxtZJOB-FROM_DATE", value: "02.01.2026" }, { do: "key", key: 11 }];
+    const before = verdicts(s, actions);
+    expect(fullView(s)).toContain('wnd[0]/usr/ctxtZJOB-FROM_DATE  field   = "01.01.2026"  (edit)');
+    compact(fullView(forAgent(s)));
+    expect(s).toEqual(screen());
+    expect(verdicts(s, actions)).toEqual(before);
+    expect(before.map((v) => v[2])).toEqual(["navigate", "commit"]);
+  });
+});

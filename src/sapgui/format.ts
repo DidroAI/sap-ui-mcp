@@ -168,6 +168,48 @@ const GUI_BUTTONS = /^wnd\[\d+\]\/tbar\[0\]\/btn\[(418|419|446)\]$/;
 /** The prefix of a screen element's id that says its kind: "lbl", "ctxt", "txt", ... */
 const KIND = /^(lbl|ctxt|txt|cmb|chk|rad|pwd)(.+)$/;
 const last = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+/** The container a control is in (a tab's strip): its parent's id. */
+const parentOf = (id: string) => id.slice(0, id.lastIndexOf("/"));
+
+/** What the user types into: a field or a dropdown. */
+const INPUTS = new Set(["GuiTextField", "GuiCTextField", "GuiComboBox"]);
+
+/**
+ * Names the fields the user types into that have no label and no tooltip
+ * (SAP GUI gives no LeftLabel there) by the text right before them in their
+ * container: a label ("From" in SM37), or a read-only text in the cell before
+ * the input (a popup that asks for one value: "Controlling Area"). Only a
+ * text no other field has as its label, not a label that by its name belongs
+ * to another field, and nothing else in between but icons: else the field
+ * stays unnamed rather than misnamed. Not in a table control (its columns
+ * name its cells) or a classic list. Gives the texts that became a label:
+ * their lines go.
+ */
+function neighbourLabels(all: Control[], fields: Map<string, Control>, labels: Set<string>): Set<Control> {
+  const taken = new Set<Control>();
+  all.forEach((f, i) => {
+    if (!INPUTS.has(f.type) || f.changeable !== true || esc(f.label) || esc(f.tip)) return;
+    const home = parentOf(f.id);
+    // A table control's columns name its cells; a classic list's cells are its own lines.
+    if (/\/tbl[^/]*$/.test(home) || LIST_CELL.test(last(f.id))) return;
+    for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+      const x = all[j];
+      if (!x || parentOf(x.id) !== home || LIST_CELL.test(last(x.id))) return;
+      const text = esc(x.text);
+      // An icon (no text) is passed over.
+      if (x.type === "GuiLabel" && !text) continue;
+      const k = KIND.exec(last(x.id));
+      const owner = x.type === "GuiLabel" && k?.[1] === "lbl" ? fields.get(`${home}/${k[2]}`) : undefined;
+      const isText = x.type === "GuiLabel" ? !owner || owner === f : x.type === "GuiTextField" && x.changeable === false;
+      if (text && isText && !labels.has(text) && !taken.has(x)) {
+        f.label = text;
+        taken.add(x);
+      }
+      return;
+    }
+  });
+  return taken;
+}
 
 /**
  * The screen as the agent's (compact) view shows it, without what SAP GUI
@@ -199,8 +241,10 @@ export function forAgent(s: Screen): Screen {
         if (k && k[1] !== "lbl") fields.set(`${c.id.slice(0, c.id.lastIndexOf("/") + 1)}${k[2]}`, c);
         if (c.label) labels.add(esc(c.label));
       }
+      const taken = neighbourLabels(all, fields, new Set(labels));
       const controls: Control[] = [];
       for (const c of all) {
+        if (taken.has(c)) continue;
         if (c.type === "GuiMainWindow" || c.type === "GuiModalWindow" || c.type === "GuiFrameWindow" || c.type === "GuiStatusPane") continue;
         if (c.type === "GuiButton" && (GUI_BUTTONS.test(c.id) || last(c.id) === "btnvhmore" || (w.id === "wnd[0]" && c.id === "wnd[0]/tbar[0]/btn[0]"))) continue;
         // A selection screen's texts are fields of their own: "txt%_MS_MATNR_%_APP_%-TEXT" = "Material" before the field
@@ -225,9 +269,6 @@ export function forAgent(s: Screen): Screen {
     }),
   };
 }
-
-/** The tab strip a tab belongs to: its parent's id. */
-const parentOf = (id: string) => id.slice(0, id.lastIndexOf("/"));
 
 /**
  * A window's controls with each tab strip's tabs together, the open one
