@@ -50,6 +50,7 @@ const win = (by: number): DiagWindow =>
       el(by, { name: "SZA1_D0100-TEL_NUMBER", u: 26, col: 23, width: 30 }),
       el(by, { kind: "checkbox", name: "ADDR1_DATA-FLAG", u: 27, col: 2, width: 1 }),
       el(by, { name: "ADDR1_DATA-EXTENSION2", u: 36, col: 23 }),
+      el(by, { kind: "checkbox", name: "ADDR1_DATA-LAST_FLAG", u: 36, col: 50, width: 1 }),
     ],
     tabstrips: [],
     tables: [],
@@ -62,7 +63,7 @@ const CELLS = cellMetrics(AREA, { rows: 20, cols: 156 }, { cw: 8, ch: 27 });
 const geo: Geometry = { at: (w, row, col, width = 1) => cellPoint(AREA, w.size, row, col, width, CELLS), cells: CELLS, controls: [] };
 const plan = (by: number, a: Action) => planPlain(scr(by), a, resolveTarget(scr(by), a), geo);
 const y = (row: number) => cellPoint(AREA, { rows: 20, cols: 156 }, row, 0, 1, CELLS)[1];
-const notches = (p: { steps: { do: string }[] }) => p.steps.filter((x) => x.do === "wheel").map((x) => (x as { notches: number }).notches);
+const notches = (p: { steps: { do: string }[] }) => p.steps.filter((x) => x.do === "wheel").map((x) => (x as unknown as { notches: number }).notches);
 
 describe("set in a subscreen that scrolls on its own", () => {
   test("a field on show with nothing scrolled: the wheel to the top, then the click at its row", () => {
@@ -133,14 +134,31 @@ describe("combo and click in such a subscreen", () => {
   });
 });
 
-describe("scroll screen over such a subscreen", () => {
-  test("turns nothing and says set, combo and click get there by themselves", () => {
+describe("near the content's end, where the wheel may stop a row early", () => {
+  // MIGO, live 2026-12-06: SAP GUI showed part of one more row than SAP's area, and the wheel stopped a row short of
+  // the count: the click for "Item OK" landed on the row above, and nothing was ticked.
+  test("a box there is not clicked: refused with the scroll, as before", () => {
+    expect(() => plan(0, { do: "check", id: "ADDR1_DATA-LAST_FLAG" })).toThrow("scrolled out of view");
+  });
+  test("a set there still goes: its caret is checked on the row before anything is typed", () => {
+    const p = plan(0, { do: "set", id: "ADDR1_DATA-EXTENSION2", value: "1" });
+    expect(p.steps.map((x) => x.do)).toEqual(["wheel", "wheel", "set"]);
+  });
+  test("scroll screen then turns the wheel, as before (the box is reached so)", () => {
     const p = planScreenScroll(win(0), "next", geo);
+    expect(p.steps.map((x) => x.do)).toEqual(["wheel"]);
+  });
+});
+
+describe("scroll screen over such a subscreen", () => {
+  const reachable = { ...win(0), elements: win(0).elements.filter((e) => e.name !== "ADDR1_DATA-LAST_FLAG") } as DiagWindow;
+  test("turns nothing and says set, combo and click get there by themselves", () => {
+    const p = planScreenScroll(reachable, "next", geo);
     expect(p.steps).toEqual([]);
     expect(p.note).toContain("set, combo and click scroll it to their field by themselves");
   });
   test("the driver then acts at once: no Enter is asked for first", async () => {
-    const f = fakeDriver(scr(0));
+    const f = fakeDriver({ ...scr(0), windows: [reachable] } as DiagScreen);
     expect(await f.d.act({ do: "scroll", id: "screen", to: "next" })).toContain("nothing scrolled");
     expect(await f.d.act({ do: "set", id: "ADDR1_DATA-COUNTRY", value: "DE" })).toContain('set ADDR1_DATA-COUNTRY = "DE"');
     expect(sent(f)).toEqual(["wheel", "wheel", "set"]);

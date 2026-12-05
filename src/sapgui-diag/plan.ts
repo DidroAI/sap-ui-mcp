@@ -493,7 +493,8 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
     };
   }
   if (!e.input) throw new ActionError(`${n.id} is read-only.${closedByStatus(s)}${n.cell ? kinColumn(n.cell.table, n.cell.row, n.cell.table.columns.find((c) => c.name === e.name)?.index ?? -1) : besideNote(n.window, e)}`);
-  const place = n.cell ? undefined : onShow({ window: n.window, element: e }, g);
+  // The combo's click opens the list and its keys type and press Enter: only where the wheel brings it for sure.
+  const place = n.cell ? undefined : onShow({ window: n.window, element: e }, g, true);
   const off = n.cell ? offScreenCell(n.cell.table, n.cell.table.columns.find((c) => c.name === e.name)?.index, n.id) : place ? undefined : scrolledOutRefusal(n.window, e, n.id);
   if (off) throw new ActionError(off);
   // A dropdown of a subscreen that scrolls on its own: the wheel brings it where its row is known (scrollerPlace).
@@ -872,9 +873,9 @@ export function scrolledOutRefusal(w: DiagWindow, e: DiagElement | undefined, wh
 }
 
 /** scrollerPlace for a target on SAP GUI's main window area: undefined too when the row it comes to is not on show in the window. */
-function onShow(x: { window: DiagWindow; element: DiagElement }, g: Geometry): ReturnType<typeof scrollerPlace> {
+function onShow(x: { window: DiagWindow; element: DiagElement }, g: Geometry, sure = false): ReturnType<typeof scrollerPlace> {
   const p = scrollerPlace(x.window, x.element, g);
-  if (!p) return undefined;
+  if (!p || (sure && !p.sure)) return undefined;
   const shown = p.row - scrolledRows(x.window);
   return shown >= 0 && shown <= lastClickRow(x.window) ? p : undefined;
 }
@@ -890,8 +891,12 @@ export const WHEEL_ROWS = 3;
  * The wheel first scrolls it to its top, where its rows are those SAP laid out; then, for an element under its
  * bottom, down by whole notches (stopped at the content's end). `row`: the element's row on the screen then.
  * Undefined when the element is in no such subscreen, or the wheel cannot bring it on show (not tall enough).
+ * `sure`: the row is certain. Where the wheel stops at the content's end is not quite: SAP GUI may show a part of
+ * one more row than SAP's area (MIGO's body, live 2026-12-06: it stopped a row short of SAP's count). So a row
+ * brought by the wheel down to within two rows of that end is not sure: a set checks its caret on the row and
+ * types nothing when it is wrong, a click (a box, a dropdown) cannot check, so it is not made there.
  */
-export function scrollerPlace(w: DiagWindow, e: DiagElement, g: Geometry): { steps: Step[]; row: number; down: number } | undefined {
+export function scrollerPlace(w: DiagWindow, e: DiagElement, g: Geometry): { steps: Step[]; row: number; down: number; sure: boolean } | undefined {
   const sc = e.scroll;
   if (!sc) return undefined;
   const h = sc.bottom - sc.top;
@@ -917,7 +922,8 @@ export function scrollerPlace(w: DiagWindow, e: DiagElement, g: Geometry): { ste
   if (col < 0) return undefined;
   const [x, y] = g.at(w, sc.top, col, 1);
   const up = Math.ceil(most / WHEEL_ROWS) + 1;
-  return { steps: [{ do: "wheel", x, y, notches: up, settle: 150 }, ...(down ? [{ do: "wheel" as const, x, y, notches: -down, settle: 200 }] : [])], row, down };
+  const sure = !down || down * WHEEL_ROWS <= most - 2;
+  return { steps: [{ do: "wheel", x, y, notches: up, settle: 150 }, ...(down ? [{ do: "wheel" as const, x, y, notches: -down, settle: 200 }] : [])], row, down, sure };
 }
 
 /**
@@ -963,8 +969,13 @@ export function planScreenScroll(w: DiagWindow, to: unknown, g: Geometry): Plan 
     const out = w.elements.find((e) => e.scrolledOut && !e.hidden);
     const anchor = out ? shownNear(w, out)[0] : undefined;
     if (!out || !anchor) throw new ActionError("This screen fits SAP GUI's window: it does not scroll. A table, grid, tree or list scrolls by its own id.");
-    // Its fields are all in the view, and set, combo and click scroll it to the one they act on by themselves.
-    if (out.scroll && out.scroll.rows > out.scroll.bottom - out.scroll.top)
+    // Its fields are all in the view, and set, combo and click scroll it to the one they act on by themselves (a set
+    // anywhere, its caret checked; a click where the wheel brings it for sure).
+    const reached = (e: DiagElement) => {
+      const p = scrollerPlace(w, e, g);
+      return !!p && (p.sure || (e.kind === "field" && e.input));
+    };
+    if (out.scroll && w.elements.filter((e) => e.scrolledOut && !e.hidden && e.input && e.kind !== "label" && e.kind !== "group").every(reached))
       return { steps: [], note: `nothing scrolled: every field of the part of the screen that scrolls is in the view already, scrolled out of view or not, and set, combo and click scroll it to their field by themselves. Act on the field directly`, answer: "no" };
     const down = to === undefined || to === "next" || to === "last" || typeof to === "number";
     const [x, y] = g.at(w, anchor.row, anchor.col, Math.max(1, anchor.width));
@@ -1361,7 +1372,8 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       if (x.kind === "key") return { steps: [keyStep(x.key.vkey)], note: `pressed ${x.what}`, answer: "yes" };
       const off = x.kind === "cell" ? offScreenCell(x.window.tables.find((tb) => tb.name === x.table), x.column, x.what) : undefined;
       if (off) throw new ActionError(off);
-      const place = x.kind === "element" ? onShow(x, g) : undefined;
+      // A click is not checked as a set's caret is: only where the wheel brings the element for sure.
+      const place = x.kind === "element" ? onShow(x, g, true) : undefined;
       const low = place ? undefined : belowWindow(x);
       if (low) throw new ActionError(low);
       if (action.do === "check") {
