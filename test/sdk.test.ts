@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type NormalizedAction, normalizeAction } from "../src/core/action.js";
 import type { Action, Assessment, Driver, SessionInfo, Surface } from "../src/core/types.js";
 import { parseTest } from "../src/record/format.js";
-import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, Refused } from "../src/sdk/index.js";
+import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, policyOf, Refused } from "../src/sdk/index.js";
 import { withPollMs } from "../src/sdk/session.js";
 import { FAKE_PNG, FakeSap } from "./record-fakes.js";
 
@@ -23,6 +23,79 @@ describe("connect", () => {
     await bunExpect(connect({ surfaces: [fake], session: "" })).rejects.toThrow('session ""');
     await bunExpect(connect({ surfaces: [fake], system: "PRD" })).rejects.toThrow(/No open SAP session with system PRD\. Open now: webgui ABA\/800/);
   });
+});
+
+describe("the process environment is a ceiling for connect's options (2026-12-05)", () => {
+  const GUARD = ["SAP_WRITE", "SAP_ALLOW_SYSTEMS", "SAP_ALLOW_TCODES", "SAP_BLOCK_TCODES"];
+  function withEnv<T>(vars: Record<string, string>, f: () => T): T {
+    const saved = Object.fromEntries(GUARD.map((k) => [k, process.env[k]]));
+    for (const k of GUARD) delete process.env[k];
+    Object.assign(process.env, vars);
+    const restore = () => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    };
+    try {
+      const r = f();
+      if (r instanceof Promise) return r.finally(restore) as T;
+      restore();
+      return r;
+    } catch (e) {
+      restore();
+      throw e;
+    }
+  }
+
+  test("SAP_WRITE=off: write on, or an env saying on, still refuses a save", () =>
+    withEnv({ SAP_WRITE: "off" }, async () => {
+      for (const o of [{ write: "on" as const }, { env: { SAP_WRITE: "on" } }, { write: "on" as const, env: { SAP_WRITE: "on" } }]) {
+        bunExpect(policyOf(o).write).toBe("off");
+        const fake = new FakeSap();
+        const sap = await connect({ surfaces: [fake], ...o });
+        await sap.okcode("/nZA01");
+        await sap.set("ctxtZORD-KUNNR", "2200");
+        await sap.key(0);
+        await bunExpect(sap.key(11)).rejects.toBeInstanceOf(Refused);
+        bunExpect(fake.orders.size).toBe(new FakeSap().orders.size);
+        await sap.close();
+      }
+    }));
+
+  test("SAP_WRITE=confirm (removed, means off) is a ceiling too", () => withEnv({ SAP_WRITE: "confirm" }, () => bunExpect(policyOf({ write: "on" }).write).toBe("off")));
+
+  test("unset or on: options decide, and may narrow", () => {
+    withEnv({}, () => {
+      bunExpect(policyOf({}).write).toBe("on");
+      bunExpect(policyOf({ write: "off" }).write).toBe("off");
+    });
+    withEnv({ SAP_WRITE: "on" }, () => bunExpect(policyOf({ write: "off" }).write).toBe("off"));
+  });
+
+  test("SAP_BLOCK_TCODES is always blocked; options add to it", () =>
+    withEnv({ SAP_BLOCK_TCODES: "SE38" }, () => {
+      bunExpect(policyOf({ blockTcodes: ["va01"] }).blockTcodes.sort()).toEqual(["SE38", "VA01"]);
+      bunExpect(policyOf({ blockTcodes: [] }).blockTcodes).toEqual(["SE38"]);
+      bunExpect(policyOf({ env: {} }).blockTcodes).toEqual(["SE38"]);
+    }));
+
+  test("allow lists may only narrow SAP_ALLOW_TCODES and SAP_ALLOW_SYSTEMS", () =>
+    withEnv({ SAP_ALLOW_TCODES: "VA03,MM03", SAP_ALLOW_SYSTEMS: "DEV" }, () => {
+      bunExpect(policyOf({ allowTcodes: ["VA03"] }).allowTcodes).toEqual(["VA03"]);
+      bunExpect(policyOf({ allowTcodes: [] }).allowTcodes).toEqual(["VA03", "MM03"]);
+      bunExpect(policyOf({ env: {} }).allowTcodes).toEqual(["VA03", "MM03"]);
+      bunExpect(() => policyOf({ allowTcodes: ["VA03", "VA01"] })).toThrow('allowTcodes: "VA01" is not in SAP_ALLOW_TCODES (VA03, MM03). Remove it, or change SAP_ALLOW_TCODES where the run is started.');
+      bunExpect(policyOf({ allowSystems: ["DEV/100"] }).allowSystems).toEqual(["DEV/100"]);
+      bunExpect(policyOf({ env: {} }).allowSystems).toEqual(["DEV"]);
+      bunExpect(() => policyOf({ allowSystems: ["PRD"] })).toThrow(/allowSystems: "PRD" is not in SAP_ALLOW_SYSTEMS \(DEV\)/);
+    }));
+
+  test("a client-pinned SAP_ALLOW_SYSTEMS does not admit another client", () =>
+    withEnv({ SAP_ALLOW_SYSTEMS: "DEV/100" }, () => {
+      bunExpect(() => policyOf({ allowSystems: ["DEV"] })).toThrow(/not in SAP_ALLOW_SYSTEMS/);
+      bunExpect(() => policyOf({ allowSystems: ["DEV/200"] })).toThrow(/not in SAP_ALLOW_SYSTEMS/);
+    }));
 });
 
 describe("acting and asserting", () => {

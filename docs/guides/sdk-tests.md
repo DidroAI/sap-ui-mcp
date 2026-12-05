@@ -9,7 +9,9 @@ The npm package is also a TypeScript library (the SDK) and a test runner
 for `*.sap.ts` tests. A script attaches to an SAP session you have open,
 acts on it with the same actions as `sap_act`, and checks the screen with
 assertions that wait. It goes through the same guard as the MCP server:
-`SAP_WRITE`, `SAP_ALLOW_SYSTEMS` and the transaction lists apply.
+`SAP_WRITE`, `SAP_ALLOW_SYSTEMS` and the transaction lists apply. Options
+and `test.use` may narrow them, never widen them: under `SAP_WRITE=off` a
+test that sets `write: "on"` still has its writes refused.
 
 This page is the guide. Every method, option and matcher is in the
 [SDK API](../reference/sdk.md), and the runner's in the

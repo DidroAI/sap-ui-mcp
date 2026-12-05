@@ -110,9 +110,49 @@ export interface Done {
 
 const SURFACES: SurfaceName[] = ["sapgui", "webgui", "fiori"];
 
+/** Is system entry `e` ("DEV" or "DEV/100") inside what `limit` allows? An empty limit allows all. */
+function systemWithin(limit: string[], e: string): boolean {
+  if (!limit.length) return true;
+  const [sys, cl] = e.split("/");
+  return limit.some((a) => {
+    const [aSys, aCl] = a.split("/");
+    return aSys === sys && (!aCl || aCl === cl);
+  });
+}
+
 /**
- * The policy of a script: the environment's, with what the options say on top. Confirm mode was removed:
- * code that still asks for it (write "confirm", onConfirm) is told so here, before anything runs.
+ * Options may narrow the process environment's guard settings, never widen them: SAP_WRITE=off holds
+ * whatever `write` or `env` a script or test passes, SAP_BLOCK_TCODES is always blocked, and an allow
+ * list may only be a part of the environment's. A test that sets write "on" under SAP_WRITE=off still
+ * has its writes refused.
+ */
+function withinProcessEnv(p: Policy): Policy {
+  const ceiling = policyFromEnv(process.env);
+  const outside = (name: string, env: string, extra: string[]) => {
+    if (extra.length) throw new Error(`${name}: ${extra.map((x) => `"${x}"`).join(", ")} ${extra.length === 1 ? "is" : "are"} not in ${env} (${ceiling[name as "allowTcodes"].join(", ")}). Remove ${extra.length === 1 ? "it" : "them"}, or change ${env} where the run is started.`);
+  };
+  let { allowSystems, allowTcodes } = p;
+  if (ceiling.allowSystems.length) {
+    outside("allowSystems", "SAP_ALLOW_SYSTEMS", allowSystems.filter((e) => !systemWithin(ceiling.allowSystems, e)));
+    if (!allowSystems.length) allowSystems = ceiling.allowSystems;
+  }
+  if (ceiling.allowTcodes.length) {
+    outside("allowTcodes", "SAP_ALLOW_TCODES", allowTcodes.filter((t) => !ceiling.allowTcodes.includes(t)));
+    if (!allowTcodes.length) allowTcodes = ceiling.allowTcodes;
+  }
+  return {
+    ...p,
+    write: ceiling.write === "off" ? "off" : p.write,
+    allowSystems,
+    allowTcodes,
+    blockTcodes: [...new Set([...ceiling.blockTcodes, ...p.blockTcodes])],
+  };
+}
+
+/**
+ * The policy of a script: the environment's, with what the options say on top; the process environment
+ * stays a ceiling (withinProcessEnv). Confirm mode was removed: code that still asks for it
+ * (write "confirm", onConfirm) is told so here, before anything runs.
  */
 export function policyOf(o: ConnectOptions): Policy {
   if ((o as { onConfirm?: unknown }).onConfirm !== undefined) throw new Error('onConfirm was removed with confirm mode: writes follow write, "on" (the default) or "off". Remove onConfirm; use write: "off" to refuse writes.');
@@ -120,14 +160,14 @@ export function policyOf(o: ConnectOptions): Policy {
   if (w !== undefined && w !== "on" && w !== "off") throw new Error(`write must be "on" or "off" (got ${JSON.stringify(w)})${w === "confirm" ? ': confirm mode was removed. Use "on" to let writes run or "off" to refuse them' : ""}.`);
   const base = policyFromEnv(o.env ?? process.env);
   const up = (l: string[] | undefined) => l?.map((s) => s.trim().toUpperCase()).filter(Boolean);
-  return {
+  return withinProcessEnv({
     write: o.write ?? base.write,
     ...(o.write === undefined && base.confirmRemoved ? { confirmRemoved: true } : {}),
     allowLogoff: o.allowLogoff ?? base.allowLogoff ?? false,
     allowSystems: checkedList("allowSystems", up(o.allowSystems) ?? base.allowSystems, "system"),
     allowTcodes: checkedList("allowTcodes", up(o.allowTcodes) ?? base.allowTcodes),
     blockTcodes: checkedList("blockTcodes", up(o.blockTcodes) ?? base.blockTcodes),
-  };
+  });
 }
 
 async function surfacesOf(o: ConnectOptions): Promise<{ surfaces: Surface[]; ours: boolean }> {

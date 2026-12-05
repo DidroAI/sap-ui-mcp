@@ -456,6 +456,62 @@ describe("what test.use may set (review, 2026-11-24)", () => {
   });
 });
 
+describe("the environment is a ceiling for the test command (2026-12-05)", () => {
+  async function withEnv<T>(vars: Record<string, string>, f: () => Promise<T>): Promise<T> {
+    const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, vars);
+    try {
+      return await f();
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+
+  test("SAP_WRITE=off: a test's write: on (test.use, per-test use, a project) does not let a save run", async () => {
+    const save = `async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); }`;
+    const dir = await project({
+      "sap.config.json": JSON.stringify({ use: { write: "on" }, projects: [{ name: "p", use: { write: "on" } }] }),
+      "a.sap.ts": `${head}test.use({ write: "on" });\ntest("file", ${save});\ntest("per test", { use: { write: "on" } }, ${save});`,
+    });
+    const fake = new FakeSap();
+    const { code, out } = await withEnv({ SAP_WRITE: "off" }, () => cli(dir, [], fake));
+    expect(code).toBe(1);
+    expect(out.match(/writes are off/g)?.length).toBe(2);
+    expect(fake.acts.some((a) => a.do === "key" && a.key === 11)).toBe(false);
+    expect(fake.orders.size).toBe(new FakeSap().orders.size);
+  });
+
+  test("SAP_BLOCK_TCODES stays blocked when a test sets its own blockTcodes", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test.use({ blockTcodes: ["ZA01"] });\ntest("opens ZA03", async ({ sap }) => { await sap.okcode("/nZA03"); });` });
+    const { code, out } = await withEnv({ SAP_BLOCK_TCODES: "ZA03" }, () => cli(dir));
+    expect(code).toBe(1);
+    expect(out).toMatch(/ZA03/);
+  });
+
+  test("an allowTcodes outside SAP_ALLOW_TCODES fails and says what to do", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test.use({ allowTcodes: ["ZA01"] });\ntest("opens ZA01", async ({ sap }) => { await sap.okcode("/nZA01"); });` });
+    const { code, out } = await withEnv({ SAP_ALLOW_TCODES: "ZA03" }, () => cli(dir));
+    expect(code).toBe(1);
+    expect(out).toContain('allowTcodes: "ZA01" is not in SAP_ALLOW_TCODES (ZA03). Remove it, or change SAP_ALLOW_TCODES where the run is started.');
+  });
+
+  test("with SAP_WRITE unset a test's write: off still refuses: options may narrow", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test("refused", { use: { write: "off" } }, async ({ sap }) => { await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11); });` });
+    const saved = process.env.SAP_WRITE;
+    delete process.env.SAP_WRITE;
+    try {
+      const { code, out } = await cli(dir);
+      expect(code).toBe(1);
+      expect(out).toContain("writes are off");
+    } finally {
+      if (saved !== undefined) process.env.SAP_WRITE = saved;
+    }
+  });
+});
+
 describe("the sap fixture", () => {
   test("is asked for by name in the parameters", async () => {
     const { wantsSap } = await import("../src/runner/run.js");

@@ -168,9 +168,9 @@ come from the environment ([Configuration](configuration.md)).
 | `surface` | `SAP_SURFACES`, else every surface this machine can serve | `"sapgui"`, `"webgui"`, `"fiori"`, or a list |
 | `system` | any | `"DEV"` or `"DEV/100"`: the first open session of that system |
 | `session` | the first that fits | any session reference `sap_sessions` accepts |
-| `write` | `SAP_WRITE`, else `"on"` | actions that may write: `"on"` runs them, `"off"` refuses them (`Refused`) |
-| `allowTcodes` | `SAP_ALLOW_TCODES` | the only transactions the test may open or work in |
-| `blockTcodes` | `SAP_BLOCK_TCODES` | transactions the test may not open or work in |
+| `write` | `SAP_WRITE`, else `"on"` | actions that may write: `"on"` runs them, `"off"` refuses them (`Refused`). Under `SAP_WRITE=off` they are refused whatever the test says |
+| `allowTcodes` | `SAP_ALLOW_TCODES` | the only transactions the test may open or work in; must be within `SAP_ALLOW_TCODES` when that is set |
+| `blockTcodes` | `SAP_BLOCK_TCODES` | transactions the test may not open or work in, added to `SAP_BLOCK_TCODES` |
 | `screenshots` | `false` | keep a PNG of each step in the trace |
 | `lock` | `"verify"` | `"verify"`, `"write"` or `"off"`: see [Lock files](#lock-files) |
 
