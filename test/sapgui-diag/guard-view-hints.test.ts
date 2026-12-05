@@ -55,3 +55,42 @@ describe("a value help popup over a field: the window behind is only named in th
     expect(rate(s, { do: "key", key: 11 }).risk).toBe("commit");
   });
 });
+
+describe("controls the decoder now reads: a toolbar control's buttons, an HTML page, a tree's open folders", () => {
+  const box = { row: 2, col: 1, width: 80, height: 10 };
+  const bar = { id: 107, kind: "toolbar", type: "SAP.Toolbar.1", container: "BOX", area: box, buttons: [
+    { fcode: "&ZDETAIL", text: "Detailed Display", tooltip: "", icon: "", enabled: true },
+    { fcode: "ZDEL", text: "Delete", tooltip: "", icon: "", enabled: true },
+  ] };
+  const html = { id: 105, kind: "html", type: "SAP.HTMLControl.1", container: "BOX", area: box, text: "Press Save to post" };
+  const node = (key: string, parent: string, depth: number, expanded: boolean, text: string) => ({ key, parent, depth, text, items: {}, folder: expanded || depth < 2, expanded, hidden: false, disabled: false });
+  const treeOf = (open: boolean) => ({ id: 108, kind: "tree", type: "SAP.TableTreeControl.1", container: "BOX", area: box, tree: { headers: [], nodes: [node("N1", "", 0, open, "All"), node("N2", "N1", 1, false, "Plant 1000")] } });
+  const s = (open: boolean, extra: unknown[] = [bar, html]) => screen(win({ title: "Display Stock", toolbar: [], controls: [...extra, treeOf(open)] as never }));
+  test("a toolbar button's text is no element: press by it is still a write it cannot see, refused with writes off", () => {
+    for (const id of ["Detailed Display", "Delete", "{ZDEL}"]) {
+      expect(resolveTarget(s(true), { do: "press", id } as never)).toBeUndefined();
+      expect(rate(s(true), { do: "press", id }).risk).toBe("commit");
+    }
+  });
+  test("the toolbar action is rated by the words the agent wrote, the same with or without the decoded buttons", () => {
+    for (const button of ["Detailed Display", "Delete", "&ZDETAIL"]) {
+      const a = { do: "toolbar", id: "BOX", button };
+      expect(rate(s(true), a)).toEqual(rate(s(true, []), a));
+    }
+    expect(rate(s(true), { do: "toolbar", id: "BOX", button: "Delete" }).risk).toBe("commit");
+  });
+  test("an HTML page's text is no target", () => {
+    expect(resolveTarget(s(true), { do: "press", id: "Press Save to post" } as never)).toBeUndefined();
+    expect(rate(s(true), { do: "press", id: "Press Save to post" }).risk).toBe("commit");
+  });
+  test("a node in a folder SAP opened is rated as a node on show always was", () => {
+    // Closed: the node is not on show, so its key names nothing (the agent is told to expand first).
+    expect(resolveTarget(s(false), { do: "press", id: "{N2}" } as never)).toBeUndefined();
+    const open = s(true);
+    expect(resolveTarget(open, { do: "press", id: "{N2}" } as never)).toMatchObject({ kind: "node", line: 1 });
+    expect(rate(open, { do: "press", id: "{N2}" }).risk).toBe(rate(open, { do: "press", id: "{N1}" }).risk);
+    expect(rate(open, { do: "dblclick", id: "{N2}" }).risk).toBe("navigate");
+    expect(rate(open, { do: "tree", id: "BOX", node: "N2", how: "double" }).risk).toBe("navigate");
+    expect(rate(open, { do: "tree", id: "BOX", node: "N2", how: "expand" }).risk).toBe("read");
+  });
+});

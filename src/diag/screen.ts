@@ -347,6 +347,18 @@ export interface DiagTree {
   selected?: string;
 }
 
+/** A button of a toolbar control (SAP.Toolbar.1): its function code, text, quick info and state. */
+export interface DiagToolbarButton {
+  fcode: string;
+  text: string;
+  tooltip: string;
+  icon: string;
+  enabled: boolean;
+  /** It opens a menu (a dropdown button). */
+  menu?: boolean;
+  checked?: boolean;
+}
+
 export interface DiagControl {
   /** Shell id of the control framework. */
   id: number;
@@ -365,6 +377,9 @@ export interface DiagControl {
   title?: string;
   grid?: DiagGrid;
   tree?: DiagTree;
+  /** A toolbar control's buttons, separators left out. */
+  buttons?: DiagToolbarButton[];
+  /** A text editor's text; an HTML control's text as shown, without the markup. */
   text?: string;
   readOnly?: boolean;
 }

@@ -34,7 +34,8 @@
  * and one line per row with the cells that hold something (a column a row
  * line does not name is empty there, or unchecked), a list one line
  * per list row, a grid its columns and rows, a tree its nodes on show, a
- * text editor its text. Long row sets are cut with a line that says how
+ * text editor its text, a toolbar control its buttons, an HTML control its
+ * text without the markup. Long row sets are cut with a line that says how
  * many rows are left out.
  *
  * The compact view says of a window behind a popup only its WINDOW line and
@@ -243,6 +244,9 @@ function treeTexts(n: { text: string; items: Record<string, string> }, headers: 
   return parts.filter(Boolean).join(" | ");
 }
 
+/** The most characters of an HTML page's text the compact view shows. */
+const HTML_COMPACT = 400;
+
 /** The most nodes of a tree shown whole, closed folders included. */
 const WHOLE_TREE = 40;
 
@@ -299,7 +303,26 @@ function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows
   }
   if (c.kind === "text") return [`${where}text-editor ${id}${c.readOnly ? " (read-only)" : ""}  ${quote(c.text ?? "")}`];
   if (c.kind === "container" || c.kind === "splitter") return [];
-  return [`${where}control ${id}  ${c.type}`];
+  if (c.buttons) {
+    // A toolbar control: its buttons by text (the quick info when it has none), as {"do":"toolbar"} takes them.
+    const shown = c.buttons.map((b) => {
+      const text = one(b.text || b.tooltip || b.fcode);
+      const tip = !compact && b.text && b.tooltip && b.tooltip !== b.text ? `: ${one(b.tooltip)}` : "";
+      return `${b.checked ? "[x] " : ""}${text}${tip}${b.menu ? " (menu)" : ""}${b.enabled ? "" : ` ${GREYED}`}`;
+    });
+    return shown.length ? [`${where}toolbar ${id}: ${shown.join(" | ")}`] : [];
+  }
+  if (c.kind === "html") {
+    // The text the page shows; nothing when it shows none (an empty header).
+    const text = one(c.text ?? "");
+    if (!text) return [];
+    const shown = compact && text.length > HTML_COMPACT ? text.slice(0, HTML_COMPACT) : text;
+    const more = shown.length < text.length ? `  (${text.length - shown.length} characters more: sap_look full=true shows them)` : "";
+    return [`${where}html ${id}  ${quote(shown)}${more}`];
+  }
+  // A picture (a logo) in the compact view says nothing; another control says that its content is not read.
+  if (c.kind === "picture") return compact ? [] : [`${where}control ${id}  ${c.type}`];
+  return [`${where}control ${id}  ${c.type}  (its content is not read: sap_screenshot shows it)`];
 }
 
 function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>): string[] {

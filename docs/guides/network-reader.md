@@ -144,6 +144,12 @@ view](../concepts/screen-view.md)):
   takes `{"do":"okcode"}`;
 - what SAP greys out, marked `(greyed out)`;
 - every menu entry, with `sap_look` and `id "mbar"`;
+- controls: a grid, a tree (its folders open as SAP GUI shows them), a text
+  editor, a toolbar control's buttons by text (`toolbar BOX (shell 107):
+  Expand subtree | Find`, pressed with `{"do":"toolbar"}` on the grid or
+  tree in the same container), an HTML page's text (`html`, cut at 400
+  characters in the compact view). An ABAP editor's source is not read yet:
+  its line says so, and `sap_screenshot` shows it;
 - a window behind a popup by its `WINDOW` line only, marked blocked: actions
   go to the popup until it closes (`sap_look` with `full: true` shows it
   whole);

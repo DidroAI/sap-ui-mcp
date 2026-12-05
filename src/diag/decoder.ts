@@ -434,6 +434,7 @@ export class DiagDecoder {
     const onShow = (program: string, dynpro: number): boolean => mode.classic.windows.some((w) => w.program === program && Number(w.dynpro) === dynpro);
     mode.controls.dropClosed(onShow);
     const controls = mode.controls.snapshot();
+    const byId = new Map(controls.map((c) => [c.id, c]));
     const windows: DiagWindow[] = mode.classic.windows.map((w) => {
       const elements = w.elements.map((e) => ({ ...e }));
       pairLabels(elements);
@@ -446,17 +447,27 @@ export class DiagDecoder {
       }
       // A control tied to the dynpro itself draws the whole popup: its caption is the title the user sees.
       let caption: string | undefined;
+      const here = (c: DiagControl | undefined) => !!c?.dynpro && c.dynpro.program === w.program && c.dynpro.number === Number(w.dynpro);
       for (const c of controls) {
-        if (!c.dynpro || c.dynpro.program !== w.program || c.dynpro.number !== Number(w.dynpro)) continue;
+        if (!here(c)) continue;
         mine.push(c);
         caption ??= c.title;
+      }
+      // A toolbar or an HTML page in a docking container of a main window's dynpro (ME23N's help pane): shown with
+      // it. They take no action of their own; a grid or a tree docked so keeps the rule below. Never on a popup: a
+      // control there makes the guard read it as more than a message (sapgui-diag plainPopup, lossUnclear).
+      for (const c of controls) {
+        if (w.modal || c.container !== undefined || c.dynpro || (c.kind !== "toolbar" && c.kind !== "html")) continue;
+        let at = c.parent === undefined ? undefined : byId.get(c.parent);
+        for (let i = 0; at && !at.dynpro && i < 20; i++) at = at.parent === undefined ? undefined : byId.get(at.parent);
+        if (here(at)) mine.push(c);
       }
       return { ...w, elements, controls: mine, ...(caption ? { title: caption, dynproTitle: w.title } : {}) };
     });
     // Controls without a container on any window (docked beside the screen) go to the window on top while they are fresh.
     const placed = new Set(windows.flatMap((w) => w.controls.map((c) => c.id)));
     const top = windows[windows.length - 1];
-    if (top) for (const c of controls) if (!placed.has(c.id) && !c.container && (c.grid || c.tree || c.text !== undefined) && (mode.controls.controls.get(c.id)?.touched ?? -1) >= mode.classic.revision) top.controls.push(c);
+    if (top) for (const c of controls) if (!placed.has(c.id) && !c.container && (c.grid || c.tree || (c.kind === "text" && c.text !== undefined)) && (mode.controls.controls.get(c.id)?.touched ?? -1) >= mode.classic.revision) top.controls.push(c);
     // SAP describes the classic screen in full at every step, but not what SAP GUI already holds: the controls, and
     // menus and keys while they do not change. After a loss, a control the server has not touched since, a control
     // area with no control, or menus and keys not sent since, may be missing or old.

@@ -9,11 +9,15 @@
  *   PARAMS     verb (4), type, parameter name ("#1", "_RESULT"...), index of its variable
  *   VARS       name (32), nine digits, "O" for an object, then the value
  *   RFC_QUEUE  the data provider's tables: each row a part of an inner RFC
- *              call, DP_PUT_CLIENT_TABLE, with a URL (DESURL), the layout of
- *              a table (FORMAT: field name, offset, length, type) and its
- *              rows (DATAASC). A row starts with a 24-character id,
- *              "SAPGUI" padded to 32, an 8-digit message number and a 4-byte
- *              part number; the parts of a message are joined in order.
+ *              call, DP_PUT_CLIENT_TABLE or DP_PUT_CLIENT_TABLE45A, with a
+ *              URL (DESURL), the layout of a table (FORMAT: field name,
+ *              offset, length, type) and its rows (DATAASC). A row starts
+ *              with a 24-character id, "SAPGUI" padded to 32, an 8-digit
+ *              message number and a 4-byte part number; the parts of a
+ *              message are joined in order. A document instead of a table
+ *              (an HTML page: TYPE "text", SUBTYPE "html") comes whole in
+ *              the parameter DATASTR, an image (SUBTYPE "gif") as bytes in
+ *              DATABIN.
  *
  * A control is made with CreateControl(shell id, class, style, parent shell)
  * and tied to a place on the screen with LinkContainer(shell id, container
@@ -29,10 +33,20 @@
  * createTab(caption, page), its columns with setResultTableCols (a table of
  * FIELDNAME and SCRTEXT) and all its hits at once with createResultDialog (a
  * table with one field per column). It is read as a grid.
+ *
+ * A toolbar control (SAP.Toolbar.1) gets its buttons one by one with
+ * AddButton(function code, icon, enabled 1/0, type, text, quick info,
+ * checked): type 0 a button, 1 and 2 a button with a menu, 3 a separator;
+ * DeleteButton(function code) takes one away (MMBE: 10 added, 2 deleted).
+ * An HTML control (SAP.HTMLControl.1) shows a document with
+ * ShowData(document name): the name is the end of the URL of a document of
+ * the same call, which may be a frameset of other documents. A tree's open
+ * folders come as a table of node keys given to its ExpandedKeys:
+ * AssignProperty2(table, "data", tree handle, "ExpandedKeys").
  */
 import { Budget, OVER, OVER_BYTES } from "./budget.js";
 import { parseRfc, type RfcCall, type RfcTable } from "./rfc.js";
-import type { DiagControl, DiagControlKind, DiagGridColumn, DiagTreeNode } from "./screen.js";
+import type { DiagControl, DiagControlKind, DiagGridColumn, DiagToolbarButton, DiagTreeNode } from "./screen.js";
 import { clean, decode, keep } from "./text.js";
 
 const QUEUE_HEAD = 68;
@@ -49,6 +63,12 @@ interface DataTable {
   rows: Row[];
   /** It was given to a control: its cells were counted when it was read, each time more is counted again (Controls.rows). */
   given?: true;
+}
+
+/** A document of the data provider (an HTML page), or bytes nothing reads (an image: `text` undefined). */
+interface DataDocument {
+  url: string;
+  text?: string;
 }
 
 interface Verb {
@@ -91,6 +111,7 @@ export interface ControlState {
   shown?: boolean;
   grid?: GridState;
   tree?: TreeState;
+  buttons?: DiagToolbarButton[];
   text?: string;
   readOnly?: boolean;
   /** Screen revision at which the server last touched it. */
@@ -106,7 +127,7 @@ function kindOf(type: string): DiagControlKind {
   if (t.includes("textedit")) return "text";
   if (t.includes("toolbar")) return "toolbar";
   if (t.includes("html")) return "html";
-  if (t.includes("picture")) return "picture";
+  if (t.includes("picture") || t.includes("imagectrl")) return "picture";
   if (t.includes("splitter")) return "splitter";
   if (t.includes("container") || t.includes("docking")) return "container";
   return "other";
@@ -133,10 +154,11 @@ function queueCalls(queue: RfcTable | undefined, budget: Budget): RfcCall[] {
  * A data provider table decoded with its FORMAT: offset, length (uint32 little-endian at 64 and 68) and type (at 76) per field.
  * Its cells (rows times fields) are taken from `budget`; when they would go over, the result is the note to make instead.
  */
-function dataTable(call: RfcCall, utf8: boolean, budget: Budget): DataTable | string | undefined {
+function dataTable(call: RfcCall, utf8: boolean, budget: Budget): DataTable | DataDocument | string | undefined {
   const url = clean(decode(call.params.get("DESURL") ?? Buffer.alloc(0), false)).trim();
   const format = call.tables.get("FORMAT");
   const data = call.tables.get("DATAASC");
+  if (url && !format) return dataDocument(call, url, utf8, budget);
   if (!url || !format || !data) return undefined;
   const fields = format.rows
     .filter((r) => r.length >= 77)
@@ -162,6 +184,23 @@ function dataTable(call: RfcCall, utf8: boolean, budget: Budget): DataTable | st
     return row;
   });
   return { url, fields: fields.map((f) => f.name), rows };
+}
+
+/** The most characters of a document read (an HTML page): SAP's help pages are about 15,000. */
+const MAX_DOCUMENT = 65_536;
+
+/**
+ * A document without a layout: its text whole in DATASTR, or (not seen yet) in the lines of DATAASC, joined; an
+ * image's bytes in DATABIN are known and not read. Its characters are taken from `budget`.
+ */
+function dataDocument(call: RfcCall, url: string, utf8: boolean, budget: Budget): DataDocument | string | undefined {
+  const str = call.params.get("DATASTR");
+  const lines = call.tables.get("DATAASC")?.rows ?? [];
+  if (str === undefined && !lines.length) return call.tables.has("DATABIN") ? { url } : undefined;
+  const bytes = str ?? Buffer.concat(lines);
+  const n = Math.min(bytes.length, MAX_DOCUMENT);
+  if (!budget.unpack(n)) return `document of ${bytes.length} bytes not read: ${OVER_BYTES}`;
+  return { url, text: keep(clean(decode(bytes.subarray(0, n), utf8)), MAX_DOCUMENT) };
 }
 
 const str = (v: string | number | undefined): string => (v === undefined ? "" : String(v));
@@ -224,12 +263,14 @@ export class Controls {
   serverCall(call: RfcCall, utf8: boolean, revision: number, internalMode?: number, budget = new Budget()): boolean {
     if (call.function !== "OLE_FLUSH_CALL") return false;
     const tables = new Map<string, DataTable>();
+    const documents: DataDocument[] = [];
     for (const inner of queueCalls(call.tables.get("RFC_QUEUE"), budget)) {
       for (const t of inner.tables.values()) if (t.problem) this.note(`table ${t.name} of ${inner.function || "a data provider call"}: ${t.problem}`);
       if (inner.problem) this.note(`${inner.function || "data provider call"}: ${inner.problem}`);
       const t = dataTable(inner, utf8, budget);
       if (typeof t === "string") this.note(t);
-      else if (t) tables.set(t.url, t);
+      else if (t && "rows" in t) tables.set(t.url, t);
+      else if (t) documents.push(t);
       else if (inner.function) this.note(`data provider call ${inner.function}`);
     }
     const verbs = verbsOf(call, utf8);
@@ -327,6 +368,10 @@ export class Controls {
           // A table given to a control as a whole: the grid's field catalog.
           const target = this.controls.get(made.get(p[2]?.at ?? -1) ?? -1) ?? current;
           if (target?.grid && property === "InfoTable") changed = this.gridColumns(target, tables.get(lastUrl), revision, budget) || changed;
+        } else if (property === "ExpandedKeys") {
+          // A tree's open folders, as a table of node keys: the tree by its handle (or the variable that made it).
+          const tree = this.controls.get(made.get(p[2]?.at ?? -1) ?? this.handles.get(arg(2).trim()) ?? -1);
+          if (tree?.tree) changed = this.expandedKeys(tree, tables.get(lastUrl), revision, budget) || changed;
         } else if (lastAssigned && lastAssigned.property === undefined) lastAssigned.property = property;
         return;
       }
@@ -344,6 +389,8 @@ export class Controls {
           changed = true;
         }
       } else if (target.kind === "text") changed = this.textVerb(target, verb, arg, tables.get(lastUrl), revision, budget) || changed;
+      else if (own && target.kind === "toolbar") changed = this.toolbarVerb(target, verb, arg, revision, budget) || changed;
+      else if (own && target.kind === "html" && /^Show(Data|Url)$/i.test(verb.name)) changed = this.showDocument(target, arg(0), documents, revision) || changed;
     });
     // The provider of a handle: the first one given it.
     const byHandle = new Map<number, Provider>();
@@ -638,6 +685,74 @@ export class Controls {
     return true;
   }
 
+  /** A tree's open folders as a whole (ExpandedKeys): the keys of a table with one field. */
+  private expandedKeys(c: ControlState, t: DataTable | undefined, revision: number, budget: Budget): boolean {
+    const tree = c.tree;
+    if (!tree || !t || t.fields.length !== 1 || !this.rows(budget, t, `the open folders of tree ${c.id}`)) return false;
+    const field = t.fields[0] as string;
+    tree.expanded.clear();
+    // A key as the node table has it (NODE_KEY "          1"), or as sent here, without the padding SAP adds.
+    const keys = new Map<string, string>();
+    for (const k of tree.nodes.keys()) keys.set(k.trim(), k);
+    for (const r of t.rows) {
+      const k = str(r[field]);
+      tree.expanded.add(keys.get(k.trim()) ?? keep(k));
+    }
+    c.touched = revision;
+    return true;
+  }
+
+  /** A toolbar control's buttons: added, deleted, all deleted. */
+  private toolbarVerb(c: ControlState, verb: Verb, arg: (n: number) => string, revision: number, budget: Budget): boolean {
+    if (verb.kind !== "C") return false;
+    const buttons = (c.buttons ??= []);
+    if (verb.name === "AddButton") {
+      if (!budget.take(1)) {
+        this.note(`toolbar ${c.id}: a button not read: ${OVER}`);
+        return false;
+      }
+      const fcode = keep(arg(0).trim());
+      const type = Number(arg(3)) || 0;
+      // A separator is drawn as a line: nothing to press.
+      if (type === 3) return false;
+      const at = buttons.findIndex((b) => b.fcode === fcode && fcode !== "");
+      const b: DiagToolbarButton = { fcode, text: keep(arg(4).trim()), tooltip: keep(arg(5).trim()), icon: keep(arg(1).trim()), enabled: arg(2).trim() !== "0", ...(type === 1 || type === 2 ? { menu: true } : {}), ...(arg(6).trim() === "1" ? { checked: true } : {}) };
+      if (at >= 0) buttons[at] = b;
+      else buttons.push(b);
+    } else if (verb.name === "DeleteButton") {
+      const at = buttons.findIndex((b) => b.fcode === arg(0).trim());
+      if (at < 0) return false;
+      buttons.splice(at, 1);
+    } else if (verb.name === "DeleteAllButtons") buttons.length = 0;
+    else return false;
+    c.touched = revision;
+    return true;
+  }
+
+  /** An HTML control shows a document of the call by its name, the end of its URL; a frameset shows its frames. */
+  private showDocument(c: ControlState, name: string, documents: DataDocument[], revision: number): boolean {
+    const find = (n: string) => {
+      const want = n.trim().toLowerCase();
+      return want ? documents.find((d) => d.url.toLowerCase() === want || d.url.toLowerCase().endsWith(`/${want}`)) : undefined;
+    };
+    const parts: string[] = [];
+    const seen = new Set<DataDocument>();
+    const show = (d: DataDocument | undefined, depth: number): void => {
+      if (!d || d.text === undefined || seen.has(d) || depth > 3) return;
+      seen.add(d);
+      const frames = [...d.text.matchAll(/<i?frame\b[^>]*?\ssrc\s*=\s*["']?([^"'\s>]+)/gi)].map((m) => m[1] ?? "");
+      const text = htmlText(d.text);
+      if (text) parts.push(text);
+      for (const f of frames) show(find(f.replace(/^.*\//, "")), depth + 1);
+    };
+    const doc = find(name.replace(/^.*\//, ""));
+    if (!doc) return false;
+    show(doc, 0);
+    c.text = keep(parts.join("\n"), MAX_DOCUMENT);
+    c.touched = revision;
+    return true;
+  }
+
   private textVerb(c: ControlState, verb: Verb, arg: (n: number) => string, t: DataTable | undefined, revision: number, budget: Budget): boolean {
     // A text is copied to be kept (text.ts keep): its length is taken from the budget.
     const text = (s: string): boolean => {
@@ -673,6 +788,7 @@ export class Controls {
         out.grid = { columns, rows: ids.map((id) => ({ index: id - 1, cells: columns.map((col) => c.grid?.cells.get(id)?.get(col.position + 1) ?? "") })), totalRows: Math.max(c.grid.totalRows, ids.length) };
       }
       if (c.tree) out.tree = { headers: c.tree.headers.filter(Boolean), nodes: treeNodes(c.tree), ...(c.tree.selected ? { selected: c.tree.selected } : {}) };
+      if (c.buttons) out.buttons = c.buttons.map((b) => ({ ...b }));
       if (c.text !== undefined) out.text = c.text;
       if (c.readOnly !== undefined) out.readOnly = c.readOnly;
       return out;
@@ -753,4 +869,30 @@ function treeNodes(tree: TreeState): DiagTreeNode[] {
     stack.push({ at: first.get(key), parent: key });
   }
   return out;
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+/**
+ * The text an HTML page shows: without its head, scripts, styles, comments and tags; a block (paragraph, line
+ * break, list item, table row) on a line of its own, blanks within a line as one.
+ */
+export function htmlText(html: string): string {
+  return html
+    .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<![\s\S]*?>/g, " ")
+    .replace(/<(br|p|div|li|tr|h\d|ul|ol|dir|table|frame)\b[^>]*>/gi, "\n")
+    .replace(/<\/?(td|th)\b[^>]*>/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] === "#") {
+        const n = e[1] === "x" || e[1] === "X" ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1));
+        return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
+      }
+      return ENTITIES[e.toLowerCase()] ?? m;
+    })
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
 }
