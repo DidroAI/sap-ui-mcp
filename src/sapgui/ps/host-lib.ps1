@@ -392,6 +392,9 @@ function Shell-Facts($o, $n) {
       # Column trees keep more text in item columns; simple trees have no column names.
       $colNames = $null
       try { $cn = G $o 'GetColumnNames'; if ($null -ne $cn) { $colNames = Strings $cn } } catch { $colNames = $null }
+      # A list tree (tree type 1, SU53's "User Name  DIDRO_BENCH") has no column names: a node's items are
+      # numbered from 1, the first its text. Only asked when the tree has no columns (one call per tree).
+      $listTree = $null -eq $colNames -and [int](T $o 'GetTreeType') -eq 1
       $heads = New-List
       if ($null -ne $colNames) {
         try { foreach ($c in $colNames) { [void]$heads.Add([string](G $o 'GetColumnTitleFromName' @($c))) } } catch { }
@@ -417,6 +420,13 @@ function Shell-Facts($o, $n) {
             $items = New-List
             foreach ($c in $colNames) { [void]$items.Add([string](G $o 'GetItemText' @($k, $c))) }
           } catch { $items = $null }
+        }
+        elseif ($listTree) {
+          $ic = T $o 'GetListTreeNodeItemCount' @($k)
+          if ($null -ne $ic -and [int]$ic -gt 1) {
+            $items = New-List
+            for ($i = 1; $i -le [int]$ic; $i++) { [void]$items.Add([string](T $o 'GetItemText' @($k, [string]$i))) }
+          }
         }
         $nd.items = $items
         try {

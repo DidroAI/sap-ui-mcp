@@ -382,3 +382,33 @@ describe("wide table controls", () => {
     expect((await d.assess(actions[1]!)).risk).toBe("commit");
   });
 });
+
+describe("list trees", () => {
+  test("the host reads a list tree's items by number, only for a tree with no columns", () => {
+    const tree = hostLib.slice(hostLib.indexOf("elseif ($sub -eq 'Tree')"), hostLib.indexOf("elseif ($sub -eq 'TextEdit')"));
+    expect(tree).toContain("$listTree = $null -eq $colNames -and [int](T $o 'GetTreeType') -eq 1");
+    expect(tree).toContain("$ic = T $o 'GetListTreeNodeItemCount' @($k)");
+    expect(tree).toContain("[void]$items.Add([string](T $o 'GetItemText' @($k, [string]$i)))");
+    // Column trees first: a list tree's read is the fallback.
+    expect(tree.indexOf("if ($null -ne $colNames) {\n          try {")).toBeLessThan(tree.indexOf("elseif ($listTree)"));
+  });
+
+  test("a list tree's items follow its text on the node's line", () => {
+    const s = one([
+      c("wnd[0]/usr/cntlTREE/shellcont/shell", "GuiShell", {
+        sub: "Tree",
+        tree: {
+          shown: 2,
+          headers: [],
+          nodes: [
+            { key: "          1", depth: 0, text: "User Name", items: ["User Name", "TESTER"] },
+            { key: "          2", depth: 0, text: "Client", items: ["Client", "100"] },
+          ],
+        },
+      }),
+    ]);
+    const view = fullView(s);
+    expect(view).toContain("  User Name | TESTER  {node 1}");
+    expect(view).toContain("  Client | 100  {node 2}");
+  });
+});
