@@ -395,9 +395,10 @@ the input does. Each refusal says what to do instead.
   line, or an element the reader cannot classify (`focus`, `f4` and `check`
   are also refused on dropdowns; `check` works only on checkboxes and radio
   buttons; `set` works on fields, editable cells, and dropdowns).
-- `scroll`, and `sap_look` with `rows` that would scroll, while values typed
-  with `set` or boxes ticked with `check` have not reached SAP: a page key
-  would send them.
+- `scroll` while values typed with `set` or boxes ticked with `check` have
+  not reached SAP: a page key would send them. `sap_look` with an id
+  answers the rows on show then, with the typed values in them, and says
+  so.
 - Paging a table control whose first row on show has no plain field for
   the cursor.
 - Sideways scrolling: the view already has every column SAP sent.

@@ -309,12 +309,14 @@ function fake(s: DiagScreen, buttons: { name: string; tip: string; enabled: bool
 const acts = (f: Fake) => f.log.filter((x) => x.op === "act").map((x) => (x.action as { do: string }).do);
 
 describe("finding 2: a scroll or a read never sends values typed and not sent", () => {
-  test("after a set, scroll and sap_look with rows are refused, and nothing is sent", async () => {
+  test("after a set, scroll is refused and sap_look with rows answers the page on show; nothing is sent", async () => {
     const f = fake(screen());
     await f.d.act({ do: "set", id: "ZPOS-MATNR[10]", value: "M-99" });
     expect(acts(f)).toEqual(["set"]);
     await expect(f.d.act({ do: "scroll", id: "TC_ITEMS", to: "next" })).rejects.toThrow("not reached SAP yet");
-    await expect(f.d.look({ compact: true, id: "TC_ITEMS", rows: { from: 20, to: 25 } })).rejects.toThrow("would send it");
+    const page = await f.d.look({ compact: true, id: "TC_ITEMS", rows: { from: 20, to: 25 } });
+    expect(page).toContain("the rows on show only: 1 change typed on this screen has not reached SAP yet, and scrolling would send them");
+    expect(page).toContain("M-99] (typed, sent with the next Enter)");
     expect(acts(f)).toEqual(["set"]);
   });
 });
@@ -481,13 +483,13 @@ describe("recheck: a loss is scoped to the session it hit", () => {
 });
 
 describe("recheck: a box ticked and not sent is held back like a typed value", () => {
-  test("after check on a box without a function code: the view marks it, scroll and look with rows are refused", async () => {
+  test("after check on a box without a function code: the view marks it, scroll is refused, look with rows answers the page on show", async () => {
     const f = fake(screen());
     await f.d.act({ do: "check", id: "ZHDR-FLAG" });
     expect(acts(f)).toEqual(["click"]);
     expect(await f.d.look({ compact: true })).toContain("[x] Flag ZHDR-FLAG@20 (ticked, sent with the next Enter)");
     await expect(f.d.act({ do: "scroll", id: "TC_ITEMS", to: "next" })).rejects.toThrow("ZHDR-FLAG ticked) has not reached SAP yet");
-    await expect(f.d.look({ compact: true, id: "TC_ITEMS", rows: { from: 20, to: 25 } })).rejects.toThrow("not reached SAP yet");
+    expect(await f.d.look({ compact: true, id: "TC_ITEMS", rows: { from: 20, to: 25 } })).toContain("not reached SAP yet, and scrolling would send them");
     expect(acts(f)).toEqual(["click"]);
   });
 });

@@ -26,7 +26,12 @@ export interface RowSource {
   local?(shell: number): ReadonlyMap<string, boolean> | undefined;
   /** A dropdown's entries, from SAP GUI's cache on this PC (key and text, in the list's order). */
   entries?(id: string): Promise<{ key: string; value: string }[] | undefined>;
+  /** The changes typed on this screen that SAP has not received yet, said in a few words; undefined when none. A scroll would send them, so a read with them pending does not scroll. */
+  pending?(): string | undefined;
 }
+
+/** A read that needed a scroll while typed changes are pending: the page on show is answered instead. */
+class Held extends Error {}
 
 /** The most pages one read scrolls through. */
 const MAX_PAGES = 60;
@@ -76,6 +81,29 @@ function named(s: DiagScreen, id: string): Named {
 }
 
 export async function lookControl(src: RowSource, options: LookOptions): Promise<string> {
+  try {
+    return await readControl(src, options);
+  } catch (e) {
+    if (!(e instanceof Held)) throw e;
+    // The page on show, typed values in it: scrolling would send them to SAP.
+    const n = named(src.screen(), String(options.id ?? ""));
+    const said = `(the rows on show only: ${e.message} not reached SAP yet, and scrolling would send them. Send them with Enter ({"do":"key","key":0}) to read other rows.)`;
+    if (n.kind === "table") return view(only(src.screen(), n.window, { tables: [keepTable(n.table, options.cols)] }), said);
+    if (n.kind === "grid") return view(only(src.screen(), n.window, { controls: [keepGrid(n.control, options.cols)] }), said);
+    return view(only(src.screen(), n.window, { list: n.window.list as DiagList }), said);
+  }
+}
+
+async function readControl(given: RowSource, options: LookOptions): Promise<string> {
+  // Every scroll first asks whether typed changes are pending: then the page on show is the answer (lookControl).
+  const src: RowSource = {
+    ...given,
+    scrollTo: async (id, row) => {
+      const p = given.pending?.();
+      if (p) throw new Held(p);
+      await given.scrollTo(id, row);
+    },
+  };
   const id = String(options.id ?? "");
   let n = named(src.screen(), id);
   const rows = options.rows;

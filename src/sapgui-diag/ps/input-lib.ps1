@@ -546,7 +546,9 @@ function Op-Act($req) {
     Start-Sleep -Milliseconds 200
     # A dropdown chosen just before can swallow the first click (its list closes on it): click once more when the caret did
     # not come. With "left" and "right" (a row with a dropdown: the field's edges in pixels) the caret must be between them, not in a dropdown on the same row.
-    $there = { if ($null -ne $a['left'] -and $null -ne $a['right']) { [SapScreen]::CaretIn($top, [int]$a['left'], [int]$a['right'], $p[1], 16) } else { [SapScreen]::CaretAt($top, $p[1], 16) } }
+    # "caretY": a click aimed again (another row's caret came first) must bring the caret to the cell's own row, not the click's.
+    $cy = $(if ($null -ne $a['caretY']) { [int]$a['caretY'] } else { $p[1] })
+    $there = { if ($null -ne $a['left'] -and $null -ne $a['right']) { [SapScreen]::CaretIn($top, [int]$a['left'], [int]$a['right'], $cy, 16) } else { [SapScreen]::CaretAt($top, $cy, 16) } }
     # The second click waits out the double-click time: two clicks close together are a double-click, which on a table cell
     # chooses it (F2: FB50's item went to its coding block, and SAP dumped, 2026-11-26).
     if ([SapScreen]::HasCaret($top) -and -not (& $there)) { Start-Sleep -Milliseconds ([SapScreen]::DoubleClickMs() + 150); [SapScreen]::Click($p[0], $p[1], $false); Start-Sleep -Milliseconds 250 }

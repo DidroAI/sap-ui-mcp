@@ -44,9 +44,11 @@ export type Step = (
   | { do: "key"; key: number }
   /** A Windows key, `count` times. */
   | { do: "vk"; vk: number; ctrl?: boolean; shift?: boolean; alt?: boolean; count?: number; gap?: number }
-  | { do: "click" | "dblclick" | "f4"; x: number; y: number }
+  /** `field`: a click into an input field, the anchor of a Tab chain (SAP GUI sends nothing to SAP for it). */
+  | { do: "click" | "dblclick" | "f4"; x: number; y: number; field?: true }
   /** `left`, `right`: on a row with a dropdown, the field's edges in pixels, where the caret must come (else the dropdown chosen before keeps it). */
-  | { do: "set"; x: number; y: number; value: string; left?: number; right?: number }
+  /** `caretY`: the row, in pixels, where the caret must come when it is not the click's (a click aimed again: see Plan.reaim). */
+  | { do: "set"; x: number; y: number; value: string; left?: number; right?: number; caretY?: number }
   | { do: "type"; value: string }
   /** The mouse wheel over a point, `notches` times (negative: down): SAP GUI scrolls a screen taller than its window. */
   | { do: "wheel"; x: number; y: number; notches: number }
@@ -86,6 +88,13 @@ export interface Plan {
   sideways?: string;
   /** A field under the window's bottom edge reached with Tab: SAP GUI scrolls the screen to it, so its fields' places are not known until SAP's next screen. */
   scrolls?: { name: string; row: number; col: number };
+  /** A cell of this table reached with Tab, the table not scrolled sideways: the cursor is in it, and a set further right in its row goes on with Tab. */
+  tabbed?: string;
+  /**
+   * A set into a table cell whose text cursor came to another row of the same table: the click aimed again once by
+   * that many rows, the caret still checked at the cell's own row. Undefined when the caret is not on a row of the table.
+   */
+  reaim?: (caret: [number, number]) => { step: Step; rows: number } | undefined;
 }
 
 /** What planning needs to know of the window: pixels of cells, and the Windows controls that SAP GUI draws grids and trees in. */
@@ -457,7 +466,7 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
       answer: "no",
     };
   }
-  if (!e.input) throw new ActionError(`${n.id} is read-only.`);
+  if (!e.input) throw new ActionError(`${n.id} is read-only.${closedByStatus(s)}${n.cell ? kinColumn(n.cell.table, n.cell.row, n.cell.table.columns.find((c) => c.name === e.name)?.index ?? -1) : besideNote(n.window, e)}`);
   const off = n.cell ? offScreenCell(n.cell.table, n.cell.table.columns.find((c) => c.name === e.name)?.index, n.id) : scrolledOutRefusal(n.window, e, n.id);
   if (off) throw new ActionError(off);
   const shownRow = e.row - scrolledRows(n.window);
@@ -747,6 +756,26 @@ export const wantsOn = (value: unknown): boolean => value === undefined || value
 function boxState(x: PlainTarget): { kind: "checkbox" | "radio"; checked: boolean } | undefined {
   const e = x.kind === "element" ? x.element : x.kind === "cell" && x.table !== undefined ? x.window.tables.find((t) => t.name === x.table)?.rows.find((r) => r.index === x.index)?.cells[x.column ?? -1] : undefined;
   return e && (e.kind === "checkbox" || e.kind === "radio") ? { kind: e.kind, checked: !!e.checked } : undefined;
+}
+
+/**
+ * Why a field may be read-only now: SAP closes the other fields after an error or a warning in the status bar
+ * until it is corrected or accepted. Empty without one.
+ */
+export function closedByStatus(s: DiagScreen): string {
+  const m = s.message;
+  if (m?.type !== "E" && m?.type !== "W") return "";
+  const id = m.id ? ` (${m.id} ${m.number ?? ""})`.replace(/ \)$/, ")") : "";
+  return ` The status bar shows ${m.type}: "${clean(m.text)}"${id}: after ${m.type === "E" ? "an error" : "a warning"} SAP keeps the other fields closed. ${m.type === "E" ? "Correct the field it names, then Enter" : "Enter accepts the warning"}; the fields open again, then set this one.`;
+}
+
+/** The column of a table row that takes input beside a read-only one: of the same structure, its name starting alike (MIGO's SLoc GOITEM-LGOBE for GOITEM-LGORT). */
+function kinColumn(table: DiagTable, index: number, column: number): string {
+  const name = table.columns.find((c) => c.index === column)?.name ?? "";
+  const [st, fld] = name.split("-");
+  const r = table.rows.find((rr) => rr.index === index);
+  const kin = st && fld && r ? table.columns.find((c) => c.name !== name && c.name.startsWith(`${st}-${fld.slice(0, 2)}`) && r.cells[c.index]?.input) : undefined;
+  return kin ? ` The column of this row that takes input is ${kin.name}${clean(kin.title) ? ` ("${clean(kin.title)}")` : ""} (SAP may take the key typed there).` : "";
 }
 
 /**
@@ -1048,6 +1077,18 @@ export function tabReach(t: DiagTable, index: number, column: number): { anchor:
   return { anchor: order[from] as DiagTable["columns"][number], tabs, row: r.row };
 }
 
+/** Columns (by place) right of the row's first input on show past which a cell on show is reached with Tab, not clicked. */
+const FAR_COLUMNS = 3;
+
+/** A cell on show more than FAR_COLUMNS right of its row's first input on show, in a table whose Tab stops were checked live: reached with Tab. */
+export function farReach(t: DiagTable, index: number, column: number): ReturnType<typeof tabReach> {
+  const reach = tabReach(t, index, column);
+  if (!reach?.tabs) return undefined;
+  const order = [...t.columns].sort((a, b) => a.position - b.position);
+  const gap = order.findIndex((c) => c.index === column) - order.findIndex((c) => c.index === reach.anchor.index);
+  return gap > FAR_COLUMNS ? reach : undefined;
+}
+
 /** Tab presses from one cell of a table row to another: one per input cell after `from` up to `to`; negative (Shift+Tab) when `to` is left of `from`. Undefined when a cell between is of a kind whose Tab stop is not known. */
 export function tabsBetween(t: DiagTable, index: number, from: number, to: number): number | undefined {
   if (!TAB_CHECKED.has(t.program.trim().toUpperCase())) return undefined;
@@ -1115,14 +1156,7 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       const table = x.kind === "cell" ? x.window.tables.find((tb) => tb.name === x.table) : undefined;
       const off = x.kind === "cell" ? offScreenCell(table, x.column, x.what) : undefined;
       if (off && x.kind === "cell" && table && x.index !== undefined && x.column !== undefined) {
-        if (!x.input) {
-          // A column of the row that takes input, of the same structure and starting alike (MIGO's SLoc GOITEM-LGOBE).
-          const name = table.columns.find((c) => c.index === x.column)?.name ?? "";
-          const [st, fld] = name.split("-");
-          const r = table.rows.find((rr) => rr.index === x.index);
-          const kin = st && fld && r ? table.columns.find((c) => c.name !== name && c.name.startsWith(`${st}-${fld.slice(0, 2)}`) && r.cells[c.index]?.input) : undefined;
-          throw new ActionError(`${x.what} is read-only.${kin ? ` The column of this row that takes input is ${kin.name}${clean(kin.title) ? ` ("${clean(kin.title)}")` : ""} (SAP may take the key typed there).` : ""}`);
-        }
+        if (!x.input) throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${kinColumn(table, x.index, x.column)}`);
         const reach = tabReach(table, x.index, x.column);
         if (!reach) throw new ActionError(off);
         const low = belowWindow(x);
@@ -1131,7 +1165,7 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
         const single = oneLine(String(action.value ?? ""));
         return {
           steps: [
-            { do: "click", x: ax, y: ay, settle: 150 },
+            { do: "click", x: ax, y: ay, field: true, settle: 150 },
             { do: "vk", vk: VK.TAB, count: reach.tabs, gap: TAB_GAP_MS, settle: 150 },
             { do: "vk", vk: VK.HOME, settle: 40 },
             { do: "vk", vk: VK.END, shift: true, settle: 40 },
@@ -1146,7 +1180,24 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       if (off) throw new ActionError(off);
       const misuse = plainMisuse(action, x);
       if (misuse) throw new ActionError(misuse);
-      if (x.kind === "element" && !x.element.input) throw new ActionError(`${x.what} is read-only.${besideNote(x.window, x.element)}`);
+      if (x.kind === "element" && !x.element.input) throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${besideNote(x.window, x.element)}`);
+      // A cell SAP sent closed for input: a click there brings no text cursor (VA01's material of an item already created).
+      if (x.kind === "cell" && !x.input && (x.cellKind ?? "field") === "field")
+        throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${table && x.index !== undefined && x.column !== undefined ? kinColumn(table, x.index, x.column) : ""}`);
+      // A cell far right of the row's first input on show: a click point drifts to the right across a table (ME21N,
+      // live 2026-11-26), Tabs do not. Reached with Tab from that input, in the tables whose Tab stops were checked live.
+      const far = x.kind === "cell" && table && x.index !== undefined && x.column !== undefined && x.input ? farReach(table, x.index, x.column) : undefined;
+      if (far && x.kind === "cell" && table) {
+        const low = belowWindow(x);
+        if (low) throw new ActionError(low);
+        const [ax, ay] = g.at(x.window, far.row, far.anchor.col, far.anchor.width);
+        return {
+          steps: [{ do: "click", x: ax, y: ay, field: true, settle: 150 }, { do: "vk", vk: VK.TAB, count: far.tabs, gap: TAB_GAP_MS, settle: 150 }, ...typeHere(String(action.value ?? ""))],
+          note: `typed into ${x.what}, reached with Tab from ${far.anchor.name} in its row; SAP gets it with the next Enter or function key`,
+          answer: "no",
+          tabbed: table.name,
+        };
+      }
       // A field scrolled out of view in a subscreen that scrolls on its own: reached with Tab from the field on show
       // before it, when only input fields lie between (SAP GUI scrolls to the field that gets the cursor).
       const reach = x.kind === "element" && x.element.scrolledOut ? scrolledReach(x.window, x.element) : undefined;
@@ -1155,7 +1206,7 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
         const single = oneLine(String(action.value ?? ""));
         return {
           steps: [
-            { do: "click", x: ax, y: ay, settle: 150 },
+            { do: "click", x: ax, y: ay, field: true, settle: 150 },
             { do: "vk", vk: VK.TAB, count: reach.tabs, gap: TAB_GAP_MS, settle: 200 },
             { do: "vk", vk: VK.HOME, settle: 40 },
             { do: "vk", vk: VK.END, shift: true, settle: 40 },
@@ -1172,7 +1223,7 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       if (under && x.kind === "element") {
         const [ax, ay] = g.at(x.window, under.anchor.row, under.anchor.col, under.anchor.width);
         return {
-          steps: [{ do: "click", x: ax, y: ay, settle: 150 }, { do: "vk", vk: VK.TAB, count: under.tabs, gap: TAB_GAP_MS, settle: 200 }, ...typeHere(String(action.value ?? ""))],
+          steps: [{ do: "click", x: ax, y: ay, field: true, settle: 150 }, { do: "vk", vk: VK.TAB, count: under.tabs, gap: TAB_GAP_MS, settle: 200 }, ...typeHere(String(action.value ?? ""))],
           note: `typed into ${x.what}, under the window's bottom edge, reached with Tab from ${under.anchor.name} (SAP GUI scrolls the screen to it); SAP gets it with the next Enter or function key`,
           answer: "no",
           scrolls: { name: x.element.name, row: x.element.row, col: x.element.col },
@@ -1196,7 +1247,22 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       const w = Math.max(1, x.kind === "cell" ? x.width : x.element.width);
       const slack = Math.round(g.cells.cw * 1.5);
       const edges = avoid.length ? { left: span(x.row, x.col, w)[0] - slack, right: span(x.row, x.col, w)[1] + slack } : {};
-      return { steps: [{ do: "set", x: px, y: py, value: single.text, ...edges, settle: 150 }], note: `typed into ${x.what}; SAP gets it with the next Enter or function key${single.had ? ` (${ONE_LINE_NOTE})` : ""}`, answer: "no" };
+      // The caret on another row of the same table: aimed again once by the row difference, the caret checked at this row.
+      const reaim =
+        x.kind === "cell" && table
+          ? (caret: [number, number]) => {
+              const ch = g.cells.ch;
+              const rows = Math.round((caret[1] - py) / ch);
+              if (!rows || Math.abs(caret[1] - py - rows * ch) > ch / 3) return undefined;
+              const on = (r: number) => table.rows.some((tr) => tr.row === r);
+              if (!on(x.row + rows) || !on(x.row - rows)) return undefined;
+              const [left] = g.at(x.window, x.row, table.col, 1);
+              const [right] = g.at(x.window, x.row, table.col + table.width, 1);
+              if (caret[0] < left - g.cells.cw || caret[0] > right) return undefined;
+              return { step: { do: "set" as const, x: px, y: py - rows * ch, caretY: py, value: single.text, ...edges, settle: 150 }, rows };
+            }
+          : undefined;
+      return { steps: [{ do: "set", x: px, y: py, value: single.text, ...edges, settle: 150 }], note: `typed into ${x.what}; SAP gets it with the next Enter or function key${single.had ? ` (${ONE_LINE_NOTE})` : ""}`, answer: "no", ...(reaim ? { reaim } : {}) };
     }
     case "focus":
     case "check":

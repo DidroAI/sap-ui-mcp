@@ -21,6 +21,13 @@ describe("keyboard host", () => {
     expect(okcode.indexOf("[SapScreen]::Focus($top) -ne $edit) { throw")).toBeLessThan(okcode.indexOf("[SapScreen]::Key(0x0D"));
   });
 
+  test("set: a click aimed again checks the caret at caretY, the cell's own row, before it types", () => {
+    const set = lib.slice(lib.indexOf("elseif ($do -eq 'set')"), lib.indexOf("elseif ($do -eq 'type')"));
+    expect(set).toContain("$cy = $(if ($null -ne $a['caretY']) { [int]$a['caretY'] } else { $p[1] })");
+    expect(set).toContain("[SapScreen]::CaretAt($top, $cy, 16)");
+    expect(set.indexOf("if (-not (& $there)) { throw")).toBeLessThan(set.indexOf("[SapScreen]::Type("));
+  });
+
   test("maximize: a session window only, never one maximized or minimized already (IsZoomed, IsIconic)", () => {
     const fn = lib.slice(lib.indexOf("public static bool Maximize(IntPtr h)"), lib.indexOf("[DllImport(\"user32.dll\")] static extern uint MapVirtualKey"));
     expect(fn).toContain("if (IsIconic(h) || IsZoomed(h)) return false;");

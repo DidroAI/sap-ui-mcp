@@ -166,6 +166,26 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- Network reader: a `set` whose text cursor never came to the field typed
+  nothing, yet the view showed the value as `(typed, …)` and agents sent
+  Enter for it. A value is now kept as typed only once every input of its
+  `set` was sent. The error says that nothing was typed and nothing of it
+  is pending, names values typed before that still are, names a window
+  SAP GUI shows over the session's when there is one, and gives the next
+  call. A caret on another row of the same table gets one click aimed
+  again by that row difference, the caret checked at the cell's own row.
+- Network reader: `sap_look` with an id while values are typed answers the
+  rows on show with the typed values in them; it refused. `scroll` still
+  refuses.
+- Network reader: a read-only field or table cell is refused with the E or
+  W message that closed it and the input field beside it (MIGO's
+  `GOITEM-LGOBE` for `GOITEM-LGORT`). A read-only cell on show was clicked
+  and answered "no text cursor appeared".
+- Network reader: in FB50's and ME21N's item tables, a cell more than
+  three columns right of the row's first input on show is reached with Tab
+  from that input, as cells right of the table's edge are; a click there
+  drifted into the next cell.
+
 - Test runner and SDK: the process environment is a ceiling for the guard.
   Under `SAP_WRITE=off`, a test's `test.use({ write: "on" })`, a project's
   or config's `use`, or `connect({ write: "on" })` or

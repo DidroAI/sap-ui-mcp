@@ -236,10 +236,10 @@ Each refusal says what to do instead.
   line, or an element the reader cannot classify (`focus`, `f4` and `check`
   are also refused on dropdowns; `check` works only on checkboxes and radio
   buttons; `set` works on fields, editable cells, and dropdowns).
-- `scroll`, and `sap_look` with `rows` that would scroll, while values
-  typed with `set` or boxes ticked with `check` have not reached SAP: a
-  page key would send them. The view marks them `(typed, …)` and
-  `(ticked, …)`.
+- `scroll` while values typed with `set` or boxes ticked with `check` have
+  not reached SAP: a page key would send them. The view marks them
+  `(typed, …)` and `(ticked, …)`. `sap_look` with an id answers the rows
+  on show then, with those values in them.
 - A table control is not paged when its first row on show has no plain
   field to put the cursor in.
 - A click into a table cell right of what SAP GUI shows of the table (its
@@ -444,7 +444,13 @@ logon go on.
   its cell is said as such ("SAP GUI did not send ..."), with the cell it
   went into instead, apart from one SAP changed or refused. A `set` checks
   that the text cursor came into the field (between its edges) before it
-  types.
+  types. When it did not come, nothing was typed and the view shows no
+  `(typed, …)` for it; a caret on another row of the same table gets one
+  click aimed again by that row difference. A read-only field is refused
+  with the error or warning that closed it and the field beside it that
+  takes input. In FB50's and ME21N's item tables, a cell more than three
+  columns right of the row's first input on show is reached with Tab from
+  that input.
 - **Inputs can miss.** An Enter or a double-click that SAP GUI did not turn
   into a request within `SAP_DIAG_REQUEST_MS` is answered "SAP GUI sent
   nothing to SAP ... the input may have missed": look, then send it again.
