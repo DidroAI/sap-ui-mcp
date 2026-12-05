@@ -144,6 +144,9 @@ view](../concepts/screen-view.md)):
   takes `{"do":"okcode"}`;
 - what SAP greys out, marked `(greyed out)`;
 - every menu entry, with `sap_look` and `id "mbar"`;
+- a window behind a popup by its `WINDOW` line only, marked blocked: actions
+  go to the popup until it closes (`sap_look` with `full: true` shows it
+  whole);
 - a field that takes input as `NAME@col=[value]`, a read-only one as
   `NAME@col="value"` (`""` when empty), and `(f4)` after a field SAP gives a
   value help; a `fields` line under the header says so.

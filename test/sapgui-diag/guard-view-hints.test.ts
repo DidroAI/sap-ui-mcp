@@ -37,3 +37,21 @@ describe("value help (f4)", () => {
     }
   });
 });
+
+describe("a value help popup over a field: the window behind is only named in the compact view", () => {
+  const f = { kind: "field", name: "ZF-TYPE", text: "", row: 1, col: 20, width: 4, input: true, hidden: false, path: [], etype: 0, valueHelp: true };
+  const main = win({ elements: [f as never] });
+  const help = win({ index: 1, modal: true, title: "Thing Type (2 Entries)", program: "ZHELP", dynpro: "0100", toolbar: [{ vkey: 0, key: "Enter", text: "Continue", tooltip: "", icon: "", enabled: true }], list: { rows: [{ row: 1, cells: [{ col: 1, text: "AA", width: 2 }] }] } as never });
+  const s = screen(main, help);
+  test("the field behind was never a target while the popup is open: actions go to the popup", () => {
+    expect(resolveTarget(s, { do: "set", id: "ZF-TYPE", value: "AA" } as never)).toBeUndefined();
+    // Closed, it is the field again.
+    expect(resolveTarget(screen(main), { do: "set", id: "ZF-TYPE", value: "AA" } as never)).toMatchObject({ kind: "element" });
+  });
+  test("the hit list and the popup's keys are rated as before", () => {
+    expect(rate(s, { do: "dblclick", id: "@1,1" }).risk).toBe("navigate");
+    expect(rate(s, { do: "key", key: 0 }).risk).not.toBe("commit");
+    // A save key of the window behind is still a write.
+    expect(rate(s, { do: "key", key: 11 }).risk).toBe("commit");
+  });
+});

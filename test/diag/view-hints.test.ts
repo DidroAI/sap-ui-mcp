@@ -49,3 +49,22 @@ describe("value help and the fields line", () => {
     expect(diagView(s, { chrome: false })).not.toContain("fields  ");
   });
 });
+
+describe("a window behind a popup", () => {
+  const main = win({ title: "Change Thing", menus: [{ path: [1], text: "Thing", accelerator: "", enabled: true, separator: false, children: [] }], elements: [field({ name: "ZF-A", text: "A1" }), field({ name: "ZF-B", row: 2, text: "B1" })] });
+  const help = win({ index: 1, modal: true, title: "Thing Type (2 Entries)", program: "ZHELP", dynpro: "0100", position: { row: 3, col: 20 }, size: { rows: 6, cols: 30 }, list: { rows: [{ row: 1, cells: [{ col: 1, text: "AA", width: 2 }] }, { row: 2, cells: [{ col: 1, text: "AB", width: 2 }] }] } });
+  test("compact: its WINDOW line and that it is blocked, nothing of its fields, menus or keys", () => {
+    const lines = diagView(screen(main, help), { compact: true }).split("\n");
+    expect(lines.slice(1, 4)).toEqual(['WINDOW 0  "Change Thing"  area 20x100', "(blocked by the popup: 4 lines not shown; sap_look full=true shows them)", 'WINDOW 1 popup  "Thing Type (2 Entries)"  ZHELP 0100  at r3 c20  area 6x30']);
+    expect(lines.join("\n")).not.toContain("ZF-A");
+    expect(lines).toContain("r1  AA@1");
+  });
+  test("the full view keeps it whole", () => {
+    const v = diagView(screen(main, help));
+    expect(v).toContain("r1  ZF-A@20=[A1]");
+    expect(v).toContain("(behind the popup: its keys and toolbar are left out)");
+  });
+  test("a window with nothing to fold keeps its lines", () => {
+    expect(diagView(screen(win({ title: "Empty" }), help), { compact: true })).not.toContain("blocked");
+  });
+});

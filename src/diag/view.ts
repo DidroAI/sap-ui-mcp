@@ -37,6 +37,9 @@
  * text editor its text. Long row sets are cut with a line that says how
  * many rows are left out.
  *
+ * The compact view says of a window behind a popup only its WINDOW line and
+ * that it is blocked: actions go to the popup until it closes.
+ *
  * Left out, and in the model: read-only fields with no content and no SAP name, hidden
  * elements, tooltips of fields, the entries below the menu bar (`menuView`
  * lists them), what a window behind a popup cannot do (its keys and
@@ -386,7 +389,12 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
   if (s.message?.text) out.push(statusLine(s.message));
   const body: string[] = [];
   s.windows.forEach((w, i) => {
-    body.push(...windowLines(w, i === s.windows.length - 1, o));
+    const top = i === s.windows.length - 1;
+    const lines = windowLines(w, top, o);
+    // Compact: a window behind a popup takes no input until the popup closes (actions go to the popup), so only
+    // its title is said; the full view keeps it whole.
+    if (!top && o.compact && lines.length > 2) body.push(lines[0] as string, `(blocked by the popup: ${lines.length - 1} lines not shown; sap_look full=true shows them)`);
+    else body.push(...lines);
   });
   // How to read a field, once, when the view shows one: the notation is this reader's own.
   if (o.chrome && body.some((l) => FIELD_SHOWN.test(l))) out.push(`fields  =[v] takes input, ="v" read-only${body.some((l) => l.includes(` ${F4}`)) ? `, ${F4} value help` : ""}`);
