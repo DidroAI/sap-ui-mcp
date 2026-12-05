@@ -15,7 +15,10 @@ change the tools or the view format.
   after it. With `SAP_WRITE=off` the refused writes show what was left for
   you to do. `sap-ui-automation ledger` prints a day. On by default and
   never sent anywhere; `SAP_LEDGER=off` turns it off, `SAP_LEDGER_DIR`
-  moves it.
+  moves it. Secrets are masked as `***`: values for fields whose names look
+  secret or that were refused as password fields, and any text equal to
+  `SAP_PASSWORD` or a secret-named `SAP_VAR_*`. Other typed values are
+  kept.
 
 ### Fixed
 

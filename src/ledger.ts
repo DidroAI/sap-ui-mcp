@@ -14,7 +14,10 @@
  * from SAP itself.
  *
  * Local only, never sent anywhere. It holds typed values, as a recording
- * does; SAP_LEDGER=off turns it off. Writing never fails an action: a ledger
+ * does, but never a secret (`mask`): a value typed into a field whose name
+ * looks secret, or refused as a password field, is "***", and so is any
+ * text equal to SAP_PASSWORD or a secret-named SAP_VAR_*. SAP_LEDGER=off
+ * turns it off. Writing never fails an action: a ledger
  * that cannot be written says so once on stderr.
  */
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -58,6 +61,45 @@ function actionOf(a: Action): Record<string, unknown> {
   return out;
 }
 
+/** A field name that looks like it holds a secret ("pwd" also covers SAP GUI's password ids). */
+const SECRET_NAME = /passw(?:or)?d|passwort|pwd|kennwort|secret|token|api[-_ ]?key|credential/i;
+const TARGETS = ["id", "col", "label", "name", "field"];
+const HIDDEN = "***";
+
+/** The secrets this process knows: SAP_PASSWORD and the SAP_VAR_* whose names look secret. Shorter than 3 characters: not looked for. */
+function knownSecrets(env: Record<string, string | undefined>): string[] {
+  const named = Object.entries(env).filter(([k]) => k.startsWith("SAP_VAR_") && SECRET_NAME.test(k.slice(8)));
+  return [env.SAP_PASSWORD, ...named.map(([, v]) => v)].filter((v): v is string => !!v && v.length >= 3);
+}
+
+/**
+ * The entry as the ledger writes it: no secret in it. The typed value is "***" (the field stays, to show
+ * something was typed) when the target's name looks secret or the action was refused or failed as a password field;
+ * any text equal to a known secret is "***" wherever it is, and so is the masked value where the note repeats it.
+ */
+export function mask<E extends Pick<LedgerEntry, "action" | "note" | "status">>(e: E, env: Record<string, string | undefined> = process.env): E {
+  const secrets = knownSecrets(env);
+  const hide = (s: string) => secrets.reduce((t, x) => t.replaceAll(x, HIDDEN), s);
+  const action: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(e.action)) {
+    if (typeof v === "string") action[k] = hide(v);
+    else action[k] = v !== null && typeof v === "object" && secrets.some((x) => JSON.stringify(v).includes(x)) ? HIDDEN : v;
+  }
+  let note = e.note === undefined ? undefined : hide(e.note);
+  const secretTarget = TARGETS.some((k) => typeof e.action[k] === "string" && SECRET_NAME.test(e.action[k] as string));
+  if ("value" in action && (secretTarget || /password field/i.test(e.note ?? ""))) {
+    const typed = e.action.value;
+    action.value = HIDDEN;
+    if (note !== undefined && typeof typed === "string" && typed.length >= 3) note = note.replaceAll(typed, HIDDEN);
+  }
+  return {
+    ...e,
+    action,
+    ...(note !== undefined ? { note } : {}),
+    ...(e.status ? { status: { ...e.status, text: hide(e.status.text) } } : {}),
+  };
+}
+
 /** Where the ledger goes by default: the user's local state, per platform. */
 export function defaultLedgerDir(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
   if (platform === "win32") return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "sap-ui-automation", "ledger");
@@ -87,7 +129,7 @@ export class Ledger {
   write(e: Omit<LedgerEntry, "at" | "via" | "agent">): void {
     const at = this.now();
     const agent = this.agent?.();
-    const entry: LedgerEntry = { at: at.toISOString(), via: this.via, ...(agent ? { agent } : {}), ...e };
+    const entry: LedgerEntry = { at: at.toISOString(), via: this.via, ...(agent ? { agent } : {}), ...mask(e) };
     try {
       mkdirSync(this.dir, { recursive: true });
       appendFileSync(this.file(at), `${JSON.stringify(entry)}\n`);

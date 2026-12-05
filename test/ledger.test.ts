@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
-import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine } from "../src/ledger.js";
+import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, refusedOn } from "../src/ledger.js";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
@@ -137,6 +137,62 @@ describe("Ledger.watch", () => {
       process.stderr.write = err;
     }
     expect(said.join("")).toContain("the ledger could not be written");
+  });
+});
+
+describe("masking: the ledger never holds a secret", () => {
+  test("a password a surface refused to type is ***, in the action and in the note", async () => {
+    const { ledger, entries } = await ledgerIn();
+    const { driver } = await new Registry([new FakeSap()], policyFromEnv({})).session();
+    driver.act = async (a) => {
+      throw new Error(`${a.id} is a password field: this server never types a password (got ${String(a.value)}). Type it yourself.`);
+    };
+    ledger.watch(driver);
+    await expect(driver.act({ do: "set", id: "ctxtLOGON-FIELD", value: "Hunter2!" })).rejects.toThrow("password field");
+    refusedOn(driver, { do: "set", id: "ctxtLOGON-FIELD", value: "Hunter2!" }, "ctxtLOGON-FIELD is a password field: this server never types a password. Type it yourself.");
+    const e = await entries();
+    expect(e.map((x) => [x.outcome, x.action.value])).toEqual([
+      ["failed", "***"],
+      ["refused", "***"],
+    ]);
+    expect(JSON.stringify(e)).not.toContain("Hunter2!");
+  });
+
+  test("a value typed into a field whose name looks secret is ***; the field stays", () => {
+    for (const id of ["pwdRSYST-BCODE", "wnd[0]/usr/txtZCFG-API_KEY", "ctxtZUSR-KENNWORT", "txtZ-CLIENT_SECRET", "txtZ-TOKEN"]) {
+      expect(mask({ action: { do: "set", id, value: "s3cr3t-value" }, note: "typed s3cr3t-value" }, {})).toEqual({ action: { do: "set", id, value: "***" }, note: "typed ***" });
+    }
+    expect(mask({ action: { do: "grid", id: "shell", row: 0, col: "PASSWORD", value: "x" } }, {}).action.value).toBe("***");
+  });
+
+  test("SAP_PASSWORD and a secret-named SAP_VAR_* are *** wherever they appear", () => {
+    const env = { SAP_PASSWORD: "Sommer2026", SAP_VAR_API_TOKEN: "tok-abc-123", SAP_VAR_ORDER: "4711" };
+    const e = mask({ action: { do: "okcode", value: "/nZA01 Sommer2026" }, note: "sent tok-abc-123", status: { type: "E", text: "Sommer2026 is not a command" } }, env);
+    expect(e).toEqual({ action: { do: "okcode", value: "/nZA01 ***" }, note: "sent ***", status: { type: "E", text: "*** is not a command" } });
+    // An ordinary variable is no secret.
+    expect(mask({ action: { do: "set", id: "ctxtVBAK-VBELN", value: "4711" } }, env).action.value).toBe("4711");
+  });
+
+  test("the ledger masks with the process's own SAP_PASSWORD", async () => {
+    const { ledger, entries } = await ledgerIn();
+    const before = process.env.SAP_PASSWORD;
+    process.env.SAP_PASSWORD = "Winter2026";
+    try {
+      ledger.write({ outcome: "failed", session: "s", surface: "sapgui", action: { do: "set", id: "ctxtZ-NOTE", value: "pw Winter2026" }, note: "no field for Winter2026" });
+    } finally {
+      if (before === undefined) delete process.env.SAP_PASSWORD;
+      else process.env.SAP_PASSWORD = before;
+    }
+    expect((await entries())[0]).toMatchObject({ action: { value: "pw ***" }, note: "no field for ***" });
+  });
+
+  test("an ordinary value is kept as typed", async () => {
+    const { ledger, entries } = await ledgerIn();
+    const { driver } = await new Registry([new FakeSap()], policyFromEnv({}), (d) => ledger.watch(d)).session();
+    await driver.act({ do: "okcode", value: "/nZA01" });
+    await driver.act({ do: "set", id: "ctxtZORD-KUNNR", value: "2200" });
+    await driver.close();
+    expect((await entries()).map((x) => x.action.value)).toEqual(["/nZA01", "2200"]);
   });
 });
 
