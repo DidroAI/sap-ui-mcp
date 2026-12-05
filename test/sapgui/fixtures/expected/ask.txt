@@ -17,4 +17,4 @@ wnd[1]/usr/txtSPOP-TEXTLINE1  field   = "Data will be lost."  (read-only)
 wnd[1]/usr/txtSPOP-TEXTLINE2  field   = "Do you want to save the document?"  (read-only)
 wnd[1]/usr/btnSPOP-OPTION1  button  Yes
 wnd[1]/usr/btnSPOP-OPTION2  button  No
-wnd[1]/usr/btnSPOP-OPTION_CAN  button  Cancel  (Cancel   (F12))
+wnd[1]/usr/btnSPOP-OPTION_CAN  button  Cancel   (F12)

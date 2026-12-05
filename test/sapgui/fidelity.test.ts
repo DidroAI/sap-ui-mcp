@@ -182,3 +182,20 @@ describe("required", () => {
     expect(combo).toContain("if (-not $n.id.EndsWith(']') -and [bool](T $o 'Required')) { $n.required = $true }");
   });
 });
+
+describe("small things the view said wrong", () => {
+  test("a tooltip that repeats the button's text is its name, with its key, said once", () => {
+    const view = fullView(
+      one([
+        c("wnd[0]/tbar[0]/btn[3]", "GuiButton", { text: "Back", tip: "Back   (F3)", changeable: true }),
+        c("wnd[0]/tbar[1]/btn[7]", "GuiButton", { text: "Orders", tip: "List of orders   (F7)", changeable: true }),
+        c("wnd[0]/tbar[1]/btn[8]", "GuiButton", { text: "", tip: "Next page   (Page down)", changeable: true }),
+        c("wnd[0]/tbar[1]/btn[9]", "GuiButton", { text: "Check", tip: "", changeable: true }),
+      ]),
+    );
+    expect(line(view, "wnd[0]/tbar[0]/btn[3]")).toBe("wnd[0]/tbar[0]/btn[3]  button  Back   (F3)");
+    expect(line(view, "wnd[0]/tbar[1]/btn[7]")).toBe("wnd[0]/tbar[1]/btn[7]  button  Orders  (List of orders   (F7))");
+    expect(line(view, "wnd[0]/tbar[1]/btn[8]")).toBe("wnd[0]/tbar[1]/btn[8]  button  Next page   (Page down)");
+    expect(line(view, "wnd[0]/tbar[1]/btn[9]")).toBe("wnd[0]/tbar[1]/btn[9]  button  Check");
+  });
+});

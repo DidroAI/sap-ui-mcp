@@ -121,7 +121,11 @@ export function controlLines(c: Control): string[] {
     const state = c.changeable === undefined ? "" : `  (${c.changeable ? "edit" : "read-only"})`;
     return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}${state}${c.required ? "  required" : ""}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
   }
-  if (t === "GuiButton") return [`${id}  button  ${text || tip}${text && tip && tip !== text ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}`];
+  if (t === "GuiButton") {
+    // "Back" with tooltip "Back   (F3)": one name, with its key, as the Web GUI view writes it (not "Back  (Back   (F3))").
+    const name = tip && (!text || tip.startsWith(text)) ? tip : text;
+    return [`${id}  button  ${name}${text && tip && !tip.startsWith(text) ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}`];
+  }
   // A tab that shows an icon only is named by its tooltip; forTabs marks the open one.
   if (t === "GuiTab") return [`${id}  tab  ${text || tip}${c.selected ? " (selected)" : ""}`];
   if (t === "GuiStatusbar") {
