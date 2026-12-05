@@ -26,3 +26,14 @@ describe("the okcd line", () => {
     expect(rate(s, { do: "key", key: 11 }).risk).toBe("commit");
   });
 });
+
+describe("value help (f4)", () => {
+  const f = { kind: "field", name: "ZF-A", text: "", row: 1, col: 20, width: 10, input: true, hidden: false, path: [], etype: 0 };
+  test("a field marked (f4) is rated as one without: f4 reads, set changes input without saving", () => {
+    for (const valueHelp of [true, false]) {
+      const s = screen(win({ elements: [{ ...f, valueHelp } as never] }));
+      expect(rate(s, { do: "f4", id: "ZF-A" }).risk).toBe("read");
+      expect(rate(s, { do: "set", id: "ZF-A", value: "X" }).risk).toBe("navigate");
+    }
+  });
+});

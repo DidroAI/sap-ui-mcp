@@ -39,7 +39,7 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
   test("FB50: the second batch is answered with the changes, the table's columns as before", () => {
     const second = answer("fb50-entry", 3);
     expect(second).toStartWith("Ran 5 actions.");
-    expect(second).toContain("CHANGED 6 of 17 lines on FB50");
+    expect(second).toContain("CHANGED 6 of 18 lines on FB50");
     expect(second).toContain('~ r11  table TABLE "2 Items ( No entry variant selected )"  14 rows (2 with data on show), 9 columns as before');
     expect(second).toContain("row 1 r14: G/L acct=[113100]; Short Text=Sample Bank (domestic)");
     expect(second).not.toContain("G/L acct ACGL_ITEM-HKONT |");

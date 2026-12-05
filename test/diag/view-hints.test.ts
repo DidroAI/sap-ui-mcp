@@ -34,3 +34,18 @@ describe("the command field", () => {
     expect(diagView(screen(win({ elements: [field({ text: "A1" })] })))).toContain("r1  ZF-A@20=[A1]");
   });
 });
+
+describe("value help and the fields line", () => {
+  const s = screen(win({ elements: [field({ name: "ZF-A", valueHelp: true }), field({ name: "ZF-B", col: 40, text: "B1", input: false, valueHelp: true }), field({ name: "ZF-C", col: 60, required: true, valueHelp: true }), field({ name: "ZF-D", col: 80 })] }));
+  test("a field with a value help is marked (f4), input or read-only; one without is not", () => {
+    expect(diagView(s, { compact: true })).toContain('r1  ZF-A@20=[] (f4)  ZF-B@40="B1" (f4)  ZF-C@60=[] (f4) (required)  ZF-D@80=[]');
+  });
+  test("one line under the header says how fields read, and names (f4) only when a field has it", () => {
+    expect(diagView(s).split("\n")[1]).toBe('fields  =[v] takes input, ="v" read-only, (f4) value help');
+    expect(diagView(screen(win({ elements: [field({})] }))).split("\n")[1]).toBe('fields  =[v] takes input, ="v" read-only');
+  });
+  test("no fields line on a screen without fields, nor without the chrome", () => {
+    expect(diagView(screen(win({ elements: [{ ...field({}), kind: "label", name: "", text: "Hello" }] })))).not.toContain("fields  ");
+    expect(diagView(s, { chrome: false })).not.toContain("fields  ");
+  });
+});

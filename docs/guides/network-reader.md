@@ -144,7 +144,9 @@ view](../concepts/screen-view.md)):
   takes `{"do":"okcode"}`;
 - what SAP greys out, marked `(greyed out)`;
 - every menu entry, with `sap_look` and `id "mbar"`;
-- empty read-only fields as `NAME@col=""`.
+- a field that takes input as `NAME@col=[value]`, a read-only one as
+  `NAME@col="value"` (`""` when empty), and `(f4)` after a field SAP gives a
+  value help; a `fields` line under the header says so.
 
 A value typed with `set` reaches SAP (and so the reader) only with the next
 Enter or function key: until then the view shows it marked `(typed, sent

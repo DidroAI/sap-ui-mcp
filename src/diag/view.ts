@@ -11,6 +11,7 @@
  *   label text                      a label
  *   NAME@17="value"                 a read-only field: SAP field name, column, value ("" when empty)
  *   NAME@17=[value]                 a field the user can type in ((required) when it must be filled)
+ *   NAME@17=[value] (f4)            a field with a value help (F4)
  *   [x] text NAME@1                 a checkbox, (o) a radio button; (read-only) when it cannot be changed
  *   NAME@17=dropdown [key]          a dropdown: the selected key
  *   <text>{FCODE}@70                a push button and its function code
@@ -24,6 +25,8 @@
  * line of their own. A value typed in SAP GUI that SAP has not received yet
  * (the surface marks it, `typed`) shows as `NAME@17=[value] (typed, sent
  * with the next Enter)`.
+ *
+ * A `fields` line under the header says how fields read, when the view has one.
  *
  * Row and column are character cells from the top left of the window's
  * screen area: what an action needs to place the cursor. Tabs give their
@@ -78,6 +81,8 @@ const selectionText = (e: DiagElement): boolean => e.kind === "field" && !e.inpu
 
 /** What marks something SAP shows greyed out: it takes no click on this screen. */
 export const GREYED = "(greyed out)";
+/** What marks a field SAP gives a value help (F4) to: {"do":"f4"} opens it. */
+export const F4 = "(f4)";
 /** What marks a value typed in SAP GUI that SAP has not received yet. */
 export const TYPED = "(typed, sent with the next Enter)";
 
@@ -112,8 +117,8 @@ function elementText(e: DiagElement, compact = false): string {
       return `${e.name}${at}=dropdown ${e.input ? `[${e.key ?? ""}]` : quote(e.key ?? "")}${e.typed ? ` ${TYPED}` : ""}`;
     case "field":
       // An empty read-only field with a SAP name is kept (`NAME@17=""`): a check can say it is empty.
-      if (!e.input && !e.text) return e.name ? `${e.name}${at}=""` : "";
-      return `${e.name}${at}=${e.input ? `[${one(e.text)}]` : quote(e.text)}${e.typed ? ` ${TYPED}` : e.required ? " (required)" : ""}`;
+      if (!e.input && !e.text) return e.name ? `${e.name}${at}=""${e.valueHelp ? ` ${F4}` : ""}` : "";
+      return `${e.name}${at}=${e.input ? `[${one(e.text)}]` : quote(e.text)}${e.valueHelp ? ` ${F4}` : ""}${e.typed ? ` ${TYPED}` : e.required ? " (required)" : ""}`;
     default:
       return e.text ? `${e.name}${at} ${one(e.text)}` : "";
   }
@@ -369,6 +374,9 @@ export function diagView(s: DiagScreen, options: DiagViewOptions = {}): string {
   return render(s, options);
 }
 
+/** A field as elementText writes it, input or read-only. */
+const FIELD_SHOWN = /@\d+=(\[|")/;
+
 function render(s: DiagScreen, options: DiagViewOptions): string {
   const maxRows = options.maxRows ?? ROW_CAP;
   const o: Required<DiagViewOptions> = { maxRows, stubRows: options.stubRows ?? maxRows, chrome: options.chrome ?? true, compact: options.compact ?? false };
@@ -376,9 +384,13 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
   const head = [`TRANSACTION ${s.session.tcode ?? ""}`, `PROGRAM ${main?.program ?? ""}`, `SCREEN ${main?.dynpro.replace(/^0+(?=\d)/, "") ?? ""}`, `SYSTEM ${s.session.system ?? ""}${s.session.client ? ` (${s.session.client})` : ""}`, ...(s.session.user ? [`USER ${s.session.user}`] : []), `MODE ${s.mode}`];
   const out = [head.join("  ")];
   if (s.message?.text) out.push(statusLine(s.message));
+  const body: string[] = [];
   s.windows.forEach((w, i) => {
-    out.push(...windowLines(w, i === s.windows.length - 1, o));
+    body.push(...windowLines(w, i === s.windows.length - 1, o));
   });
+  // How to read a field, once, when the view shows one: the notation is this reader's own.
+  if (o.chrome && body.some((l) => FIELD_SHOWN.test(l))) out.push(`fields  =[v] takes input, ="v" read-only${body.some((l) => l.includes(` ${F4}`)) ? `, ${F4} value help` : ""}`);
+  out.push(...body);
   out.push(...decoderNotes(s));
   return out.join("\n");
 }
