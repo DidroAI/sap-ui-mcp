@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
 import { CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../src/core/guard.js";
+import { userSees } from "../src/server.js";
 
 describe("guard", () => {
   test("writes run by default (on); an empty setting is unset", () => {
@@ -235,6 +236,54 @@ describe("a refusal on Fiori gives Fiori's way out", () => {
       expect(v.refused).toContain("#Shell-home");
       expect(v.refused).not.toContain("okcode");
       expect(v.refused).not.toContain("F3");
+    }
+  });
+});
+
+describe("writes off, the agent prepares and the user saves (2026-12-05)", () => {
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  const on = policyFromEnv({ SAP_WRITE: "on" });
+  const save = { do: "key", key: 11 } as const;
+  const commit = { risk: "commit", reason: "key 11: Save (Ctrl+S)" } as const;
+  const refusedText = (v: ReturnType<typeof decide>) => (v.run ? "" : v.refused);
+
+  test("a visible session: the write still does not run, and it is left for the user", () => {
+    for (const fiori of [false, true])
+      for (const again of [false, true]) {
+        const v = decide(off, save, commit, again, fiori, true);
+        expect(v.run).toBe(false);
+        // Kept: the server marks the session as having had a write refused by this prefix.
+        expect(refusedText(v)).toStartWith("this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off");
+        expect(refusedText(v)).toContain("left for the user");
+        expect(refusedText(v)).toContain("release");
+      }
+  });
+  test("a session nobody sees (DIAG, headless, replay, a script): the old answer, leave to release the lock", () => {
+    const v = decide(off, save, commit, false, false, false);
+    expect(v.run).toBe(false);
+    expect(refusedText(v)).toContain("Tell the user what you would have saved");
+    expect(refusedText(v)).not.toContain("left for the user");
+    expect(refusedText(decide(off, save, commit))).toBe(refusedText(v));
+  });
+  test("visibility changes only the words: what runs is the same", () => {
+    const cases = [
+      { risk: "commit", reason: "key 11: Save (Ctrl+S)" },
+      { risk: "commit", reason: "a key with no button, so what it does is unknown" },
+      { risk: "navigate", reason: "Enter" },
+      { risk: "read", reason: "F4" },
+      { risk: "commit", reason: "logs off", closes: true },
+    ] as const;
+    for (const policy of [off, on])
+      for (const a of cases)
+        for (const fiori of [false, true]) expect(decide(policy, save, a, false, fiori, true).run).toBe(decide(policy, save, a, false, fiori, false).run);
+  });
+  test("userSees: SAP GUI by scripting and Chrome tabs that show; not DIAG, not a headless window", () => {
+    expect(userSees({ id: "sapgui:ses[0]", surface: "sapgui", where: "x" }, false)).toBe(true);
+    expect(userSees({ id: "sapgui:ses[0]", surface: "sapgui", where: "x" }, true)).toBe(true);
+    expect(userSees({ id: "diag:1", surface: "sapgui", method: "diag", where: "x" }, false)).toBe(false);
+    for (const surface of ["webgui", "fiori"] as const) {
+      expect(userSees({ id: "chrome:1", surface, where: "x" }, false)).toBe(true);
+      expect(userSees({ id: "chrome:1", surface, where: "x" }, true)).toBe(false);
     }
   });
 });

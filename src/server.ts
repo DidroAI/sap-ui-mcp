@@ -90,6 +90,13 @@ function originOf(s: SessionInfo): string | undefined {
   }
 }
 
+/**
+ * The user can see this session, so a write refused there is left on the screen for them (guard.ts handoff):
+ * their SAP GUI window, or a tab in their Chrome or in a SAP window that shows. Not a DIAG connection (no
+ * window) or a tab of a headless SAP window.
+ */
+export const userSees = (s: SessionInfo, headless: boolean): boolean => (s.surface === "sapgui" ? s.method !== "diag" : !headless);
+
 /** A session that is SAP's logon page as far as the list can tell: Web GUI with no system shown yet, or a Fiori tab that asks for a password. */
 const onLogonPage = (s: SessionInfo): boolean => (s.surface === "webgui" && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
 
@@ -222,6 +229,11 @@ export interface ServerOptions {
    */
   logon?: string | undefined;
   /**
+   * The SAP window this server starts has no screen (SAP_CHROME_HEADLESS=on, chrome.ts sapWindowHeadless):
+   * a write refused in its tabs is not left for the user, who cannot see it. Default false.
+   */
+  headless?: boolean;
+  /**
    * Hints said once per visit to a screen (core/views.ts hintsOnce): default on. The CLI turns them off: it
    * saves each screen to a file the agent opens only when it needs it, so nothing is known to have been read.
    */
@@ -322,7 +334,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, hints = true, pollMs }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs }: ServerOptions) {
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const views = new Views(view, hints);
   const recordOpts = record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`);
@@ -976,7 +988,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       }
     }
     const assessment = await driver.assess(action);
-    const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori");
+    const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori", userSees(info, headless));
     // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
     if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
     return { driver, info, assessment, verdict, screen };

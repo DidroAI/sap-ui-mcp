@@ -211,7 +211,7 @@ npx sap-ui-automation act key 11
 ```
 
 ```text
-Refused: this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off. Tell the user what you would have saved; do not look for another way. Preserve pre-existing edits. If you are unsure what leaving would discard, stay on the screen and ask the user. If you opened the transaction and only your own disposable input would be lost, leave without saving to release the lock. Use {"do":"okcode","value":"/n"} or Back (F3) and confirm the loss of that input. Only the user can allow writes (SAP_WRITE=on).
+Refused: this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off. It is left for the user: they can see this screen. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP window. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock by leaving without saving: {"do":"okcode","value":"/n"}. Only the user can allow writes (SAP_WRITE=on).
 screen: .sap-gui/screens/4-act.txt
 ```
 

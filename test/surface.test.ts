@@ -210,7 +210,7 @@ describe("error answers say what to do next", () => {
     expect(look.text).toStartWith(`NOTE: ${CONFIRM_REMOVED}`);
     const r = await call("sap_act", { do: "key", key: 11 });
     expect(r.error).toBe(true);
-    for (const w of ["writes are off", "do not look for another way", "SAP_WRITE=on to allow writes"]) expect([w, r.text.includes(w)]).toEqual([w, true]);
+    for (const w of ["writes are off", "look for another way", "SAP_WRITE=on to allow writes"]) expect([w, r.text.includes(w)]).toEqual([w, true]);
     expect(r.text).not.toContain("elicitation");
     expect(surface.acts()).toEqual([]);
   });
@@ -225,8 +225,26 @@ describe("error answers say what to do next", () => {
     expect(confirmRemovedLogNote({ SAP_WRITE: "confirm" })).toBe(`sap-ui-automation: ${CONFIRM_REMOVED}`);
     for (const env of [{}, { SAP_WRITE: "" }, { SAP_WRITE: "off" }, { SAP_WRITE: "on" }]) expect(confirmRemovedLogNote(env)).toBeUndefined();
   });
-  test("a write refused with writing off: tell the user, do not look for another way", async () => {
+  test("a write refused with writing off, on a screen the user sees: left for the user, who presses it (2026-12-05)", async () => {
     const { surface, call } = await setup({ SAP_WRITE: "off" });
+    surface.add({ id: "chrome:1", system: "ABA" }, { assess });
+    const r = await call("sap_act", { do: "key", key: 11 });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("It is left for the user: they can see this screen. Stay on it: do not leave, discard, retry or look for another way.");
+    expect(r.text).toContain("which button to press in their SAP window");
+    expect(r.text).toContain("The document stays locked until they save or leave.");
+    // The lock is released only when the user will not save (live 2026-11-20: VA02 and MM02 were left locked).
+    expect(r.text).toContain('If the user will not save it, release the lock by leaving without saving: {"do":"okcode","value":"/n"}.');
+    expect(r.text).not.toContain("Tell the user what you would have saved");
+    expect(surface.acts()).toEqual([]);
+    // The second refusal says it in one line, still without running it.
+    const again = await call("sap_act", { do: "key", key: 11 });
+    expect(again.error).toBe(true);
+    expect(again.text).toContain("writes are off: left for the user. Stay on this screen, tell the user what to press, do not retry.");
+    expect(surface.acts()).toEqual([]);
+  });
+  test("a write refused with writing off in a headless SAP window: nobody sees it, so leave as before", async () => {
+    const { surface, call } = await setup({ SAP_WRITE: "off" }, { headless: true });
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     const r = await call("sap_act", { do: "key", key: 11 });
     expect(r.error).toBe(true);
@@ -234,6 +252,8 @@ describe("error answers say what to do next", () => {
     // How to leave so the lock is released (live 2026-11-20: VA02 and MM02 were left open and locked).
     expect(r.text).toContain('leave without saving to release the lock. Use {"do":"okcode","value":"/n"}');
     expect(r.text).toContain("stay on the screen and ask the user");
+    expect(r.text).not.toContain("left for the user");
+    expect(surface.acts()).toEqual([]);
   });
   test('"read-only" and "does not scroll" add the next step, with the screen', async () => {
     for (const message of ["ctxtVBAK-VKORG is read-only.", "tblX does not scroll."]) {
