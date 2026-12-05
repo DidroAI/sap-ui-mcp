@@ -3,6 +3,7 @@
  * or wrong. Synthetic controls (test/fiori-fixtures.ts): no SAP data.
  */
 import { afterAll, describe, expect, test } from "bun:test";
+import { focusIn } from "../src/fiori/driver.js";
 import { assessAction } from "../src/fiori/risk.js";
 import { ui5Control, ui5Look } from "../src/fiori/ui5.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
@@ -160,5 +161,44 @@ describe("a table's search field is in the compact view", () => {
     installPage([sf]);
     expect(ui5Look({ compact: true })).toContain('SearchField #SearchField placeholder="Search"');
     expect(ui5Control({ handle: "SearchField", op: "facts" }).facts).toMatchObject({ search: true, searchHandlers: ["onSearch"] });
+  });
+});
+
+describe("a Web Dynpro app in the launchpad: one honest line, and keys into it are not judged blind", () => {
+  test("the view says the frame is there and is not read", () => {
+    const box = new FakeControl({
+      type: "sap.ushell.appIntegration.IframeApplicationContainer",
+      id: "__container1",
+      props: { applicationType: "WDA", currentAppUrl: "/sap/bc/webdynpro/sap/Z_WDA_DEMO?sap-client=001" },
+    });
+    const web = new FakeControl({ type: "sap.ushell.appIntegration.IframeApplicationContainer", id: "__container2", props: { applicationType: "TR", currentAppUrl: "/sap/bc/gui/sap/its/webgui?~transaction=SU3" } });
+    installPage([box, web]);
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines).toContain("FRAME Web Dynpro app Z_WDA_DEMO: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.");
+    expect(lines.filter((l) => l.startsWith("FRAME"))).toHaveLength(1);
+    expect(ui5Look({ compact: false })).toContain("FRAME Web Dynpro app Z_WDA_DEMO");
+  });
+  test("Enter, Space, Delete and Backspace with the focus in such a frame are refused under writes off; Tab is not", () => {
+    for (const key of ["Enter", "Space", "Delete", "Backspace"]) {
+      const a = assessAction({ do: "key", key }, undefined, { unreadFocus: true });
+      expect([key, a.risk]).toEqual([key, "commit"]);
+      expect(a.reason).toContain("a frame this server does not read");
+    }
+    expect(assessAction({ do: "key", key: "Tab" }, undefined, { unreadFocus: true }).risk).toBe("read");
+    expect(assessAction({ do: "key", key: "Enter" }, undefined, {}).risk).toBe("navigate");
+  });
+  test("focusIn: the frame whose iframe has the focus; one that cannot say counts as focused", async () => {
+    const frame = (active: boolean | "throws") => ({
+      frameElement: async () => ({
+        evaluate: async () => {
+          if (active === "throws") throw new Error("detached");
+          return active;
+        },
+      }),
+    });
+    expect(await focusIn([])).toBe(false);
+    expect(await focusIn([frame(false) as never])).toBe(false);
+    expect(await focusIn([frame(false) as never, frame(true) as never])).toBe(true);
+    expect(await focusIn([frame("throws") as never])).toBe(true);
   });
 });
