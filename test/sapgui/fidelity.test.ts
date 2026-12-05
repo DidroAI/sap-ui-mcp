@@ -287,3 +287,31 @@ describe("HTML viewer", () => {
     expect(view).toContain(`cntlHTML/shell  html-viewer  ${HTML_UNREAD}`);
   });
 });
+
+describe("column trees", () => {
+  const tree = (headers: string[], nodes: { text: string; items: string[] | null }[]): Screen =>
+    one([c("wnd[0]/usr/cntlFLOW/shellcont/shell", "GuiShell", { sub: "Tree", tree: { shown: nodes.length, headers, nodes: nodes.map((n, i) => ({ key: String(i + 1), depth: 0, ...n })) } })]);
+
+  test("a blank cell keeps its place and equal values stay apart: each value under its own title", () => {
+    const view = fullView(
+      tree(
+        ["Document", "Qty", "Value", "Currency", "On"],
+        [
+          { text: "Order 7", items: ["Order 7", "3", "12,00", "EUR", "02.01.2026"] },
+          { text: "Delivery 8", items: ["Delivery 8", "3", "", "", "03.01.2026"] },
+          { text: "Stock", items: ["Stock", "5", "5", "", ""] },
+        ],
+      ),
+    );
+    expect(view).toContain("tree  3 nodes shown; columns: Document | Qty | Value | Currency | On");
+    expect(view).toContain("  Order 7 | 3 | 12,00 | EUR | 02.01.2026  {node 1}");
+    expect(view).toContain("  Delivery 8 | 3 |  |  | 03.01.2026  {node 2}");
+    expect(view).toContain("  Stock | 5 | 5  {node 3}");
+  });
+
+  test("a column with no title keeps its place; items that do not match the titles are the node's texts", () => {
+    expect(fullView(tree(["", "Any text?"], [{ text: "Header note", items: ["Header note", "x"] }]))).toContain("columns:  | Any text?\n  Header note | x  {node 1}");
+    const odd = fullView(tree(["Structure"], [{ text: "", items: ["", "", "Implementation Guide"] }]));
+    expect(odd).toContain("  Implementation Guide  {node 1}");
+  });
+});

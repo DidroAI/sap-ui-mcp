@@ -52,6 +52,19 @@ function toolbarText(buttons: NonNullable<Control["buttons"]>): string {
   return buttons.map((b) => `${esc(b.text) || esc(b.tip)} {${b.id}}${b.type === "Menu" ? " (menu)" : b.type === "ButtonAndMenu" ? " (also a menu)" : ""}`).join(", ");
 }
 
+/**
+ * A node of a column tree as one value per column, in the columns' order; blanks at the end are left out. The
+ * first column holds the node's text (SAP GUI gives it as both); a node whose text is not in its columns has
+ * it in front.
+ */
+function columnCells(text: string, items: string[]): string {
+  const cells = [...items];
+  if (!cells[0] && text) cells[0] = text;
+  else if (text && !cells.includes(text)) cells.unshift(text);
+  while (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
+  return cells.join(" | ");
+}
+
 function shellLines(c: Control): string[] {
   if (c.error !== undefined) return [`${c.id}  shell error ${esc(c.error)}`];
   const out: string[] = [];
@@ -64,13 +77,21 @@ function shellLines(c: Control): string[] {
     // The id is the grid: {"do":"toolbar","button":"..."} presses one of these.
     if (c.buttons?.length) out.push(`${c.id}  toolbar  ${toolbarText(c.buttons)}`);
   } else if (c.sub === "Tree" && c.tree) {
-    const heads = c.tree.headers.map(esc).filter(Boolean);
+    // A column with no title keeps its place: the values under it stay under their own titles.
+    const heads = c.tree.headers.map(esc);
+    const titled = heads.some(Boolean);
     // A tree longer than the host reads at once says which part this is.
     const part = c.tree.nodes.length < c.tree.shown ? ` (${c.tree.nodes.length} listed, first ${c.tree.first ?? 0}; scroll for the others)` : "";
-    out.push(`${c.id}  tree  ${c.tree.shown} nodes shown${part}${heads.length ? `; columns: ${heads.join(" | ")}` : ""}`);
+    out.push(`${c.id}  tree  ${c.tree.shown} nodes shown${part}${titled ? `; columns: ${heads.join(" | ")}` : ""}`);
     for (const n of c.tree.nodes) {
-      // Column trees keep more text in item columns; the same text twice is shown once.
-      const text = n.items ? [...new Set([esc(n.text), ...n.items.map(esc)].filter(Boolean))].join(" | ") : esc(n.text);
+      // A column tree: one value per column, a blank one too (VA03's document flow: a delivery has no value or
+      // currency, and its date went under "Ref. value"). The first column is the node's text.
+      // Items that do not match the titles (SPRO: 8 items, the text in the last, under one title) are its texts.
+      const text = !n.items?.length
+        ? esc(n.text)
+        : titled && n.items.length === heads.length
+          ? columnCells(esc(n.text), n.items.map(esc))
+          : [...new Set([esc(n.text), ...n.items.map(esc)].filter(Boolean))].join(" | ");
       const state = n.folder ? (n.expanded ? "[-] " : "[+] ") : "";
       out.push(`  ${"  ".repeat(n.depth)}${state}${text}  {node ${esc(n.key)}}`);
     }
