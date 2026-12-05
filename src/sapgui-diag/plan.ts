@@ -18,7 +18,7 @@ import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { ActionError, type Action } from "../core/types.js";
 import type { DiagControl, DiagElement, DiagElementKind, DiagKey, DiagScreen, DiagTable, DiagTreeNode, DiagWindow } from "../diag/index.js";
 import { keyName } from "../diag/text.js";
-import { TYPED_VKEYS, vkeyNumber } from "../sapgui/keys.js";
+import { TYPED_VKEYS, tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, gridPitch, type Rect, treePitch } from "./geometry.js";
 
 /** Windows virtual-key codes of the keys used here. */
@@ -27,7 +27,7 @@ export const VK = { TAB: 0x09, DELETE: 0x2e, ENTER: 0x0d, ESCAPE: 0x1b, SPACE: 0
 /** Why a virtual key cannot be sent with this method, or undefined when it can. */
 export function untypedKey(n: number): string | undefined {
   if (TYPED_VKEYS.has(n)) return undefined;
-  return `${keyName(n)} (virtual key ${n}) cannot be typed with the DIAG method: it types Enter, F1-F12 alone or with Shift and Ctrl, Ctrl+E, Ctrl+F, Ctrl+G, Ctrl+P and the page keys. Use the button, or its function code with {"do":"okcode"}.`;
+  return `${keyName(n)} (virtual key ${n}) cannot be typed with the DIAG method: it types Enter, Tab, Shift+Tab, F1-F12 alone or with Shift and Ctrl, Ctrl+E, Ctrl+F, Ctrl+G, Ctrl+P and the page keys. Use the button, or its function code with {"do":"okcode"}.`;
 }
 
 /** A key step; refuses a key the input host cannot type. */
@@ -84,6 +84,8 @@ export interface Plan {
   pressed?: string[];
   /** A table control SAP GUI scrolls sideways with this input (a cell reached with Tab): its cells' places are not known until SAP's next screen. */
   sideways?: string;
+  /** A field under the window's bottom edge reached with Tab: SAP GUI scrolls the screen to it, so its fields' places are not known until SAP's next screen. */
+  scrolls?: { name: string; row: number; col: number };
 }
 
 /** What planning needs to know of the window: pixels of cells, and the Windows controls that SAP GUI draws grids and trees in. */
@@ -458,7 +460,9 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
   if (!e.input) throw new ActionError(`${n.id} is read-only.`);
   const off = n.cell ? offScreenCell(n.cell.table, n.cell.table.columns.find((c) => c.name === e.name)?.index, n.id) : scrolledOutRefusal(n.window, e, n.id);
   if (off) throw new ActionError(off);
-  if (e.row - scrolledRows(n.window) > lastClickRow(n.window) || e.row < scrolledRows(n.window)) throw new ActionError(`${n.id} is at the bottom edge of SAP GUI's window, under its scroll bars, where a click lands elsewhere: nothing was done.${n.cell ? ` Scroll the table so that the row comes up ({"do":"scroll","id":"${n.cell.table.name}","to":${n.cell.row}}), then choose.` : " Make SAP GUI's window larger (maximize it)."}`);
+  const shownRow = e.row - scrolledRows(n.window);
+  if (shownRow > lastClickRow(n.window) || shownRow < 0)
+    throw new ActionError(`${n.id} is ${shownRow < 0 ? "above what SAP GUI's window shows of the screen" : "at the bottom edge of SAP GUI's window, under its scroll bars"}, where a click lands elsewhere: nothing was done.${edgeRemedy(n.window, shownRow, n.cell ? { table: n.cell.table, index: n.cell.row } : undefined, "choose")}`);
   const asked = clean(String(wanted));
   if (!asked) {
     if (!now) return { steps: [], note: `${n.id} is already blank`, answer: "no" };
@@ -816,7 +820,8 @@ export function scrolledOutRefusal(w: DiagWindow, e: DiagElement | undefined, wh
 export function scrolledReach(w: DiagWindow, e: DiagElement): { anchor: DiagElement; tabs: number } | undefined {
   if (e.kind !== "field" || !e.input) return undefined;
   const key = e.path.join(">");
-  const order = w.elements.filter((o) => !o.hidden && o.path.join(">") === key && o.kind !== "label" && o.kind !== "group").sort((a, b) => a.row - b.row || a.col - b.col);
+  // Labels, frames and read-only fields are no Tab stops: they lie between without blocking.
+  const order = screenOrder(w).filter((o) => o.path.join(">") === key && (o === e || !noTabStop(o)));
   const at = order.indexOf(e);
   let from = -1;
   for (let i = at - 1; i >= 0; i--) {
@@ -829,9 +834,7 @@ export function scrolledReach(w: DiagWindow, e: DiagElement): { anchor: DiagElem
   if (from < 0) return undefined;
   let tabs = 0;
   for (let i = from + 1; i <= at; i++) {
-    const o = order[i] as DiagElement;
-    if (o.kind === "field" && !o.input) continue;
-    if (o.kind !== "field") return undefined;
+    if ((order[i] as DiagElement).kind !== "field") return undefined;
     tabs++;
   }
   return { anchor: order[from] as DiagElement, tabs };
@@ -847,8 +850,7 @@ export const screenScrolls = (w: DiagWindow): boolean => !w.modal && w.index ===
 export function planScreenScroll(w: DiagWindow, to: unknown, g: Geometry): Plan {
   // Elements under the window's bottom edge (VA05's sales organization, live 2026-11-26): the screen scrolls, whatever SAP's
   // scroll item said, since the refusal of a click there asks for this scroll.
-  const below = w.index === 0 && !w.modal && w.elements.some((e) => !e.hidden && !e.scrolledOut && e.row - scrolledRows(w) > lastClickRow(w));
-  if (!screenScrolls(w) && !below) {
+  if (!screenScrolls(w) && !belowEdge(w)) {
     // A subscreen that scrolls on its own (XD01's address tab): the wheel over the part of it on show.
     const out = w.elements.find((e) => e.scrolledOut && !e.hidden);
     const anchor = out ? shownNear(w, out)[0] : undefined;
@@ -878,6 +880,31 @@ export function lastClickRow(w: DiagWindow): number {
   return rows - (scrolls ? 2 : 1);
 }
 
+/** Is something of the main window (an element, a table row) under its bottom edge? Then the wheel scrolls the screen, whatever SAP's scroll item said. */
+function belowEdge(w: DiagWindow): boolean {
+  if (w.index !== 0 || w.modal) return false;
+  const last = scrolledRows(w) + lastClickRow(w);
+  return w.elements.some((e) => !e.hidden && !e.scrolledOut && e.row > last) || w.tables.some((t) => t.rows.some((r) => r.row > last));
+}
+
+/**
+ * What to do about a row SAP GUI's window does not show whole (`shown`: its row in the window, negative above it).
+ * A table row is brought up by scrolling its table only when that can: the row becomes the table's first on show,
+ * so when it is that already (or the table's first row is itself under the edge), the screen is scrolled instead.
+ */
+function edgeRemedy(w: DiagWindow, shown: number, cell?: { table: DiagTable; index: number }, then = "act on it"): string {
+  const screen = screenScrolls(w) || belowEdge(w) || shown < 0;
+  if (cell && shown >= 0) {
+    const rows = cell.table.rows.map((r) => r.row);
+    const first = rows.length ? Math.min(...rows) : Number.MAX_SAFE_INTEGER;
+    const at = cell.table.rows.find((r) => r.index === cell.index)?.row;
+    if (first - scrolledRows(w) <= lastClickRow(w) && at !== first) return ` Scroll the table so that the row comes up ({"do":"scroll","id":"${cell.table.name}","to":${cell.index}}), then ${then}.`;
+    const already = at === first ? ` The table ${cell.table.name} already shows row ${cell.index} first, so scrolling the table does not help:` : "";
+    return screen ? `${already} Scroll the screen down ({"do":"scroll","id":"screen","to":"next"}), send Enter, then ${then}.` : `${already} Make SAP GUI's window larger (maximize it).`;
+  }
+  return screen ? ` Scroll the screen ${shown < 0 ? "up" : "down"} ({"do":"scroll","id":"screen","to":"${shown < 0 ? "prev" : "next"}"}), send Enter, then ${then}.` : " Make SAP GUI's window larger (maximize it).";
+}
+
 /** The refusal for a click at a row SAP GUI's window does not show whole. */
 function belowWindow(x: PlainTarget): string | undefined {
   if (x.kind !== "element" && x.kind !== "cell") return undefined;
@@ -886,8 +913,90 @@ function belowWindow(x: PlainTarget): string | undefined {
   const shown = x.row - scrolledRows(x.window);
   if (shown >= 0 && shown <= lastClickRow(x.window)) return undefined;
   const t = x.kind === "cell" ? x.window.tables.find((tb) => tb.name === x.table) : undefined;
-  const screen = screenScrolls(x.window) ? ` Scroll the screen ${shown < 0 ? "up" : "down"} ({"do":"scroll","id":"screen","to":"${shown < 0 ? "prev" : "next"}"}), send Enter, then act on it.` : " Make SAP GUI's window larger (maximize it).";
-  return `${x.what} is ${shown < 0 ? "above what SAP GUI's window shows of the screen" : "at the bottom edge of SAP GUI's window, under its scroll bars"}, where a click lands elsewhere: nothing was done.${t && x.kind === "cell" && shown >= 0 ? ` Scroll the table so that the row comes up ({"do":"scroll","id":"${t.name}","to":${x.index}}), then act on it.` : screen}`;
+  return `${x.what} is ${shown < 0 ? "above what SAP GUI's window shows of the screen" : "at the bottom edge of SAP GUI's window, under its scroll bars"}, where a click lands elsewhere: nothing was done.${edgeRemedy(x.window, shown, t && x.kind === "cell" && x.index !== undefined ? { table: t, index: x.index } : undefined)}`;
+}
+
+/** The elements of a window on show, in screen order (row by row): the order Tab goes through a classic screen's fields. */
+const screenOrder = (w: DiagWindow): DiagElement[] => w.elements.filter((o) => !o.hidden).sort((a, b) => a.row - b.row || a.col - b.col);
+
+/** What Tab passes over without stopping: labels, frames and fields that take no input. */
+const noTabStop = (o: DiagElement): boolean => o.kind === "label" || o.kind === "group" || (o.kind === "field" && !o.input);
+
+/** The most Tab presses a field under the window's edge is reached with: a longer chain is refused rather than counted blind. */
+const MAX_EDGE_TABS = 8;
+
+/**
+ * Tab presses from one field of the main window to a field after it in screen order: one per input field after
+ * `from` up to `to`. Undefined when anything that is a Tab stop of another kind, or whose Tab stops are not known,
+ * lies between: a button, a box, a dropdown, an element this reader cannot classify, a field of another container
+ * or one scrolled out of view, a tab strip's tabs, a table, a grid, a tree or a list. A button is never passed: a
+ * miscount would leave the cursor on it, where a typed space presses it.
+ */
+export function fieldTabs(w: DiagWindow, from: DiagElement, to: DiagElement): number | undefined {
+  const key = to.path.join(">");
+  if (from.path.join(">") !== key || to.kind !== "field" || !to.input) return undefined;
+  const all = screenOrder(w);
+  const a = all.indexOf(from);
+  const b = all.indexOf(to);
+  if (a < 0 || b <= a) return undefined;
+  const [lo, hi] = [from.row, to.row];
+  const spans = (row: number, height: number) => row <= hi && row + Math.max(1, height) - 1 >= lo;
+  if (w.tables.some((t) => spans(t.row, t.height) || t.rows.some((r) => r.row >= lo && r.row <= hi))) return undefined;
+  if (w.controls.some((c) => (c.grid || c.tree) && c.area && spans(c.area.row, c.area.height))) return undefined;
+  if (w.tabstrips.some((ts) => ts.tabs.some((tab) => tab.row > lo && tab.row <= hi))) return undefined;
+  if (w.list?.rows.some((r) => r.row >= lo && r.row <= hi)) return undefined;
+  let tabs = 0;
+  for (let i = a + 1; i <= b; i++) {
+    const o = all[i] as DiagElement;
+    if (noTabStop(o)) continue;
+    if (o.kind !== "field" || o.scrolledOut || o.path.join(">") !== key) return undefined;
+    tabs++;
+  }
+  return tabs > 0 && tabs <= MAX_EDGE_TABS ? tabs : undefined;
+}
+
+/**
+ * A field under the bottom edge of the main window (a screen taller than the window: a click there lands on the
+ * scroll bars or outside), reached as a person does: a click into the nearest input field before it that a click
+ * reaches, then Tab (`fieldTabs`). SAP GUI scrolls the screen to the field that gets the cursor. Undefined when no
+ * such field is on show or something other than input fields, labels and read-only fields lies between.
+ */
+export function belowReach(w: DiagWindow, e: DiagElement): { anchor: DiagElement; tabs: number } | undefined {
+  if (w.index !== 0 || w.modal || e.kind !== "field" || !e.input || e.hidden || e.scrolledOut) return undefined;
+  if (e.row - scrolledRows(w) <= lastClickRow(w)) return undefined;
+  const all = screenOrder(w);
+  const key = e.path.join(">");
+  for (let i = all.indexOf(e) - 1; i >= 0; i--) {
+    const o = all[i] as DiagElement;
+    if (noTabStop(o)) continue;
+    if (o.kind !== "field" || o.scrolledOut || o.path.join(">") !== key) return undefined;
+    const shown = o.row - scrolledRows(w);
+    if (shown < 0) return undefined;
+    if (shown > lastClickRow(w)) continue;
+    const tabs = fieldTabs(w, o, e);
+    return tabs ? { anchor: o, tabs } : undefined;
+  }
+  return undefined;
+}
+
+/** The keys that replace a field's text where the cursor is (Home, Shift+End, Delete), then type the value. */
+const typeHere = (value: string): Step[] => [
+  { do: "vk", vk: VK.HOME, settle: 40 },
+  { do: "vk", vk: VK.END, shift: true, settle: 40 },
+  { do: "vk", vk: VK.DELETE, settle: 40 },
+  { do: "type", value: oneLine(value).text, settle: 150 },
+];
+
+/** set in a field after the one the last set reached with Tab under the window's edge (the cursor is there): on with Tab, no click. */
+export function planFieldTabOn(w: DiagWindow, from: DiagElement, to: DiagElement, what: string, value: string): Plan | undefined {
+  const tabs = fieldTabs(w, from, to);
+  if (!tabs) return undefined;
+  return {
+    steps: [{ do: "vk", vk: VK.TAB, count: tabs, gap: TAB_GAP_MS, settle: 200 }, ...typeHere(value)],
+    note: `typed into ${what}, on with Tab from ${from.name} (typed before); SAP gets it with the next Enter or function key`,
+    answer: "no",
+    scrolls: { name: to.name, row: to.row, col: to.col },
+  };
 }
 
 /** Milliseconds between the Tabs that reach a cell: SAP GUI redraws a table it scrolls sideways at a Tab. */
@@ -991,6 +1100,9 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       return { steps: [{ do: "okcode", value }], note: `okcode ${value}`, answer: "yes" };
     }
     case "key": {
+      // Tab and Shift+Tab: SAP GUI moves the cursor; nothing goes to SAP until the next Enter or function key.
+      const tab = tabKey(action.key ?? action.value);
+      if (tab) return { steps: [{ do: "vk", vk: VK.TAB, ...(tab === "backtab" ? { shift: true } : {}), settle: 150 }], note: `${tab === "backtab" ? "Shift+Tab" : "Tab"}: SAP GUI moved the cursor to the ${tab === "backtab" ? "previous" : "next"} field; SAP gets nothing until the next Enter or function key`, answer: "no" };
       const n = vkeyNumber(action.key ?? action.value);
       if (n === undefined) throw new ActionError(`Unknown key ${String(action.key ?? action.value)}`);
       return { steps: [keyStep(n)], note: `key ${n}`, answer: "yes" };
@@ -1052,6 +1164,18 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
           ],
           note: `typed into ${x.what}, reached with Tab from ${reach.anchor.name} (SAP GUI scrolls to it); SAP gets it with the next Enter or function key`,
           answer: "no",
+        };
+      }
+      // A field under the window's bottom edge: reached with Tab from the input field on show before it, when only
+      // input fields, labels and read-only fields lie between (SAP GUI scrolls the screen to it).
+      const under = x.kind === "element" ? belowReach(x.window, x.element) : undefined;
+      if (under && x.kind === "element") {
+        const [ax, ay] = g.at(x.window, under.anchor.row, under.anchor.col, under.anchor.width);
+        return {
+          steps: [{ do: "click", x: ax, y: ay, settle: 150 }, { do: "vk", vk: VK.TAB, count: under.tabs, gap: TAB_GAP_MS, settle: 200 }, ...typeHere(String(action.value ?? ""))],
+          note: `typed into ${x.what}, under the window's bottom edge, reached with Tab from ${under.anchor.name} (SAP GUI scrolls the screen to it); SAP gets it with the next Enter or function key`,
+          answer: "no",
+          scrolls: { name: x.element.name, row: x.element.row, col: x.element.col },
         };
       }
       const low = belowWindow(x);

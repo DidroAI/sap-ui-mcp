@@ -86,7 +86,8 @@ describe("a row under the scroll bars of SAP GUI's window", () => {
 
 describe("a screen taller than SAP GUI's window", () => {
   // VA05's selection screen: 29 rows in a window of 20; after a wheel scroll SAP says the first row on show is 1.
-  const sel = (firstRow: number) => ({ ...w, tables: [], elements: [{ kind: "field", name: "SVKORG-LOW", text: "1000", row: 19, col: 34, width: 4, input: true, hidden: false, path: [], etype: 130 }, { kind: "field", name: "SDOC-LOW", text: "", row: 0, col: 34, width: 10, input: true, hidden: false, path: [], etype: 130 }], scroll: { rows: 29, cols: 118, firstRow, firstCol: 0, visibleRows: 20, visibleCols: 156 } }) as unknown as DiagWindow;
+  // The Multiple Selection button after SDOC-LOW lies between it and SVKORG-LOW: no Tab reach.
+  const sel = (firstRow: number) => ({ ...w, tables: [], elements: [{ kind: "field", name: "SVKORG-LOW", text: "1000", row: 19, col: 34, width: 4, input: true, hidden: false, path: [], etype: 130 }, { kind: "field", name: "SDOC-LOW", text: "", row: 0, col: 34, width: 10, input: true, hidden: false, path: [], etype: 130 }, { kind: "button", name: "%_SDOC_%_APP_%-VALU_PUSH", text: "", fcode: "%001", row: 0, col: 70, width: 4, input: true, hidden: false, path: [], etype: 116 }], scroll: { rows: 29, cols: 118, firstRow, firstCol: 0, visibleRows: 20, visibleCols: 156 } }) as unknown as DiagWindow;
   const p4 = (win: DiagWindow, a: Action) => {
     const sc = { ...s, windows: [win] } as DiagScreen;
     return planPlain(sc, a, resolveTarget(sc, a), geo);

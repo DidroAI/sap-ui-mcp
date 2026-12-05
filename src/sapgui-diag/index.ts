@@ -36,9 +36,9 @@ import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type Di
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
 import type { Transport } from "../sapgui/facts.js";
-import { vkeyNumber } from "../sapgui/keys.js";
+import { tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
-import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarKey, untypedKey } from "./plan.js";
+import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarKey, untypedKey } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { Hop, Tap } from "./router.js";
@@ -133,7 +133,11 @@ function menuMain(s: DiagScreen): boolean {
  * What the driver saw bring the popup on show: `menu-leave` when it was Back, Cancel or Exit (F3, F12, Shift+F3) sent on
  * SAP Easy Access, and no screen came since. That popup is SAP's Log Off popup, whatever it says.
  */
-export type DiagContext = { after?: "menu-leave" };
+export type DiagContext = {
+  after?: "menu-leave";
+  /** Tab or Shift+Tab was sent since SAP's last screen: SAP GUI's cursor may be on any Tab stop, a push button too. */
+  tabbed?: boolean;
+};
 
 /** A popup with nothing to fill in or choose from: text, answers and at most boxes to tick. */
 function plainPopup(w: DiagWindow): boolean {
@@ -289,9 +293,19 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     if (SAVE_VKEYS.has(n)) return commit(`${how}: Save (Ctrl+S)`);
     // Enter presses the push button SAP put the cursor on (a popup's default answer): judged as pressing it when
     // that writes, never as safer (the scripting surface's rule, sapgui/assess.ts assessFocus).
-    const f = n === 0 && cursor ? w.elements.find((e) => (e.kind === "button" || (e.kind === "other" && !!e.fcode)) && atFocus(w, e)) : undefined;
+    const pushes = (e: DiagElement) => !e.hidden && (e.kind === "button" || (e.kind === "other" && !!e.fcode));
+    const f = n === 0 && cursor ? w.elements.find((e) => pushes(e) && atFocus(w, e)) : undefined;
     const pressed = f ? assessButton(f, `${how} with SAP's cursor on the button `) : undefined;
     if (pressed?.risk === "commit") return pressed;
+    // After Tab, SAP GUI's cursor may be on any push button: Enter is judged as pressing the riskiest of them.
+    if (n === 0 && cursor && ctx.tabbed) {
+      for (const e of w.elements.filter(pushes)) {
+        const a = assessButton(e, `${how} after Tab, with the cursor maybe on the button `);
+        if (a.risk === "commit") return a;
+      }
+      const cellButton = w.tables.find((t) => t.rows.some((r) => r.cells.some((c) => c && !c.hidden && (c.kind === "button" || c.kind === "other"))));
+      if (cellButton) return commit(`${how} after Tab, with the cursor maybe on a button in the table ${cellButton.name}, is treated as a write`);
+    }
     const means = k ? safeWord(lang, k.text) : undefined;
     // A popup that asks to log off, whatever its title: Enter and every key but No, Cancel, Back or Exit log off (one it
     // does not show too: never rated safer), also one labelled Confirm or Accept. No to "Save the changes before you log
@@ -407,6 +421,9 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
       }
     }
     case "key": {
+      // Tab and Shift+Tab only move SAP GUI's cursor: nothing reaches SAP (an Enter after them is judged with that in mind).
+      const tab = tabKey(action.key ?? action.value);
+      if (tab) return { risk: "navigate", reason: `${tab === "backtab" ? "Shift+Tab" : "Tab"} moves the cursor` };
       const n = vkeyNumber(action.key ?? action.value);
       if (n === undefined) return commit(`key ${String(action.key ?? action.value)} is not a key SAP GUI has`);
       return assessKey(n, `key ${n}`);
@@ -815,6 +832,16 @@ export function greyedRefusal(s: DiagScreen, action: Action, target: Target | un
   return undefined;
 }
 
+/**
+ * A sideways scroll: nothing to do, since the view has every column SAP sent. A table control with columns right of
+ * its edge says how a cell there is reached (set reaches it with Tab where that was checked).
+ */
+export function sidewaysNote(n: Named): string {
+  const hidden = n.kind === "table" ? n.table.columns.filter((c) => !c.visible) : [];
+  if (!hidden.length) return `nothing to scroll sideways: the view already shows every column of ${n.id}`;
+  return `nothing scrolled: the view already shows every column of ${n.id}, those right of its edge included (${hidden.slice(0, 4).map((c) => c.name).join(", ")}${hidden.length > 4 ? ", ..." : ""}); to type into one, set it by its id: it is reached with Tab where that is safe, else refused`;
+}
+
 /** A value typed in SAP GUI that SAP has not received yet: kept until the next screen comes. */
 export interface Typed {
   /** The step of the mode it was typed on: it holds while no new screen came. */
@@ -950,7 +977,15 @@ export interface DriverShared {
   /** The titles of every open routed mode's screen: how many windows of a title may be routed. */
   routedTitles?(): string[];
   env: Record<string, string | undefined>;
+  /** Session windows maximized once already (or left as they are): never again, so a window the user restores stays so. */
+  maximized?: Set<number>;
 }
+
+/** Milliseconds waited after the session window was maximized, before the okcode goes. */
+const MAXIMIZE_SETTLE_MS = 400;
+
+/** SAP_DIAG_MAXIMIZE=off (or 0, false, no): SAP GUI's session window keeps the size the user gave it. */
+export const maximizeOff = (env: Record<string, string | undefined>): boolean => /^(off|0|false|no)$/i.test((env.SAP_DIAG_MAXIMIZE ?? "").trim());
 
 /** Where the time of the last action went. */
 interface ActTiming {
@@ -1094,8 +1129,13 @@ export class DiagDriver implements Driver {
   private left: { step: number; mode: number } | undefined;
   private context(): DiagContext {
     const l = this.left;
-    return l && l.mode === this.mode && l.step === (this.conn.steps.get(this.mode) ?? 0) ? { after: "menu-leave" } : {};
+    const step = this.conn.steps.get(this.mode) ?? 0;
+    const t = this.tabbed;
+    return { ...(l && l.mode === this.mode && l.step === step ? { after: "menu-leave" as const } : {}), ...(t && t.mode === this.mode && t.step === step ? { tabbed: true } : {}) };
   }
+
+  /** The step at which Tab or Shift+Tab was sent: SAP GUI's cursor may be on any Tab stop until SAP's next screen (DiagContext). */
+  private tabbed: { step: number; mode: number } | undefined;
 
   timing(): string | undefined {
     const t = this.last;
@@ -1105,7 +1145,7 @@ export class DiagDriver implements Driver {
   }
 
   /** The SAP GUI windows of this session (the session window, then its popups), with their screen areas. */
-  private async windows(s: DiagScreen): Promise<WindowFacts[]> {
+  private async windows(s: DiagScreen, maximize = false): Promise<WindowFacts[]> {
     const all = await this.host.request<{ windows: HostWindow[] }>("windows", {}, READ_TIMEOUT_MS);
     const title = s.windows[0]?.title ?? "";
     const routed = this.shared.routedTitles?.().filter((t) => t.replace(/\s+/g, " ").trim() === title.replace(/\s+/g, " ").trim()).length ?? 1;
@@ -1119,8 +1159,29 @@ export class DiagDriver implements Driver {
       if (typeof again !== "string") mine = again;
     }
     if (typeof mine === "string") throw new ActionError(mine);
+    if (maximize) await this.maximizeOnce(s, mine.hwnd);
     const res = await this.host.request<{ windows: WindowFacts[] }>("area", { session: mine.hwnd }, READ_TIMEOUT_MS);
     return res.windows;
+  }
+
+  /**
+   * Maximizes the session window, once per window (SAP GUI opens it 17 to 20 rows high, and fields under its
+   * edge cost a scroll and a retry). Only before an okcode that starts a transaction, whose screen SAP lays out for
+   * the new size and which is held to no screen (act), and only while nothing can move under it: no popup, the
+   * screen not scrolled, no input since SAP's screen, and the cell size known apart from the window's (from the
+   * traffic or SAP_DIAG_CELL). Off with SAP_DIAG_MAXIMIZE=off.
+   */
+  private async maximizeOnce(s: DiagScreen, hwnd: number): Promise<void> {
+    const done = (this.shared.maximized ??= new Set());
+    if (done.has(hwnd) || maximizeOff(this.shared.env)) return;
+    const main = s.windows[0];
+    if (!main || s.windows.length !== 1 || main.modal || scrolledRows(main) > 0 || (main.scroll?.firstCol ?? 0) > 0) return;
+    if (this.inputSince(this.conn.steps.get(this.mode) ?? 0)) return;
+    if (!this.conn.traffic.font && !cellsFromEnv(this.shared.env.SAP_DIAG_CELL)) return;
+    done.add(hwnd);
+    const r = await this.host.request<{ maximized?: boolean }>("maximize", { session: hwnd }, READ_TIMEOUT_MS).catch(() => undefined);
+    // SAP GUI may tell SAP the new size on its own: a moment for that answer, so that the okcode's is not taken for it.
+    if (r?.maximized) await new Promise((res) => setTimeout(res, MAXIMIZE_SETTLE_MS));
   }
 
   /** The pixels of the windows: cells from the traffic (or a calibration, or the area's size), the Windows controls of the window acted on. */
@@ -1249,6 +1310,8 @@ export class DiagDriver implements Driver {
     let s = this.screen();
     let n = namedControl(s, id);
     if (!n) throw new ActionError(`No control "${id}" on this screen. It has: ${scrollables(s).map((x) => x.id).join(", ") || "nothing that scrolls"}.`);
+    // Sideways: the view already has every column SAP sent, so there is nothing to scroll to (no input, no error).
+    if (typeof to === "string" && ["right", "left", "rightmost", "leftmost"].includes(to) && n.kind !== "dropdown") return sidewaysNote(n);
     // A page key, or a grid's row fetch, sends what was typed: a scroll or a read must not.
     const typed = n.kind === "tree" ? [] : this.typed();
     if (typed.length)
@@ -1257,7 +1320,6 @@ export class DiagDriver implements Driver {
       );
     if (n.kind === "dropdown") throw new ActionError(`${n.id} is a dropdown: it does not scroll.`);
     if (n.kind === "tree") return `every node SAP sent of ${n.id} is in the view (sap_look with "id":"${n.id}" and "rows" reads any of them): nothing to scroll`;
-    if (typeof to === "string" && ["right", "left", "rightmost", "leftmost"].includes(to)) throw new ActionError(`Scrolling sideways is not supported by the DIAG method: the view already has every column SAP sent.`);
     const wins = await this.windows(s);
     if (n.kind === "grid") return this.run(s, planGridScroll(n, to, this.geometry(s, wins)), wins, o, t0);
     const start = position(n);
@@ -1340,8 +1402,29 @@ export class DiagDriver implements Driver {
     const sideways = this.sideways && this.sideways.step === step0 && this.sideways.mode === this.mode ? this.sideways.table : undefined;
     // The cell the last set reached with Tab still has the cursor: a set further right in its row goes on with Tab.
     const chain = this.tabCell && this.tabCell.step === step0 && this.tabCell.mode === this.mode && this.tabCell.acts === this.acts ? this.tabCell : undefined;
+    // The field the last set reached with Tab under the window's edge still has the cursor: a set in a field after it goes on with Tab.
+    const onFrom = this.tabField && this.tabField.step === step0 && this.tabField.mode === this.mode && this.tabField.acts === this.acts ? this.tabField : undefined;
     this.acts++;
     this.tabCell = undefined;
+    this.tabField = undefined;
+    if (onFrom && action.do === "set") {
+      let t: Target | undefined;
+      try {
+        t = resolveTarget(s, action);
+      } catch {
+        t = undefined;
+      }
+      const w = active(s);
+      const from = w.elements.find((e) => e.name === onFrom.name && e.row === onFrom.row && e.col === onFrom.col);
+      const plan = t?.kind === "element" && from ? planFieldTabOn(w, from, t.element, t.what, String(action.value ?? "")) : undefined;
+      if (plan && t?.kind === "element") {
+        const wins = await this.windows(s);
+        plan.note = this.keepTyped(t, String(action.value ?? ""), s).replace("(typed,", "(typed on with Tab,");
+        this.tabField = { ...(plan.scrolls as { name: string; row: number; col: number }), step: step0, mode: this.mode, acts: this.acts };
+        this.tabbed = undefined;
+        return this.run(s, plan, wins, waitOptions(action, this.shared.env, MAX_TIMEOUT_MS), t0);
+      }
+    }
     if (chain && action.do === "set") {
       let t: Target | undefined;
       try {
@@ -1362,11 +1445,11 @@ export class DiagDriver implements Driver {
       throw new ActionError(`SAP GUI scrolled the table ${sideways} sideways to reach a cell, so where its cells are on the screen is not known until SAP's next screen: nothing was done. Send what was typed with Enter ({"do":"key","key":0}) first, then go on in the table.`);
     const scrolledScreen = this.screenMoved && this.screenMoved.step === step0 && this.screenMoved.mode === this.mode && !active(s).modal;
     if (scrolledScreen && action.do !== "key" && action.do !== "okcode" && !(action.do === "scroll" && /^(screen|usr|wnd\[0\](\/usr)?)$/i.test(String(action.id ?? ""))))
-      throw new ActionError('SAP GUI scrolled the screen with the mouse wheel, so where its fields are is not known until SAP\'s next screen: nothing was done. Send Enter ({"do":"key","key":0}) first.');
+      throw new ActionError(`SAP GUI scrolled the screen (${this.screenMoved?.why === "tab" ? "to a field under the window's edge reached with Tab" : "with the mouse wheel"}), so where its fields are is not known until SAP's next screen: nothing was done. Send Enter ({"do":"key","key":0}) first.`);
     if (action.do === "scroll" && (/^(screen|usr|wnd\[0\](\/usr)?)$/i.test(String(action.id ?? "")) || ((action.id === undefined || action.id === "") && !scrollables(s).length && (screenScrolls(active(s)) || active(s).elements.some((e) => e.scrolledOut && !e.hidden))))) {
       const wins = await this.windows(s);
       const plan = planScreenScroll(active(s), action.to, this.geometry(s, wins));
-      this.screenMoved = { step: step0, mode: this.mode };
+      this.screenMoved = { step: step0, mode: this.mode, why: "wheel" };
       return this.run(s, plan, wins, waitOptions(action, this.shared.env, MAX_TIMEOUT_MS), t0);
     }
     if (action.do === "scroll") {
@@ -1390,7 +1473,8 @@ export class DiagDriver implements Driver {
         if (!again?.rows.some((r) => r.index === Number(cell[2]))) throw new ActionError(`Row ${cell[2]} of the table ${table.name} is not on show after scrolling (${said}), so nothing was done in it. Look at the screen (sap_look) and scroll the table there first.`);
       }
     }
-    const wins = await this.windows(s);
+    // An okcode that starts a transaction: the screen it brings is laid out for the window, maximized first (once).
+    const wins = await this.windows(s, action.do === "okcode" && okcodeKind(String(action.value ?? "")).kind === "transaction");
     const g = this.geometry(s, wins);
     const named = namedControl(s, action.id);
     const local = (n: Named | undefined) => (n?.kind === "tree" ? this.localOf(n.control) : undefined);
@@ -1475,7 +1559,17 @@ export class DiagDriver implements Driver {
     const note = await this.run(s, plan, wins, o, t0);
     if (leaves && (this.conn.steps.get(this.mode) ?? 0) !== before) this.left = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
     // A click or typing in a field, a box or a dropdown: SAP GUI's keyboard focus is there now, not where SAP set the cursor.
-    if (/^(set|focus|check|combo)$/.test(action.do) && plan.steps.length) this.cursorMoved = { step: before, mode: this.mode };
+    if (/^(set|focus|check|combo)$/.test(action.do) && plan.steps.length) {
+      this.cursorMoved = { step: before, mode: this.mode };
+      this.tabbed = undefined;
+    }
+    // Tab or Shift+Tab: the cursor may be on any Tab stop now, a push button too (an Enter is judged so: DiagContext).
+    if (action.do === "key" && tabKey(action.key ?? action.value)) this.tabbed = { step: before, mode: this.mode };
+    // A field under the window's edge reached with Tab: SAP GUI scrolled the screen to it.
+    if (plan.scrolls) {
+      this.screenMoved = { step: before, mode: this.mode, why: "tab" };
+      this.tabField = { ...plan.scrolls, step: before, mode: this.mode, acts: this.acts };
+    }
     const after = this.conn.decoder.screen(this.mode);
     const moved = (this.conn.steps.get(this.mode) ?? 0) !== before;
     // The status bar is the view's (sbar line): the server puts an error, a warning or a termination first.
@@ -1497,7 +1591,10 @@ export class DiagDriver implements Driver {
   }
 
   /** The step at which SAP GUI's screen was scrolled with the wheel: its fields' places are known again with the next screen. */
-  private screenMoved: { step: number; mode: number } | undefined;
+  private screenMoved: { step: number; mode: number; why: "wheel" | "tab" } | undefined;
+
+  /** The field the last set reached with Tab under the window's edge (the cursor is there): a set in a field after it goes on with Tab. */
+  private tabField: { name: string; row: number; col: number; step: number; mode: number; acts: number } | undefined;
 
   /** Actions run so far, and the cell the last one reached with Tab (the cursor is there): a set further right in its row goes on with Tab. */
   private acts = 0;

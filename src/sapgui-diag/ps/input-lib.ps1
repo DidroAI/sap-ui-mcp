@@ -1,6 +1,6 @@
 # SAP GUI keyboard, mouse and window facts for the DIAG method, which reads
 # the screens from the traffic. The ops: windows, area, buttons, screenshot
-# valueset (a dropdown's entries from SAP GUI's cache) and act (okcode, key, vk, press, click, dblclick,
+# valueset (a dropdown's entries from SAP GUI's cache), maximize and act (okcode, key, vk, press, click, dblclick,
 # f4, set, type, combo, wheel).
 #
 # It reads a SAP GUI window from Win32 and MSAA: its title, its screen area,
@@ -39,6 +39,8 @@ public static class SapScreen {
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
@@ -129,6 +131,17 @@ public static class SapScreen {
     if (t != 0) AttachThreadInput(GetCurrentThreadId(), t, false);
     System.Threading.Thread.Sleep(150);
     return GetForegroundWindow() == h;
+  }
+
+  /**
+   * Maximizes a window (SW_MAXIMIZE) unless it is maximized or minimized already: true when it was. SAP GUI opens a
+   * session window 17 to 20 rows high, and a field under its edge is reached only after a scroll.
+   */
+  public static bool Maximize(IntPtr h) {
+    if (IsIconic(h) || IsZoomed(h)) return false;
+    ShowWindow(h, 3);
+    System.Threading.Thread.Sleep(300);
+    return IsZoomed(h);
   }
 
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
@@ -426,6 +439,17 @@ function Op-Area($req) {
   @{ windows = $list }
 }
 
+# Maximizes a session window once (the DIAG method asks before its first input there; SAP_DIAG_MAXIMIZE=off turns it off):
+# never a popup, never a minimized window, nothing when it is maximized already (IsZoomed).
+function Op-Maximize($req) {
+  $me = (Session-Windows ([long]$req['session']))[0]
+  if ($me.kind -ne 'session') { throw 'NO_SESSION: not a session window' }
+  $h = [IntPtr]$me.hwnd
+  if ([SapScreen]::IsZoomed($h)) { return @{ maximized = $false; zoomed = $true } }
+  $done = [SapScreen]::Maximize($h)
+  @{ maximized = $done; zoomed = [SapScreen]::IsZoomed($h) }
+}
+
 function Op-Screenshot($req) {
   $wins = Session-Windows ([long]$req['session'])
   $bmp = [SapScreen]::Capture([IntPtr]$wins[$wins.Count - 1].hwnd)
@@ -589,6 +613,7 @@ function Start-Host {
       elseif ($op -eq 'windows') { $res = Op-Windows }
       elseif ($op -eq 'act') { $res = Op-Act $req }
       elseif ($op -eq 'area') { $res = Op-Area $req }
+      elseif ($op -eq 'maximize') { $res = Op-Maximize $req }
       elseif ($op -eq 'buttons') { $res = @{ buttons = (Frame-Buttons ([IntPtr][long]$req['session'])) } }
       elseif ($op -eq 'screenshot') { $res = Op-Screenshot $req }
       elseif ($op -eq 'valueset') { $res = Op-Valueset $req }

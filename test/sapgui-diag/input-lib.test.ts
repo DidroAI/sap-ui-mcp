@@ -20,4 +20,14 @@ describe("keyboard host", () => {
     expect(okcode).toContain("[SapScreen]::GiveFocus($edit)");
     expect(okcode.indexOf("[SapScreen]::Focus($top) -ne $edit) { throw")).toBeLessThan(okcode.indexOf("[SapScreen]::Key(0x0D"));
   });
+
+  test("maximize: a session window only, never one maximized or minimized already (IsZoomed, IsIconic)", () => {
+    const fn = lib.slice(lib.indexOf("public static bool Maximize(IntPtr h)"), lib.indexOf("[DllImport(\"user32.dll\")] static extern uint MapVirtualKey"));
+    expect(fn).toContain("if (IsIconic(h) || IsZoomed(h)) return false;");
+    expect(fn.indexOf("IsZoomed(h)")).toBeLessThan(fn.indexOf("ShowWindow(h, 3)"));
+    const op = lib.slice(lib.indexOf("function Op-Maximize"), lib.indexOf("function Op-Screenshot"));
+    expect(op).toContain("if ($me.kind -ne 'session')");
+    expect(op).toContain("[SapScreen]::IsZoomed($h)");
+    expect(lib).toContain("elseif ($op -eq 'maximize') { $res = Op-Maximize $req }");
+  });
 });

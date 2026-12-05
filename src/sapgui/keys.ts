@@ -42,3 +42,16 @@ export function vkeyNumber(key: unknown): number | undefined {
   if (n < 1 || n > 12) return undefined;
   return n + (f[1] ? 24 : 0) + (f[2] ? 12 : 0);
 }
+
+/**
+ * Tab or Shift+Tab, which SAP GUI has no virtual key for: they move the
+ * cursor to the next (previous) field in SAP GUI and send nothing to SAP.
+ * Undefined for any other key.
+ */
+export function tabKey(key: unknown): "tab" | "backtab" | undefined {
+  if (typeof key !== "string") return undefined;
+  const s = key.replace(/\s+/g, "").toLowerCase();
+  if (s === "tab") return "tab";
+  if (s === "shift+tab") return "backtab";
+  return undefined;
+}

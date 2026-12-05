@@ -128,6 +128,7 @@ connection entry whose SAProuter string does not lead on from this router.
 | `SAP_DIAG_IDLE` | `30` | minutes with no SAP GUI connection and no reader before the router exits; `0`: never |
 | `SAP_DIAG_ROUTER` | `shared` | `process`: the router runs inside the server, and its logons end with it |
 | `SAP_DIAG_CELL` | from the traffic | `cw,ch[,x0,y0]`: the pixel size of SAP GUI's character cell (and the offset of the first one in the screen area), if clicks miss on a theme or scaling |
+| `SAP_DIAG_MAXIMIZE` | on | `off`: SAP GUI's session window keeps its size; by default it is maximized once, before the first transaction opened in it, so that fewer fields sit under its edge |
 | `SAP_DIAG_REQUEST_MS` | `3000` | how long to wait for SAP GUI to send a request after a key or a click, before saying the input may have missed |
 | `SAP_DIAG_QUIET_MS` | `60` | how long the traffic must be quiet after SAP's answer before an action ends |
 | `SAP_DIAG_CAPTURE` | off | a folder where the raw traffic is kept, to debug the decoder (see [Capture](#capture)) |
