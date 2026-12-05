@@ -357,7 +357,11 @@ export class FioriDriver implements Driver {
         "silent",
       );
       if (kind === "silent") silent++;
-      if (!top && (isWebguiUrl(f.url()) || kind === "webgui")) {
+      // Web Dynpro ABAP draws with Lightspeed too ([lsdata]), but it is no SAP GUI screen: the Web GUI reader would
+      // find none in it and its judge would rate a key there blind (live 2026-12-05: Enter in the MDG inbox, navigate).
+      if (!top && /\/sap\/bc\/webdynpro\//i.test(f.url())) {
+        if (await frameShown(f)) unread.push(f);
+      } else if (!top && (isWebguiUrl(f.url()) || kind === "webgui")) {
         // The launchpad keeps the frame of a Web GUI app it left, hidden: that screen is not on screen, and no key may go to it.
         if (await frameShown(f)) webguiFrames.push(f);
       } else if (kind === "ui5") ui5.push(f);
