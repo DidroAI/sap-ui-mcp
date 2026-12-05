@@ -304,9 +304,11 @@ were typed, as a recording does: treat it like the system's data.
 Secrets are masked as `***` (the value field stays, to show something was
 typed): a value typed into a field whose name looks secret (password, pwd,
 kennwort, secret, token, api key, credential), a value refused or failed as
-a password field, and any text equal to `SAP_PASSWORD` or to a
-`SAP_VAR_<NAME>` whose name looks secret, in the action, the note and the
-status bar. Every other typed value is kept as sent.
+a password field, and any text equal to `SAP_PASSWORD`, to a
+`SAP_VAR_<NAME>` whose name looks secret, or to a `replay` or `test`
+variable whose name looks secret (`--var api_token=...`), in the action,
+the note and the status bar. Every other typed value is kept as sent. Only
+your user can read the folder and its files.
 `SAP_LEDGER=off` turns it off and `SAP_LEDGER_DIR` moves it
 ([Configuration](../reference/configuration.md#recording-and-files)). It
 records what went through this server; what you do in SAP yourself is in

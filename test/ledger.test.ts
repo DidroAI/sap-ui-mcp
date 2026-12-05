@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -122,6 +122,37 @@ describe("Ledger.watch", () => {
     expect((await entries()).length).toBe(1);
   });
 
+  test("a driver's own act inside its act is part of that action: one entry, one failure", async () => {
+    const { ledger, entries } = await ledgerIn();
+    const { driver } = await new Registry([new FakeSap()], policyFromEnv({})).session();
+    const own = driver.act.bind(driver);
+    // As SapguiDriver.act does for a table cell: it calls this.act with the cell's id.
+    driver.act = async function (this: typeof driver, a) {
+      if (a.id === "tbl" && a.row !== undefined) return this.act({ do: a.do, id: "cell", value: a.value });
+      if (a.id === "cell" && a.value === "bad") throw new Error("No control cell");
+      return own(a);
+    };
+    ledger.watch(driver);
+    await expect(driver.act({ do: "set", id: "tbl", row: 99, value: "bad" })).rejects.toThrow("No control");
+    await driver.act({ do: "okcode", value: "/nZA03" });
+    await driver.close();
+    const e = await entries();
+    expect(e.map((x) => [x.outcome, x.action.id ?? x.action.value])).toEqual([
+      ["failed", "tbl"],
+      ["ran", "/nZA03"],
+    ]);
+  });
+
+  test("the folder and its files are its owner's only", async () => {
+    if (process.platform === "win32") return;
+    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    const below = join(dir, "ledger");
+    const l = new Ledger(below, "mcp", clock, {});
+    l.write({ outcome: "ran", session: "s", surface: "sapgui", action: { do: "key", key: 0 } });
+    expect((await stat(below)).mode & 0o777).toBe(0o700);
+    expect((await stat(l.file())).mode & 0o777).toBe(0o600);
+  });
+
   test("a ledger it cannot write never fails the action", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
     await writeFile(join(dir, "file"), "");
@@ -171,6 +202,26 @@ describe("masking: the ledger never holds a secret", () => {
     expect(e).toEqual({ action: { do: "okcode", value: "/nZA01 ***" }, note: "sent ***", status: { type: "E", text: "*** is not a command" } });
     // An ordinary variable is no secret.
     expect(mask({ action: { do: "set", id: "ctxtVBAK-VBELN", value: "4711" } }, env).action.value).toBe("4711");
+  });
+
+  test("a value hidden as typed is *** where SAP's status bar repeats it too", () => {
+    const e = mask({ action: { do: "set", id: "wnd[0]/usr/txtZCFG-API_KEY", value: "sk-live-abc123" }, note: "set to sk-live-abc123", status: { type: "E", text: "Entry sk-live-abc123 does not exist (check entry)" } }, {});
+    expect(e).toEqual({ action: { do: "set", id: "wnd[0]/usr/txtZCFG-API_KEY", value: "***" }, note: "set to ***", status: { type: "E", text: "Entry *** does not exist (check entry)" } });
+  });
+
+  test("the ledger masks the secrets of the environment it was made from, and the secret-named variables it is given", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    const before = process.env.SAP_PASSWORD;
+    delete process.env.SAP_PASSWORD;
+    try {
+      const ledger = ledgerFromEnv("sdk", { SAP_LEDGER_DIR: dir, SAP_PASSWORD: "Herbst2026", SAP_VAR_API_TOKEN: "s3cr3tTOKEN" })!;
+      ledger.hide({ api_token: "tok-123", order: "4711" });
+      ledger.write({ outcome: "ran", session: "s", surface: "sapgui", action: { do: "set", id: "txtZCFG-ENDPOINT", value: "https://x?key=s3cr3tTOKEN&pw=Herbst2026&t=tok-123&o=4711" } });
+      const text = await readFile(ledger.file(), "utf8");
+      expect(JSON.parse(text).action.value).toBe("https://x?key=***&pw=***&t=***&o=4711");
+    } finally {
+      if (before !== undefined) process.env.SAP_PASSWORD = before;
+    }
   });
 
   test("the ledger masks with the process's own SAP_PASSWORD", async () => {

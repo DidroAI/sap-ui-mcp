@@ -20,7 +20,7 @@ import { SessionQueue } from "../core/queue.js";
 import type { Surface } from "../core/types.js";
 import { slug } from "../record/format.js";
 import { lockPathFor, type writeLockEntry } from "../sdk/lock.js";
-import { connect, type ConnectOptions, type Sap } from "../sdk/session.js";
+import { connect, type ConnectOptions, type Sap, withLedgerSecrets } from "../sdk/session.js";
 import type { DriftInfo, LockMode, VerifySummary } from "../sdk/verify.js";
 import { beginFile, endFile, isSkip, registry, suitesOf, type TestCase, type TestInfo, titlePath } from "./collect.js";
 import { explainTypeScriptLoad, type ProjectConfig, type ResolvedConfig, type UseOptions } from "./config.js";
@@ -316,13 +316,18 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   r.running = { info, setTimeout: (ms) => deadline.reset(ms) };
   const needed = [p.test.fn, ...suites.flatMap((s) => [...s.beforeEach, ...s.afterEach])].some(wantsSap);
   const sapP: Promise<Sap> = needed
-    ? connect({
-        ...connectUse,
-        timeout: config.expectTimeout,
-        trace: { dir: outputDir, name: p.title, screenshots: screenshots ?? false },
-        ...(lockMode !== "off" ? { verify: { lock: lockFile, key: lockKey(p), mode: lockMode, ...(locking.writeEntry && { writeEntry: locking.writeEntry }) } } : {}),
-        ...(surfaces ? { surfaces } : {}),
-      })
+    ? connect(
+        withLedgerSecrets(
+          {
+            ...connectUse,
+            timeout: config.expectTimeout,
+            trace: { dir: outputDir, name: p.title, screenshots: screenshots ?? false },
+            ...(lockMode !== "off" ? { verify: { lock: lockFile, key: lockKey(p), mode: lockMode, ...(locking.writeEntry && { writeEntry: locking.writeEntry }) } } : {}),
+            ...(surfaces ? { surfaces } : {}),
+          },
+          values,
+        ),
+      )
     : Promise.resolve(NO_SAP);
   sapP.catch(() => {});
   let error: unknown;

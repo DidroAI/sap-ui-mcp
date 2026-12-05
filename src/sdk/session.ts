@@ -93,6 +93,12 @@ export interface ConnectOptions {
 }
 
 const pollOverrides = new WeakMap<ConnectOptions, number>();
+const ledgerSecrets = new WeakMap<ConnectOptions, Record<string, string>>();
+/** Masks the secret-named ones of these variables in the ledger (the runner's --var inputs), without extending ConnectOptions. */
+export function withLedgerSecrets<T extends ConnectOptions>(options: T, vars: Record<string, string>): T {
+  ledgerSecrets.set(options, vars);
+  return options;
+}
 /** Attaches a test-only busy-screen poll interval without extending the public ConnectOptions interface. */
 export function withPollMs<T extends ConnectOptions>(options: T, pollMs: number): T {
   pollOverrides.set(options, pollMs);
@@ -185,6 +191,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   const { surfaces, ours } = await surfacesOf(options);
   // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
   const ledger = ours ? ledgerFromEnv("sdk", options.env ?? process.env) : undefined;
+  ledger?.hide(ledgerSecrets.get(options) ?? {});
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const { sessions, errors } = await registry.discover();
   const wanted = options.surface ? ([] as SurfaceName[]).concat(options.surface) : SURFACES;

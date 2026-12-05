@@ -15,11 +15,14 @@
  *
  * Local only, never sent anywhere. It holds typed values, as a recording
  * does, but never a secret (`mask`): a value typed into a field whose name
- * looks secret, or refused as a password field, is "***", and so is any
- * text equal to SAP_PASSWORD or a secret-named SAP_VAR_*. SAP_LEDGER=off
+ * looks secret, or refused as a password field, is "***" (also where SAP's
+ * status bar repeats it), and so is any text equal to SAP_PASSWORD, a
+ * secret-named SAP_VAR_* or a secret-named replay or test variable (--var).
+ * Only its owner can read it (0700 folder, 0600 files). SAP_LEDGER=off
  * turns it off. Writing never fails an action: a ledger
  * that cannot be written says so once on stderr.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -66,19 +69,28 @@ const SECRET_NAME = /passw(?:or)?d|passwort|pwd|kennwort|secret|token|api[-_ ]?k
 const TARGETS = ["id", "col", "label", "name", "field"];
 const HIDDEN = "***";
 
+/** The values of the variables whose names look secret ("api_token"), 3 characters or longer. */
+export function secretValues(vars: Record<string, string | undefined>): string[] {
+  return Object.entries(vars)
+    .filter(([k]) => SECRET_NAME.test(k))
+    .map(([, v]) => v)
+    .filter((v): v is string => !!v && v.length >= 3);
+}
+
 /** The secrets this process knows: SAP_PASSWORD and the SAP_VAR_* whose names look secret. Shorter than 3 characters: not looked for. */
 function knownSecrets(env: Record<string, string | undefined>): string[] {
-  const named = Object.entries(env).filter(([k]) => k.startsWith("SAP_VAR_") && SECRET_NAME.test(k.slice(8)));
-  return [env.SAP_PASSWORD, ...named.map(([, v]) => v)].filter((v): v is string => !!v && v.length >= 3);
+  const named = Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith("SAP_VAR_")).map(([k, v]) => [k.slice(8), v]));
+  return [env.SAP_PASSWORD, ...secretValues(named)].filter((v): v is string => !!v && v.length >= 3);
 }
 
 /**
  * The entry as the ledger writes it: no secret in it. The typed value is "***" (the field stays, to show
  * something was typed) when the target's name looks secret or the action was refused or failed as a password field;
- * any text equal to a known secret is "***" wherever it is, and so is the masked value where the note repeats it.
+ * any text equal to a known secret (the environment's, and `extra`) is "***" wherever it is, and so is the masked
+ * value where the note or the status bar repeats it.
  */
-export function mask<E extends Pick<LedgerEntry, "action" | "note" | "status">>(e: E, env: Record<string, string | undefined> = process.env): E {
-  const secrets = knownSecrets(env);
+export function mask<E extends Pick<LedgerEntry, "action" | "note" | "status">>(e: E, env: Record<string, string | undefined> = process.env, extra: readonly string[] = []): E {
+  const secrets = [...knownSecrets(env), ...extra.filter((x) => x.length >= 3)];
   const hide = (s: string) => secrets.reduce((t, x) => t.replaceAll(x, HIDDEN), s);
   const action: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(e.action)) {
@@ -86,17 +98,22 @@ export function mask<E extends Pick<LedgerEntry, "action" | "note" | "status">>(
     else action[k] = v !== null && typeof v === "object" && secrets.some((x) => JSON.stringify(v).includes(x)) ? HIDDEN : v;
   }
   let note = e.note === undefined ? undefined : hide(e.note);
+  let status = e.status ? hide(e.status.text) : undefined;
   const secretTarget = TARGETS.some((k) => typeof e.action[k] === "string" && SECRET_NAME.test(e.action[k] as string));
   if ("value" in action && (secretTarget || /password field/i.test(e.note ?? ""))) {
     const typed = e.action.value;
     action.value = HIDDEN;
-    if (note !== undefined && typeof typed === "string" && typed.length >= 3) note = note.replaceAll(typed, HIDDEN);
+    if (typeof typed === "string" && typed.length >= 3) {
+      if (note !== undefined) note = note.replaceAll(typed, HIDDEN);
+      // SAP's status bar often repeats the value ("Entry ... does not exist").
+      if (status !== undefined) status = status.replaceAll(typed, HIDDEN);
+    }
   }
   return {
     ...e,
     action,
     ...(note !== undefined ? { note } : {}),
-    ...(e.status ? { status: { ...e.status, text: hide(e.status.text) } } : {}),
+    ...(e.status && status !== undefined ? { status: { ...e.status, text: status } } : {}),
   };
 }
 
@@ -114,12 +131,21 @@ export class Ledger {
   /** The MCP client's name, asked when an entry is written (it is known only after the client says it). */
   agent: (() => string) | undefined;
   private warned = false;
+  /** Values masked besides the environment's secrets: the secret-named variables of a replay or test (`hide`). */
+  private readonly secrets: string[] = [];
 
   constructor(
     readonly dir: string,
     readonly via: LedgerVia,
     private readonly now: () => Date = () => new Date(),
+    /** Where SAP_PASSWORD and the SAP_VAR_* to mask are read: the environment the ledger was made from. */
+    private readonly env: Record<string, string | undefined> = process.env,
   ) {}
+
+  /** Masks the values of these variables whose names look secret (a replay's or a test's --var api_token=...). */
+  hide(vars: Record<string, string | undefined>): void {
+    for (const v of secretValues(vars)) if (!this.secrets.includes(v)) this.secrets.push(v);
+  }
 
   /** Today's file. */
   file(at: Date = this.now()): string {
@@ -129,10 +155,11 @@ export class Ledger {
   write(e: Omit<LedgerEntry, "at" | "via" | "agent">): void {
     const at = this.now();
     const agent = this.agent?.();
-    const entry: LedgerEntry = { at: at.toISOString(), via: this.via, ...(agent ? { agent } : {}), ...mask(e) };
+    const entry: LedgerEntry = { at: at.toISOString(), via: this.via, ...(agent ? { agent } : {}), ...mask(e, this.env, this.secrets) };
     try {
-      mkdirSync(this.dir, { recursive: true });
-      appendFileSync(this.file(at), `${JSON.stringify(entry)}\n`);
+      // Owner only, as the other local state: it holds typed values, the SAP user and system.
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      appendFileSync(this.file(at), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     } catch (err) {
       if (!this.warned) process.stderr.write(`sap-ui-automation: the ledger could not be written to ${this.dir}: ${(err as Error).message}. Set SAP_LEDGER_DIR to a folder you can write, or SAP_LEDGER=off.\n`);
       this.warned = true;
@@ -147,6 +174,7 @@ export class Ledger {
   /**
    * Wraps the driver's `act` (and `assess`, for the rating of the action that follows) so that each action is written.
    * An entry waits for the next screen read for its status bar; the next act, a close or 2 s write it without one.
+   * Only the outermost act is an entry: a driver's own `this.act(...)` inside it (a table cell, a redirect) is part of it.
    */
   watch(d: Driver): Driver {
     const w = d as Watched;
@@ -156,6 +184,7 @@ export class Ledger {
     const assess = d.assess.bind(d);
     const look = d.look.bind(d);
     const close = d.close.bind(d);
+    const inside = new AsyncLocalStorage<true>();
     let rated: { key: string; risk: string } | undefined;
     let pending: { entry: Omit<LedgerEntry, "at" | "via" | "agent">; timer: ReturnType<typeof setTimeout> } | undefined;
     const flush = (status?: LedgerEntry["status"]) => {
@@ -171,13 +200,14 @@ export class Ledger {
       return a;
     };
     d.act = async (action: Action): Promise<string> => {
+      if (inside.getStore()) return act(action);
       flush();
       const risk = rated?.key === JSON.stringify(action) ? rated.risk : undefined;
       rated = undefined;
       const t0 = Date.now();
       const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}) };
       try {
-        const note = await act(action);
+        const note = await inside.run(true, () => act(action));
         pending = { entry: { outcome: "ran", ...base, note: cut(note), ms: Date.now() - t0 }, timer: setTimeout(() => flush(), 2000) };
         pending.timer.unref?.();
         return note;
@@ -225,7 +255,7 @@ export function ledgerFromEnv(via: LedgerVia, env: Record<string, string | undef
   const mode = (env.SAP_LEDGER?.trim() || "on").toLowerCase();
   if (mode !== "on" && mode !== "off") throw new Error(`SAP_LEDGER must be on or off (got "${env.SAP_LEDGER}")`);
   if (mode === "off") return undefined;
-  return new Ledger(env.SAP_LEDGER_DIR?.trim() || defaultLedgerDir(env), via);
+  return new Ledger(env.SAP_LEDGER_DIR?.trim() || defaultLedgerDir(env), via, undefined, env);
 }
 
 export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--json] [--path]

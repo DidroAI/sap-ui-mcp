@@ -1041,6 +1041,21 @@ describe("command line", () => {
     expect(lines.filter((l) => l.outcome === "ran").length).toBeGreaterThan(0);
   });
 
+  test("replay with a ledger: a secret-named variable is *** in it, from --var and from the recording", async () => {
+    const { sap, dir } = await recordCreateAndDisplay();
+    const path = join(dir, "create-and-display.saptest.json");
+    await writeFile(path, (await readFile(path, "utf8")).replaceAll("customer", "api_token"));
+    for (const [args, typed] of [[["--var", "api_token=3300"], "3300"], [[], "2200"]] as const) {
+      const ledgerDir = await mkdtemp(join(tmpdir(), "saprec-ledger-"));
+      const ledger = new Ledger(ledgerDir, "replay", () => new Date("2026-12-05T10:00:00Z"), {});
+      expect(await replayCommand([path, ...args], [sap], policyFromEnv({ SAP_WRITE: "on" }), () => {}, ledger)).toBe(0);
+      const text = await readFile(join(ledgerDir, "2026-12-05.jsonl"), "utf8");
+      const lines = text.trim().split("\n").map((l) => JSON.parse(l));
+      expect(lines.find((l) => l.action.id === "ctxtZORD-KUNNR")?.action.value).toBe("***");
+      expect(text).not.toContain(typed);
+    }
+  });
+
   test("export: writes the file next to the recording", async () => {
     const { dir } = await recordCreateAndDisplay();
     const out: string[] = [];

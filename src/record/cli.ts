@@ -68,6 +68,9 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
   const known = new Set(tests.flatMap((t) => Object.keys(t.variables)));
   const unknown = Object.keys(variables).filter((k) => !known.has(k));
   if (unknown.length) throw new Error(`no test has a variable ${unknown.join(", ")} (they have: ${[...known].join(", ") || "none"})`);
+  // A secret-named variable ("api_token") is *** in the ledger, from --var or the recording.
+  for (const t of tests) ledger?.hide(Object.fromEntries(Object.entries(t.variables).map(([k, v]) => [k, v.value])));
+  ledger?.hide(variables);
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   try {
     const { driver } = await registry.session(flags.get("--session")?.[0]);
