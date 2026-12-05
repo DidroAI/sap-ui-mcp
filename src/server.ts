@@ -45,7 +45,7 @@ const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
  */
 export function writeRule(policy: Policy): string {
   if (policy.write === "off")
-    return "An action that may write (save, post, delete...) is refused: the user has set writing off. Then tell the user what you would have saved, leave the transaction without saving (okcode /n) so its lock is released, and stop: do not look for another way.";
+    return "An action that may write (save, post, delete...) is refused: the user has set writing off. Follow the refusal: on a screen the user sees, stay there and tell them what you entered and which button to press; otherwise tell them what you would have saved and leave without saving (okcode /n) so its lock is released. Do not look for another way.";
   return "An action that may write (save, post, delete...) runs: writing is on. Say what you saved, with the document number from the status bar.";
 }
 
@@ -91,11 +91,11 @@ function originOf(s: SessionInfo): string | undefined {
 }
 
 /**
- * The user can see this session, so a write refused there is left on the screen for them (guard.ts handoff):
- * their SAP GUI window, or a tab in their Chrome or in a SAP window that shows. Not a DIAG connection (no
- * window) or a tab of a headless SAP window.
+ * Where the user sees this session, so a write refused there is left on the screen for them (guard.ts handoff):
+ * their SAP GUI window (by scripting or the network reader, which drives the same window), or a tab in their
+ * Chrome or in a SAP window that shows. Undefined for a tab of a headless SAP window: nobody sees it.
  */
-export const userSees = (s: SessionInfo, headless: boolean): boolean => (s.surface === "sapgui" ? s.method !== "diag" : !headless);
+export const userSees = (s: SessionInfo, headless: boolean): "window" | "tab" | undefined => (s.surface === "sapgui" ? "window" : headless ? undefined : "tab");
 
 /** A session that is SAP's logon page as far as the list can tell: Web GUI with no system shown yet, or a Fiori tab that asks for a password. */
 const onLogonPage = (s: SessionInfo): boolean => (s.surface === "webgui" && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));

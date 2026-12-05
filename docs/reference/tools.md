@@ -221,7 +221,7 @@ Other answers:
   screen the user can see is "left for the user": the agent stays there and
   says what to press; the document stays locked until the user saves or
   leaves ([The agent prepares, you save](../concepts/safety.md#the-agent-prepares-you-save)).
-  In a DIAG connection or a headless window the reason says "Tell the user
+  In a headless SAP window the reason says "Tell the user
   what you would have saved; do not look for another way" and how to leave.
   Leaving with `/n` discards unsaved edits: preserve existing work unless
   the user authorizes discarding it.

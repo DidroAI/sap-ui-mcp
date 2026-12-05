@@ -231,7 +231,7 @@ describe("error answers say what to do next", () => {
     const r = await call("sap_act", { do: "key", key: 11 });
     expect(r.error).toBe(true);
     expect(r.text).toContain("It is left for the user: they can see this screen. Stay on it: do not leave, discard, retry or look for another way.");
-    expect(r.text).toContain("which button to press in their SAP window");
+    expect(r.text).toContain("which button to press in their SAP tab");
     expect(r.text).toContain("The document stays locked until they save or leave.");
     // The lock is released only when the user will not save (live 2026-11-20: VA02 and MM02 were left locked).
     expect(r.text).toContain('If the user will not save it, release the lock by leaving without saving: {"do":"okcode","value":"/n"}.');

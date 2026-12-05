@@ -223,12 +223,15 @@ interface Connection {
 const usesSapWindow = (env: Env): boolean => !env.SAP_CHROME_CDP?.trim() && browserMode(env) === "launch";
 
 /**
- * The SAP window this server starts has no screen (SAP_CHROME_HEADLESS=on): nobody can see its tabs, so a
- * write refused there cannot be left on the screen for the user. False for the user's own Chrome (extension, CDP).
+ * The SAP window this server starts has no screen (SAP_CHROME_HEADLESS=on, or --headless in SAP_CHROME_ARGS):
+ * nobody can see its tabs, so a write refused there cannot be left on the screen for the user. False for the
+ * user's own Chrome (extension), and for a Chrome reached with SAP_CHROME_CDP, whose window the server cannot
+ * tell (docs/concepts/safety.md).
  */
 export function sapWindowHeadless(env: Env): boolean {
   try {
-    return usesSapWindow(env) && chromeHeadless(env);
+    // SAP_CHROME_ARGS comes after the server's own switches and wins (launch.ts chromeArgs).
+    return usesSapWindow(env) && (chromeHeadless(env) || /(^|\s)--headless(=\S*)?(\s|$)/.test(env.SAP_CHROME_ARGS ?? ""));
   } catch {
     // A wrong value is said by doctor and by the first answer that needs Chrome.
     return false;

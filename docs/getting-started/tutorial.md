@@ -221,8 +221,12 @@ Nothing reached SAP. Every action passes the guard first, and with
 Post, Yes on a question, and any button it does not know as safe count as
 writes.
 
-`/n` alone leaves the transaction without saving and goes back to SAP Easy
-Access, where the recording will start:
+The answer leaves the Save to you: with an agent, it would stop here and
+tell you which button to press ([The agent prepares, you
+save](../concepts/safety.md#the-agent-prepares-you-save)). VA03 only
+displays, so there is nothing to save. `/n` alone leaves the transaction
+without saving and goes back to SAP Easy Access, where the recording will
+start:
 
 ```sh
 npx sap-ui-automation okcode /n

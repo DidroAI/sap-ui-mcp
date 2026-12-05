@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
 import { CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../src/core/guard.js";
-import { userSees } from "../src/server.js";
+import { userSees, writeRule } from "../src/server.js";
+import { sapWindowHeadless } from "../src/browser/chrome.js";
 
 describe("guard", () => {
   test("writes run by default (on); an empty setting is unset", () => {
@@ -250,7 +251,7 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
   test("a visible session: the write still does not run, and it is left for the user", () => {
     for (const fiori of [false, true])
       for (const again of [false, true]) {
-        const v = decide(off, save, commit, again, fiori, true);
+        const v = decide(off, save, commit, again, fiori, fiori ? "tab" : "window");
         expect(v.run).toBe(false);
         // Kept: the server marks the session as having had a write refused by this prefix.
         expect(refusedText(v)).toStartWith("this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off");
@@ -259,7 +260,7 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
       }
   });
   test("a session nobody sees (DIAG, headless, replay, a script): the old answer, leave to release the lock", () => {
-    const v = decide(off, save, commit, false, false, false);
+    const v = decide(off, save, commit, false, false, undefined);
     expect(v.run).toBe(false);
     expect(refusedText(v)).toContain("Tell the user what you would have saved");
     expect(refusedText(v)).not.toContain("left for the user");
@@ -275,15 +276,34 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
     ] as const;
     for (const policy of [off, on])
       for (const a of cases)
-        for (const fiori of [false, true]) expect(decide(policy, save, a, false, fiori, true).run).toBe(decide(policy, save, a, false, fiori, false).run);
+        for (const fiori of [false, true])
+          for (const seen of ["window", "tab"] as const) expect(decide(policy, save, a, false, fiori, seen).run).toBe(decide(policy, save, a, false, fiori).run);
   });
-  test("userSees: SAP GUI by scripting and Chrome tabs that show; not DIAG, not a headless window", () => {
-    expect(userSees({ id: "sapgui:ses[0]", surface: "sapgui", where: "x" }, false)).toBe(true);
-    expect(userSees({ id: "sapgui:ses[0]", surface: "sapgui", where: "x" }, true)).toBe(true);
-    expect(userSees({ id: "diag:1", surface: "sapgui", method: "diag", where: "x" }, false)).toBe(false);
+  test("userSees: the SAP GUI window (scripting or the network reader) and Chrome tabs that show; not a headless window", () => {
+    expect(userSees({ id: "sapgui:ses[0]", surface: "sapgui", where: "x" }, false)).toBe("window");
+    expect(userSees({ id: "sapgui:ses[0]", surface: "sapgui", where: "x" }, true)).toBe("window");
+    // The network reader drives the user's own SAP GUI window (docs/guides/network-reader.md).
+    expect(userSees({ id: "diag:1", surface: "sapgui", method: "diag", where: "x" }, false)).toBe("window");
     for (const surface of ["webgui", "fiori"] as const) {
-      expect(userSees({ id: "chrome:1", surface, where: "x" }, false)).toBe(true);
-      expect(userSees({ id: "chrome:1", surface, where: "x" }, true)).toBe(false);
+      expect(userSees({ id: "chrome:1", surface, where: "x" }, false)).toBe("tab");
+      expect(userSees({ id: "chrome:1", surface, where: "x" }, true)).toBeUndefined();
     }
+  });
+  test("Web GUI says their SAP tab, SAP GUI their SAP window", () => {
+    expect(refusedText(decide(off, save, commit, false, false, "tab"))).toContain("which button to press in their SAP tab.");
+    expect(refusedText(decide(off, save, commit, false, false, "window"))).toContain("which button to press in their SAP window.");
+  });
+  test("a headless SAP window: SAP_CHROME_HEADLESS=on or --headless in SAP_CHROME_ARGS; never the user's own Chrome", () => {
+    expect(sapWindowHeadless({})).toBe(false);
+    expect(sapWindowHeadless({ SAP_CHROME_HEADLESS: "on" })).toBe(true);
+    expect(sapWindowHeadless({ SAP_CHROME_ARGS: "--headless=new --window-size=1600,1000" })).toBe(true);
+    expect(sapWindowHeadless({ SAP_CHROME_ARGS: "--no-first-run" })).toBe(false);
+    expect(sapWindowHeadless({ SAP_BROWSER: "extension", SAP_CHROME_HEADLESS: "on" })).toBe(false);
+    expect(sapWindowHeadless({ SAP_CHROME_HEADLESS: "maybe" })).toBe(false);
+  });
+  test("the instructions with writing off: follow the refusal, stay where the user sees it, else leave", () => {
+    const rule = writeRule(off);
+    expect(rule).toContain("on a screen the user sees, stay there");
+    expect(rule).toContain("otherwise tell them what you would have saved and leave without saving (okcode /n)");
   });
 });

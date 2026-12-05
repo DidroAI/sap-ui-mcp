@@ -289,9 +289,9 @@ export const LEAVE_UNSAVED_FIORI =
  * there for the user, who presses the button themselves. The lock is held until they save or leave (the
  * reason for LEAVE_UNSAVED), so the text says how to release it when the user will not save.
  */
-export function handoff(fiori: boolean): string {
+export function handoff(fiori: boolean, seenIn: "window" | "tab" = fiori ? "tab" : "window"): string {
   const leave = fiori ? 'with "Discard Draft" for a draft you created, else Back' : 'by leaving without saving: {"do":"okcode","value":"/n"}';
-  return `It is left for the user: they can see this ${fiori ? "page" : "screen"}. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP ${fiori ? "tab" : "window"}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock ${leave}.`;
+  return `It is left for the user: they can see this ${fiori ? "page" : "screen"}. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP ${seenIn}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock ${leave}.`;
 }
 
 export type Verdict = { run: true } | { run: false; refused: string };
@@ -306,11 +306,11 @@ export function unknownEffect(assessment: Assessment): boolean {
 }
 
 /**
- * What the server does with an assessed action under the policy. `visible`: the user can see this session
- * (their SAP GUI window or Chrome tab), so a refused write is left on the screen for them (`handoff`);
+ * What the server does with an assessed action under the policy. `visible`: where the user sees this session
+ * (their SAP GUI "window" or a Chrome "tab"), so a refused write is left on the screen for them (`handoff`);
  * otherwise (DIAG, a headless window, a replay or a script) the agent is told to leave as before.
  */
-export function decide(policy: Policy, action: Action, assessment: Assessment, again = false, fiori = false, visible = false): Verdict {
+export function decide(policy: Policy, action: Action, assessment: Assessment, again = false, fiori = false, visible?: "window" | "tab"): Verdict {
   const field = commandFieldRefusal(action);
   if (field) return { run: false, refused: field };
   const refusal = listRefusal(policy, action);
@@ -345,7 +345,7 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   if (visible)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${handoff(fiori)} ${how}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${handoff(fiori, visible)} ${how}`,
     };
   // The second refusal in a session says the rule in one line: the agent has read the whole text once
   // (600 characters on every refusal, live 2026-11-23).
