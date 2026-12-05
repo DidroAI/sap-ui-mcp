@@ -80,6 +80,8 @@ ${row(`<span ct="L" lsdata="{3:'Maximum\\x20no.\\x20of\\x20hits',19:${sid("wnd[0
 ${row(`<input value="" title="Column to insert" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZD_ADD_COLUMN", "GuiCTextField")}}">`)}
 ${row(`<span ct="R_standards" class="lsRadioButton--unchecked" lsdata="{4:'Variant',13:${sid("wnd[0]/usr/radZDYN-VR", "GuiRadioButton")}}"><input type="checkbox"><span>Variant</span></span>
 <input value="" title="extended table maintenance: Name of a selection variant" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZVIMV-VARIANT", "GuiCTextField")}}">`)}
+${row(`<span ct="R_standards" class="lsRadioButton--unchecked" lsdata="{4:'BAdI\\x20Name',13:${sid("wnd[0]/usr/radZ_IS_BADI", "GuiRadioButton")}}"><input type="checkbox"><span>BAdI Name</span></span>
+<input value="" readonly style="margin-left:100px" title="Name of a BAdI in Enhancement Framework" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZ_BADINAME", "GuiCTextField")}}">`)}
 ${row(`<label id="LL" lsdata="{1:'CBL',3:'Lang.',19:${sid("wnd[0]/usr/lblZ_LANGU", "GuiLabel")}}">Lang.</label>
 <input id="CBL" ct="CB" readonly value="English" title="Language Key" aria-controls="Z_LANGURZPROG_ei" lsdata="{3:'Z_LANGURZPROG_ei',4:'EN',5:'English',21:${sid("wnd[0]/usr/cmbZ_LANGU", "GuiComboBox")}}">
 <div id="Z_LANGURZPROG_ei" style="display:none"><div ct="LIB_I" data-itemkey="DE" lsdata="{4:'German'}"></div><div ct="LIB_I" data-itemkey="EN" lsdata="{4:'English'}"></div></div>`)}
@@ -174,6 +176,8 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
     const at = (id: string) => v.find((l) => l.startsWith(`wnd[0]/usr/${id}  `));
     expect(at("txtZD-MAX_LINES")).toBe('wnd[0]/usr/txtZD-MAX_LINES  field  Maximum no. of hits = "25"  (edit)');
     expect(at("ctxtZVIMV-VARIANT")).toBe('wnd[0]/usr/ctxtZVIMV-VARIANT  field  Variant = ""  (edit)');
+    // SE18: the fields stand in a column, some way to the right of the shorter texts.
+    expect(at("ctxtZ_BADINAME")).toBe('wnd[0]/usr/ctxtZ_BADINAME  field  BAdI Name = ""  (read-only)');
     expect(at("cmbZ_LANGU")).toBe('wnd[0]/usr/cmbZ_LANGU  dropdown  Lang. = "EN" English  (edit)  2 options: DE:German, EN:English');
     expect(v).toContain(`${C}/txtZM-NAME[0,0]  field  Method = "GET_DATA"  (read-only)`);
     expect(v.some((l) => l.includes("Empty"))).toBe(false);

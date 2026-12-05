@@ -221,7 +221,7 @@ export function extractLook(limits: {
     for (const x of selectors) {
       const gap = f.left - x.r.right;
       const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
-      if (sameRow && gap >= -1 && gap < 80 && (!best || gap < best.gap)) best = { gap, text: x.text };
+      if (sameRow && gap >= -1 && gap < 160 && (!best || gap < best.gap)) best = { gap, text: x.text };
     }
     return best?.text ?? "";
   };
