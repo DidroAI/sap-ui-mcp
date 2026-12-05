@@ -24,7 +24,7 @@ import { Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
 import { ActionError, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
-import { type ViewMode, Views } from "./core/views.js";
+import { type ViewMode, Views, WHOLE_SCREEN } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, refusedOn } from "./ledger.js";
@@ -57,7 +57,7 @@ export function writeRule(policy: Policy): string {
  */
 function instructions(policy: Policy, systems = false, logon?: string): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI and Fiori in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
-Start with sap_look, or directly with sap_act okcode /n<transaction> when the task names it. Each sap_act answer is the new screen: act again from it. Read the status bar after each call: SAP reports errors there.
+Start with sap_look, or directly with sap_act okcode /n<transaction> when the task names it. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks (more table rows or columns, a menu, an id not listed). Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
 Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
@@ -138,7 +138,7 @@ const STATUS_HINT: Record<string, string> = {
  */
 export function statusTop(shown: string, view: string): string | undefined {
   const m = /^(?:wnd\[0\]\/)?sbar {2}status {2}([EWA]): (.*)$/m.exec(view);
-  if (!m || shown.split("\n").slice(0, 2).some((l) => l.endsWith(m[0]))) return undefined;
+  if (!m || shown.split("\n").filter((l, i) => i > 0 || l !== WHOLE_SCREEN).slice(0, 2).some((l) => l.endsWith(m[0]))) return undefined;
   return `STATUS ${m[1]}: ${m[2]}  (${STATUS_HINT[m[1] as string]})`;
 }
 
@@ -667,7 +667,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_look",
     {
       title: "Look at the SAP screen",
-      description: `Use to inspect the current SAP screen, find control IDs or read more of a grid, menu or tree.`,
+      description: `Use to see the SAP screen before the first action, then only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full).`,
       inputSchema: {
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
@@ -949,7 +949,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     const v = await d.look({ compact: true });
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
-    const shown = withStatus(views.present(session, v, whole), v);
+    const shown = withStatus(views.acted(session, v, whole), v);
     const top = statusTop(shown, v);
     entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));
@@ -1283,7 +1283,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           const v = view ?? (await settled(driver));
           seen = v;
           actShown.set(id, fingerprint(v));
-          const shown = withStatus(views.present(id, v, whole), v);
+          const shown = withStatus(views.acted(id, v, whole), v);
           const top = statusTop(shown, v);
           screen = `${top ? `\n${top}` : ""}\n\n${shown}`;
         } catch (e) {
@@ -1300,7 +1300,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_act",
     {
       title: "Act on the SAP screen",
-      description: `Use to enter values, choose controls, press keys or open a transaction in the current or a second SAP session. Returns the resulting screen. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
+      description: `Use to enter values, choose controls, press keys or open a transaction in the current or a second SAP session. Returns the resulting screen or what changed: act on the answer; do not call sap_look. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
       // Loose: "action":{...}, the older shape of one action, still works (clients and recordings that send it), and so do "timing" and other keys an action passes on.
       inputSchema: z
         .object({

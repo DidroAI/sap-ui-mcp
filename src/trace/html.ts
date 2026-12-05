@@ -101,7 +101,7 @@ function stepHtml(s: Step, n: number, prevScreen: string | undefined, shot: stri
   const runNotes = run ? list("fails", run.failures) + list("warns", run.warnings) : "";
   let screen = "";
   if (s.screen) {
-    const diff = prevScreen === undefined ? undefined : sameScreen(prevScreen, s.screen) ? diffHtml(diffViews(prevScreen, s.screen).text.replace(/; sap_look shows (all of )?it/, "")) : "new screen";
+    const diff = prevScreen === undefined ? undefined : sameScreen(prevScreen, s.screen) ? diffHtml(diffViews(prevScreen, s.screen).text.replace(/; every other line is unchanged|, exactly as in your last view/, "")) : "new screen";
     screen = `<details class="screen"><summary>Screen the agent saw</summary>${diff ? `<button type="button" class="tog">diff vs previous step</button><pre class="diff" hidden>${diff}</pre>` : ""}<pre class="full">${esc(s.screen)}</pre></details>`;
   }
   const img = shot ? `<details class="shot" open><summary>Screenshot</summary><img alt="screenshot after step ${n}" src="${shot}"></details>` : "";

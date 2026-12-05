@@ -45,9 +45,12 @@ export function fioriPopupFirst(view: string): string {
     behind++;
   }
   if (behind < 8 || at < 0) return view;
-  out.splice(at, 0, `(the page behind the popup: ${behind} lines, not repeated here; close the popup to work on it, sap_look shows it)`);
+  out.splice(at, 0, `(the page behind the popup: ${behind} lines, not repeated here; close the popup to work on it)`);
   return out.join("\n");
 }
+
+/** The first line of an action's answer that gives the screen whole: nothing of it is left to look at. */
+export const WHOLE_SCREEN = "This is the whole screen.";
 
 /** A diff longer than this share of the view is not worth it: the whole view is clearer. */
 const WORTH_IT = 0.6;
@@ -113,6 +116,20 @@ export class Views {
    * the view is remembered as given.
    */
   present(session: string, view: string, whole = false): string {
+    return this.given(session, view, whole).text;
+  }
+
+  /**
+   * `present`, for an action's answer: the whole view starts with WHOLE_SCREEN. Agents looked again after most
+   * actions, for a screen the answer had already given them whole (bench 2026-12-04: 789 looks, 45% with nothing new).
+   */
+  acted(session: string, view: string, whole = false): string {
+    const g = this.given(session, view, whole);
+    return g.whole ? `${WHOLE_SCREEN}\n${g.text}` : g.text;
+  }
+
+  /** What `present` answers, and whether that is the whole view (not a diff, nor a popup without the page behind it). */
+  private given(session: string, view: string, whole: boolean): { text: string; whole: boolean } {
     // Said once per screen, in what the agent is given: a batch reads the screen several times, and a hint
     // used up by a read the agent never saw came out short the first time (live 2026-11-23).
     let memory = this.hints.get(session);
@@ -154,7 +171,7 @@ export class Views {
     // The hints this view's run counted as given did not go out: they start over.
     if (carried) this.hints.delete(session);
     this.remember(session, view, complete, carried);
-    return answer;
+    return { text: answer, whole: answer === view };
   }
 }
 

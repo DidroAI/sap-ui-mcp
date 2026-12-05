@@ -242,16 +242,16 @@ describe("act", () => {
     await run(["look"]);
     const r = await run(["act", "key", "0"]);
     expect(r.code).toBe(0);
-    expect(r.lines.slice(0, 4)).toEqual(["did key", "STATUS E: Customer 4799 does not exist  (error: correct the input it names, then Enter)", "", error.split("\n")[0]!]);
+    expect(r.lines.slice(0, 5)).toEqual(["did key", "STATUS E: Customer 4799 does not exist  (error: correct the input it names, then Enter)", "", "This is the whole screen.", error.split("\n")[0]!]);
     // A new screen is printed whole, as sap_act answers it.
-    expect(r.lines.slice(3, -1).join("\n")).toBe(error);
+    expect(r.lines.slice(4, -1).join("\n")).toBe(error);
   });
   test("on the same screen, the changed status bar line is printed", async () => {
     const { surface, run } = setup();
     surface.add({ id: "chrome:1", system: "XYZ" }, { view: SCREEN, onAct: (_a, s) => (s.view = SCREEN.replace("S: Ready", "E: Customer 4799 does not exist")) });
     await run(["look"]);
     const r = await run(["act", "key", "0"]);
-    expect(r.lines.slice(0, 4)).toEqual(["did key", "", 'CHANGED 1 of 21 lines on ZT01 · "Synthetic Order: Overview" (same screen; sap_look shows all of it):', "~ sbar  status  E: Customer 4799 does not exist"]);
+    expect(r.lines.slice(0, 4)).toEqual(["did key", "", 'CHANGED 1 of 21 lines on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):', "~ sbar  status  E: Customer 4799 does not exist"]);
   });
   test("an action that cannot run prints the message on stderr and exits 1", async () => {
     const { surface, run } = setup();

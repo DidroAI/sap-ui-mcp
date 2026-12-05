@@ -17,13 +17,14 @@ what ran, then the new screen, or only the lines that changed.
 $ sap-ui-automation act set ctxtVBAK-AUART OR
 set ctxtVBAK-AUART
 
-CHANGED 1 of 48 lines on VA01 · "Create Standard Order: Overview" (same screen; sap_look shows all of it):
+CHANGED 1 of 48 lines on VA01 · "Create Standard Order: Overview" (same screen; every other line is unchanged):
 ~ ctxtVBAK-AUART  field  Order Type = "OR"  (edit)
 screen: .sap-gui/screens/7-act.txt
 ```
 
-Read the printed lines. Open the file only when you need the screen: to
-find an id, read values or see a list.
+Read the printed lines and act on them: an `act` answer is the new screen,
+whole or what changed, so do not `look` after it. Open the file only when
+you need the screen: to find an id, read values or see a list.
 
 ## One screen, one command
 

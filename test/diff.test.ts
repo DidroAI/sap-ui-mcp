@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { diffViews, popupOver, sameScreen, whereLine } from "../src/core/diff.js";
-import { Views, viewModeFromEnv } from "../src/core/views.js";
+import { Views, viewModeFromEnv, WHOLE_SCREEN } from "../src/core/views.js";
 
 // A synthetic compact view: no SAP data.
 const view = (over: { type?: string; status?: string; rows?: string[]; extra?: string[]; title?: string; screen?: string } = {}) =>
@@ -41,12 +41,12 @@ describe("sameScreen", () => {
 
 describe("diffViews", () => {
   test("nothing changed", () => {
-    expect(diffViews(view(), view()).text).toBe('NO CHANGE on ZT01 · "Synthetic Order: Overview" (15 lines; sap_look shows it).');
+    expect(diffViews(view(), view()).text).toBe('NO CHANGE on ZT01 · "Synthetic Order: Overview" (15 lines, exactly as in your last view).');
   });
   test("a changed line, a new line and a line that is gone", () => {
     const d = diffViews(view({ extra: ["lblOLD  label  Old"] }), view({ type: "AB", status: "E: Order type AB is not defined" }));
     expect(d.text.split("\n")).toEqual([
-      'CHANGED 3 of 16 lines on ZT01 · "Synthetic Order: Overview" (same screen; sap_look shows all of it):',
+      'CHANGED 3 of 16 lines on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):',
       '~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)',
       "+ sbar  status  E: Order type AB is not defined",
       "- lblOLD  label  Old",
@@ -82,7 +82,7 @@ describe("Views: what an action answers with", () => {
   test("the same screen with a small change: the changes", () => {
     const v = new Views();
     v.present("s", view());
-    expect(v.present("s", view({ type: "AB" }))).toBe('CHANGED 1 of 15 lines on ZT01 · "Synthetic Order: Overview" (same screen; sap_look shows all of it):\n~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
+    expect(v.present("s", view({ type: "AB" }))).toBe('CHANGED 1 of 15 lines on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):\n~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
     // Counted from the view just given, not from the first one.
     expect(v.present("s", view({ type: "AB" }))).toStartWith("NO CHANGE");
   });
@@ -102,7 +102,7 @@ describe("Views: what an action answers with", () => {
     const v = new Views();
     v.present("s", view());
     v.present("s", POPUP);
-    expect(v.present("s", view({ type: "AB" }))).toBe('CHANGED 1 of 15 lines on ZT01 · "Synthetic Order: Overview", back from the popup "Information" (since before it; same screen; sap_look shows all of it):\n~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
+    expect(v.present("s", view({ type: "AB" }))).toBe('CHANGED 1 of 15 lines on ZT01 · "Synthetic Order: Overview", back from the popup "Information" (since before it; same screen; every other line is unchanged):\n~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
   });
   test("back on a screen seen earlier, with another screen in between: whole", () => {
     const v = new Views();
@@ -132,7 +132,7 @@ describe("fields that a message closed", () => {
   test("four or more fields that only closed for input share one line; the message stays", () => {
     const d = diffViews(view({ type: "AB" }), ro(view({ type: "AB", status: "W: The date lies in the future" })));
     expect(d.text.split("\n")).toEqual([
-      'CHANGED 5 of 16 lines on ZT01 · "Synthetic Order: Overview" (same screen; sap_look shows all of it):',
+      'CHANGED 5 of 16 lines on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):',
       "~ 4 fields closed for input (read-only now), values as before: ctxtZHDR-TYPE, ctxtZHDR-ORG, ctxtZHDR-CHAN, ...",
       "+ sbar  status  W: The date lies in the future",
     ]);
@@ -170,5 +170,38 @@ describe("whereLine on a Fiori view", () => {
     const t0 = performance.now();
     expect(whereLine(`FIORI\nPAGE x${" (#".repeat(50_000)}`)).toBe('"x"');
     expect(performance.now() - t0).toBeLessThan(200);
+  });
+});
+
+// Bench 2026-12-04: 789 sap_look calls right after a successful sap_act, 45% with nothing new; the answers invited them.
+describe("an action's answer does not send the agent to look again (SAP-54)", () => {
+  test("NO CHANGE and CHANGED say the rest is as last seen, and never name sap_look", () => {
+    const same = diffViews(view(), view()).text;
+    expect(same).toBe('NO CHANGE on ZT01 · "Synthetic Order: Overview" (15 lines, exactly as in your last view).');
+    const changed = diffViews(view(), view({ type: "AB" })).text;
+    expect(changed.split("\n")[0]).toBe('CHANGED 1 of 15 lines on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):');
+    const back = diffViews(view(), view(), "", ['WINDOW wnd[1]  "Information"']).text;
+    expect(back).toBe('NO CHANGE on ZT01 · "Synthetic Order: Overview", back from the popup "Information" (15 lines, exactly as you saw them before it).');
+    for (const t of [same, changed, back]) expect(t).not.toContain("sap_look");
+  });
+  test("an action's whole view starts with the whole-screen line; a diff and a look's view do not", () => {
+    const v = new Views();
+    expect(v.acted("s", view())).toBe(`${WHOLE_SCREEN}\n${view()}`);
+    expect(v.acted("s", view({ type: "AB" }))).toStartWith("CHANGED 1 of 15 lines");
+    expect(v.acted("s", view({ type: "AB" }))).toStartWith("NO CHANGE");
+    expect(v.acted("s", view({ screen: "200" }))).toBe(`${WHOLE_SCREEN}\n${view({ screen: "200" })}`);
+    expect(v.acted("s", view({ screen: "200" }), true)).toBe(`${WHOLE_SCREEN}\n${view({ screen: "200" })}`);
+    expect(new Views().present("s", view())).toBe(view());
+    expect(new Views("full").acted("s", view())).toBe(`${WHOLE_SCREEN}\n${view()}`);
+  });
+  test("a Fiori popup without the page behind it is not called the whole screen, and does not name sap_look", () => {
+    const page = ["FIORI  app", 'PAGE "Orders" (#SalesOrder-manage)', ...Array.from({ length: 12 }, (_, i) => `  Input "F${i}" = ""  #f${i}`)];
+    const v = new Views();
+    v.acted("s", page.join("\n"));
+    const popup = [...page, 'POPUP "Select"', '  Button "OK"  #ok'].join("\n");
+    const a = v.acted("s", popup);
+    expect(a).toContain("the page behind the popup");
+    expect(a).not.toContain(WHOLE_SCREEN);
+    expect(a).not.toContain("sap_look");
   });
 });

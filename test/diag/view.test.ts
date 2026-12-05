@@ -252,7 +252,7 @@ describe("the status bar in the form the server reads", () => {
     const v = diagView(screen("E", "Document 123 does not exist"));
     expect(v.split("\n")[1]).toBe("sbar  status  E: Document 123 does not exist");
     // An answer that holds only what changed, without the status bar: the error is added at its end and on top.
-    const shown = "CHANGED 1 of 9 lines (same screen; sap_look shows all of it):\n~ r2  Order  VBAK-VBELN@20=[123]";
+    const shown = "CHANGED 1 of 9 lines (same screen; every other line is unchanged):\n~ r2  Order  VBAK-VBELN@20=[123]";
     expect(withStatus(shown, v)).toBe(`${shown}\n= sbar  status  E: Document 123 does not exist`);
     expect(statusTop(shown, v)).toBe("STATUS E: Document 123 does not exist  (error: correct the input it names, then Enter)");
     expect(statusTop(shown, diagView(screen("S", "Order saved")))).toBeUndefined();

@@ -78,7 +78,7 @@ only what changed:
 ```
 set wnd[0]/usr/ctxtVBAK-VKORG
 
-CHANGED 1 of 18 lines (same screen; sap_look shows all of it):
+CHANGED 1 of 18 lines (same screen; every other line is unchanged):
 ~ ctxtVBAK-VKORG  field  Sales Organization = "1000"  (edit)
 ```
 

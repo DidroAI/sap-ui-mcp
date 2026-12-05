@@ -183,6 +183,12 @@ change the tools or the view format.
   not read ...`), nothing in it gets an id, and with the focus in it every
   key but Tab and Shift+Tab is judged a write. Web GUI says "Nothing was
   sent to SAP" only when no frame of the page sent a request.
+- Answers: an action's answer no longer sends the agent to look again. The
+  diff header says `every other line is unchanged` and `NO CHANGE` says the
+  screen is `exactly as in your last view`, where both said `sap_look shows
+  it`; an action's answer that gives the whole screen starts with `This is
+  the whole screen.`. The `sap_act` and `sap_look` descriptions, the server
+  instructions and the skills say when a look is worth a call.
 
 ## 0.6.2 (2026-12-04)
 

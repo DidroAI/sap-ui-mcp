@@ -596,10 +596,11 @@ when it applies).
    termination in the status bar, said before the screen.
 4. `code: await sap....;` (one action), or `code:` followed by one line per
    action (a batch): only while recording, or with `SAP_CODE=on`.
-5. An empty line, then the screen: the whole compact view (it starts with
-   `TRANSACTION ...` or the Fiori app's header), or on the same screen
-   `CHANGED n of m lines (same screen; sap_look shows all of it):` followed
-   by `~`, `+`, `-` and `=` lines, or `NO CHANGE on the screen (...)`. A
+5. An empty line, then the screen: `This is the whole screen.` and the
+   whole compact view (it starts with `TRANSACTION ...` or the Fiori app's
+   header), or on the same screen
+   `CHANGED n of m lines (same screen; every other line is unchanged):` followed
+   by `~`, `+`, `-` and `=` lines, or `NO CHANGE on the screen (n lines, exactly as in your last view).`. A
    diff that left out an E, W or A status bar line ends with
    `= sbar  status  <type>: <message>`.
 

@@ -50,15 +50,16 @@ the screen: the next diff is still counted from the last whole view.
 
 ## What an answer holds
 
-`sap_act` answers with a line that says what was done, then the screen.
-When the action left the session on the same screen (same transaction,
+`sap_act` answers with a line that says what was done, then
+`This is the whole screen.` and the screen. When the action left the
+session on the same screen (same transaction,
 program, screen number and windows) and the changes are clearly shorter
 than the screen, the answer holds the changes only:
 
 ```
 set wnd[0]/usr/ctxtVBAK-VKORG
 
-CHANGED 1 of 18 lines (same screen; sap_look shows all of it):
+CHANGED 1 of 18 lines (same screen; every other line is unchanged):
 ~ ctxtVBAK-VKORG  field  Sales Organization = "1000"  (edit)
 ```
 
@@ -69,7 +70,10 @@ CHANGED 1 of 18 lines (same screen; sap_look shows all of it):
 | `-` | a line that is gone |
 | `=` | an unchanged line, for context: the control whose rows follow |
 
-Everything not in the answer is as the agent last saw it.
+Everything not in the answer is as the agent last saw it: the agent acts
+on the answer and does not look again. `sap_look` is for what an answer
+does not hold: more rows or columns of a table, a menu, or an id the
+compact view leaves out.
 
 - A control whose rows changed for the most part (a list that was scrolled)
   is given whole.
