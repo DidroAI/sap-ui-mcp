@@ -336,6 +336,22 @@ describe("a Tab chain", () => {
     expect((await enter(f)).run).toBe(true);
   });
 
+  test("a dropdown chosen with the arrows is left with Tab: Enter after it is judged as after Tab (refused with SAP_WRITE=off)", async () => {
+    // XD01, live 2026-12-06: after the language the Tab went onto "Other communication...", and the Enter pressed it.
+    const kind = el({ kind: "dropdown", name: "ZHDR-KIND", key: "A", valueList: "K", row: 5, col: 20, width: 10 });
+    const f = fakeDriver(screen([main({ elements: [...FIELDS, POST, kind] })]), [
+      { key: "A", value: "Alpha" },
+      { key: "B", value: "Beta" },
+    ]);
+    expect((await enter(f)).run).toBe(true);
+    expect(await f.d.act({ do: "combo", id: "ZHDR-KIND", key: "B" })).toContain('chose B "Beta"');
+    expect(steps(f).at(-1)).toMatchObject({ do: "combo", how: "arrows" });
+    expect((await enter(f)).run).toBe(false);
+    // A field set by a click puts the cursor in it: Enter is plain Enter again.
+    await f.d.act({ do: "set", id: "ZHDR-REF", value: "R" });
+    expect((await enter(f)).run).toBe(true);
+  });
+
   test("refused while a window SAP GUI drew itself is on top: nothing sent", async () => {
     const f = fakeDriver(posting(), [], undefined, { onTop: ["Information"] });
     const err = await f.d.act({ do: "set", id: "ZPOS-KOSTL[1]", value: "1000" }).catch((e: Error) => e.message);

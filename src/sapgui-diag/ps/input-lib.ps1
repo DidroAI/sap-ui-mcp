@@ -595,9 +595,11 @@ function Op-Act($req) {
       [SapScreen]::Key(0x24, $false, $false, $false)
       for ($i = 0; $i -lt [int]$a['index']; $i++) { Start-Sleep -Milliseconds 40; [SapScreen]::Key(0x28, $false, $false, $false) }
       Start-Sleep -Milliseconds 200
-      # The focus leaves it with Tab: an Enter on a dropdown that has the focus stays in SAP GUI.
+      # The focus leaves it with Tab: an Enter on a dropdown that has the focus stays in SAP GUI. On to a field (a caret):
+      # an Enter with the focus on a push button presses it (XD01's "Other communication..." beside the language).
       [SapScreen]::Key(0x09, $false, $false, $false)
       Start-Sleep -Milliseconds 150
+      for ($i = 0; $i -lt 3 -and -not [SapScreen]::HasCaret($top); $i++) { [SapScreen]::Key(0x09, $false, $false, $false); Start-Sleep -Milliseconds 150 }
     } else {
       [SapScreen]::Type([string]$a['value'])
       # The list takes the typed text a moment after the keys: Enter too soon takes the entry before.

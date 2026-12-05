@@ -1313,7 +1313,8 @@ export class DiagDriver implements Driver {
     const tIn = Date.now();
     // More SAP GUI windows for this session than the traffic has: a window SAP GUI draws itself is on top, and a click goes to it.
     this.onTop = main && wins.length > 1 ? (wins[wins.length - 1]?.title ?? "") : undefined;
-    const isTab = (x: Step) => x.do === "vk" && x.vk === VK.TAB;
+    // A dropdown chosen with the arrows (or cleared) is left with Tab too (ps/input-lib.ps1), maybe onto a push button.
+    const isTab = (x: Step) => (x.do === "vk" && x.vk === VK.TAB) || (x.do === "combo" && (x.how === "arrows" || x.how === "clear"));
     // A field reached with Tab under such a window: the Tabs would go to it, and the typing after them too.
     if (this.onTop !== undefined && plan.steps.some(isTab) && plan.steps.some((x) => x.do === "type"))
       throw new ActionError(`Another window is on top of the SAP GUI window${this.onTop ? ` ("${clean(this.onTop)}")` : ""}: this field is reached with Tab, which would go to that window. Nothing was done. Next: see it with sap_screenshot and close it in SAP GUI, then set the field again.`);
