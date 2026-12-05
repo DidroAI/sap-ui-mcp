@@ -258,3 +258,16 @@ describe("after an error, a table column closed in every line on show", () => {
     expect(() => planPlain(s2, a, resolveTarget(s2, a), geo)).not.toThrow("No line of");
   });
 });
+
+describe("a field under the edge of a screen laid out to the window (ME51N)", () => {
+  // P2P-01, 2026-12-05: the tracking number at row 24 of a 20-row window; SAP sent no scroll, the wheel and Enter did
+  // nothing (three turns); collapsing the header brought it up.
+  const keys = [{ vkey: 26, key: "Ctrl+F2", text: "Expand Header", tooltip: "", icon: "", enabled: true }, { vkey: 29, key: "Ctrl+F5", text: "Collapse Header", tooltip: "", icon: "", enabled: true }];
+  const w = win({ title: "Create Purchase Requisition", size: { rows: 20, cols: 118 }, keys, elements: [el({ name: "MEREQ3328-AFNAM", row: 24, col: 20 }), el({ name: "MEREQ3328-BEDNR", row: 24, col: 54 })] } as Partial<DiagWindow>);
+  test("the refusal says to collapse the header, by its key", () => {
+    expect(() => plan(w, { do: "set", id: "MEREQ3328-BEDNR", value: "T1" })).toThrow('Collapse the header ({"do":"key","key":"Ctrl+F5"}): what lies under it moves up; then act on it.');
+  });
+  test("without such a key, the scroll as before", () => {
+    expect(() => plan({ ...w, keys: [] } as DiagWindow, { do: "set", id: "MEREQ3328-BEDNR", value: "T1" })).toThrow('Scroll the screen down ({"do":"scroll","id":"screen","to":"next"})');
+  });
+});

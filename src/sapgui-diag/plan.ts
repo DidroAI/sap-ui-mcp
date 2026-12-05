@@ -1032,6 +1032,10 @@ function belowEdge(w: DiagWindow): boolean {
  * so when it is that already (or the table's first row is itself under the edge), the screen is scrolled instead.
  */
 function edgeRemedy(w: DiagWindow, shown: number, cell?: { table: DiagTable; index: number }, then = "act on it"): string {
+  // A screen SAP lays out to the window that does not scroll (ME51N, ME21N: the wheel and Enter did nothing, three
+  // turns, P2P-01 2026-12-05): its header collapses, and what lies under it moves up.
+  const collapse = !screenScrolls(w) && shown > 0 ? w.keys.find((k) => /^collapse header\b/i.test(clean(k.text)) && k.enabled !== false) : undefined;
+  if (collapse) return ` Collapse the header ({"do":"key","key":"${collapse.key}"}): what lies under it moves up; then ${then}.`;
   const screen = screenScrolls(w) || belowEdge(w) || shown < 0;
   if (cell && shown >= 0) {
     const rows = cell.table.rows.map((r) => r.row);
