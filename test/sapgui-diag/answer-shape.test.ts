@@ -69,7 +69,7 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
 
 describe("DIAG flows: what the answers cost", () => {
   test("no more than measured (characters of every answer of every flow)", () => {
-    // 22,872 when last measured, on the synthetic screens of test/diag/scenarios.ts. A change that adds to the answers
+    // 22,478 when last measured (22,872 before the okcd and f4 marks, the blocked window and folded keys), on the synthetic screens of test/diag/scenarios.ts. A change that adds to the answers
     // raises it: run bun test/dev/diag-tokens.ts --show to see where, and raise the bound only when the text is worth its tokens.
     const total = [...answers.values()].flat().reduce((sum, m) => sum + m.answer.length, 0);
     expect(total).toBeLessThan(23_500);

@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { commandFieldRefusal } from "../../src/core/guard.js";
 import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
+import { assessDiag, greyedRefusal, resolveTarget } from "../../src/sapgui-diag/index.js";
 
 const win = (over: Partial<DiagWindow>): DiagWindow =>
   ({ index: 0, modal: false, title: "Change Thing", program: "ZPROG", dynpro: "0100", guiStatus: "", guiStatusProgram: "", size: { rows: 20, cols: 100 }, menus: [], toolbar: [{ vkey: 11, key: "Ctrl+S", text: "Save", tooltip: "", icon: "", enabled: true }], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
@@ -92,5 +92,28 @@ describe("controls the decoder now reads: a toolbar control's buttons, an HTML p
     expect(rate(open, { do: "dblclick", id: "{N2}" }).risk).toBe("navigate");
     expect(rate(open, { do: "tree", id: "BOX", node: "N2", how: "double" }).risk).toBe("navigate");
     expect(rate(open, { do: "tree", id: "BOX", node: "N2", how: "expand" }).risk).toBe("read");
+  });
+});
+
+describe("compact folds keep every key and button what it was", () => {
+  const key = (vkey: number, k: string, text: string, enabled = true) => ({ vkey, key: k, text, tooltip: "", icon: "", enabled });
+  const keys = [key(3, "F3", "Back"), ...Array.from({ length: 15 }, (_, i) => key(13 + i, `Shift+F${i + 1}`, `Thing ${i + 1}`)), key(37, "Ctrl+Shift+F1", "Post"), key(11, "Ctrl+S", "Save", false)];
+  const b = { kind: "button", name: "%_ZS_%_APP_%-VALU_PUSH", text: "", tooltip: "Multiple selection", row: 1, col: 78, width: 3, input: true, hidden: false, path: [], etype: 0, fcode: "%002" };
+  const s = screen(win({ title: "Thing selection", toolbar: [], keys, elements: [b as never] }));
+  test("a key past the compact view's first 12 is pressed by text or key, and a write stays a write", () => {
+    expect(resolveTarget(s, { do: "press", id: "Post" } as never)).toMatchObject({ kind: "key" });
+    expect(rate(s, { do: "press", id: "Post" }).risk).toBe("commit");
+    expect(rate(s, { do: "key", key: 37 }).risk).toBe("commit");
+  });
+  test("a greyed out key the compact view does not list is still found, and rated a write", () => {
+    expect(resolveTarget(s, { do: "press", id: "Save" } as never)).toMatchObject({ kind: "key", key: { vkey: 11, enabled: false } });
+    expect(rate(s, { do: "press", id: "Save" }).risk).toBe("commit");
+    expect(greyedRefusal(s, { do: "press", id: "Save" } as never, resolveTarget(s, { do: "press", id: "Save" } as never))).toBeString();
+  });
+  test("the multiple selection button by its place is the same button as by its function code", () => {
+    const byPlace = resolveTarget(s, { do: "press", id: "@1,78" } as never);
+    const byCode = resolveTarget(s, { do: "press", id: "{%002}" } as never);
+    expect(byPlace?.kind === "element" && byCode?.kind === "element" && byPlace.element === byCode.element).toBe(true);
+    expect(rate(s, { do: "press", id: "@1,78" }).risk).toBe(rate(s, { do: "press", id: "{%002}" }).risk);
   });
 });

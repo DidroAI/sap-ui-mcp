@@ -64,8 +64,10 @@ export interface DiagViewOptions {
   /**
    * The compact view (default false): a grid's columns by one title, its empty columns by id only; a table
    * control's open columns right of the edge by title only; no keys every screen has, none on SAP Easy
-   * Access; a selection screen's texts as plain text; an icon's quick info as text. The full view and a look
-   * by id keep all of it.
+   * Access, the first 12 of the others, no greyed out keys; a window behind a popup by its title only; a
+   * multiple selection button by its place, without its generated function code; a selection screen's texts
+   * as plain text; an icon's quick info as text; an HTML page's first 400 characters; no picture. The full
+   * view and a look by id keep all of it.
    */
   compact?: boolean;
 }
@@ -79,6 +81,12 @@ const iconText = (s: string): string => s.replace(/@[0-9A-Z]{2}\\Q([^@]*)@/g, "$
 /** Function keys every screen has (Help, Possible Entries, Find, Find Next, Print, New GUI Window, the page keys) and the unnamed ones. */
 const GENERIC_VKEYS = new Set([1, 4, 71, 74, 80, 81, 82, 83, 84, 86]);
 const genericKey = (k: DiagKey): boolean => GENERIC_VKEYS.has(k.vkey) || k.vkey > 86;
+
+/** The most function keys the compact view lists (the others: `sap_look` full). */
+const KEYS_SHOWN = 12;
+
+/** A selection screen's multiple selection button (%_SAUART_%_APP_%-VALU_PUSH, function code %000 or longer). */
+const multipleSelection = (e: DiagElement): boolean => e.kind === "button" && (e.fcode ?? "").startsWith("%") && (/_%_APP_%-VALU_PUSH$/.test(e.name) || one(e.text || e.tooltip || "") === "Multiple selection");
 
 /** A selection screen's text of a parameter or a select option (%_SAUART_%_APP_%-TEXT): a label. */
 const selectionText = (e: DiagElement): boolean => e.kind === "field" && !e.input && e.name.startsWith("%_") && /_%_APP_%-/.test(e.name);
@@ -110,6 +118,9 @@ function elementText(e: DiagElement, compact = false): string {
     case "group":
       return e.text ? `-- ${one(e.text)} --` : "";
     case "button":
+      // Compact: a selection screen's multiple selection button by its place (@row,col names it), without its
+      // generated function code (%00212000001154945 on COOIS).
+      if (compact && multipleSelection(e)) return `<${one(e.text || e.tooltip || "Multiple selection")}>${at}${e.input ? "" : ` ${GREYED}`}`;
       // A push button that takes no input is one SAP greys out.
       return `<${one(e.text || e.tooltip || e.name)}>${e.fcode ? `{${e.fcode}}` : ""}${at}${e.input ? "" : ` ${GREYED}`}`;
     case "checkbox":
@@ -340,11 +351,15 @@ function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>):
       const toolbar = w.toolbar.filter((k) => k.enabled);
       const onToolbar = new Set(toolbar.map((k) => k.vkey));
       const keys = w.keys.filter((k) => k.enabled && !onToolbar.has(k.vkey) && !(o.compact && genericKey(k)));
-      if (keys.length) out.push(`keys: ${keys.map(keyText).join(" | ")}`);
+      // Compact: the first keys only (by key number: F-keys first, Ctrl+Shift last); every key is still pressed by key or text.
+      const shown = o.compact && keys.length > KEYS_SHOWN ? keys.slice(0, KEYS_SHOWN) : keys;
+      if (shown.length) out.push(`keys: ${shown.map(keyText).join(" | ")}`);
+      if (shown.length < keys.length) out.push(`(${keys.length - shown.length} more keys: sap_look full=true lists them)`);
       if (toolbar.length) out.push(`toolbar: ${toolbar.map(keyText).join(" | ")}`);
-      // Greyed out: on the screen, and taking no click. Said, so that "not here" and "not now" differ.
+      // Greyed out: on the screen, and taking no click. Said, so that "not here" and "not now" differ; in the full view
+      // only (pressing one is refused with that reason).
       const offered = new Set([...toolbar, ...keys].map((k) => k.vkey));
-      const grey = [...w.toolbar, ...w.keys].filter((k, i, all) => !k.enabled && !offered.has(k.vkey) && (k.text || k.tooltip) && all.findIndex((x) => x.vkey === k.vkey) === i);
+      const grey = o.compact ? [] : [...w.toolbar, ...w.keys].filter((k, i, all) => !k.enabled && !offered.has(k.vkey) && (k.text || k.tooltip) && all.findIndex((x) => x.vkey === k.vkey) === i);
       if (grey.length) out.push(`greyed out (SAP does not offer it on this screen): ${grey.map(keyText).join(" | ")}`);
     } else out.push("(behind the popup: its keys and toolbar are left out)");
   }

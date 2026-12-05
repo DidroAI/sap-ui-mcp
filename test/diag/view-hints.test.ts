@@ -68,3 +68,29 @@ describe("a window behind a popup", () => {
     expect(diagView(screen(win({ title: "Empty" }), help), { compact: true })).not.toContain("blocked");
   });
 });
+
+describe("compact folds: keys, greyed out keys, multiple selection buttons", () => {
+  const key = (vkey: number, k: string, text: string, enabled = true) => ({ vkey, key: k, text, tooltip: "", icon: "", enabled });
+  const many = Array.from({ length: 15 }, (_, i) => key(13 + i, `Shift+F${i + 1}`, `Thing ${i + 1}`));
+  const s = screen(win({ keys: [key(3, "F3", "Back"), ...many, key(11, "Ctrl+S", "Save", false)] }));
+  test("the first 12 keys, then how many more and where they are", () => {
+    const lines = diagView(s, { compact: true }).split("\n");
+    const keys = lines.find((l) => l.startsWith("keys: ")) ?? "";
+    expect(keys.split(" | ")).toHaveLength(12);
+    expect(keys).toStartWith("keys: Back (F3) | Thing 1 (Shift+F1)");
+    expect(lines).toContain("(4 more keys: sap_look full=true lists them)");
+  });
+  test("the full view lists every key, and what SAP greys out; the compact view leaves greyed out keys to the refusal", () => {
+    const full = diagView(s);
+    expect(full).toContain("Thing 15 (Shift+F15)");
+    expect(full).toContain("greyed out (SAP does not offer it on this screen): Save (Ctrl+S)");
+    expect(diagView(s, { compact: true })).not.toContain("greyed out");
+  });
+  test("a multiple selection button by its place in the compact view, with its function code in the full view", () => {
+    const b = { kind: "button", name: "%_ZS_%_APP_%-VALU_PUSH", text: "", tooltip: "Multiple selection", row: 1, col: 78, width: 3, input: true, hidden: false, path: [], etype: 0, fcode: "%00212000001154945" } as DiagElement;
+    expect(diagView(screen(win({ elements: [b] })), { compact: true })).toContain("r1  <Multiple selection>@78");
+    expect(diagView(screen(win({ elements: [b] })))).toContain("r1  <Multiple selection>{%00212000001154945}@78");
+    // Another button keeps its function code.
+    expect(diagView(screen(win({ elements: [{ ...b, name: "ZB", tooltip: "", text: "Go", fcode: "ZGO" }] })), { compact: true })).toContain("<Go>{ZGO}@78");
+  });
+});

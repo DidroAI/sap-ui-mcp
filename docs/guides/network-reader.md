@@ -417,7 +417,11 @@ logon go on.
 - **The compact view leaves things out** that the full view (`full`) and a
   look by id keep: a grid's other column titles and the ids of its empty
   columns, the SAP names of a table's open columns right of its edge, the
-  function keys every screen has, and all keys on SAP Easy Access.
+  function keys every screen has, all keys on SAP Easy Access, the keys
+  after the first 12 (a line says how many), what SAP greys out (pressing
+  it is refused with that reason), and a selection screen's generated
+  function code of a multiple selection button (`<Multiple selection>@78`:
+  the button is pressed by its place, `@row,col`).
 - **Popups SAP GUI draws itself** (some termination messages) are not in
   the traffic: an action refused with "a popup is open" says so; close it
   with Enter.
