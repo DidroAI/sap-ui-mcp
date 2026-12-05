@@ -2,8 +2,8 @@
  * DIAG tasks as agents run them, end to end and without SAP, for the token
  * probe (test/dev/diag-tokens.ts) and the answer-shape tests
  * (answer-shape.test.ts). The real decoder (src/diag) reads the screens of
- * the DIAG fixtures (test/fixtures/diag, cut from a capture) and synthetic
- * screens; the real traffic tracker, driver and MCP server answer an
+ * synthetic traffic (test/diag/scenarios.ts), and some screens are given as
+ * the decoder would; the real traffic tracker, driver and MCP server answer an
  * in-memory client. Only the network and SAP GUI's input host are fake: the
  * host takes every input, and an input that makes SAP GUI send a request
  * (okcode, key, a click on a button, double-click, press) gets SAP's next
@@ -13,7 +13,6 @@
  * benchmark transcripts), with the facts its answers must carry: status bar
  * messages, rows, the screen's identity, refusals.
  */
-import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
@@ -25,13 +24,13 @@ import { DiagDriver } from "../../src/sapgui-diag/index.js";
 import { Traffic } from "../../src/sapgui-diag/traffic.js";
 import { createServer } from "../../src/server.js";
 import { idItem, message, windowStart } from "../diag/build.js";
+import { type Chunk, orderChange, orderItems, orderSearch, purchaseOrder, startMenu, stockSelection, stockTree } from "../diag/scenarios.js";
 import { cell, screen as screenOf, win } from "./fake-driver.js";
 
-export type Chunk = { dir: 0 | 1; bytes: Buffer };
+export type { Chunk };
 
-/** A fixture's chunks, cut into SAP's steps: each step ends with the chunk that completed a screen. */
-export function sapSteps(name: string): Chunk[][] {
-  const buf = readFileSync(new URL(`../fixtures/diag/${name}`, import.meta.url));
+/** A scenario's chunks, cut into SAP's steps: each step ends with the chunk that completed a screen. */
+export function sapSteps(chunks: Chunk[]): Chunk[][] {
   const probe = new DiagDecoder();
   let done = false;
   probe.onScreen = () => {
@@ -39,11 +38,7 @@ export function sapSteps(name: string): Chunk[][] {
   };
   const steps: Chunk[][] = [];
   let step: Chunk[] = [];
-  for (let off = 0; off < buf.length; ) {
-    const dir = buf[off] as 0 | 1;
-    const len = buf.readUInt32LE(off + 9);
-    const bytes = buf.subarray(off + 13, off + 13 + len);
-    off += 13 + len;
+  for (const { dir, bytes } of chunks) {
     step.push({ dir, bytes });
     probe.push(dir, bytes);
     if (done) {
@@ -58,7 +53,7 @@ export function sapSteps(name: string): Chunk[][] {
 /** What SAP GUI sends when the user's input makes a request (Enter, a key, a function code). */
 const request = (mode: number) => message([windowStart(), idItem(0x04, 0x09, "100")], { mode, info: 0 });
 
-/** One step of SAP: the fixture's bytes that bring a screen, or a synthetic screen as the decoder would give it. */
+/** One step of SAP: the bytes that bring a screen, or a synthetic screen as the decoder would give it. */
 export type SapStep = Chunk[] | DiagScreen;
 
 /**
@@ -183,42 +178,42 @@ export function fb50(o: { items?: number; popup?: boolean } = {}): DiagScreen {
   return { ...s, session: { system: "XYZ", client: "100", user: "TESTER", language: "E", tcode: "FB50" } } as DiagScreen;
 }
 
-const va03 = sapSteps("va03-error.bin");
+const va03 = sapSteps(orderSearch());
 export const FLOWS: Flow[] = [
   {
     name: "va03-lookup",
     task: "VA03: a mistyped order (error), then the right one; sold-to, net value and the items' net values",
     write: "off",
-    start: sapSteps("easy-access.bin"),
-    sap: [va03[0] as Chunk[], va03[1] as Chunk[], ...sapSteps("va03-items.bin")],
+    start: sapSteps(startMenu()),
+    sap: [va03[0] as Chunk[], va03[1] as Chunk[], ...sapSteps(orderItems())],
     calls: [
       { phase: "read", tool: "sap_look", args: {} },
-      { phase: "input", tool: "sap_act", args: { actions: [{ do: "okcode", value: "/nVA03" }, { do: "set", id: "VBAK-VBELN", value: "50455045" }, { do: "key", key: 0 }] } },
-      { phase: "input", tool: "sap_act", args: { actions: [{ do: "set", id: "VBAK-VBELN", value: "5045" }, { do: "key", key: 0 }] } },
+      { phase: "input", tool: "sap_act", args: { actions: [{ do: "okcode", value: "/nVA03" }, { do: "set", id: "VBAK-VBELN", value: "98765432" }, { do: "key", key: 0 }] } },
+      { phase: "input", tool: "sap_act", args: { actions: [{ do: "set", id: "VBAK-VBELN", value: "4711" }, { do: "key", key: 0 }] } },
       { phase: "read", tool: "sap_look", args: { id: "TCTRL_U_ERF_AUFTRAG", cols: "VBAP-POSNR,VBAP-NETWR" } },
       { phase: "settle", tool: "sap_look", args: {} },
     ],
     facts: [
       [1, "SAP Easy Access"],
-      [2, "E: SD document 50455045 is not in the database"],
+      [2, "E: Sales document 98765432 is not in the database"],
       [2, "VBAK-VBELN"],
-      [3, "Display Rush Order 5045: Overview"],
-      [3, 'KUAGV-KUNNR@17="1000"'],
-      [3, "2.880.000,00"],
-      [3, "DEM"],
+      [3, "Display Standard Order 4711: Overview"],
+      [3, 'KUAGV-KUNNR@17="CUST-01"'],
+      [3, "4.596.000,00"],
+      [3, "EUR"],
       [3, "S: Consider the subsequent documents"],
-      [3, "Net value=2.750.000,00"],
-      [3, "Net value=130.000,00"],
-      [4, "2.750.000,00"],
-      [4, "130.000,00"],
-      [5, "Display Rush Order 5045: Overview"],
+      [3, "Net value=4.500.000,00"],
+      [3, "Net value=96.000,00"],
+      [4, "4.500.000,00"],
+      [4, "96.000,00"],
+      [5, "Display Standard Order 4711: Overview"],
     ],
   },
   {
     name: "va02-save-refused",
     task: "VA02 with SAP_WRITE=off: change the PO number, Save is refused twice, Back",
     write: "off",
-    start: sapSteps("va02-scrolled.bin"),
+    start: sapSteps(orderChange()),
     sap: [],
     calls: [
       { phase: "read", tool: "sap_look", args: {} },
@@ -226,8 +221,8 @@ export const FLOWS: Flow[] = [
       { phase: "input", tool: "sap_act", args: { action: { do: "key", key: 11 } } },
     ],
     facts: [
-      [1, "Change Rush Order 5045: Overview"],
-      [1, "Item=20"],
+      [1, "Change Standard Order 4711: Overview"],
+      [1, "Item=[20]"],
       [2, "Ran 1 of 2"],
       [2, "refused"],
       [2, "SAP_WRITE"],
@@ -239,7 +234,7 @@ export const FLOWS: Flow[] = [
     name: "me23n-items",
     task: "ME23N (a second session of the logon): which session, the PO's header and items",
     write: "off",
-    start: sapSteps("me23n-items.bin"),
+    start: sapSteps(purchaseOrder()),
     sap: [],
     calls: [
       { phase: "discovery", tool: "sap_sessions", args: {} },
@@ -248,22 +243,22 @@ export const FLOWS: Flow[] = [
     ],
     facts: [
       [1, "ME23N"],
-      [2, "Standard PO 4500019825"],
-      [2, "Material=100-100"],
-      [2, "Net Price=195,38"],
-      [2, "Best Run Germany"],
-      [3, "100-100"],
+      [2, "Standard PO 4500000001"],
+      [2, "Material=GADGET-1"],
+      [2, "Net Price=210,50"],
+      [2, "Sample Purchasing Org"],
+      [3, "GADGET-1"],
     ],
   },
   {
     name: "mb52-select",
     task: "MB52 selection screen: fill material and plant, Execute (SAP stays on the screen)",
     write: "off",
-    start: sapSteps("mb52-radio.bin"),
+    start: sapSteps(stockSelection()),
     sap: [],
     calls: [
       { phase: "read", tool: "sap_look", args: {} },
-      { phase: "input", tool: "sap_act", args: { actions: [{ do: "set", id: "MATNR-LOW", value: "M-02" }, { do: "set", id: "WERKS-LOW", value: "1000" }, { do: "key", key: 8 }] } },
+      { phase: "input", tool: "sap_act", args: { actions: [{ do: "set", id: "MATNR-LOW", value: "GADGET-1" }, { do: "set", id: "WERKS-LOW", value: "1000" }, { do: "key", key: 8 }] } },
       { phase: "settle", tool: "sap_look", args: {} },
     ],
     facts: [
@@ -277,7 +272,7 @@ export const FLOWS: Flow[] = [
     name: "mmbe-tree",
     task: "MMBE stock overview: the stock tree, then its nodes",
     write: "off",
-    start: sapSteps("mmbe-tree.bin"),
+    start: sapSteps(stockTree()),
     sap: [],
     calls: [
       { phase: "read", tool: "sap_look", args: {} },
@@ -285,9 +280,9 @@ export const FLOWS: Flow[] = [
     ],
     facts: [
       [1, "Stock Overview: Basic List"],
-      [1, "Unrestricted use=40,000"],
-      [1, "Materiallager"],
-      [2, "Full | Unrestricted use=40,000"],
+      [1, "Unrestricted use=120,000"],
+      [1, "Main Store"],
+      [2, "Full | Unrestricted use=120,000"],
     ],
   },
   {

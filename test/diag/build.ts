@@ -126,8 +126,18 @@ export const elem = {
     return element(115, row, col, disabled ? PROTECTED : 0, cat([padded.length, 1], u16(19 + padded.length + 1), u16(19), padded, [0], `=${fcode}`, [0, 0]));
   },
   check: (row: number, col: number, text: string, checked: boolean, readOnly = false): Buffer => element(128, row, col, readOnly ? PROTECTED : 0, cat([checked ? 0x58 : 0x20], u16(text.length), [0, 0, 0, 0, 0], u16(text.length), text)),
+  /** A radio button; with `fcode`, choosing it sends a request: the code's length at bytes 5 and 7, the text after "=CODE". */
+  radio: (row: number, col: number, text: string, checked: boolean, fcode = ""): Buffer => {
+    const code = fcode ? `=${fcode}` : "";
+    const raw = `${code}${text}`;
+    return element(129, row, col, 0, cat([checked ? 0x58 : 0x20], u16(text.length), [0, 0, code.length, 0, code.length], u16(raw.length), raw));
+  },
   frame: (row: number, col: number, rows: number, cols: number, text: string): Buffer => element(127, row, col, PROTECTED, cat(u16(rows), u16(cols), text)),
-  dropdown: (row: number, col: number, key: string, list = "0123456789ABCDEF0123456789ABCDEF"): Buffer => element(126, row, col, 0, cat([1, 0, 0, 0, 0x20, 0, 0x20, 0, 0, 0x20, 0, 2, 0, 2, 0x15, 0, 2], list, key)),
+  /** A dropdown; with `fcode`, choosing an entry sends a request: the code's length at byte 7, "=CODE" between the list's id and the key. */
+  dropdown: (row: number, col: number, key: string, list = "0123456789ABCDEF0123456789ABCDEF", fcode = ""): Buffer => {
+    const code = fcode ? `=${fcode}` : "";
+    return element(126, row, col, 0, cat([1, 0, 0, 0, 0x20, 0, 0x20, code.length, 0, 0x20, 0, 2, 0, 2, 0x15, 0, 2], list, code, key));
+  },
   tab: (index: number, text: string, id: string, active = false): Buffer => {
     const padded = text.padEnd(20);
     const fcodeAt = 22 + padded.length + 1;
@@ -183,9 +193,10 @@ export function tableControl(o: { program: string; name: string; title: string; 
   head.writeUInt16BE(n, 25);
   head.writeUInt16BE(flagsAt + 4, 27);
   head.writeUInt16BE(widthsAt, 29);
-  head.writeUInt16BE(titleAt, 48);
+  // A table without a title (title ""): 0 at 48 and 52, as SAP sends it.
+  head.writeUInt16BE(o.title ? titleAt : 0, 48);
   head.writeUInt16BE(titlesAt, 50);
-  head.writeUInt16BE(60, 52);
+  head.writeUInt16BE(o.title ? 60 : 0, 52);
   const order = o.order ?? o.columns.map((_, i) => i + 1);
   const body = cat(head, o.program.padEnd(40), o.name.padEnd(30), [0], Buffer.concat(order.map(u16)), Buffer.alloc(2 * (n + 2), 0x51), Buffer.concat(o.columns.map((c) => u16(c.width))), [o.title.length], o.title.padEnd(60), [0], Buffer.concat(o.columns.map((c) => cat(c.title, [0]))));
   body.writeUInt16BE(body.length, 0);

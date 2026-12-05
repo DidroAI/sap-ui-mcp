@@ -31,8 +31,7 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
   the assess functions or `decide`.
 - Errors the agent reads say what was wrong and what to do instead.
 - Tool descriptions and answers are read by models on every call: keep them short.
-- Never commit SAP passwords, system names of real customers, or captures.
-  The one exception: the DIAG capture frames in `test/fixtures/diag`, from
-  SAP's CAL/IDES trial system, with no logon. Captures of any other system
-  are never committed.
+- Never commit SAP passwords, system names of real customers, or captures
+  of any system. DIAG tests run on synthetic traffic written with
+  `test/diag/build.ts` (whole screens: `test/diag/scenarios.ts`).
 - New dependencies: an exact version, published at least seven days ago (`bunfig.toml`).

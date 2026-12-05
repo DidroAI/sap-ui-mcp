@@ -11,10 +11,9 @@ Security issues go through [SECURITY.md](SECURITY.md), not public issues.
 Screens, recordings, DIAG captures and logs from a real system hold your
 company's data, and DIAG captures can hold a logon. Before you paste a
 view or attach a file, replace names, numbers, texts, host names and user
-names with made-up ones. Test fixtures in this repository are synthetic,
-and must stay so, with one exception: the DIAG capture frames in
-`test/fixtures/diag` come from SAP's CAL/IDES trial system and hold no
-logon. Captures of any other system are never committed.
+names with made-up ones. Captures of any system are never committed: the
+DIAG tests run on synthetic traffic written with `test/diag/build.ts`
+(whole screens: `test/diag/scenarios.ts`).
 
 ## Set up
 
