@@ -10,7 +10,9 @@ wnd[0]/tbar[0]/btn[15]  button  Exit   (Shift+F3)
 wnd[0]/tbar[0]/btn[12]  button  Cancel   (F12)
 wnd[0]/usr/subSUBSCREEN_HEADER:SAPMV45A:4021/txtVBAK-VBELN  field  Standard Order = "4711"  (read-only)
 wnd[0]/usr/subSUBSCREEN_HEADER:SAPMV45A:4021/btnBT_HEAD  button  Display document header details
-wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01  tab  Sales
+wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01  tab  Sales (selected)
+wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\02  tab  Item overview
+wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\03  tab  Ordering party
 wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01/ssubSUBSCREEN_BODY:SAPMV45A:4400/chkVBAK-AUTLF  checkbox  [x] Complete dlv.  (read-only)
 wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01/ssubSUBSCREEN_BODY:SAPMV45A:4400/radRV45A-DEMO1  radio  [ ] Gross  (read-only)
 wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01/ssubSUBSCREEN_BODY:SAPMV45A:4400/radRV45A-DEMO2  radio  [x] Net  (read-only)
@@ -28,7 +30,5 @@ wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01/ssubSUBSCREEN_BODY:SAPMV45A:4400/
 wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01/ssubSUBSCREEN_BODY:SAPMV45A:4400/tblSAPMV45ATCTRL_U_ERF_AUFTRAG/ctxtRV45A-MABNR[1,2]  field   = ""  (read-only)
 wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01/ssubSUBSCREEN_BODY:SAPMV45A:4400/tblSAPMV45ATCTRL_U_ERF_AUFTRAG/txtRV45A-KWMENG[2,2]  field   = ""  (read-only)
 wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\01/ssubSUBSCREEN_BODY:SAPMV45A:4400/tblSAPMV45ATCTRL_U_ERF_AUFTRAG/chkVBAP-ABGRU[3,2]  checkbox  [ ] Rejected  (read-only)
-wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\02  tab  Item overview
-wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\03  tab  Ordering party
 wnd[0]/sbar  status  S: Standard Order 4711 is displayed
 wnd[0]/sbar/pane[0]  statuspane  Standard Order 4711 is displayed

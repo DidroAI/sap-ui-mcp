@@ -473,6 +473,11 @@ function Walk($o, $list) {
       }
     }
   }
+  elseif ($t -eq 'GuiTabStrip') {
+    # The open tab: the view marks it. Its children (the tabs) are walked below.
+    $st = T $o 'SelectedTab'
+    if ($null -ne $st) { $sid = [string](T $st 'Id'); if ($sid) { $n.selectedTab = Rel $sid } }
+  }
   elseif ($SKIP.ContainsKey($t)) { }
   elseif ($t -eq 'GuiTextField' -or $t -eq 'GuiCTextField' -or $t -eq 'GuiPasswordField') {
     # A password field's content is never read.

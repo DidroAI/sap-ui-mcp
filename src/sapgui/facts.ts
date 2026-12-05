@@ -30,6 +30,8 @@ export interface Control {
   columns?: string[];
   /** User area that scrolls (a classic list): its vertical scrollbar. */
   scroll?: { position: number; maximum: number; pageSize: number };
+  /** Tab strip: the id of its open tab (GuiTabStrip.SelectedTab), when SAP GUI gives it. */
+  selectedTab?: string;
   /** Menu bar: the menus' names. */
   menus?: string[];
   /** GuiShell: GridView, Tree, TextEdit, Toolbar, AbapEditor, HTMLViewer, ... */

@@ -122,7 +122,8 @@ export function controlLines(c: Control): string[] {
     return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}${state}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
   }
   if (t === "GuiButton") return [`${id}  button  ${text || tip}${text && tip && tip !== text ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}`];
-  if (t === "GuiTab") return [`${id}  tab  ${text}`];
+  // A tab that shows an icon only is named by its tooltip; forTabs marks the open one.
+  if (t === "GuiTab") return [`${id}  tab  ${text || tip}${c.selected ? " (selected)" : ""}`];
   if (t === "GuiStatusbar") {
     const type = esc(c.messageType);
     return text ? [`${id}  status  ${type ? `${type}: ` : ""}${text}`] : [];
@@ -217,11 +218,52 @@ export function forAgent(s: Screen): Screen {
   };
 }
 
+/** The tab strip a tab belongs to: its parent's id. */
+const parentOf = (id: string) => id.slice(0, id.lastIndexOf("/"));
+
+/**
+ * A window's controls with each tab strip's tabs together, the open one
+ * marked `selected`. SAP GUI walks a strip's tabs in order and the open tab's
+ * body under it, so the tabs after the open one came after its body (SU01: 2
+ * tabs, the body, 9 tabs). The open tab is the one the host names
+ * (GuiTabStrip.SelectedTab), else the one that has controls under it: SAP GUI
+ * holds the body of the open tab only (every strip of the 130 screens of the
+ * fidelity audit, 2026-12-04). Copies: the screen read stays as it was.
+ */
+function forTabs(controls: Control[]): Control[] {
+  const strips = new Map<string, Control[]>();
+  for (const c of controls) {
+    if (c.type !== "GuiTab") continue;
+    const strip = parentOf(c.id);
+    strips.set(strip, [...(strips.get(strip) ?? []), c]);
+  }
+  if (!strips.size) return controls;
+  const named = new Map(controls.filter((c) => c.type === "GuiTabStrip" && c.selectedTab).map((c) => [c.id, c.selectedTab]));
+  const open = new Map<string, string | undefined>();
+  for (const [strip, tabs] of strips) {
+    const said = named.get(strip);
+    open.set(strip, said && tabs.some((t) => t.id === said) ? said : tabs.find((t) => t.selected || controls.some((x) => x.id.startsWith(`${t.id}/`)))?.id);
+  }
+  const out: Control[] = [];
+  const done = new Set<string>();
+  for (const c of controls) {
+    if (c.type !== "GuiTab") {
+      out.push(c);
+      continue;
+    }
+    const strip = parentOf(c.id);
+    if (done.has(strip)) continue;
+    done.add(strip);
+    for (const t of strips.get(strip) ?? []) out.push({ ...t, selected: t.id === open.get(strip) });
+  }
+  return out;
+}
+
 export function fullView(s: Screen): string {
   const out = [`TRANSACTION ${s.transaction}  PROGRAM ${s.program}  SCREEN ${s.screen}`];
   for (const w of s.windows) {
     out.push(`WINDOW ${w.id}  "${esc(w.title)}"`);
-    for (const c of w.controls) out.push(...controlLines(c));
+    for (const c of forTabs(w.controls)) out.push(...controlLines(c));
   }
   return out.join("\n");
 }

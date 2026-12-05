@@ -4,6 +4,8 @@
  * screens are synthetic: invented ids, texts and values.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { compact } from "../../src/core/compact.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
@@ -80,5 +82,66 @@ describe("greyed out", () => {
     expect(s).toEqual(screen());
     expect(before[0]).toEqual(["press", "wnd[0]/tbar[0]/btn[11]", "commit", false]);
     expect(before[1]).toEqual(["press", "wnd[0]/tbar[1]/btn[14]", "commit", false]);
+  });
+});
+
+/** The host's source: it runs on Windows only (test/sapgui/e2e.mjs drives it there against the fake SAP GUI). */
+const hostLib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+const walk = hostLib.slice(hostLib.indexOf("function Walk("), hostLib.indexOf("function Op-Screen("));
+
+describe("tabs", () => {
+  const S = "wnd[0]/usr/tabsSTRIP";
+  // As SAP GUI walks it: the tabs in order, the open tab's body right under that tab.
+  const screen = (selectedTab?: string): Screen =>
+    one([
+      c(S, "GuiTabStrip", selectedTab ? { selectedTab } : {}),
+      c(`${S}/tabpA`, "GuiTab", { text: "Header", tip: "" }),
+      c(`${S}/tabpB`, "GuiTab", { text: "Address", tip: "" }),
+      c(`${S}/tabpB/ssubBODY`, "GuiScrollContainer"),
+      c(`${S}/tabpB/ssubBODY/ctxtZADR-CITY`, "GuiCTextField", { text: "Springfield", label: "City", changeable: true }),
+      c(`${S}/tabpC`, "GuiTab", { text: "", tip: "Overview" }),
+      c(`${S}/tabpD`, "GuiTab", { text: "Roles", tip: "" }),
+      c("wnd[0]/usr/btnAFTER", "GuiButton", { text: "Check", tip: "", changeable: true }),
+    ]);
+
+  test("the tabs of a strip are together, the open one marked, its body after them", () => {
+    const full = fullView(screen());
+    expect(full).toContain(
+      [
+        `${S}/tabpA  tab  Header`,
+        `${S}/tabpB  tab  Address (selected)`,
+        `${S}/tabpC  tab  Overview`,
+        `${S}/tabpD  tab  Roles`,
+        `${S}/tabpB/ssubBODY/ctxtZADR-CITY  field  City = "Springfield"  (edit)`,
+        "wnd[0]/usr/btnAFTER  button  Check",
+      ].join("\n"),
+    );
+    expect(compact(fullView(forAgent(screen())))).toContain("tabpB  tab  Address (selected)\ntabpC  tab  Overview\ntabpD  tab  Roles\nctxtZADR-CITY");
+  });
+
+  test("the open tab the host names wins; a name that is no tab of the strip is not used", () => {
+    expect(fullView(screen(`${S}/tabpD`))).toContain(`${S}/tabpB  tab  Address\n${S}/tabpC  tab  Overview\n${S}/tabpD  tab  Roles (selected)`);
+    expect(fullView(screen("wnd[0]/usr/tabsOTHER/tabpX"))).toContain(`${S}/tabpB  tab  Address (selected)`);
+  });
+
+  test("a tab with no text is named by its tooltip", () => {
+    expect(fullView(screen())).toContain(`${S}/tabpC  tab  Overview`);
+  });
+
+  test("the screen read is not changed, and selecting a tab is rated as before", () => {
+    const s = screen();
+    const actions: Action[] = [{ do: "select", id: `${S}/tabpD` }, { do: "select", id: `${S}/tabpB` }, { do: "key", key: 11 }];
+    const before = verdicts(s, actions);
+    compact(fullView(forAgent(s)));
+    expect(s).toEqual(screen());
+    expect(verdicts(s, actions)).toEqual(before);
+    expect(before[2]?.slice(2)).toEqual(["commit", false]);
+  });
+
+  test("the host reads a strip's open tab (GuiTabStrip.SelectedTab) and still walks its tabs", () => {
+    const strip = walk.slice(walk.indexOf("elseif ($t -eq 'GuiTabStrip')"), walk.indexOf("elseif ($SKIP.ContainsKey($t))"));
+    expect(strip).toContain("$st = T $o 'SelectedTab'");
+    expect(strip).toContain("$n.selectedTab = Rel $sid");
+    expect(strip).not.toContain("return");
   });
 });

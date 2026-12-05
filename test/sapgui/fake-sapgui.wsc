@@ -51,6 +51,8 @@ function control(node, ses, index) {
     var kids = [];
     for (k = 0; k < node.kids.length; k++) kids.push(control(node.kids[k], ses, index));
     o.Children = coll(kids);
+    // SAP GUI holds the body of the open tab only: that tab is the strip's SelectedTab.
+    if (o.Type == "GuiTabStrip") for (k = 0; k < kids.length; k++) if (kids[k].Children.Count) { o.SelectedTab = kids[k]; break; }
   }
   var say = function (what) { ses.say(what + " " + o.Id.substr(ses.Id.length + 1)); };
   o.Press = function () { say("Press"); };

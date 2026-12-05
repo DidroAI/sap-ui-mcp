@@ -73,6 +73,7 @@ if (real) {
   check("sap_look, compact", r.text.includes("row 1: Item=20; Material=M-02; Order Quantity=1; Rej [x]"), `${r.ms} ms`);
   r = await call("sap_look", { full: true });
   check("sap_look, full", r.text.includes("tblSAPMV45ATCTRL_U_ERF_AUFTRAG/txtVBAP-POSNR[0,0]  field   = \"10\"  (read-only)"), `${r.ms} ms`);
+  check("sap_look, full: the open tab is marked", r.text.includes("tabpT\\01  tab  Sales (selected)\nwnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\02  tab  Item overview\n"));
   const times = [];
   for (let i = 0; i < 5; i++) times.push((await call("sap_look", { session: "VA05" })).ms);
   check("sap_look, host warm (ALV list, 50 rows)", true, `${times.join(", ")} ms`);
