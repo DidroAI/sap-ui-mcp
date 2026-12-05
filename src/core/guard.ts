@@ -368,3 +368,13 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
 export function mayDestroy(policy: Policy): boolean {
   return policy.write === "on" || policy.allowLogoff === true;
 }
+
+/**
+ * The action as the guard judged it: with the id its control was read as
+ * (`Assessment.resolved`) when the action's id named that control only
+ * nearly. Every caller of `decide` acts with this, so the control acted on
+ * is the one judged.
+ */
+export function asJudged<A extends Action>(action: A, assessment: Assessment): A {
+  return assessment.resolved && assessment.resolved !== action.id ? { ...action, id: assessment.resolved } : action;
+}

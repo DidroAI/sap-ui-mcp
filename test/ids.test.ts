@@ -1,6 +1,6 @@
 import { resolveIn } from "../src/webgui/screen.js";
 import { describe, expect, test } from "bun:test";
-import { names, resolveId, severalText, shortIds } from "../src/core/ids.js";
+import { closestIds, closestText, names, nearMiss, resolveId, severalText, shortIds } from "../src/core/ids.js";
 
 // Synthetic ids, in the shape SAP GUI scripting gives them.
 const TREE = "wnd[0]/usr/tabsZ_TABSTRIP*/tabpT\\08/ssubBODY:ZPROG:4152/subTEXT:ZLIB:2100/cntlSPLITTER/shellcont/shellcont/shell/shellcont[0]/shell";
@@ -113,8 +113,8 @@ describe("resolveId: which control an id means", () => {
     expect(resolveId(ids, "ctxtZITM-MATNR[1,7]")).toEqual({ none: true });
     expect(resolveId(ids, "ctxtZITM-WERKS[4,0]")).toEqual({ none: true });
     expect(resolveId(ids, "tblZPROGTC_ITEMS[2,0]")).toEqual({ none: true });
-    // Two candidates are never guessed among.
-    expect(resolveId([...ids, "wnd[0]/usr/subX/ctxtLIKP-VBELN"], "likp-vbeln")).toEqual({ none: true });
+    // Two candidates are never guessed among: the action is refused with them.
+    expect(resolveId([...ids, "wnd[0]/usr/subX/ctxtLIKP-VBELN"], "likp-vbeln")).toEqual({ several: ["wnd[0]/usr/ctxtLIKP-VBELN", "wnd[0]/usr/subX/ctxtLIKP-VBELN"] });
     // An id of a window stays in that window.
     expect(resolveId(ids, "wnd[1]/usr/ctxtlikp-vbeln")).toEqual({ none: true });
   });
@@ -130,5 +130,62 @@ describe("Web GUI: a shell is named by its container", () => {
   test('"cntlGRID1/shell" on a screen without that grid names nothing, not the other shell (live 2026-11-23)', () => {
     expect(resolveIn(view, "cntlGRID1/shell")).toBe("cntlGRID1/shell");
     expect(resolveIn(view, "cntlIMAGE_CONTAINER/shell")).toBe("wnd[0]/usr/cntlIMAGE_CONTAINER/shellcont/shell");
+  });
+});
+
+describe("ids written nearly right (SAP-56): one control or none", () => {
+  const SEL = [
+    "wnd[0]/usr/txt%_MS_MATNR_%_APP_%-TEXT",
+    "wnd[0]/usr/ctxtMS_MATNR-LOW",
+    "wnd[0]/usr/ctxtMS_MATNR-HIGH",
+    "wnd[0]/usr/lblRF05L-BELNR",
+    "wnd[0]/usr/txtRF05L-BELNR",
+    "wnd[0]/usr/txtGP_GJAHR",
+    "wnd[0]/usr/ctxtONLY-HIGH",
+    "wnd[0]/usr/btnBT_SAVE",
+    "wnd[0]/usr/lblZLABEL",
+    "wnd[0]/usr/txtZPOST",
+    "wnd[0]/usr/btnZPOST",
+    "wnd[0]/tbar[0]/btn[11]",
+  ];
+  test("another type in front: the field of that name", () => {
+    expect(resolveId(SEL, "ctxtRF05L-BELNR")).toEqual({ id: "wnd[0]/usr/txtRF05L-BELNR" });
+    expect(resolveId(SEL, "ctxtGP_GJAHR")).toEqual({ id: "wnd[0]/usr/txtGP_GJAHR" });
+    expect(resolveId(SEL, "chkGP_GJAHR")).toEqual({ id: "wnd[0]/usr/txtGP_GJAHR" });
+    expect(resolveId(SEL, "wnd[0]/usr/ctxtRF05L-BELNR")).toEqual({ id: "wnd[0]/usr/txtRF05L-BELNR" });
+  });
+  test("a selection criterion by its name: its -LOW field, never -HIGH", () => {
+    expect(resolveId(SEL, "MS_MATNR")).toEqual({ id: "wnd[0]/usr/ctxtMS_MATNR-LOW" });
+    expect(resolveId(SEL, "ctxtMS_MATNR")).toEqual({ id: "wnd[0]/usr/ctxtMS_MATNR-LOW" });
+    // Only a -HIGH field: nothing.
+    expect(resolveId(SEL, "ONLY")).toEqual({ none: true });
+    expect(resolveId(SEL, "ctxtONLY")).toEqual({ none: true });
+  });
+  test("two candidates: refused with them", () => {
+    const two = [...SEL, "wnd[0]/usr/subB/txtRF05L-BELNR"];
+    expect(resolveId(two, "ctxtRF05L-BELNR")).toEqual({ several: ["wnd[0]/usr/txtRF05L-BELNR", "wnd[0]/usr/subB/txtRF05L-BELNR"] });
+    expect(() => resolveIn(two.map((id) => `${id}  field  x`).join("\n"), "ctxtRF05L-BELNR")).toThrow('"ctxtRF05L-BELNR" names 2 controls on this screen');
+  });
+  test("never a button or a label, and a button among the candidates makes it none", () => {
+    expect(resolveId(SEL, "ctxtBT_SAVE")).toEqual({ none: true });
+    expect(resolveId(SEL, "BT_SAVE")).toEqual({ none: true });
+    expect(resolveId(SEL, "txtZLABEL")).toEqual({ none: true });
+    expect(resolveId(SEL, "ctxtZPOST")).toEqual({ none: true });
+  });
+  test("nearMiss: the answer says what was read only for an id written nearly right", () => {
+    expect(nearMiss("wnd[0]/usr/txtRF05L-BELNR", "ctxtRF05L-BELNR")).toBe(true);
+    expect(nearMiss("wnd[0]/usr/ctxtMS_MATNR-LOW", "MS_MATNR")).toBe(true);
+    expect(nearMiss("wnd[0]/usr/ctxtLIKP-VBELN", "likp-vbeln")).toBe(true);
+    // Its id, a handle, its SAP name: as written.
+    expect(nearMiss("wnd[0]/usr/txtRF05L-BELNR", "wnd[0]/usr/txtRF05L-BELNR")).toBe(false);
+    expect(nearMiss("wnd[0]/usr/txtRF05L-BELNR", "txtRF05L-BELNR")).toBe(false);
+    expect(nearMiss("wnd[0]/usr/txtRF05L-BELNR", "RF05L-BELNR")).toBe(false);
+    expect(nearMiss(TREE, "cntlSPLITTER/shellcont[0]/shell")).toBe(false);
+  });
+  test("an id that names nothing: the 3 closest ids, as the view names them, never a label", () => {
+    expect(closestIds(SEL, "ctxtRF05L-BELNX")).toEqual(["txtRF05L-BELNR", expect.any(String), expect.any(String)]);
+    expect(closestIds(SEL, "MS_MATNR-LOX").slice(0, 2).sort()).toEqual(["ctxtMS_MATNR-HIGH", "ctxtMS_MATNR-LOW"]);
+    expect(closestIds(SEL, "ZLABEL")).not.toContain("lblZLABEL");
+    expect(closestText([])).toBe("");
   });
 });

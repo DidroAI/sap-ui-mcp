@@ -88,6 +88,13 @@ export interface Assessment {
    * whatever SAP_WRITE allows (core/guard.ts `decide`).
    */
   closes?: boolean;
+  /**
+   * The id of the control judged, when the action's id named it only nearly
+   * (core/ids.ts `nearMiss`: "txtRF05L-BELNR" for "ctxtRF05L-BELNR"). The
+   * server then acts with this id, so the control acted on is the one the
+   * guard judged, and the answer says what was read.
+   */
+  resolved?: string;
 }
 
 export interface LookOptions {

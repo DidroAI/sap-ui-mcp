@@ -160,7 +160,8 @@ export async function focusOf(session: WebGuiSession, known?: FocusedControl | n
 const lineOf = (view: string, sid: string): string | undefined => view.split("\n").find((l) => l.startsWith(`${sid}  `));
 /** The id of a control line: everything before the first two spaces. */
 const idOf = (line: string): string => line.split("  ", 1)[0] ?? "";
-const idsOf = (view: string): string[] =>
+/** The ids of the controls a view lists. */
+export const viewIds = (view: string): string[] =>
   view
     .split("\n")
     .filter((l) => l.startsWith("wnd["))
@@ -189,7 +190,7 @@ export function scrollables(view: string): string[] {
  * field's SAP name, a menu entry).
  */
 export function resolveIn(view: string, ident: string): string {
-  const ids = idsOf(view);
+  const ids = viewIds(view);
   const r = resolveId(ids, ident);
   // "cntlGRID1/shell" on a screen without that grid named the one other "shell" (the menu tree of SAP Easy
   // Access, live 2026-11-23): a shell is named by its container, which must be in the id found.

@@ -29,6 +29,7 @@
  */
 import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
@@ -620,9 +621,21 @@ export function findTarget(s: DiagScreen, action: Action): Found {
   if (label) return lookup(w, `@${label[2]},${label[1]}`, action, true);
   const forms = [...new Set([raw, last, bare])];
   const unique = (f: Found): { target: Target } | undefined => ("target" in f ? f : undefined);
+  // A tab strip by its name with the tab in "value" ({"do":"select","id":"TAXI_TABSTRIP_HEAD","value":"Administration"}):
+  // that tab, by its function code, name or text, when one tab fits.
+  const strip = action.value != null && /^(press|click|select)$/.test(action.do) ? w.tabstrips.find((ts) => forms.some((f) => same(ts.name, f, true))) : undefined;
+  if (strip) {
+    const v = clean(String(action.value)).replace(/^\{(.*)\}$/, "$1");
+    const tabs = strip.tabs.filter((t) => same(t.fcode, v, true) || same(t.name, v, true) || clean(t.text).toLowerCase() === v.toLowerCase());
+    const tab = tabs.length === 1 ? tabs[0] : undefined;
+    if (tab) return { target: { kind: "tab", window: w, row: tab.row, col: tab.col, text: clean(tab.text), what: `tab "${clean(tab.text)}"` } };
+  }
+  // A field's type in front of a button's name (ctxtBT_POST) is written nearly right, and such an id never means a button.
+  const fieldTyped = bare !== last && /^(?:ctxt|txt|chk|rad|cmb|pwd)/i.test(last);
+  const button = (t: Target) => t.kind === "key" || (t.kind === "element" && t.element.kind === "button");
   for (const f of forms) {
     const hit = unique(lookup(w, f, action, true));
-    if (hit) return hit;
+    if (hit && !(fieldTyped && f === bare && button(hit.target))) return hit;
   }
   for (const f of forms) {
     const two = /^(.+)\[(\d+),(\d+)\]$/.exec(f);
@@ -652,9 +665,44 @@ export function findTarget(s: DiagScreen, action: Action): Found {
   for (const f of forms) {
     if (/^\{.*\}$/.test(f) || f.includes("[") || f.startsWith("@")) continue;
     const hit = unique(lookup(w, `{${f}}`, action, true));
-    if (hit && hit.target.kind !== "node") return hit;
+    if (hit && hit.target.kind !== "node" && !(fieldTyped && f === bare && button(hit.target))) return hit;
+  }
+  // A selection criterion by its name ("MS_MATNR", "ctxtMS_MATNR"): its "from" field, MS_MATNR-LOW, never -HIGH.
+  // A field only (never a button or a label); several are refused with their places.
+  for (const f of new Set([bare, last])) {
+    if (/[[{@/]/.test(f) || /-(LOW|HIGH)$/i.test(f)) continue;
+    const from = lookup(w, `${f}-LOW`, action, true);
+    if ("several" in from) return from;
+    if ("target" in from && from.target.kind === "element" && from.target.element.kind !== "button" && from.target.element.kind !== "label") return from;
   }
   return { none: true };
+}
+
+/**
+ * The id the view writes for a target found from an id written nearly right
+ * (core/ids.ts `nearMiss`): a field's name, a tab's {FCODE}. The driver says
+ * it in the answer ("set MS_MATNR-LOW (you wrote MS_MATNR)") and is sent it
+ * to act on. Undefined when the id was written as the view writes it, or the
+ * target has no such id that names it alone.
+ */
+export function nearId(s: DiagScreen, action: Action, target: Target | undefined): string | undefined {
+  if (!target || typeof action.id !== "string") return undefined;
+  const w = active(s);
+  const raw = action.id.trim();
+  if (!("none" in lookup(w, raw, action, false))) return undefined;
+  let id: string | undefined;
+  if (target.kind === "element" && target.element.name) id = target.element.name;
+  else if (target.kind === "tab") {
+    const tab = w.tabstrips.flatMap((ts) => ts.tabs).find((t) => t.row === target.row && t.col === target.col);
+    if (tab?.fcode) id = `{${tab.fcode}}`;
+  }
+  if (!id || id === raw) return undefined;
+  // The id must name that target again, and it alone.
+  const back = lookup(w, id, action, false);
+  if (!("target" in back)) return undefined;
+  const b = back.target;
+  const sameTarget = b.kind === "element" && target.kind === "element" ? b.element === target.element : b.kind === "tab" && target.kind === "tab" && b.row === target.row && b.col === target.col;
+  return sameTarget ? id : undefined;
 }
 
 /**
@@ -773,22 +821,15 @@ export function idsOf(s: DiagScreen): string[] {
   return [...new Set(out)];
 }
 
-/** Edits between two strings (Levenshtein), in any case. */
-function distance(a: string, b: string): number {
-  const x = a.toLowerCase();
-  const y = b.toLowerCase();
-  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= x.length; i++) {
-    const cur = [i];
-    for (let j = 1; j <= y.length; j++) cur[j] = Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (x[i - 1] === y[j - 1] ? 0 : 1));
-    prev = cur;
-  }
-  return prev[y.length] ?? 0;
-}
-
 /** The refusal for an id that means nothing on the screen, with the closest ids the screen has. */
 export function noTargetText(s: DiagScreen, ident: string): string {
   const want = ident.trim().replace(/^.*\//, "");
+  // btn[N] is function key N: a key the screen does not have is said with the keys it has.
+  if (/^btn\[\d+\]$/i.test(want)) {
+    const has = [...active(s).toolbar, ...active(s).keys].filter((k) => k.enabled && k.vkey !== undefined);
+    const list = [...new Map(has.map((k) => [k.vkey, `btn[${k.vkey}] "${clean(k.text || k.tooltip) || k.key}"`])).values()];
+    return `No key "${want}" on this screen (btn[N] is function key N)${list.length ? `. It has: ${list.slice(0, 15).join(", ")}${list.length > 15 ? ", ..." : ""}` : ""}. Press one of these, or a button by its text.`;
+  }
   const close = idsOf(s)
     .map((id) => ({ id, d: distance(id, want) / Math.max(id.length, want.length, 1) }))
     .sort((a, b) => a.d - b.d)
@@ -1122,7 +1163,13 @@ export class DiagDriver implements Driver {
     const vkey = action.do === "key" ? vkeyNumber(action.key ?? action.value) : target?.kind === "key" ? target.key.vkey : undefined;
     const untyped = vkey === undefined ? undefined : untypedKey(vkey);
     if (untyped) throw new ActionError(untyped);
-    return assessDiag(s, action, target, this.context());
+    const rated = assessDiag(s, action, target, this.context());
+    // An id written nearly right (MS_MATNR for MS_MATNR-LOW, a tab strip with its tab): the server acts with the id of
+    // the target judged, and act takes that action as the one judged.
+    const resolved = action === given ? nearId(s, action, target) : undefined;
+    if (!resolved) return rated;
+    this.judged.resolved = JSON.stringify({ ...given, id: resolved });
+    return { ...rated, resolved };
   }
 
   /** Back, Cancel or Exit the driver sent on SAP Easy Access, at the step of the screen it brought (DiagContext). */
@@ -1288,7 +1335,7 @@ export class DiagDriver implements Driver {
   }
 
   /** The action judged last (assess) and the screen it was judged on: act runs it on that screen only. */
-  private judged: { action: string; step: number } | undefined;
+  private judged: { action: string; step: number; resolved?: string } | undefined;
 
   /** Before an action: SAP must be done with the last step. */
   private async idle(): Promise<void> {
@@ -1349,7 +1396,7 @@ export class DiagDriver implements Driver {
   async act(given: Action): Promise<string> {
     // The screen the action was judged on, else the one on show now (an action no assess saw). An okcode that starts a
     // transaction (/n, /nVA03) means the same on any screen and is held to none: server.ts leave() sends /n unjudged.
-    const judged = this.judged?.action === JSON.stringify(given) ? this.judged.step : (this.conn.steps.get(this.mode) ?? 0);
+    const judged = this.judged && [this.judged.action, this.judged.resolved].includes(JSON.stringify(given)) ? this.judged.step : (this.conn.steps.get(this.mode) ?? 0);
     this.judged = undefined;
     const anyScreen = given.do === "okcode" && okcodeKind(String(given.value ?? "")).kind === "transaction";
     try {

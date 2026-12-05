@@ -19,7 +19,7 @@
  * controls is refused with the list of them.
  */
 import { compact, controlBlock } from "../core/compact.js";
-import { severalText } from "../core/ids.js";
+import { closestIds, closestText, nearMiss, severalText } from "../core/ids.js";
 import { readRows } from "../core/rows.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
@@ -29,7 +29,7 @@ import type { Control, DoctorEngine, DoctorLocal, Screen, SessionFacts, Sessions
 import { esc, forAgent, fullView, listsOnly } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
-import { relativeId, resolve, resolveStrict } from "./resolve.js";
+import { allControls, relativeId, resolve, resolveStrict } from "./resolve.js";
 import { cellParts, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
 
 const PREFIX = "sapgui:";
@@ -279,7 +279,10 @@ class SapguiDriver implements Driver {
       const instead = this.keyAction(screen, action);
       return assess(screen, instead, await this.target(screen, instead));
     }
-    return assess(screen, action, await this.target(screen, action));
+    const target = await this.target(screen, action);
+    const rated = assess(screen, action, target);
+    // An id written nearly right (ctxtX for txtX, MS_MATNR for MS_MATNR-LOW): the guard judged that control, the act goes to it.
+    return target && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
   }
 
   /**
@@ -345,7 +348,7 @@ class SapguiDriver implements Driver {
       const column = tableOfColumn(screen, action.id);
       if (column) return this.act({ ...action, id: column.table.id, col: column.col });
     }
-    if (!target) throw new ActionError(`No control "${action.id}" on this screen. Use an id from sap_look (the screen may have changed).`);
+    if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id)))}. Use an id from sap_look (the screen may have changed).`);
     const id = target.id;
     switch (doing) {
       case "set":

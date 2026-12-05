@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
 import { normalizeAction } from "../src/core/action.js";
-import { decide, policyFromEnv } from "../src/core/guard.js";
+import { asJudged, decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
 import { extractFacts, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
@@ -174,6 +174,25 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     expect(await page.evaluate(markControl, "ZHDR-REF")).toMatchObject({ sid: "wnd[0]/usr/txtZHDR-REF" }); // JSON lsdata
     expect(await page.evaluate(markControl, "chkZHDR-DONE")).toMatchObject({ checked: true });
     expect(await page.evaluate(markControl, "nothing")).toBe("no control named nothing");
+  });
+
+  test("an id written nearly right: the guard judges one element, and the act goes to that same element (SAP-56)", async () => {
+    const f = page.mainFrame();
+    // txt for ctxt: the field ctxtZHDR-TYPE, as the guard reads it.
+    const a = { do: "set", id: "txtZHDR-TYPE", value: "CD" };
+    const judged = await webguiAssessInFrame(f, a);
+    expect(judged).toMatchObject({ risk: "navigate", resolved: "wnd[0]/usr/ctxtZHDR-TYPE" });
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), a, judged)).toEqual({ run: true });
+    // markControl is given the resolved id (it resolves nothing of its own): the element judged.
+    await page.evaluate(normalizeLsdata);
+    expect(await page.evaluate(markControl, String(judged.resolved))).toMatchObject({ sid: "wnd[0]/usr/ctxtZHDR-TYPE" });
+    expect(await webguiActInFrame(f, asJudged(a, judged))).toBe("set wnd[0]/usr/ctxtZHDR-TYPE");
+    expect(await page.locator("#F1").inputValue()).toBe("CD");
+    await page.locator("#F1").fill("AB");
+    // A field's type before a button's name never reads as the button: refused, with the closest ids.
+    const no = await refusal(webguiAssessInFrame(f, { do: "press", id: "ctxtBT_DEL" }));
+    expect(no).toContain('No control "ctxtBT_DEL" on this screen (closest: ');
+    expect(no).toContain("btnBT_DEL");
   });
 
   test("actions are assessed from the screen", async () => {

@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isLook, lostAnswer, MAX_BATCH, parseBatch, popupPart, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { Registry } from "./core/registry.js";
@@ -903,6 +903,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
   }
 
+  /** The note of an act on an id written nearly right says what it was read as: "set txtX (you wrote ctxtX)". */
+  const youWrote = (note: string, acted: unknown, wrote: unknown): string => {
+    if (wrote === undefined || acted === wrote) return note;
+    const nl = note.indexOf("\n");
+    const line = ` (you wrote ${String(wrote)})`;
+    return nl < 0 ? `${note}${line}` : `${note.slice(0, nl)}${line}${note.slice(nl)}`;
+  };
+
   /**
    * Acts, once the screen is read again without waiting and is still the view the action was judged on (`judged`, the
    * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
@@ -915,7 +923,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
@@ -927,7 +935,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return actAsJudged(d, action, judged);
     };
     const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
-    const done = shortNote(note);
+    const done = youWrote(shortNote(note), action.id, wrote);
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
@@ -1070,11 +1078,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (stale) return withTurn(fail(`Not run: ${stale}.\n\n${views.present(info.id, now, true)}`), turn);
       }
       if (verdict.run) {
-        const label = labelOn(views.last(info.id), action.id);
-        const r = await perform(driver, action, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon).catch((e: unknown) =>
+        // An id written nearly right: the act goes to the control the guard judged (asJudged).
+        const acting = asJudged(action, assessment);
+        const label = labelOn(views.last(info.id), acting.id);
+        const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id).catch((e: unknown) =>
           e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail((e as Error).message) : failedOn(at, e),
         );
-        if (!r.isError) tell(info, action, "ran", label);
+        if (!r.isError) tell(info, acting, "ran", label);
         return withTurn(r, turn);
       }
       tell(info, action, "refused");
@@ -1220,11 +1230,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           break;
         }
         let recorded: Awaited<ReturnType<typeof runWithHistory>>;
-        const label = labelOn(view ?? views.last(j.info.id), s.action.id);
+        // An id written nearly right: the act goes to the control the guard judged (asJudged).
+        const acting = asJudged(s.action, j.assessment);
+        const label = labelOn(view ?? views.last(j.info.id), acting.id);
         try {
           const d = driver;
           const judged = before.text;
-          recorded = await runWithHistory(d.info.id, s.action, () => recorder.act(d, s.action, j.assessment.risk, () => actAsJudged(d, s.action, judged)));
+          recorded = await runWithHistory(d.info.id, acting, () => recorder.act(d, acting, j.assessment.risk, () => actAsJudged(d, acting, judged)));
         } catch (e) {
           if (e instanceof NotRun) {
             end = { why: e.why, text: `${what} did not run: ${e.message}`, error: false, next: n };
@@ -1236,11 +1248,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           break;
         }
         ran = n;
-        tell(j.info, s.action, "ran", label);
+        tell(j.info, acting, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${shortNote(recorded.note)}${s.note ? ` ${s.note}` : ""}`);
-        codes.push(codeOf(s.action));
+        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : ""}`);
+        codes.push(codeOf(acting));
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);
         const landed = info && sessionRefusal(policy, info);
@@ -1253,7 +1265,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         view = await settled(driver);
         recorded.entry.outcome = screenOf(view);
         const after = parseScreen(view);
-        const stop = stopAfter(s.action, before, after, s.expect);
+        const stop = stopAfter(acting, before, after, s.expect);
         const next = steps[i + 1];
         if (stop && !last) {
           // Another screen the agent expected (Enter on an initial screen, Back, a popup answered): the next action shows where it means to be.

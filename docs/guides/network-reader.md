@@ -182,7 +182,11 @@ An id written nearly right (another case, a scripting id such as
 `wnd[0]/usr/ctxtVBAK-VBELN`, a column index) is taken when it means one
 thing; in a scripting cell id `FIELD[col,row]` the row counts from the
 first row on show, as scripting counts it. A name several controls share is
-refused with their places, and an unknown id with the closest ones.
+refused with their places, and an unknown id with the closest ones. A
+selection criterion's name (`MS_MATNR`) means its `-LOW` field, and a tab
+strip's name with the tab in `value` (`{"do":"select","id":"TAXI_TABSTRIP_HEAD","value":"Administration"}`)
+that tab. `btn[N]` for a key the screen does not have is refused with the
+keys it has.
 
 Toolbar buttons and function keys have no function code in the traffic, so
 `{BACK}` does not name one: the refusal lists the keys of the screen. A

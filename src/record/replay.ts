@@ -19,7 +19,7 @@
  * and a proposed test. No model is called here.
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { commandFieldRefusal, decide, leavesTransaction, type Policy, sessionRefusal, systemAllowed } from "../core/guard.js";
+import { asJudged, commandFieldRefusal, decide, leavesTransaction, type Policy, sessionRefusal, systemAllowed } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
@@ -143,7 +143,7 @@ async function guarded(driver: Driver, policy: Policy, action: NormalizedAction,
   const assessment = rated ?? (await driver.assess(action));
   const verdict = decide(policy, action, assessment);
   if (!verdict.run) throw refuse(verdict.refused, assessment.risk);
-  return driver.act(action);
+  return driver.act(asJudged(action, assessment));
 }
 
 /** What the screen after a step must satisfy, beyond the marked checks. */
