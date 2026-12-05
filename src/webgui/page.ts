@@ -394,6 +394,9 @@ export function extractLook(limits: {
       }
       case "GuiLabel": {
         const forId = unesc(/^\{1:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "");
+        // A text in a cell of a table control scrolled out sideways is not on the screen.
+        const tblL = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
+        if (tblL && !inView(el, tblL.getBoundingClientRect())) break;
         const t = norm(h.innerText) || prop(ls, 3);
         // A label whose field is on screen is shown on the field's line.
         const target = forId ? document.getElementById(forId) : null;
@@ -481,7 +484,16 @@ export function extractLook(limits: {
       case "GuiDropDownButton": {
         // The Menu and System buttons of the toolbar have no scripting id (the menu bar line stands for them).
         if (sid.endsWith("/") || /\/\[\d+\]$/.test(sid)) break;
-        const t = norm(h.innerText) || prop(ls, 4) || prop(ls, 0);
+        // A button in a cell of a table control (SE16N's Option and More, FB50's Status): on the screen only when
+        // its column is, and named, when it shows an icon only, by the icon's tooltip, else by its column's title.
+        const tblB = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid) ? el.closest("[data-ls*=\"Type:'GuiTableControl'\"]") : null;
+        if (tblB && !inView(el, tblB.getBoundingClientRect())) break;
+        let t = norm(h.innerText) || prop(ls, 4) || prop(ls, 0);
+        if (!t && !tip && tblB) {
+          const c = el.closest("td[lsmatrixcolindex]")?.getAttribute("lsmatrixcolindex");
+          const th = c ? Array.from(tblB.querySelectorAll("th[lsmatrixcolindex]")).find((x) => x.getAttribute("lsmatrixcolindex") === c) : undefined;
+          t = norm(el.querySelector("img[title]")?.getAttribute("title")) || headTitle(th);
+        }
         if (!t && !tip) break;
         // "Back" with tooltip "Back (F3)": one name, with its key.
         const name = tip && (!t || tip.startsWith(t)) ? tip : t;
@@ -537,6 +549,10 @@ export function extractLook(limits: {
             ?.split(",")
             .map((x) => unesc(x.replace(/^'|'$/g, ""))) ?? [];
         const byName = new Map<string, string>();
+        // The columns whose header is in the table's box: on the screen, whether their cells show a value or
+        // not (a column of blank texts, of icon buttons). The others are scrolled out sideways.
+        const tbox0 = el.getBoundingClientRect();
+        const onScreen: number[] = [];
         for (const th of Array.from(
           el.querySelectorAll("th[data-ls*='GuiTableColumn']"),
         )) {
@@ -546,6 +562,17 @@ export function extractLook(limits: {
               name,
               headTitle(th) || prop(th.getAttribute("data-ls") ?? "", 7),
             );
+          const at = name ? cols.indexOf(name) : -1;
+          if (at >= 0 && visible(th) && inView(th, tbox0) && !onScreen.includes(at)) onScreen.push(at);
+        }
+        onScreen.sort((a, b) => a - b);
+        // "0-12" or "0-2,20-30" (fixed columns, then the part scrolled to).
+        const ranges: string[] = [];
+        for (let i = 0; i < onScreen.length; i++) {
+          let j = i;
+          while (j + 1 < onScreen.length && onScreen[j + 1] === (onScreen[j] ?? 0) + 1) j++;
+          ranges.push(i === j ? `${onScreen[i]}` : `${onScreen[i]}-${onScreen[j]}`);
+          i = j;
         }
         const s = scrollInfo(el.id);
         // The table's title sits in a title row above the column headers.
@@ -570,7 +597,7 @@ export function extractLook(limits: {
           : "";
         out(
           modal,
-          `${sid}  table  rows ${Number.isNaN(s.total) ? "?" : s.total} (visible ${Number.isNaN(s.visible) ? "?" : s.visible}${s.first ? `, first ${s.first}` : ""})${cap ? ` "${cap}"` : ""}${selection}; columns: ${cols.map((c) => byName.get(c) ?? "").join(" | ")}`,
+          `${sid}  table  rows ${Number.isNaN(s.total) ? "?" : s.total} (visible ${Number.isNaN(s.visible) ? "?" : s.visible}${s.first ? `, first ${s.first}` : ""})${cap ? ` "${cap}"` : ""}${selection}${ranges.length ? `; columns on screen: ${ranges.join(",")}` : ""}; columns: ${cols.map((c) => byName.get(c) ?? "").join(" | ")}`,
         );
         // Cells come after, as their own controls (inputs, checkboxes; display cells here).
         const box = el.getBoundingClientRect();

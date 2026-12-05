@@ -334,6 +334,8 @@ interface Table {
   off: Set<number>;
   /** The id the view gives the table. */
   handle: string;
+  /** The columns the reader says are on the screen (Web GUI: by their headers), drawn cells or not. */
+  onScreen?: Set<number>;
 }
 
 /** Up to `n` numbers, then "...". */
@@ -344,19 +346,24 @@ const OFF_NAMED = 40;
 
 /** The column legend of a table: the id of each column on screen, and which columns are scrolled out. */
 function legend(t: Table): string {
-  const drawn = [...t.columns.keys()].sort((a, b) => a - b);
+  // On the screen: the columns whose cells were read, and those the reader says are in view (a column of
+  // blank texts or of icon buttons has no cell with a value, yet it is there).
+  const drawn = [...new Set([...t.columns.keys(), ...(t.onScreen ?? [])])].filter((c) => t.columns.has(c) || c < t.titles.length).sort((a, b) => a - b);
   if (!drawn.length) return t.titles.length ? `  columns: ${t.titles.map((x, i) => `${i} ${x || "?"}`).join(", ")}` : "";
   const parts = drawn.map((c) => {
-    const col = t.columns.get(c)!;
+    const col = t.columns.get(c);
+    if (!col) return `${c} ${t.titles[c] || "?"}`;
     const ro = [...col.ro].sort((a, b) => a - b);
     const state = ro.length && !col.edit.size ? " (read-only)" : ro.length ? ` (read-only in rows ${some(ro)})` : "";
     return `${c} ${t.titles[c] || col.id.replace(/^[a-z]+/, "")}=${col.id}${state}`;
   });
-  // Columns off screen are not "to scroll to": what is beyond them is.
-  const lo = Math.min(drawn[0] ?? 0, ...t.off);
+  // Columns off screen (SAP GUI) are not "to scroll to": what is beyond them is. Fixed columns stay at the
+  // left of a table scrolled sideways (Web GUI): a column left out is to the left of the last one shown when it comes before it.
+  const shown = new Set(drawn);
+  const lo = t.onScreen?.size ? Math.max(...drawn) : Math.min(drawn[0] ?? 0, ...t.off);
   const hi = Math.max(drawn[drawn.length - 1] ?? 0, ...t.off);
-  const left = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i < lo && !t.columns.has(c.i) && !t.off.has(c.i));
-  const right = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i > hi && !t.columns.has(c.i) && !t.off.has(c.i));
+  const left = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i < lo && !shown.has(c.i) && !t.off.has(c.i));
+  const right = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i > hi && !shown.has(c.i) && !t.off.has(c.i));
   const names = (cs: { x: string; i: number }[]) => `${cs.slice(0, 12).map((c) => c.x || "?").join(", ")}${cs.length > 12 ? ", ..." : ""}`;
   const out = [`  columns: ${parts.join(", ")}`];
   if (left.length) out.push(`; ${left.length} more to the left (scroll "to":"left"): ${names(left)}`);
@@ -705,7 +712,13 @@ export function compact(full: string, options: CompactOptions = {}): string {
       // A table control counts its rows on the screen: scrolled, its row 0 is further down the table.
       const first = Number(/\(visible [^()]*\bfirst (\d+)\)/.exec(l)?.[1] ?? 0);
       const selected = new Set((/; selected rows ([\d,]+)/.exec(l)?.[1] ?? "").split(",").filter(Boolean).map(Number));
-      const own = (l.split("  table  ")[1] ?? "").split("; columns: ", 1)[0] ?? "";
+      // The reader's columns on screen ("0-2,20-30", Web GUI): for the legend, not repeated in the line.
+      const range = /; columns on screen: ([\d,-]+)/.exec(l)?.[1];
+      const onScreen = range ? new Set(range.split(",").flatMap((r) => {
+        const [a = 0, b = a] = r.split("-").map(Number);
+        return Array.from({ length: Math.max(0, b - a + 1) }, (_, k) => a + k);
+      })) : undefined;
+      const own = ((l.split("  table  ")[1] ?? "").split("; columns: ", 1)[0] ?? "").replace(/; columns on screen: [\d,-]+/, "");
       // The reader's columns off screen (SAP GUI): left out of the view, named in the legend; a read of rows keeps them.
       const offAt = opt.emptyColumns ? /; off screen: columns ([\d,-]+)/.exec(own) : null;
       const t: Table = {
@@ -720,6 +733,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
         selected,
         columns: new Map(),
         first,
+        ...(onScreen ? { onScreen } : {}),
       };
       tables.set(id, t);
       out.push({ table: t });

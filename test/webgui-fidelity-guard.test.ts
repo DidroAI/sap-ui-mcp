@@ -95,3 +95,39 @@ describe("label misbinding: a text before a field with its own label (CS03 shape
     sameVerdicts(b, a, [{ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, { do: "key", key: "Enter" }, { do: "press", id: "wnd[1]/tbar[0]/btn[12]" }, { do: "set", id: "ctxtZKUN-BUKRS", value: "1000" }, { do: "key", key: "Ctrl+S" }], [4]);
   });
 });
+
+describe("table control: button cells are new control lines, rated like other buttons (SE16N, FB50 shape)", () => {
+  const TB = "wnd[0]/usr/tblZSEL";
+  const frame = (body: string[]) =>
+    lines(
+      "TRANSACTION ZSEL  PROGRAM ZSYNTHSEL  SCREEN 1000  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Synthetic Table Selection"',
+      ...TBAR,
+      "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)",
+      `${TB}  table  rows 2 (visible 2); columns on screen: 0-4; columns: Fld name | Option | Fr.Value | More | Action`,
+      `${TB}/txtZS-TEXT[0,0]  field  Fld name = "Client"  (read-only)`,
+      `${TB}/ctxtZS-LOW[2,0]  field  Fr.Value = ""  (edit)`,
+      ...body,
+      MBAR,
+    );
+  const cells = [`${TB}/btnOPTION[1,0]  button  Option`, `${TB}/btnPUSH[3,0]  button  Multiple selection`, `${TB}/btnDEL[4,0]  button  Delete`, `${TB}/btnSTATE[4,1]  button  Status`];
+  // The same names on buttons of the screen's body.
+  const twins = ["wnd[0]/usr/btnZOPT  button  Option", "wnd[0]/usr/btnZMORE  button  Multiple selection", "wnd[0]/usr/btnZDEL  button  Delete", "wnd[0]/usr/btnZSTAT  button  Status"];
+  const after = frame([...cells, ...twins]);
+  const before = frame(twins);
+  test("each button cell is rated as a body button of the same name", () => {
+    cells.forEach((l, i) => {
+      const cell = assessAction(normalizeAction({ do: "press", id: l.split("  ")[0] ?? "" }), after, MENUS, EN);
+      const twin = assessAction(normalizeAction({ do: "press", id: (twins[i] ?? "").split("  ")[0] ?? "" }), after, MENUS, EN);
+      expect({ l, risk: cell.risk }).toEqual({ l, risk: twin.risk });
+    });
+  });
+  test("a write is still refused with writing off; before, the cell was unknown and refused", () => {
+    const del = normalizeAction({ do: "press", id: `${TB}/btnDEL[4,0]` });
+    expect(decide(OFF, del, assessAction(del, after, MENUS, EN)).run).toBe(false);
+    expect(decide(OFF, del, assessAction(del, before, MENUS, EN)).run).toBe(false);
+  });
+  test("the rest of the screen keeps its verdicts", () => {
+    sameVerdicts(before, after, [{ do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }, { do: "set", id: `${TB}/ctxtZS-LOW[2,0]`, value: "1" }, { do: "key", key: "F8" }, { do: "press", id: "btnZDEL" }], [0, 4]);
+  });
+});

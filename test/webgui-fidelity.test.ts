@@ -37,10 +37,32 @@ ${row(`<span ct="L" lsdata="{3:'Credit\\x20status',19:${sid("wnd[0]/usr/lblZSTAT
 <input id="FC" value="Not Performed" readonly title="Description" lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZSTAT-CMGST_BEZ", "GuiTextField")}}">`)}
 ${TAIL}`;
 
+// FB50's items: a column of status buttons with no text, a column of blank texts, and columns scrolled out
+// sideways (the table's box is 400 px, each column 100 px). And SE16N's selection table: Option and More are
+// icon buttons in cells.
+const T = "wnd[0]/usr/tblZITEMS";
+const S = "wnd[0]/usr/tblZSEL";
+const cell = (id: string, inner: string, c: number, r = 1) => `<td lsmatrixrowindex="${r}" lsmatrixcolindex="${c}" style="width:100px;min-width:100px" lsdata="{7:${sid(id, "SAPTABLECSCELL")}}">${inner}</td>`;
+const btn = (id: string, inner = "") => `<div ct="B" style="width:20px;height:16px" lsdata="{28:${sid(id, "GuiButton")}}">${inner}</div>`;
+const inp = (id: string, type: string, v: string, ro = false) => `<input style="width:90px" value="${v}"${ro ? " readonly" : ""} lsdata="{0:'x',20:${sid(id, type)}}">`;
+const th = (tbl: string, name: string, title: string, c: number) => `<th lsmatrixrowindex="0" lsmatrixcolindex="${c}" style="width:100px;min-width:100px" lsdata="{17:${sid(`${tbl}/col${name}`, "GuiTableColumn")}}">${title}</th>`;
+const TABLES = `${HEAD("Enter\\x20Synthetic\\x20Document")}
+<div id="tblI" ct="STCS" style="width:400px;overflow:hidden" lsdata="{29:{ColumnIds:['ZI-STATE','ZI-HKONT','ZI-TXT','ZI-WRBTR','ZI-EOBJ','ZI-KSTRG'],${sid(T, "GuiTableControl").slice(1)}}">
+<table style="table-layout:fixed;width:600px">
+<tr>${th(T, "ZI-STATE", "Status", 1)}${th(T, "ZI-HKONT", "G/L acct", 2)}${th(T, "ZI-TXT", "Short Text", 3)}${th(T, "ZI-WRBTR", "Amount", 4)}${th(T, "ZI-EOBJ", "Profit.segment", 5)}${th(T, "ZI-KSTRG", "Cost object", 6)}</tr>
+<tr>${cell(`${T}/btnZI-STATE[0,0]`, btn(`${T}/btnZI-STATE[0,0]`), 1)}${cell(`${T}/ctxtZI-HKONT[1,0]`, inp(`${T}/ctxtZI-HKONT[1,0]`, "GuiCTextField", "400000"), 2)}${cell(`${T}/txtZI-TXT[2,0]`, `<span ct="L" lsdata="{19:${sid(`${T}/txtZI-TXT[2,0]`, "GuiLabel")}}"></span>`, 3)}${cell(`${T}/txtZI-WRBTR[3,0]`, inp(`${T}/txtZI-WRBTR[3,0]`, "GuiTextField", "100"), 4)}${cell(`${T}/btnZI-EOBJ[4,0]`, btn(`${T}/btnZI-EOBJ[4,0]`, "Seg"), 5)}${cell(`${T}/ctxtZI-KSTRG[5,0]`, inp(`${T}/ctxtZI-KSTRG[5,0]`, "GuiCTextField", "C1"), 6)}</tr>
+</table></div>
+<table id="tblS" ct="STCS" style="table-layout:fixed;width:400px" lsdata="{29:{ColumnIds:['ZS-TEXT','OPTION','ZS-LOW','PUSH'],${sid(S, "GuiTableControl").slice(1)}}">
+<tr>${th(S, "ZS-TEXT", "Fld name", 1)}${th(S, "OPTION", "Option", 2)}${th(S, "ZS-LOW", "Fr.Value", 3)}${th(S, "PUSH", "More", 4)}</tr>
+${[0, 1].map((r) => `<tr>${cell(`${S}/txtZS-TEXT[0,${r}]`, inp(`${S}/txtZS-TEXT[0,${r}]`, "GuiTextField", r ? "Created On" : "Client", true), 1, r + 1)}${cell(`${S}/btnOPTION[1,${r}]`, btn(`${S}/btnOPTION[1,${r}]`, '<img src="data:," style="width:16px;height:16px">'), 2, r + 1)}${cell(`${S}/ctxtZS-LOW[2,${r}]`, inp(`${S}/ctxtZS-LOW[2,${r}]`, "GuiCTextField", ""), 3, r + 1)}${cell(`${S}/btnPUSH[3,${r}]`, btn(`${S}/btnPUSH[3,${r}]`, '<img src="data:," title="Multiple selection" style="width:16px;height:16px">'), 4, r + 1)}</tr>`).join("")}
+</table>
+${TAIL}`;
+
 describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
   let context: BrowserContext;
   let page: Page;
   const fullView = async () => ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
+  const compactView = async () => ((await webguiLookInFrame(page.mainFrame(), true)) ?? "").split("\n");
   beforeAll(async () => {
     ({ context, page } = await openTestPage({ viewport: { width: 1200, height: 1400 } }));
     fastWebGuiFrame(page.mainFrame());
@@ -62,5 +84,25 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
     // S/4HANA: the label is the field's only name, and goes into its line.
     expect(at("txtZSTAT-CMGST_BEZ")).toBe('wnd[0]/usr/txtZSTAT-CMGST_BEZ  field  Credit status = "Not Performed"  (read-only)');
     expect(at("lblZSTAT-CMGST")).toBeUndefined();
+  });
+
+  test("a table control: its columns on screen by their headers; button cells in view are listed, scrolled-out ones not", async () => {
+    await page.setContent(TABLES);
+    const v = await fullView();
+    expect(v.find((l) => l.startsWith(`${T}  table`))).toBe(`${T}  table  rows ? (visible ?); columns on screen: 0-3; columns: Status | G/L acct | Short Text | Amount | Profit.segment | Cost object`);
+    expect(v).toContain(`${T}/btnZI-STATE[0,0]  button  Status`);
+    expect(v.some((l) => l.startsWith(`${T}/btnZI-EOBJ[4,0]`) || l.startsWith(`${T}/ctxtZI-KSTRG[5,0]`))).toBe(false);
+    const c = await compactView();
+    expect(c).toContain('  columns: 0 Status=btnZI-STATE, 1 G/L acct=ctxtZI-HKONT, 2 Short Text, 3 Amount=txtZI-WRBTR; 2 more to the right (scroll "to":"right"): Profit.segment, Cost object');
+    expect(c.find((l) => l.startsWith("tblZITEMS  table"))).not.toContain("columns on screen");
+  });
+
+  test("SE16N's Option and More buttons are in the view, named by their column or icon", async () => {
+    await page.setContent(TABLES);
+    const v = await fullView();
+    expect(v).toContain(`${S}/btnOPTION[1,0]  button  Option`);
+    expect(v).toContain(`${S}/btnPUSH[3,1]  button  Multiple selection`);
+    const c = await compactView();
+    expect(c).toContain("  columns: 0 Fld name=txtZS-TEXT (read-only), 1 Option=btnOPTION, 2 Fr.Value=ctxtZS-LOW, 3 More=btnPUSH");
   });
 });
