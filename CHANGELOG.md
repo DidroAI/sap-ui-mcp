@@ -4,6 +4,19 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Fixed
+
+- Test runner and SDK: the process environment is a ceiling for the guard.
+  Under `SAP_WRITE=off`, a test's `test.use({ write: "on" })`, a project's
+  or config's `use`, or `connect({ write: "on" })` or
+  `connect({ env: { SAP_WRITE: "on" } })` in a script let actions that may
+  write run (`sap-ui-automation test` passed the test's setting through).
+  They are now refused. `SAP_BLOCK_TCODES` is always blocked, and an
+  `allowTcodes` or `allowSystems` outside `SAP_ALLOW_TCODES` or
+  `SAP_ALLOW_SYSTEMS` stops with an error that names it.
+
 ## 0.6.2 (2026-12-04)
 
 ### Fixed
