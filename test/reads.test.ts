@@ -63,6 +63,13 @@ describe("parseBatch: a look with an id, rows or cols is a read step", () => {
     expect(steps[1]?.read).toEqual({ id: "TABLE", rows: "5", cols: "POSNR,MATNR" });
     expect(readArgsOf({ do: "look", diff: true })).toBeUndefined();
   });
+  test("a bare look after a read step shows the screen after the action before the read, not the read", () => {
+    const steps = parseBatch([{ do: "set", id: "ctxtA", value: "1" }, { do: "look", id: "TABLE", rows: "0-5" }, { do: "look" }]);
+    expect(steps.map((s) => [s.action.do as string, s.show])).toEqual([
+      ["set", true],
+      ["look", false],
+    ]);
+  });
 });
 
 describe("a read step inside sap_act", () => {
@@ -101,6 +108,16 @@ describe("a read step inside sap_act", () => {
     const r = await call("sap_act", { actions: [{ do: "look", id: "GONE" }, { do: "set", id: "ctxtZHDR-TYPE", value: "TA" }] });
     expect(r.text).toContain('1. sap_look {"id":"GONE"} could not read: No control "GONE" on this screen.');
     expect(r.text.split("\n")[0]).toContain("Action 2 did not run.");
+    expect(surface.acts()).toEqual([]);
+  });
+  test("a read that fails names every step after it as not run: the reads before the next action too", async () => {
+    const { surface, s, call } = await setup();
+    s.lookId = (o) => {
+      throw new Error(`No control "${o.id}" on this screen.`);
+    };
+    const r = await call("sap_act", { actions: [{ do: "look", id: "GONE" }, { do: "look", id: "ALSO" }, { do: "set", id: "ctxtZHDR-TYPE", value: "TA" }] });
+    expect(r.text.split("\n")[0]).toEndWith("Actions 2 to 3 did not run.");
+    expect(r.text).not.toContain("2. sap_look");
     expect(surface.acts()).toEqual([]);
   });
 });
@@ -222,6 +239,17 @@ describe("tolerant read arguments", () => {
     const r = await call("sap_look", { rows: "0-5" });
     expect(r.text.split("\n")[0]).toBe('"rows" needs "id": this screen has 2 controls with rows (tblZPROGITEMS, cntlGRID1/shell). Send it again with "id", e.g. {"id":"tblZPROGITEMS","rows":"0-5"}. The screen:');
     expect(r.text).toContain("TRANSACTION ZT05");
+  });
+  test("in sap_act, rows without an id on a screen with two tables or none: no dangling \"The screen:\", the screen ends the answer", async () => {
+    const { s, call } = await setup();
+    await call("sap_look");
+    for (const view of [`${screen()}\ncntlGRID1/shell  grid  2 rows; columns: A=A\n  row 0: x\n  row 1: y`, screen().replace(/^tblZPROGITEMS[\s\S]*?(?=^btn)/m, "")]) {
+      s.view = view;
+      const r = await call("sap_act", { actions: [{ do: "set", id: "ctxtZHDR-TYPE", value: "TA" }, { do: "look", rows: "0-5" }] });
+      expect(r.text).not.toMatch(/The screen:\n/);
+      expect(r.text).toContain("The screen, or what changed on it, is at the end of this answer.\n---");
+      expect(r.text).toMatch(/\n---\n\n(CHANGED|This is the whole screen)[^\n]*\n?[^\n]*ZT05/);
+    }
   });
   test("rowControls reads both view formats", () => {
     expect(rowControls(screen()).map((c) => [c.id, c.kind])).toEqual([["tblZPROGITEMS", "table"]]);

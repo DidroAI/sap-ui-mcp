@@ -1232,15 +1232,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             driver ??= d;
             id ??= info.id;
             const r = await part(d, info.id, s.read);
-            lines.push(`--- ${n}. ${asked}\n${r.text}\n---`);
+            // No id and not one table: the hint ends "The screen:", and the screen is the answer's, at its end.
+            const got = r.screen === undefined ? r.text : r.text.replace(/ The screen:$/, " The screen, or what changed on it, is at the end of this answer.");
+            lines.push(`--- ${n}. ${asked}\n${got}\n---`);
             ran = n;
           } catch (e) {
             const why = withLogon((e as Error).message);
             lines.push(`${n}. ${asked} could not read: ${why}`);
-            // The actions after it were written for what it would have shown.
-            const after = steps.slice(i + 1).find((x) => !x.read);
-            if (after) {
-              end = { why: "read", text: `step ${n} (${asked}) could not read: ${why}`, error: false, next: after.n };
+            // The actions after it were written for what it would have shown: they do not run, nor the reads before them.
+            if (steps.slice(i + 1).some((x) => !x.read)) {
+              end = { why: "read", text: `step ${n} (${asked}) could not read: ${why}`, error: false, next: n + 1 };
               break;
             }
           }

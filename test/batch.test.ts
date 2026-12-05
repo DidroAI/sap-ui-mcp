@@ -211,6 +211,16 @@ describe("an Enter right after an okcode", () => {
     expect(parseBatch([{ do: "okcode", value: "/nZA03" }, CUSTOMER, ENTER])).toHaveLength(3);
     expect(parseBatch([{ do: "okcode", value: "/nZA03" }, { do: "look" }, ENTER])).toHaveLength(2);
   });
+  test("read steps between the okcode and the Enter do not count: the Enter is still skipped (VF01's extra Enter)", () => {
+    const steps = parseBatch([{ do: "okcode", value: "/nVF01" }, { do: "look", id: "tblITEMS", rows: "0-5" }, { do: "look", rows: "6-9" }, ENTER]);
+    expect(steps.map((s) => [s.n, s.action.do, s.note ?? null])).toEqual([
+      [1, "okcode", "(skipped Enter: okcode already submits)"],
+      [2, "look", null],
+      [3, "look", null],
+    ]);
+    // An action between: the Enter runs.
+    expect(parseBatch([{ do: "okcode", value: "/nVF01" }, { do: "look", id: "tblITEMS" }, CUSTOMER, ENTER])).toHaveLength(4);
+  });
   test("an okcode SAP answers with an error: the answer has the error, and no Enter went after it", async () => {
     const { sap, batch } = await setup();
     const r = await batch([{ do: "okcode", value: "/nZZ99" }, ENTER]);
