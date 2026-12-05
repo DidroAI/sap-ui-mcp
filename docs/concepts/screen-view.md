@@ -125,7 +125,7 @@ Nothing the screen shows is left out without a way to get it:
 | In the compact view | To get the rest |
 | --- | --- |
 | Buttons that differ only by their field (`Multiple selection` on a selection screen) share a line: `btn%_S{VBELN,AUART}_%_APP_%-VALU_PUSH` | one id per name in braces: `btn%_SVBELN_%_APP_%-VALU_PUSH` |
-| A dropdown shows its current entry and the number of entries: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
+| A dropdown shows its current entry and, with up to 12 entries, the entries; a longer one their number: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
 | A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |
 | A grid names the columns that are empty in every row shown once, with their titles | `full: true` gives every cell |

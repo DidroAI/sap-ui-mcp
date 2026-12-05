@@ -35,8 +35,10 @@
  *   names in braces. Toolbar buttons keep a line each, with their whole name
  *   and key: putting a toolbar on one line saved nothing once the ids were
  *   short (measured), and leaving the key out lost what an icon button shows.
- * - **Dropdowns.** The current entry and the number of entries; the entries
- *   come from `{"do":"combo","id":...}` without a key, or sap_look with the
+ * - **Dropdowns.** The current entry, and its entries when it has
+ *   DROPDOWN_OPTIONS or fewer (a mandatory Type of 12 entries is picked
+ *   without a second call); a longer list is counted, and its entries come
+ *   from `{"do":"combo","id":...}` without a key, or sap_look with the
  *   dropdown's id.
  * - **Grids.** Columns that are empty in every row shown are named once,
  *   with their titles, instead of repeated as empty cells.
@@ -102,6 +104,9 @@ export interface CompactOptions {
 }
 
 export const DEFAULT_MAX_CHARS = VIEW_BUDGET;
+
+/** A dropdown with this many entries or fewer shows them in the compact view; a longer one shows their number. */
+export const DROPDOWN_OPTIONS = 12;
 
 /**
  * The line that ends a control's rows cut short: how many are left out and the exact call that reads them.
@@ -780,7 +785,9 @@ export function compact(full: string, options: CompactOptions = {}): string {
       const m = splitOptions(rest);
       if (m) {
         const n = m.count !== undefined ? m.count : m.list.split(", ").length;
-        out.push(`${short(id)}  ${m.before.trimEnd()}  (${n} options)`);
+        // The reader cuts a long list with ", ...": only a whole list is written out.
+        const whole = !m.list.endsWith(", ...");
+        out.push(n <= DROPDOWN_OPTIONS && whole ? `${short(id)}  ${m.before.trimEnd()}  ${n} options: ${m.list}` : `${short(id)}  ${m.before.trimEnd()}  (${n} options)`);
         continue;
       }
     }

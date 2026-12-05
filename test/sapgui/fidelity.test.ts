@@ -62,7 +62,7 @@ describe("greyed out", () => {
     expect(line(full, "wnd[0]/usr/cmbZHDR-SHUT")).toBe('wnd[0]/usr/cmbZHDR-SHUT  dropdown  Size = "S" Small  (read-only)  1 options: S:Small');
     const view = compact(fullView(forAgent(screen())));
     expect(view).toContain(`btn[14]  button  Delete  ${GREYED_BUTTON}`);
-    expect(view).toContain('cmbZHDR-SHUT  dropdown  Size = "S" Small  (read-only)  (1 options)');
+    expect(view).toContain('cmbZHDR-SHUT  dropdown  Size = "S" Small  (read-only)  1 options: S:Small');
   });
 
   test("the marks change no verdict: a greyed-out Save is still refused with writes off", () => {
@@ -162,7 +162,7 @@ describe("required", () => {
     expect(line(full, "wnd[0]/usr/cmbZHDR-AREA")).toBe('wnd[0]/usr/cmbZHDR-AREA  dropdown  Area = ""   (edit)  required  1 options: N:North');
     const view = compact(fullView(forAgent(screen())));
     expect(view).toContain('ctxtZHDR-TYPE  field  Type = ""  (edit)  required');
-    expect(view).toContain('cmbZHDR-AREA  dropdown  Area = ""   (edit)  required  (1 options)');
+    expect(view).toContain('cmbZHDR-AREA  dropdown  Area = ""   (edit)  required  1 options: N:North');
   });
 
   test("setting a required field is rated as before", () => {

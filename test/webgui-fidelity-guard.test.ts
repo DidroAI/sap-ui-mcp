@@ -193,3 +193,12 @@ describe("names and values from the right place: label over tooltip, radio text,
       sameVerdicts(b, a, ACTS, refused);
     });
 });
+
+describe("dropdown entries in the compact view (SAP-39): the guard reads the full view, where they always were", () => {
+  test("entries that say save or delete do not rate the dropdown or the screen", () => {
+    const frame = (dd: string) => lines(HEADER, 'WINDOW wnd[0]  "Synthetic Attributes"', ...TBAR, dd, MBAR);
+    const bare = frame('wnd[0]/usr/cmbZ-SUBC  dropdown  Type = ""   (edit)');
+    const listed = frame('wnd[0]/usr/cmbZ-SUBC  dropdown  Type = ""   (edit)  3 options: 1:Executable program, S:Save program, D:Delete entries');
+    sameVerdicts(bare, listed, [{ do: "combo", id: "cmbZ-SUBC", key: "D" }, { do: "combo", id: "cmbZ-SUBC" }, { do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, { do: "key", key: "Enter" }], [2]);
+  });
+});

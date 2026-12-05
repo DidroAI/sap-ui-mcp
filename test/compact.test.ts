@@ -210,8 +210,14 @@ describe("compact: repeated buttons", () => {
 
 describe("compact: dropdowns", () => {
   const line = 'wnd[0]/usr/cmbZHDR-BLOCK  dropdown  Delivery block = "01" Credit limit  3 options: :No block, 01:Credit limit, 02:Political reasons';
-  test("the current entry and how many entries there are", () => {
-    expect(compact(line)).toBe('cmbZHDR-BLOCK  dropdown  Delivery block = "01" Credit limit  (3 options)');
+  test("the current entry and its entries, when there are few", () => {
+    expect(compact(line)).toBe('cmbZHDR-BLOCK  dropdown  Delivery block = "01" Credit limit  3 options: :No block, 01:Credit limit, 02:Political reasons');
+  });
+  test("more than 12 entries, or a list the reader cut: how many there are", () => {
+    const list = (n: number) => Array.from({ length: n }, (_, i) => `${i}:Type ${i}`).join(", ");
+    expect(compact(`wnd[1]/usr/cmbZ-SUBC  dropdown  Type = ""   (edit)  12 options: ${list(12)}`)).toBe(`cmbZ-SUBC  dropdown  Type = ""   (edit)  12 options: ${list(12)}`);
+    expect(compact(`wnd[1]/usr/cmbZ-SUBC  dropdown  Type = ""   (edit)  13 options: ${list(13)}`)).toBe('cmbZ-SUBC  dropdown  Type = ""   (edit)  (13 options)');
+    expect(compact(`wnd[1]/usr/cmbZ-SUBC  dropdown  Type = ""   (edit)  10 options: ${list(5)}, ...`)).toBe('cmbZ-SUBC  dropdown  Type = ""   (edit)  (10 options)');
   });
   test("a dropdown without entries, and the entries on request, stay as the full view has them", () => {
     expect(compact('wnd[0]/usr/cmbZ  dropdown  Usage = "" ')).toBe('cmbZ  dropdown  Usage = "" ');
