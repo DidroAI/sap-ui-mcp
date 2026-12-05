@@ -20,7 +20,13 @@ export interface LookResult {
   /** System, client and server, from the status bar's information area. */
   system: string;
   screen: string;
-  windows: { id: string; title: string; lines: string[] }[];
+  /**
+   * `named`: the fields and dropdowns that carry the name of a label SAP ties
+   * to them (its key 1, or the label of their SAP name). A text drawn before
+   * one of them (the plant's name "Dresden" before BOM Usage) is not its
+   * label: mergeLabels (field-labels.ts) leaves such a field's name alone.
+   */
+  windows: { id: string; title: string; lines: string[]; named?: string[] }[];
 }
 
 /** The full read of one Web GUI frame: every control as a line, by window. */
@@ -215,6 +221,12 @@ export function extractLook(limits: {
   const cursorTold = sbarKind === "ERROR" || sbarKind === "WARNING";
   const lines = new Map<number, string[]>();
   const titles = new Map<number, string>();
+  /** By window: the fields named by a label of their own (LookResult). */
+  const named = new Map<number, string[]>();
+  const nameKept = (modal: number, sid: string) => {
+    if (!named.has(modal)) named.set(modal, []);
+    named.get(modal)!.push(sid);
+  };
   const out = (modal: number, line: string) => {
     if (!lines.has(modal)) lines.set(modal, []);
     lines.get(modal)!.push(line);
@@ -360,6 +372,7 @@ export function extractLook(limits: {
           }
         }
         const lab = nameOf(el, sid) || (tip ? "" : colTitle);
+        if (nameOf(el, sid)) nameKept(modal, sid);
         const described = describedBy.get(el.id);
         const ro = fieldLocked(el);
         // A password is never written out, whatever type SAP gives the field.
@@ -423,6 +436,7 @@ export function extractLook(limits: {
         const tblC = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
         if (tblC && !inView(el, tblC.getBoundingClientRect())) break;
         const lab = nameOf(el, sid) || tip;
+        if (nameOf(el, sid)) nameKept(modal, sid);
         // S/4HANA 2025 keeps the field name in key 3 (VBAK-LIFSKSAPMV45A), not the selected key.
         const k3 = prop(ls, 3);
         // S/4HANA 2025: key 3 names the field (VBAK-LIFSKSAPMV45A), key 4 holds
@@ -982,6 +996,7 @@ export function extractLook(limits: {
       id: `wnd[${k}]`,
       title: titles.get(k) ?? "",
       lines: lines.get(k)!,
+      ...(named.has(k) ? { named: named.get(k)! } : {}),
     }));
   const system = Array.from(document.querySelectorAll("#msgarea [ct='TV']"))
     .filter((x) => !x.closest("[id='wnd[0]/sbar_msg']"))

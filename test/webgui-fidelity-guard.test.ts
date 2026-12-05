@@ -1,0 +1,97 @@
+/**
+ * The guard reads the Web GUI view (assess.ts parseView). The fixes of the
+ * screen fidelity audit (2026-12-04) change what the view says; here each
+ * one runs the assess function on the view of the same synthetic screen
+ * before and after the change, and the verdicts must be the same: a save
+ * stays refused with writing off, display and input stay allowed.
+ */
+import { describe, expect, test } from "bun:test";
+import { normalizeAction } from "../src/core/action.js";
+import { decide, policyFromEnv } from "../src/core/guard.js";
+import type { Action } from "../src/core/types.js";
+import { type AssessContext, assessAction } from "../src/webgui/assess.js";
+import type { MenuEntry } from "../src/webgui/page.js";
+
+const EN: AssessContext = { language: "EN" };
+const OFF = policyFromEnv({ SAP_WRITE: "off" });
+const lines = (...l: string[]) => l.join("\n");
+const MENUS: MenuEntry[] = [
+  { sid: "wnd[0]/mbar/menu[0]", text: "Material BOM", key: "" },
+  { sid: "wnd[0]/mbar/menu[0]/menu[0]", text: "Save", key: "CTRL_S" },
+  { sid: "wnd[0]/mbar/menu[0]/menu[1]", text: "Display", key: "" },
+  { sid: "wnd[0]/mbar/menu[1]", text: "Goto", key: "" },
+  { sid: "wnd[0]/mbar/menu[2]", text: "System", key: "" },
+  { sid: "wnd[0]/mbar/menu[3]", text: "Help", key: "" },
+];
+
+/** The verdicts of `actions` on two views of one screen: equal, and the ones named `refused` are refused with writing off. */
+function sameVerdicts(before: string, after: string, actions: Action[], refused: number[]) {
+  actions.forEach((a, i) => {
+    const action = normalizeAction(a);
+    const was = assessAction(action, before, MENUS, EN);
+    const is = assessAction(action, after, MENUS, EN);
+    expect({ i, ...is }).toEqual({ i, ...was });
+    expect({ i, run: decide(OFF, action, is).run }).toEqual({ i, run: !refused.includes(i) });
+  });
+}
+
+const HEADER = "TRANSACTION ZBOM  PROGRAM SAPLZBOM  SCREEN 100  SYSTEM XYZ (100) host";
+const TBAR = [
+  "wnd[0]/tbar[0]/okcd  command-field",
+  "wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)",
+  "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+  "wnd[0]/tbar[1]/btn[5]  button  Item Overview (F5)",
+];
+const MBAR = "wnd[0]/mbar  menubar  Material BOM {menu[0]}, Goto {menu[1]}, System {menu[2]}, Help {menu[3]}";
+const ACTIONS: Action[] = [
+  { do: "press", id: "wnd[0]/tbar[0]/btn[11]" },
+  { do: "key", key: "Ctrl+S" },
+  { do: "select", id: "wnd[0]/mbar/menu[0]/menu[0]" },
+  { do: "set", id: "ctxtZBOM-STLAN", value: "1" },
+  { do: "press", id: "wnd[0]/tbar[1]/btn[5]" },
+  { do: "press", id: "wnd[0]/tbar[0]/btn[3]" },
+  { do: "key", key: "Enter" },
+  { do: "click", id: "txtZBOM-WTEXT" },
+];
+
+describe("label misbinding: a text before a field with its own label (CS03 shape)", () => {
+  const before = lines(
+    HEADER,
+    'WINDOW wnd[0]  "Display Synthetic BOM: Initial Screen"',
+    ...TBAR,
+    'wnd[0]/usr/ctxtZBOM-WERKS  field  Plant = "1200"  (edit)',
+    'wnd[0]/usr/ctxtZBOM-STLAN  field  Plantville = ""  (edit)  required',
+    MBAR,
+  );
+  const after = lines(
+    HEADER,
+    'WINDOW wnd[0]  "Display Synthetic BOM: Initial Screen"',
+    ...TBAR,
+    'wnd[0]/usr/ctxtZBOM-WERKS  field  Plant = "1200"  (edit)',
+    "wnd[0]/usr/txtZBOM-WTEXT  label  Plantville",
+    'wnd[0]/usr/ctxtZBOM-STLAN  field  Usage = ""  (edit)  required',
+    MBAR,
+  );
+  test("every verdict is the same; save is refused with writing off", () => {
+    // The text had no line before: a click on it was refused as an unknown target. It is a label now (inert);
+    // compared apart below.
+    sameVerdicts(before, after, ACTIONS.slice(0, -1), [0, 1, 2]);
+    expect(assessAction(normalizeAction({ do: "click", id: "txtZBOM-WTEXT" }), after, MENUS, EN).risk).toBe("navigate");
+  });
+  test("on a popup with a field and answers (FD03 shape): the same", () => {
+    const pop = (body: string[]) =>
+      lines(
+        HEADER,
+        'WINDOW wnd[0]  "Display Customer: Initial Screen"',
+        ...TBAR,
+        MBAR,
+        'WINDOW wnd[1]  "Enter Company Code"',
+        ...body,
+        "wnd[1]/tbar[0]/btn[0]  button  Continue (Enter)",
+        "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)",
+      );
+    const b = pop(['wnd[1]/usr/ctxtZKUN-KUNNR  field  Customer = "100"  (read-only)', 'wnd[1]/usr/ctxtZKUN-BUKRS  field  Synthetic Trading Ltd = ""  (edit)']);
+    const a = pop(['wnd[1]/usr/ctxtZKUN-KUNNR  field  Customer = "100"  (read-only)', "wnd[1]/usr/txtZKUN-NAME1  label  Synthetic Trading Ltd", 'wnd[1]/usr/ctxtZKUN-BUKRS  field  Company Code = ""  (edit)']);
+    sameVerdicts(b, a, [{ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, { do: "key", key: "Enter" }, { do: "press", id: "wnd[1]/tbar[0]/btn[12]" }, { do: "set", id: "ctxtZKUN-BUKRS", value: "1000" }, { do: "key", key: "Ctrl+S" }], [4]);
+  });
+});
