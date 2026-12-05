@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
+import { Ledger } from "../src/ledger.js";
 import { staticFacts } from "../src/record/code-checks.js";
 
 import { checkCode, codePath, commitCalls, registerCodeTools } from "../src/record/code-tools.js";
@@ -42,10 +43,10 @@ async function connected(server: McpServer) {
 }
 
 /** The code tools alone on a fake, with recordings in a temp directory. */
-async function tools(fake: FakeSap, env: Record<string, string> = { SAP_WRITE: "on" }, library?: string) {
+async function tools(fake: FakeSap, env: Record<string, string> = { SAP_WRITE: "on" }, library?: string, ledger?: Ledger) {
   const dir = library ?? await mkdtemp(join(tmpdir(), "sap-code-"));
   const policy = policyFromEnv(env);
-  const registry = new Registry([fake], policy);
+  const registry = new Registry([fake], policy, ledger && ((d) => ledger.watch(d)));
   await registry.discover();
   const recorder = new Recorder({ dir, auto: false, by: "test" });
   const server = new McpServer({ name: "t", version: "0" });
@@ -304,6 +305,23 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     const five = await call("sap_workflow_run", { name: "messy create", variables: { quantity: "5" } });
     expect(five.error).toBe(false);
     expect(fake.orders.get("5002")?.quantity).toBe("5");
+  });
+
+  test("run: a secret-named input is *** in the ledger of the session it acts on", async () => {
+    const fake = quirkyFake();
+    const ledgerDir = await mkdtemp(join(tmpdir(), "sap-code-ledger-"));
+    const ledger = new Ledger(ledgerDir, "mcp", () => new Date("2026-12-05T10:00:00Z"), {});
+    const { dir, call } = await tools(fake, undefined, undefined, ledger);
+    const t = await messyRun(quirkyFake());
+    await writeFile(join(dir, "messy-create.saptest.json"), serializeTest(t));
+    const code = exportSapTs(t, { tidy: true }).replaceAll("quantity", "api_token");
+    expect((await call("sap_workflow_save", { name: "messy create", code })).error).toBe(false);
+    const run = await call("sap_workflow_run", { name: "messy create", variables: { api_token: "777" } });
+    expect(run.error).toBe(false);
+    expect(fake.orders.get("5001")?.quantity).toBe("777");
+    const text = await readFile(join(ledgerDir, "2026-12-05.jsonl"), "utf8");
+    expect(text).toContain('"id":"txtZORD-MENGE","value":"***"');
+    expect(text).not.toContain("777");
   });
 
   test("save catches discarded action and assertion promises before they can outlive the test", async () => {

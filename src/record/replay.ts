@@ -20,6 +20,7 @@
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { commandFieldRefusal, decide, leavesTransaction, type Policy, sessionRefusal, systemAllowed } from "../core/guard.js";
+import { refusedOn } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
 import { vkeyNumber } from "../sapgui/keys.js";
@@ -127,15 +128,21 @@ export class GuardRefusal extends Error {
 
 /** Runs one action the way sap_act does: the same guard, then the driver. Returns the driver's note, or throws with the refusal. */
 async function guarded(driver: Driver, policy: Policy, action: NormalizedAction, rated?: Assessment): Promise<string> {
+  // Each refusal is also said in the ledger of a watched driver (src/ledger.ts).
+  const refuse = (why: string, risk?: string) => {
+    refusedOn(driver, action, why, risk);
+    return new GuardRefusal(`refused: ${why}`);
+  };
   const field = commandFieldRefusal(action);
-  if (field) throw new GuardRefusal(`refused: ${field}`);
+  if (field) throw refuse(field);
   const info = await driver.refresh();
-  if (!systemAllowed(policy, info)) throw new GuardRefusal(`refused: system ${info.system ?? "(unknown)"} is outside SAP_ALLOW_SYSTEMS`);
+  if (!systemAllowed(policy, info)) throw refuse(`system ${info.system ?? "(unknown)"} is outside SAP_ALLOW_SYSTEMS`);
   const here = sessionRefusal(policy, info);
-  if (here && !leavesTransaction(policy, action)) throw new GuardRefusal(`refused: ${here}`);
+  if (here && !leavesTransaction(policy, action)) throw refuse(here);
   // `rated`: a repair's own, stricter rating of the action (a confirmation that completes a write is that write).
-  const verdict = decide(policy, action, rated ?? (await driver.assess(action)));
-  if (!verdict.run) throw new GuardRefusal(`refused: ${verdict.refused}`);
+  const assessment = rated ?? (await driver.assess(action));
+  const verdict = decide(policy, action, assessment);
+  if (!verdict.run) throw refuse(verdict.refused, assessment.risk);
   return driver.act(action);
 }
 

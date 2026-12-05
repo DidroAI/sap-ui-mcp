@@ -14,6 +14,7 @@ import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { atomicWrite, exists, writeNew } from "./files.js";
 import { FILE_SUFFIX, parseTest } from "./format.js";
+import type { Ledger } from "../ledger.js";
 import { junit, replayAll, resultText } from "./replay.js";
 
 export const RECORD_HELP = `  sap-ui-automation replay <file>... [--var name=value] [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
@@ -54,7 +55,7 @@ async function load(path: string) {
   }
 }
 
-export async function replayCommand(argv: string[], surfaces: Surface[], policy: Policy, out: (s: string) => void = console.log): Promise<number> {
+export async function replayCommand(argv: string[], surfaces: Surface[], policy: Policy, out: (s: string) => void = console.log, ledger?: Ledger): Promise<number> {
   const { files, flags } = parseArgs(argv);
   if (!files.length) throw new Error("replay needs at least one recorded test file");
   const variables: Record<string, string> = {};
@@ -67,7 +68,10 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
   const known = new Set(tests.flatMap((t) => Object.keys(t.variables)));
   const unknown = Object.keys(variables).filter((k) => !known.has(k));
   if (unknown.length) throw new Error(`no test has a variable ${unknown.join(", ")} (they have: ${[...known].join(", ") || "none"})`);
-  const registry = new Registry(surfaces, policy);
+  // A secret-named variable ("api_token") is *** in the ledger, from --var or the recording.
+  for (const t of tests) ledger?.hide(Object.fromEntries(Object.entries(t.variables).map(([k, v]) => [k, v.value])));
+  ledger?.hide(variables);
+  const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   try {
     const { driver } = await registry.session(flags.get("--session")?.[0]);
     const json = flags.has("--json");

@@ -38,6 +38,7 @@ import { z } from "zod";
 import { mayDestroy, type Policy } from "../core/guard.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import type { Registry } from "../core/registry.js";
+import { ledgerOf } from "../ledger.js";
 import { commitWord } from "../core/words.js";
 import { validateInputs, workflowOf, workflowPrefix, workflowRevisionPath, workflowSpec } from "../runner/workflow.js";
 import { resolveConfig } from "../runner/config.js";
@@ -443,7 +444,9 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
         const spec = workflowOf(src);
         if (spec) validateInputs(spec, a.variables ?? {});
         return serial(a.session, `sap_workflow_run ${a.name}`, async (at, holdUntil) => {
-          const { info } = await registry.session(at);
+          const { info, driver } = await registry.session(at);
+          // A secret-named input ("api_token") is *** in the ledger of the session the workflow acts on.
+          ledgerOf(driver)?.hide(a.variables ?? {});
           const { code, ext } = await runnable(src, spec ? undefined : a.variables);
           const runs = join(recorder.options.dir, ".sap-code-runs");
           await ensurePrivateDirectory(runs);

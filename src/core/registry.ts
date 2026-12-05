@@ -53,6 +53,8 @@ export class Registry {
   constructor(
     readonly surfaces: Surface[],
     private policy: Policy,
+    /** Called once with each driver this registry opens, before any use: the ledger wraps its `act` (src/ledger.ts). */
+    private readonly onOpen?: (d: Driver) => void,
   ) {}
 
   /** Every session the surfaces find now; sessions of systems outside SAP_ALLOW_SYSTEMS are left out. */
@@ -168,6 +170,7 @@ export class Registry {
         const surface = named.find((s) => s.method === info.method) ?? (named.length === 1 ? named[0] : undefined);
         if (!surface) throw new Error(`No surface ${info.surface}`);
         d = await surface.open(info);
+        this.onOpen?.(d);
         this.drivers.set(key, d);
       }
       return { driver: d, info: await d.refresh() };

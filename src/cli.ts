@@ -31,6 +31,7 @@ import { TEST_HELP, testCommand } from "./runner/cli.js";
 import { SERVER_VERSION, sessionLine } from "./server.js";
 import { serveStdio } from "./stdio.js";
 import { showTraceCommand, TRACE_HELP } from "./trace/cli.js";
+import { LEDGER_HELP, ledgerCommand, ledgerFromEnv } from "./ledger.js";
 import { surfacesFromEnv } from "./surfaces.js";
 
 /** Wraps a list for the help text, indented. */
@@ -79,6 +80,7 @@ ${EXTENSION_HELP}
                                 --wait: stay until stopped (a container that keeps the SAP window, docs/guides/docker.md)
 ${RECORD_HELP}
 ${TRACE_HELP}
+${LEDGER_HELP}
 ${TEST_HELP}
   sap-ui-automation --version | --help
 
@@ -107,7 +109,9 @@ Environment:
   SAP_FIORI_WAIT=busy                   faster Fiori waits (busy indicators only, skips UI5 RecordReplay)
   SAP_RECORD_DIR=./sap-tests            where sap_record writes recordings and exports (default: sap-tests in the working directory)
   SAP_DOWNLOAD_DIR=./sap-downloads     Web GUI: where a file SAP exports "to a local file" is copied (default: downloads in SAP_RECORD_DIR when set)
-  SAP_RECORD=on                         record every session from its first action, without sap_record start`;
+  SAP_RECORD=on                         record every session from its first action, without sap_record start
+  SAP_LEDGER=on|off                     a local log of every action sent to SAP or refused (on, the default); see ledger
+  SAP_LEDGER_DIR=/path                  where the ledger goes (default: the user's local state folder)`;
 
 async function main(argv: string[]): Promise<number> {
   const cmd = argv[0];
@@ -116,6 +120,7 @@ async function main(argv: string[]): Promise<number> {
   if (!cmd) return await serveStdio(), -1;
   if (cmd === "export") return exportCommand(argv.slice(1));
   if (cmd === "show-trace") return showTraceCommand(argv.slice(1));
+  if (cmd === "ledger") return ledgerCommand(argv.slice(1));
   if (cmd === "init") return await initCommand(argv.slice(1));
   if (cmd === "install") return installCommand(argv.slice(1));
   if (cmd === "test") return testCommand(argv.slice(1));
@@ -187,7 +192,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === "replay") {
     try {
-      return await replayCommand(argv.slice(1), surfacesOf(), policyFromEnv());
+      return await replayCommand(argv.slice(1), surfacesOf(), policyFromEnv(), console.log, ledgerFromEnv("replay"));
     } finally {
       await disconnectChrome().catch(() => {});
     }

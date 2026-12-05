@@ -20,6 +20,7 @@
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
+import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
@@ -92,6 +93,31 @@ export interface ConnectOptions {
 }
 
 const pollOverrides = new WeakMap<ConnectOptions, number>();
+const ledgerSecrets = new WeakMap<ConnectOptions, Record<string, string>>();
+/** Masks the secret-named ones of these variables in the ledger (the runner's --var inputs), without extending ConnectOptions. */
+export function withLedgerSecrets<T extends ConnectOptions>(options: T, vars: Record<string, string>): T {
+  ledgerSecrets.set(options, vars);
+  return options;
+}
+
+/** Tests only: a ledger also with the surfaces a test passes in (otherwise only scripts on the real surfaces have one). */
+let ledgerOnTestSurfaces = false;
+export function ledgerWithTestSurfaces(on: boolean): void {
+  ledgerOnTestSurfaces = on;
+}
+
+/**
+ * A script's ledger. Its `env` option narrows the process environment, never widens it, as for the guard:
+ * SAP_LEDGER=off in the process environment wins, and the process's SAP_PASSWORD and secret-named SAP_VAR_*
+ * are masked as well as those of `env`.
+ */
+function ledgerOfScript(env: Record<string, string | undefined> | undefined): Ledger | undefined {
+  if (!env) return ledgerFromEnv("sdk", process.env);
+  const off = (process.env.SAP_LEDGER ?? "").trim().toLowerCase() === "off";
+  const ledger = ledgerFromEnv("sdk", { ...process.env, ...env, ...(off ? { SAP_LEDGER: "off" } : {}) });
+  ledger?.hideEnv(process.env);
+  return ledger;
+}
 /** Attaches a test-only busy-screen poll interval without extending the public ConnectOptions interface. */
 export function withPollMs<T extends ConnectOptions>(options: T, pollMs: number): T {
   pollOverrides.set(options, pollMs);
@@ -182,7 +208,10 @@ async function surfacesOf(o: ConnectOptions): Promise<{ surfaces: Surface[]; our
 export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   const policy = policyOf(options);
   const { surfaces, ours } = await surfacesOf(options);
-  const registry = new Registry(surfaces, policy);
+  // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
+  const ledger = ours || ledgerOnTestSurfaces ? ledgerOfScript(options.env) : undefined;
+  ledger?.hide(ledgerSecrets.get(options) ?? {});
+  const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const { sessions, errors } = await registry.discover();
   const wanted = options.surface ? ([] as SurfaceName[]).concat(options.surface) : SURFACES;
   const [sys, cl] = (options.system ?? "").toUpperCase().split("/");
@@ -363,7 +392,12 @@ export class Sap {
   /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. */
   private async perform(action: NormalizedAction, rated?: Assessment): Promise<Performed> {
     const field = commandFieldRefusal(action);
-    if (field) throw new Refused(field);
+    if (field) {
+      // Said in the ledger too, when the session is still there to say it on.
+      const d = await this.registry.session(this.sessionId).then((h) => h.driver, () => undefined);
+      if (d) refusedOn(d, action, field);
+      throw new Refused(field);
+    }
     const hit = await this.registry.session(this.sessionId);
     const { driver } = hit;
     let { info } = hit;
@@ -391,11 +425,19 @@ export class Sap {
     }
     this.driverInfo = info;
     const here = sessionRefusal(this.policy, info);
-    if (here && !leavesTransaction(this.policy, action)) throw new Refused(`this session is in a transaction scripts may not work in: ${here}`);
+    if (here && !leavesTransaction(this.policy, action)) {
+      const why = `this session is in a transaction scripts may not work in: ${here}`;
+      refusedOn(driver, action, why);
+      throw new Refused(why);
+    }
     if (action.do === "open" && info.surface !== "fiori") throw new ActionError('open works in a Fiori launchpad tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     const assessment = rated ?? (await driver.assess(action));
-    this.allowed(action, assessment);
+    const verdict = decide(this.policy, action, assessment);
+    if (!verdict.run) {
+      refusedOn(driver, action, verdict.refused, assessment.risk);
+      throw new Refused(`${actionText(action)}: ${verdict.refused}`);
+    }
     const t0 = Date.now();
     // Nothing may wait for SAP between the judgement and the act (the recorder's read waits): the screen is read again
     // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
@@ -524,12 +566,6 @@ export class Sap {
     if (d?.kind !== "pass" || !d.action) return false;
     await this.act(d.action);
     return true;
-  }
-
-  /** The guard on one assessed action: returns when it may run, throws `Refused` when not. */
-  private allowed(action: NormalizedAction, assessment: Assessment): void {
-    const verdict = decide(this.policy, action, assessment);
-    if (!verdict.run) throw new Refused(`${actionText(action)}: ${verdict.refused}`);
   }
 
   /** Types a command into the command field: "/nVA03", "/n", "/11". */

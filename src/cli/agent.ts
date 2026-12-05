@@ -24,6 +24,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { disconnectChrome } from "../browser/chrome.js";
 import { listHint } from "../core/views.js";
 import { surfacesFromEnv } from "../surfaces.js";
+import { ledgerFromEnv } from "../ledger.js";
 import {
   type DaemonAddress,
   daemonAddress,
@@ -528,7 +529,7 @@ async function daemonCommand(argv: string[], ctx: AgentContext): Promise<number>
 async function runDaemon(address: DaemonAddress, ctx: AgentContext): Promise<number> {
   let daemon;
   try {
-    daemon = await startDaemon({ address, env: ctx.env, cwd: ctx.cwd, surfaces: surfacesFromEnv(ctx.env), idleMs: idleMsFromEnv(ctx.env) });
+    daemon = await startDaemon({ address, env: ctx.env, cwd: ctx.cwd, surfaces: surfacesFromEnv(ctx.env), idleMs: idleMsFromEnv(ctx.env), ledger: ledgerFromEnv("mcp", ctx.env) });
   } catch (e) {
     // Another call started one first: that one serves.
     if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") return ctx.err("A sap-ui-automation daemon already runs for this directory."), 0;

@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
+import { Ledger } from "../src/ledger.js";
 import { exportCommand, replayCommand } from "../src/record/cli.js";
 import { registerCodeTools } from "../src/record/code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, toCalm } from "../src/record/export/index.js";
@@ -1023,6 +1024,36 @@ describe("command line", () => {
     expect(await replayCommand([path, "--json"], [sap], policy, (s) => out.push(s))).toBe(1);
     expect(JSON.parse(out.at(-1) as string)[0].passed).toBe(false);
     await expect(replayCommand([path, "--var", "nope=1"], [sap], policy)).rejects.toThrow("no test has a variable nope");
+  });
+
+  test("replay with a ledger: each step is a line from replay, and a save refused with writes off is one too", async () => {
+    const { sap, dir } = await recordCreateAndDisplay();
+    const path = join(dir, "create-and-display.saptest.json");
+    const ledgerDir = join(dir, "ledger");
+    const ledger = new Ledger(ledgerDir, "replay", () => new Date("2026-12-05T10:00:00Z"));
+    expect(await replayCommand([path], [sap], policyFromEnv({ SAP_WRITE: "off" }), () => {}, ledger)).toBe(1);
+    const lines = (await readFile(join(ledgerDir, "2026-12-05.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines.every((l) => l.via === "replay")).toBe(true);
+    // The refused save, then the /n the replay leaves the transaction with: both are in the ledger.
+    expect(lines.at(-2)).toMatchObject({ outcome: "refused", action: { do: "key", key: 11 }, risk: "commit" });
+    expect(lines.at(-2).note).toContain("writes are off");
+    expect(lines.at(-1)).toMatchObject({ outcome: "ran", action: { do: "okcode", value: "/n" } });
+    expect(lines.filter((l) => l.outcome === "ran").length).toBeGreaterThan(0);
+  });
+
+  test("replay with a ledger: a secret-named variable is *** in it, from --var and from the recording", async () => {
+    const { sap, dir } = await recordCreateAndDisplay();
+    const path = join(dir, "create-and-display.saptest.json");
+    await writeFile(path, (await readFile(path, "utf8")).replaceAll("customer", "api_token"));
+    for (const [args, typed] of [[["--var", "api_token=3300"], "3300"], [[], "2200"]] as const) {
+      const ledgerDir = await mkdtemp(join(tmpdir(), "saprec-ledger-"));
+      const ledger = new Ledger(ledgerDir, "replay", () => new Date("2026-12-05T10:00:00Z"), {});
+      expect(await replayCommand([path, ...args], [sap], policyFromEnv({ SAP_WRITE: "on" }), () => {}, ledger)).toBe(0);
+      const text = await readFile(join(ledgerDir, "2026-12-05.jsonl"), "utf8");
+      const lines = text.trim().split("\n").map((l) => JSON.parse(l));
+      expect(lines.find((l) => l.action.id === "ctxtZORD-KUNNR")?.action.value).toBe("***");
+      expect(text).not.toContain(typed);
+    }
   });
 
   test("export: writes the file next to the recording", async () => {
