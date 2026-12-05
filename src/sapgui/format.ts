@@ -31,6 +31,9 @@ const SKIP = new Set([
   "GuiMenu",
 ]);
 
+/** A button SAP shows greyed out: the Web GUI reader's words (webgui/page.ts), so that both views say it alike. */
+export const GREYED_BUTTON = "(greyed out: SAP does not offer it now)";
+
 const BLANK = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+";
 const EDGES = new RegExp(`^${BLANK}|${BLANK}$`, "g");
 
@@ -108,14 +111,17 @@ export function controlLines(c: Control): string[] {
   }
   // A value shown as text, named by the label before it (forAgent gives it that label).
   if (t === "GuiLabel") return text ? [`${id}  label  ${c.label && esc(c.label) !== text ? `${esc(c.label)}: ` : ""}${text}`] : [];
-  if (t === "GuiCheckBox") return [`${id}  checkbox  [${c.selected ? "x" : " "}] ${text || tip}`];
-  if (t === "GuiRadioButton") return [`${id}  radio  [${c.selected ? "x" : " "}] ${text || tip}`];
+  // What SAP shows greyed out, as the Web GUI reader says it: a box or a dropdown is read-only, a button is not offered.
+  const locked = c.changeable === false ? "  (read-only)" : "";
+  if (t === "GuiCheckBox") return [`${id}  checkbox  [${c.selected ? "x" : " "}] ${text || tip}${locked}`];
+  if (t === "GuiRadioButton") return [`${id}  radio  [${c.selected ? "x" : " "}] ${text || tip}${locked}`];
   if (t === "GuiComboBox") {
     const all = c.entries ?? [];
     const options = all.slice(0, 30).map(([k, v]) => `${esc(k)}:${esc(v)}`);
-    return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
+    const state = c.changeable === undefined ? "" : `  (${c.changeable ? "edit" : "read-only"})`;
+    return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}${state}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
   }
-  if (t === "GuiButton") return [`${id}  button  ${text || tip}${text && tip && tip !== text ? `  (${tip})` : ""}`];
+  if (t === "GuiButton") return [`${id}  button  ${text || tip}${text && tip && tip !== text ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}`];
   if (t === "GuiTab") return [`${id}  tab  ${text}`];
   if (t === "GuiStatusbar") {
     const type = esc(c.messageType);
