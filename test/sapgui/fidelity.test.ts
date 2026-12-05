@@ -199,3 +199,25 @@ describe("small things the view said wrong", () => {
     expect(line(view, "wnd[0]/tbar[1]/btn[9]")).toBe("wnd[0]/tbar[1]/btn[9]  button  Check");
   });
 });
+
+describe("icons", () => {
+  const T = "wnd[0]/usr/tblZPROGTC_SESSIONS";
+  const screen = (): Screen =>
+    one([
+      c(T, "GuiTableControl", { rowCount: 2, visibleRowCount: 2, columns: ["Session", "Status"] }),
+      c(`${T}/txtZS-NAME[0,0]`, "GuiTextField", { text: "NIGHTLY", changeable: false }),
+      c(`${T}/lblZS-STATUS[1,0]`, "GuiLabel", { text: "", tip: "New", changeable: false }),
+      c(`${T}/txtZS-NAME[0,1]`, "GuiTextField", { text: "WEEKLY", changeable: false }),
+      c(`${T}/lblZS-STATUS[1,1]`, "GuiLabel", { text: "", tip: "Errors", changeable: false }),
+      c("wnd[0]/usr/lblDECOR", "GuiLabel", { text: "", tip: "" }),
+    ]);
+
+  test("a label with no text but a tooltip is an icon named by its tooltip; one with neither gives no line", () => {
+    const full = fullView(screen());
+    expect(line(full, `${T}/lblZS-STATUS[1,1]`)).toBe(`${T}/lblZS-STATUS[1,1]  label  icon "Errors"`);
+    expect(full).not.toContain("lblDECOR");
+    const view = compact(fullView(forAgent(screen())));
+    expect(view).toContain('row 0: Session=NIGHTLY; Status=icon "New"');
+    expect(view).toContain('row 1: Session=WEEKLY; Status=icon "Errors"');
+  });
+});

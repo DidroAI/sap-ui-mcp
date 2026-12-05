@@ -110,7 +110,11 @@ export function controlLines(c: Control): string[] {
     return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}`];
   }
   // A value shown as text, named by the label before it (forAgent gives it that label).
-  if (t === "GuiLabel") return text ? [`${id}  label  ${c.label && esc(c.label) !== text ? `${esc(c.label)}: ` : ""}${text}`] : [];
+  if (t === "GuiLabel") {
+    // An icon (SM35's status column, a traffic light) has no text: its tooltip says what it shows, as in the Web GUI view.
+    if (!text) return tip ? [`${id}  label  icon "${tip}"`] : [];
+    return [`${id}  label  ${c.label && esc(c.label) !== text ? `${esc(c.label)}: ` : ""}${text}`];
+  }
   // What SAP shows greyed out, as the Web GUI reader says it: a box or a dropdown is read-only, a button is not offered.
   const locked = c.changeable === false ? "  (read-only)" : "";
   if (t === "GuiCheckBox") return [`${id}  checkbox  [${c.selected ? "x" : " "}] ${text || tip}${locked}`];
