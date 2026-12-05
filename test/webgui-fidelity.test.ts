@@ -70,6 +70,25 @@ const EDITOR = `${HEAD("ABAP\\x20Editor")}
 <script>document.getElementById("TE").value = ${JSON.stringify(SOURCE.join("\n"))};</script>
 ${TAIL}`;
 
+// Names and values the reader took from the wrong place: a tooltip over a label (SE16N's result: "Maximum no.
+// of hits"), a field named by the radio button before it (SM30: "( ) Variant [___]"), an S/4HANA dropdown whose
+// key 3 is its list box's id (SICF: PA_LANGU...), and S/4HANA's placeholder "Empty" in a blank cell (SE24).
+const C = "wnd[0]/usr/tblZMETH";
+const WRONG = `${HEAD("Synthetic\\x20Names")}
+${row(`<span ct="L" lsdata="{3:'Maximum\\x20no.\\x20of\\x20hits',19:${sid("wnd[0]/usr/lblZMAX", "GuiLabel")}}">Maximum no. of hits</span>
+<input value="25" title="System Field: Row Index of Internal Tables" lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZD-MAX_LINES", "GuiTextField")}}">`)}
+${row(`<input value="" title="Column to insert" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZD_ADD_COLUMN", "GuiCTextField")}}">`)}
+${row(`<span ct="R_standards" class="lsRadioButton--unchecked" lsdata="{4:'Variant',13:${sid("wnd[0]/usr/radZDYN-VR", "GuiRadioButton")}}"><input type="checkbox"><span>Variant</span></span>
+<input value="" title="extended table maintenance: Name of a selection variant" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZVIMV-VARIANT", "GuiCTextField")}}">`)}
+${row(`<label id="LL" lsdata="{1:'CBL',3:'Lang.',19:${sid("wnd[0]/usr/lblZ_LANGU", "GuiLabel")}}">Lang.</label>
+<input id="CBL" ct="CB" readonly value="English" title="Language Key" aria-controls="Z_LANGURZPROG_ei" lsdata="{3:'Z_LANGURZPROG_ei',4:'EN',5:'English',21:${sid("wnd[0]/usr/cmbZ_LANGU", "GuiComboBox")}}">
+<div id="Z_LANGURZPROG_ei" style="display:none"><div ct="LIB_I" data-itemkey="DE" lsdata="{4:'German'}"></div><div ct="LIB_I" data-itemkey="EN" lsdata="{4:'English'}"></div></div>`)}
+<table id="tblM" ct="STCS" lsdata="{29:{ColumnIds:['ZM-NAME','ZM-TYPE'],${sid(C, "GuiTableControl").slice(1)}}">
+<tr>${th(C, "ZM-NAME", "Method", 1)}${th(C, "ZM-TYPE", "Method Type", 2)}</tr>
+<tr>${cell(`${C}/txtZM-NAME[0,0]`, `<span ct="DTF" lsdata="{15:${sid(`${C}/txtZM-NAME[0,0]`, "GuiLabel")}}">GET_DATA</span>`, 1)}${cell(`${C}/txtZM-TYPE[1,0]`, `<span ct="DTF" data-emptytext="true" class="lsDynproTextField--emptytext" lsdata="{0:'M0\\x3a1[1,2]_c',15:${sid(`${C}/txtZM-TYPE[1,0]`, "GuiLabel")}}">Empty</span>`, 2)}</tr>
+</table>
+${TAIL}`;
+
 describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
   let context: BrowserContext;
   let page: Page;
@@ -147,5 +166,17 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
     // The editor alone, by its id: every line.
     const whole = (await view(webguiSessionOf(page.mainFrame()), { compact: true, id: "cntlEDITOR/shell" })).split("\n");
     expect(whole.filter((l) => l.startsWith("  line ")).length).toBe(300);
+  });
+
+  test("a label over a tooltip; a radio button's text names the field after it; no list box id as a key; no placeholder as a value", async () => {
+    await page.setContent(WRONG);
+    const v = await fullView();
+    const at = (id: string) => v.find((l) => l.startsWith(`wnd[0]/usr/${id}  `));
+    expect(at("txtZD-MAX_LINES")).toBe('wnd[0]/usr/txtZD-MAX_LINES  field  Maximum no. of hits = "25"  (edit)');
+    expect(at("ctxtZVIMV-VARIANT")).toBe('wnd[0]/usr/ctxtZVIMV-VARIANT  field  Variant = ""  (edit)');
+    expect(at("cmbZ_LANGU")).toBe('wnd[0]/usr/cmbZ_LANGU  dropdown  Lang. = "EN" English  (edit)  2 options: DE:German, EN:English');
+    expect(v).toContain(`${C}/txtZM-NAME[0,0]  field  Method = "GET_DATA"  (read-only)`);
+    expect(v.some((l) => l.includes("Empty"))).toBe(false);
+    expect(v.some((l) => l.startsWith(`${C}/txtZM-TYPE[1,0]`))).toBe(false);
   });
 });

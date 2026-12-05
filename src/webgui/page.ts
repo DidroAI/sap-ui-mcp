@@ -79,6 +79,17 @@ export function extractLook(limits: {
       modal: Number(/ModalNo:(\d+)/.exec(ls)?.[1] ?? /^wnd\[(\d+)\]/.exec(raw ?? "")?.[1] ?? 0),
     };
   };
+  /**
+   * The text an element shows. S/4HANA 2025 writes a placeholder into a blank text ("Empty", data-emptytext,
+   * lsDynproTextField--emptytext) that the screen does not show as a value: it reads as "".
+   */
+  const PLACEHOLDER = "[data-emptytext='true'],[class*='--emptytext']";
+  const shownText = (e: Element) => {
+    const t = norm((e as HTMLElement).innerText);
+    if (!t) return t;
+    const ph = e.matches(PLACEHOLDER) ? e : e.querySelector(PLACEHOLDER);
+    return ph && norm((ph as HTMLElement).innerText) === t ? "" : t;
+  };
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return false;
@@ -194,6 +205,26 @@ export function extractLook(limits: {
     labelFor.set(k, labelFor.has(k) ? `${labelFor.get(k)} ${t}` : t);
     if (!labelEl.has(k)) labelEl.set(k, el);
   }
+  // Radio buttons and checkboxes: a field with no label of its own to the right of one is named by its text
+  // (SM30: "( ) Variant [______]", whose field's tooltip is "extended table maintenance: Name of a selection variant").
+  const selectors = Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiRadioButton'\"],[data-ls*=\"Type:'GuiCheckBox'\"]"))
+    .filter((x) => x.tagName !== "INPUT" && !/\[\d+,\d+\]$/.test(info(x).sid) && visible(x))
+    .map((x) => {
+      const xls = x.getAttribute("data-ls") ?? "";
+      return { r: x.getBoundingClientRect(), text: prop(xls, 4) || norm((x as HTMLElement).innerText) || prop(xls, 5) };
+    })
+    .filter((x) => x.text);
+  /** The text of the radio button or checkbox right before a field on its row, if one is there. */
+  const besideName = (el: Element) => {
+    const f = el.getBoundingClientRect();
+    let best: { gap: number; text: string } | undefined;
+    for (const x of selectors) {
+      const gap = f.left - x.r.right;
+      const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
+      if (sameRow && gap >= -1 && gap < 80 && (!best || gap < best.gap)) best = { gap, text: x.text };
+    }
+    return best?.text ?? "";
+  };
   /** The name of a field: its label, else the label of its SAP name, else "". */
   const nameOf = (el: Element, sid: string) => labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? "";
 
@@ -320,7 +351,7 @@ export function extractLook(limits: {
     const cb = td.querySelector("[data-ls*=\"Type:'GuiCheckBox'\"],[ct^='C']");
     if (cb && /lsCheckBox/.test((cb as HTMLElement).className))
       return checkedOf(cb) ? "X" : "";
-    const t = norm((td as HTMLElement).innerText);
+    const t = shownText(td);
     if (t) return t;
     // An icon (status light, PO history): its tooltip.
     const icon = td.querySelector("img[title],img[alt],[title]");
@@ -371,15 +402,16 @@ export function extractLook(limits: {
             colTitle = headTitle(th);
           }
         }
-        const lab = nameOf(el, sid) || (tip ? "" : colTitle);
-        if (nameOf(el, sid)) nameKept(modal, sid);
+        const inTable = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid);
+        const lab = nameOf(el, sid) || (inTable ? (tip ? "" : colTitle) : besideName(el));
+        if (lab && !inTable) nameKept(modal, sid);
         const described = describedBy.get(el.id);
         const ro = fieldLocked(el);
         // A password is never written out, whatever type SAP gives the field.
         const secret =
           type === "GuiPasswordField" ||
           (h as HTMLInputElement).type === "password";
-        const val = secret ? (h.value ? "***" : "") : norm(drawnAsText ? h.innerText : (h.value ?? ""));
+        const val = secret ? (h.value ? "***" : "") : drawnAsText ? shownText(h) : norm(h.value ?? "");
         // A required entry: Web GUI marks the field or its label (aria-required, a --required class); SAP GUI draws a "?" in it.
         const lbl = labelEl.get(el.id);
         const required =
@@ -397,7 +429,9 @@ export function extractLook(limits: {
         // A text in a cell of a table control scrolled out sideways is not on the screen.
         const tblL = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
         if (tblL && !inView(el, tblL.getBoundingClientRect())) break;
-        const t = norm(h.innerText) || prop(ls, 3);
+        // A blank text with S/4HANA's placeholder in it ("Empty") shows nothing.
+        if (h.matches(PLACEHOLDER)) break;
+        const t = shownText(h) || prop(ls, 3);
         // A label whose field is on screen is shown on the field's line.
         const target = forId ? document.getElementById(forId) : null;
         if (
@@ -445,7 +479,8 @@ export function extractLook(limits: {
         // S/4HANA 2025: key 3 names the field (VBAK-LIFSKSAPMV45A), key 4 holds
         // the selected key, the input shows the text, and the list box is the
         // element named by aria-controls.
-        const s4 = /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3);
+        // Key 3 may also be the list box's own id (PA_LANGURSICFTREE_ei, /SAPMP/SCOPESAPLMEGUI): the input controls it.
+        const s4 = /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3) || (!!k3 && h.getAttribute("aria-controls") === k3);
         const lb = document.getElementById(
           s4 ? (h.getAttribute("aria-controls") ?? "") : prop(ls, 2),
         );
@@ -622,7 +657,7 @@ export function extractLook(limits: {
             !inView(td, box)
           )
             continue;
-          const t = norm((td as HTMLElement).innerText);
+          const t = shownText(td);
           if (t)
             out(
               ci.modal,
@@ -757,14 +792,14 @@ export function extractLook(limits: {
           let text: string;
           if (columns >= 0) {
             const vals: string[] = [];
-            for (let c = 0; c <= columns; c++) vals.push(row.cells.get(c) ? norm((row.cells.get(c) as HTMLElement).innerText) : "");
+            for (let c = 0; c <= columns; c++) vals.push(row.cells.get(c) ? shownText(row.cells.get(c) as Element) : "");
             while (vals.length > 1 && !vals[vals.length - 1]) vals.pop();
             text = vals.join(" | ");
           } else
             text = [
               ...new Set(
                 cells
-                  .map(([, td]) => norm((td as HTMLElement).innerText))
+                  .map(([, td]) => shownText(td))
                   .filter(Boolean),
               ),
             ].join(" | ");
@@ -2139,7 +2174,7 @@ export function comboEntries(sid: string): { key: string; text: string }[] | str
   if (!el) return `${sid} is not a dropdown on this screen`;
   const ls = el.getAttribute("data-ls") ?? "";
   // S/4HANA 2025 names the list box in aria-controls; ECC in key 2.
-  const s4 = /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(prop(ls, 3));
+  const s4 = /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(prop(ls, 3)) || (!!prop(ls, 3) && el.getAttribute("aria-controls") === prop(ls, 3));
   const lb = document.getElementById(s4 ? (el.getAttribute("aria-controls") ?? "") : prop(ls, 2));
   const out: { key: string; text: string }[] = [];
   for (const it of Array.from(lb?.querySelectorAll("[ct='LIB_I'],[data-itemkey]") ?? [])) {

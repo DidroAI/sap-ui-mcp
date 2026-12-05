@@ -40,7 +40,13 @@ const nameOf = (id: string) => last(id).replace(/^(ctxt|txt|cmb|pwd)/, "");
 /** A table cell (…[col,row]) is not a field a label stands in front of. */
 const isCell = (id: string) => /\[\d+,\d+\]$/.test(id);
 
-const words = (s: string) => s.toLowerCase().split(/[^a-z0-9äöüß]+/).filter((w) => w.length > 1);
+/** Words that say nothing about what a text names ("Maximum no. of hits" and "Row Index of Internal Tables" share only "of"). */
+const STOP = new Set(["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "für", "mit"]);
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^a-z0-9äöüß]+/)
+    .filter((w) => w.length > 2 && !STOP.has(w));
 /** Do two texts say something alike: a word in common, or words that start the same (Valid / Validity)? */
 function alike(a: string, b: string): boolean {
   const x = words(a);

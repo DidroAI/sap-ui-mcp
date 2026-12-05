@@ -156,3 +156,40 @@ describe("text editor: a long text as numbered lines under its own (SE38 shape)"
     );
   });
 });
+
+describe("names and values from the right place: label over tooltip, radio text, dropdown key, no placeholder", () => {
+  const frame = (title: string, body: string[]) =>
+    lines("TRANSACTION ZREP  PROGRAM ZSYNTHREP  SCREEN 1000  SYSTEM XYZ (100) host", `WINDOW wnd[0]  "${title}"`, ...TBAR, "wnd[0]/tbar[1]/btn[8]  button  Execute (F8)", ...body, MBAR);
+  const before = [
+    'wnd[0]/usr/txtZD-MAX_LINES  field  System Field: Row Index of Internal Tables = "25"  (edit)',
+    "wnd[0]/usr/radZDYN-VR  radio  [x] Layout",
+    'wnd[0]/usr/ctxtZVIMV-VARIANT  field  extended table maintenance: Name of a selection variant = ""  (edit)',
+    'wnd[0]/usr/cmbZ_LANGU  dropdown  Lang. = "Z_LANGURZPROG_ei" English  (edit)  2 options: DE:German, EN:English',
+    "wnd[0]/usr/tblZMETH  table  rows 1 (visible 1); columns: Method | Method Type",
+    'wnd[0]/usr/tblZMETH/txtZM-TYPE[1,0]  field  Method Type = "Empty"  (read-only)',
+  ];
+  const after = [
+    'wnd[0]/usr/txtZD-MAX_LINES  field  Maximum no. of hits = "25"  (edit)',
+    "wnd[0]/usr/radZDYN-VR  radio  [x] Layout",
+    'wnd[0]/usr/ctxtZVIMV-VARIANT  field  Layout = ""  (edit)',
+    'wnd[0]/usr/cmbZ_LANGU  dropdown  Lang. = "EN" English  (edit)  2 options: DE:German, EN:English',
+    "wnd[0]/usr/tblZMETH  table  rows 1 (visible 1); columns on screen: 0-1; columns: Method | Method Type",
+  ];
+  const ACTS: Action[] = [
+    { do: "press", id: "wnd[0]/tbar[0]/btn[11]" },
+    { do: "press", id: "wnd[0]/tbar[1]/btn[8]" },
+    { do: "key", key: "F8" },
+    { do: "set", id: "txtZD-MAX_LINES", value: "100" },
+    { do: "combo", id: "cmbZ_LANGU", key: "DE" },
+    { do: "select", id: "radZDYN-VR" },
+    { do: "key", key: "Ctrl+S" },
+  ];
+  for (const title of ["Delete Synthetic Data", "Synthetic Data List"])
+    test(`${title}: the same verdicts`, () => {
+      const b = frame(title, before);
+      const a = frame(title, after);
+      const refused = ACTS.map((x, i) => (decide(OFF, normalizeAction(x), assessAction(normalizeAction(x), b, MENUS, EN)).run ? -1 : i)).filter((i) => i >= 0);
+      expect(refused).toContain(0);
+      sameVerdicts(b, a, ACTS, refused);
+    });
+});
