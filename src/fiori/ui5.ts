@@ -296,7 +296,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   /** Compact: the launchpad's shell bar (its buttons, the back button, the app title) as one line, where the bar is. */
   const shell: string[] = [];
   let shellAt = -1;
-  const shellBarOf = (c: C) => /webcomponents.*\.ShellBar$/.test(typeName(c.getParent?.() ?? c)) && !isA(c, "sap.m.InputBase") && !(c.getAggregation?.("content") ?? null);
+  const shellBarOf = (c: C) => /webcomponents.*\.ShellBar$/.test(typeName(c.getParent?.() ?? c)) && (isA(c, "sap.m.Button") || /(Avatar|ShellAppTitle)$/.test(typeName(c)));
   const shownField = new Set<Element>();
   const lines: string[] = [];
   // Compact id: the shortest tail of the id (cut at "--" or "::") that no other control's id ends with, or
