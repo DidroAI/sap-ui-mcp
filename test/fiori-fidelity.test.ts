@@ -5,7 +5,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { assessAction } from "../src/fiori/risk.js";
 import { ui5Control, ui5Look } from "../src/fiori/ui5.js";
-import { FakeControl, installPage, marked, removePage } from "./fiori-fixtures.js";
+import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
 
 afterAll(removePage);
 
@@ -52,5 +52,70 @@ describe("a header item whose ariaLabelledBy is a string property", () => {
     expect(view).toContain('ObjectNumber #Balance number="0.00" unit="USD" (error)');
     expect(view).toContain('ObjectNumber #Open "Open": number="5.00"');
     expect(view).toContain('HeaderContainerItemContainer #__container3 "Open Amount":');
+  });
+});
+
+describe("compact size: tokenizers, the shell bar, app component prefixes", () => {
+  test("a tokenizer has no line of its own; its tokens keep theirs, the full view keeps it", () => {
+    const multi = new FakeControl({ type: "sap.m.MultiInput", id: "app--Plant", isA: ["sap.m.InputBase", "sap.m.MultiInput"], props: { value: "" } });
+    const tok = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer0", isA: ["sap.m.Tokenizer"], parent: multi, methods: { getTokens: () => [] } });
+    const lone = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer1", isA: ["sap.m.Tokenizer"], props: { tooltip: "Selected" }, methods: { getTokens: () => [] } });
+    const multi2 = new FakeControl({ type: "sap.m.MultiInput", id: "app--Org", isA: ["sap.m.InputBase", "sap.m.MultiInput"], props: { value: "" } });
+    const token = new FakeControl({ type: "sap.m.Token", id: "__token1", props: { text: "1710" } });
+    const tok2 = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer2", isA: ["sap.m.Tokenizer"], parent: multi2, methods: { getTokens: () => [token] } });
+    token.spec.parent = tok2;
+    installPage([multi, tok, lone, multi2, tok2, token]);
+    const view = ui5Look({ compact: true });
+    expect(view).not.toContain("Tokenizer");
+    expect(view).toContain('Token #__token1 "1710"');
+    expect(ui5Look({ compact: false })).toContain("sap.m.Tokenizer id=__tokenizer0");
+  });
+
+  test("the shell bar is one line; each id on it still resolves", () => {
+    const bar = new FakeControl({ type: "sap.ushell.gen.ui5.webcomponents-fiori.dist.ShellBar", id: "__component0---ShellBarView--shellBar" });
+    const help = new FakeEl("help-btn", "button");
+    help.setAttribute("data-ui5-stable", "help");
+    help.setAttribute("tooltip", "Help");
+    Object.assign(bar.dom as object, { shadowRoot: { querySelectorAll: () => [help] } });
+    const back = new FakeControl({ type: "sap.m.Button", id: "backBtn", isA: ["sap.m.Button"], parent: bar, tooltip: "Back", handlers: { press: ["p"] } });
+    const avatar = new FakeControl({ type: "sap.ushell.gen.ui5.webcomponents.dist.Avatar", id: "userActionsMenuHeaderButton", parent: bar, tooltip: "Profile of Test User", handlers: { press: ["p"] } });
+    const title = new FakeControl({ type: "sap.ushell.ui.shell.ShellAppTitle", id: "shellAppTitle", parent: bar, props: { text: "Manage Things", title: "Manage Things" }, tooltip: "Navigation menu" });
+    const save = new FakeControl({ type: "sap.m.Button", id: "app--Save", isA: ["sap.m.Button"], props: { text: "Save" } });
+    installPage([bar, back, avatar, title, save]);
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines[1]).toBe('SHELL #shellbar:help "Help" | #backBtn "Back" | #userActionsMenuHeaderButton "Profile of Test User" | #shellAppTitle "Manage Things" tooltip="Navigation menu"');
+    expect(lines[2]).toBe('Button #Save "Save"');
+    for (const id of ["backBtn", "userActionsMenuHeaderButton", "shellAppTitle"]) expect(ui5Control({ handle: id, op: "facts" }).facts?.id).toBe(id);
+    // The guard judges the facts of the control the handle names: the same as before the fold.
+    expect(ui5Control({ handle: "#backBtn", op: "facts" }).facts).toMatchObject({ id: "backBtn", type: "sap.m.Button", handlers: ["p"] });
+    const full = ui5Look({ compact: false });
+    expect(full).toContain("sap.ushell.ShellBarButton id=shellbar:help");
+    expect(full).toContain("sap.m.Button id=backBtn");
+  });
+
+  test('an app component prefix in a handle is written "~", and the handle resolves to the same control', () => {
+    const P = "application-Proc-displayOverviewPage-component---";
+    // Ids as an overview page's list cards make them: the prefix twice, the last part the same on every card.
+    const mk = (card: string, row: number, cell = "listItem2row2column") =>
+      new FakeControl({ type: "sap.m.ObjectStatus", id: `${P}${card}--${cell}-${P}${card}--ovpList-${row}`, isA: ["sap.m.ObjectStatus"], props: { text: `${card}/${cell}/${row}` } });
+    const a0 = mk("card03Original_Tab1", 0);
+    const a1 = mk("card03Original_Tab1", 1);
+    const b0 = mk("card04Original_Tab1", 0);
+    const a0b = mk("card03Original_Tab1", 0, "listItem3row2column");
+    const a1b = mk("card03Original_Tab1", 1, "listItem3row2column");
+    const hiddenTwin = new FakeControl({ type: "sap.m.ObjectStatus", id: `application-Other-display-component---card03Original_Tab1--listItem2row2column-application-Other-display-component---card03Original_Tab1--ovpList-0`, isA: ["sap.m.ObjectStatus"], props: { text: "x" }, hidden: true });
+    installPage([a0, a1, b0, a0b, a1b, hiddenTwin]);
+    const view = ui5Look({ compact: true });
+    expect(view).toContain('ObjectStatus #listItem2row2column-~card03Original_Tab1--ovpList-0 "card03Original_Tab1/listItem2row2column/0"');
+    expect(view).not.toContain("application-");
+    for (const c of [a0, a1, a0b, a1b]) {
+      const h = /#(\S+) "/.exec(view.split("\n").find((l) => l.includes(String(c.props.text)))!)![1]!;
+      expect(h).toContain("~");
+      expect(ui5Control({ handle: h, op: "facts" }).facts?.id).toBe(c.getId());
+      expect(ui5Control({ handle: `#${h}`, op: "click" }).status).toBe("TARGET");
+      expect(ui5Look({ compact: true, id: h })).toContain(String(c.props.text));
+    }
+    // The full view keeps every full id.
+    expect(ui5Look({ compact: false })).toContain(`id=${a0.getId()}`);
   });
 });

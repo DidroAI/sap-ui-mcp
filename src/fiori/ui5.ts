@@ -271,6 +271,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
 
   // ---- walk the visible controls in document order
   let doms = Array.from(document.querySelectorAll("[data-sap-ui]"));
+  /**
+   * An id with the app component's prefix ("application-<object>-<action>-component---") written as "~": the
+   * compact handle of a control no tail of whose id is unique (the rows of an overview page's cards).
+   */
+  const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
   /** With id: the control read alone. */
   let root: C = null;
   if (opts.id) {
@@ -279,7 +284,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (!root) {
       const hits = allControls.filter((x) => {
         const id: string = x.getId();
-        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`);
+        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
       });
       root = hits.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? hits[0];
     }
@@ -288,6 +293,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
     doms = [rd, ...Array.from(rd.querySelectorAll("[data-sap-ui]"))];
   }
   const shown = new Map<Element, number>(); // emitted DOM element -> depth
+  /** Compact: the launchpad's shell bar (its buttons, the back button, the app title) as one line, where the bar is. */
+  const shell: string[] = [];
+  let shellAt = -1;
+  const shellBarOf = (c: C) => /webcomponents.*\.ShellBar$/.test(typeName(c.getParent?.() ?? c)) && !isA(c, "sap.m.InputBase") && !(c.getAggregation?.("content") ?? null);
   const shownField = new Set<Element>();
   const lines: string[] = [];
   // Compact id: the shortest tail of the id (cut at "--" or "::") that no other control's id ends with, or
@@ -315,13 +324,22 @@ export function ui5Look(opts: Ui5LookOptions): string {
       return false;
     }
   };
+  /** Controls with their ids squeezed, made once when a handle needs them. */
+  let squeezed: [C, string][] | null = null;
+  const squeezedOwners = (h: string): C[] => {
+    squeezed ??= allControls.map((x): [C, string] => [x, squeeze(String(x.getId?.() ?? ""))]);
+    return squeezed.filter(([, s]) => s === h || s.endsWith(`--${h}`) || s.endsWith(`::${h}`)).map(([x]) => x);
+  };
+  /** A handle names this control alone, or alone among those on screen (ui5Control picks the one on screen). */
+  const names = (owners: C[], id: string) => owners.length === 1 || (owners.filter(onScreen).length === 1 && owners.filter(onScreen)[0].getId() === id);
   const handleOf = (id: string) => {
     if (!opts.compact) return id;
-    for (const t of tails(id)) {
-      const owners = tailOwners.get(t) ?? [];
-      if (owners.length === 1) return t;
-      const shownOwners = owners.filter(onScreen);
-      if (shownOwners.length === 1 && shownOwners[0].getId() === id) return t;
+    // The shortest tail that names it. An app component's prefix in it ("application-<object>-<action>-component---",
+    // up to 55 characters, on the rows of an overview page's cards) is written "~" where the handle stays unique.
+    for (const t of [...tails(id), id]) {
+      const sq = squeeze(t);
+      if (sq !== t && names(squeezedOwners(sq), id)) return sq;
+      if (t !== id && names(tailOwners.get(t) ?? [], id)) return t;
     }
     return id;
   };
@@ -522,12 +540,18 @@ export function ui5Look(opts: Ui5LookOptions): string {
       // The launchpad's shell bar is a web component: its search, notification and other buttons are drawn
       // inside it, not as controls. They get a line each, under an id of their own ("shellbar:<name>").
       if (/webcomponents.*\.ShellBar$/.test(t) && (el as C).shadowRoot) {
+        if (opts.compact && shellAt < 0) {
+          shellAt = lines.length;
+          lines.push("");
+        }
         for (const b of Array.from((el as C).shadowRoot.querySelectorAll("[data-ui5-stable].ui5-shellbar-button")) as Element[]) {
           const name = b.getAttribute("data-ui5-stable") ?? "";
           // The profile button is the avatar's line; a custom item has a generated name, so its text names it.
           if (!name || name === "profile" || !(b.getBoundingClientRect().width > 0)) continue;
           const tip = norm(b.getAttribute("tooltip") ?? b.getAttribute("accessible-name") ?? b.getAttribute("title") ?? "");
-          lines.push(`${opts.compact ? "ShellBarButton #" : "sap.ushell.ShellBarButton id="}shellbar:${/-stable-dom-ref$/.test(name) ? tip.toLowerCase().replace(/[^a-z0-9]+/g, "-") : name}${opts.compact ? ` "${tip}"` : ` text="${tip}"`}`);
+          const id = `shellbar:${/-stable-dom-ref$/.test(name) ? tip.toLowerCase().replace(/[^a-z0-9]+/g, "-") : name}`;
+          if (opts.compact) shell.push(`#${id} "${tip}"`);
+          else lines.push(`sap.ushell.ShellBarButton id=${id} text="${tip}"`);
         }
       }
       // A Web Dynpro app in the launchpad runs in an iframe without UI5: nothing in it is read or acted on. Said
@@ -605,6 +629,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
           }
         }
         if (labelIds.has(c.getId())) return; // printed on its field's line
+        // A tokenizer adds nothing to its field's line, and its tokens have lines of their own; one without tokens
+        // shows nothing at all (audit 2026-12-04: 173 tokenizer lines on 37 apps, all without text of their own).
+        if (isA(c, "sap.m.Tokenizer") && ((Array.isArray(c.getTokens?.()) && !c.getTokens().length) || isA(c.getParent?.(), "sap.m.MultiInput") || isA(c.getParent?.(), "sap.m.MultiComboBox"))) return;
         if (/-(selectMulti|selectSingle|imgNav|imgDel)$/.test(c.getId())) return; // part of the row line
         // A launchpad tile is one line: the tile's, with its header and subheader. Not its wrapper, not its texts again.
         if (/VizInstance/.test(t) && el.querySelector(".sapMGT")) return;
@@ -633,6 +660,17 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
       shown.set(el, depth);
       const h = handleOf(c.getId());
+      if (opts.compact && shellBarOf(c)) {
+        // On the shell bar's line: its id, what it says (its text, else its tooltip) and its state.
+        const said = String(pr.text ?? pr.title ?? pr.tooltip ?? "");
+        const tip = pr.tooltip && said !== pr.tooltip ? ` tooltip="${pr.tooltip}"` : "";
+        shell.push([`#${h}${said ? ` "${said}"` : ""}${tip}`, ...st].join(" "));
+        if (shellAt < 0) {
+          shellAt = lines.length;
+          lines.push("");
+        }
+        return;
+      }
       const bits: string[] = [];
       bits.push(opts.compact ? short(t) : t);
       bits.push(opts.compact ? `#${h}` : `id=${c.getId()}`);
@@ -811,6 +849,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
       lines.push(`${who} [not read: ${norm((e as Error)?.message ?? e).slice(0, 120)}]`);
     }
+  }
+  if (shellAt >= 0) {
+    if (shell.length) lines[shellAt] = `SHELL ${shell.join(" | ")}`;
+    else lines.splice(shellAt, 1);
   }
   // Message toasts are plain DOM, not controls.
   for (const t of Array.from(document.querySelectorAll(".sapMMessageToast"))) if (visible(t)) lines.push(`TOAST "${norm((t as HTMLElement).innerText)}"`);
@@ -1302,9 +1344,11 @@ export function ui5Control(a: ControlRequest): ControlResult {
   else {
     c = all.find((x) => x.getId() === h);
     if (!c) {
+      // "~" in a handle of the view stands for the app component's prefix (ui5Look's squeeze).
+      const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
       const hits = all.filter((x) => {
         const id: string = x.getId();
-        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`);
+        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
       });
       const vis = hits.filter(shownNow);
       c = (vis.length ? vis : hits)[0];
@@ -1388,6 +1432,18 @@ export function ui5Control(a: ControlRequest): ControlResult {
         return yid === tail || yid.endsWith(`--${tail}`) || yid.endsWith(`::${tail}`);
       });
       if (owners.length === 1 || (owners.filter(shownNow).length === 1 && shownNow(x))) return tail;
+    }
+    const squeeze = (y: string) => y.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+    const sq = squeeze(id);
+    if (sq !== id) {
+      const sqAll = all.map((y): [C, string] => [y, squeeze(String(y.getId()))]);
+      const sqParts = sq.split(/(--|::)/);
+      for (let k = sqParts.length - 1; k >= 0; k -= 2) {
+        const tail = sqParts.slice(k).join("");
+        if (!tail.includes("~")) continue;
+        const owners = sqAll.filter(([, s]) => s === tail || s.endsWith(`--${tail}`) || s.endsWith(`::${tail}`)).map(([y]) => y);
+        if (owners.length === 1 || (owners.filter(shownNow).length === 1 && shownNow(x))) return tail;
+      }
     }
     return id;
   };

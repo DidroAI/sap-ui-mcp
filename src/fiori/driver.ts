@@ -128,9 +128,11 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
     .replace(/^id=/, "");
   let c: U = all.find((x) => x.getId() === h);
   if (!c) {
+    // "~" in a handle of the view stands for the app component's prefix (ui5Look's squeeze).
+    const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
     const hits = all.filter((x) => {
       const id: string = x.getId();
-      return id.endsWith(`--${h}`) || id.endsWith(`::${h}`);
+      return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
     });
     const vis = hits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
     c = (vis.length ? vis : hits)[0];
