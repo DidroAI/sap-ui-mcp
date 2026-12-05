@@ -8,6 +8,9 @@ import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
 import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, refusedOn } from "../src/ledger.js";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
+import { configFor } from "../src/runner/config.js";
+import { runTests } from "../src/runner/run.js";
+import { connect, ledgerWithTestSurfaces } from "../src/sdk/session.js";
 import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
 
@@ -25,11 +28,11 @@ async function ledgerIn() {
   return { dir, ledger, entries };
 }
 
-async function server(write: "on" | "off") {
+async function server(write: "on" | "off", env: Record<string, string> = {}) {
   const { dir, ledger, entries } = await ledgerIn();
   const sap = new FakeSap();
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test");
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write }), surfaces: [sap], record, ledger, pollMs: 5 });
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write, ...env }), surfaces: [sap], record, ledger, pollMs: 5 });
   const client = new Client({ name: "Claude Code", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -288,5 +291,153 @@ describe("settings and reading", () => {
   test("ledgerLine shows a status bar after an action that ran", () => {
     const line = ledgerLine({ at: `${DAY}T10:00:00.000Z`, via: "sdk", outcome: "ran", session: "s", surface: "sapgui", system: "DEV", client: "100", transaction: "VA01", action: { do: "key", key: 11 }, risk: "commit", status: { type: "S", text: "Standard Order 12345 has been saved" } });
     expect(line).toBe(`${DAY} 10:00:00  ran      DEV/100 VA01  key 11 (may write)  → S: Standard Order 12345 has been saved  · sdk`);
+  });
+});
+
+describe("no secret slips through", () => {
+  test("a long value is masked whole, then cut: no part of a secret is left in the note or the value", async () => {
+    const { dir, entries } = await ledgerIn();
+    const jwt = `eyJ${"A".repeat(397)}`;
+    const pw = "Sup3rS3cret!";
+    const l = new Ledger(dir, "mcp", clock, { SAP_PASSWORD: pw });
+    l.write({ outcome: "ran", session: "s", surface: "sapgui", action: { do: "set", id: "ZCLIENT_SECRET", value: jwt }, note: `set ZCLIENT_SECRET = "${jwt}" (typed, sent with the next Enter)` });
+    l.write({ outcome: "ran", session: "s", surface: "sapgui", action: { do: "set", id: "TXT", value: `${"x".repeat(296)}${pw}` } });
+    const text = await readFile(l.file(), "utf8");
+    expect(text).not.toContain("eyJA");
+    expect(text).not.toContain("Sup3");
+    const e = await entries();
+    expect(e[0]!.action.value).toBe("***");
+    expect(e[0]!.note).toBe('set ZCLIENT_SECRET = "***" (typed, sent with the next Enter)');
+    expect(e[1]!.action.value).toBe(`${"x".repeat(296)}***`);
+  });
+
+  test("a long ordinary text is still cut", async () => {
+    const { ledger, entries } = await ledgerIn();
+    ledger.write({ outcome: "ran", session: "s", surface: "sapgui", action: { do: "set", id: "TXT", value: "y".repeat(400) }, note: "n".repeat(400), status: { text: "s".repeat(400) } });
+    const [e] = await entries();
+    expect(e!.action.value).toBe(`${"y".repeat(300)}…`);
+    expect(e!.note).toBe(`${"n".repeat(300)}…`);
+    expect(e!.status?.text).toBe(`${"s".repeat(300)}…`);
+  });
+
+  test("a value hidden for its field stays hidden in the entries after it (DIAG's next note, a status bar)", async () => {
+    const { dir, entries } = await ledgerIn();
+    const l = new Ledger(dir, "mcp", clock, {});
+    l.write({ outcome: "ran", session: "s", surface: "sapgui", action: { do: "set", id: "ZTOKEN", value: "abc-secret-1" }, note: "typed, sent with the next Enter" });
+    l.write({ outcome: "ran", session: "s", surface: "sapgui", action: { do: "key", key: 0 }, note: 'ZTOKEN shows "" after this step, not the typed "abc-secret-1"', status: { type: "E", text: "Token abc-secret-1 invalid" } });
+    expect(await readFile(l.file(), "utf8")).not.toContain("abc-secret-1");
+    expect((await entries())[1]).toMatchObject({ note: 'ZTOKEN shows "" after this step, not the typed "***"', status: { text: "Token *** invalid" } });
+  });
+
+  test("a refusal before the driver rated the action: a typed value is *** (its target may be a password field)", async () => {
+    const { dir, entries } = await ledgerIn();
+    const l = new Ledger(dir, "mcp", clock, {});
+    const info = { id: "s", surface: "fiori" as const, where: "", transaction: "SU01" };
+    l.refused(info, { do: "set", id: "__input3", value: "Init#2026" }, "this session is in a transaction the agent may not work in: SU01 is in SAP_BLOCK_TCODES");
+    // Rated by the driver: its target is known, and an ordinary value is kept.
+    l.refused(info, { do: "set", id: "__input4", value: "4711" }, "this action may write", "commit");
+    // The command field is never a password field, and an okcode names no target.
+    l.refused(info, { do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nSE16" }, '"set" on the command field is not allowed');
+    l.refused(info, { do: "okcode", value: "/nSE16" }, "SE16 is in SAP_BLOCK_TCODES");
+    expect((await entries()).map((x) => x.action.value)).toEqual(["***", "4711", "/nSE16", "/nSE16"]);
+  });
+
+  test("a batch refused up front (SAP_BLOCK_TCODES, the command field) is in the ledger, as a single action is", async () => {
+    const s = await server("on", { SAP_BLOCK_TCODES: "SE16" });
+    const batch = await s.call("sap_act", { actions: [{ do: "okcode", value: "/nSE16" }] });
+    expect(batch.text).toContain("Nothing ran");
+    expect((await s.act({ do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nSE16" })).error).toBe(true);
+    const e = await s.entries();
+    expect(e.map((x) => [x.outcome, x.action.do, x.action.value])).toEqual([
+      ["refused", "okcode", "/nSE16"],
+      ["refused", "set", "/nSE16"],
+    ]);
+    expect(e[0]!.note).toContain("SE16");
+  });
+
+  test('sap_replay: a secret-named variable is *** in the ledger, from "variables" and from the recording', async () => {
+    const s = await server("on");
+    await s.call("sap_record", { op: "start", name: "lookup" });
+    await s.act({ do: "okcode", value: "/nZA03" });
+    await s.act({ do: "set", id: "ctxtZORD-VBELN", value: "5000" });
+    await s.call("sap_record", { op: "variable", name: "api_token", value: "5000" });
+    await s.call("sap_record", { op: "stop" });
+    const before = (await s.entries()).length;
+    for (const variables of [undefined, { api_token: "5000" }]) {
+      const r = await s.call("sap_replay", { name: "lookup", ...(variables ? { variables } : {}) });
+      expect(r.text).not.toContain("FAIL");
+      await s.call("sap_look", {});
+    }
+    const after = (await s.entries()).slice(before);
+    const sets = after.filter((x) => x.action.id === "ctxtZORD-VBELN");
+    expect(sets.length).toBe(2);
+    expect(sets.every((x) => x.action.value === "***")).toBe(true);
+    expect(JSON.stringify(after)).not.toContain("5000");
+  });
+});
+
+describe("the SDK's and the runner's ledger", () => {
+  /** Runs `f` with these process environment variables and a ledger on the fake surfaces, then puts them back. */
+  async function withProcessEnv<T>(vars: Record<string, string | undefined>, f: () => Promise<T>): Promise<T> {
+    const was = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+    const put = (v: Record<string, string | undefined>) => {
+      for (const [k, x] of Object.entries(v)) {
+        if (x === undefined) delete process.env[k];
+        else process.env[k] = x;
+      }
+    };
+    put(vars);
+    ledgerWithTestSurfaces(true);
+    try {
+      return await f();
+    } finally {
+      ledgerWithTestSurfaces(false);
+      put(was);
+    }
+  }
+  const read = async (dir: string) => readFile(join(dir, `${new Date().toISOString().slice(0, 10)}.jsonl`), "utf8").catch(() => "");
+
+  test("SAP_LEDGER=off in the process environment wins over a script's env", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    await withProcessEnv({ SAP_LEDGER: "off" }, async () => {
+      const sap = await connect({ surfaces: [new FakeSap()], env: { SAP_LEDGER_DIR: dir } });
+      await sap.okcode("/nZA03");
+      await sap.close();
+    });
+    expect(await read(dir)).toBe("");
+  });
+
+  test("the process's SAP_PASSWORD is masked even when a script passes its own env", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    await withProcessEnv({ SAP_LEDGER: undefined, SAP_PASSWORD: "Fruehling2026" }, async () => {
+      const sap = await connect({ surfaces: [new FakeSap()], env: { SAP_LEDGER_DIR: dir } });
+      await sap.okcode("/nZA03");
+      await sap.set("ctxtZORD-VBELN", "pw Fruehling2026");
+      await sap.close();
+    });
+    const text = await read(dir);
+    expect(text).toContain("pw ***");
+    expect(text).not.toContain("Fruehling2026");
+  });
+
+  test("sap-ui-automation test: a secret-named --var is *** in the ledger (withLedgerSecrets)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sap-runner-ledger-"));
+    const ledgerDir = join(dir, "ledger");
+    const runner = JSON.stringify(join(import.meta.dir, "../src/runner/index.ts"));
+    await writeFile(
+      join(dir, "lookup.sap.ts"),
+      `// @sap-workflow ${JSON.stringify({ description: "Look up", inputs: { api_token: "a token" }, verifies: "the field" })}
+import { test } from ${runner};
+test("lookup", async ({ sap, input }) => {
+  await sap.okcode("/nZA03");
+  await sap.set("ctxtZORD-VBELN", input("api_token"));
+});
+`,
+    );
+    const r = await withProcessEnv({ SAP_LEDGER: undefined, SAP_LEDGER_DIR: ledgerDir }, async () => runTests({ config: await configFor(dir), surfaces: [new FakeSap()], inputs: { api_token: "tok-live-123" } }));
+    expect(r.tests.map((t) => t.status)).toEqual(["passed"]);
+    const text = await read(ledgerDir);
+    expect(text).toContain('"id":"ctxtZORD-VBELN","value":"***"');
+    expect(text).not.toContain("tok-live-123");
   });
 });

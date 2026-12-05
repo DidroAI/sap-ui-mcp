@@ -15,9 +15,10 @@
  *
  * Local only, never sent anywhere. It holds typed values, as a recording
  * does, but never a secret (`mask`): a value typed into a field whose name
- * looks secret, or refused as a password field, is "***" (also where SAP's
- * status bar repeats it), and so is any text equal to SAP_PASSWORD, a
- * secret-named SAP_VAR_* or a secret-named replay or test variable (--var).
+ * looks secret, refused as a password field, or refused before the driver
+ * said what the field is, is "***" (also where a note or SAP's status bar
+ * repeats it, then or later), and so is any text equal to SAP_PASSWORD, a
+ * secret-named SAP_VAR_* or a secret-named replay, workflow or test variable.
  * Only its owner can read it (0700 folder, 0600 files). SAP_LEDGER=off
  * turns it off. Writing never fails an action: a ledger
  * that cannot be written says so once on stderr.
@@ -27,6 +28,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { NormalizedAction } from "./core/action.js";
+import { isCommandField } from "./core/guard.js";
 import type { Action, Assessment, Driver, SessionInfo } from "./core/types.js";
 import { parseScreen } from "./record/screen.js";
 
@@ -57,11 +59,28 @@ export interface LedgerEntry {
 const MAX_TEXT = 300;
 const cut = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s);
 
-/** The action as written: its fields, long texts cut. */
+/** The action as written: its fields, without the undefined ones (long texts are cut after masking, in `write`). */
 function actionOf(a: Action): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(a)) if (v !== undefined) out[k] = typeof v === "string" ? cut(v) : v;
+  for (const [k, v] of Object.entries(a)) if (v !== undefined) out[k] = v;
   return out;
+}
+
+/** The entry with its long texts cut: only after `mask`, so that a secret crossing the cut is still found whole. */
+function cutEntry<E extends Pick<LedgerEntry, "action" | "note" | "status">>(e: E): E {
+  const action: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(e.action)) action[k] = typeof v === "string" ? cut(v) : v;
+  return { ...e, action, ...(e.note !== undefined ? { note: cut(e.note) } : {}), ...(e.status ? { status: { ...e.status, text: cut(e.status.text) } } : {}) };
+}
+
+export interface MaskOptions {
+  /**
+   * The guard refused the action before the driver could say what its target is (a blocked transaction, a system
+   * outside SAP_ALLOW_SYSTEMS): a value typed into it may be a password, so it is "***" (not on the command field).
+   */
+  blind?: boolean;
+  /** Told each value hidden for its secret-looking target or a password field, so that later entries hide it too. */
+  learn?: (value: string) => void;
 }
 
 /** A field name that looks like it holds a secret ("pwd" also covers SAP GUI's password ids). */
@@ -89,7 +108,7 @@ function knownSecrets(env: Record<string, string | undefined>): string[] {
  * any text equal to a known secret (the environment's, and `extra`) is "***" wherever it is, and so is the masked
  * value where the note or the status bar repeats it.
  */
-export function mask<E extends Pick<LedgerEntry, "action" | "note" | "status">>(e: E, env: Record<string, string | undefined> = process.env, extra: readonly string[] = []): E {
+export function mask<E extends Pick<LedgerEntry, "action" | "note" | "status">>(e: E, env: Record<string, string | undefined> = process.env, extra: readonly string[] = [], options: MaskOptions = {}): E {
   const secrets = [...knownSecrets(env), ...extra.filter((x) => x.length >= 3)];
   const hide = (s: string) => secrets.reduce((t, x) => t.replaceAll(x, HIDDEN), s);
   const action: Record<string, unknown> = {};
@@ -100,10 +119,13 @@ export function mask<E extends Pick<LedgerEntry, "action" | "note" | "status">>(
   let note = e.note === undefined ? undefined : hide(e.note);
   let status = e.status ? hide(e.status.text) : undefined;
   const secretTarget = TARGETS.some((k) => typeof e.action[k] === "string" && SECRET_NAME.test(e.action[k] as string));
-  if ("value" in action && (secretTarget || /password field/i.test(e.note ?? ""))) {
+  const secretField = secretTarget || /password field/i.test(e.note ?? "");
+  const blind = !!options.blind && !isCommandField(e.action.id) && TARGETS.some((k) => typeof e.action[k] === "string");
+  if ("value" in action && (secretField || blind)) {
     const typed = e.action.value;
     action.value = HIDDEN;
     if (typeof typed === "string" && typed.length >= 3) {
+      if (secretField) options.learn?.(typed);
       if (note !== undefined) note = note.replaceAll(typed, HIDDEN);
       // SAP's status bar often repeats the value ("Entry ... does not exist").
       if (status !== undefined) status = status.replaceAll(typed, HIDDEN);
@@ -147,15 +169,22 @@ export class Ledger {
     for (const v of secretValues(vars)) if (!this.secrets.includes(v)) this.secrets.push(v);
   }
 
+  /** Masks the secrets of another environment too: SAP_PASSWORD and its secret-named SAP_VAR_* (an SDK script's process env besides its `env` option). */
+  hideEnv(env: Record<string, string | undefined>): void {
+    for (const v of knownSecrets(env)) if (!this.secrets.includes(v)) this.secrets.push(v);
+  }
+
   /** Today's file. */
   file(at: Date = this.now()): string {
     return join(this.dir, `${at.toISOString().slice(0, 10)}.jsonl`);
   }
 
-  write(e: Omit<LedgerEntry, "at" | "via" | "agent">): void {
+  write(e: Omit<LedgerEntry, "at" | "via" | "agent">, blind = false): void {
     const at = this.now();
     const agent = this.agent?.();
-    const entry: LedgerEntry = { at: at.toISOString(), via: this.via, ...(agent ? { agent } : {}), ...mask(e, this.env, this.secrets) };
+    // Masked whole, then cut. A value hidden for its field stays hidden in later entries (DIAG's next note, a status bar).
+    const learn = (v: string) => void (this.secrets.includes(v) || this.secrets.push(v));
+    const entry: LedgerEntry = { at: at.toISOString(), via: this.via, ...(agent ? { agent } : {}), ...cutEntry(mask(e, this.env, this.secrets, { blind, learn })) };
     try {
       // Owner only, as the other local state: it holds typed values, the SAP user and system.
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -166,9 +195,9 @@ export class Ledger {
     }
   }
 
-  /** An action the guard refused on this session. */
+  /** An action the guard refused on this session. Without `risk` the driver never rated it: its target is not known, and a typed value is "***" (`blind`). */
   refused(info: SessionInfo, action: Action, reason: string, risk?: string): void {
-    this.write({ outcome: "refused", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), note: cut(reason) });
+    this.write({ outcome: "refused", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), note: reason }, !risk);
   }
 
   /**
@@ -208,11 +237,11 @@ export class Ledger {
       const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}) };
       try {
         const note = await inside.run(true, () => act(action));
-        pending = { entry: { outcome: "ran", ...base, note: cut(note), ms: Date.now() - t0 }, timer: setTimeout(() => flush(), 2000) };
+        pending = { entry: { outcome: "ran", ...base, note, ms: Date.now() - t0 }, timer: setTimeout(() => flush(), 2000) };
         pending.timer.unref?.();
         return note;
       } catch (e) {
-        this.write({ outcome: "failed", ...base, note: cut((e as Error).message ?? String(e)), ms: Date.now() - t0 });
+        this.write({ outcome: "failed", ...base, note: (e as Error).message ?? String(e), ms: Date.now() - t0 });
         throw e;
       }
     };
@@ -220,7 +249,7 @@ export class Ledger {
       const view = await look(options);
       if (pending) {
         const s = parseScreen(view).status;
-        flush(s?.text ? { ...(s.type ? { type: s.type } : {}), text: cut(s.text) } : undefined);
+        flush(s?.text ? { ...(s.type ? { type: s.type } : {}), text: s.text } : undefined);
       }
       return view;
     };

@@ -20,7 +20,7 @@
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
-import { ledgerFromEnv, refusedOn } from "../ledger.js";
+import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
@@ -98,6 +98,25 @@ const ledgerSecrets = new WeakMap<ConnectOptions, Record<string, string>>();
 export function withLedgerSecrets<T extends ConnectOptions>(options: T, vars: Record<string, string>): T {
   ledgerSecrets.set(options, vars);
   return options;
+}
+
+/** Tests only: a ledger also with the surfaces a test passes in (otherwise only scripts on the real surfaces have one). */
+let ledgerOnTestSurfaces = false;
+export function ledgerWithTestSurfaces(on: boolean): void {
+  ledgerOnTestSurfaces = on;
+}
+
+/**
+ * A script's ledger. Its `env` option narrows the process environment, never widens it, as for the guard:
+ * SAP_LEDGER=off in the process environment wins, and the process's SAP_PASSWORD and secret-named SAP_VAR_*
+ * are masked as well as those of `env`.
+ */
+function ledgerOfScript(env: Record<string, string | undefined> | undefined): Ledger | undefined {
+  if (!env) return ledgerFromEnv("sdk", process.env);
+  const off = (process.env.SAP_LEDGER ?? "").trim().toLowerCase() === "off";
+  const ledger = ledgerFromEnv("sdk", { ...process.env, ...env, ...(off ? { SAP_LEDGER: "off" } : {}) });
+  ledger?.hideEnv(process.env);
+  return ledger;
 }
 /** Attaches a test-only busy-screen poll interval without extending the public ConnectOptions interface. */
 export function withPollMs<T extends ConnectOptions>(options: T, pollMs: number): T {
@@ -190,7 +209,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   const policy = policyOf(options);
   const { surfaces, ours } = await surfacesOf(options);
   // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
-  const ledger = ours ? ledgerFromEnv("sdk", options.env ?? process.env) : undefined;
+  const ledger = ours || ledgerOnTestSurfaces ? ledgerOfScript(options.env) : undefined;
   ledger?.hide(ledgerSecrets.get(options) ?? {});
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const { sessions, errors } = await registry.discover();
@@ -373,7 +392,12 @@ export class Sap {
   /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. */
   private async perform(action: NormalizedAction, rated?: Assessment): Promise<Performed> {
     const field = commandFieldRefusal(action);
-    if (field) throw new Refused(field);
+    if (field) {
+      // Said in the ledger too, when the session is still there to say it on.
+      const d = await this.registry.session(this.sessionId).then((h) => h.driver, () => undefined);
+      if (d) refusedOn(d, action, field);
+      throw new Refused(field);
+    }
     const hit = await this.registry.session(this.sessionId);
     const { driver } = hit;
     let { info } = hit;

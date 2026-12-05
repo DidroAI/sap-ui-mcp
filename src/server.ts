@@ -368,6 +368,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * notation, the last view, a refused write) is forgotten.
    */
   const logons = new Map<string, string>();
+  /** A refusal said before any session was attached (a batch's up-front check): written in the ledger of the session it was meant for, when there is one. */
+  async function refusedBefore(ref: string | undefined, action: NormalizedAction, why: string): Promise<void> {
+    if (!ledger) return;
+    const driver = await registry.session(ref).then((h) => h.driver, () => undefined);
+    if (driver) refusedOn(driver, action, why);
+  }
   async function attach(ref: string | undefined) {
     const hit = await registry.session(ref);
     const { id, system, client, user } = hit.info;
@@ -1014,7 +1020,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // One normalised action for the guard, for assess and for act.
     const action = normalizeAction(raw);
     const field = commandFieldRefusal(action);
-    if (field) return fail(`Refused: ${field}`);
+    if (field) {
+      await refusedBefore(ref, action, field);
+      return fail(`Refused: ${field}`);
+    }
     // The call keeps to the session it queued for: a sap_use or a new logon while it waits does not move it.
     const at = await laneOf(ref);
     return queue.run(at, actionText(action), async (turn): Promise<CallToolResult> => {
@@ -1115,7 +1124,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         commandFieldRefusal(s.action) ??
         listRefusal(policy, s.action) ??
         (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
-      if (no) return fail(`Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`);
+      if (no) {
+        await refusedBefore(ref, s.action, no);
+        return fail(`Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`);
+      }
     }
     const rest = (from: number) => (from > total ? "" : from === total ? ` Action ${total} did not run.` : ` Actions ${from} to ${total} did not run.`);
     const at = await laneOf(ref);

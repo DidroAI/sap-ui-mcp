@@ -16,9 +16,11 @@ change the tools or the view format.
   you to do. `sap-ui-automation ledger` prints a day. On by default and
   never sent anywhere; `SAP_LEDGER=off` turns it off, `SAP_LEDGER_DIR`
   moves it. Secrets are masked as `***`: values for fields whose names look
-  secret or that were refused as password fields, and any text equal to
-  `SAP_PASSWORD`, a secret-named `SAP_VAR_*` or a secret-named `replay` or
-  `test` variable (`--var api_token=...`). Other typed values are kept.
+  secret, that were refused as password fields or refused before the field
+  was known, and any text equal to `SAP_PASSWORD`, a secret-named
+  `SAP_VAR_*` or a secret-named replay, workflow or `test` variable
+  (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
+  Other typed values are kept.
   Only your user can read the ledger.
 
 ### Fixed

@@ -16,6 +16,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { mayDestroy, type Policy } from "../core/guard.js";
 import type { Registry } from "../core/registry.js";
+import { ledgerOf } from "../ledger.js";
 import { codeOf, draftTest } from "../sdk/code.js";
 import { tidyAnswer } from "./code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
@@ -254,6 +255,10 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         // The whole replay is one turn of the session: no other call acts in between.
         return serial(a.session, `sap_replay ${test.name}`, async (at) => {
           const { driver } = await registry.session(at);
+          // A secret-named variable ("api_token") is *** in the ledger, from "variables" or the recording, as for the CLI's replay.
+          const ledger = ledgerOf(driver);
+          ledger?.hide(Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])));
+          ledger?.hide(a.variables ?? {});
           const r = await replay(driver, policy, test, { ...(a.variables ? { variables: a.variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
           const needs = inputsOf(test);
           const failed = r.steps.find((s) => s.outcome === "fail");
