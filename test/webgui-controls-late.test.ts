@@ -200,6 +200,12 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect(await act({ do: "select", id: "tblZTC_ITEMS", row: 1 })).toBe("row 1 of wnd[0]/usr/tblZTC_ITEMS was already selected: nothing changed");
   });
 
+  test('"click" on a read-only cell of a table control selects its row, and says so', async () => {
+    await open();
+    expect(await act({ do: "click", id: "txtZV-POSNR[0,1]" })).toBe("selected row 1 of wnd[0]/usr/tblZTC_ITEMS (the click on its cell wnd[0]/usr/tblZTC_ITEMS/txtZV-POSNR[0,1])");
+    expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).toContain("selected rows 1");
+  });
+
   test("a table control scrolls sideways through its pixel scrollbar, to both ends", async () => {
     await open();
     const moved = "scrolled wnd[0]/usr/tblZTC_ITEMS sideways: the view lists the columns on screen now";

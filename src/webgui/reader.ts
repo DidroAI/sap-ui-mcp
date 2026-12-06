@@ -838,6 +838,13 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // judged the click as it judges a press or a select of that control.
       if (a.do === "click" && (c.type === "GuiTab" || c.type === "GuiRadioButton")) return run(session, { ...a, do: "select" });
       if (a.do === "click" && c.type === "GuiButton") return run(session, { ...a, do: "press" });
+      // A cell of a table control that takes no input: its row is selected, as the agent meant on a list of
+      // views or entries (MM02 "Select View(s)", bench 2026-12-06). The answer says it was the row.
+      const cell = /^(.*\/tbl[^/]+)\/[^/]+\[\d+,(\d+)\]$/.exec(c.sid);
+      if (a.do === "click" && cell?.[1] && c.readonly) {
+        const at = tableAt(await freshView(session), cell[1]);
+        if (at) return `${await run(session, { do: "select", id: cell[1], row: at.first + Number(cell[2]) })} (the click on its cell ${c.sid})`;
+      }
       // Web GUI takes "press" for a button (docs/reference/actions.md); "click" only on an HTML viewer's element.
       throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: use "press" for a button, "select" for a tab, a radio button or a menu entry.` : `unknown action ${a.do}`);
   }

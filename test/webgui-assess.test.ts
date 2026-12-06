@@ -147,6 +147,10 @@ describe("assess: buttons fail closed", () => {
     for (const id of ["btnBT_DEL", "btnBT_POST", "wnd[0]/tbar[1]/btn[13]", "btnBT_DETAIL"]) expect([id, risk({ do: "click", id })]).toEqual([id, risk({ do: "press", id })]);
     expect(risk({ do: "click", id: "btnBT_DEL" })).toBe("commit");
   });
+  test('"click" on a read-only cell of a table control (the reader selects its row) does not write', () => {
+    const view = [...EDIT, "wnd[1]/usr/tblZVIEW  table  rows 3 (visible 3)", 'wnd[1]/usr/tblZVIEW/txtZV-TEXT[0,1]  field  View = "Sales"  (read-only)'].join("\n");
+    expect(risk({ do: "click", id: "txtZV-TEXT[0,1]" }, view)).toBe(risk({ do: "select", id: "tblZVIEW", row: 1 }, view));
+  });
   test("a button that is not known to be safe is a commit, and the reason says so", () => {
     expect(risk({ do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toBe("navigate"); // Execute (F8): safe by choice, see SAFE_VKEYS
     expect(risk({ do: "press", id: "wnd[0]/tbar[1]/btn[13]" })).toBe("commit");
