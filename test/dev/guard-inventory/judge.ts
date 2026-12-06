@@ -234,7 +234,7 @@ interface WebguiInput {
 }
 
 /** reader.ts `assess`, without the page: the id resolved as `act` resolves it, Enter on a question popup refused. */
-function webguiJudge(view: string, menus: MenuEntry[], language: string | undefined, action: Action): Verdict {
+export function webguiJudge(view: string, menus: MenuEntry[], language: string | undefined, action: Action): Verdict {
   return judge(action, () => {
     if (action.do === "key") {
       const raw = action.key ?? action.value;
@@ -381,7 +381,7 @@ export function sapguiMenus(raw: unknown): (Control & { depth: number })[] {
 }
 
 /** sapgui/index.ts `assess` without the host: the target as `strict` finds it, a menu entry as describe gives it. */
-function sapguiJudge(screen: Screen, menus: Control[], action: Action): Verdict {
+export function sapguiJudge(screen: Screen, menus: Control[], action: Action): Verdict {
   return judge(action, () => {
     if (isLogonScreen(screen.program, screen.screen)) throw new ActionError("logon screen");
     let target: Control | undefined;
@@ -455,7 +455,7 @@ export function sapguiItems(input: { screen: string; system: "ECC" | "S4"; raw: 
 // ---- DIAG -------------------------------------------------------------------------------
 
 /** sapgui-diag/index.ts DiagDriver.assess on a fresh screen: no cursor moved by the agent, no key sent before. */
-function diagJudge(s: DiagScreen, given: Action): Verdict {
+export function diagJudge(s: DiagScreen, given: Action): Verdict {
   return judge(given, () => {
     const action = tableCell(s, given);
     const target = resolveTarget(s, action);
