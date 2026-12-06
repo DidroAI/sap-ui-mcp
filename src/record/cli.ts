@@ -3,17 +3,20 @@
  *
  *   sap-ui-automation replay <file>... [--var name=value]... [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
  *   sap-ui-automation export <file> --to <target> [--out <file>] [--force]
+ *   sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]
  *
  * `replay` runs on a session the user has open, as the server does: it
  * never logs on. Exit code 0 when every test passed, 1 otherwise.
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { basename } from "node:path";
 import type { Policy } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
 import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
-import { atomicWrite, exists, writeNew } from "./files.js";
-import { FILE_SUFFIX, parseTest, type SapTest } from "./format.js";
+import { atomicWrite, exists, MAX_RECORDING, readRegularBytes, writeNew } from "./files.js";
+import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js";
+import { importVbs } from "./import-vbs.js";
 import type { Ledger } from "../ledger.js";
 import { receiptWriter } from "./receipts.js";
 import { junit, replayAll, resultText } from "./replay.js";
@@ -26,6 +29,8 @@ export const RECORD_HELP =`  sap-ui-automation replay <file>... [--var name=valu
                                 run recorded tests (${FILE_SUFFIX}) on an open session, with no model; exit code 1 on a failure
   sap-ui-automation export <file> --to ${TARGET_NAMES.join("|")} [--out <file>] [--force]
                                 write a recorded test in another format; --force writes over a file there
+  sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]
+                                turn a script of SAP GUI's recorder into a recorded test (${FILE_SUFFIX})
 ${LIBRARY_HELP}`;
 
 interface Args {
@@ -33,7 +38,7 @@ interface Args {
   flags: Map<string, string[]>;
 }
 
-const VALUE_FLAGS = new Set(["--var", "--session", "--junit", "--to", "--out"]);
+const VALUE_FLAGS = new Set(["--var", "--session", "--junit", "--to", "--out", "--name"]);
 
 function parseArgs(argv: string[]): Args {
   const files: string[] = [];
@@ -124,5 +129,52 @@ export async function exportCommand(argv: string[], out: (s: string) => void = c
       throw new Error(`${path} exists. Pass --force to write over it, or --out <file> for another file.`);
     }
   out(path);
+  return 0;
+}
+
+/** A .vbs as SAP GUI saved it: UTF-8, UTF-16 with its byte order mark, or the Windows code page. */
+function vbsText(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
+/** `err`: where the lines left out are told when the test goes to stdout (`--out -`). */
+export async function importCommand(argv: string[], out: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
+  const { files, flags } = parseArgs(argv);
+  const unknown = [...flags.keys()].filter((f) => !["--out", "--name", "--force"].includes(f));
+  if (files.length !== 1 || unknown.length) throw new Error("import takes one .vbs file SAP GUI recorded: sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]");
+  const file = files[0] as string;
+  const bytes = await readRegularBytes(file, MAX_RECORDING);
+  if (!bytes) throw new Error(`${file}: no such file`);
+  let r;
+  try {
+    r = importVbs(vbsText(bytes), { name: flags.get("--name")?.[0] ?? basename(file).replace(/\.vbs$/i, ""), at: (await stat(file)).mtime.toISOString(), file: basename(file) });
+  } catch (e) {
+    throw new Error(`${file}: ${(e as Error).message}`);
+  }
+  const text = serializeTest(r.test);
+  const dest = flags.get("--out")?.[0];
+  if (dest === "-") {
+    for (const s of r.skipped) err(`not imported: ${s}`);
+    out(text);
+    return 0;
+  }
+  const path = dest ?? `${file.replace(/\.vbs$/i, "")}${FILE_SUFFIX}`;
+  // Never through a link, and a file there (perhaps edited) is replaced only with --force.
+  if (flags.has("--force")) await atomicWrite(path, text);
+  else
+    try {
+      await writeNew(path, text);
+    } catch (e) {
+      if (!exists(e)) throw e;
+      throw new Error(`${path} exists. Pass --force to write over it, or --out <file> for another file.`);
+    }
+  for (const s of r.skipped) out(`not imported: ${s}`);
+  out(`${path}: ${r.test.steps.length} steps`);
   return 0;
 }

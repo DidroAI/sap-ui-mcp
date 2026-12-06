@@ -485,6 +485,17 @@ describe("replay", () => {
     expect(r.aborted).toContain("recorded on webgui");
   });
 
+  test("SAP GUI and Web GUI share ids: a recording of one runs on the other, unless it was read through DIAG", async () => {
+    const { test: t, policy } = await recordCreateAndDisplay();
+    const asSapgui: SapTest = { ...t, recorded: { ...t.recorded, surface: "sapgui" } };
+    const r = await replay(new FakeSap("webgui").driver(), policy, asSapgui);
+    expect(r.aborted ?? "").not.toContain("recorded on");
+    const diag: SapTest = { ...t, recorded: { ...t.recorded, surface: "sapgui", method: "diag" } };
+    const d = await replay(new FakeSap("webgui").driver(), policy, diag);
+    expect(d.aborted).toContain("recorded on sapgui through DIAG");
+    expect(d.aborted).toContain("Replay it on a SAP GUI (DIAG) session");
+  });
+
   test("two tests in a row: what the first captures, the second uses", async () => {
     const { test: t, sap, policy } = await recordCreateAndDisplay();
     const create: SapTest = { ...t, name: "create", steps: t.steps.slice(0, 5) };

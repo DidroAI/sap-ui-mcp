@@ -158,11 +158,11 @@ describe("docs/reference/cli.md and the commands", () => {
     expect(flags.length).toBeGreaterThan(3);
     expect(flags.filter((f) => !md.includes(f))).toEqual([]);
   });
-  test("the replay and export sections list every flag their parser takes", () => {
+  test("the replay, export and import sections list every flag their parser takes", () => {
     const parser = readFileSync(resolve(import.meta.dir, "../src/record/cli.ts"), "utf8");
     const flags = sorted([...parser.matchAll(/"(--[a-z-]+)"/g)].map((m) => m[1] ?? ""));
     const s = sections(md, 2);
-    const shown = new Set([...firstColumn(s.get("replay") ?? "", ["Option"]), ...firstColumn(s.get("export") ?? "", ["Option"])]);
+    const shown = new Set(["replay", "export", "import"].flatMap((name) => firstColumn(s.get(name) ?? "", ["Option"])));
     expect(flags.filter((f) => !shown.has(f))).toEqual([]);
   });
 });

@@ -110,6 +110,16 @@ An export reads the value from `SAP_VAR_<NAME>` (`/password:` for VBS)
 and stops when it is not given. Cloud ALM and Gherkin write that it must
 be given.
 
+Through the [Chrome extension](chrome.md), a request that
+carries a password never reaches the server. The step that sent it is kept
+as one done by hand, `[not replayable: a step whose content was kept
+back]`: a replay stops there. Do that step yourself, then go on from the
+next one (`sap_replay` with `from`).
+
+A cell in a list (such as a function module's test screen) has no label:
+the texts left of it on its row name it, so a cell on a `PASSWORD` row is
+one too. A step done by hand is in the ledger as `by hand`.
+
 Other typed values are written as typed, as in any recording.
 
 ## The guard

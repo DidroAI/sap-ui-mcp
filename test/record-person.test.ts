@@ -17,7 +17,8 @@ import { policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment, Driver, ObservedStep, SessionInfo, Surface } from "../src/core/types.js";
 import { Ledger, type LedgerEntry } from "../src/ledger.js";
 import { FORMAT, parseTest, type SapTest } from "../src/record/format.js";
-import { Recorder, recorderOptionsFromEnv } from "../src/record/recorder.js";
+import { Recorder, recorderOptionsFromEnv, rowLabel, secretField } from "../src/record/recorder.js";
+import type { ParsedScreen } from "../src/record/screen.js";
 import { hideSecrets, junit, replay, replayAll, resultText } from "../src/record/replay.js";
 import { exportSapTs, exportTest, TARGET_NAMES } from "../src/record/export/index.js";
 import { SessionQueue } from "../src/core/queue.js";
@@ -162,7 +163,12 @@ function personSap() {
     await new Promise((r) => setTimeout(r, 10));
   };
   sap.driver = () => driver;
-  return { sap, driver, person, isBusy: () => busy() };
+  /** The page sends a request with no body (the extension keeps back one that carries a password). */
+  const noBody = async () => {
+    send?.("");
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  return { sap, driver, person, noBody, isBusy: () => busy() };
 }
 
 async function recorderIn() {
@@ -269,6 +275,40 @@ describe("a person recording", () => {
     const { test: t } = await recorder.stop();
     expect(t.steps.at(-1)?.after?.status).toEqual({ type: "E", text: "Token *** is not valid" });
     expect(await read("token.saptest.json")).not.toContain(token);
+  });
+
+  test("a post sent with no body (the extension kept back a password) is a step a replay stops at, not a step lost", async () => {
+    const { recorder, read } = await recorderIn();
+    const { sap, driver, person, noBody } = personSap();
+    await recorder.watch(driver, sap.info, "kept back", { busy: () => false });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    await noBody();
+    const { test: t } = await recorder.stop();
+    expect(t.steps).toHaveLength(2);
+    expect(t.steps[1]).toMatchObject({ unmapped: "a step whose content was kept back (it may hold a password)", observed: true });
+    expect(t.steps[1]?.action).toBeUndefined();
+    expect(await read("kept-back.saptest.json")).toContain("kept back");
+  });
+
+  test("a check or capture that would hold a typed secret is refused; one without it is kept", async () => {
+    const { dir, read } = await recorderIn();
+    const recorder = new Recorder({ dir, auto: false, by: "test", now: () => new Date("2026-01-02T03:04:05Z"), pollMs: 5 });
+    const sap = new FakeSap("webgui");
+    const driver = sap.driver();
+    const token = "abc123zz";
+    await recorder.start(driver, sap.info, "check token");
+    await recorder.act(driver, normalizeAction({ do: "set", id: "wnd[0]/usr/txtZCFG-API_TOKEN", value: token }), "navigate", async () => {
+      sap.status = `E: Token ${token} is not valid`;
+      return "set";
+    });
+    await expect(recorder.assert(driver, { check: "status" })).rejects.toThrow("holds a secret");
+    await expect(recorder.assert(driver, { check: "status", contains: token })).rejects.toThrow("holds a secret");
+    await expect(recorder.capture(driver, { name: "msg", from: "status" })).rejects.toThrow("holds a secret");
+    expect(await recorder.assert(driver, { check: "status", contains: "is not valid" })).toContain("Check added");
+    const { test: t } = await recorder.stop();
+    expect(t.steps[0]?.expect).toEqual([expect.objectContaining({ check: "status", op: "contains", value: "is not valid" })]);
+    expect(t.variables.msg).toBeUndefined();
+    expect(await read("check-token.saptest.json")).not.toContain(token);
   });
 
   test("an agent's step into a secret field: the trace screen has the secret as *** and no screenshot is kept", async () => {
@@ -586,6 +626,17 @@ describe("the ledger and the controls", () => {
     expect((await entries()).filter((e) => e.via === "person").map((e) => e.action.do)).toEqual(["okcode", "key"]);
   });
 
+  test("a step done by hand (a post kept back) is in the ledger too, with no value of its own", async () => {
+    const { call, person, noBody, entries } = await personServer();
+    await call("sap_record", { op: "watch", name: "kept back" });
+    await person([{ content: "/nZA01", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA01" });
+    await noBody();
+    await call("sap_record", { op: "stop" });
+    const mine = (await entries()).filter((e) => e.via === "person");
+    expect(mine.map((e) => e.action.do)).toEqual(["okcode", "by hand"]);
+    expect(mine[1]?.action.value).toBe("a step whose content was kept back (it may hold a password)");
+  });
+
   test("a value the person changed after the agent typed it is the person's", async () => {
     const { call, person, dir } = await personServer();
     await call("sap_record", { op: "watch", name: "person changes" });
@@ -710,5 +761,25 @@ describe("the ledger and the controls", () => {
     await daemons[0]!.closed;
     const t = parseTest(await readFile(join(dir, "tests", "by-hand.saptest.json"), "utf8"));
     expect(t.recorded.actor).toBe("person");
+  });
+});
+
+describe("a cell in an ABAP list named by the text next to it", () => {
+  const cell = (id: string, label: string, value: string) => ({ id, type: "GuiTextField", rest: "", label, value, window: "wnd[0]" });
+  const list = { controls: [cell("wnd[0]/usr/lbl[1,10]", "", "PASSWORD"), cell("wnd[0]/usr/lbl[20,10]", "", "CHAR"), cell("wnd[0]/usr/txt[34,10]", "", ""), cell("wnd[0]/usr/lbl[1,11]", "", "USER"), cell("wnd[0]/usr/txt[34,11]", "", "")] } as unknown as ParsedScreen;
+
+  test("the texts left of it on its row, in order, are its label", () => {
+    expect(rowLabel(list, "wnd[0]/usr/txt[34,10]")).toBe("PASSWORD CHAR");
+    expect(rowLabel(list, "wnd[0]/usr/lbl[20,10]")).toBe("PASSWORD");
+    expect(rowLabel(list, "wnd[0]/usr/txt[34,11]")).toBe("USER");
+    expect(rowLabel(list, "wnd[0]/usr/ctxtVBAK-VBELN")).toBeUndefined();
+  });
+
+  test("a value typed next to PASSWORD in a list is a password (live: SE37's test screen)", () => {
+    const two = list;
+    const action = normalizeAction({ do: "set", id: "wnd[0]/usr/txt[34,10]", value: "dummy-value" });
+    const control = two.controls[2];
+    expect(secretField(action, control)).toBeUndefined();
+    expect(secretField(action, control && { ...control, label: rowLabel(two, control.id) ?? "" })).toBe("password");
   });
 });

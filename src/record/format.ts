@@ -117,7 +117,7 @@ export const testSchema = z.object({
     method: z.string().optional(),
     system: z.string().optional(),
     client: z.string().optional(),
-    /** Who did the steps: "person" (recorded while a person worked) or "agent" (actions sent through this server). */
+    /** Who did the steps: "person" (recorded while a person worked, or a SAP GUI recorder script imported) or "agent" (actions sent through this server). Absent in older files. */
     actor: z.enum(["person", "agent"]).optional(),
     /** The recording was not stopped: the server ended while it was on. The steps saved so far are all there. */
     incomplete: z.boolean().optional(),

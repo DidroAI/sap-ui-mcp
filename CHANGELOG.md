@@ -60,6 +60,13 @@ change the tools or the view format.
   marks the file `incomplete`. Agent recordings now say `actor: "agent"`.
   Checked live on ECC and S/4HANA Web GUI: VA03 by keyboard and mouse,
   replayed with `SAP_WRITE=off`. Fiori and SAP GUI for Windows: not yet.
+- `sap-ui-automation import <file.vbs>`: a script from SAP GUI's own
+  recorder becomes a recorded test (`recorded.actor: "person"`) that
+  `replay` runs through the guard. A line it cannot map stops the import
+  with its line number; loops and `If` blocks are left out and listed.
+  The VBS export now writes a toolbar menu entry
+  (`pressToolbarContextButton` + `selectContextMenuItem`) and a grid
+  `"cell"` step as the cursor only, so an export imports back the same.
 - Microsoft Edge and other Chromium browsers. Edge works in every browser
   mode, checked live on Windows with Edge 158 (launch, attach and the
   extension, Web GUI); it is less tested than Chrome.
@@ -105,6 +112,11 @@ change the tools or the view format.
 
 ### Fixed
 
+- Extension: a Web GUI post that sets a password field
+  (`{"post":"value/wnd[1]/usr/pwdRSYST-BCODE","content":"..."}`, a field
+  whose id has a part starting with `pwd`) is now forwarded without its
+  body, like a logon form. Before, it passed whole, so the server could
+  read a password typed into Web GUI.
 - The test runner no longer retries a run that may have written. A test
   that sent an action that may write (Save, Post) and then failed, or that
   timed out while SAP was still working on an action, ran again with
