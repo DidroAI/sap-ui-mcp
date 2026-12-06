@@ -1,6 +1,6 @@
 # Privacy policy: SAP UI MCP
 
-*Last updated: 23 November 2026*
+*Last updated: 6 December 2026*
 
 SAP UI MCP ("the extension") is the Chrome extension of
 sap-ui-automation, an open-source program by Didro. It lets an AI agent that
@@ -15,6 +15,7 @@ runs on your own computer open and work in the SAP systems you register.
 | The content of the shared tabs (pages of your registered SAP systems) | Not stored by the extension | The sap-ui-automation process on this computer, over an encrypted local connection, while you have not stopped sharing |
 | The pairing code | `chrome.storage.local` and a file readable only by you | The extension and the server on this computer |
 | What the agent did in SAP (transaction, field label, value typed, at most 80 characters each) and who the agent is, as the local server reports them | In `chrome.storage.session`, the last 80 steps, until you click Clear or Chrome closes | Shown in the side panel only; sent nowhere |
+| What you do in SAP while you record (user activity): the transaction, the fields you fill in and their values, the buttons and keys you press, the screens before and after | Only while a recording is on: between your clicks on **Start recording** and **Stop recording** in the side panel, or when you ask your agent to record you. Only in tabs of your registered systems. Never a password field: a value typed there is not written. Saved by the sap-ui-automation process as a file in your recordings folder on this computer | The sap-ui-automation process on this computer (127.0.0.1). The extension keeps only the recording's name and step count, in `chrome.storage.session`. Nothing leaves your computer |
 | SAP's answer to the last logon (e.g. "password is not correct", at most 300 characters, never the password) | With the system in `chrome.storage.local`, until the next good logon or until you edit the system | Shown in the side panel; the server is told only its kind (`wrong_password`, `user_locked`) |
 | Passwords saved by version 0.2 without the helper | `chrome.storage.local`, in clear | Moved to the keychain and deleted from Chrome as soon as the helper is installed |
 | Which tabs are shared or held back (tab ids) | `chrome.storage.session` (gone when Chrome closes) | Nobody |
@@ -43,6 +44,11 @@ not read by humans.
 ## Your control
 
 - Remove a system in the side panel and its saved password is deleted.
+- Nothing you do is recorded unless you press **Start recording** (or ask
+  your agent to record you). The toolbar icon shows **REC** while a
+  recording is on; **Stop recording** ends it. Delete a
+  recording by deleting its file. Your organization can turn recording
+  off (policy `recordingDisabled`).
 - **Cancel** on Chrome's "started debugging this browser" bar stops all access by the agent at once, until you click **Share again** in the side panel.
 - `npx -y sap-ui-automation extension uninstall` deletes the helper and every
   password the extension saved; then remove the extension in

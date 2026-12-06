@@ -36,6 +36,18 @@ change the tools or the view format.
   marks the file `incomplete`. Agent recordings now say `actor: "agent"`.
   Checked live on ECC and S/4HANA Web GUI: VA03 by keyboard and mouse,
   replayed with `SAP_WRITE=off`. Fiori and SAP GUI for Windows: not yet.
+- Extension 0.4.7: a **Start recording** button in the side panel. In a
+  Web GUI tab it starts the same person recording as `sap_record watch`,
+  held by the agent's server; **Stop recording** saves it and says where.
+  The panel shows the step count while it records, and the toolbar icon
+  shows **REC**. A Fiori tab says "not yet". The managed policy
+  `recordingDisabled` turns recording off: the panel says so, and the
+  server refuses a person recording in the extension's tabs, also when an
+  agent asks for one. New in the protocol: a request from the extension
+  (`{"type":"request","op":"record"}`) with its reply, the server's
+  `recording` note, and the extension's `settings` note. PRIVACY.md and
+  the store text list the new data: what you do in SAP, only while you
+  recorded, kept on this computer.
 - Microsoft Edge and other Chromium browsers. Edge works in every browser
   mode, checked live on Windows with Edge 158 (launch, attach and the
   extension, Web GUI); it is less tested than Chrome.

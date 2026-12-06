@@ -191,6 +191,10 @@ server works in a tab, Chrome shows
 "SAP UI MCP started debugging this browser". Clicking **Cancel**
 there stops the sharing until you click **Share again** in the side panel.
 
+In a Web GUI tab, **Start recording** in the side panel records what you
+do by hand, until **Stop recording**: see
+[Record a person](record-a-person.md#from-the-chrome-extension).
+
 ![The SAP UI MCP Chrome extension side panel showing live actions and the read-only guard](/assets/side-panel.png)
 `npx -y sap-ui-automation extension uninstall` removes the helper, the
 saved passwords and the copied folder. See

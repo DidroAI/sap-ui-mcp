@@ -174,6 +174,11 @@ in could show a password field of its own.
   ports 47823 to 47830, or the one port set under **Settings**. Before it
   acts, the server must prove that it holds the pairing code; after that,
   every message is encrypted and authenticated. Web pages cannot connect.
+- **Recording what you do.** Only after you press **Start recording** in
+  the side panel, in a tab of a registered Web GUI system, until you press
+  **Stop recording**. The server reads the steps your tab sends SAP (never
+  a password field) and writes them to your recordings folder on this
+  computer. The toolbar icon shows **REC** while it records.
 - **The yellow bar.** While the agent works in your tabs, and while the
   extension logs on, Chrome shows "SAP UI MCP started
   debugging this browser". Clicking **Cancel** there stops sharing until
@@ -232,6 +237,7 @@ Managed storage (Chrome policy `3rdparty` → `extensions` → `<id>`) takes:
 | `allowedOrigins` | match patterns of SAP sites to share, e.g. `https://*.s4hana.example.com/*`. Users cannot remove them |
 | `pairingCode` | the code the servers are started with (`SAP_EXTENSION_CODE`), so users don't pair by hand |
 | `port` | the one port to use (the servers' `SAP_EXTENSION_PORT`) |
+| `recordingDisabled` | `true`: nobody records what the user does in SAP. The side panel's **Start recording** is off and says so, and the server refuses a person recording in these tabs, also when an agent asks |
 
 The schema is in `managed_schema.json`. The extension's id is
 `geglpbkaklfpmnbidfcpflegmdkjodkn` from the Chrome Web Store, and
