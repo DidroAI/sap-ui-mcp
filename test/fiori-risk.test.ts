@@ -796,4 +796,8 @@ describe("Fiori: the focus in a Web Dynpro frame (a frame this server does not r
     expect(assessAction({ do: "key", key: "Shift+Tab" }, undefined, { unreadFocus: true }).risk).toBe("read");
     expect(assessAction({ do: "key", key: "Enter" }, undefined, {}).risk).toBe("navigate");
   });
+  test("Back is the launchpad's own (its back button or the history), not a key into the frame: not refused", () => {
+    expect(assessAction({ do: "key", key: 3 }, undefined, { unreadFocus: true }).risk).not.toBe("commit");
+    expect(assessAction({ do: "key", key: "Enter" }, undefined, { unreadFocus: true }).reason).toContain("use key Back");
+  });
 });

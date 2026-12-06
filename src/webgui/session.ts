@@ -565,14 +565,16 @@ export class WebGuiSession {
    * logon) was otherwise answered "nothing was sent" with the old screen, and the agent's next action went
    * to a screen it had not seen. When something did leave, its answer is waited for. True when it did.
    */
-  async sentLate(before: number, requirePost = false): Promise<boolean> {
+  async sentLate(before: number, requirePost = false, beforeAll?: number): Promise<boolean> {
     // Enter can briefly lock the page or fetch suggestions before its own request leaves.
     const ms = requirePost ? this.requirePostMs : this.lateMs;
     const t0 = Date.now();
-    let sent = this.traffic.posts > before || (!requirePost && this.traffic.inflight > 0);
+    // A POST of another frame of the page (a Web Dynpro frame taken for Web GUI) counts too: what SAP got is then not known.
+    const others = () => beforeAll !== undefined && this.allPosts > beforeAll;
+    let sent = this.traffic.posts > before || others() || (!requirePost && this.traffic.inflight > 0);
     while (!sent && Date.now() - t0 < ms) {
       await this.pause(this.pollMs * 4);
-      sent = this.traffic.posts > before;
+      sent = this.traffic.posts > before || others();
       if (!sent && !requirePost) {
         const st = await this.state();
         sent = this.traffic.inflight > 0 || st.busy || st.locked === true;
@@ -580,12 +582,12 @@ export class WebGuiSession {
     }
     if (!sent && requirePost) {
       const st = await this.state();
-      sent = this.traffic.posts > before || this.traffic.inflight > 0 || st.busy || st.locked === true;
+      sent = this.traffic.posts > before || others() || this.traffic.inflight > 0 || st.busy || st.locked === true;
     }
     if (!sent) return false;
     await this.waitIdle(this.quietMs, false, 0, "answer");
     this.started = this.traffic.posts > before;
-    return requirePost ? this.started : true;
+    return requirePost ? this.started || others() : true;
   }
 
   /** Requests that carried a step so far: an action that ends with the same count sent nothing to SAP. */

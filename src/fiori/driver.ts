@@ -342,7 +342,7 @@ export class FioriDriver implements Driver {
   private async frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; unread: Frame[] }> {
     const ui5: Frame[] = [];
     const webguiFrames: Frame[] = [];
-    /** Drawn frames that are neither: a Web Dynpro app in the launchpad. Nothing in them is read or acted on. */
+    /** Drawn frames that are neither (a Web Dynpro app in the launchpad, another non-UI5 page) or did not answer. Nothing in them is read or acted on. */
     const unread: Frame[] = [];
     let silent = 0;
     for (const f of this.page.frames()) {
@@ -351,7 +351,9 @@ export class FioriDriver implements Driver {
       const kind = await within(
         f.evaluate(() => {
           const w = window as unknown as { sap?: { ui?: { getCore?: unknown } } };
-          return w.sap?.ui?.getCore ? "ui5" : document.querySelector("[lsdata]") ? "webgui" : "";
+          // Web GUI's own markers, as classify.ts readSigns: [lsdata] alone is Lightspeed, which Web Dynpro draws with too.
+          if (w.sap?.ui?.getCore) return "ui5";
+          return document.querySelector("[lsdata]") && (document.getElementById("ToolbarOkCode") || document.querySelector("[id^='sysInfoAreaMenuItemSAPITS_']")) ? "webgui" : "";
         }).catch(() => ""),
         5000,
         "silent",
@@ -365,7 +367,8 @@ export class FioriDriver implements Driver {
         // The launchpad keeps the frame of a Web GUI app it left, hidden: that screen is not on screen, and no key may go to it.
         if (await frameShown(f)) webguiFrames.push(f);
       } else if (kind === "ui5") ui5.push(f);
-      else if (!top && kind === "" && (await frameShown(f))) unread.push(f);
+      // Neither UI5 nor Web GUI, or silent (a Web Dynpro app mid round trip at another address): what a key does there is not known.
+      else if (!top && (kind === "" || kind === "silent") && (await frameShown(f))) unread.push(f);
     }
     this.silentFrames = silent;
     return { ui5, webgui: webguiFrames, unread };

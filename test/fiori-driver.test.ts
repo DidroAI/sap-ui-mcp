@@ -537,4 +537,63 @@ describe("fiori driver: a Web Dynpro app in the launchpad", () => {
     expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
   });
+  // A frame at any address: its kind comes from the driver's own probe, run against a fake document.
+  type Dom = { lsdata?: boolean; okcode?: boolean; sysinfo?: boolean };
+  const frameAt = (url: string, how: Dom | "silent", focused: boolean, shown = true) => ({
+    isDetached: () => false,
+    url: () => url,
+    evaluate: async (fn: (...a: unknown[]) => unknown) => {
+      if (fn === (ui5Logon as unknown)) return false;
+      if (fn === (ui5Control as unknown)) return { status: "NOUI5", note: "" };
+      if (how === "silent") return new Promise(() => {});
+      const g = globalThis as Record<string, unknown>;
+      const saved = { window: g.window, document: g.document };
+      g.window = {};
+      g.document = {
+        querySelector: (q: string) => (q === "[lsdata]" ? how.lsdata : q.includes("sysInfoAreaMenuItemSAPITS_") ? how.sysinfo : false) || null,
+        getElementById: (id: string) => (id === "ToolbarOkCode" && how.okcode) || null,
+      };
+      try {
+        return fn();
+      } finally {
+        Object.assign(g, saved);
+      }
+    },
+    frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused : shown) }),
+    waitForLoadState: async () => {},
+  });
+  const ui5Top = {
+    isDetached: () => false,
+    url: () => "https://host/sap/bc/ui2/flp",
+    evaluate: async (fn: (...a: unknown[]) => unknown) =>
+      fn === (ui5Logon as unknown) ? false : fn === (ui5Control as unknown) ? { status: "FACTS", note: "", language: "en-US" } : "ui5",
+    frameElement: async () => ({ evaluate: async () => false }),
+    waitForLoadState: async () => {},
+  };
+  const driveWith = (other: ReturnType<typeof frameAt>) => {
+    const frames = [ui5Top, other];
+    const page = { frames: () => frames, mainFrame: () => frames[0], url: () => "https://host/sap/bc/ui2/flp#Inbox-show", waitForTimeout: async () => {}, waitForLoadState: async () => {} };
+    return new FioriDriver({ id: "T1", title: "Inbox", url: page.url(), page } as never, { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+  };
+  test("a Web Dynpro frame at another address ([lsdata] without Web GUI's markers) is not taken for Web GUI either", async () => {
+    for (const url of ["https://host/sap/bc/ui2/nwbc/~canvas;window=app/wda/Z_INBOX/?sap-client=001", "https://host/zinbox?sap-client=001"]) {
+      const a = await driveWith(frameAt(url, { lsdata: true }, true)).assess(normalizeAction({ do: "key", key: "Enter" }));
+      expect([url, a.risk]).toEqual([url, "commit"]);
+      expect(a.reason).toContain("a frame this server does not read");
+    }
+  });
+  test("a shown frame that is neither UI5 nor Lightspeed, with the focus in it: Enter is commit; a hidden Web Dynpro frame is not looked at", async () => {
+    expect((await driveWith(frameAt("https://host/some/url/app", {}, true)).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("commit");
+    expect((await driveWith(frameAt("https://host/sap/bc/webdynpro/sap/Z_INBOX", { lsdata: true }, true, false)).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
+  });
+  test("a shown frame that does not answer, with the focus in it: Escape and ArrowDown are commit, not only Enter", async () => {
+    for (const key of ["Escape", "ArrowDown"]) {
+      const a = await driveWith(frameAt("https://host/zinbox", "silent", true)).assess(normalizeAction({ do: "key", key }));
+      expect([key, a.risk]).toEqual([key, "commit"]);
+    }
+  }, 30_000);
+  test("Back with the focus in the frame is the launchpad's, not a key into it: it is not refused", async () => {
+    const a = await driveWith(frameAt("https://host/sap/bc/webdynpro/sap/Z_INBOX", { lsdata: true }, true)).assess(normalizeAction({ do: "key", key: 3 }));
+    expect(a.risk).not.toBe("commit");
+  });
 });

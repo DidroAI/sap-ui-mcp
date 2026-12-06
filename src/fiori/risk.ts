@@ -618,7 +618,7 @@ export interface KeyContext extends RuleContext {
   alsoDefaults?: ControlFacts[] | undefined;
   /** UI5 frames of the page that did not answer: what a key lands on there is not known. */
   unanswered?: number | undefined;
-  /** The focus is in a frame this server does not read (a Web Dynpro app in the launchpad): only Tab and Shift+Tab are known to stay in the page. */
+  /** The focus is in a frame this server does not read (a Web Dynpro app in the launchpad): only Tab and Shift+Tab are known to stay in the page, and Back is the launchpad's. */
   unreadFocus?: boolean | undefined;
 }
 
@@ -695,8 +695,9 @@ export function assessAction(action: Action, facts: ControlFacts | undefined, ct
     // In a frame this server does not read (a Web Dynpro app), every key but Tab and Shift+Tab may reach SAP: Enter and
     // Space press what has the focus, F-keys and Escape run the app's functions (Escape its dialog's Close), the arrows
     // choose in a dropdown or a radio group with a round trip (live 2026-12-06: Enter and F8 in a freight order did).
-    if (ctx.unreadFocus && k.name !== "tab" && k.name !== "shift+tab")
-      return { risk: "commit", reason: `key ${k.press}: the focus is in a frame this server does not read (a Web Dynpro app), so what the key lands on is not known` };
+    // Back is no key into the frame: it presses the launchpad's own back button or goes back in the top frame's history.
+    if (ctx.unreadFocus && k.name !== "tab" && k.name !== "shift+tab" && k.name !== "back")
+      return { risk: "commit", reason: `key ${k.press}: the focus is in a frame this server does not read (a Web Dynpro app or another non-UI5 page), so what the key lands on is not known. To leave it, use key Back or open another app` };
     if (k.name === "delete" || k.name === "backspace") {
       const f = ctx.focused;
       if (f && focused.every((x) => !!x && fieldType(x) && !isButton(x))) return { risk: "navigate", reason: `key ${k.press} in ${label(f)}` };
