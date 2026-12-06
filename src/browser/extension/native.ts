@@ -20,32 +20,58 @@ type Env = Record<string, string | undefined>;
 
 /** The host's name, as the extension calls it (chrome.runtime.sendNativeMessage). */
 export const NATIVE_HOST = "ai.didro.sap_ui_automation";
-/**
- * The extension's id: fixed by the "key" in extension/manifest.json, so an
- * unpacked copy has the same id on every machine. A Web Store build gets its own
- * id, to be added here.
- */
-/** The extension's page in the Chrome Web Store. */
+/** The extension's page in the Chrome Web Store. Edge and Brave install from it too, with the same id. */
 export const STORE_URL = "https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn";
 
-/** The unpacked extension (its id fixed by `key` in manifest.json), then the Chrome Web Store's. */
+/**
+ * The unpacked extension (its id fixed by `key` in manifest.json, the same on every machine), then the Chrome
+ * Web Store's. Another store (Edge Add-ons) would give another id, to be added here.
+ */
 export const EXTENSION_IDS: readonly string[] = ["ojokfbbfoignpfeamomeappgfhapehma", "geglpbkaklfpmnbidfcpflegmdkjodkn"];
 
-/** The browsers' user-level NativeMessagingHosts folders, with the browser folder that must exist for each. */
-export function hostManifestDirs(platform: NodeJS.Platform = process.platform, home: string = homedir(), env: Env = process.env): { browser: string; dir: string }[] {
+/** Google Chrome and Microsoft Edge: registered for even when no browser folder exists yet. */
+const DEFAULT_BROWSERS = new Set(["Google/Chrome", "Microsoft Edge", "google-chrome", "microsoft-edge"]);
+
+/**
+ * The browsers' user-level NativeMessagingHosts folders, with the browser folder that must exist for each.
+ * `fallback`: written when no browser folder exists yet (Chrome and Edge).
+ */
+export function hostManifestDirs(platform: NodeJS.Platform = process.platform, home: string = homedir(), env: Env = process.env): { browser: string; dir: string; fallback?: boolean }[] {
   if (platform === "darwin") {
     const base = posix.join(home, "Library", "Application Support");
-    return ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Canary", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser", "Vivaldi"].map((b) => ({ browser: posix.join(base, b), dir: posix.join(base, b, "NativeMessagingHosts") }));
+    return ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Canary", "Chromium", "Microsoft Edge", "Microsoft Edge Beta", "Microsoft Edge Dev", "BraveSoftware/Brave-Browser", "Vivaldi"].map((b) => ({
+      browser: posix.join(base, b),
+      dir: posix.join(base, b, "NativeMessagingHosts"),
+      ...(DEFAULT_BROWSERS.has(b) ? { fallback: true } : {}),
+    }));
   }
   if (platform === "linux") {
     const base = env.XDG_CONFIG_HOME || posix.join(home, ".config");
-    return ["google-chrome", "google-chrome-beta", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser", "vivaldi"].map((b) => ({ browser: posix.join(base, b), dir: posix.join(base, b, "NativeMessagingHosts") }));
+    return ["google-chrome", "google-chrome-beta", "chromium", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "BraveSoftware/Brave-Browser", "vivaldi"].map((b) => ({
+      browser: posix.join(base, b),
+      dir: posix.join(base, b, "NativeMessagingHosts"),
+      ...(DEFAULT_BROWSERS.has(b) ? { fallback: true } : {}),
+    }));
   }
   return [];
 }
 
-/** Windows: the registry keys Chrome, Edge and Chromium read (HKCU). */
-const WINDOWS_KEYS = ["Software\\Google\\Chrome", "Software\\Microsoft\\Edge", "Software\\Chromium", "Software\\BraveSoftware\\Brave-Browser"].map((k) => `HKCU\\${k}\\NativeMessagingHosts\\${NATIVE_HOST}`);
+/** Windows: the registry keys Chrome, Edge, Chromium and Brave read (HKCU), all written whether or not the browser is installed. */
+export const WINDOWS_HOSTS: readonly { browser: string; key: string }[] = [
+  { browser: "Google Chrome", key: "Software\\Google\\Chrome" },
+  { browser: "Microsoft Edge", key: "Software\\Microsoft\\Edge" },
+  { browser: "Chromium", key: "Software\\Chromium" },
+  { browser: "Brave", key: "Software\\BraveSoftware\\Brave-Browser" },
+].map(({ browser, key }) => ({ browser, key: `HKCU\\${key}\\NativeMessagingHosts\\${NATIVE_HOST}` }));
+export const WINDOWS_KEYS: readonly string[] = WINDOWS_HOSTS.map((h) => h.key);
+
+/** Is this registry key there? `reg query`. */
+const regKeyExists = (key: string): boolean => spawnSync("reg", ["query", key, "/ve"], { stdio: "ignore", windowsHide: true }).status === 0;
+
+/** Windows: Chrome and Edge, when the helper's registry key for them is missing (a `reg add` that failed). */
+export function missingWindowsKeys(exists: (key: string) => boolean = regKeyExists): string[] {
+  return WINDOWS_HOSTS.filter((h) => (h.browser === "Google Chrome" || h.browser === "Microsoft Edge") && !exists(h.key)).map((h) => h.browser);
+}
 
 /** The host script shipped with the package: <package>/native-host/host.mjs, from src or dist alike. */
 export function bundledHostScript(): string {
@@ -74,7 +100,7 @@ export interface InstallResult {
 export function hostManifest(launcher: string): Record<string, unknown> {
   return {
     name: NATIVE_HOST,
-    description: "sap-ui-automation helper: pairing and saved SAP passwords for the Chrome extension",
+    description: "sap-ui-automation helper: pairing and saved SAP passwords for the browser extension",
     path: launcher,
     type: "stdio",
     allowed_origins: EXTENSION_IDS.map((id) => `chrome-extension://${id}/`),
@@ -123,9 +149,10 @@ export function installNativeHost(options: InstallOptions = {}): InstallResult {
       if (r.status === 0) registered.push(key);
     }
   } else {
-    const found = hostManifestDirs(platform, home, env).filter((d) => existsSync(d.browser));
-    // No browser folder yet (Chrome never started): register for Google Chrome anyway.
-    const dirs = [...new Set([...(found.length ? found : hostManifestDirs(platform, home, env).slice(0, 1)).map((d) => d.dir), ...(options.extraDirs ?? [])])];
+    const all = hostManifestDirs(platform, home, env);
+    const found = all.filter((d) => existsSync(d.browser));
+    // No browser folder yet (no browser started yet): register for Google Chrome and Microsoft Edge anyway.
+    const dirs = [...new Set([...(found.length ? found : all.filter((d) => d.fallback)).map((d) => d.dir), ...(options.extraDirs ?? [])])];
     for (const dir of dirs) {
       mkdirSync(dir, { recursive: true });
       const file = path.join(dir, `${NATIVE_HOST}.json`);
@@ -201,8 +228,11 @@ export function launcherCommand(launcher: string, args: string[], platform: Node
   return { cmd: env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${quoted}"`], verbatim: true };
 }
 
-/** Does the installed helper answer? Runs its launcher with a "hello" message, as Chrome would. */
-export function nativeHostAnswers(platform: NodeJS.Platform = process.platform, home: string = homedir(), env: Env = process.env): { ok: boolean; keychain?: string | null; error?: string } {
+/**
+ * Does the installed helper answer? Runs its launcher with a "hello" message, as Chrome would. On Windows,
+ * `missing` names Chrome or Edge when the helper's registry key for it is not there.
+ */
+export function nativeHostAnswers(platform: NodeJS.Platform = process.platform, home: string = homedir(), env: Env = process.env): { ok: boolean; keychain?: string | null; error?: string; missing?: string[] } {
   let launcher: string | undefined;
   for (const { dir } of hostManifestDirs(platform, home, env)) {
     try {
@@ -222,14 +252,16 @@ export function nativeHostAnswers(platform: NodeJS.Platform = process.platform, 
   try {
     const out = r.stdout as Buffer;
     const answer = JSON.parse(out.subarray(4, 4 + out.readUInt32LE(0)).toString("utf8")) as { ok?: boolean; keychain?: string | null };
-    return answer.ok ? { ok: true, keychain: answer.keychain ?? null } : { ok: false, error: "it answered with an error" };
+    if (!answer.ok) return { ok: false, error: "it answered with an error" };
+    const missing = platform === "win32" ? missingWindowsKeys() : [];
+    return { ok: true, keychain: answer.keychain ?? null, ...(missing.length ? { missing } : {}) };
   } catch {
     return { ok: false, error: `it did not answer (${String(r.stderr ?? "").trim().split("\n")[0] || `exit ${r.status}`}): run install again` };
   }
 }
 
-/** Is the host registered for at least one browser (for doctor)? The launcher must exist too. */
-export function nativeHostInstalled(platform: NodeJS.Platform = process.platform, home: string = homedir(), env: Env = process.env): boolean {
+/** Is the host registered for at least one browser? The launcher must exist too. On Windows: the host file, and the key of Chrome or Edge. */
+export function nativeHostInstalled(platform: NodeJS.Platform = process.platform, home: string = homedir(), env: Env = process.env, keyExists: (key: string) => boolean = regKeyExists): boolean {
   for (const { dir } of hostManifestDirs(platform, home, env)) {
     const file = posix.join(dir, `${NATIVE_HOST}.json`);
     try {
@@ -237,6 +269,6 @@ export function nativeHostInstalled(platform: NodeJS.Platform = process.platform
       if (m.path && existsSync(m.path)) return true;
     } catch {}
   }
-  if (platform === "win32") return existsSync(win32.join(win32.dirname(pairingFile(platform, env, home)), "native-host", `${NATIVE_HOST}.json`));
+  if (platform === "win32") return existsSync(win32.join(win32.dirname(pairingFile(platform, env, home)), "native-host", `${NATIVE_HOST}.json`)) && missingWindowsKeys(keyExists).length < 2;
   return false;
 }

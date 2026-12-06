@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 export const EXTENSION_HELP = `  sap-ui-automation extension install [dir]
                                 copy the Chrome extension to dir (default ~/sap-ui-automation-extension) to load it
-                                in chrome://extensions > Load unpacked, and install its helper: the extension
+                                in chrome://extensions (edge://extensions) > Load unpacked, and install its helper: the extension
                                 then pairs in one click and keeps saved SAP passwords in the keychain
   sap-ui-automation extension helper
                                 install only the helper, for the extension from the Chrome Web Store: it then
@@ -102,7 +102,7 @@ export async function extensionCommand(args: string[], out: (l: string) => void 
     try {
       const host = installNativeHost({ home, env: o.env ?? process.env });
       if (!host.registered.length) {
-        err(`Copied the helper to ${host.hostDir}, but no browser profile folder took it (is Chrome installed?). Pair by hand: run "npx -y sap-ui-automation extension pair" and paste the code into the extension's side panel.`);
+        err(`Copied the helper to ${host.hostDir}, but no browser profile folder took it (is Chrome or Edge installed?). Pair by hand: run "npx -y sap-ui-automation extension pair" and paste the code into the extension's side panel.`);
         return 1;
       }
       out(`Installed the extension's helper in ${host.hostDir} (for ${host.registered.length} browser profile folder(s)).`);
@@ -111,7 +111,7 @@ export async function extensionCommand(args: string[], out: (l: string) => void 
       return 1;
     }
     out("");
-    out(`Restart Chrome, then click the SAP UI MCP icon (under the puzzle piece in Chrome's toolbar; pin it there) and Pair in the side panel.`);
+    out(`Restart your browser, then click the SAP UI MCP icon (under the puzzle piece in the toolbar; pin it there) and Pair in the side panel.`);
     return 0;
   }
   if (sub === "install" || sub === "unpack") {
@@ -146,9 +146,9 @@ export async function extensionCommand(args: string[], out: (l: string) => void 
       err(`Could not install the helper: ${(e as Error).message}. Pair by hand (see below).`);
     }
     out("");
-    out(`In Chrome: open chrome://extensions, turn on Developer mode, click "Load unpacked" and pick ${to}.`);
+    out(`In Chrome: open chrome://extensions, turn on Developer mode, click "Load unpacked" and pick ${to}. In Edge: the same at edge://extensions.`);
     out(`(In the folder dialog on a Mac, press Cmd+Shift+G and type ${to}.)`);
-    out(paired ? `Then click the SAP UI MCP icon (under the puzzle piece in Chrome's toolbar; pin it there) and Pair in the side panel.` : `Then run "npx -y sap-ui-automation extension pair" and paste the code into the extension's side panel.`);
+    out(paired ? `Then click the SAP UI MCP icon (under the puzzle piece in the toolbar; pin it there) and Pair in the side panel.` : `Then run "npx -y sap-ui-automation extension pair" and paste the code into the extension's side panel.`);
     out(`To update: run "npx -y sap-ui-automation@latest extension install" again, then click the reload arrow on the extension's card in chrome://extensions.`);
     return 0;
   }
@@ -165,7 +165,7 @@ export async function extensionCommand(args: string[], out: (l: string) => void 
       out(`Removed the extension's folder ${to}`);
     } else out(`No copy of the extension in ${to}. If you installed it elsewhere, run uninstall with that folder.`);
     out("");
-    out(`Last step, in Chrome: open chrome://extensions and click Remove on "SAP UI MCP".`);
+    out(`Last step, in your browser: open chrome://extensions (edge://extensions in Edge) and click Remove on "SAP UI MCP".`);
     return 0;
   }
   err(`Usage:\n${EXTENSION_HELP}`);

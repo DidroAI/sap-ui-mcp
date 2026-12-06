@@ -23,7 +23,7 @@ import { chromeTabs, disconnectChrome, extensionMode } from "../browser/chrome.j
 import { allowedOrigins, classify, isLaunchpadUrl, originAllowed, tabSigns } from "../browser/classify.js";
 import { STORE_URL } from "../browser/extension/native.js";
 import { inspectAddress } from "../browser/inspect.js";
-import { browserMode, chromeHeadless, sapWindowStatus } from "../browser/launch.js";
+import { browserMode, chromeHeadless, INSTALL_BROWSER, sapWindowStatus } from "../browser/launch.js";
 import { type Policy, policyFromEnv, systemAllowed } from "../core/guard.js";
 import { type DoctorCheck, NotOpenYet, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen } from "../core/words.js";
@@ -55,7 +55,7 @@ export interface RouteState {
 
 const PACKAGE = "sap-ui-automation";
 export const ASK_AGENT = "Ask your agent to look at your SAP screen.";
-export const PAIR_STEP = `In Chrome: add the extension (${STORE_URL}), click its icon, Pair, and add your SAP systems.`;
+export const PAIR_STEP = `In Chrome or Edge: add the extension (${STORE_URL}; in Edge, first turn on Allow extensions from other stores at edge://extensions), click its icon, Pair, and add your SAP systems.`;
 const READ_TIMEOUT_MS = 20_000;
 /** At most this many sessions are read, the first ones listed (the one the user is in comes first). */
 const MAX_READS = 4;
@@ -65,7 +65,7 @@ const MAX_READS = 4;
  * src/browser/extension/index.ts, src/sapgui/index.ts): when one failed, the route is at installed
  * and its fix is the next action. Others (the extension's helper, SAP GUI's notices) do not keep a read from working.
  */
-const REACH_CHECKS = new Set(["Chrome", "Chrome extension", "PowerShell may run the host", "PowerShell host", "SAP GUI is running", "Scripting is on in SAP GUI"]);
+const REACH_CHECKS = new Set(["Browser", "Chrome", "Chrome extension", "PowerShell may run the host", "PowerShell host", "SAP GUI is running", "Scripting is on in SAP GUI"]);
 /**
  * Checks whose fix is the step to a session the route can see: the extension shows only tabs of the
  * systems it knows; nobody can log on in a headless SAP window without SAP_CHROME_INSPECT.
@@ -178,17 +178,17 @@ const via = (route: RouteId, env: Env) => {
 /** Where to log on, by route. */
 function signInStep(route: RouteId, env: Env): string {
   const at = inspectAt(route, env);
-  if (at) return `While the MCP server runs, open chrome://inspect in your own Chrome, add ${at} (or the host port you published) under Discover network targets, click inspect under the SAP window's page, open your SAP address there and log on.`;
+  if (at) return `While the MCP server runs, open chrome://inspect in your own Chrome (edge://inspect in Edge), add ${at} (or the host port you published) under Discover network targets, click inspect under the SAP window's page, open your SAP address there and log on.`;
   if (route === "launch") return "Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on.";
   if (route === "attach") return `Open your SAP address (Web GUI or Fiori launchpad) in ${env.SAP_CHROME_CDP?.trim() ? "the Chrome at SAP_CHROME_CDP" : "your Chrome"} and log on.`;
-  if (route === "extension") return "Open a SAP system the extension knows in Chrome and log on (to add one: its icon, Add This SAP Page).";
+  if (route === "extension") return "Open a SAP system the extension knows in your browser and log on (to add one: its icon, Add This SAP Page).";
   return "Log on to a system in SAP Logon.";
 }
 
 /** A route that cannot be reached without asking or waiting, in quick mode: what the user does first. */
 function firstStep(route: RouteId): string {
   if (route === "extension") return PAIR_STEP;
-  return `Run npx -y ${PACKAGE} doctor; click Allow when Chrome asks.`;
+  return `Run npx -y ${PACKAGE} doctor; click Allow when the browser asks.`;
 }
 
 export interface ScreenRead {
@@ -290,7 +290,7 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
     if (route === "launch" && failures.some((e) => e instanceof NotOpenYet)) {
       const status = await (o.windowStatus ?? sapWindowStatus)(o.env).catch(() => ({}) as { exe?: string; problem?: string });
       if (!status.exe) {
-        const e = errorStep(route, o.env, status.problem ?? "Google Chrome was not found. Install Google Chrome, or set SAP_CHROME_PATH.");
+        const e = errorStep(route, o.env, status.problem ?? `No Chrome or Edge was found. ${INSTALL_BROWSER}`);
         return at(1, e.next, e.found);
       }
       return { ...at(1, `Run npx -y ${PACKAGE} browser: it opens the SAP window.`, "the SAP window is not open"), check: "SAP window" };

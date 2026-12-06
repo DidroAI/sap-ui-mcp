@@ -27,7 +27,7 @@ export interface SessionInfo {
   title?: string;
   /** SAP GUI: how the server reads it, when not by SAP GUI scripting ("diag": the DIAG method). */
   method?: string;
-  /** Where it lives: "SAP GUI connection 0", "Chrome tab 'Display Sales Order'", ... */
+  /** Where it lives: "SAP GUI connection 0", "browser tab 'Display Sales Order'", ... */
   where: string;
   /** For browser tabs: the URL without query string or fragment. */
   url?: string;

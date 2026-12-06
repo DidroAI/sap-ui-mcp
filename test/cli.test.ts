@@ -61,7 +61,7 @@ describe("doctor report", () => {
       [
         "sap-ui-automation 0.0.0",
         "",
-        "Chrome: Web GUI and Fiori",
+        "Browser: Web GUI and Fiori",
         "  ✗ Chrome: no Chrome with remote debugging allowed is running",
         "",
         "SAP GUI for Windows",
@@ -91,7 +91,7 @@ describe("doctor report", () => {
     const r = await doctorReport([closed], "0.0.0", "linux", { env: {}, home, windowStatus: async () => ({ exe: join(home, "chrome", "chrome") }) });
     const lines = r.text.split("\n");
     expect(lines.slice(2, 7)).toEqual([
-      "Chrome: Web GUI and Fiori",
+      "Browser: Web GUI and Fiori",
       `  ✓ Chrome: found at ${join("~", "chrome", "chrome")}`,
       `  ✓ SAP window: not open (profile ${join("~", ".local", "share", "sap-ui-automation", "chrome")})`,
       "  ✗ Extension helper: not installed",

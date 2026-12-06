@@ -248,10 +248,19 @@ describe("installing the helper", () => {
     expect(nativeHostAnswers("linux", home, env)).toMatchObject({ ok: false, error: "not installed" });
   });
 
-  test.skipIf(process.platform === "win32")("no browser folder yet: registered for Google Chrome", () => {
+  test.skipIf(process.platform === "win32")("no browser folder yet: registered for Google Chrome and Microsoft Edge", () => {
     const home = temp();
     const r = installNativeHost({ platform: "darwin", home, env: {} });
-    expect(r.registered).toEqual([join(home, "Library", "Application Support", "Google", "Chrome", "NativeMessagingHosts", `${NATIVE_HOST}.json`)]);
+    expect(r.registered).toEqual([
+      join(home, "Library", "Application Support", "Google", "Chrome", "NativeMessagingHosts", `${NATIVE_HOST}.json`),
+      join(home, "Library", "Application Support", "Microsoft Edge", "NativeMessagingHosts", `${NATIVE_HOST}.json`),
+    ]);
+    const linux = temp();
+    const config = join(linux, ".config");
+    expect(installNativeHost({ platform: "linux", home: linux, env: { XDG_CONFIG_HOME: config } }).registered).toEqual([
+      join(config, "google-chrome", "NativeMessagingHosts", `${NATIVE_HOST}.json`),
+      join(config, "microsoft-edge", "NativeMessagingHosts", `${NATIVE_HOST}.json`),
+    ]);
     expect(nativeHostInstalled("darwin", home, {})).toBe(true);
     expect(nativeHostInstalled("darwin", temp(), {})).toBe(false);
   });

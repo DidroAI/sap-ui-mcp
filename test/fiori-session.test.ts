@@ -41,7 +41,7 @@ describe("fiori sessions", () => {
     expect(s).toEqual({
       id: "chrome:T1",
       surface: "fiori",
-      where: "Chrome tab 3",
+      where: "browser tab 3",
       title: "Manage Things",
       url: "https://host:44300/sap/bc/ui2/flp",
       system: "XYZ",

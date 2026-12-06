@@ -50,7 +50,7 @@ there is nothing to register.
   each tab one owner: a tab whose
   address contains `/sap/bc/gui/sap/its/webgui`, or that holds Web GUI's
   own controls, is Web GUI; a tab that runs SAPUI5 and is a launchpad is
-  Fiori; any other tab is left alone. See [Chrome: Web GUI and
+  Fiori; any other tab is left alone. See [Chrome and Edge: Web GUI and
   Fiori](../guides/chrome.md).
 
 A Web GUI app opened inside the Fiori launchpad is driven as part of the
@@ -79,4 +79,4 @@ The view and the actions are the same; a few things belong to one surface:
 Each guide lists what does not work yet on its surface:
 [SAP GUI for Windows](../guides/sap-gui-windows.md#limits),
 [Network reader](../guides/network-reader.md#limits),
-[Chrome: Web GUI and Fiori](../guides/chrome.md#limits).
+[Chrome and Edge: Web GUI and Fiori](../guides/chrome.md#limits).

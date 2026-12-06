@@ -92,11 +92,12 @@ Environment:
   SAP_ALLOW_TCODES / SAP_BLOCK_TCODES   transactions the agent may / may not open or work in
   SAP_ALLOW_ORIGINS=https://myhost:44300  only browser tabs of these origins (comma list)
   SAP_SURFACES=sapgui,webgui,fiori      which kinds of session to look for
-  SAP_BROWSER=launch|attach|extension   launch (default): the server starts Google Chrome with a profile of its own (the SAP
-                                        window) and works only there. attach: your running Chrome or Edge that allows
-                                        remote debugging (chrome://inspect/#remote-debugging). extension:
-                                        your everyday Chrome through the SAP UI MCP extension (see extension pair).
-  SAP_CHROME_PATH=/path/to/chrome       the Chrome to start, when the server does not find it
+  SAP_BROWSER=launch|attach|extension   launch (default): the server starts Chrome (else Edge, Chromium or Brave) with a
+                                        profile of its own (the SAP window) and works only there. attach: your running
+                                        Chrome or Edge that allows remote debugging (chrome://inspect/#remote-debugging,
+                                        edge://inspect/#remote-debugging). extension: your everyday Chrome or Edge
+                                        through the SAP UI MCP extension (see extension pair).
+  SAP_CHROME_PATH=/path/to/chrome       the browser to start (any Chromium-based one), when the server does not find it
   SAP_START_URL=https://myhost/sap/...  the address a new SAP window opens on (after its first use: the last SAP address)
   SAP_CHROME_HEADLESS=on                start the SAP window headless: a machine or container with no screen
   SAP_CHROME_INSPECT=9222               while the server runs, the SAP window's DevTools on this [address:]port, for
@@ -141,9 +142,9 @@ async function main(argv: string[]): Promise<number> {
     if (surfaces.some((s) => s.name !== "sapgui"))
       console.error(
         extensionMode(env)
-          ? "Checking… (waiting up to 35 s for the SAP UI MCP extension in Chrome)\n"
+          ? "Checking… (waiting up to 35 s for the SAP UI MCP extension in your browser)\n"
           : attaching
-            ? "Checking… (if Chrome asks whether to allow remote debugging, click Allow)\n"
+            ? "Checking… (if the browser asks whether to allow remote debugging, click Allow)\n"
             : "Checking…\n",
       );
     const report = await doctorReport(surfaces, SERVER_VERSION, process.platform, { env });
@@ -158,10 +159,10 @@ async function main(argv: string[]): Promise<number> {
     if (wait) wantInspect();
     try {
       const w = await openSapWindow(process.env);
-      console.log(w.started ? `Opened the SAP window (Chrome ${w.version}).` : `The SAP window is already open (Chrome ${w.version}), ${w.tabs.length} tab(s).`);
+      console.log(w.started ? `Opened the SAP window (${w.browser} ${w.version}).` : `The SAP window is already open (${w.browser} ${w.version}), ${w.tabs.length} tab(s).`);
       const inspect = inspectStatus();
       if (inspect?.listening)
-        console.log(`It runs headless: open chrome://inspect in your own Chrome, add localhost:${inspect.address.port} (or the host port you published) under Discover network targets, click inspect under the page and log on there.`);
+        console.log(`It runs headless: open chrome://inspect in your own Chrome (edge://inspect in Edge), add localhost:${inspect.address.port} (or the host port you published) under Discover network targets, click inspect under the page and log on there.`);
       else if (chromeHeadless(process.env)) console.log("It runs headless: set SAP_CHROME_INSPECT and run browser --wait to log on in it through chrome://inspect (docs/guides/docker.md).");
       else console.log("Open your SAP system there (Web GUI or Fiori launchpad address) and log on. The agent works on the SAP screen in that window.");
       if (inspect?.error) console.error(`SAP_CHROME_INSPECT: ${inspect.error}`);

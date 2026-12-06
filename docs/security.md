@@ -21,8 +21,8 @@ To report a vulnerability, see
 - **No telemetry, no analytics, no update checks.** It sends nothing to
   Didro or to any other third party.
 - **It talks only to what the user already uses:** SAP GUI on the same
-  machine, Chrome through its local DevTools endpoint (a Chrome window the
-  server starts, the user's Chrome or Edge, or the user's Chrome through
+  machine, Chrome or Edge through its local DevTools endpoint (a window the
+  server starts, the user's Chrome or Edge, or the user's browser through
   the extension's local port),
   and, with the network reader only, the SAP system or router SAP GUI is
   already connected to.

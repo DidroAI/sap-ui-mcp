@@ -60,7 +60,7 @@ function fakeTab(fake: Fake): ChromeTab {
   return { id: "T1", title: "Logon", url: page.url(), page } as unknown as ChromeTab;
 }
 
-const INFO: SessionInfo = { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" };
+const INFO: SessionInfo = { id: "chrome:T1", surface: "fiori", where: "browser tab 1" };
 const driver = (fake: Fake) => new FioriDriver(fakeTab(fake), INFO, 1, { recordReplay: false, idleTimeoutMs: 2000 });
 const fresh = (more: Partial<Fake> = {}): Fake => ({ logon: [false], ran: [], keys: [], background: false, front: 0, ...more });
 

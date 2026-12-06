@@ -318,7 +318,7 @@ describe("progress and cancellation of a batch (agent-practice review, 2026-11-2
 describe("session list", () => {
   test("shows the origin of browser sessions, and discovery errors", async () => {
     const { surface, call } = await setup();
-    surface.add({ id: "chrome:1", system: "ABA", url: "https://myhost:44300/sap/bc/gui/sap/its/webgui", where: "Chrome tab 'SAP'" });
+    surface.add({ id: "chrome:1", system: "ABA", url: "https://myhost:44300/sap/bc/gui/sap/its/webgui", where: "browser tab 'SAP'" });
     expect((await call("sap_sessions")).text).toContain("origin=https://myhost:44300");
     surface.failWith = "No Chrome to attach to.";
     expect((await call("sap_sessions")).text).toContain("webgui: No Chrome to attach to.");
@@ -993,8 +993,8 @@ describe("a headless SAP window (SAP_CHROME_HEADLESS, the Docker image): where t
   }
 
   test("headlessLogon: the note names the port; without SAP_CHROME_INSPECT it says nobody can log on; a window that shows needs none", () => {
-    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => undefined })).toContain(`${NOTE} in their own Chrome, add localhost:9222`);
-    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "9222" })).toContain(`${NOTE} in their own Chrome, add localhost:9222`);
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => undefined })).toContain(`${NOTE} in their own Chrome (edge://inspect in Edge), add localhost:9222`);
+    expect(headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "9222" })).toContain(`${NOTE} in their own Chrome (edge://inspect in Edge), add localhost:9222`);
     // --network host with 0.0.0.0: the agent learns that nobody can log on, and why.
     const hostNet = headlessLogon({ SAP_CHROME_HEADLESS: "on", SAP_CHROME_INSPECT: "0.0.0.0:9222" }, { container: true, network: () => "its network link enp3s0 is one of the machine's own" });
     expect(hostNet).toContain("nobody can log on in it: SAP_CHROME_INSPECT=0.0.0.0:9222 would open the SAP window to other machines");

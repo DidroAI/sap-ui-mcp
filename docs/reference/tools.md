@@ -96,7 +96,7 @@ Parameters: none.
 Returns: one line per session.
 
 ```
-1. * webgui ABA (800) DEVELOPER   VA03     "Display Sales Order: Initial Screen"  [Chrome tab "..."]  origin=https://myhost:44300  id=chrome:...
+1. * webgui ABA (800) DEVELOPER   VA03     "Display Sales Order: Initial Screen"  [browser tab "..."]  origin=https://myhost:44300  id=chrome:...
 ```
 
 - the number to pass as `session`;

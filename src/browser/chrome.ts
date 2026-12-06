@@ -36,9 +36,16 @@ import { connect, isIP } from "node:net";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { BRAND_NAMES, brandOfPath, browserName } from "./brand.js";
+
+/** "found Microsoft Edge at <path>" for doctor; "found at <path>" when the file name does not tell the browser. */
+const foundAt = (exe: string): string => {
+  const b = brandOfPath(exe);
+  return b ? `found ${BRAND_NAMES[b]} at ${exe}` : `found at ${exe}`;
+};
 import { allowedOrigins, classify, originAllowed, originOf, type TabOwner, type TabSigns, tabSigns } from "./classify.js";
 import { bindRefusal, inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
-import { browserMode, chromeHeadless, ensureSapWindow, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
+import { browserMode, chromeHeadless, ensureSapWindow, INSTALL_BROWSER, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
 import { keepFocused, within } from "./tab.js";
 import type { DoctorCheck } from "../core/types.js";
 
@@ -60,7 +67,7 @@ export const MIN_CHROME_AUTO_CONNECT = 144;
 /** Since Chrome 136, --remote-debugging-port is ignored on the default profile: it needs --user-data-dir with it. */
 export const MIN_CHROME_PORT_NEEDS_DATA_DIR = 136;
 
-const HOW_TO_ALLOW = `In Chrome ${MIN_CHROME_AUTO_CONNECT} or newer, open chrome://inspect/#remote-debugging and tick "Allow remote debugging for this browser instance"; Chrome then asks you to allow the connection. Or start Chrome with --remote-debugging-port=<port> and set SAP_CHROME_CDP=http://127.0.0.1:<port>: since Chrome ${MIN_CHROME_PORT_NEEDS_DATA_DIR} the port only opens together with --user-data-dir=<a directory other than Chrome's default>. The server does not try port 9222 by itself.`;
+const HOW_TO_ALLOW = `In Chrome ${MIN_CHROME_AUTO_CONNECT} or newer, open chrome://inspect/#remote-debugging (Edge: edge://inspect/#remote-debugging) and tick "Allow remote debugging for this browser instance"; the browser then asks you to allow the connection. Or start the browser with --remote-debugging-port=<port> and set SAP_CHROME_CDP=http://127.0.0.1:<port>: since Chrome ${MIN_CHROME_PORT_NEEDS_DATA_DIR} the port only opens together with --user-data-dir=<a directory other than Chrome's default>. The server does not try port 9222 by itself.`;
 
 export type ChromeChannel = "stable" | "beta";
 
@@ -84,6 +91,22 @@ export function edgeUserDataDir(platform: NodeJS.Platform, env: Env, home: strin
   if (platform === "win32") return win32.join(env.LOCALAPPDATA || win32.join(home, "AppData", "Local"), "Microsoft", "Edge", "User Data");
   if (platform === "darwin") return posix.join(home, "Library", "Application Support", "Microsoft Edge");
   if (platform === "linux") return posix.join(env.XDG_CONFIG_HOME || posix.join(home, ".config"), "microsoft-edge");
+  return undefined;
+}
+
+/** Where the other Chromium browsers keep their default user data, for attach mode: Edge Beta, Chromium and Brave. */
+export type OtherBrowser = "edge-beta" | "chromium" | "brave";
+
+/** The default user-data directory of Edge Beta, Chromium or Brave. */
+export function otherUserDataDir(platform: NodeJS.Platform, browser: OtherBrowser, env: Env, home: string = homedir()): string | undefined {
+  const folder = {
+    "edge-beta": { win32: ["Microsoft", "Edge Beta", "User Data"], darwin: ["Microsoft Edge Beta"], linux: ["microsoft-edge-beta"] },
+    chromium: { win32: ["Chromium", "User Data"], darwin: ["Chromium"], linux: ["chromium"] },
+    brave: { win32: ["BraveSoftware", "Brave-Browser", "User Data"], darwin: ["BraveSoftware", "Brave-Browser"], linux: ["BraveSoftware", "Brave-Browser"] },
+  }[browser];
+  if (platform === "win32") return win32.join(env.LOCALAPPDATA || win32.join(home, "AppData", "Local"), ...folder.win32);
+  if (platform === "darwin") return posix.join(home, "Library", "Application Support", ...folder.darwin);
+  if (platform === "linux") return posix.join(env.XDG_CONFIG_HOME || posix.join(home, ".config"), ...folder.linux);
   return undefined;
 }
 
@@ -120,6 +143,8 @@ export interface ChromeEndpoint {
   kind: EndpointKind;
   /** How it was found, for doctor and error messages. */
   from: string;
+  /** The browser's name when known ("Chrome", "Microsoft Edge", ...), for doctor. */
+  browser?: string;
 }
 
 /**
@@ -157,7 +182,8 @@ function explicitEndpoint(env: Env): ChromeEndpoint | undefined {
 
 /**
  * Running browsers that allow remote debugging, from the `DevToolsActivePort`
- * file of Chrome stable, Chrome beta and Microsoft Edge, in that order. Reads
+ * file of Chrome stable, Chrome beta, Microsoft Edge, Edge Beta, Chromium and
+ * Brave, in that order. Reads
  * files and checks that the port listens; connects to nothing. `tried` says
  * what was looked at, for messages; `blocked` gets the files that exist but
  * that this app may not read (macOS privacy protection).
@@ -170,12 +196,15 @@ export async function activePortEndpoints(
   blocked: string[] = [],
 ): Promise<ChromeEndpoint[]> {
   const found: ChromeEndpoint[] = [];
-  const browsers: { name: string; dir: string | undefined }[] = [
-    { name: "Chrome stable", dir: chromeUserDataDir(platform, "stable", env, home) },
-    { name: "Chrome beta", dir: chromeUserDataDir(platform, "beta", env, home) },
-    { name: "Microsoft Edge", dir: edgeUserDataDir(platform, env, home) },
+  const browsers: { name: string; browser: string; dir: string | undefined }[] = [
+    { name: "Chrome stable", browser: "Chrome", dir: chromeUserDataDir(platform, "stable", env, home) },
+    { name: "Chrome beta", browser: "Chrome", dir: chromeUserDataDir(platform, "beta", env, home) },
+    { name: "Microsoft Edge", browser: "Microsoft Edge", dir: edgeUserDataDir(platform, env, home) },
+    { name: "Microsoft Edge Beta", browser: "Microsoft Edge", dir: otherUserDataDir(platform, "edge-beta", env, home) },
+    { name: "Chromium", browser: "Chromium", dir: otherUserDataDir(platform, "chromium", env, home) },
+    { name: "Brave", browser: "Brave", dir: otherUserDataDir(platform, "brave", env, home) },
   ];
-  for (const { name, dir } of browsers) {
+  for (const { name, browser, dir } of browsers) {
     if (!dir) continue;
     const file = (platform === "win32" ? win32 : posix).join(dir, "DevToolsActivePort");
     let content: string | undefined;
@@ -206,7 +235,7 @@ export async function activePortEndpoints(
       continue;
     }
     tried.push(`${file}: port ${new URL(url).port}`);
-    found.push({ url, kind: "active-port", from: `${name} with remote debugging allowed (${file})` });
+    found.push({ url, kind: "active-port", from: `${name} with remote debugging allowed (${file})`, browser });
   }
   return found;
 }
@@ -291,6 +320,8 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
           throw new Error(
             `${endpoint.url}/json/version answers ${r.status}: this is not a Chrome started with --remote-debugging-port. A Chrome that allows remote debugging from chrome://inspect is reached at the ws:// address its DevToolsActivePort file names`,
           );
+        const userAgent = ((await r.json().catch(() => ({}))) as { "User-Agent"?: unknown })["User-Agent"];
+        if (!endpoint.browser && typeof userAgent === "string") endpoint = { ...endpoint, browser: browserName(userAgent) };
       }
       const browser = await chromium.connectOverCDP(endpoint.url, { noDefaults: true, isLocal: true, timeout: CONNECT_TIMEOUT_MS });
       keepDialogs(browser);
@@ -331,13 +362,13 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
   // 2. The SAP window: the one that runs, else a Chrome started now.
   if (browserMode(env) === "launch") {
     const window = await ensureSapWindow(env, options.launch === false ? { launch: false } : {});
-    const c = await attach({ url: window.url, kind: "sap-window", from: `the SAP window (${window.launched ? "started now" : "already open"}, profile ${window.profileDir})` });
+    const c = await attach({ url: window.url, kind: "sap-window", from: `the SAP window (${window.launched ? "started now" : "already open"}, profile ${window.profileDir})`, browser: browserName(window.userAgent) });
     if (c) {
       c.sapWindow = { profileDir: window.profileDir, launched: window.launched, port: window.port };
       windowPort = window.port;
       return c;
     }
-    throw new Error(`The SAP window runs, but the connection to it failed (${errors.join("; ")}). Close that Chrome window and try again.`);
+    throw new Error(`The SAP window runs, but the connection to it failed (${errors.join("; ")}). Close that browser window and try again.`);
   }
   // 3. The running Chrome that allows remote debugging.
   const blocked: string[] = [];
@@ -347,7 +378,7 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
   }
   throw new NoChromeError(
     errors.length
-      ? `Chrome was found but the connection failed (${errors.join("; ")}). If Chrome asks "Allow remote debugging?", click Allow, then try again.`
+      ? `A browser was found but the connection failed (${errors.join("; ")}). If it asks "Allow remote debugging?", click Allow, then try again.`
       : `No Chrome to attach to. ${HOW_TO_ALLOW} Looked at: ${tried.join("; ")}.`,
     blocked,
   );
@@ -567,7 +598,7 @@ const EXTENSION_DOCTOR_WAIT_MS = 35_000;
 
 /** Setup checks: is there a Chrome we can attach to, which version, how many tabs; when not, the one step to take. */
 export async function chromeDoctor(env: Record<string, string | undefined>): Promise<DoctorCheck[]> {
-  const check = "Chrome";
+  const check = "Browser";
   // >>> SAP_BROWSER=extension: is the extension installed, paired and connected; then the same checks as below.
   if (extensionMode(env)) {
     const { extensionDoctor } = await import("./extension/index.js");
@@ -583,12 +614,12 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
     if (!status.running) {
       if (!status.exe) {
         // The first sentence says what is wrong, the rest what to do.
-        const [detail, ...fix] = (status.problem ?? "Google Chrome was not found on this machine.").split(/(?<=\.) /);
-        return [{ ok: false, check, detail: (detail ?? "").replace(/\.$/, ""), fix: fix.join(" ") || "Install Google Chrome, or set SAP_CHROME_PATH." }];
+        const [detail, ...fix] = (status.problem ?? "No Chrome or Edge was found on this machine.").split(/(?<=\.) /);
+        return [{ ok: false, check, detail: (detail ?? "").replace(/\.$/, ""), fix: fix.join(" ") || INSTALL_BROWSER }];
       }
       const logon = headlessLogonCheck(env);
       return [
-        { ok: true, check, detail: `found at ${status.exe}` },
+        { ok: true, check, detail: foundAt(status.exe) },
         // Not open is no failure: it opens the first time the agent needs SAP (doctor's route says how to open it now).
         { ok: true, check: "SAP window", detail: `not open (profile ${status.profileDir})` },
         ...(logon ? [logon] : []),
@@ -620,15 +651,15 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
         check,
         detail: busy
           ? "something listens on 127.0.0.1:9222, but no Chrome has written its DevToolsActivePort file, so the server cannot tell it is your Chrome"
-          : "no Chrome with remote debugging allowed is running (looked for Chrome, Chrome Beta and Edge)",
+          : "no Chrome with remote debugging allowed is running (looked for Chrome, Chrome Beta, Edge, Edge Beta, Chromium and Brave)",
         fix: busy
           ? `If the program on 127.0.0.1:9222 is your Chrome: quit Chrome completely and open it again, then run doctor again. If it is a Chrome you started for testing: set SAP_CHROME_CDP=http://127.0.0.1:9222.`
-          : `In Chrome ${MIN_CHROME_AUTO_CONNECT} or later, open chrome://inspect/#remote-debugging and tick "Allow remote debugging for this browser instance". Then run doctor again and click Allow when Chrome asks.`,
+          : `In Chrome ${MIN_CHROME_AUTO_CONNECT} or later, open chrome://inspect/#remote-debugging (Edge: edge://inspect/#remote-debugging) and tick "Allow remote debugging for this browser instance". Then run doctor again and click Allow when the browser asks.`,
       },
     ];
   }
   const version = c.browser.version();
-  const out: DoctorCheck[] = [{ ok: true, check, detail: `attached to Chrome ${version} through ${c.endpoint.from}` }];
+  const out: DoctorCheck[] = [{ ok: true, check, detail: `attached to ${c.endpoint.browser ?? "Chrome"} ${version} through ${c.endpoint.from}` }];
   const logon = c.sapWindow ? headlessLogonCheck(env) : undefined;
   if (logon) out.push(logon);
   const major = Number(/^(\d+)\./.exec(version)?.[1] ?? NaN);
@@ -669,7 +700,7 @@ export function noSessionHint(env: Record<string, string | undefined>): string |
 }
 
 const howToInspect = (port: number) =>
-  `Ask the user to open chrome://inspect in their own Chrome, add localhost:${port} (or the host port they published) under Discover network targets if it is not listed, click inspect under the SAP page and log on there.`;
+  `Ask the user to open chrome://inspect in their own Chrome (edge://inspect in Edge), add localhost:${port} (or the host port they published) under Discover network targets if it is not listed, click inspect under the SAP page and log on there.`;
 const NO_INSPECT = "Ask the user to set SAP_CHROME_INSPECT and restart the agent (docs/guides/docker.md), or to set SAP_CHROME_CDP to a Chrome they are logged on in. This server never logs on.";
 
 /**
@@ -718,8 +749,10 @@ export function headlessLogonCheck(env: Env, deps: Parameters<typeof bindRefusal
 }
 
 export interface OpenedWindow {
-  /** true when Chrome was started by this call. */
+  /** true when the browser was started by this call. */
   started: boolean;
+  /** "Chrome", "Microsoft Edge", ... */
+  browser: string;
   version: string;
   profileDir: string;
   /** The addresses of the tabs open in the window. */
@@ -743,5 +776,5 @@ export async function openSapWindow(env: Record<string, string | undefined>): Pr
   }
   const front = pages.find((p) => originOf(p.url())) ?? pages[0];
   await front?.bringToFront().catch(() => {});
-  return { started: c.sapWindow.launched || opened, version: c.browser.version(), profileDir: c.sapWindow.profileDir, tabs: pages.map((p) => p.url()) };
+  return { started: c.sapWindow.launched || opened, browser: c.endpoint.browser ?? "Chrome", version: c.browser.version(), profileDir: c.sapWindow.profileDir, tabs: pages.map((p) => p.url()) };
 }

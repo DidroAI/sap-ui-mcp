@@ -63,7 +63,7 @@ const TODO: Record<PendingKind, string> = {
 
 /** The session line of such a tab: its title says what it is, so sap_sessions already tells. */
 export function pendingSession(tab: Pick<ChromeTab, "id" | "url" | "title">, facts: PendingFacts): SessionInfo {
-  const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: "Chrome tab", title: `${facts.title || "(no title)"} [no launchpad in this tab: ${facts.kind === "password" ? "logon or password page" : facts.kind === "silent" ? "the tab does not answer" : "not loaded"}]` };
+  const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: "browser tab", title: `${facts.title || "(no title)"} [no launchpad in this tab: ${facts.kind === "password" ? "logon or password page" : facts.kind === "silent" ? "the tab does not answer" : "not loaded"}]` };
   try {
     const u = new URL(tab.url);
     s.url = `${u.origin}${u.pathname}`;

@@ -225,14 +225,14 @@ describe("setup --extension", () => {
     const r = setup({ verbose: true, dryRun: false, only: ["codex"], cwd, onPath: none, extension: true, installHelper }, {}, "linux", home);
     expect(calls).toBe(1);
     expect(r.lines).toContain("✓ Chrome extension helper: installed (1 browser profile folder(s)).");
-    expect(r.lines.some((l) => l.includes("chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn") && l.includes("restart Chrome,"))).toBe(true);
+    expect(r.lines.some((l) => l.includes("chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn") && l.includes("restart your browser,"))).toBe(true);
     expect(r.lines.some((l) => l.includes("Chrome window it opens"))).toBe(false);
     // the order: agents, the helper, the restart step, then Chrome
     const at = (s: string) => r.lines.findIndex((l) => l.includes(s));
     expect(at("✓ Codex:")).toBeLessThan(at("Chrome extension helper"));
     expect(at("Chrome extension helper")).toBeLessThan(at("Next"));
     expect(at("Next")).toBeLessThan(at("Restart your agent apps"));
-    expect(at("Restart your agent apps")).toBeLessThan(at("In Chrome:"));
+    expect(at("Restart your agent apps")).toBeLessThan(at("In Chrome or Edge:"));
     // the short summary says the same
     const short = setup({ dryRun: false, only: ["codex"], cwd, onPath: none, extension: true, installHelper }, {}, "linux", home);
     expect(short.lines).toContain("✓ Chrome helper      installed");
@@ -245,7 +245,7 @@ describe("setup --extension", () => {
     const failingShort = setup({ dryRun: false, only: ["codex"], cwd, onPath: none, extension: true, installHelper: () => { throw new Error("EACCES"); } }, {}, "linux", home);
     expect(failingShort.lines).toContain("✗ Chrome helper      not installed");
     expect(failingShort.lines).toContain("Needs your attention");
-    expect(failingShort.lines.some((l) => l.includes("restart Chrome"))).toBe(false);
+    expect(failingShort.lines.some((l) => l.includes("restart your browser"))).toBe(false);
     const dry = setup({ verbose: true, dryRun: true, only: ["codex"], cwd, onPath: none, extension: true, installHelper: () => { throw new Error("must not run"); } }, {}, "linux", home);
     expect(dry.lines).toContain("• Chrome extension helper: would install it, for the extension to pair in one click.");
     const plain = setup({ verbose: true, dryRun: false, only: ["codex"], cwd, onPath: none, installHelper: () => { throw new Error("must not run"); } }, {}, "linux", home);
@@ -279,7 +279,7 @@ describe("setup: the skills too", () => {
     setup({ verbose: true, dryRun: false, only: ["codex"], cwd, onPath: none }, {}, "linux", home);
     const same = setup({ verbose: true, dryRun: false, only: ["codex"], cwd, onPath: none }, {}, "linux", home);
     expect(same.lines).toContain(`✓ Codex: server already in ${join("~", ".codex", "config.toml")}; skills up to date in ${join("~", ".agents", "skills")}.`);
-    expect(same.lines.slice(-4)).toEqual(["", "Next", "  1. Ask your agent to look at your SAP screen. For Web GUI and Fiori, log on once in the Chrome window it opens.", "  2. Not working? npx -y sap-ui-automation doctor"]);
+    expect(same.lines.slice(-4)).toEqual(["", "Next", "  1. Ask your agent to look at your SAP screen. For Web GUI and Fiori, log on once in the browser window it opens.", "  2. Not working? npx -y sap-ui-automation doctor"]);
     writeFileSync(join(dir, "sap-ui-automation", "SKILL.md"), "old copy");
     rmSync(join(dir, "sap-ui-automation-cli"), { recursive: true });
     mkdirSync(join(dir, "sap-ui-automation-cli"));

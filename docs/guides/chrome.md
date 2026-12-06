@@ -3,10 +3,10 @@ title: "SAP Web GUI and Fiori in Chrome for AI agents"
 description: "How the server reads and drives SAP GUI for HTML and SAP Fiori in Chrome: the SAP window, your own Chrome, or the SAP UI MCP extension."
 ---
 
-# Chrome: Web GUI and Fiori
+# Chrome and Edge: Web GUI and Fiori
 
 The server reads and drives SAP GUI for HTML (Web GUI) and SAP Fiori in
-Google Chrome, in one of three browser modes. This works on Windows, macOS
+Google Chrome or Microsoft Edge, in one of three browser modes. This works on Windows, macOS
 and Linux, and needs nothing on the SAP system. You log on to SAP yourself;
 the server never does (with the Chrome extension, the extension can log on
 for you).
@@ -18,9 +18,9 @@ the server in your MCP client, or in the shell before a CLI command.
 
 | Mode | Which Chrome | What you do once | What the server can see |
 | --- | --- | --- | --- |
-| `launch` (default) | a Chrome window the server starts, with a profile of its own (the SAP window) | log on to SAP in that window | only that window |
-| `attach` | your running Chrome or Edge | allow remote debugging in `chrome://inspect` | every tab of that browser; it reads only SAP tabs |
-| `extension` | your everyday Chrome, through the SAP UI MCP extension | install and pair the extension, register your SAP systems | only the tabs of the systems you registered |
+| `launch` (default) | a Chrome (or Edge) window the server starts, with a profile of its own (the SAP window) | log on to SAP in that window | only that window |
+| `attach` | your running Chrome or Edge | allow remote debugging in `chrome://inspect` (`edge://inspect` in Edge) | every tab of that browser; it reads only SAP tabs |
+| `extension` | your everyday Chrome, Edge or Brave, through the SAP UI MCP extension | install and pair the extension, register your SAP systems | only the tabs of the systems you registered |
 
 - Start with `launch`: nothing to switch on in Chrome.
 - Use `extension` when you want your normal profile and its single sign-on,
@@ -33,10 +33,11 @@ Each mode is checked by `npx -y sap-ui-automation doctor`.
 
 ## The SAP window (`launch`, the default)
 
-1. Install Google Chrome if it is not there. The server looks for Chrome in
-   the usual places (on Linux also Chromium); `SAP_CHROME_PATH` names
-   another one.
-2. Run `npx -y sap-ui-automation browser`. A Chrome window opens.
+1. Install Google Chrome or Microsoft Edge if neither is there. The server
+   looks in the usual places for Google Chrome, then Microsoft Edge, then
+   Chromium, then Brave, and starts the first it finds; `SAP_CHROME_PATH`
+   names another one.
+2. Run `npx -y sap-ui-automation browser`. A browser window opens.
 3. Open your Web GUI or Fiori launchpad address there and log on.
 
 The agent opens the same window by itself the first time it needs SAP, so
@@ -52,7 +53,7 @@ are looked at; your everyday Chrome is left alone.
 
 | Variable | Effect |
 | --- | --- |
-| `SAP_CHROME_PATH` | the Chrome or Chromium program file, when the server does not find it |
+| `SAP_CHROME_PATH` | the program file of a Chromium-based browser (Chrome, Edge, Chromium, Brave), when the server does not find one or should start another |
 | `SAP_START_URL` | the address a new SAP window opens on |
 | `SAP_CHROME_PROFILE` | another profile folder for the SAP window |
 | `SAP_CHROME_ARGS` | extra Chrome switches, separated by spaces |
@@ -66,7 +67,8 @@ the headless window and how you log on in it.
 
 Set `SAP_BROWSER=attach`. Then, in Chrome 144 or later:
 
-1. Open `chrome://inspect/#remote-debugging`.
+1. Open `chrome://inspect/#remote-debugging` (in Edge:
+   `edge://inspect/#remote-debugging`).
 2. Tick **Allow remote debugging for this browser instance**.
 3. Run `SAP_BROWSER=attach npx -y sap-ui-automation doctor`. Chrome asks you
    to allow the connection: click **Allow**. You have 45 seconds.
@@ -75,8 +77,8 @@ Chrome asks for each new connection. The server keeps one connection open
 while it runs, so Chrome asks again only when the server connects anew (it
 was restarted, or the connection dropped).
 
-The server tries Chrome stable first, then Chrome Beta, then Microsoft
-Edge. Chrome writes its port to a file named `DevToolsActivePort` in its
+The server tries Chrome stable first, then Chrome Beta, Microsoft Edge,
+Edge Beta, Chromium and Brave. Chrome writes its port to a file named `DevToolsActivePort` in its
 profile folder, and the server reads it there.
 
 The server does not attach to port 9222 by itself: a browser listening
@@ -109,14 +111,25 @@ address or as `localhost`. An endpoint named by a host name, such as
 at its address. From a container on Linux, use `--network host` and
 `http://127.0.0.1:9333` ([Docker](docker.md#in-your-own-chrome-over-cdp)).
 
-### Microsoft Edge
+### Microsoft Edge and other Chromium browsers
 
-Edge (also Chromium) is found the same way, after Chrome stable and beta,
-and is likely to work. Firefox and Safari are not supported.
+Edge is built on Chromium, like Chrome, and the server reaches it the same
+way in every mode. It works, but is less tested than Chrome:
+
+- `launch` starts Edge when Google Chrome is not installed (Chromium and
+  Brave after it).
+- `attach` finds Edge and Edge Beta by their `DevToolsActivePort` file, as
+  Chrome; Edge's switch is at `edge://inspect/#remote-debugging`. Chromium
+  and Brave are found the same way.
+- `extension`: install the extension from the Chrome Web Store
+  ([below](#install-the-extension)); it works in Edge and Brave too.
+
+Firefox and Safari are not supported.
 
 ## Use your everyday Chrome with the extension
 
-With `SAP_BROWSER=extension` the server reaches your Chrome through the
+With `SAP_BROWSER=extension` the server reaches your Chrome (or Edge, or
+Brave) through the
 **SAP UI MCP** extension: no `chrome://inspect` switch, your
 normal profile with its single sign-on, and only the tabs of the SAP systems
 you register are shared. The extension can also keep your systems' logons:
@@ -127,13 +140,17 @@ into SAP's logon page itself. The agent and the server never see it.
 
 1. Add **SAP UI MCP** to Chrome from the
    [Chrome Web Store](https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn).
+   In Edge: turn on **Allow extensions from other stores** at
+   `edge://extensions`, then install from the Chrome Web Store. Brave
+   installs from it directly. The extension is the same, so the helper
+   works with it.
 2. Run `npx -y sap-ui-automation setup --extension`. In one go it adds the
    server with `SAP_BROWSER=extension` to the coding agents it finds
    ([setup](../reference/cli.md#setup); `setup vscode --extension` for VS
    Code and GitHub Copilot), installs the skills, and installs the
    extension's helper, which pairs the extension in one click and keeps
    saved passwords in your system's keychain.
-3. Restart Chrome once (Chrome finds the helper at start) and your agent
+3. Restart your browser once (it finds the helper at start) and your agent
    apps. Pin the extension's icon (puzzle piece, then the pin).
 
 `npx -y sap-ui-automation extension helper` installs the helper alone.
@@ -144,7 +161,7 @@ Chrome updates the store's copy by itself.
 to the extension): run `npx -y sap-ui-automation extension install`, which
 copies the extension to `~/sap-ui-automation-extension` (or the folder you
 name after `install`) and installs the helper. Then in `chrome://extensions`
-turn on **Developer mode**, click **Load unpacked** and pick that folder.
+(`edge://extensions` in Edge) turn on **Developer mode**, click **Load unpacked** and pick that folder.
 To update that copy, run `npx -y sap-ui-automation@latest extension
 install` again and click the reload arrow on the extension's card.
 
@@ -303,13 +320,13 @@ busy indicators only, which is faster.
 - the Web GUI tabs, with system, client and transaction;
 - the Fiori tabs, with SAPUI5 version, system, client and user.
 
-When no Chrome is found, it says the one step to take. Each failure and
+When no Chrome or Edge is found, it says the one step to take. Each failure and
 its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-fiori).
 
 ## Limits
 
-- Chrome is supported; Microsoft Edge is found the same way and is likely
-  to work; Firefox and Safari are not.
+- Chrome is supported. Microsoft Edge works in all three modes but is less
+  tested; Chromium and Brave too. Firefox and Safari are not supported.
 - Web GUI in a background tab is slower (see above).
 - Lists scroll down and up, not sideways: a grid wider than the screen
   shows the columns SAP has drawn.

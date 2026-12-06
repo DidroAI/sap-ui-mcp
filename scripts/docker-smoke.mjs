@@ -90,7 +90,7 @@ try {
   doctorOk = false;
   doctor = `${e.stdout ?? ""}${e.stderr ?? ""}`;
 }
-check("doctor runs inside and finds Chromium", doctorOk && doctor.includes("found at /usr/local/bin/chromium") && doctor.includes("SAP window logon"), doctor);
+check("doctor runs inside and finds Chromium", doctorOk && doctor.includes("found Chromium at /usr/local/bin/chromium") && doctor.includes("SAP window logon"), doctor);
 let noInspect = "";
 try {
   docker("run", "--rm", image, "doctor");

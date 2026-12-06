@@ -52,7 +52,8 @@ and the SDK for repeatable tests. [Benchmark and limitations](docs/benchmarks.md
 ## Quick start
 
 1. Add the [SAP UI MCP](https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn)
-   extension to Chrome.
+   extension to Chrome. In Edge, first turn on **Allow extensions from
+   other stores** at `edge://extensions`.
 2. Run one command (Node.js 22 or later):
 
    ```sh
@@ -62,7 +63,7 @@ and the SDK for repeatable tests. [Benchmark and limitations](docs/benchmarks.md
    It finds the coding agents on your machine (Claude Code, Codex, Cursor,
    VS Code and Copilot, Gemini CLI and [more](docs/reference/cli.md#the-agents)),
    adds the MCP server and the skills to each, and installs the
-   extension's helper. Restart Chrome and your agents once.
+   extension's helper. Restart your browser and your agents once.
 3. Click the extension's icon, then **Pair**, and add your SAP systems.
 
 Then ask your agent: *"Look at my SAP screen and tell me which fields are
@@ -77,8 +78,8 @@ recording, then replay it. [Example prompt](examples/prompts/record-a-test.md)
 Set up sap-ui-automation for me (npm package sap-ui-automation, https://github.com/DidroAI/sap-ui-mcp). Say what each command does before you run it, and wait for me when I have to click something.
 Rules: never type, ask for or store an SAP password, and never log on to SAP for me. Do not set or change SAP_WRITE. Do not save, post or change anything in SAP. Ask before you install software.
 1. Check node -v is 22 or later; if not, tell me how to install it and stop.
-2. Ask me to add the SAP UI MCP extension to Chrome: https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn and wait.
-3. Run npx -y sap-ui-automation setup --extension --dry-run, show me the result, then run it without --dry-run. Tell me to restart Chrome once, then to click the extension's icon, click Pair and add my SAP systems, and wait.
+2. Ask me to add the SAP UI MCP extension to Chrome or Edge: https://chromewebstore.google.com/detail/ui-automation-for-sap/geglpbkaklfpmnbidfcpflegmdkjodkn (in Edge, first turn on Allow extensions from other stores at edge://extensions) and wait.
+3. Run npx -y sap-ui-automation setup --extension --dry-run, show me the result, then run it without --dry-run. Tell me to restart my browser once, then to click the extension's icon, click Pair and add my SAP systems, and wait.
 4. Run `npx -y sap-ui-automation doctor --extension`. For each ✗, tell me what to do (the → line says it), wait, and run it again.
 5. Ask me to open an SAP screen, then run npx -y sap-ui-automation sessions. Verify the intended session with me if several match. Run npx -y sap-ui-automation look --session "<verified-id>" --print with its actual ID, and describe the screen in three lines.
 6. Report in at most ten lines: the version, the agents setup changed, each doctor area (✓ or ✗) and what is left for me, whether I must restart an agent, and the effective write setting.
@@ -177,13 +178,14 @@ harness and raw results are not public yet.
 
 | Surface | Windows | macOS | Linux | How it is read |
 | --- | --- | --- | --- | --- |
-| Web GUI | ✓ | ✓ | ✓ | Chrome, through the extension or a window the server opens |
-| Fiori | ✓ | ✓ | ✓ | Chrome, the same ways |
+| Web GUI | ✓ | ✓ | ✓ | Chrome or Edge, through the extension or a window the server opens |
+| Fiori | ✓ | ✓ | ✓ | Chrome or Edge, the same ways |
 | SAP GUI for Windows | ✓ | – | – | SAP GUI scripting; the network reader (experimental) where scripting is not available |
 | SAP GUI for Java | – | – | – | not supported |
 
 Web GUI and Fiori also run in [Docker](docs/guides/docker.md), with a
-headless Chromium.
+headless Chromium. Microsoft Edge works in every browser mode but is
+less tested than Chrome; Chromium and Brave too.
 
 Version 0.6: it works on real ECC and S/4HANA systems, but parts are
 young. Record and replay are checked live on Web GUI and SAP GUI for Windows
@@ -219,7 +221,7 @@ read them offline.
 
 [Getting started](docs/getting-started/index.md) ·
 [Tutorial](docs/getting-started/tutorial.md) ·
-[Chrome: Web GUI and Fiori](docs/guides/chrome.md) ·
+[Chrome and Edge: Web GUI and Fiori](docs/guides/chrome.md) ·
 [Docker](docs/guides/docker.md) ·
 [SAP GUI for Windows](docs/guides/sap-gui-windows.md) ·
 [Reusable workflows](docs/guides/workflows.md) ·
