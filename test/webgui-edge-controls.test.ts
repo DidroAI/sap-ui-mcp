@@ -282,6 +282,8 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(plainTimeout("no such control")).toBe("no such control");
     expect(coveredBy('  - <div id="urPopupWindowBlockLayer" class="x"></div> intercepts pointer events')).toStartWith("A popup window covers this control");
     expect(coveredBy('  - <tr ct="POMNI" id="wnd[0]/mbar/menu[0]">…</tr> intercepts pointer events')).toStartWith("An open menu covers this control");
+    // A list takes Escape only from its own field: from elsewhere Escape is SAP's Cancel (GitHub #80).
+    expect(coveredBy('  - <div id="P1T_TALB" ct="LIB_PJS" role="listbox"></div> intercepts pointer events')).toContain("Escape closes it only from its own field");
     expect(coveredBy(`  - <div ct="ALI" data-ls="{1:{SID:'wnd[1]/usr/lbl[3,9]',Type:'ABAPLISTIMAGE'}}"></div> intercepts pointer events`)).toContain("Another control of the screen is drawn over it (wnd[1]/usr/lbl[3,9])");
   }, 30_000);
 

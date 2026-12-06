@@ -86,11 +86,19 @@ describe("a press SAP answered with Cancel's question (SE38, GitHub #80)", () =>
 
   test("Save followed by a new popup that asks to cancel: said, with the question and its buttons", () => {
     const said = cancelAsked(ATTRS, ASKED, "wnd[1]/tbar[0]/btn[0]") ?? "";
-    expect(said).toStartWith('wnd[1]/tbar[0]/btn[0] "Save (Enter)" was clicked, but SAP did not do what it says: it asks "Cancel editing of properties?" in wnd[2] "Exit Attribute Editing"');
+    expect(said).toStartWith('wnd[1]/tbar[0]/btn[0] "Save (Enter)" was clicked, and SAP answered with a question about cancelling: "Cancel editing of properties?" in wnd[2] "Exit Attribute Editing"');
     expect(said).toContain('"No"');
     // The question as a label of the popup (SPOP's text lines).
     const label = ASKED.replace("wnd[2]/usr/cntlHTML_CONTROL_CON/shell  html-viewer\n  Cancel", "wnd[2]/usr/txtSPOP-TEXTLINE1  label  Cancel");
-    expect(cancelAsked(ATTRS, label, "wnd[1]/tbar[0]/btn[0]")).toContain('it asks "Cancel editing of properties?" in wnd[2]');
+    expect(cancelAsked(ATTRS, label, "wnd[1]/tbar[0]/btn[0]")).toContain('cancelling: "Cancel editing of properties?" in wnd[2]');
+  });
+
+  test("a popup that only its title names Exit (its question asks to save first): No is not advised", () => {
+    const exit = `${ATTRS}\nWINDOW wnd[2]  "Exit Editor"\nwnd[2]/usr/txtSPOP-TEXTLINE1  label  Program has been changed. Save first?\nwnd[2]/usr/btnSPOP-OPTION1  button  Yes\nwnd[2]/usr/btnSPOP-OPTION2  button  No`;
+    const said = cancelAsked(ATTRS, exit, "wnd[1]/tbar[0]/btn[0]") ?? "";
+    expect(said).toContain('wnd[2] "Exit Editor"');
+    expect(said).toContain("read its question before answering");
+    expect(said).not.toContain("Answer No");
   });
 
   test("not said for Cancel, Back or Exit, for a popup that was there before, or for another popup", () => {

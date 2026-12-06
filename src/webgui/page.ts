@@ -1150,11 +1150,37 @@ export function openOverlay(): "menubar" | "menu" | "list" | "" {
     if (l.id === `${fid}_TALB`) return true;
     const refs = `${f?.getAttribute("aria-owns") ?? ""} ${f?.getAttribute("aria-controls") ?? ""}`.split(/\s+/);
     if (refs.includes(l.id)) return true;
-    // Web GUI names a field's own list in its data: {3:'<field id>_TALB'} (S/4 2025, a text field's input history).
-    return `${f?.getAttribute("data-ls") ?? ""}${f?.getAttribute("lsdata") ?? ""}`.includes(`'${l.id}'`);
+    // Web GUI names a field's own list in its data: {3:'<field id>_TALB'} (S/4 2025, a text field's input history),
+    // ECC a dropdown's in key 2 with escapes ({2:'RMMG1\x2dMBRSHSAPLMGMM'}): read as lists.ts's chooseEntry does.
+    const ls = `${f?.getAttribute("data-ls") ?? ""}${f?.getAttribute("lsdata") ?? ""}`;
+    return ls.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1").includes(`'${l.id}'`);
   };
   if (Array.from(document.querySelectorAll("[role='listbox'],.lsListbox,[ct='LIB']")).some((l) => open(l) && owned(l))) return "list";
   return "";
+}
+
+/**
+ * A list drawn over the marked control whose field does not have the focus
+ * (Web GUI hides it late after the focus moved on): its field is given the
+ * focus again, so that an Escape goes to the list and not to SAP as Cancel
+ * (GitHub #80). True when that field has the focus now.
+ */
+export function focusListOwner(): boolean {
+  const c = document.querySelector("[data-sap-act]");
+  if (!c) return false;
+  const r = c.getBoundingClientRect();
+  const l = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[role='listbox'],.lsListbox,[ct^='LIB']");
+  if (!l?.id || c.contains(l)) return false;
+  const plain = (s: string): string => s.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1");
+  const owner =
+    (l.id.endsWith("_TALB") ? document.getElementById(l.id.slice(0, -5)) : null) ??
+    Array.from(document.querySelectorAll("[aria-owns],[aria-controls],[data-ls],[lsdata]")).find(
+      (e) =>
+        !l.contains(e) && `${e.getAttribute("aria-owns") ?? ""} ${e.getAttribute("aria-controls") ?? ""}`.split(/\s+/).includes(l.id) || plain(`${e.getAttribute("data-ls") ?? ""}${e.getAttribute("lsdata") ?? ""}`).includes(`'${l.id}'`),
+    );
+  if (!(owner instanceof HTMLElement)) return false;
+  owner.focus();
+  return document.activeElement === owner;
 }
 
 /** Is a list (a dropdown's, a field's earlier entries) drawn over the middle of the marked control? */

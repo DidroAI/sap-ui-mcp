@@ -139,6 +139,9 @@ export function cancelAsked(before: string, after: string, id: string): string |
   // A text line of the popup: indented (an HTML viewer's text), or a label's text after its id and type.
   const text = (l: string) => (/^\s/.test(l) ? l.trim() : l.split("  ").slice(2).join("  ").trim());
   const question = now.lines.map(text).find((l) => /\?$/.test(l) && CANCEL_QUESTION.test(l));
-  if (!question && !CANCEL_QUESTION.test(now.title)) return undefined;
-  return `${id} "${label}" was clicked, but SAP did not do what it says: it asks${question ? ` "${question}"` : ""} in ${popupName(after, now)}, the question Cancel asks. Answer No to return to the input, look, then press ${id} again.`;
+  // Only a question that asks to cancel or leave makes No the way back; under a title alone (an "Exit Editor" that asks
+  // "Save first?") No may throw the input away.
+  if (question) return `${id} "${label}" was clicked, and SAP answered with a question about cancelling: "${question}" in ${popupName(after, now)}. Answer No to return to the input, look, then press ${id} again.`;
+  if (!CANCEL_QUESTION.test(now.title)) return undefined;
+  return `${id} "${label}" was clicked, and SAP answered with ${popupName(after, now)}, which may be about leaving: read its question before answering.`;
 }

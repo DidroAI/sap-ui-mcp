@@ -366,7 +366,7 @@ export function coveredBy(log: string): string {
   const tag = /<([^\n]*?)>(?:[^\n]*?<\/[a-z]+>)? (?:from <[^\n]*?> subtree )?intercepts pointer events/.exec(log)?.[1] ?? "";
   if (/urPopupWindowBlockLayer|sesTimeoutPopupWindow/.test(tag)) return "A popup window covers this control: look at the screen and answer the popup first.";
   if (/ct="POMN|lsMnu|urMnu|role="menu/.test(tag)) return 'An open menu covers this control: {"do":"key","key":"Escape"} closes the menu, then act again.';
-  if (/role="listbox"|lsListbox|ct="LIB/.test(tag)) return 'The open list of a dropdown or of a field\'s earlier entries covers this control: {"do":"key","key":"Escape"} closes the list, then act again.';
+  if (/role="listbox"|lsListbox|ct="LIB/.test(tag)) return 'The open list of a dropdown or of a field\'s earlier entries covers this control. Escape closes it only from its own field (from elsewhere it is SAP\'s Cancel): set that field again, then {"do":"key","key":"Escape"}, then act again.';
   const sid = /SID:'((?:[^'\\]|\\.)*)'/.exec(tag)?.[1]?.replace(/\\\\/g, "\\");
   if (sid) return `Another control of the screen is drawn over it (${sid}) and takes the click. Look at the screen: the control may be scrolled out of its table or area.`;
   return "Something is drawn over this control and takes the click (a popup, an open menu or list, or another part of the screen): look at the screen first.";

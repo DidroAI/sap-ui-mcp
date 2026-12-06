@@ -47,7 +47,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
   window.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
     var ctx = document.getElementById('CTX'), f = document.activeElement;
-    var list = f && f.id ? document.getElementById(f.getAttribute('aria-owns') || f.id + '_TALB') : null;
+    var list = f && f.id ? document.getElementById(f.getAttribute('aria-owns') || f.getAttribute('data-test-list') || f.id + '_TALB') : null;
     if (ctx.style.top !== '-9999px') { ctx.style.top = '-9999px'; e.stopImmediatePropagation(); }
     else if (list && list.style.display !== 'none') { list.style.display = 'none'; e.stopImmediatePropagation(); }
     else post('vkey/12');
@@ -216,6 +216,29 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     expect(await posted()).toEqual(["vkey/12"]);
   });
 
+  test("another field's list still drawn over Save: its field gets the focus back, the list the Escape, and Save is pressed (GitHub #80)", async () => {
+    await open();
+    await attributesPopup();
+    const save = await page.locator("#P1SAVE").boundingBox();
+    await page.evaluate((r) => Object.assign((document.getElementById("P1T_TALB") as HTMLElement).style, { top: `${(r?.y ?? 0) - 5}px`, left: `${(r?.x ?? 0) - 5}px`, width: `${(r?.width ?? 0) + 40}px`, height: `${(r?.height ?? 0) + 10}px`, background: "white" }), save);
+    expect(await act(session, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toStartWith("pressed wnd[1]/tbar[0]/btn[0]");
+    expect(await posted()).toEqual(["vkey/0"]);
+  });
+
+  test("an ECC dropdown's list (its id escaped in lsdata key 2) is closed by Escape, and SAP gets nothing", async () => {
+    await open();
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<input id="CB1" ct="CB" readonly data-test-list="RMMG1-MBRSHSAPLMGMM" lsdata="{2:'RMMG1\\x2dMBRSHSAPLMGMM',20:{ModalNo:0,SID:'wnd[0]/usr/cmbRMMG1-MBRSH',Type:'GuiComboBox'}}">
+<div id="RMMG1-MBRSHSAPLMGMM" ct="LIB_PS" class="lsListbox" style="display:block;visibility:visible"><div ct="LIB_I">Aerospace</div></div>`,
+      );
+    });
+    await page.locator("#CB1").focus();
+    expect(await act(session, { do: "key", key: "Escape" })).toBe("key Escape (closed the open list; the screen under it is as it was, nothing was sent to SAP)");
+    expect(await posted()).toEqual([]);
+  });
+
   test("a list of the field with the focus that covers nothing of Save gets no Escape before the press", async () => {
     await open();
     await attributesPopup();
@@ -253,7 +276,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
       };
     });
     const note = await act(session, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" });
-    expect(note).toStartWith('wnd[1]/tbar[0]/btn[0] "Save (Enter)" was clicked, but SAP did not do what it says: it asks "Cancel editing of properties?" in wnd[2] "Exit Attribute Editing"');
+    expect(note).toStartWith('wnd[1]/tbar[0]/btn[0] "Save (Enter)" was clicked, and SAP answered with a question about cancelling: "Cancel editing of properties?" in wnd[2] "Exit Attribute Editing"');
   });
 
   test("Save (key 11) presses the Save button, not Ctrl+S, which Chrome can keep for itself (live 2026-11-25)", async () => {
