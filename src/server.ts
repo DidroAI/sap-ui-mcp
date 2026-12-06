@@ -1186,21 +1186,25 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   async function acceptWarnings(d: Driver, session: string, before: ParsedScreen, view: string): Promise<{ view: string; accepted: string[] }> {
     const accepted: string[] = [];
     if (before.status?.type === "W") return { view, accepted };
-    let now = parseScreen(view);
-    for (let k = 0; k < MAX_WARNINGS; k++) {
+    // One more read than Enters: the screen can still change after its first read (Web GUI draws late), and an
+    // Enter judged on one view is not sent on another (actAsJudged); it is judged again on the next.
+    for (let k = 0; k <= MAX_WARNINGS + 1 && accepted.length < MAX_WARNINGS; k++) {
+      if (k) view = await settled(d);
+      const now = parseScreen(view);
       const st = now.status;
       if (st?.type !== "W" || !samePlace(before, now) || accepted.includes(st.text)) break;
       const enter = normalizeAction({ do: "key", key: 0 });
       const j = await judge(session, enter, true).catch(() => undefined);
       if (!j || "refused" in j || ("unsettled" in j && j.unsettled) || !j.verdict.run || j.assessment.risk === "commit") break;
-      const judged = view;
-      const r = await runWithHistory(session, enter, () => recorder.act(d, enter, j.assessment.risk, () => actAsJudged(d, enter, judged))).catch(() => undefined);
+      const judged = await d.look({ compact: true });
+      if (judged !== view) continue;
+      const r = await runWithHistory(session, enter, () => recorder.act(d, enter, j.assessment.risk, () => actAsJudged(d, enter, judged))).catch((e: unknown) => (e instanceof NotRun ? "again" : undefined));
+      if (r === "again") continue;
       if (!r) break;
       tell(j.info, enter, "ran");
       accepted.push(st.text);
       view = await settled(d);
       r.entry.outcome = screenOf(view);
-      now = parseScreen(view);
     }
     return { view, accepted };
   }
