@@ -319,6 +319,11 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- DIAG: a checkbox or radio button with a function code shows its whole
+  text: "Database table", not "Datab" (SE11, PA20, SE09). Its text was cut
+  by the code's length. The compact view shortens the main window behind a
+  popup as the other surfaces do (its values, ticked boxes, selected tab),
+  and a popup behind the popup in front keeps its elements.
 - Guard, DIAG: an action on a dropdown with `row` is judged as on the
   dropdown: with a function code, choosing an entry is a write, as it is
   without `row` (it was rated as selecting a table row).

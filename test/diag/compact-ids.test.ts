@@ -271,16 +271,33 @@ describe("a name an element shares with a group or a group with another: by plac
 });
 
 describe("the compact view", () => {
-  test("a window behind a popup: its WINDOW line and how many lines are behind it, its command field and toolbar counted", () => {
-    const main = win({ elements: [el({ name: "ZF-A", text: "1", row: 1, col: 20 })] });
+  test("a window behind a popup: shortened as on the other surfaces, its command field and toolbar counted", () => {
+    const main = win({ elements: [el({ name: "ZF-A", text: "1", row: 1, col: 20 }), el({ name: "ZF-B", row: 2, col: 20 })] });
     const popup = win({ index: 1, modal: true, title: "Pop", elements: [el({ name: "ZP", row: 1, col: 1 })] });
     const v = diagView({ ...screen(main), windows: [main, popup] } as DiagScreen, { compact: true });
-    expect(v).toContain('WINDOW wnd[0]  "T"\n  (2 more lines behind the popup; sap_look full=true shows them)\nWINDOW wnd[1]  "Pop"');
-    expect(v).not.toContain("ZF-A");
+    // Its value stays (it says where the popup came from); the empty field and the command field are counted.
+    expect(v).toContain('WINDOW wnd[0]  "T"\ntxtZF-A  field   = "1"  (edit)\n  (2 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)\nWINDOW wnd[1]  "Pop"');
+    expect(v).not.toContain("ZF-B");
     // Its command field alone is a line behind the popup, as on the other surfaces.
     const bare = win({ program: "SAPLSMTR_NAVIGATION", index: 0 });
     const w2 = { ...bare, index: 0 } as DiagWindow;
-    expect(diagView({ ...screen(w2), windows: [w2, popup] } as DiagScreen, { compact: true })).toContain('WINDOW wnd[0]  "T"\n  (1 more line behind the popup');
+    expect(diagView({ ...screen(w2), windows: [w2, popup] } as DiagScreen, { compact: true })).toContain('WINDOW wnd[0]  "T"\n  (1 more lines behind the popup');
+  });
+  test("behind a popup, a tab strip keeps its selected tab only", () => {
+    const tab = (fcode: string, text: string, active: boolean, index: number) => ({ id: fcode, name: "", text, fcode, active, index, row: 1, col: index * 10 });
+    const strip = { name: "TS", row: 1, col: 0, width: 60, height: 10, tabs: [tab("T\\01", "Sales", true, 0), tab("T\\02", "Items", false, 1)], path: [] };
+    const main = win({ tabstrips: [strip] });
+    const popup = win({ index: 1, modal: true, title: "Pop" });
+    expect(diagView({ ...screen(main), windows: [main, popup] } as DiagScreen, { compact: true })).toContain("tabsTS  tabs  Sales {tabpT\\01} (selected)\n");
+    expect(diagView(screen(main), { compact: true })).toContain("tabsTS  tabs  Sales {tabpT\\01} (selected), Items {tabpT\\02}");
+  });
+  test("a popup behind the popup in front keeps its elements, not its keys", () => {
+    const main = win({});
+    const keys = [{ vkey: 0, key: "Enter", text: "Continue", tooltip: "", icon: "", enabled: true }];
+    const first = win({ index: 1, modal: true, title: "First", keys, elements: [el({ kind: "button", name: "ZFIND", text: "Find", row: 1, col: 1, fcode: "FIND" })] });
+    const second = win({ index: 2, modal: true, title: "Second", keys, elements: [el({ name: "ZP", row: 1, col: 1 })] });
+    const v = diagView({ ...screen(main), windows: [main, first, second] } as DiagScreen, { compact: true });
+    expect(v).toContain('WINDOW wnd[1]  "First"\nbtnZFIND  button  Find\nWINDOW wnd[2]  "Second"\nbtn[0]  button  Continue (Enter)');
   });
   test("a greyed-out button in the other surfaces' words; a popup's keys as btn[N] under its WINDOW line", () => {
     const main = win({});

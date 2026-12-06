@@ -55,6 +55,7 @@
  */
 import type { DiagControl, DiagElement, DiagGridColumn, DiagKey, DiagList, DiagMenuEntry, DiagScreen, DiagStatus, DiagTable, DiagTabstrip, DiagWindow } from "./screen.js";
 import { keyName } from "./text.js";
+import { trimBehindPopups } from "../core/compact.js";
 import { lookCall, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "../core/reads.js";
 
 export interface DiagViewOptions {
@@ -507,7 +508,7 @@ function compactChrome(w: DiagWindow, top: boolean): string[] {
  * element per line in the order of the screen (by row, then column), as SAP GUI scripting and Web GUI write
  * it; tab strips one line each; table controls, grids, trees and other controls as the full view writes them.
  */
-function compactWindowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>): string[] {
+function compactWindowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>, behind = false): string[] {
   const out = [`WINDOW wnd[${w.index}]  ${quote(w.title)}`];
   if (o.chrome) out.push(...compactChrome(w, top));
   const shown = w.elements.filter((e) => !e.hidden).sort((a, b) => a.row - b.row || a.col - b.col);
@@ -569,7 +570,8 @@ function compactWindowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOpt
     const line = compactElement(w, e, labels.get(e) ?? "", blank(e) && (!labels.get(e) || fieldLabels.has(labels.get(e))));
     if (line) blocks.push({ row: e.row, order: e.scrolledOut ? 4 : 0, col: e.col, lines: [line] });
   }
-  for (const t of w.tabstrips) blocks.push({ row: t.row, order: 1, col: t.col, lines: [`tabs${t.name}  tabs  ${t.tabs.map((tab) => `${iconFree(tab.text || tab.tooltip || "") || tab.id} {${tabId(tab)}}${tab.active ? " (selected)" : ""}`).join(", ")}`] });
+  // Behind a popup, a strip's selected tab only (it says where the popup came from), as the other surfaces keep it.
+  for (const t of w.tabstrips) blocks.push({ row: t.row, order: 1, col: t.col, lines: [`tabs${t.name}  tabs  ${t.tabs.filter((tab) => !behind || tab.active).map((tab) => `${iconFree(tab.text || tab.tooltip || "") || tab.id} {${tabId(tab)}}${tab.active ? " (selected)" : ""}`).join(", ")}`] });
   for (const t of w.tables) blocks.push({ row: t.row, order: 2, col: t.col, lines: tableLines(t, o.maxRows, true, o.stubRows) });
   for (const c of w.controls) {
     const lines = controlLines(c, o.maxRows, true, o.stubRows);
@@ -680,14 +682,12 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
   const body: string[] = [];
   s.windows.forEach((w, i) => {
     const top = i === s.windows.length - 1;
-    const lines = o.compact ? compactWindowLines(w, top, o) : windowLines(w, top, o);
-    // Compact: a window behind a popup takes no input until the popup closes (actions go to the popup), so only
-    // its title is said, and how many lines are behind the popup as the other surfaces say it; the full view keeps it whole.
-    // Its menu bar and toolbar are counted too, as the other surfaces count them.
-    const behind = !top && o.compact ? compactWindowLines(w, true, o).length - 1 : 0;
-    if (!top && o.compact) body.push(lines[0] as string, ...(behind > 0 ? [`  (${behind} more ${behind === 1 ? "line" : "lines"} behind the popup; sap_look full=true shows them)`] : []));
-    else body.push(...lines);
+    // Compact: the main window behind a popup as the other surfaces shorten it (src/core/compact.ts): its status,
+    // values and ticked boxes, the rest counted; its menu bar and keys are counted too. A popup behind the popup in
+    // front keeps its elements, not its keys: actions go to the window in front.
+    body.push(...(o.compact ? compactWindowLines(w, top || i === 0, o, !top && i === 0) : windowLines(w, top, o)));
   });
+  if (o.compact) body.splice(0, body.length, ...trimBehindPopups(body));
   // How to read a field, once, when the view shows one: the notation is this reader's own.
   if (o.chrome && !o.compact && body.some((l) => FIELD_SHOWN.test(l))) out.push(`fields  =[v] takes input, ="v" read-only${body.some((l) => l.includes(` ${F4}`)) ? `, ${F4} value help` : ""}`);
   out.push(...body);

@@ -155,6 +155,48 @@ describe("DiagDecoder: a classic screen", () => {
   });
 });
 
+describe("DiagDecoder: boxes with a function code", () => {
+  // As SE11 and PA20 send them: the text's length does not count the code before it, so the whole text is read.
+  const { screens } = run(
+    message([
+      ...screenHead(),
+      RESET,
+      areaLevel(3, 0, 0, 100, 10),
+      areaName("SEL", "ZPROG", "0100"),
+      elementList(
+        elem.boxWithCode(0, 0, "Database table", "CHANGE_RADIO", 18, { checked: true }),
+        elem.name(0, 0, "ZSEL-TBMA"),
+        elem.boxWithCode(1, 0, "Period", "TIMERANGE", 8),
+        elem.name(1, 0, "ZSEL-TIMR6"),
+        elem.boxWithCode(2, 0, "Released", "CHECKBOX", 15, { check: true }),
+        elem.name(2, 0, "ZSEL-RELE"),
+      ),
+      END,
+    ]),
+  );
+  const el = (name: string) => screens[0]?.windows[0]?.elements.find((e) => e.name === name);
+
+  test("the text is whole, the code is the function code", () => {
+    expect(el("ZSEL-TBMA")).toMatchObject({ kind: "radio", text: "Database table", fcode: "CHANGE_RADIO", checked: true, width: 18 });
+    // A code longer than the width shown (PA20's "=TIMERANGE" in 8) took the text and part of the code.
+    expect(el("ZSEL-TIMR6")).toMatchObject({ kind: "radio", text: "Period", fcode: "TIMERANGE" });
+    expect(el("ZSEL-RELE")).toMatchObject({ kind: "checkbox", text: "Released", fcode: "CHECKBOX", checked: false });
+  });
+
+  test("the guard judges the whole text: a box cut to a safe word is a write by its whole text", async () => {
+    const { assessDiag, resolveTarget } = await import("../../src/sapgui-diag/index.js");
+    const { decide, policyFromEnv } = await import("../../src/core/guard.js");
+    // Read with the code counted in, "=CHANGE_RADIO" took 13 of 20 and left "Display": a navigation.
+    const { screens: [s] } = run(message([...screenHead(), RESET, areaLevel(3, 0, 0, 100, 10), areaName("SEL", "ZPROG", "0100"), elementList(elem.boxWithCode(0, 0, "Display and Delete", "CHANGE_RADIO", 20), elem.name(0, 0, "ZSEL-DEL")), END]));
+    const screen = s as DiagScreen;
+    expect(screen.windows[0]?.elements.find((e) => e.name === "ZSEL-DEL")?.text).toBe("Display and Delete");
+    const a = { do: "check", id: "radZSEL-DEL" } as const;
+    const verdict = assessDiag(screen, a, resolveTarget(screen, a));
+    expect(verdict.risk).toBe("commit");
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), a, verdict).run).toBe(false);
+  });
+});
+
 describe("DiagDecoder: steps and modes", () => {
   const first = message([...screenHead({ title: "First" }), END]);
 

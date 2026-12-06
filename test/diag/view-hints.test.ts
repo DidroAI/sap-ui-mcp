@@ -57,10 +57,16 @@ describe("value help and the fields line", () => {
 describe("a window behind a popup", () => {
   const main = win({ title: "Change Thing", menus: [{ path: [1], text: "Thing", accelerator: "", enabled: true, separator: false, children: [] }], elements: [field({ name: "ZF-A", text: "A1" }), field({ name: "ZF-B", row: 2, text: "B1" })] });
   const help = win({ index: 1, modal: true, title: "Thing Type (2 Entries)", program: "ZHELP", dynpro: "0100", position: { row: 3, col: 20 }, size: { rows: 6, cols: 30 }, list: { rows: [{ row: 1, cells: [{ col: 1, text: "AA", width: 2 }] }, { row: 2, cells: [{ col: 1, text: "AB", width: 2 }] }] } });
-  test("compact: its WINDOW line and that it is blocked, nothing of its fields, menus or keys", () => {
+  test("compact: as the other surfaces shorten it, its values kept, its menus and keys counted", () => {
     const lines = diagView(screen(main, help), { compact: true }).split("\n");
-    expect(lines.slice(1, 4)).toEqual(['WINDOW wnd[0]  "Change Thing"', "  (4 more lines behind the popup; sap_look full=true shows them)", 'WINDOW wnd[1]  "Thing Type (2 Entries)"']);
-    expect(lines.join("\n")).not.toContain("ZF-A");
+    expect(lines.slice(1, 6)).toEqual([
+      'WINDOW wnd[0]  "Change Thing"',
+      'txtZF-A  field   = "A1"  (edit)',
+      'txtZF-B  field   = "B1"  (edit)',
+      "  (2 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)",
+      'WINDOW wnd[1]  "Thing Type (2 Entries)"',
+    ]);
+    expect(lines.join("\n")).not.toContain("mbar");
     expect(lines).toContain("r1  AA@1");
   });
   test("the full view keeps it whole", () => {

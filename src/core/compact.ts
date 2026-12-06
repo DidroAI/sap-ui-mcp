@@ -240,8 +240,8 @@ function isReadOnlyFieldOrDropdown(line: string): boolean {
   return trimmed.endsWith("(read-only)") && (trimmed.includes("  field  ") || trimmed.includes("  dropdown  "));
 }
 
-/** Shortens the main window while a popup (wnd[1] and up, or a browser dialog) is open. */
-function trimBehindPopups(lines: string[]): string[] {
+/** Shortens the main window while a popup (wnd[1] and up, or a browser dialog) is open. DIAG's compact view uses it too. */
+export function trimBehindPopups(lines: string[]): string[] {
   const popup = lines.some((l) => /^WINDOW (wnd\[[1-9]\d*\]|browser)(\s|$)/.test(l));
   if (!popup) return lines;
   const out: string[] = [];

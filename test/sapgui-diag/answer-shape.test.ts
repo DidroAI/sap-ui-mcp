@@ -45,9 +45,11 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     expect(second).not.toContain("G/L acct ACGL_ITEM-HKONT |");
     expect(second).not.toContain("keys  keys");
   });
-  test("FB50: the popup's own keys are given; the screen below is only named, blocked", () => {
+  test("FB50: the popup's own keys are given; the screen below is shortened as on the other surfaces", () => {
     const popup = answer("fb50-entry", 5);
-    expect(popup).toContain('WINDOW wnd[0]  "Enter G/L Account Document: Company Code 1000"\n  (30 more lines behind the popup; sap_look full=true shows them)\nWINDOW wnd[1]  "Exit Editing"');
+    // Its values (the read-only ones up to 5) say where the popup came from; the rest is counted.
+    expect(popup).toContain('txtACGL_HEAD-BKTXT  field  Doc.Header Text = "ZTEST-0001"  (edit)');
+    expect(popup).toContain('txtACGL_HEAD-BUKRS  field  Company Code = "1000"  (read-only)\n  (21 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)\nWINDOW wnd[1]  "Exit Editing"');
     expect(popup).not.toContain("mbar");
     expect(popup).toContain("btn[0]  button  Continue (Enter)\nbtn[12]  button  Cancel (F12)");
   });
@@ -62,8 +64,8 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     ]);
     const fb50 = numbers("fb50-entry");
     expect(fb50[0]).toStartWith('NUMBERS 1.234,56  (decimal comma: "1.000" is one thousand');
-        // The popup (5th answer) shows no amount: the document behind it is blocked, not printed.
-    expect(fb50.slice(1)).toEqual(["NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)", "NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)", undefined, undefined, undefined]);
+    // The popup (5th answer) shows the document's amounts behind it, as the other surfaces do.
+    expect(fb50.slice(1)).toEqual(["NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)", "NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)", undefined, "NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)", undefined]);
   });
 });
 

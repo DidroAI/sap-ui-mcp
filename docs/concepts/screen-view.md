@@ -166,7 +166,7 @@ Nothing the screen shows is left out without a way to get it:
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
 | A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |
 | A grid names the columns that are empty in every row shown once, with their titles | `full: true` gives every cell |
-| Behind a popup, the main window keeps values, checked boxes, the selected tab and the status bar (network reader: its `WINDOW` line only) | `full: true`; buttons and menus there cannot be used until the popup closes |
+| Behind a popup, the main window keeps values (5 read-only ones at most), checked boxes, the selected tab and the status bar | `full: true`; buttons and menus there cannot be used until the popup closes |
 | A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |
 | The menu bar is one line with the menus' names | Web GUI (and the `diag` method): `sap_look` with `id: "mbar"` lists every entry with its id |
 | Network reader: the function keys without a button, the first 12, on one `keys` line | `full: true` lists every key |
