@@ -295,3 +295,53 @@ describe("the driver: a key goes to the frame that has the focus (SAP-10)", () =
     await expect(drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).rejects.toThrow("the Web GUI frame was read");
   });
 });
+
+describe("the driver: with several Web GUI frames a key goes to the focused one (SAP-10)", () => {
+  // Two Web GUI apps shown at once: the key is judged on the screen of the frame that has the focus, and pressed
+  // there. Each fake frame names itself when Web GUI reads or acts on it.
+  const tab = (focus: number | undefined) => {
+    const frame = (url: string, kind: string, name: string, focused: boolean) => ({
+      isDetached: () => false,
+      url: () => url,
+      evaluate: async (fn: (...a: unknown[]) => unknown) => {
+        if (fn === (ui5Logon as unknown)) return false;
+        if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
+        if (fn === (ui5Idle as unknown)) return kind === "ui5" ? "idle" : "no UI5";
+        if (kind === "webgui" && !String(fn).includes("lsdata")) throw new Error(`Web GUI used frame ${name}`);
+        if (String(fn).includes("sapMDialog")) return false;
+        return kind;
+      },
+      frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused : true) }),
+      waitForLoadState: async () => {},
+      page: () => {
+        throw new Error(`Web GUI used frame ${name}`);
+      },
+    });
+    const frames = [
+      frame("https://host/sap/bc/ui2/flp", "ui5", "flp", false),
+      frame("https://host/sap/bc/gui/sap/its/webgui?sap-client=001&~transaction=VA03", "webgui", "A", focus === 1),
+      frame("https://host/sap/bc/gui/sap/its/webgui?sap-client=001&~transaction=MM03", "webgui", "B", focus === 2),
+    ];
+    const page = {
+      frames: () => frames,
+      mainFrame: () => frames[0],
+      url: () => "https://host/sap/bc/ui2/flp#Shell-home",
+      waitForTimeout: async () => {},
+      waitForLoadState: async () => {},
+      keyboard: { press: async () => {} },
+    };
+    return { id: "T1", title: "Home", url: page.url(), page } as never;
+  };
+  const drive = (focus: number | undefined) => new FioriDriver(tab(focus), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+  const enter = normalizeAction({ do: "key", key: "Enter" });
+  test("the key is judged on the focused frame's screen and pressed there", async () => {
+    await expect(drive(2).assess(enter)).rejects.toThrow("Web GUI used frame B");
+    await expect(drive(2).act(enter)).rejects.toThrow("Web GUI used frame B");
+    await expect(drive(1).assess(enter)).rejects.toThrow("Web GUI used frame A");
+    await expect(drive(1).act(enter)).rejects.toThrow("Web GUI used frame A");
+  });
+  test("with no frame reporting the focus, the first Web GUI frame is judged and acted on alike", async () => {
+    await expect(drive(undefined).assess(enter)).rejects.toThrow("Web GUI used frame A");
+    await expect(drive(undefined).act(enter)).rejects.toThrow("Web GUI used frame A");
+  });
+});
