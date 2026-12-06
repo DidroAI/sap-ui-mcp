@@ -141,6 +141,10 @@ describe("onlyColumns on a table control (live 2026-11-20, VA03 items)", () => {
     expect(onlyColumns(page(), ["txtVBAP-ARKTX"]).rows[0]?.text).toBe("  row 0: Description [col 4]=Jotachi SN4000");
     expect(onlyColumns(page(), ["Item", "Description"]).rows[0]?.text).toBe("  row 0: Item=10; Description [col 4]=Jotachi SN4000; Description [col 67]=Bulk");
   });
+  test("a column asked for with no value in a row is said empty, not left out", () => {
+    const p = { ...page(), rows: [{ n: 0, text: "  row 0: Item=10; Material=M-17" }] };
+    expect(onlyColumns(p, ["Item", "Order Quantity"]).rows[0]?.text).toBe('  row 0: Item=10; Order Quantity=""');
+  });
   test("no column of the table: said, with the columns it has", () => {
     // Every column, and a note with the columns it has (SAP-58: a read never fails on a column name).
     const none = onlyColumns(page(), ["VBELN"]);

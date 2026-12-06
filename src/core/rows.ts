@@ -206,6 +206,7 @@ export function onlyColumns(page: Page, cols: string[]): Page {
     // every row of a read by ids came back "(empty)" (live 2026-11-20, VA03 items).
     const legend = page.titles.find((t) => t.startsWith("  columns: ")) ?? "";
     const columns = [...legend.matchAll(/(?:^ {2}columns: |, )(\d+) ([^=]+?)=([^\s,;]+)/g)].map((m) => ({ index: Number(m[1]), title: (m[2] ?? "").toLowerCase(), id: m[3] ?? "" }));
+    const titleCase = new Map([...legend.matchAll(/(?:^ {2}columns: |, )(\d+) ([^=]+?)=/g)].map((m) => [Number(m[1]), m[2] ?? ""]));
     const { picked: byId, missing } = pickColumns(columns, want);
     const titleOf = (c: string) => (/^(.*?)(=| \[)/.exec(c)?.[1] ?? c).toLowerCase();
     const indexOf = (c: string) => /^[^=]*? \[col (\d+)\]=/.exec(c)?.[1];
@@ -225,7 +226,11 @@ export function onlyColumns(page: Page, cols: string[]): Page {
         const p = split(r.text);
         if (!p) return r;
         const cells = p.body.split("; ").filter(kept);
-        return { ...r, text: `${p.prefix}${cells.join("; ") || "(empty)"}` };
+        // A column asked for that has a cell in view but no value in this row: said empty, not left out. Left
+        // out, it read as not there, and the agent scrolled to it (FB50 Cost center, bench 2026-12-06).
+        const blank = byId.filter((b) => !cells.some((c) => titleOf(c) === b.title)).map((b) => `${titleCase.get(b.index) ?? b.title}=""`);
+        if (!cells.length) return { ...r, text: `${p.prefix}(empty)` };
+        return { ...r, text: `${p.prefix}${[...cells, ...blank].join("; ")}` };
       }),
     };
   }
