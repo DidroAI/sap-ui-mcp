@@ -242,8 +242,8 @@ class WebGuiDriver implements Driver {
           const seen = (r: Request) => {
             try {
               if (r.method() !== "POST" || !/\/batch\/json/.test(r.url()) || !fromWebGui(r)) return;
-              const body = r.postData();
-              if (body) cb(body);
+              // No body: the extension kept it back (it carried a password) or Chrome left it out. Still a step.
+              cb(r.postData() ?? "");
             } catch {
               // A request that cannot be read is not the person's step to record.
             }

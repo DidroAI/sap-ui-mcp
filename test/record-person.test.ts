@@ -162,7 +162,12 @@ function personSap() {
     await new Promise((r) => setTimeout(r, 10));
   };
   sap.driver = () => driver;
-  return { sap, driver, person, isBusy: () => busy() };
+  /** The page sends a request with no body (the extension keeps back one that carries a password). */
+  const noBody = async () => {
+    send?.("");
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  return { sap, driver, person, noBody, isBusy: () => busy() };
 }
 
 async function recorderIn() {
@@ -269,6 +274,19 @@ describe("a person recording", () => {
     const { test: t } = await recorder.stop();
     expect(t.steps.at(-1)?.after?.status).toEqual({ type: "E", text: "Token *** is not valid" });
     expect(await read("token.saptest.json")).not.toContain(token);
+  });
+
+  test("a post sent with no body (the extension kept back a password) is a step a replay stops at, not a step lost", async () => {
+    const { recorder, read } = await recorderIn();
+    const { sap, driver, person, noBody } = personSap();
+    await recorder.watch(driver, sap.info, "kept back", { busy: () => false });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    await noBody();
+    const { test: t } = await recorder.stop();
+    expect(t.steps).toHaveLength(2);
+    expect(t.steps[1]).toMatchObject({ unmapped: "a step whose content was kept back (it may hold a password)", observed: true });
+    expect(t.steps[1]?.action).toBeUndefined();
+    expect(await read("kept-back.saptest.json")).toContain("kept back");
   });
 
   test("a check or capture that would hold a typed secret is refused; one without it is kept", async () => {

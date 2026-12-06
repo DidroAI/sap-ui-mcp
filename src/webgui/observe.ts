@@ -58,6 +58,10 @@ export function postsOf(body: string | null | undefined): Post[] | undefined {
   }
 }
 
+/** A post whose content was kept back: the extension sends a post that carries a password with no body. */
+export const WITHHELD = "withheld/";
+const WITHHELD_TEXT = "a step whose content was kept back (it may hold a password)";
+
 const segmentOf = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 /** "type=node&node_key=0000000005" -> { type: "node", node_key: "0000000005" } */
 const params = (content: string | undefined): Record<string, string> => {
@@ -105,6 +109,10 @@ export function parseBatch(posts: Post[], checked: (id: string) => boolean | und
       continue;
     }
     const [, kind, num, id = ""] = m;
+    if (post === WITHHELD) {
+      out.actions.push({ unmapped: WITHHELD_TEXT });
+      continue;
+    }
     if (kind === "focus") {
       focus = id;
       continue;
@@ -292,7 +300,9 @@ export class PersonWatch {
 
   /** One request the page sent. */
   seen(body: string): void {
-    const sent = postsOf(body);
+    // A post sent with no body: its content was kept back (the extension does that for a password). It is a step all
+    // the same, and may have been the round trip itself (a password and Enter go in one post).
+    const sent = body ? postsOf(body) : [{ post: WITHHELD, get: "state/ur" }];
     if (!sent) return;
     const at = this.source.now?.() ?? new Date();
     if (this.busy()) {
