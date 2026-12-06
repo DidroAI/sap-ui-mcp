@@ -984,10 +984,29 @@ function atFocus(w: DiagWindow, e: DiagElement): boolean {
   return !!w.focus && w.focus.row === e.row && w.focus.col === e.col && (!w.focus.name || w.focus.name === e.name);
 }
 
+/**
+ * After an error SAP keeps every field closed but the one to correct, and puts the cursor there: when the target is
+ * the only field or table cell of the window that takes input, the cursor is in it. XD01's tax classification
+ * (MD-01, 2026-12-06): SAP put the cursor in its table, a subscreen that scrolls on its own; the mouse wheel that
+ * brings a cell on show then scrolled the table instead, which sent the screen to SAP, and the value was lost each
+ * time. Typed there with no click and no wheel.
+ */
+export function onlyOpen(s: DiagScreen, t: Extract<Target, { kind: "element" | "cell" }>): boolean {
+  if (s.message?.type !== "E") return false;
+  const w = active(s);
+  if (t.window.index !== w.index) return false;
+  const open = (e: DiagElement) => e.input && !e.hidden && e.kind !== "label" && e.kind !== "group";
+  const elements = w.elements.filter(open);
+  const cells = w.tables.flatMap((tb) => tb.rows.flatMap((r) => r.cells.filter((c) => c.input && !c.hidden).map((c) => ({ table: tb.name, index: r.index, column: c.column }))));
+  if (t.kind === "element") return cells.length === 0 && elements.length === 1 && elements[0] === t.element;
+  const only = cells[0];
+  return elements.length === 0 && cells.length === 1 && !!only && only.table === t.table && only.index === t.index && only.column === t.column;
+}
+
 /** Typing into the field the cursor is in: its text selected and replaced, no click. */
-function cursorPlan(what: string, value: string): Plan {
+function cursorPlan(what: string, value: string, below?: number): Plan {
   return {
-    steps: typeHere(value),
+    steps: typeHere(value, undefined, below),
     note: `typed into ${what}, where SAP put the cursor`,
     answer: "no",
   };
@@ -1719,8 +1738,12 @@ export class DiagDriver implements Driver {
         if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do)) throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? "")));
         // The field SAP put the cursor on, scrolled out of view by SAP's count (SAP GUI scrolls to the cursor, MD-01's country
         // after "Fill out all required entry fields"): typed where the cursor is, with no click, while nothing was input since.
-        const atCursor = action.do === "set" && target?.kind === "element" && target.element.scrolledOut && target.element.input && !this.inputSince(step0) && atFocus(active(s), target.element);
-        plan = atCursor ? cursorPlan(target.what, String(action.value ?? "")) : planPlain(s, action, target, g, local(named));
+        const atCursor =
+          action.do === "set" &&
+          !this.inputSince(step0) &&
+          ((target?.kind === "element" && target.element.scrolledOut && target.element.input && atFocus(active(s), target.element)) || ((target?.kind === "element" || target?.kind === "cell") && onlyOpen(s, target)));
+        // The caret must be in the screen area, below SAP GUI's toolbar: never in the command field, where Enter would run the text.
+        plan = atCursor ? cursorPlan(target.what, String(action.value ?? ""), g.at(active(s), 0, 0, 1)[1] - g.cells.y0) : planPlain(s, action, target, g, local(named));
         if (action.do === "set" && (target?.kind === "element" || target?.kind === "cell")) plan = { ...plan, note: this.keepTyped(target, String(action.value ?? ""), s) };
         // A box ticked without a function code stays in SAP GUI until the next Enter: kept like a typed value.
         if (action.do === "check" && plan.answer === "no" && plan.steps.length && (target?.kind === "element" || target?.kind === "cell")) this.keepTicked(target, s);
