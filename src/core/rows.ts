@@ -481,9 +481,15 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}`;
   const scrolledTo = restored ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : " the control is now scrolled there.";
   const moreTitles = titlesLeft ? ` ${titlesLeft} more title line${titlesLeft === 1 ? "" : "s"} (the list's header) come with "rows" from 0.` : "";
+  // The list read to its end, and its last lines hold nothing: said, with the number of the last line that does. Else
+  // "of 54" sent the agent after row 53, twice, on a list whose last line was row 52 (ME2L, bench 2026-12-06).
+  const ends = max >= 0 && max < count - 1 && to >= count - 1 && seen(count - 1);
+  const lastLine = ends ? ` Row ${max} is the list's last line with anything in it (SAP counts ${count} lines, blank ones included).` : "";
   const note = read0.length
-    ? `  (rows ${read0[0]} to ${read0[read0.length - 1]} of ${count};${scrolledTo}${left}${where}${moreTitles})`
-    : `  (no rows ${from} to ${to}: the list has ${count || "fewer"} lines)`;
+    ? `  (rows ${read0[0]} to ${read0[read0.length - 1]} of ${count};${scrolledTo}${left}${where}${moreTitles}${lastLine})`
+    : ends && from > max
+      ? `  (no rows ${from} to ${to}: row ${max} is the list's last line with anything in it; SAP counts ${count} lines, blank ones included)`
+      : `  (no rows ${from} to ${to}: the list has ${count || "fewer"} lines)`;
   // Rows the read skips past are said first: at the end of a long answer the agent did not see it (live 2026-11-23).
   const first = skipped ? [`  (${skipped.trim()})`] : [];
   return [...page.frame, page.head, ...first, ...page.titles, ...page.rows.map((r) => r.text), note].join("\n");
