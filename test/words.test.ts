@@ -182,6 +182,10 @@ describe("words: round 2 of the review of v0.6.1 (CW1)", () => {
 });
 
 describe("words: safe", () => {
+  test("No answers a popup only as the whole label: inside a text it is a prefix or a number", () => {
+    for (const t of ["No", "Nein", "Non", "no.", "No (F8)", "N&o"]) expect([t, safeWord("EN", t)]).toEqual([t, "no"]);
+    for (const t of ["Non-Validating Action", "Apply (Non-Validating)", "No Stock Transfer", "Doc. No. Ranges", "Nein, trotzdem buchen", "No (Create Order)"]) expect([t, safeWord("EN", t)]).toEqual([t, undefined]);
+  });
   test("what moves around or only shows, in four languages", () => {
     const cases: [string, string, string][] = [
       ["EN", "Back   (F3)", "back"],

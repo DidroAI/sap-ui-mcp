@@ -485,8 +485,13 @@ function cancelsDocument(t: string): boolean {
  * stands before them in a compound ("Positionsübersicht", "Ausgabevorschau").
  */
 const SAFE_COMPOUND_ENDS_DE = ["übersicht", "anzeige", "vorschau", "information", "informationen", "historie", "dokumentation", "hilfe"];
+/**
+ * "No" answers a popup only as the whole label, but for its key ("No (F8)") and punctuation: in a longer text it
+ * is a prefix or a number ("Non-Validating Action", "Doc. No. Ranges", "No Stock Transfer"), which says nothing safe.
+ */
+const answerOnly = (words: string[]) => new RegExp(`^(${words.map(escapeRe).join("|")})(?:\\s*[([](?:f\\d{1,2}|esc|shift\\s*\\+\\s*f\\d{1,2})[)\\]])?[\\s.!…]*$`, "iu");
 const SAFE_RE = [
-  ...SAFE_WORDS.map((row) => ({ means: row.means, re: wholeWords(Object.values(row.words).flat()) })),
+  ...SAFE_WORDS.map((row) => ({ means: row.means, re: row.means === "no" ? answerOnly(Object.values(row.words).flat()) : wholeWords(Object.values(row.words).flat()) })),
   { means: "show information", re: new RegExp(`(?<![\\p{L}\\p{N}])\\p{L}+(${SAFE_COMPOUND_ENDS_DE.join("|")})(?![\\p{L}\\p{N}])`, "iu") },
 ];
 
