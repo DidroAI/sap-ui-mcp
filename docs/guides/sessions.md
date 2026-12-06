@@ -38,8 +38,9 @@ and the [SDK](sdk-tests.md) (`connect({ session })`).
 | Fiori | not with `newSession`: open a second launchpad tab, or `sap_logon` with `newSession: true` | |
 | any registered system, with the extension | `sap_logon {"system":"S4H","newSession":true}` | a new window, logged on by the extension, even when the system is open already |
 
-`newSession` goes on its own in the call, with the source session and
-nothing else. The answer gives both ids, the source and the child, and
+`newSession` goes with the source session and, optionally, `actions`:
+they run in the new session once it is open, guarded as any batch
+(`{"newSession":"MMBE","actions":[{"do":"set",...}]}`). The answer gives both ids, the source and the child, and
 says whether it could identify the child; pass the child's id on each
 call for the new task. With `SAP_STRUCTURED=on`, `sessionOpen` holds
 `source`, `outcome` and `child`.

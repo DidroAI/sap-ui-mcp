@@ -366,6 +366,9 @@ change the tools or the view format.
   help's hit list. Elsewhere, such as SE38's "Copy Program" popup, it does
   the copy and is a write, on SAP GUI, Web GUI and DIAG. DIAG also holds back
   an Enter whose words act ("Print (Enter)"), as SAP GUI does.
+- `sap_act` with `newSession` and `actions`: the actions run in the new
+  session once it is open, guarded as any batch. The call was refused, and
+  the agent opened the session and acted in two calls.
 - Web GUI: `select` on a tab strip (`tabsTABSPR1`) with a tab's id or title
   as `value` selects that tab, judged as that tab. Without one it is refused
   with the strip's tabs; it answered "selected" and nothing changed. The

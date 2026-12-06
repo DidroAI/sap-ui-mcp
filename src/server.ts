@@ -849,6 +849,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return message.test(popupPart(view)) || view.split("\n").some(line => /^(?:(?:wnd\[0\]\/)?sbar\s+status|STATUS [IEWA]:)/i.test(line) && message.test(line));
   }
 
+  /** The session a "/o" opened, by the session it was sent from: newSession's actions run there (openRequestedSession). */
+  const openedFrom = new Map<string, string>();
+
   async function openSession(d: Driver, action: NormalizedAction, risk?: string): Promise<CallToolResult> {
     const source = d.info;
     const logon = desktopLogon(source);
@@ -902,6 +905,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             }
             const v = await driver.look({ compact: true });
             registry.active = child.id;
+            openedFrom.set(source.id, child.id);
             actShown.set(child.id, fingerprint(v));
             const msg = `${done}\nA new session opened (${child.where}); it is now the active one. To work in both, pass its id, session "${child.id}" for this one and "${source.id}" for the one before.${line}\n\n${views.present(child.id, v, true)}`;
             return withData(text(await said(driver, child.id, v, msg)), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, child: child.id, outcome: "opened" } })));
@@ -927,7 +931,19 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
   const changedTab = "The new tab's Web GUI origin or SAP logon changed. Verify its identity before continuing.";
 
-  async function openRequestedSession(ref: string | undefined, transaction: string): Promise<CallToolResult> {
+  /**
+   * After a new session opened: the actions sent with newSession, run in it as a batch (judged and guarded as any).
+   * The answer says which session it is, then what the batch answers.
+   */
+  async function thenActions(source: string, child: string, transaction: string, opened: CallToolResult, steps: unknown[], whole: boolean, call?: CallContext): Promise<CallToolResult> {
+    const b = await runBatch(child, steps, whole, call);
+    const head = `New session "${child}" opened at ${transaction}; the one before is "${source}". Pass the id on each call. The actions ran in the new session:`;
+    const body = b.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+    const sessionOpen = (opened.structuredContent as { sessionOpen?: unknown } | undefined)?.sessionOpen;
+    return { ...b, content: [{ type: "text", text: `${head}\n${body}` }], ...(b.structuredContent || sessionOpen ? { structuredContent: { ...b.structuredContent, ...(sessionOpen ? { sessionOpen } : {}) } } : {}) };
+  }
+
+  async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[], whole = false, call?: CallContext): Promise<CallToolResult> {
     const source = await registry.target(ref);
     if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
     if (source.surface === "webdynpro") return fail("A Web Dynpro tab runs one app and has no transactions: for a transaction, use a Web GUI or SAP GUI session (sap_sessions lists them).");
@@ -964,11 +980,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (currentTcode(current.info) !== transaction)
           return recover(`Could not verify ${transaction}.\n${body}\n`);
         registry.active = child;
-        return withData(text(`${ids} Opened ${transaction}. Pass the intended ID on each call.\n${body}`),
+        const opened = withData(text(`${ids} Opened ${transaction}. Pass the intended ID on each call.\n${body}`),
           data(() => ({ ...result.structuredContent, sessionOpen: { source: source.id, child, outcome: "opened" } })));
+        return steps ? thenActions(source.id, child, transaction, opened, steps, whole, call) : opened;
       }
     }
-    return withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
+    openedFrom.delete(source.id);
+    const r = withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
+    const child = openedFrom.get(source.id);
+    openedFrom.delete(source.id);
+    return steps && child && !r.isError ? thenActions(source.id, child, transaction, r, steps, whole, call) : r;
   }
 
   /**
@@ -1511,7 +1532,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           ...actionFields,
           do: actionFields.do.optional(),
           actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal or an unexpected screen, popup or SAP status. A step {"do":"look","id":...,"rows":...} reads as sap_look.`),
-          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon. Send on its own or with session, e.g. VA03."),
+          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon, e.g. VA03. With actions, they run in the new session."),
           session,
           full: z.boolean().optional().describe("Return the full screen. In a diff, ~ means changed, + added, - removed and = unchanged."),
         })
@@ -1526,8 +1547,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       answer(async () => {
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
         if (input.newSession !== undefined) {
-          if (Object.keys(input).some(k => !["newSession", "session", "full"].includes(k))) return fail("Send newSession on its own with an optional source session.");
-          return openRequestedSession(raw, input.newSession.toUpperCase());
+          const others = Object.keys(input).filter((k) => !["newSession", "session", "full", "actions"].includes(k) && (input as Record<string, unknown>)[k] !== undefined);
+          if (others.length || (actions !== undefined && !Array.isArray(actions)))
+            return fail(`${others.length ? others.map((k) => `"${k}"`).join(", ") : '"actions"'} beside newSession: put the actions in "actions", e.g. {"newSession":"${input.newSession}","actions":[{"do":"set","id":"<field>","value":"..."},{"do":"key","key":"Enter"}]}; they run in the new session. Nothing ran.`);
+          // A plain look adds nothing: the answer shows the new session's screen.
+          const steps = Array.isArray(actions) ? actions.filter((x) => !(x && typeof x === "object" && Object.keys(x).every((k) => k === "do") && (x as { do?: unknown }).do === "look")) : [];
+          return openRequestedSession(raw, input.newSession.toUpperCase(), steps.length ? steps : undefined, full === true, extra);
         }
         return act(raw, input, actions, action, full, extra);
       }).then(removedNotice),

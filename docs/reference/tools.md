@@ -180,7 +180,7 @@ The action's fields go at the top level of the call:
 | `to` | number or string | `scroll` |
 | `app` | string | `open` (Fiori, Web Dynpro) |
 | `timeout` | number | seconds the step may take, up to 600 (SAP GUI and Web GUI; default 180, and 60 with the network reader) |
-| `newSession` | transaction code | open another SAP GUI or Web GUI session of the source logon, e.g. `VA03`. Send separately from other actions. |
+| `newSession` | transaction code | open another SAP GUI or Web GUI session of the source logon, e.g. `VA03`. With `actions`, they run in the new session. |
 | `actions` | list of actions, at most 20 | several actions in one call, in place of `do` and its fields ([below](#several-actions-in-one-call)) |
 | `session` | string | the session; default the active one |
 | `full` | boolean | answer with the whole screen, not the changes |

@@ -901,6 +901,65 @@ describe("parallel sessions", () => {
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
   });
 
+  test("newSession with actions: the actions run in the new session, guarded there (bench INV-09: refused, a turn lost)", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "VA03" }, { view: "order A", openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, {
+        onAct: (a, s) => {
+          if (a.do === "okcode") s.info.transaction = "MMBE";
+          s.view = `stock ${String(a.value ?? a.do)}`;
+        },
+        assess: (a) => (a.do === "press" ? { risk: "commit", reason: "may write" } : { risk: "navigate", reason: "" }),
+      });
+      return { id: "child", verified: true };
+    } });
+    const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }, { do: "press", id: "btn[8]" }] });
+    expect(r.text).toContain('New session "child" opened at MMBE; the one before is "source".');
+    // The set ran in the new session; the press may write and writes are off: refused there, as in any batch.
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }, { do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }]);
+    expect(r.error).toBe(true);
+    expect((await call("sap_look", { session: "source" })).text).toContain("order A");
+  });
+
+  test("newSession with actions on SAP GUI: /o, then the actions in the new mode", async () => {
+    const source = "sapgui:/app/con[0]/ses[0]";
+    const child = "sapgui:/app/con[0]/ses[1]";
+    const surface = new FakeSurface("sapgui");
+    surface.add({ id: source, transaction: "SMEN" }, { onAct: () => {
+      surface.add({ id: child, transaction: "MMBE" }, { view: "stock list" });
+    } });
+    const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "off" }), structured: true });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = (await client.callTool({ name: "sap_act", arguments: { session: source, newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] } })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: unknown };
+      expect(result.content[0]?.text).toContain(`New session "${child}" opened at MMBE`);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({ sessionOpen: { source, child, outcome: "opened" } });
+      expect(surface.acts()).toEqual([{ do: "okcode", value: "/oMMBE" }, { do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("newSession with a plain look opens the session only; another key beside it gives the form to send", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (_, s) => { s.info.transaction = "MMBE"; } });
+      return { id: "child", verified: true };
+    } });
+    const bad = await call("sap_act", { session: "source", newSession: "MMBE", do: "set", id: "x", value: "1" });
+    expect(bad.error).toBe(true);
+    expect(bad.text).toContain('beside newSession: put the actions in "actions", e.g. {"newSession":"MMBE","actions":[');
+    expect(surface.acts()).toEqual([]);
+    const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "look" }] });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain('New session: "child"');
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }]);
+  });
+
   test("a tab awaiting sign-in can be recovered by ID without sending the transaction", async () => {
     const surface = new FakeSurface("webgui");
     surface.add({ id: "source" }, { openWebGuiTab: async () => ({ id: "child", verified: false }) });
