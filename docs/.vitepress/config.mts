@@ -113,6 +113,7 @@ export default defineConfig({
           { text: "CLI for coding agents", link: "/guides/cli-for-agents" },
           { text: "Several sessions at once", link: "/guides/sessions" },
           { text: "Recording and replay", link: "/guides/record-replay" },
+          { text: "Record a person", link: "/guides/record-a-person" },
           { text: "Writing tests with the SDK", link: "/guides/sdk-tests" },
           { text: "Coming from Playwright", link: "/guides/from-playwright" },
           { text: "Reusable workflows", link: "/guides/workflows" },

@@ -20,6 +20,9 @@ agent run ──record──▶ <name>.saptest.json ──replay──▶ pass /
                                            Playwright spec · Gherkin feature
 ```
 
+To record what a person does by hand in Web GUI instead of an agent:
+[Record a person](record-a-person.md).
+
 Record and replay have been run against real systems on Web GUI and on
 SAP GUI for Windows, by scripting and by the [network
 reader](network-reader.md#record-and-replay). On Fiori they are
@@ -259,6 +262,11 @@ text (labels, notes, typed values) becomes part of them: export only
 recordings you trust, and read the script before you run it. `sap-ts`
 code and `replay` go through the guard.
 :::
+
+A secret variable (a password, never in the file) is read from
+`SAP_VAR_<NAME>` by the exports that run (`/name:` for VBS), which stop
+when it is not given. A [person recording](record-a-person.md) with an
+`unmapped` step is refused: the export would skip that step.
 
 ### Tidy code from a recording
 

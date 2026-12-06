@@ -241,7 +241,7 @@ describe("sap_record", () => {
 
   test("each action that works is a step, with the control, the screens and the status bar", async () => {
     const { test: t, stop } = await recordCreateAndDisplay();
-    expect(t.recorded).toEqual({ at: "2026-01-02T03:04:05.000Z", by: "test", surface: "webgui", system: "ABA", client: "800" });
+    expect(t.recorded).toEqual({ at: "2026-01-02T03:04:05.000Z", by: "test", surface: "webgui", system: "ABA", client: "800", actor: "agent" });
     expect(t.steps.length).toBe(9);
     expect(t.steps[1]).toMatchObject({
       action: { do: "set", id: "ctxtZORD-KUNNR", value: "${customer}" },

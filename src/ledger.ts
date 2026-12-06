@@ -13,6 +13,9 @@
  * read, which every caller makes right after acting: the ledger reads nothing
  * from SAP itself.
  *
+ * Steps a person did while a person recording ran (record/recorder.ts
+ * `watch`) are written with via "person" (`observed`).
+ *
  * Local only, never sent anywhere. It holds typed values, as a recording
  * does, but never a secret (`mask`): a value typed into a field whose name
  * looks secret, refused as a password field, or refused before the driver
@@ -32,7 +35,8 @@ import { isCommandField } from "./core/guard.js";
 import type { Action, Assessment, Driver, SessionInfo } from "./core/types.js";
 import { parseScreen } from "./record/screen.js";
 
-export type LedgerVia = "mcp" | "replay" | "sdk";
+/** "person": a step a person did while a person recording ran (record/recorder.ts `watch`). */
+export type LedgerVia = "mcp" | "replay" | "sdk" | "person";
 
 export interface LedgerEntry {
   at: string;
@@ -84,7 +88,7 @@ export interface MaskOptions {
 }
 
 /** A field name that looks like it holds a secret ("pwd" also covers SAP GUI's password ids). */
-const SECRET_NAME = /passw(?:or)?d|passwort|pwd|kennwort|secret|token|api[-_ ]?key|credential/i;
+export const SECRET_NAME = /passw(?:or)?d|passwort|pwd|kennwort|secret|token|api[-_ ]?key|credential/i;
 const TARGETS = ["id", "col", "label", "name", "field"];
 const HIDDEN = "***";
 
@@ -179,12 +183,13 @@ export class Ledger {
     return join(this.dir, `${at.toISOString().slice(0, 10)}.jsonl`);
   }
 
-  write(e: Omit<LedgerEntry, "at" | "via" | "agent">, blind = false): void {
+  write(e: Omit<LedgerEntry, "at" | "via" | "agent">, blind = false, via: LedgerVia = this.via): void {
     const at = this.now();
-    const agent = this.agent?.();
+    // A person's step is no agent's.
+    const agent = via === "person" ? undefined : this.agent?.();
     // Masked whole, then cut. A value hidden for its field stays hidden in later entries (DIAG's next note, a status bar).
     const learn = (v: string) => void (this.secrets.includes(v) || this.secrets.push(v));
-    const entry: LedgerEntry = { at: at.toISOString(), via: this.via, ...(agent ? { agent } : {}), ...cutEntry(mask(e, this.env, this.secrets, { blind, learn })) };
+    const entry: LedgerEntry = { at: at.toISOString(), via, ...(agent ? { agent } : {}), ...cutEntry(mask(e, this.env, this.secrets, { blind, learn })) };
     try {
       // Owner only, as the other local state: it holds typed values, the SAP user and system.
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -193,6 +198,11 @@ export class Ledger {
       if (!this.warned) process.stderr.write(`sap-ui-automation: the ledger could not be written to ${this.dir}: ${(err as Error).message}. Set SAP_LEDGER_DIR to a folder you can write, or SAP_LEDGER=off.\n`);
       this.warned = true;
     }
+  }
+
+  /** A step a person did in this session while a person recording ran: written with via "person". */
+  observed(info: SessionInfo, action: Action, risk: string | undefined, status: { type?: string | undefined; text: string } | undefined, ms: number | undefined): void {
+    this.write({ outcome: "ran", ...where(info), action: actionOf(action), ...(risk ? { risk } : {}), ...(status?.text ? { status: { ...(status.type ? { type: status.type } : {}), text: status.text } } : {}), ...(ms !== undefined ? { ms } : {}) }, false, "person");
   }
 
   /** An action the guard refused on this session. Without `risk` the driver never rated it: its target is not known, and a typed value is "***" (`blind`). */

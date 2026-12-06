@@ -20,7 +20,7 @@
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { commandFieldRefusal, decide, leavesTransaction, type Policy, sessionRefusal, systemAllowed } from "../core/guard.js";
-import { refusedOn } from "../ledger.js";
+import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
 import { vkeyNumber } from "../sapgui/keys.js";
@@ -328,11 +328,18 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     if (missed.length) result.notCaptured = missed;
     result.passed = !aborted && result.steps.length === test.steps.length - (from - 1) && result.steps.every((s) => s.outcome === "pass");
     result.ms = Date.now() - t0;
-    return result;
+    // A secret given to the run (a password) is never in what it answers: not in the steps, the variables or a report.
+    const secret = (k: string) => test.variables[k]?.secret === true || SECRET_NAME.test(k);
+    const shown = hideSecrets(result, Object.entries(vars).filter(([k]) => secret(k)).map(([, v]) => v));
+    shown.variables = Object.fromEntries(Object.entries(shown.variables).map(([k, v]) => [k, secret(k) && v !== "" ? "***" : v]));
+    // The real values, for the next file of a replayAll: only what is answered is masked.
+    realVariables.set(shown, { ...vars });
+    return shown;
   };
   const unknown = Object.keys(options.variables ?? {}).filter((k) => !(k in test.variables));
   if (unknown.length) return finish(`the test has no variable ${unknown.map((k) => `\${${k}}`).join(", ")} (it has: ${Object.keys(test.variables).join(", ") || "none"})`);
-  const missing = inputsOf(test).filter((k) => vars[k] === undefined);
+  // A secret (a password typed in a person recording) is never in the file: the run must give it.
+  const missing = inputsOf(test).filter((k) => vars[k] === undefined || (test.variables[k]?.secret === true && given[k] === undefined));
   if (missing.length) return finish(`no value for ${missing.map((k) => `\${${k}}`).join(", ")}`);
   if (!test.steps.length) return finish("the recording has no steps");
   if (options.repair && options.from === undefined) return finish('a repair needs "from", the step it is for');
@@ -428,6 +435,11 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         }
         r.repair.outcome = "failed";
         runs = repair.place === "before";
+      }
+      // A person did something here that this version cannot turn into an action: never skipped silently.
+      if (step.unmapped && !step.action) {
+        r.failures.push(`step ${i + 1} was recorded from what Web GUI sent (${step.unmapped}), which this version cannot replay. Do that part by hand and run the replay again from the next step ("from"), or record it again without it`);
+        throw undefined;
       }
       if (step.action) {
         let action = actionWith(step.action, vars);
@@ -588,7 +600,7 @@ export async function replayAll(driver: Driver, policy: Policy, tests: SapTest[]
     const r = await replay(driver, policy, t, { ...options, variables: mine });
     out.push(r);
     if (!r.passed) break;
-    carried = { ...carried, ...r.variables };
+    carried = { ...carried, ...(realVariables.get(r) ?? r.variables) };
   }
   return out;
 }
@@ -602,6 +614,25 @@ export function slowerNote(actMs: number | undefined, recordedMs: number | undef
   if (actMs === undefined || recordedMs === undefined) return undefined;
   if (actMs <= recordedMs * SLOWER_FACTOR || actMs - recordedMs <= SLOWER_MS) return undefined;
   return `the action took ${duration(actMs)}, ${(actMs / Math.max(recordedMs, 1)).toFixed(1)}x the ${duration(recordedMs)} recorded`;
+}
+
+/** The variables of a replay's answer before its secrets were masked (`replay` finish): what `replayAll` carries on. */
+const realVariables = new WeakMap<ReplayResult, Record<string, string>>();
+
+/**
+ * A copy of `x` with each of `secrets` in its strings replaced by ***. As the ledger's mask: a secret shorter than
+ * 3 characters is not looked for, or every "80" in the answer would go.
+ */
+export function hideSecrets<T>(x: T, secrets: string[]): T {
+  const values = [...new Set(secrets.filter((v) => v.length >= 3))].sort((a, b) => b.length - a.length);
+  if (!values.length) return x;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") return values.reduce((s, secret) => s.split(secret).join("***"), v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, walk(e)]));
+    return v;
+  };
+  return walk(x) as T;
 }
 
 export function resultText(r: ReplayResult): string {

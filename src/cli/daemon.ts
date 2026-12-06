@@ -11,7 +11,8 @@
  *
  * One daemon per user and working directory, or per SAP_CLI_SESSION when
  * that is set. It starts on the first call, with that call's environment,
- * and exits after SAP_CLI_IDLE minutes without a call (default 30).
+ * and exits after SAP_CLI_IDLE minutes without a call (default 30), but not
+ * while a person recording runs (`record start --person`).
  */
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -209,7 +210,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const systems = extensionMode(o.env) ? (await import("../browser/extension/index.js")).systemsAccess : undefined;
   // SAP_CHROME_INSPECT, as in the MCP server: the user can log on in a headless SAP window while the daemon runs.
   wantInspect();
-  const { server, registry } = createServer({
+  const { server, registry, recorder } = createServer({
     policy: policyFromEnv(o.env),
     surfaces: o.surfaces,
     view: viewModeFromEnv(o.env),
@@ -249,7 +250,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
 
   const armIdle = () => {
     if (idle) clearTimeout(idle);
-    idle = setTimeout(() => void close(), o.idleMs);
+    // A person recording holds the daemon: the person may work for longer than the idle time without a call.
+    idle = setTimeout(() => (recorder.watching ? armIdle() : void close()), o.idleMs);
     idle.unref?.();
   };
 
@@ -369,6 +371,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
       for (const s of sockets) s.destroy();
       // A call still running ends first: its answer is lost, but SAP is not left halfway.
       await chain.catch(() => {});
+      // A recording still on is saved as it is, marked incomplete.
+      await recorder.close().catch(() => {});
       await client.close().catch(() => {});
       await registry.closeAll().catch(() => {});
       try {

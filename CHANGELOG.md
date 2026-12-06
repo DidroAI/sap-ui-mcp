@@ -21,6 +21,27 @@ change the tools or the view format.
 
 ### Added
 
+- Record a person in Web GUI. `sap-ui-automation record start --person
+  [name]`, or `sap_record {"op":"watch"}`, records what the user does by
+  hand in the Web GUI tab until `record stop`: the same `.saptest.json` an
+  agent's recording gives, with `recorded.actor: "person"` and each step
+  `observed`. The server reads the requests the page sends SAP; it adds
+  nothing to the page. Values SAP filled in on a transaction's first screen
+  become `set` steps marked `prefilled`. A password, or a field whose name
+  looks secret, becomes a variable with no value that a replay asks for
+  (in an agent's recording too); where SAP repeats it (status bar, trace
+  screen) the file has `***`, and a replay shows its value as `***`
+  (3 characters or longer in other text, as the ledger) while each file of
+  a multi-file replay gets the real value. Exports read a secret from
+  `SAP_VAR_<NAME>` and stop without it. A step the server cannot map yet is kept
+  as `unmapped`: a replay stops there and an export refuses the recording.
+  You or the agent can start and stop the recording. A `sap_look` at one
+  control (it may scroll) counts as the agent acting, not as the person. The ledger lists the steps with
+  `via: "person"`. The CLI's daemon does
+  not stop on idle while a recording runs; a server that ends mid-recording
+  marks the file `incomplete`. Agent recordings now say `actor: "agent"`.
+  Checked live on ECC and S/4HANA Web GUI: VA03 by keyboard and mouse,
+  replayed with `SAP_WRITE=off`. Fiori and SAP GUI for Windows: not yet.
 - `sap-ui-automation import <file.vbs>`: a script from SAP GUI's own
   recorder becomes a recorded test (`recorded.actor: "person"`) that
   `replay` runs through the guard. A line it cannot map stops the import

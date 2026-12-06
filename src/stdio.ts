@@ -21,7 +21,7 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
   const surfaces = surfacesFromEnv(env);
   // SAP_CHROME_INSPECT: while the server runs, the user can log on in a headless SAP window through chrome://inspect.
   wantInspect();
-  const { server, registry } = createServer({
+  const { server, registry, recorder } = createServer({
     policy: policyFromEnv(env),
     surfaces,
     view: viewModeFromEnv(env),
@@ -35,6 +35,8 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
   const close = () =>
     (closing ??= (async () => {
       const work = (async () => {
+        // A recording still on is saved as it is, marked incomplete.
+        await recorder.close().catch(() => {});
         await registry.closeAll().catch(() => {});
         await disconnectChrome().catch(() => {});
         await Promise.allSettled(surfaces.map((s) => s.close?.()));

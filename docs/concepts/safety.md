@@ -304,6 +304,8 @@ in a local file: when, which agent (the MCP client's name) or `replay` or
 `sdk`, the system, client, user and transaction, the action as sent, the
 guard's rating, and SAP's status bar after it ("Standard Order 12345 has
 been saved"). Agents, replays, workflows and SDK scripts all write to it.
+Steps a person did while a [person recording](../guides/record-a-person.md)
+ran are written too, with `person` in place of the agent.
 
 With `SAP_WRITE=off`, the refused writes are the ones left for you: the
 agent prepares the screen, you press Save. The ledger shows what it

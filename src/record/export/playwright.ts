@@ -20,7 +20,7 @@
  */
 import { literal as q, templateSafe } from "../../sdk/code.js";
 import type { Capture, Check, SapTest, Step } from "../format.js";
-import { doing, human, oneLine } from "./words.js";
+import { doing, envName, human, oneLine, refuseUnmapped } from "./words.js";
 
 export interface PlaywrightOptions {
   flavor?: "playwright" | "playwright-sap";
@@ -249,6 +249,7 @@ function captureLines(c: Capture, fiori: boolean): string[] {
 }
 
 export function exportPlaywright(test: SapTest, options: PlaywrightOptions = {}): string {
+  refuseUnmapped(test);
   const fiori = test.recorded.surface === "fiori";
   const psap = options.flavor === "playwright-sap";
   const vars = Object.entries(test.variables);
@@ -260,7 +261,7 @@ export function exportPlaywright(test: SapTest, options: PlaywrightOptions = {})
     `import { expect, type Locator, type Page, test } from "${psap ? "playwright-sap" : "@playwright/test"}";`,
     "",
     "// Test data: the defaults are the recorded values.",
-    `const vars: Record<string, string> = {${vars.map(([k, v]) => `\n  ${k}: process.env.SAP_VAR_${k.toUpperCase()} ?? ${q(v.value)},${v.description ? ` // ${oneLine(v.description)}` : ""}`).join("")}${vars.length ? "\n" : ""}};`,
+    `const vars: Record<string, string> = {${vars.map(([k, v]) => `\n  ${k}: process.env.${envName(k)} ?? ${q(v.value)},${v.description ? ` // ${oneLine(v.description)}` : ""}`).join("")}${vars.length ? "\n" : ""}};`,
     fiori ? HELPERS_FIORI : `${psap ? SID_PSAP : SID_PLAIN}${HELPERS_WEBGUI}
 /** The value of a field: an input's value, or the text of a read-only one. */
 async function value(field: Locator): Promise<string> {
@@ -269,6 +270,8 @@ async function value(field: Locator): Promise<string> {
 `,
     ...(fiori ? [] : ["// Log off, so the run leaves no session open on the SAP system.", "test.afterEach(async ({ page }) => {", '  if (await page.locator("#ToolbarOkCode").isVisible().catch(() => false)) await okcode(page, "/nex").catch(() => {});', "});", ""]),
     `test(${q(test.name)}, async ({ page }) => {`,
+    // A secret is never in the recording: without it, the test would type "".
+    ...vars.filter(([, v]) => v.secret).map(([k]) => `  if (!vars.${k}) throw new Error(${q(`Set ${envName(k)}: the recording never keeps a secret.`)});`),
     "  await logon(page);",
   ];
   const first = test.steps[0]?.action;

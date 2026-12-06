@@ -21,9 +21,14 @@ export interface Turn {
 
 export class SessionQueue {
   private tails = new Map<string, { done: Promise<void>; label: string }>();
+  /** The call running on each key, and whether it only reads. */
+  private running = new Map<string, { reads: boolean }>();
 
-  /** Runs `f` once every call queued before it on `key` has ended (answered or failed). */
-  async run<T>(key: string, label: string, f: (turn: Turn) => Promise<T>): Promise<T> {
+  /**
+   * Runs `f` once every call queued before it on `key` has ended (answered or failed). `reads`: the call
+   * only reads the session (a look at the whole screen, a screenshot) and sends SAP nothing.
+   */
+  async run<T>(key: string, label: string, f: (turn: Turn) => Promise<T>, options: { reads?: boolean } = {}): Promise<T> {
     const before = this.tails.get(key);
     let release!: () => void;
     const mine = new Promise<void>((resolve) => {
@@ -34,10 +39,13 @@ export class SessionQueue {
     const t0 = Date.now();
     if (before) await before.done;
     const pending: Promise<unknown>[] = [];
+    const me = { reads: options.reads === true };
+    this.running.set(key, me);
     try {
       return await f({ holdUntil: operation => { pending.push(operation); }, waited: Date.now() - t0, after: before?.label });
     } finally {
       const finish = () => {
+        if (this.running.get(key) === me) this.running.delete(key);
         release();
         if (this.tails.get(key) === tail) this.tails.delete(key);
       };
@@ -49,6 +57,12 @@ export class SessionQueue {
   /** Is a call running or waiting on `key`? */
   busy(key: string): boolean {
     return this.tails.has(key);
+  }
+
+  /** Is a call that may send SAP something running on `key` now? Reads and calls still waiting are not. */
+  acting(key: string): boolean {
+    const r = this.running.get(key);
+    return !!r && !r.reads;
   }
 }
 
