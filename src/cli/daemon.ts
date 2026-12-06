@@ -166,6 +166,8 @@ export interface DaemonStatus {
 export interface DaemonOptions {
   /** The local ledger of actions (src/ledger.ts); the CLI passes ledgerFromEnv. Default: none. */
   ledger?: Ledger | undefined;
+  /** The state folder for replay receipts (record/receipts.ts); the CLI passes stateHome. Default: none. */
+  state?: string | undefined;
   address: DaemonAddress;
   /** The environment of the call that started it: its SAP_* settings are the daemon's for its whole life. */
   env: Env;
@@ -219,6 +221,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     logon: headlessLogon(o.env),
     headless: sapWindowHeadless(o.env),
     ledger: o.ledger,
+    state: o.state,
     // Each screen goes to a file the agent opens when it needs it: whole, never "as listed before".
     hints: false,
   });

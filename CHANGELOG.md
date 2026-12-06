@@ -21,6 +21,24 @@ change the tools or the view format.
 
 ### Added
 
+- `sap-ui-automation library [--open] [--dir <folder>]`: one local HTML
+  page that lists the recordings and workflows in `SAP_RECORD_DIR`. For
+  each: whether a person or an agent did the steps (unknown for older
+  files and for workflows), when, system, client and transactions, steps,
+  whether it writes (`wrote` when a person's step saved, `may write` when
+  a step is rated `commit` or the code calls a save; a workflow is never
+  `reads only`, only `writes: unknown`), and its last replay or
+  `sap_workflow_run`. Each entry links to its trace page and gives its
+  replay and export commands to copy; on Windows only when the path can be
+  quoted safely for both cmd and PowerShell. The page goes to your
+  local state folder, never into the recordings folder; it follows no
+  link, loads nothing from the network and shows every text from a file as
+  text.
+- `replay` and `sap_replay` save a small receipt per recording in the
+  local state folder: passed or failed, when, the system, the surface,
+  `SAP_WRITE`, and how many steps passed. A later failure keeps the time of
+  the last pass. Nothing else from the run is kept. A run asked to resume
+  (`from`) or to repair saves none, even when it stops before a step.
 - Record a person in Web GUI. `sap-ui-automation record start --person
   [name]`, or `sap_record {"op":"watch"}`, records what the user does by
   hand in the Web GUI tab until `record stop`: the same `.saptest.json` an

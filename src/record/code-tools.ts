@@ -290,6 +290,16 @@ async function readReceipt(file: string) {
   return raw === undefined ? undefined : receiptSchema.parse(JSON.parse(raw));
 }
 
+/**
+ * The last sap_workflow_run of a saved workflow, from its receipt in `.workflows/` beside it; undefined when it has
+ * none or it cannot be read. A linked `.workflows` folder is not read.
+ */
+export async function workflowResult(path: string, source: string): Promise<z.infer<typeof receiptSchema> | undefined> {
+  const state = await lstat(join(dirname(path), ".workflows")).catch(() => undefined);
+  if (!state?.isDirectory()) return undefined;
+  return readReceipt(workflowRevisionPath(path, source) + ".status.json").catch(() => undefined);
+}
+
 // ---- tools ------------------------------------------------------------------------
 
 const DESCRIPTION_RISK =

@@ -3,7 +3,7 @@ import { disconnectChrome, extensionMode, headlessLogon, sapWindowHeadless, want
 import { CONFIRM_REMOVED, policyFromEnv } from "./core/guard.js";
 import { viewModeFromEnv } from "./core/views.js";
 import { createServer, SERVER_NAME } from "./server.js";
-import { ledgerFromEnv } from "./ledger.js";
+import { ledgerFromEnv, stateHome } from "./ledger.js";
 import { surfacesFromEnv } from "./surfaces.js";
 
 /**
@@ -29,6 +29,7 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
     logon: headlessLogon(env),
     headless: sapWindowHeadless(env),
     ledger: ledgerFromEnv("mcp", env),
+    state: stateHome(env),
   });
   // Runs once, and gives up after 3 s: a host that hangs never keeps the server alive.
   let closing: Promise<void> | undefined;
