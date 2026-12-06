@@ -72,10 +72,13 @@ export function goOnText(n: number): string {
 }
 
 /** Runs a call in the session's turn (server.ts): one call at a time per session. */
-export type Serial = (ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>) => Promise<CallToolResult>;
+/** Runs `f` in the session's turn (server.ts `serial`). `reads`: the call only reads the session. */
+export type Serial = (ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>, options?: { reads?: boolean }) => Promise<CallToolResult>;
 const direct: Serial = (ref, _label, f) => f(ref);
+/** These ops only read the session. */
+const READS = { reads: true };
 
-export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, busy: (session: string) => boolean = () => false): void {
+export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false): void {
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
   /** The name of the last recording stopped in this server, for export and replay without a name. */
@@ -140,15 +143,15 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               return serial(a.session, "sap_record start", async (at) => {
                 const { driver, info } = await registry.session(at);
                 return text(await recorder.start(driver, info, name, a.description, a.replace === true));
-              });
+              }, READS);
             }
             case "watch": {
               const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 13);
               const name = a.name ?? `person ${stamp}`;
               return serial(a.session, "sap_record watch", async (at) => {
                 const { driver, info } = await registry.session(at);
-                return text(await recorder.watch(driver, info, name, { busy: () => busy(info.id), description: a.description, replace: a.replace === true }));
-              });
+                return text(await recorder.watch(driver, info, name, { busy: () => acting(info.id), description: a.description, replace: a.replace === true }));
+              }, READS);
             }
             case "stop": {
               const r = await recorder.stop();
@@ -185,12 +188,12 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
             case "assert": {
               if (!a.check) return fail('assert needs "check": status, field, title, transaction or text.');
               const check = a.check;
-              return serial(a.session, "sap_record assert", async (at) => text(await recorder.assert(await registry.driver(at), { check, id: a.id, equals: a.equals, contains: a.contains, matches: a.matches })));
+              return serial(a.session, "sap_record assert", async (at) => text(await recorder.assert(await registry.driver(at), { check, id: a.id, equals: a.equals, contains: a.contains, matches: a.matches })), READS);
             }
             case "capture": {
               if (!a.name || !a.from) return fail('capture needs "name" and "from": status, field or title.');
               const [name, from] = [a.name, a.from];
-              return serial(a.session, "sap_record capture", async (at) => text(await recorder.capture(await registry.driver(at), { name, from, id: a.id, pattern: a.pattern })));
+              return serial(a.session, "sap_record capture", async (at) => text(await recorder.capture(await registry.driver(at), { name, from, id: a.id, pattern: a.pattern })), READS);
             }
             case "variable": {
               if (!a.name || a.value === undefined) return fail('variable needs "name" and "value".');

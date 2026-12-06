@@ -229,6 +229,9 @@ function checkedIn(view: string, id: string): boolean | undefined {
  * a step becomes steps: the values sent before it, then what triggered it.
  * Requests sent while the server acts on the session (`busy`) are the
  * server's own: not recorded here, and the screen is read again after them.
+ * A read (a look) sends nothing: `busy` is false then. A value the server
+ * typed (`typed`) goes out later, with the next round trip: it is dropped
+ * there, not recorded as the person's.
  */
 export class PersonWatch {
   private last = "";
@@ -238,6 +241,8 @@ export class PersonWatch {
   /** The screen in `last` is a transaction's first, right after an okcode. */
   private first = false;
   private off: (() => void) | undefined;
+  /** Values the server typed that Web GUI has not sent yet, by field id. */
+  private serverValues = new Map<string, string>();
 
   constructor(
     private readonly source: WatchSource,
@@ -259,27 +264,58 @@ export class PersonWatch {
     this.off = this.source.requests((body) => this.seen(body));
   }
 
+  /**
+   * The server typed into a field (sap_act set or combo). Web GUI sends the value when the focus leaves the
+   * field or with the next round trip, often after the server's turn: then it is not the person's.
+   */
+  typed(action: Action): void {
+    const id = typeof action.id === "string" ? action.id : "";
+    const value = action.do === "set" ? action.value : action.do === "combo" ? action.key : undefined;
+    if (id && typeof value === "string") this.serverValues.set(id, value);
+  }
+
+  /** The server's key for a field id: its id may be short (ctxtVBAK-BSTKD) or full (wnd[0]/usr/ctxtVBAK-BSTKD). */
+  private serverKey(id: string): string | undefined {
+    return [...this.serverValues.keys()].find((k) => k === id || id.endsWith(`/${k}`));
+  }
+
+  /** Is this entry the value the server typed, not yet sent? A field the person changed since is theirs. */
+  private fromServer(p: Post): boolean {
+    const m = /^value\/(.*)$/.exec(typeof p.post === "string" ? p.post : "");
+    if (!m) return false;
+    const key = this.serverKey(m[1] ?? "");
+    if (key === undefined) return false;
+    const same = (this.serverValues.get(key) ?? "").trim().toUpperCase() === (p.content ?? "").trim().toUpperCase();
+    if (!same) this.serverValues.delete(key);
+    return same;
+  }
+
   /** One request the page sent. */
   seen(body: string): void {
-    const posts = postsOf(body);
-    if (!posts) return;
+    const sent = postsOf(body);
+    if (!sent) return;
     const at = this.source.now?.() ?? new Date();
     if (this.busy()) {
-      // The server's own step: the screen it leads to is the next "before".
+      // The server's own step: the screen it leads to is the next "before". The values it typed went with it.
       this.pending = [];
       this.first = false;
+      this.serverValues.clear();
       this.chain = this.chain.then(() => this.refresh()).catch(() => {});
       return;
     }
+    const posts = sent.filter((p) => !this.fromServer(p));
     const asksScreen = posts.some((p) => p.get === "state/ur");
     if (!asksScreen) {
       // Sent ahead: kept for the step it belongs to.
       this.pending.push(...posts.filter((p) => typeof p.post === "string" && (/^value\//.test(p.post) || /^action\/4\//.test(p.post) || p.logic !== "ignore")));
       return;
     }
+    // A round trip: every value typed before it went with it.
+    const typedIds = new Set(this.serverValues.keys());
+    this.serverValues.clear();
     const all = [...this.pending, ...posts];
     this.pending = [];
-    this.chain = this.chain.then(() => this.round(all, at)).catch(() => {});
+    this.chain = this.chain.then(() => this.round(all, at, typedIds)).catch(() => {});
   }
 
   private async refresh(): Promise<void> {
@@ -289,7 +325,8 @@ export class PersonWatch {
     this.last = await this.read().catch(() => this.last);
   }
 
-  private async round(posts: Post[], at: Date): Promise<void> {
+  /** `typedIds`: fields the server typed into, whose value is its step, not one SAP filled in. */
+  private async round(posts: Post[], at: Date, typedIds: Set<string> = new Set()): Promise<void> {
     const t0 = Date.now();
     const before = this.last;
     const seen = parseBatch(posts, (id) => checkedIn(before, id));
@@ -301,7 +338,8 @@ export class PersonWatch {
     // A transaction's first screen: the values SAP filled in that the person left as they were.
     if (this.first) {
       const posted = new Set(seen.posted);
-      for (const f of filledFields(before)) if (!posted.has(f.id)) steps.push({ action: { do: "set", id: f.id, value: f.value }, before, after: before, risk: this.rate({ do: "set", id: f.id, value: f.value }, before), at, prefilled: true });
+      const typed = (id: string) => [...typedIds].some((k) => k === id || id.endsWith(`/${k}`));
+      for (const f of filledFields(before)) if (!posted.has(f.id) && !typed(f.id)) steps.push({ action: { do: "set", id: f.id, value: f.value }, before, after: before, risk: this.rate({ do: "set", id: f.id, value: f.value }, before), at, prefilled: true });
     }
     this.first = seen.okcode;
     seen.actions.forEach((x, n) => {

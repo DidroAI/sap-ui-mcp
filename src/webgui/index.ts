@@ -12,7 +12,7 @@ import { chromeAttached, chromeDoctor, chromeTabs, extensionMode, targetOf, type
 import { isWebguiUrl, tabWhere, WEBGUI_PATH } from "../browser/classify.js";
 import { screenshotTab, within } from "../browser/tab.js";
 import { compact } from "../core/compact.js";
-import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type SessionInfo, type Surface } from "../core/types.js";
+import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
 import { assessAction } from "./assess.js";
 import { PersonWatch } from "./observe.js";
 import { extractFacts, type PageFacts } from "./page.js";
@@ -229,7 +229,7 @@ class WebGuiDriver implements Driver {
   }
 
   /** What a person does in this tab, from the requests it sends SAP (observe.ts). */
-  async watchPerson(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<{ stop(): Promise<void> }> {
+  async watchPerson(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
     const session = sessionOf(this.frame);
     const page = this.page;
     // The logon language: the guard's words count only in a language it covers.

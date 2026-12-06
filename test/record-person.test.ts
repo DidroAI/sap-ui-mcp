@@ -18,7 +18,9 @@ import type { Action, Assessment, Driver, ObservedStep, SessionInfo, Surface } f
 import { Ledger, type LedgerEntry } from "../src/ledger.js";
 import { FORMAT, parseTest, type SapTest } from "../src/record/format.js";
 import { Recorder, recorderOptionsFromEnv } from "../src/record/recorder.js";
-import { replay } from "../src/record/replay.js";
+import { junit, replay, resultText } from "../src/record/replay.js";
+import { SessionQueue } from "../src/core/queue.js";
+import { normalizeAction } from "../src/core/action.js";
 import { createServer } from "../src/server.js";
 import { filledFields, parseBatch, PersonWatch, type Post, postsOf } from "../src/webgui/observe.js";
 import { FakeSap } from "./record-fakes.js";
@@ -309,6 +311,53 @@ describe("a person recording", () => {
     await recorder.start(sap.driver(), sap.info, "agent");
     expect(recorder.current?.recorded.actor).toBe("agent");
   });
+  test("a watch stopped while it is still starting is not left running", async () => {
+    const { recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const watchPerson = driver.watchPerson!.bind(driver);
+    const slow: Driver = Object.assign(Object.create(driver) as Driver, {
+      watchPerson: async (...a: Parameters<typeof watchPerson>) => {
+        await gate;
+        return watchPerson(...a);
+      },
+    });
+    const watching = recorder.watch(slow, sap.info, "slow start", { busy: () => false }).catch((e: Error) => e.message);
+    await new Promise((r) => setTimeout(r, 10));
+    const stopping = recorder.stop();
+    open();
+    await watching;
+    const { test: t } = await stopping;
+    expect(t.steps).toHaveLength(0);
+    expect(recorder.watching).toBe(false);
+    expect(recorder.recording).toBe(false);
+    // An agent recording after it gets none of the person's clicks.
+    await recorder.start(sap.driver(), sap.info, "agent after");
+    await displayByHand(person);
+    expect((await recorder.stop()).test.steps).toHaveLength(0);
+  });
+
+  test("a recording stopped while an action runs keeps that step, and the action answers as it ran", async () => {
+    const { recorder, read } = await recorderIn();
+    const sap = new FakeSap();
+    await recorder.start(sap.driver(), sap.info, "stop mid action");
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const action = normalizeAction({ do: "okcode", value: "/nZA03" });
+    const acting = recorder.act(sap.driver(), action, "navigate", async () => {
+      await gate;
+      return sap.driver().act(action);
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const stopping = recorder.stop();
+    await new Promise((r) => setTimeout(r, 50));
+    open();
+    expect(await acting).toBe("okcode /nZA03");
+    const { test: t } = await stopping;
+    expect(t.steps.map((s) => s.action)).toEqual([{ do: "okcode", value: "/nZA03" }]);
+    expect(parseTest(await read("stop-mid-action.saptest.json")).steps).toHaveLength(1);
+  });
 });
 
 describe("replaying what a person did", () => {
@@ -362,6 +411,25 @@ describe("replaying what a person did", () => {
     expect(given.passed).toBe(true);
   });
 
+  test("a secret given to the run is never in its answer, its JSON or its JUnit report", async () => {
+    const pw = "Hunter2!x";
+    const t: SapTest = {
+      format: FORMAT,
+      name: "pw shown",
+      recorded: { at: "", surface: "webgui" },
+      start: {},
+      variables: { password: { value: "", secret: true } },
+      steps: [{ action: { do: "okcode", value: "/nZA03" } }, { action: { do: "set", id: "ctxtZORD-VBELN", value: "${password}" } }],
+    };
+    const r = await replay(new FakeSap().driver(), policyFromEnv({ SAP_WRITE: "off" }), t, { pollMs: 5, variables: { password: pw } });
+    expect(r.passed).toBe(true);
+    for (const out of [resultText(r), junit([r]), JSON.stringify(r)]) {
+      expect(out).not.toContain(pw);
+      expect(out).toContain("***");
+    }
+    expect(resultText(r)).toContain('${password} = "***"');
+  });
+
   test("files without the new fields still load", () => {
     const old = { format: FORMAT, name: "old", recorded: { at: "", surface: "webgui" }, start: {}, variables: { a: { value: "1" } }, steps: [{ action: { do: "key", key: 0 } }] };
     expect(parseTest(JSON.stringify(old)).recorded.actor).toBeUndefined();
@@ -399,6 +467,104 @@ describe("the ledger and the controls", () => {
     expect(entries.every((e) => e.agent === undefined)).toBe(true);
     // Where each step was done, not where the recording started.
     expect(entries[2]?.transaction).toBe("ZA03");
+  });
+
+  /** A server with a ledger on one person's session, and an MCP client. */
+  async function personServer() {
+    const dir = await mkdtemp(join(tmpdir(), "sapperson-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const ledger = new Ledger(join(dir, "ledger"), "mcp", () => new Date("2026-12-06T10:00:00Z"));
+    const p = personSap();
+    const surface: Surface = { name: "webgui", discover: async () => [{ ...p.sap.info }], open: async () => p.driver, doctor: async () => [] };
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), ledger, pollMs: 5 });
+    const client = new Client({ name: "Claude Code", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown>) => ((await client.callTool({ name, arguments: args })) as { content: { text: string }[] }).content[0]?.text ?? "";
+    const entries = async () => (await readFile(ledger.file(), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as LedgerEntry);
+    return { ...p, call, entries, dir };
+  }
+
+  test("a value the agent typed, sent by Web GUI after its turn, is the agent's step, not the person's", async () => {
+    const { call, person, entries, dir } = await personServer();
+    expect(await call("sap_record", { op: "watch", name: "agent prepares" })).toContain("Recording a person");
+    await person([{ content: "/nZA01", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA01" });
+    // The agent types; Web GUI sends nothing until the next round trip.
+    await call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "2200" } });
+    // The person presses Enter: the agent's value goes with it.
+    await person([{ content: "2200", post: "value/wnd[0]/usr/ctxtZORD-KUNNR", logic: "ignore" }]);
+    await person([{ content: "2200", post: "value/wnd[0]/usr/ctxtZORD-KUNNR" }, enter, screen], { do: "key", key: 0 });
+    expect(await call("sap_record", { op: "stop" })).toContain("Recorded");
+    const t = parseTest(await readFile(join(dir, "agent-prepares.saptest.json"), "utf8"));
+    expect(t.steps.map((s) => [s.action?.do, s.observed === true])).toEqual([["okcode", true], ["set", false], ["key", true]]);
+    expect((await entries()).filter((e) => e.via === "person").map((e) => e.action.do)).toEqual(["okcode", "key"]);
+  });
+
+  test("a value the person changed after the agent typed it is the person's", async () => {
+    const { call, person, dir } = await personServer();
+    await call("sap_record", { op: "watch", name: "person changes" });
+    await person([{ content: "/nZA01", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA01" });
+    await call("sap_act", { action: { do: "set", id: "ctxtZORD-KUNNR", value: "2200" } });
+    await person([{ content: "2300", post: "value/wnd[0]/usr/ctxtZORD-KUNNR" }, enter, screen], { do: "set", id: "ctxtZORD-KUNNR", value: "2300" }, { do: "key", key: 0 });
+    await call("sap_record", { op: "stop" });
+    const t = parseTest(await readFile(join(dir, "person-changes.saptest.json"), "utf8"));
+    expect(t.steps.filter((s) => s.observed).map((s) => s.action)).toEqual([
+      { do: "okcode", value: "/nZA01" },
+      { do: "set", id: "wnd[0]/usr/ctxtZORD-KUNNR", value: "2300" },
+      { do: "key", key: 0 },
+    ]);
+  });
+
+  test("what the person does while the agent only looks is recorded", async () => {
+    const { call, person, driver, entries, dir } = await personServer();
+    await call("sap_record", { op: "watch", name: "look along" });
+    await person([{ content: "/nZA01", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA01" });
+    await person([{ content: "2200", post: "value/wnd[0]/usr/ctxtZORD-KUNNR", logic: "ignore" }], { do: "set", id: "ctxtZORD-KUNNR", value: "2200" });
+    // The person presses Enter, then Save, while a sap_look and a screenshot are in the session's turn.
+    const look = driver.look.bind(driver);
+    const during: Post[][] = [[enter, screen], [{ post: "vkey/11/wnd[0]" }, screen]];
+    const effects: Action[] = [{ do: "key", key: 0 }, { do: "key", key: 11 }];
+    driver.look = async (o) => {
+      const posts = during.shift();
+      const effect = effects.shift();
+      if (posts && effect) await person(posts, effect);
+      return look(o);
+    };
+    await call("sap_look", {});
+    await call("sap_look", {});
+    driver.look = look;
+    await new Promise((r) => setTimeout(r, 50));
+    await call("sap_record", { op: "stop" });
+    const t = parseTest(await readFile(join(dir, "look-along.saptest.json"), "utf8"));
+    expect(t.steps.map((s) => s.action)).toEqual([
+      { do: "okcode", value: "/nZA01" },
+      { do: "set", id: "wnd[0]/usr/ctxtZORD-KUNNR", value: "2200" },
+      { do: "key", key: 0 },
+      { do: "key", key: 11 },
+    ]);
+    expect(t.steps.at(-1)?.wrote).toBe("observed");
+    expect((await entries()).filter((e) => e.via === "person")).toHaveLength(4);
+  });
+
+  test("the queue tells a call that may act from one that only reads", async () => {
+    const q = new SessionQueue();
+    const seen: boolean[] = [];
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const reading = q.run("s", "look", async () => {
+      seen.push(q.acting("s"));
+      await gate;
+    }, { reads: true });
+    // An action waiting behind the read sends nothing yet.
+    const acting = q.run("s", "act", async () => {
+      seen.push(q.acting("s"));
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    seen.push(q.acting("s"));
+    open();
+    await Promise.all([reading, acting]);
+    seen.push(q.acting("s"));
+    expect(seen).toEqual([false, false, true, false]);
   });
 
   test("record start --person through the CLI; the daemon does not exit on idle while it runs", async () => {

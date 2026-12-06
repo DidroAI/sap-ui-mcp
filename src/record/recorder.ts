@@ -15,7 +15,7 @@ import { basename, join } from "node:path";
 import { tailHandle } from "../core/ids.js";
 import { codeOf } from "../sdk/code.js";
 import type { NormalizedAction } from "../core/action.js";
-import type { Action, Driver, ObservedStep, SessionInfo } from "../core/types.js";
+import type { Action, Driver, ObservedStep, PersonWatcher, SessionInfo } from "../core/types.js";
 import { ledgerOf, SECRET_NAME } from "../ledger.js";
 import { captureValue, evaluate } from "./checks.js";
 import { atomicWrite, NotRegularFile, readRegular } from "./files.js";
@@ -137,10 +137,14 @@ export class Recorder {
   group: string | undefined;
   /** The screens read around the last action recorded: the SDK's verified mode (sdk/verify.ts) judges it on them instead of reading again. */
   last: { before?: ParsedScreen | undefined; after?: ParsedScreen | undefined } | undefined;
-  /** The secret variable each secret field's value went to. */
-  private readonly secretIds = new Map<string, string>();
+  /** The secret variable each secret field's value went to, per recording. */
+  private readonly secretIds = new WeakMap<SapTest, Map<string, string>>();
   /** The watch of a person recording (`watch`), while one is on. */
-  private watcher: { stop(): Promise<void> } | undefined;
+  private watcher: PersonWatcher | undefined;
+  /** A watch still starting: `stop` and `close` wait for it, so none is left running. */
+  private starting: Promise<unknown> | undefined;
+  /** Actions being recorded now: `stop` waits for them, so a step that ran is in the file. */
+  private readonly acting = new Set<Promise<unknown>>();
 
   constructor(readonly options: RecorderOptions) {}
 
@@ -178,10 +182,10 @@ export class Recorder {
   }
 
   /** Writes the recording in one step; a link at its path is replaced, never written through. */
-  private async save(): Promise<void> {
-    if (!this.test || !this.path) return;
+  private async save(test = this.test, path = this.path): Promise<void> {
+    if (!test || !path) return;
     await mkdir(this.options.dir, { recursive: true });
-    await atomicWrite(this.path, serializeTest(this.test));
+    await atomicWrite(path, serializeTest(test));
   }
 
   private need(): SapTest {
@@ -219,7 +223,6 @@ export class Recorder {
     this.sessionId = info.id;
     this.path = path;
     this.skipped = 0;
-    this.secretIds.clear();
     await this.save();
     const t = screen.transaction;
     const clean = !t || HOME.has(t.toUpperCase()) ? `Begin with {"do":"okcode","value":"/n<transaction>"} so the replay starts clean.` : `The session is in ${t}: if the first step is not an okcode, the replay will start with /n${t}. Begin with {"do":"okcode","value":"/n<transaction>"} so the test does not depend on that.`;
@@ -241,19 +244,32 @@ export class Recorder {
       this.skipped++;
       return run();
     }
-    // Recording must never break the action: a screen that cannot be read leaves gaps, not errors.
-    const before = await screenOf(driver, this.options.pollMs).catch(() => undefined);
-    const started = this.options.now?.() ?? new Date();
-    const t0 = performance.now();
-    const note = await run();
-    const ms = Math.round(performance.now() - t0);
-    const after = await screenOf(driver, this.options.pollMs).catch(() => undefined);
-    this.last = { before, after };
-    const step = this.buildStep(action, before, after, risk, started, ms);
-    test.steps.push(step);
-    if (this.options.trace?.screens) await this.traceStep(driver, step, test.steps.length).catch(() => {});
-    await this.save().catch(() => {});
-    return note;
+    const path = this.path;
+    const watcher = this.watcher;
+    const done = (async () => {
+      // Recording must never break the action: a screen that cannot be read leaves gaps, not errors.
+      const before = await screenOf(driver, this.options.pollMs).catch(() => undefined);
+      const started = this.options.now?.() ?? new Date();
+      const t0 = performance.now();
+      const note = await run();
+      // A value typed in Web GUI goes out later: the person watch must not take it for the person's.
+      if (action.do === "set" || action.do === "combo") watcher?.typed?.(action);
+      const ms = Math.round(performance.now() - t0);
+      const after = await screenOf(driver, this.options.pollMs).catch(() => undefined);
+      this.last = { before, after };
+      // Into the recording the action started in, even if it was stopped meanwhile.
+      const step = this.buildStep(test, action, before, after, risk, started, ms);
+      test.steps.push(step);
+      if (this.options.trace?.screens) await this.traceStep(driver, step, test.steps.length, path).catch(() => {});
+      await this.save(test, path).catch(() => {});
+      return note;
+    })();
+    this.acting.add(done);
+    try {
+      return await done;
+    } finally {
+      this.acting.delete(done);
+    }
   }
 
   /**
@@ -261,8 +277,7 @@ export class Recorder {
    * `observe`: a person). A value typed into a password field, or a field whose name looks secret, is never
    * written: the step types a variable with no value (`${password}`), which a replay asks for.
    */
-  buildStep(action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date, ms: number | undefined, password = false): Step {
-    const test = this.need();
+  buildStep(test: SapTest, action: Action, before: ParsedScreen | undefined, after: ParsedScreen | undefined, risk: string | undefined, at: Date, ms: number | undefined, password = false): Step {
     // "do" first: the file is read by people.
     const { do: verb, ...rest } = action;
     const step: Step = { action: { do: verb, ...rest } };
@@ -297,12 +312,14 @@ export class Recorder {
 
   /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
   private secretVariable(test: SapTest, id: string, kind: "password" | "secret"): string {
-    const known = this.secretIds.get(id);
+    let ids = this.secretIds.get(test);
+    if (!ids) this.secretIds.set(test, (ids = new Map()));
+    const known = ids.get(id);
     if (known && test.variables[known]?.secret) return known;
     let name: string = kind;
     for (let n = 2; test.variables[name]; n++) name = `${kind}_${n}`;
     test.variables[name] = { value: "", secret: true, description: `typed into ${id}: never recorded. Give it at replay (--var ${name}=...).` };
-    this.secretIds.set(id, name);
+    ids.set(id, name);
     return name;
   }
 
@@ -316,7 +333,7 @@ export class Recorder {
     const before = o.before ? parseScreen(o.before) : undefined;
     const after = o.after ? parseScreen(o.after) : undefined;
     let step: Step;
-    if (o.action) step = this.buildStep(o.action, before, after, o.risk, o.at, o.ms, o.password);
+    if (o.action) step = this.buildStep(test, o.action, before, after, o.risk, o.at, o.ms, o.password);
     else {
       step = { at: o.at.toISOString(), ...(o.ms !== undefined ? { ms: o.ms } : {}), unmapped: o.unmapped ?? "?", note: `Web GUI sent ${o.unmapped ?? "a step"}, which this version cannot replay yet` };
       if (o.risk) step.risk = o.risk;
@@ -328,7 +345,7 @@ export class Recorder {
     // Evidence of a write: a step that may write, answered with a success message.
     if (step.risk === "commit" && after?.status?.type === "S") step.wrote = "observed";
     test.steps.push(step);
-    await this.save().catch(() => {});
+    if (test === this.test) await this.save().catch(() => {});
     return step;
   }
 
@@ -340,19 +357,33 @@ export class Recorder {
     if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI only for now: this session is ${info.surface === "sapgui" ? "SAP GUI for Windows" : info.surface === "fiori" ? "Fiori" : info.surface}. Not yet supported there.`);
     await this.start(driver, info, name, options.description, options.replace === true, { actor: "person" });
     const path = this.path;
+    const test = this.test;
+    const ledger = ledgerOf(driver);
+    const starting = driver.watchPerson(options.busy, async (o) => {
+      const step = await this.observe(info, o);
+      // Where the step was done: the transaction then, not the one the recording started in.
+      if (step?.action) ledger?.observed({ ...info, ...(step.on?.transaction ? { transaction: step.on.transaction } : {}) }, step.action as Action, step.risk, step.after?.status, step.ms);
+    });
+    this.starting = starting;
+    let watcher: PersonWatcher;
     try {
-      const ledger = ledgerOf(driver);
-      this.watcher = await driver.watchPerson(options.busy, async (o) => {
-        const step = await this.observe(info, o);
-        // Where the step was done: the transaction then, not the one the recording started in.
-        if (step?.action) ledger?.observed({ ...info, ...(step.on?.transaction ? { transaction: step.on.transaction } : {}) }, step.action as Action, step.risk, step.after?.status, step.ms);
-      });
+      watcher = await starting;
     } catch (e) {
       // No watch: no recording either.
-      this.test = undefined;
-      this.sessionId = undefined;
+      if (this.test === test) {
+        this.test = undefined;
+        this.sessionId = undefined;
+      }
       throw e;
+    } finally {
+      if (this.starting === starting) this.starting = undefined;
     }
+    if (this.test !== test) {
+      // Stopped while the watch was starting: it ends here, never left running.
+      await watcher.stop().catch(() => {});
+      throw new Error(`The recording "${name}" was stopped before the watch had started: nothing was recorded. Start it again.`);
+    }
+    this.watcher = watcher;
     return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded. Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
   }
 
@@ -363,6 +394,8 @@ export class Recorder {
 
   /** The server ends: a recording still on is saved as it is and marked incomplete. */
   async close(): Promise<void> {
+    // Not the actions under way: the server is ending.
+    await this.starting?.catch(() => {});
     if (!this.test) return;
     // Marked first: the server may be stopped before the watch has handed on its last step.
     this.test.recorded.incomplete = true;
@@ -377,13 +410,13 @@ export class Recorder {
   }
 
   /** Adds what a trace keeps to a step: the SDK line, the compact screen, a screenshot. */
-  private async traceStep(driver: Driver, step: Step, n: number): Promise<void> {
+  private async traceStep(driver: Driver, step: Step, n: number, path = this.path): Promise<void> {
     if (step.action) step.code = codeOf(step.action as NormalizedAction);
     step.screen = await driver.look({ compact: true });
-    if (!this.options.trace?.screenshots || !this.path) return;
+    if (!this.options.trace?.screenshots || !path) return;
     const png = await driver.screenshot().catch(() => undefined);
     if (!png) return;
-    const dir = `${this.path.replace(/\.saptest\.json$/, "")}.trace`;
+    const dir = `${path.replace(/\.saptest\.json$/, "")}.trace`;
     await mkdir(dir, { recursive: true });
     // A linked folder would put the screenshots elsewhere: no screenshot then.
     if (!(await lstat(dir)).isDirectory()) return;
@@ -498,7 +531,15 @@ export class Recorder {
     ].join("\n");
   }
 
+  /** Waits for a watch still starting and for the actions being recorded: what they add belongs to this recording. */
+  private async settle(): Promise<void> {
+    await this.starting?.catch(() => {});
+    await Promise.allSettled([...this.acting]);
+  }
+
   async stop(): Promise<{ test: SapTest; path: string; text: string }> {
+    this.need();
+    await this.settle();
     this.need();
     // A person recording: what was seen until now is recorded, then the watch ends.
     const w = this.watcher;

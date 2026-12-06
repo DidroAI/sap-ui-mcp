@@ -145,8 +145,16 @@ export interface Driver {
    * step at a time (record/recorder.ts `watch`). `busy` says when this
    * server acts on the session itself: what is sent then is not the
    * person's. Resolves once the watch runs; `stop` flushes and ends it.
+   * `typed` tells it a value this server typed, which Web GUI may send later.
    */
-  watchPerson?(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<{ stop(): Promise<void> }>;
+  watchPerson?(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher>;
+}
+
+/** A watch of what a person does (Driver `watchPerson`). */
+export interface PersonWatcher {
+  stop(): Promise<void>;
+  /** This server typed a value (set, combo): when Web GUI sends it, it is not the person's. */
+  typed?(action: Action): void;
 }
 
 /** One step a person did, as a surface saw it: it had already happened when it was seen. */

@@ -29,7 +29,7 @@ change the tools or the view format.
   nothing to the page. Values SAP filled in on a transaction's first screen
   become `set` steps marked `prefilled`. A password, or a field whose name
   looks secret, becomes a variable with no value that a replay asks for
-  (in an agent's recording too). A step the server cannot map yet is kept
+  (in an agent's recording too); a replay shows its value as `***`. A step the server cannot map yet is kept
   as `unmapped`, and a replay stops there. The ledger lists the steps with
   `via: "person"`. The CLI's daemon does
   not stop on idle while a recording runs; a server that ends mid-recording

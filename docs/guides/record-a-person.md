@@ -37,6 +37,11 @@ Start with `/n<transaction>` in the command field, so the replay starts
 clean. Stop the recording before you replay: while it runs, it also
 records what a replay in another process sends to that tab.
 
+The agent may look at the screen while you work: your steps are still
+recorded. What the agent does on that session through this server is
+recorded as the agent's step, not as yours, also a value it typed that
+Web GUI sends with your next step.
+
 The CLI's background process holds the recording. It does not stop on
 idle while a recording runs. If the server ends while the recording is on
 (the MCP client quits, the daemon is stopped), the file is closed and
@@ -86,6 +91,9 @@ and the replay asks for it:
 ```sh
 sap-ui-automation replay va03-by-hand.saptest.json --var password=...
 ```
+
+The replay shows the value as `***`: in its answer, `--json` and the
+JUnit report.
 
 Other typed values are written as typed, as in any recording.
 

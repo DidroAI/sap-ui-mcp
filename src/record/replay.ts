@@ -20,7 +20,7 @@
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { commandFieldRefusal, decide, leavesTransaction, type Policy, sessionRefusal, systemAllowed } from "../core/guard.js";
-import { refusedOn } from "../ledger.js";
+import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
 import { vkeyNumber } from "../sapgui/keys.js";
@@ -328,7 +328,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     if (missed.length) result.notCaptured = missed;
     result.passed = !aborted && result.steps.length === test.steps.length - (from - 1) && result.steps.every((s) => s.outcome === "pass");
     result.ms = Date.now() - t0;
-    return result;
+    // A secret given to the run (a password) is never in what it answers: not in the steps, the variables or a report.
+    return hideSecrets(result, Object.entries(vars).filter(([k]) => test.variables[k]?.secret === true || SECRET_NAME.test(k)).map(([, v]) => v));
   };
   const unknown = Object.keys(options.variables ?? {}).filter((k) => !(k in test.variables));
   if (unknown.length) return finish(`the test has no variable ${unknown.map((k) => `\${${k}}`).join(", ")} (it has: ${Object.keys(test.variables).join(", ") || "none"})`);
@@ -601,6 +602,19 @@ export function slowerNote(actMs: number | undefined, recordedMs: number | undef
   if (actMs === undefined || recordedMs === undefined) return undefined;
   if (actMs <= recordedMs * SLOWER_FACTOR || actMs - recordedMs <= SLOWER_MS) return undefined;
   return `the action took ${duration(actMs)}, ${(actMs / Math.max(recordedMs, 1)).toFixed(1)}x the ${duration(recordedMs)} recorded`;
+}
+
+/** A copy of `x` with each of `secrets` in its strings replaced by ***. */
+export function hideSecrets<T>(x: T, secrets: string[]): T {
+  const values = [...new Set(secrets.filter((v) => v !== ""))].sort((a, b) => b.length - a.length);
+  if (!values.length) return x;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") return values.reduce((s, secret) => s.split(secret).join("***"), v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, walk(e)]));
+    return v;
+  };
+  return walk(x) as T;
 }
 
 export function resultText(r: ReplayResult): string {
