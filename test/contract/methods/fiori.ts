@@ -221,7 +221,7 @@ export class FioriWorld {
 
 export async function openFiori(s: Scenario, at: FioriPlace): Promise<Opened & { world: FioriWorld }> {
   const world = new FioriWorld(s, at);
-  const info: SessionInfo = { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" };
+  const info: SessionInfo = { id: "chrome:T1", surface: "fiori", where: "browser tab 1" };
   const driver = new FioriDriver(world.tab(), info, 1, { recordReplay: false, idleTimeoutMs: 2000 });
   await driver.refresh();
   return { driver, world, sent: () => world.inputs, close: async () => {} };

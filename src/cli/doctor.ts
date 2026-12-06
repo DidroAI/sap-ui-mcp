@@ -14,8 +14,8 @@ import { probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMod
 import { diagNotStarted, type SessionProbe } from "../sapgui-diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
-  webgui: "Chrome: Web GUI and Fiori",
-  fiori: "Chrome: Web GUI and Fiori",
+  webgui: "Browser: Web GUI and Fiori",
+  fiori: "Browser: Web GUI and Fiori",
   sapgui: "SAP GUI for Windows",
   "sapgui (diag)": "SAP GUI for Windows: network reader (DIAG)",
 };

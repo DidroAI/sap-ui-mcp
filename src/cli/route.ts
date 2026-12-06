@@ -65,7 +65,7 @@ const MAX_READS = 4;
  * src/browser/extension/index.ts, src/sapgui/index.ts): when one failed, the route is at installed
  * and its fix is the next action. Others (the extension's helper, SAP GUI's notices) do not keep a read from working.
  */
-const REACH_CHECKS = new Set(["Chrome", "Chrome extension", "PowerShell may run the host", "PowerShell host", "SAP GUI is running", "Scripting is on in SAP GUI"]);
+const REACH_CHECKS = new Set(["Browser", "Chrome", "Chrome extension", "PowerShell may run the host", "PowerShell host", "SAP GUI is running", "Scripting is on in SAP GUI"]);
 /**
  * Checks whose fix is the step to a session the route can see: the extension shows only tabs of the
  * systems it knows; nobody can log on in a headless SAP window without SAP_CHROME_INSPECT.

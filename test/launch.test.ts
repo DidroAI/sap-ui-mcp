@@ -161,6 +161,11 @@ describe("the profile directory of the SAP window", () => {
   });
   test("SAP_CHROME_PROFILE names another one", () => {
     expect(sapProfileDir("linux", { SAP_CHROME_PROFILE: "/tmp/p" }, "/home/u")).toBe("/tmp/p");
+    // One profile per brand: Chrome and Edge never share one; Chrome keeps the folder it always had.
+    expect(sapProfileDir("win32", { LOCALAPPDATA: "C:\\L" }, "C:\\u", "edge")).toBe("C:\\L\\sap-ui-automation\\edge");
+    expect(sapProfileDir("darwin", {}, "/Users/u", "brave")).toBe("/Users/u/Library/Application Support/sap-ui-automation/brave");
+    expect(sapProfileDir("linux", {}, "/home/u", "chrome")).toBe("/home/u/.local/share/sap-ui-automation/chrome");
+    expect(sapProfileDir("linux", { SAP_CHROME_PROFILE: "/tmp/p" }, "/home/u", "edge")).toBe("/tmp/p");
   });
   test("it is never Chrome's own default directory", () => {
     expect(sapProfileDir("darwin", {}, "/Users/u")).not.toContain("Google");
@@ -355,6 +360,17 @@ describe("what starts no Chrome", () => {
     expect(m.ran()).toBe(false);
     expect(existsSync(m.profile)).toBe(false);
     expect((await sapWindowStatus(env)).running).toBeUndefined();
+  });
+
+  test("the SAP window's profile follows the browser found: Edge gets its own, Chrome keeps chrome", async () => {
+    const edge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+    const onlyEdge = await sapWindowStatus({ LOCALAPPDATA: "C:\\L", PROGRAMFILES: "C:\\Program Files", "PROGRAMFILES(X86)": "C:\\Program Files (x86)" }, { platform: "win32", home: "C:\\u", exists: (p) => p === edge });
+    expect(onlyEdge.exe).toBe(edge);
+    expect(onlyEdge.profileDir).toBe("C:\\L\\sap-ui-automation\\edge");
+    const none = await sapWindowStatus({ LOCALAPPDATA: "C:\\L" }, { platform: "win32", home: "C:\\u", exists: () => false });
+    expect(none.exe).toBeUndefined();
+    expect(none.problem).toContain("No Chrome or Edge was found");
+    expect(none.profileDir).toBe("C:\\L\\sap-ui-automation\\chrome");
   });
 
   test("doctor without a Chrome: not ok, with the step to take", async () => {

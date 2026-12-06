@@ -123,7 +123,7 @@ describe.skipIf(!exe)("in a real Chrome", () => {
     };
     const p = await tab();
     await p.waitForLoadState();
-    expect(await doctor(env)).toMatchObject({ stage: 2, found: expect.stringContaining("shows SAP's logon screen"), next: expect.stringMatching(/^Log on to SAP in Chrome tab '.*'\.$/) });
+    expect(await doctor(env)).toMatchObject({ stage: 2, found: expect.stringContaining("shows SAP's logon screen"), next: expect.stringMatching(/^Log on to SAP in browser tab '.*'\.$/) });
 
     // 3. Logged on, but the screen does not name its transaction.
     page.html = screenPage("");
@@ -157,7 +157,7 @@ describe.skipIf(!exe)("in a real Chrome", () => {
     const ext = await FakeExtension.connect(await extensionRelay(env), [real.tab]);
     real.serve(ext);
 
-    expect(await probeRoute("extension", browserSurfaces(env), { env })).toMatchObject({ route: "extension", stage: 2, found: expect.stringContaining("shows SAP's logon screen"), next: expect.stringMatching(/^Log on to SAP in Chrome tab '.*'\.$/) });
+    expect(await probeRoute("extension", browserSurfaces(env), { env })).toMatchObject({ route: "extension", stage: 2, found: expect.stringContaining("shows SAP's logon screen"), next: expect.stringMatching(/^Log on to SAP in browser tab '.*'\.$/) });
     page.html = screenPage("VA03");
     await p.reload();
     expect(await probeRoute("extension", browserSurfaces(env), { env })).toMatchObject({ stage: 4, found: 'VA03 "Display Sales Order: Initial Screen" on ABA/800' });

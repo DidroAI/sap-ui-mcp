@@ -64,7 +64,7 @@ round the guard.
 Fiori controls are named by their SAPUI5 ids. The compact view shortens an
 id to its shortest tail, cut at `--` or `::`, that no other control's id
 ends with; `full: true` prints the whole id. A launchpad app is opened by
-its intent (`#SalesOrder-manage`), not by an id; see [Chrome: Web GUI and Fiori](../guides/chrome.md#opening-a-fiori-app).
+its intent (`#SalesOrder-manage`), not by an id; see [Chrome and Edge: Web GUI and Fiori](../guides/chrome.md#opening-a-fiori-app).
 
 ## The network reader
 

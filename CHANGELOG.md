@@ -22,7 +22,8 @@ change the tools or the view format.
 ### Added
 
 - Microsoft Edge and other Chromium browsers. Edge works in every browser
-  mode; it is less tested than Chrome, and a live check follows.
+  mode, checked live on Windows with Edge 158 (launch, attach and the
+  extension, Web GUI); it is less tested than Chrome.
   - `launch` (the default) starts Google Chrome, else Microsoft Edge, else
     Chromium, else Brave, on Windows, macOS and Linux. Before, a machine
     with only Edge got "Google Chrome was not found". `SAP_CHROME_PATH`
@@ -36,9 +37,16 @@ change the tools or the view format.
     registered for Edge Beta and Dev on macOS and Linux, and for Edge as
     well as Chrome when no browser folder exists yet. On Windows, doctor
     says when the helper's registry key for Chrome or Edge is missing.
-  - Doctor and `browser` name the browser: `attached to Microsoft Edge
-    144…`, `Opened the SAP window (Microsoft Edge 144…)`. The doctor check
-    is still called `Chrome`.
+  - The SAP window has a profile per browser: Edge's is `…/sap-ui-automation/edge`
+    (Chromium and Brave alike); Chrome keeps `…/chrome`, so its logons stay.
+    Two browsers never share one profile.
+  - Doctor and `browser` name the browser: `found Microsoft Edge at …`,
+    `attached to Microsoft Edge 144…`, `Opened the SAP window (Microsoft
+    Edge 144…)`. Doctor's check is now `Browser` and its block
+    `Browser: Web GUI and Fiori`; sessions are a `browser tab`, not a
+    `Chrome tab`.
+  - Extension 0.4.6: it waits up to 10 s (was 3 s) for the helper's
+    connection to open, which a slow machine needed.
   - "Google Chrome was not found" is now "No Chrome or Edge was found";
     the fix names both, and `SAP_CHROME_PATH`.
 - The ledger: a local log of every action sent to SAP and every action the

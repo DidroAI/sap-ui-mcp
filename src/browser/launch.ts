@@ -37,7 +37,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { NotOpenYet } from "../core/types.js";
-import { BRAND_NAMES, brandOfPath } from "./brand.js";
+import { type Brand, BRAND_NAMES, brandOfPath } from "./brand.js";
 import { originOf } from "./classify.js";
 
 type Env = Record<string, string | undefined>;
@@ -127,14 +127,28 @@ export function findChrome(platform: NodeJS.Platform, env: Env, home: string = h
   );
 }
 
-/** The profile directory of the SAP window: `SAP_CHROME_PROFILE` when set, else a folder of the server's own. */
-export function sapProfileDir(platform: NodeJS.Platform, env: Env, home: string = homedir()): string {
+/**
+ * The profile directory of the SAP window: `SAP_CHROME_PROFILE` when set, else a folder of the server's own,
+ * one per brand. Two brands never share a profile (Chrome and Edge each change its files in their own way);
+ * Chrome keeps "chrome", the folder it always had, so its logons stay.
+ */
+export function sapProfileDir(platform: NodeJS.Platform, env: Env, home: string = homedir(), brand: Brand = "chrome"): string {
   const named = env.SAP_CHROME_PROFILE?.trim();
   if (named) return named;
   const app = "sap-ui-automation";
-  if (platform === "win32") return win32.join(env.LOCALAPPDATA || win32.join(home, "AppData", "Local"), app, "chrome");
-  if (platform === "darwin") return posix.join(home, "Library", "Application Support", app, "chrome");
-  return posix.join(env.XDG_DATA_HOME || posix.join(home, ".local", "share"), app, "chrome");
+  if (platform === "win32") return win32.join(env.LOCALAPPDATA || win32.join(home, "AppData", "Local"), app, brand);
+  if (platform === "darwin") return posix.join(home, "Library", "Application Support", app, brand);
+  return posix.join(env.XDG_DATA_HOME || posix.join(home, ".local", "share"), app, brand);
+}
+
+/** The browser the SAP window starts and its profile directory; `exe` is undefined (with `problem`) when none is installed. */
+function sapBrowser(platform: NodeJS.Platform, env: Env, home: string, exists?: (path: string) => boolean): { exe?: string; problem?: Error; profileDir: string } {
+  try {
+    const exe = findChrome(platform, env, home, exists);
+    return { exe, profileDir: sapProfileDir(platform, env, home, brandOfPath(exe) ?? "chrome") };
+  } catch (e) {
+    return { problem: e as Error, profileDir: sapProfileDir(platform, env, home) };
+  }
 }
 
 /** `s` without the characters of `chars` at its end. A loop: a regex such as /\/+$/ is slow on a long run of them that does not end the string. */
@@ -311,12 +325,13 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export async function ensureSapWindow(env: Env, options: LaunchOptions = {}): Promise<SapWindow> {
   const platform = options.platform ?? process.platform;
   const home = options.home ?? homedir();
-  const profileDir = sapProfileDir(platform, env, home);
+  const found = sapBrowser(platform, env, home, options.exists);
+  const { profileDir } = found;
   const running = await runningSapWindow(profileDir, platform);
   if (running) return { ...running, profileDir, launched: false };
   if (options.launch === false) throw new NotOpenYet(NOT_RUNNING);
-
-  const exe = findChrome(platform, env, home, options.exists);
+  if (!found.exe) throw found.problem ?? new Error("No Chrome or Edge was found on this machine.");
+  const exe = found.exe;
   await mkdir(profileDir, { recursive: true });
   const url = await startUrl(env, profileDir);
   let ended: { code: number | null; at: number } | undefined;
@@ -364,13 +379,11 @@ export interface SapWindowStatus {
 export async function sapWindowStatus(env: Env, options: Pick<LaunchOptions, "platform" | "home" | "exists"> = {}): Promise<SapWindowStatus> {
   const platform = options.platform ?? process.platform;
   const home = options.home ?? homedir();
-  const profileDir = sapProfileDir(platform, env, home);
+  const found = sapBrowser(platform, env, home, options.exists);
+  const { profileDir } = found;
   const out: SapWindowStatus = { profileDir };
-  try {
-    out.exe = findChrome(platform, env, home, options.exists);
-  } catch (e) {
-    out.problem = (e as Error).message;
-  }
+  if (found.exe) out.exe = found.exe;
+  if (found.problem) out.problem = found.problem.message;
   const running = await runningSapWindow(profileDir, platform);
   if (running) out.running = running;
   return out;

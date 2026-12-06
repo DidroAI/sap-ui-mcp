@@ -164,7 +164,7 @@ export async function openWebGui(s: Scenario, at: Place, world = new WebGuiWorld
     return r.fulfill({ contentType: "text/html; charset=utf-8", body: pageHtml(s, screenHtml(s, world.place, world.message)) });
   });
   await page.goto(`http://sap.test/sap/bc/gui/sap/its/webgui?sap-client=100&sap-language=${s.language}`);
-  const info: SessionInfo = { id: "chrome:W1", surface: "webgui", system: "DEM", client: "100", user: "TESTER", where: "Chrome tab 1" };
+  const info: SessionInfo = { id: "chrome:W1", surface: "webgui", system: "DEM", client: "100", user: "TESTER", where: "browser tab 1" };
   return { driver: driverOn(page, info), world, page, sent: () => world.posts, close: () => context.close() };
 }
 

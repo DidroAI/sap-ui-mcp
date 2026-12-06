@@ -109,43 +109,43 @@ describe("the SAP window (launch)", () => {
   test("2 waiting for sign-in: no SAP tab; a tab at SAP's logon page", async () => {
     const { webgui, surfaces } = browser();
     expect(await probe("launch", surfaces)).toMatchObject({ stage: 2, found: "no SAP tab in the SAP window", next: "Open your SAP address (Web GUI or Fiori launchpad) in the SAP window and log on." });
-    webgui.add({ id: "chrome:T1", where: "Chrome tab 'Logon'" }, { view: LOGON });
-    expect(await probe("launch", surfaces)).toMatchObject({ stage: 2, found: "Chrome tab 'Logon' shows SAP's logon screen", next: "Log on to SAP in Chrome tab 'Logon'." });
+    webgui.add({ id: "chrome:T1", where: "browser tab 'Logon'" }, { view: LOGON });
+    expect(await probe("launch", surfaces)).toMatchObject({ stage: 2, found: "browser tab 'Logon' shows SAP's logon screen", next: "Log on to SAP in browser tab 'Logon'." });
   });
   test("2 waiting for sign-in: the session in the tab ended; a launchpad whose logon expired", async () => {
     const { webgui, fiori, surfaces } = browser();
-    webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "Chrome tab 'Logged off'" }, { view: ENDED });
-    const ended = { stage: 2, found: "Chrome tab 'Logged off': the SAP session ended (logged off or timed out)", next: "Log on to SAP again in Chrome tab 'Logged off' (reload it, or open your SAP address there)." };
+    webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "browser tab 'Logged off'" }, { view: ENDED });
+    const ended = { stage: 2, found: "browser tab 'Logged off': the SAP session ended (logged off or timed out)", next: "Log on to SAP again in browser tab 'Logged off' (reload it, or open your SAP address there)." };
     expect(await probe("launch", surfaces)).toMatchObject(ended);
     webgui.sessions = [];
-    fiori.add({ id: "chrome:T2", system: "S4H", client: "100", where: "Chrome tab 'Home'" }).broken = FIORI_LOGGED_OFF;
-    expect(await probe("launch", surfaces)).toMatchObject({ ...ended, found: "Chrome tab 'Home': the SAP session ended (logged off or timed out)", next: "Log on to SAP again in Chrome tab 'Home' (reload it, or open your SAP address there)." });
+    fiori.add({ id: "chrome:T2", system: "S4H", client: "100", where: "browser tab 'Home'" }).broken = FIORI_LOGGED_OFF;
+    expect(await probe("launch", surfaces)).toMatchObject({ ...ended, found: "browser tab 'Home': the SAP session ended (logged off or timed out)", next: "Log on to SAP again in browser tab 'Home' (reload it, or open your SAP address there)." });
   });
   test("3 attached: the session is held, but its screen cannot be read or does not say what it is", async () => {
     const { webgui, surfaces } = browser();
-    const s = webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "Chrome tab 'Display Sales Order'" }, { view: VA03 });
+    const s = webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "browser tab 'Display Sales Order'" }, { view: VA03 });
     s.broken = "Execution context was destroyed, most likely because of a navigation. Try again.";
     expect(await probe("launch", surfaces)).toMatchObject({
       stage: 3,
-      found: "Chrome tab 'Display Sales Order': Execution context was destroyed, most likely because of a navigation",
+      found: "browser tab 'Display Sales Order': Execution context was destroyed, most likely because of a navigation",
       // The step names the tab: setup prints it under Next, away from the route's line.
-      next: "Bring Chrome tab 'Display Sales Order' to a SAP screen (a transaction open, no dialog in front), then run doctor again.",
+      next: "Bring browser tab 'Display Sales Order' to a SAP screen (a transaction open, no dialog in front), then run doctor again.",
     });
     delete s.broken;
     s.view = "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 0102";
-    expect(await probe("launch", surfaces)).toMatchObject({ stage: 3, found: "Chrome tab 'Display Sales Order': the screen has no title" });
+    expect(await probe("launch", surfaces)).toMatchObject({ stage: 3, found: "browser tab 'Display Sales Order': the screen has no title" });
   });
   test("what was found is never cut inside the page's own quoted text, or inside parentheses", async () => {
     const { webgui, surfaces } = browser();
-    const tab = webgui.add({ id: "chrome:T1", where: "Chrome tab" });
+    const tab = webgui.add({ id: "chrome:T1", where: "browser tab" });
     tab.broken = 'The page says "Wait. Please." and nothing more. Reload it.';
-    expect((await probe("launch", surfaces)).found).toBe('Chrome tab: The page says "Wait. Please." and nothing more');
+    expect((await probe("launch", surfaces)).found).toBe('browser tab: The page says "Wait. Please." and nothing more');
     tab.broken = "No answer (ECONNREFUSED: Unable to connect. Is the computer able to access the url?). Start it.";
-    expect((await probe("launch", surfaces)).found).toBe("Chrome tab: No answer (ECONNREFUSED: Unable to connect. Is the computer able to access the url?)");
+    expect((await probe("launch", surfaces)).found).toBe("browser tab: No answer (ECONNREFUSED: Unable to connect. Is the computer able to access the url?)");
   });
   test("4 first screen read: transaction and title, and how long it took", async () => {
     const { webgui, surfaces } = browser();
-    webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "Chrome tab 'Display Sales Order'" }, { view: VA03 });
+    webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "browser tab 'Display Sales Order'" }, { view: VA03 });
     const times = [1000, 1450];
     const r = await probe("launch", surfaces, {}, { spentMs: 300, now: () => times.shift() ?? 0 });
     expect(r).toEqual({ route: "launch", label: "SAP window", stage: 4, found: 'VA03 "Display Sales Order: Initial Screen" on ABA/800', next: ASK_AGENT, ms: 750 });
@@ -154,9 +154,9 @@ describe("the SAP window (launch)", () => {
   });
   test("a tab at its logon does not hide a logged-on one behind it; a failed one neither", async () => {
     const { webgui, fiori, surfaces } = browser();
-    webgui.add({ id: "chrome:T1", where: "Chrome tab 'Logon'" }, { view: LOGON });
-    webgui.add({ id: "chrome:T2", where: "Chrome tab 'Broken'" }, { failAct: new Error("x") }).broken = "x";
-    fiori.add({ id: "chrome:T3", system: "S4H", client: "100", where: "Chrome tab 'Sales Order'" }, { view: FIORI });
+    webgui.add({ id: "chrome:T1", where: "browser tab 'Logon'" }, { view: LOGON });
+    webgui.add({ id: "chrome:T2", where: "browser tab 'Broken'" }, { failAct: new Error("x") }).broken = "x";
+    fiori.add({ id: "chrome:T3", system: "S4H", client: "100", where: "browser tab 'Sales Order'" }, { view: FIORI });
     expect(await probe("launch", surfaces)).toMatchObject({ stage: 4, found: 'SalesOrder-display "Sales Order 4711" on S4H/100' });
   });
 });
@@ -168,8 +168,8 @@ describe("a headless SAP window (SAP_CHROME_HEADLESS=on)", () => {
     expect((await probe("launch", surfaces, headless)).next).toBe(
       "While the MCP server runs, open chrome://inspect in your own Chrome (edge://inspect in Edge), add localhost:9222 (or the host port you published) under Discover network targets, click inspect under the SAP window's page, open your SAP address there and log on.",
     );
-    webgui.add({ id: "chrome:T1", where: "Chrome tab 'Logon'" }, { view: LOGON });
-    expect((await probe("launch", surfaces, headless)).next).toBe("Log on to SAP in Chrome tab 'Logon' through chrome://inspect (localhost:9222, while the MCP server runs).");
+    webgui.add({ id: "chrome:T1", where: "browser tab 'Logon'" }, { view: LOGON });
+    expect((await probe("launch", surfaces, headless)).next).toBe("Log on to SAP in browser tab 'Logon' through chrome://inspect (localhost:9222, while the MCP server runs).");
   });
   test("without SAP_CHROME_INSPECT nobody can log on: doctor's SAP window logon check is the step", async () => {
     const { surfaces } = browser();
@@ -206,8 +206,8 @@ describe("your Chrome over CDP (attach)", () => {
   test("2 waiting for sign-in, 3 attached, 4 read", async () => {
     const { webgui, surfaces } = browser();
     expect(await probe("attach", surfaces, cdp)).toMatchObject({ stage: 2, found: "no SAP tab", next: "Open your SAP address (Web GUI or Fiori launchpad) in the Chrome at SAP_CHROME_CDP and log on." });
-    const s = webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "Chrome tab" }, { view: "TRANSACTION   PROGRAM SAPLSMTR_NAVIGATION  SCREEN 0100\nWINDOW wnd[0]  \"SAP Easy Access\"" });
-    expect(await probe("attach", surfaces, cdp)).toMatchObject({ stage: 3, found: "Chrome tab: the screen shows no transaction" });
+    const s = webgui.add({ id: "chrome:T1", system: "ABA", client: "800", where: "browser tab" }, { view: "TRANSACTION   PROGRAM SAPLSMTR_NAVIGATION  SCREEN 0100\nWINDOW wnd[0]  \"SAP Easy Access\"" });
+    expect(await probe("attach", surfaces, cdp)).toMatchObject({ stage: 3, found: "browser tab: the screen shows no transaction" });
     s.view = VA03;
     // Setup reads too when SAP_CHROME_CDP names the Chrome: nothing asks there.
     expect(await probe("attach", surfaces, cdp, { quick: true })).toMatchObject({ stage: 4, next: ASK_AGENT });
@@ -236,9 +236,9 @@ describe("the Chrome extension", () => {
     expect(await probe("extension", surfaces, ext, { checks: [helper, none] })).toMatchObject({ stage: 2, check: "SAP systems", next: 'Open your SAP system in Chrome, click the extension\'s icon and "Add This SAP Page".' });
     // The helper keeps passwords; without it a read still works, so it is not the next step.
     expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 2, next: "Open a SAP system the extension knows in your browser and log on (to add one: its icon, Add This SAP Page)." });
-    const s = webgui.add({ id: "chrome:5", system: "ABA", client: "800", where: "Chrome tab 5" }, { view: VA03 });
-    s.broken = "Chrome tab 5 is not open any more. Call sap_sessions to list the open sessions.";
-    expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 3, found: "Chrome tab 5: Chrome tab 5 is not open any more" });
+    const s = webgui.add({ id: "chrome:5", system: "ABA", client: "800", where: "browser tab 5" }, { view: VA03 });
+    s.broken = "browser tab 5 is not open any more. Call sap_sessions to list the open sessions.";
+    expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 3, found: "browser tab 5: browser tab 5 is not open any more" });
     delete s.broken;
     expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 4, found: 'VA03 "Display Sales Order: Initial Screen" on ABA/800' });
   });

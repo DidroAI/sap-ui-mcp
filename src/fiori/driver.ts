@@ -193,7 +193,7 @@ export async function pageInfo(page: Page): Promise<Ui5Info> {
  * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
  */
 export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string): SessionInfo {
-  const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `Chrome tab ${n}`, title: i.title || tab.title };
+  const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `browser tab ${n}`, title: i.title || tab.title };
   let client = i.client;
   try {
     const u = new URL(tab.url);

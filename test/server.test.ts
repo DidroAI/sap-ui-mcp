@@ -318,7 +318,7 @@ describe("progress and cancellation of a batch (agent-practice review, 2026-11-2
 describe("session list", () => {
   test("shows the origin of browser sessions, and discovery errors", async () => {
     const { surface, call } = await setup();
-    surface.add({ id: "chrome:1", system: "ABA", url: "https://myhost:44300/sap/bc/gui/sap/its/webgui", where: "Chrome tab 'SAP'" });
+    surface.add({ id: "chrome:1", system: "ABA", url: "https://myhost:44300/sap/bc/gui/sap/its/webgui", where: "browser tab 'SAP'" });
     expect((await call("sap_sessions")).text).toContain("origin=https://myhost:44300");
     surface.failWith = "No Chrome to attach to.";
     expect((await call("sap_sessions")).text).toContain("webgui: No Chrome to attach to.");

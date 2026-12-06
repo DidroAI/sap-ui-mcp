@@ -3,7 +3,7 @@ title: "SAP Web GUI and Fiori in Chrome for AI agents"
 description: "How the server reads and drives SAP GUI for HTML and SAP Fiori in Chrome: the SAP window, your own Chrome, or the SAP UI MCP extension."
 ---
 
-# Chrome: Web GUI and Fiori
+# Chrome and Edge: Web GUI and Fiori
 
 The server reads and drives SAP GUI for HTML (Web GUI) and SAP Fiori in
 Google Chrome or Microsoft Edge, in one of three browser modes. This works on Windows, macOS

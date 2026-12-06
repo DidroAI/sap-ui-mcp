@@ -122,7 +122,7 @@ export function originAllowed(url: string, allowed: string[] | undefined): boole
  */
 export function tabWhere(title: string | undefined, url?: string): string {
   const t = (title ?? "").replace(/\s+/g, " ").trim();
-  if (t) return `Chrome tab '${t.length > 60 ? `${t.slice(0, 57)}...` : t}'`;
+  if (t) return `browser tab '${t.length > 60 ? `${t.slice(0, 57)}...` : t}'`;
   const origin = url ? originOf(url) : undefined;
-  return origin ? `Chrome tab at ${origin}` : "Chrome tab";
+  return origin ? `browser tab at ${origin}` : "browser tab";
 }

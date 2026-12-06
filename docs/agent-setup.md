@@ -76,7 +76,7 @@ once a route has read an SAP screen, so the user has to be logged on.
 | `✗ Notice "a script is attaching" is off` (or "opens a connection") | Ask the user to untick "Notify when a script attaches to SAP GUI" and "Notify when a script opens a connection" in the same Scripting options. |
 | `✗ PowerShell may run the host` | A Windows policy restricts PowerShell. Only the user's IT team can allow it. Tell the user so, and suggest Web GUI or Fiori in Chrome, which need no PowerShell. |
 | `– not checked: it runs only on Windows` | Not an error. SAP GUI for Windows needs Windows; on macOS and Linux use Web GUI or Fiori. |
-| A route at `2/4 waiting for sign-in` | Ask the user to log on where its `→` step says (the SAP window, a Chrome tab or SAP Logon), and wait. |
+| A route at `2/4 waiting for sign-in` | Ask the user to log on where its `→` step says (the SAP window, a browser tab or SAP Logon), and wait. |
 | A route at `3/4 attached` | Do its `→` step: usually the user brings the tab or window to an SAP screen. Then run doctor again. |
 | Any other `✗` | Read the `→` line to the user and do what it says. [FAQ and troubleshooting](faq.md) has one entry per check. |
 

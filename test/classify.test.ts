@@ -92,9 +92,9 @@ describe("origins (SAP_ALLOW_ORIGINS)", () => {
 
 describe("where a tab lives", () => {
   test("by its title, without a number", () => {
-    expect(tabWhere("Display  Sales Order\n4711")).toBe("Chrome tab 'Display Sales Order 4711'");
-    expect(tabWhere("x".repeat(100))).toHaveLength("Chrome tab ''".length + 60);
-    expect(tabWhere("", "https://host:44300/sap/bc/ui2/flp")).toBe("Chrome tab at https://host:44300");
-    expect(tabWhere(undefined)).toBe("Chrome tab");
+    expect(tabWhere("Display  Sales Order\n4711")).toBe("browser tab 'Display Sales Order 4711'");
+    expect(tabWhere("x".repeat(100))).toHaveLength("browser tab ''".length + 60);
+    expect(tabWhere("", "https://host:44300/sap/bc/ui2/flp")).toBe("browser tab at https://host:44300");
+    expect(tabWhere(undefined)).toBe("browser tab");
   });
 });

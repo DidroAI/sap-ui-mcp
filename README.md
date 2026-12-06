@@ -221,7 +221,7 @@ read them offline.
 
 [Getting started](docs/getting-started/index.md) ·
 [Tutorial](docs/getting-started/tutorial.md) ·
-[Chrome: Web GUI and Fiori](docs/guides/chrome.md) ·
+[Chrome and Edge: Web GUI and Fiori](docs/guides/chrome.md) ·
 [Docker](docs/guides/docker.md) ·
 [SAP GUI for Windows](docs/guides/sap-gui-windows.md) ·
 [Reusable workflows](docs/guides/workflows.md) ·

@@ -36,7 +36,13 @@ import { connect, isIP } from "node:net";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { browserName } from "./brand.js";
+import { BRAND_NAMES, brandOfPath, browserName } from "./brand.js";
+
+/** "found Microsoft Edge at <path>" for doctor; "found at <path>" when the file name does not tell the browser. */
+const foundAt = (exe: string): string => {
+  const b = brandOfPath(exe);
+  return b ? `found ${BRAND_NAMES[b]} at ${exe}` : `found at ${exe}`;
+};
 import { allowedOrigins, classify, originAllowed, originOf, type TabOwner, type TabSigns, tabSigns } from "./classify.js";
 import { bindRefusal, inspectAddress, inspectStatus, isLoopback, startInspect, stopInspect } from "./inspect.js";
 import { browserMode, chromeHeadless, ensureSapWindow, INSTALL_BROWSER, rememberSapAddress, sapWindowStatus, startUrl, trimEndOf } from "./launch.js";
@@ -592,7 +598,7 @@ const EXTENSION_DOCTOR_WAIT_MS = 35_000;
 
 /** Setup checks: is there a Chrome we can attach to, which version, how many tabs; when not, the one step to take. */
 export async function chromeDoctor(env: Record<string, string | undefined>): Promise<DoctorCheck[]> {
-  const check = "Chrome";
+  const check = "Browser";
   // >>> SAP_BROWSER=extension: is the extension installed, paired and connected; then the same checks as below.
   if (extensionMode(env)) {
     const { extensionDoctor } = await import("./extension/index.js");
@@ -613,7 +619,7 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
       }
       const logon = headlessLogonCheck(env);
       return [
-        { ok: true, check, detail: `found at ${status.exe}` },
+        { ok: true, check, detail: foundAt(status.exe) },
         // Not open is no failure: it opens the first time the agent needs SAP (doctor's route says how to open it now).
         { ok: true, check: "SAP window", detail: `not open (profile ${status.profileDir})` },
         ...(logon ? [logon] : []),
