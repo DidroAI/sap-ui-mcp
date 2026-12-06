@@ -1,5 +1,6 @@
 import { normalizeCode, CODE_LENGTH } from "./code.js";
 import { ICONS } from "./icons.js";
+import { recordView } from "./record.js";
 
 const $ = (id) => document.getElementById(id);
 // The one add/edit form: moved under the row it edits, or under the list for a new system.
@@ -899,6 +900,48 @@ $("automation-close").addEventListener("click", () => {
   chrome.storage.local.set({ [NOTICE_KEY]: true });
 });
 
+// ---------------------------------------------------------------- recording what the user does
+
+let recordSaid = ""; // the last answer to Start or Stop
+let recordBusy = false;
+
+function renderRecord(s) {
+  const v = recordView(s, recordSaid);
+  $("record").hidden = v.hidden;
+  if (v.hidden) return;
+  $("record").classList.toggle("on", v.on);
+  $("record-dot").className = v.on ? "dot danger" : "dot";
+  $("record-title").textContent = v.title;
+  $("record-detail").textContent = v.detail;
+  $("record-actions").hidden = !v.button;
+  if (v.button) {
+    const b = $("record-btn");
+    b.textContent = v.button.label;
+    b.dataset.action = v.button.action;
+    b.className = v.button.action === "stop" ? "btn danger" : "btn primary";
+    b.disabled = v.button.disabled || recordBusy;
+  }
+}
+
+$("record-btn").addEventListener("click", async () => {
+  const action = $("record-btn").dataset.action;
+  if (recordBusy || !action) return;
+  recordBusy = true;
+  $("record-btn").disabled = true;
+  $("record-error").hidden = true;
+  try {
+    const r = await send({ cmd: "record", action, tabId: activeTabId });
+    recordSaid = action === "stop" ? r.message || "" : "";
+    announce(action === "stop" ? "Recording stopped" : "Recording started");
+  } catch (e) {
+    $("record-error").textContent = e.message;
+    $("record-error").hidden = false;
+  } finally {
+    recordBusy = false;
+    refresh();
+  }
+});
+
 // ---------------------------------------------------------------- loop
 
 function render(s) {
@@ -907,6 +950,7 @@ function render(s) {
   showView(v);
   if (v === "main") {
     renderStatus(s);
+    renderRecord(s);
     renderActivity(s);
     // While the menu is open the rows stay as they are, so it keeps its anchor.
     if ($("menu").hidden) renderSystems(s);

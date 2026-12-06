@@ -35,6 +35,28 @@ on `sap_record`, and `{"op": "stop"}` when you are done (or runs the same
 runs on the active Web GUI session (`--session <ref>` or `"session"` for
 another).
 
+### From the Chrome extension
+
+With the [Chrome extension](chrome.md) (`SAP_BROWSER=extension`), open
+the side panel in the Web GUI tab and press **Start recording**. Do the
+transaction in that tab, then press **Stop recording**. The panel shows
+the number of steps while it records, and the toolbar icon shows
+**REC**. Stop says where the file was saved.
+
+The button needs your agent app running: its server holds the recording
+and writes the file. The panel says so when no agent is connected, and
+says to update sap-ui-automation when the agent's version is too old for
+the button. A Fiori tab says "not yet". When the agent recorded on its own
+(`sap_record` `start`), the panel shows that and leaves Stop to the agent.
+An agent can also start a person recording (`watch`) without you asking:
+the panel and **REC** show it, and you can stop it from the panel at any
+time.
+
+IT can turn recording off, for you and the agent alike, with the
+extension's managed policy `recordingDisabled`. The panel then says so, and the server refuses a
+person recording in the extension's tabs, also when an agent asks for one,
+and stops one that is on. Stop recording still works.
+
 Start with `/n<transaction>` in the command field, so the replay starts
 clean. Stop the recording before you replay: while it runs, it also
 records what a replay in another process sends to that tab.

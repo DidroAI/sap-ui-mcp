@@ -1,0 +1,501 @@
+/**
+ * The extension's Start/Stop recording button: the request from the extension and its reply, the
+ * server's "recording" note, the managed policy recordingDisabled (in the extension, the relay and the
+ * recorder), the server side that starts the same person recording as sap_record watch, and the side
+ * panel's logic (extension/record.js). Every body and screen here is synthetic.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { recordThrough } from "../src/browser/extension/index.js";
+import { ExtensionRelay, type ExtensionTab, type PanelRecordRequest, type PanelRecordResult, type RecordingState } from "../src/browser/extension/relay.js";
+import { policyFromEnv } from "../src/core/guard.js";
+import type { Action, Driver, ObservedStep, Surface } from "../src/core/types.js";
+import { parseTest } from "../src/record/format.js";
+import { recorderOptionsFromEnv } from "../src/record/recorder.js";
+import { createServer } from "../src/server.js";
+import { PersonWatch, type Post } from "../src/webgui/observe.js";
+import { CODE, FakeExtension, type Msg } from "./extension-fake.js";
+import { FakeSap } from "./record-fakes.js";
+
+const ext = resolve(import.meta.dir, "../extension");
+const record = (await import(resolve(ext, "record.js"))) as {
+  RECORDING_OFF: string;
+  SERVER_TOO_OLD: string;
+  recordingOf(m: unknown): { state: string; name: string; steps: number; actor: string; tabId: number | null } | null;
+  recordView(s: unknown, said?: string): { hidden: boolean; on: boolean; title: string; detail: string; button: { label: string; action: string; disabled: boolean } | null };
+};
+
+const WEBGUI: ExtensionTab = { tabId: 5, targetId: "T5", url: "https://sap.example/sap/bc/gui/sap/its/webgui", title: "SAP Easy Access" };
+
+const cleanup: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanup.splice(0).reverse()) await c();
+});
+
+async function startRelay(): Promise<ExtensionRelay> {
+  const relay = new ExtensionRelay({ code: CODE, port: 0 });
+  await relay.start();
+  cleanup.push(() => relay.close());
+  return relay;
+}
+
+/** A relay whose Start and Stop are answered by `handler`, and a paired extension with one Web GUI tab. */
+async function panelSetup(handler?: (req: PanelRecordRequest) => Promise<PanelRecordResult>) {
+  const relay = await startRelay();
+  const calls: PanelRecordRequest[] = [];
+  if (handler)
+    relay.onRecord(async (req) => {
+      calls.push(req);
+      return handler(req);
+    });
+  const fake = await FakeExtension.connect(relay, [WEBGUI]);
+  let rid = 0;
+  const ask = async (fields: Msg): Promise<Msg> => {
+    const id = ++rid;
+    fake.send({ type: "request", rid: id, ...fields });
+    return fake.client.next((m) => m.type === "reply" && m.rid === id);
+  };
+  return { relay, fake, calls, ask };
+}
+
+const ON: PanelRecordResult = { state: "on", name: "VA03 by hand", steps: 0, message: "Recording." };
+
+describe("the extension asks, the server answers", () => {
+  test("the relay's hello says which requests it answers", async () => {
+    const relay = await startRelay();
+    const fake = await FakeExtension.connect(relay, [WEBGUI]);
+    expect(fake.hello.requests).toEqual(["record"]);
+  });
+
+  test("the extension asks only what the server's hello says it answers: an older server fails at once", async () => {
+    const bg = readFileSync(resolve(ext, "background.js"), "utf8");
+    const fn = (name: string) => {
+      const start = bg.search(new RegExp(`^(async )?function ${name}\\(`, "m"));
+      return bg.slice(start, bg.indexOf("\n}\n", start) + 2);
+    };
+    const sent: Msg[] = [];
+    const make = (requests: string[]) =>
+      new Function(
+        "SERVER_TOO_OLD",
+        "send",
+        `const SERVER_REQUEST_MS = 90000; const serverPending = new Map(); let nextRid = 0; let ws = {}; let serverRequests = ${JSON.stringify(requests)};
+         ${fn("serverRequest")}
+         return serverRequest;`,
+      )(record.SERVER_TOO_OLD, (m: Msg) => (sent.push(m), true)) as (op: string, f: Msg) => Promise<unknown>;
+    await expect(make([])("record", { action: "start", tabId: 5 })).rejects.toThrow(record.SERVER_TOO_OLD);
+    expect(sent).toEqual([]);
+    void make(["record"])("record", { action: "start", tabId: 5 }).catch(() => {});
+    expect(sent).toEqual([{ action: "start", tabId: 5, type: "request", rid: 1, op: "record" }]);
+    // From the hello to the panel: kept with the connection, forgotten when it ends.
+    expect(fn("tryPort")).toContain("requests = Array.isArray(m.requests)");
+    expect(fn("tryPort")).toContain("finish({ ok: true, chan: c, requests });");
+    expect(fn("adopt")).toContain("serverRequests = r.requests || [];");
+    expect(fn("teardown")).toContain("serverRequests = [];");
+    expect(fn("panelState")).toContain('serverRecords: !!ws && serverRequests.includes("record"),');
+  });
+
+  test("start names the tab; the server records on its session and replies", async () => {
+    const { fake, calls, ask } = await panelSetup(async () => ON);
+    const reply = await ask({ op: "record", action: "start", tabId: 5, name: "  VA03 by hand  " });
+    expect(reply).toEqual({ type: "reply", rid: 1, result: ON });
+    // The relay had not heard of the tab: it asked the extension for its shared tabs.
+    expect(fake.of("tabs").length).toBe(1);
+    expect(calls).toEqual([{ action: "start", session: "chrome:T5", name: "VA03 by hand" }]);
+  });
+
+  test("stop needs no tab", async () => {
+    const { calls, ask } = await panelSetup(async () => ({ ...ON, state: "off", steps: 4, message: "Saved 4 steps." }));
+    expect((await ask({ op: "record", action: "stop" })).result).toMatchObject({ state: "off", steps: 4 });
+    expect(calls).toEqual([{ action: "stop" }]);
+  });
+
+  test("what the server cannot do comes back as an error that says what to do", async () => {
+    const { ask } = await panelSetup(async () => {
+      throw new Error("Not yet: recording works in Web GUI only. This tab is Fiori.");
+    });
+    expect((await ask({ op: "record", action: "start", tabId: 5 })).error.message).toContain("Not yet");
+    expect((await ask({ op: "record", action: "start", tabId: 9 })).error.message).toContain("not shared with the agent");
+    expect((await ask({ op: "record", action: "pause", tabId: 5 })).error.message).toContain('"start" or "stop"');
+    expect((await ask({ op: "record", action: "start" })).error.message).toContain("names its tab");
+    expect((await ask({ op: "logon", system: "ECC" })).error.message).toContain('Unknown request "logon"');
+  });
+
+  test("a server that cannot record from the panel says so", async () => {
+    const { ask } = await panelSetup();
+    expect((await ask({ op: "record", action: "start", tabId: 5 })).error.message).toContain("record start --person");
+  });
+
+  test("a request without a usable rid gets no reply", async () => {
+    const { fake } = await panelSetup(async () => ON);
+    for (const rid of [undefined, 1.5, "", "x".repeat(65), {}]) fake.send({ type: "request", rid, op: "record", action: "stop" });
+    fake.send({ type: "request", rid: "last", op: "record", action: "stop" });
+    const reply = await fake.client.next((m) => m.type === "reply");
+    expect(reply.rid).toBe("last");
+  });
+});
+
+describe("the recording note", () => {
+  test("says the state, the step count and the tab; again to an extension that connects later", async () => {
+    const { relay, fake, ask } = await panelSetup(async () => ON);
+    await ask({ op: "record", action: "start", tabId: 5 });
+    relay.recording({ state: "on", name: "VA03 by hand", steps: 2, actor: "person", session: "chrome:T5" });
+    expect(await fake.client.next((m) => m.type === "recording")).toEqual({ type: "recording", state: "on", name: "VA03 by hand", steps: 2, actor: "person", tabId: 5 });
+    fake.client.close();
+    await fake.client.closed;
+    const again = await FakeExtension.connect(relay, [WEBGUI]);
+    expect(await again.client.next((m) => m.type === "recording")).toMatchObject({ state: "on", steps: 2, tabId: 5 });
+    relay.recording({ state: "off", name: "VA03 by hand", steps: 3, actor: "person", session: "chrome:T5" });
+    expect(await again.client.next((m) => m.type === "recording")).toMatchObject({ state: "off", steps: 3, tabId: 5 });
+  });
+
+  test("a session that is not a tab has no tabId", async () => {
+    const relay = await startRelay();
+    const fake = await FakeExtension.connect(relay);
+    relay.recording({ state: "on", name: "x", steps: 0, actor: "agent", session: "sapgui:ses[0]" });
+    expect((await fake.client.next((m) => m.type === "recording")).tabId).toBeUndefined();
+  });
+});
+
+describe("recordingDisabled", () => {
+  test("the relay refuses Start, and stops a person recording that runs when the policy arrives", async () => {
+    const { relay, fake, calls, ask } = await panelSetup(async (req) => (req.action === "stop" ? { ...ON, state: "off" } : ON));
+    relay.recording({ state: "on", name: "by hand", steps: 1, actor: "person", session: "chrome:T5" });
+    fake.send({ type: "settings", recordingDisabled: true });
+    expect((await ask({ op: "record", action: "start", tabId: 5 })).error.message).toContain("turned recording off");
+    expect(relay.recordingRefused).toContain("recordingDisabled");
+    expect(calls).toEqual([{ action: "stop" }]);
+    fake.send({ type: "settings", recordingDisabled: false });
+    await ask({ op: "record", action: "start", tabId: 5 });
+    expect(relay.recordingRefused).toBeUndefined();
+  });
+
+  test("an agent recording is not stopped by it", async () => {
+    const { relay, fake, calls, ask } = await panelSetup(async () => ON);
+    relay.recording({ state: "on", name: "agent", steps: 1, actor: "agent", session: "chrome:T5" });
+    fake.send({ type: "settings", recordingDisabled: true });
+    await ask({ op: "record", action: "stop" });
+    expect(calls).toEqual([{ action: "stop" }]);
+  });
+
+  test("in the schema, read from managed storage, and checked on Start before the panel asks the server", () => {
+    const schema = JSON.parse(readFileSync(resolve(ext, "managed_schema.json"), "utf8"));
+    expect(schema.properties.recordingDisabled.type).toBe("boolean");
+    const bg = readFileSync(resolve(ext, "background.js"), "utf8");
+    expect(bg).toContain("recordingDisabled: managed.recordingDisabled === true,");
+    const handler = bg.slice(bg.indexOf('case "record": {'), bg.indexOf("case \"clearActivity\":"));
+    expect(handler.indexOf("throw new Error(RECORDING_OFF)")).toBeGreaterThan(0);
+    expect(handler.indexOf("throw new Error(RECORDING_OFF)")).toBeLessThan(handler.indexOf("serverRequest("));
+    // Start only: Stop always reaches the server.
+    expect(handler).toContain('if (action === "start" && (await getConfig()).recordingDisabled) throw new Error(RECORDING_OFF);');
+    expect(handler.indexOf('const action = msg.action === "stop"')).toBeLessThan(handler.indexOf("RECORDING_OFF"));
+    // The server hears of it on every connection and when the policy changes.
+    expect(bg).toContain('send({ type: "settings", recordingDisabled: cfg.recordingDisabled });');
+    expect(bg).toMatch(/area === "managed" && "recordingDisabled" in changes\) sendSettings\(\)/);
+  });
+  test("every text the user, the admin and the store read says who starts a recording: the person or the agent", () => {
+    const read = (p: string) => readFileSync(resolve(ext, "..", p), "utf8").replace(/\s+/g, " ");
+    const schema = JSON.parse(readFileSync(resolve(ext, "managed_schema.json"), "utf8")).properties.recordingDisabled.description as string;
+    expect(schema).not.toContain("only after pressing Start");
+    expect(schema).toContain("a recording starts when the user presses Start recording or when the user's local agent starts one (sap_record watch)");
+    expect(schema).toContain("whether the user or an agent starts it");
+    const readme = read("extension/README.md");
+    expect(readme).not.toContain("Only after you press **Start recording**");
+    expect(readme).toContain("A recording starts when you press **Start recording** in the side panel, or when your agent starts one (`sap_record watch`)");
+    expect(readme).toContain("**Stop recording** ends it at any time");
+    for (const doc of ["extension/PRIVACY.md", "extension/STORE.md", "extension/REVIEW.md", "docs/guides/record-a-person.md", "docs/guides/chrome.md"]) {
+      const text = read(doc);
+      expect(text, doc).toMatch(/agent (can (also )?)?starts? (one|a (person )?recording)|let your agent start it/);
+      expect(text, doc).toContain("REC");
+    }
+  });
+});
+
+// ---------------------------------------------------------------- the server side
+
+/** A Web GUI session a "person" works in (as in record-person.test.ts), with the id of an extension tab. */
+function personSurface(surface: "webgui" | "fiori" = "webgui") {
+  const sap = new FakeSap(surface);
+  sap.info.id = "chrome:T5";
+  const base = sap.driver();
+  const act = base.act.bind(base);
+  let send: ((body: string) => void) | undefined;
+  const driver: Driver = Object.assign(base, {
+    async watchPerson(busy: () => boolean, on: (s: ObservedStep) => void | Promise<void>) {
+      const w = new PersonWatch(
+        {
+          look: async () => sap.view(),
+          settle: async () => {},
+          requests: (cb) => {
+            send = cb;
+            return () => (send = undefined);
+          },
+          rate: (a: Action) => ({ risk: "navigate", reason: a.do }),
+          now: () => new Date("2026-01-02T03:04:05Z"),
+        },
+        busy,
+        on,
+      );
+      await w.start();
+      return w;
+    },
+  });
+  sap.driver = () => driver;
+  const person = async (posts: Post[], ...effect: Action[]) => {
+    for (const a of effect) await act(a);
+    send?.(JSON.stringify(posts));
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  const s: Surface = { name: surface, discover: async () => [{ ...sap.info }], open: async () => driver, doctor: async () => [] };
+  return { surface: s, person };
+}
+
+async function serverWith(surface: "webgui" | "fiori" = "webgui") {
+  const dir = await mkdtemp(join(tmpdir(), "sap-panel-record-"));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  const p = personSurface(surface);
+  const created = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [p.surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), pollMs: 5 });
+  const client = new McpClient({ name: "test", version: "0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([created.server.connect(a), client.connect(b)]);
+  const call = async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+  const notes: RecordingState[] = [];
+  created.recorder.onChange((n) => notes.push(n));
+  return { ...created, ...p, dir, call, notes };
+}
+
+const enter: Post = { post: "vkey/0/ses[0]" };
+const screen: Post = { get: "state/ur" };
+
+describe("Start and Stop on the server", () => {
+  test("Start records the person on the tab's session, as sap_record watch; Stop saves it and says where", async () => {
+    const { panelRecord, person, dir, notes, recorder } = await serverWith();
+    const on = await panelRecord({ action: "start", session: "chrome:T5", name: "VA03 by hand" });
+    expect(on).toMatchObject({ state: "on", name: "VA03 by hand", steps: 0 });
+    expect(recorder.watching).toBe(true);
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    const off = await panelRecord({ action: "stop" });
+    expect(off).toMatchObject({ state: "off", name: "VA03 by hand", steps: 1 });
+    expect(off.message).toContain(join(dir, "va03-by-hand.saptest.json"));
+    const t = parseTest(await readFile(join(dir, "va03-by-hand.saptest.json"), "utf8"));
+    expect(t.recorded.actor).toBe("person");
+    expect(t.steps.map((s) => [s.action?.do, s.observed])).toEqual([["okcode", true]]);
+    // The notes the side panel gets: on, a step, off.
+    expect(notes.map((n) => [n.state, n.steps, n.actor, n.session])).toEqual([
+      ["on", 0, "person", "chrome:T5"],
+      ["on", 1, "person", "chrome:T5"],
+      ["off", 1, "person", "chrome:T5"],
+    ]);
+  });
+
+  test("Start without a name, twice in the same second: two recordings, no clash", async () => {
+    const { panelRecord, dir } = await serverWith();
+    const a = await panelRecord({ action: "start", session: "chrome:T5" });
+    await panelRecord({ action: "stop" });
+    const b = await panelRecord({ action: "start", session: "chrome:T5" });
+    await panelRecord({ action: "stop" });
+    expect(a.name).toMatch(/^person \d{8}T\d{6}$/);
+    expect(b.name).not.toBe(a.name);
+    expect(b.name.startsWith("person ")).toBe(true);
+    const files = (await readdir(dir)).filter((f) => f.endsWith(".saptest.json"));
+    expect(files.length).toBe(2);
+  });
+
+  test("a Fiori tab: not yet", async () => {
+    const { panelRecord, recorder } = await serverWith("fiori");
+    await expect(panelRecord({ action: "start", session: "chrome:T5" })).rejects.toThrow("Not yet: recording works in Web GUI only. This tab is Fiori.");
+    expect(recorder.recording).toBe(false);
+  });
+
+  test("Stop leaves the agent's own recording to the agent; with none on, says so", async () => {
+    const { panelRecord, call, recorder } = await serverWith();
+    await expect(panelRecord({ action: "stop" })).rejects.toThrow("No recording is on.");
+    expect((await call("sap_record", { op: "start", name: "agent" })).isError).toBeFalsy();
+    await expect(panelRecord({ action: "stop" })).rejects.toThrow("The agent stops its own recording");
+    expect(recorder.recording).toBe(true);
+    // Start while it runs: the recorder's own answer.
+    await expect(panelRecord({ action: "start", session: "chrome:T5" })).rejects.toThrow("already on");
+  });
+
+  test("the panel and sap_record watch are refused alike under recordingDisabled; nothing is recorded", async () => {
+    const { panelRecord, recorder, call, dir } = await serverWith();
+    const relay = await startRelay();
+    recordThrough(relay, panelRecord, recorder);
+    const fake = await FakeExtension.connect(relay, [WEBGUI]);
+    fake.send({ type: "settings", recordingDisabled: true });
+    await new Promise((r) => setTimeout(r, 50));
+    const watched = await call("sap_record", { op: "watch", name: "by hand" });
+    expect(watched.isError).toBe(true);
+    expect(watched.content[0]?.text).toContain("turned recording off");
+    await expect(panelRecord({ action: "start", session: "chrome:T5" })).rejects.toThrow("turned recording off");
+    expect(recorder.recording).toBe(false);
+    expect(await readFile(join(dir, "by-hand.saptest.json"), "utf8").catch(() => "none")).toBe("none");
+    // The agent's own recording (it records what the agent does) is not a person recording: not refused.
+    expect((await call("sap_record", { op: "start", name: "agent" })).isError).toBeFalsy();
+  });
+
+  test("the policy that comes while sap_record watch starts: refused, nothing left running or saved", async () => {
+    const { panelRecord, recorder, call, dir, person } = await serverWith();
+    const relay = await startRelay();
+    recordThrough(relay, panelRecord, recorder);
+    await FakeExtension.connect(relay, [WEBGUI]);
+    // The settings frame lands right after the first check, before the recording says "on".
+    const check = recorder.refusePerson;
+    let first = true;
+    recorder.refusePerson = (info) => {
+      const r = check?.(info);
+      if (first) (relay as unknown as { onExtensionMessage(m: Msg): void }).onExtensionMessage({ type: "settings", recordingDisabled: true });
+      first = false;
+      return r;
+    };
+    const watched = await call("sap_record", { op: "watch", name: "by hand" });
+    expect(watched.isError).toBe(true);
+    expect(watched.content[0]?.text).toContain("turned recording off");
+    expect(recorder.recording).toBe(false);
+    expect(recorder.watching).toBe(false);
+    expect(await readFile(join(dir, "by-hand.saptest.json"), "utf8").catch(() => "none")).toBe("none");
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    expect(recorder.recording).toBe(false);
+  });
+
+  test("the policy that comes while the watch starts: the recording ends, the watch too, and no file is left", async () => {
+    const { panelRecord, recorder, call, dir } = await serverWith();
+    let calls = 0;
+    // Allowed at the first two checks, refused at the last (the watch has started by then).
+    recorder.refusePerson = () => (++calls >= 3 ? "Your organization turned recording off in the SAP UI MCP extension (policy recordingDisabled). Nothing was recorded." : undefined);
+    const watched = await call("sap_record", { op: "watch", name: "by hand" });
+    expect(watched.isError).toBe(true);
+    expect(watched.content[0]?.text).toContain("turned recording off");
+    expect(calls).toBe(3);
+    expect(recorder.recording).toBe(false);
+    expect(recorder.watching).toBe(false);
+    // The error says nothing was recorded: no file under that name, and the name can be used again.
+    expect(watched.content[0]?.text).toContain("Nothing was recorded.");
+    expect(await readdir(dir)).toEqual([]);
+    await expect(panelRecord({ action: "stop" })).rejects.toThrow("No recording is on.");
+  });
+
+  test("the policy that comes while the watch starts, after a step was seen: saved, and the error says where", async () => {
+    const { recorder, call, dir, surface } = await serverWith();
+    const driver = await surface.open({} as never);
+    const watchPerson = driver.watchPerson!.bind(driver);
+    // A step the person did while the watch started.
+    driver.watchPerson = async (busy, on) => {
+      const w = await watchPerson(busy, on);
+      await on({ action: { do: "okcode", value: "/nZA03" }, risk: "navigate", at: new Date("2026-01-02T03:04:05Z") });
+      return w;
+    };
+    let calls = 0;
+    recorder.refusePerson = () => (++calls >= 3 ? "Your organization turned recording off in the SAP UI MCP extension (policy recordingDisabled). Nothing was recorded." : undefined);
+    const watched = await call("sap_record", { op: "watch", name: "by hand" });
+    expect(watched.isError).toBe(true);
+    const text = watched.content[0]?.text ?? "";
+    expect(text).toContain("turned recording off");
+    expect(text).not.toContain("Nothing was recorded");
+    expect(text).toContain(`the 1 step seen before is saved to ${join(dir, "by-hand.saptest.json")}`);
+    expect(parseTest(await readFile(join(dir, "by-hand.saptest.json"), "utf8")).steps.length).toBe(1);
+    expect(recorder.recording).toBe(false);
+  });
+
+  test("the panel's notes reach the extension through the relay, with the tab", async () => {
+    const { panelRecord, recorder, person } = await serverWith();
+    const relay = await startRelay();
+    recordThrough(relay, panelRecord, recorder);
+    const fake = await FakeExtension.connect(relay, [WEBGUI]);
+    fake.send({ type: "request", rid: 1, op: "record", action: "start", tabId: 5 });
+    expect((await fake.client.next((m) => m.type === "reply")).result).toMatchObject({ state: "on", steps: 0 });
+    expect(await fake.client.next((m) => m.type === "recording")).toMatchObject({ state: "on", steps: 0, actor: "person", tabId: 5 });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    expect(await fake.client.next((m) => m.type === "recording")).toMatchObject({ state: "on", steps: 1, tabId: 5 });
+    fake.send({ type: "request", rid: 2, op: "record", action: "stop" });
+    expect((await fake.client.next((m) => m.type === "reply" && m.rid === 2)).result).toMatchObject({ state: "off", steps: 1 });
+    expect(await fake.client.next((m) => m.type === "recording")).toMatchObject({ state: "off", steps: 1 });
+  });
+});
+
+// ---------------------------------------------------------------- the side panel
+
+describe("the side panel", () => {
+  const tab = { tabId: 5, shared: true, system: "s1", kind: "webgui" };
+  const base = { status: "connected", currentTab: tab, recording: null, recordingDisabled: false, serverRecords: true };
+
+  test("the server's note, checked", () => {
+    expect(record.recordingOf({ type: "recording", state: "on", name: "x", steps: 3, actor: "person", tabId: 5 })).toEqual({ state: "on", name: "x", steps: 3, actor: "person", tabId: 5 });
+    expect(record.recordingOf({ type: "recording", state: "off", name: "x", steps: 3 })).toBeNull();
+    expect(record.recordingOf({ type: "recording", state: "on", steps: -1, actor: "robot", tabId: "5", name: 7 })).toEqual({ state: "on", name: "", steps: 0, actor: "person", tabId: null });
+    expect(record.recordingOf({ type: "activity", state: "on" })).toBeNull();
+  });
+
+  test("a Web GUI tab with an agent connected: Start", () => {
+    const v = record.recordView(base);
+    expect(v).toMatchObject({ hidden: false, on: false, title: "Record what you do", button: { label: "Start recording", action: "start", disabled: false } });
+    expect(v.detail).toContain("Passwords are never recorded");
+  });
+
+  test("not here: a tab that is not a shared system shows nothing", () => {
+    expect(record.recordView({ ...base, currentTab: null }).hidden).toBe(true);
+    expect(record.recordView({ ...base, currentTab: { ...tab, shared: false } }).hidden).toBe(true);
+    expect(record.recordView({ ...base, currentTab: { ...tab, system: null } }).hidden).toBe(true);
+  });
+
+  test("Fiori, no agent, or the policy: no Start, and the panel says why", () => {
+    expect(record.recordView({ ...base, currentTab: { ...tab, kind: "fiori" } })).toMatchObject({ detail: "Not yet: recording works in Web GUI only.", button: { disabled: true } });
+    expect(record.recordView({ ...base, status: "disconnected" })).toMatchObject({ detail: "Start your agent app first: it saves the recording.", button: { disabled: true } });
+    expect(record.recordView({ ...base, recordingDisabled: true })).toMatchObject({ detail: record.RECORDING_OFF, button: null });
+  });
+
+  test("while it records: the step count and Stop, here or from another tab", () => {
+    const recording = { state: "on", name: "VA03 by hand", steps: 1, actor: "person", tabId: 5 };
+    const v = record.recordView({ ...base, recording });
+    expect(v).toMatchObject({ on: true, title: "Recording: 1 step", button: { label: "Stop recording", action: "stop" } });
+    expect(v.detail).toContain("this tab");
+    const elsewhere = record.recordView({ ...base, recording: { ...recording, steps: 4 }, currentTab: { ...tab, tabId: 9 } });
+    expect(elsewhere).toMatchObject({ title: "Recording: 4 steps", button: { action: "stop" } });
+    expect(elsewhere.detail).toContain("another tab");
+    // Shown on any tab, also one that is not SAP.
+    expect(record.recordView({ ...base, recording, currentTab: null }).hidden).toBe(false);
+    // Under the policy too: a recording still on can be stopped.
+    expect(record.recordView({ ...base, recording, recordingDisabled: true })).toMatchObject({ on: true, button: { action: "stop", disabled: false } });
+  });
+
+  test("the agent's own recording: shown, Stop left to the agent", () => {
+    expect(record.recordView({ ...base, recording: { state: "on", name: "a", steps: 2, actor: "agent", tabId: 5 } })).toMatchObject({ on: true, title: "The agent is recording", button: null });
+  });
+
+  test("a server too old to record from the panel: no Start, and the panel says to update it", () => {
+    for (const serverRecords of [false, undefined]) {
+      const v = record.recordView({ ...base, serverRecords });
+      expect(v).toMatchObject({ detail: record.SERVER_TOO_OLD, button: { action: "start", disabled: true } });
+    }
+    expect(record.SERVER_TOO_OLD).toContain("Update sap-ui-automation");
+  });
+
+  test("a recording the agent starts after a Stop shows itself, not the last Stop's answer", () => {
+    const said = "Saved 3 steps to /x/a.saptest.json.";
+    const v = record.recordView({ ...base, recording: { state: "on", name: "VA03 by hand", steps: 0, actor: "person", tabId: 5 } }, said);
+    expect(v).toMatchObject({ on: true, title: "Recording: 0 steps", button: { action: "stop" } });
+    expect(v.detail).toBe("VA03 by hand. Work in this tab as usual. Each step is saved as you go.");
+  });
+
+  test("after Stop, where it was saved", () => {
+    expect(record.recordView(base, "Saved 3 steps to /x/a.saptest.json.").detail).toBe("Saved 3 steps to /x/a.saptest.json.");
+    expect(record.recordView({ ...base, currentTab: null }, "Saved 3 steps.")).toMatchObject({ hidden: false, title: "Recording saved" });
+  });
+
+  test("the panel draws the view, the badge follows the note, and the version is 0.4.7", () => {
+    const panel = readFileSync(resolve(ext, "panel.js"), "utf8");
+    expect(panel).toContain("recordView(s, recordSaid)");
+    expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId })');
+    const bg = readFileSync(resolve(ext, "background.js"), "utf8");
+    expect(bg).toContain('if (m.type === "recording") return setRecording(recordingOf(m));');
+    expect(bg).toMatch(/setBadgeText\(\{ text: on \? "REC" : "" \}\)/);
+    // The server gone, its recording is gone: no badge left behind.
+    const teardown = bg.slice(bg.indexOf("async function teardown("), bg.indexOf("\n}\n", bg.indexOf("async function teardown(")));
+    expect(teardown).toContain("setRecording(null);");
+    expect(JSON.parse(readFileSync(resolve(ext, "manifest.json"), "utf8")).version).toBe("0.4.7");
+  });
+});

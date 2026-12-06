@@ -210,7 +210,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const systems = extensionMode(o.env) ? (await import("../browser/extension/index.js")).systemsAccess : undefined;
   // SAP_CHROME_INSPECT, as in the MCP server: the user can log on in a headless SAP window while the daemon runs.
   wantInspect();
-  const { server, registry, recorder } = createServer({
+  const { server, registry, recorder, panelRecord } = createServer({
     policy: policyFromEnv(o.env),
     surfaces: o.surfaces,
     view: viewModeFromEnv(o.env),
@@ -222,6 +222,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     // Each screen goes to a file the agent opens when it needs it: whole, never "as listed before".
     hints: false,
   });
+  // The side panel's Start/Stop recording button, once this daemon's relay runs.
+  if (extensionMode(o.env)) (await import("../browser/extension/index.js")).panelRecording(panelRecord, recorder);
   const client = new Client(CLI_CLIENT);
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

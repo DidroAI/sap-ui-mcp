@@ -93,6 +93,8 @@ export class FakeExtension {
   systems: { name: string; logon?: string }[] = [];
   onCdp: CdpHandler = () => ({});
   onAttach?: (req: Msg) => Msg | Promise<Msg>;
+  /** The relay's hello. */
+  hello: Msg = {};
   private constructor(
     readonly client: Client,
     tabs: ExtensionTab[],
@@ -109,6 +111,7 @@ export class FakeExtension {
     if (answer.type !== "welcome") throw Object.assign(new Error(`refused: ${answer.reason}`), { answer, client });
     if (answer.mac !== hmac(code, "sap-gui-srv", hello.nonce, nE)) throw new Error("server mac is wrong");
     const ext = new FakeExtension(client, tabs);
+    ext.hello = hello;
     client.paired(new FrameCipher(sessionKey(code, "sap-gui-key-s2e", hello.nonce, nE)), new FrameCipher(sessionKey(code, "sap-gui-key-e2s", hello.nonce, nE)));
     return ext;
   }
