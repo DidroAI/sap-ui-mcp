@@ -24,13 +24,14 @@ and Fiori sessions together.
 
 ## Which Chrome?
 
-Web GUI and Fiori run in Google Chrome. Pick a browser mode
+Web GUI and Fiori run in Google Chrome or Microsoft Edge (Edge works in
+every mode, less tested; Chromium and Brave too). Pick a browser mode
 (`SAP_BROWSER`):
 
 | You want | Mode | What you do |
 | --- | --- | --- |
-| nothing to set up in Chrome | `launch` (the default) | log on to SAP in the Chrome window the server opens ([guide](../guides/chrome.md#the-sap-window-launch-the-default)) |
-| your everyday Chrome, with its single sign-on, and only your SAP tabs shared | `extension` | install the SAP UI MCP extension, pair it, register your systems ([guide](../guides/chrome.md#use-your-everyday-chrome-with-the-extension)) |
+| nothing to set up in the browser | `launch` (the default) | log on to SAP in the window the server opens (Chrome, else Edge) ([guide](../guides/chrome.md#the-sap-window-launch-the-default)) |
+| your everyday Chrome or Edge, with its single sign-on, and only your SAP tabs shared | `extension` | install the SAP UI MCP extension, pair it, register your systems ([guide](../guides/chrome.md#use-your-everyday-chrome-with-the-extension)) |
 | your everyday Chrome or Edge, without an extension | `attach` | allow remote debugging in `chrome://inspect` ([guide](../guides/chrome.md#your-chrome-with-remote-debugging-attach)) |
 | no Node.js or local Chrome on your machine, or a containerised run | Docker | run `ghcr.io/didroai/sap-ui-mcp` with headless Chromium and log on through `chrome://inspect` ([guide](../guides/docker.md)) |
 

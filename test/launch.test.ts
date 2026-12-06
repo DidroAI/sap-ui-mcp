@@ -70,20 +70,41 @@ describe("SAP_BROWSER", () => {
 });
 
 describe("finding the installed Chrome", () => {
-  test("macOS: /Applications, then the user's Applications", () => {
+  test("macOS: Chrome, Edge, Chromium, then Brave; each in /Applications, then the user's Applications", () => {
     expect(chromeCandidates("darwin", {}, "/Users/u")).toEqual([
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       "/Users/u/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Users/u/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      "/Users/u/Applications/Chromium.app/Contents/MacOS/Chromium",
+      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+      "/Users/u/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
     ]);
     expect(findChrome("darwin", {}, "/Users/u", (p) => p.startsWith("/Users/u/"))).toBe("/Users/u/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    // Only Edge installed: Edge is started.
+    expect(findChrome("darwin", {}, "/Users/u", (p) => p.includes("Edge"))).toBe("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
+    // Chrome and Edge: Chrome first.
+    expect(findChrome("darwin", {}, "/Users/u", (p) => p.startsWith("/Applications/"))).toBe("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
   });
-  test("Windows: Program Files, Program Files (x86), then the user's LOCALAPPDATA", () => {
+  test("Windows: Chrome in Program Files, Program Files (x86), LOCALAPPDATA; then Edge, Chromium and Brave", () => {
     const env = { PROGRAMFILES: "C:\\Program Files", "PROGRAMFILES(X86)": "C:\\Program Files (x86)", LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" };
     expect(chromeCandidates("win32", env, "C:\\Users\\u")).toEqual([
       "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
       "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
       "C:\\Users\\u\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe",
+      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Users\\u\\AppData\\Local\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Users\\u\\AppData\\Local\\Chromium\\Application\\chrome.exe",
+      "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+      "C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+      "C:\\Users\\u\\AppData\\Local\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
     ]);
+    // A company machine with Edge only: Edge is started, not an error.
+    expect(findChrome("win32", env, "C:\\Users\\u", (p) => p.endsWith("msedge.exe"))).toBe("C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe");
+    // Chrome and Edge: Chrome first.
+    expect(findChrome("win32", env, "C:\\Users\\u", (p) => p.startsWith("C:\\Program Files (x86)"))).toBe("C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe");
     // Without the variables: the usual folders.
     expect(chromeCandidates("win32", {}, "C:\\Users\\u")).toContain("C:\\Users\\u\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe");
     expect(findChrome("win32", env, "C:\\Users\\u", (p) => p.includes("AppData"))).toBe("C:\\Users\\u\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe");
@@ -96,11 +117,25 @@ describe("finding the installed Chrome", () => {
     expect(c).toContain("/opt/google/chrome/chrome");
     expect(findChrome("linux", { PATH: "/opt/bin" }, "/home/u", (p) => p === "/usr/bin/chromium-browser")).toBe("/usr/bin/chromium-browser");
   });
+  test("Linux: Edge after Chrome, then Chromium, then Brave", () => {
+    const c = chromeCandidates("linux", { PATH: "/opt/bin" }, "/home/u");
+    const at = (p: string) => {
+      expect(c).toContain(p);
+      return c.indexOf(p);
+    };
+    expect(at("/opt/google/chrome/chrome")).toBeLessThan(at("/opt/bin/microsoft-edge"));
+    expect(at("/usr/bin/microsoft-edge-stable")).toBeLessThan(at("/opt/microsoft/msedge/msedge"));
+    expect(at("/opt/microsoft/msedge/msedge")).toBeLessThan(at("/opt/bin/chromium"));
+    expect(at("/usr/bin/chromium-browser")).toBeLessThan(at("/opt/bin/brave-browser"));
+    expect(at("/usr/bin/brave-browser")).toBeLessThan(at("/opt/brave.com/brave/brave"));
+    expect(findChrome("linux", {}, "/home/u", (p) => p === "/usr/bin/microsoft-edge-stable" || p === "/usr/bin/brave-browser")).toBe("/usr/bin/microsoft-edge-stable");
+    expect(findChrome("linux", {}, "/home/u", (p) => p === "/opt/brave.com/brave/brave")).toBe("/opt/brave.com/brave/brave");
+  });
   test("SAP_CHROME_PATH wins, and must exist", () => {
     expect(findChrome("linux", { SAP_CHROME_PATH: "/x/chrome" }, "/home/u", () => true)).toBe("/x/chrome");
     expect(() => findChrome("linux", { SAP_CHROME_PATH: "/x/chrome" }, "/home/u", (p) => p !== "/x/chrome")).toThrow("SAP_CHROME_PATH names /x/chrome, which does not exist");
   });
-  test("no Chrome: the error says to install it or to set SAP_CHROME_PATH", () => {
+  test("no browser: the error says to install Chrome or Edge, or to set SAP_CHROME_PATH", () => {
     for (const platform of ["darwin", "win32", "linux"] as const) {
       const e = (() => {
         try {
@@ -109,8 +144,8 @@ describe("finding the installed Chrome", () => {
           return (x as Error).message;
         }
       })();
-      expect(e).toContain("Google Chrome was not found");
-      expect(e).toContain("Install Google Chrome");
+      expect(e).toContain("No Chrome or Edge was found");
+      expect(e).toContain("Install Google Chrome (https://www.google.com/chrome/) or Microsoft Edge");
       expect(e).toContain("SAP_CHROME_PATH");
     }
   });
@@ -266,7 +301,8 @@ describe("the window that runs is used again; else Chrome is started", () => {
     const profile = await tempDir();
     const e = await ensureSapWindow(env(profile), { exists, start: () => ({ exited: Promise.resolve(0) }), graceMs: 200 }).catch((x: Error) => x.message);
     expect(e).toContain("may already use the profile");
-    expect(e).toContain("close that Chrome window");
+    expect(e).toContain("Google Chrome started and ended at once");
+    expect(e).toContain("close that window");
   });
 
   test("Chrome ends with an error, cannot be started, or never opens its port", async () => {
@@ -274,7 +310,7 @@ describe("the window that runs is used again; else Chrome is started", () => {
     const crashed = await ensureSapWindow(env(profile), { exists, start: () => ({ exited: Promise.resolve(1) }), graceMs: 100 }).catch((x: Error) => x.message);
     expect(crashed).toContain("Chrome ended at once (exit code 1)");
     const missing = await ensureSapWindow(env(profile), { exists, start: () => ({ exited: Promise.reject(new Error("spawn /fake/chrome ENOENT")) }) }).catch((x: Error) => x.message);
-    expect(missing).toContain("Chrome could not be started (/fake/chrome): spawn /fake/chrome ENOENT");
+    expect(missing).toContain("The browser could not be started (/fake/chrome): spawn /fake/chrome ENOENT");
     const silent = await ensureSapWindow(env(profile), { exists, start: () => ({ exited: never }), timeoutMs: 300 }).catch((x: Error) => x.message);
     expect(silent).toContain("did not open the SAP window within");
   });
@@ -283,7 +319,7 @@ describe("the window that runs is used again; else Chrome is started", () => {
     const profile = await tempDir();
     let starts = 0;
     const e = await ensureSapWindow({ SAP_CHROME_PROFILE: profile }, { platform: "linux", exists: () => false, start: () => (starts++, { exited: never }) }).catch((x: Error) => x.message);
-    expect(e).toContain("Google Chrome was not found");
+    expect(e).toContain("No Chrome or Edge was found");
     expect(starts).toBe(0);
   });
 
@@ -327,7 +363,7 @@ describe("what starts no Chrome", () => {
     expect(checks).toHaveLength(1);
     expect(checks[0]?.ok).toBe(false);
     expect(checks[0]?.detail).toContain("which does not exist");
-    expect(checks[0]?.fix).toContain("Set SAP_CHROME_PATH to the Chrome program file");
+    expect(checks[0]?.fix).toContain("Set SAP_CHROME_PATH to the program file of your browser");
   });
 
   test("SAP_CHROME_CDP wins over launch mode and is tried alone", async () => {

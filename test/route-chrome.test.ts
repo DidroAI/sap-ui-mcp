@@ -52,7 +52,7 @@ describe("installed, without a browser", () => {
   }, 30_000); // Windows takes about 2 s to refuse a connection to a closed port, and doctor asks twice
   test("the SAP window: the Chrome named is not there", async () => {
     const env = { SAP_CHROME_PATH: "/nowhere/chrome", SAP_CHROME_PROFILE: join(tmpdir(), "sap-route-no-profile") };
-    expect(await doctor(env)).toMatchObject({ route: "launch", stage: 1, next: "Set SAP_CHROME_PATH to the Chrome program file, or unset it to let the server find Google Chrome." });
+    expect(await doctor(env)).toMatchObject({ route: "launch", stage: 1, next: "Set SAP_CHROME_PATH to the program file of your browser, or unset it to let the server find Chrome or Edge." });
   });
   test("the extension does not connect: install and pair it", async () => {
     const env = { SAP_BROWSER: "extension", SAP_EXTENSION_PORT: String(await freePort()), SAP_EXTENSION_CODE: CODE, SAP_EXTENSION_WAIT: "0" };
@@ -62,7 +62,8 @@ describe("installed, without a browser", () => {
     expect(r).toMatchObject({ route: "extension", stage: 1 });
     expect(r?.found).toStartWith(`no SAP UI MCP extension connected to port ${env.SAP_EXTENSION_PORT}`);
     expect(r?.next).toStartWith("Add the SAP UI MCP extension from the Chrome Web Store (https://chromewebstore.google.com/");
-    expect(r?.next).toEndWith("restart Chrome, then click the extension's icon and Pair.");
+    expect(r?.next).toContain("restart your browser, then click the extension's icon and Pair.");
+    expect(r?.next).toEndWith("In Edge: turn on Allow extensions from other stores at edge://extensions, then install from the Chrome Web Store.");
   }, 15_000);
 });
 

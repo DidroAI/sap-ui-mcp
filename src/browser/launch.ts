@@ -2,7 +2,8 @@
  * The SAP window: a Chrome the server starts itself, so that the user sets
  * nothing up in Chrome (no chrome://inspect, no --remote-debugging-port).
  *
- * `SAP_BROWSER=launch` (the default) starts the installed Google Chrome with
+ * `SAP_BROWSER=launch` (the default) starts the installed Google Chrome (or,
+ * without it, Microsoft Edge, Chromium or Brave: `chromeCandidates`) with
  * a profile directory of the server's own and a DevTools port that Chrome
  * chooses (`--remote-debugging-port=0`). Chrome writes the port and its
  * browser path to `DevToolsActivePort` in that directory; the server reads
@@ -36,6 +37,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { NotOpenYet } from "../core/types.js";
+import { BRAND_NAMES, brandOfPath } from "./brand.js";
 import { originOf } from "./classify.js";
 
 type Env = Record<string, string | undefined>;
@@ -53,36 +55,75 @@ export function browserMode(env: Env): BrowserMode {
 
 const paths = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
 
-/** Where an installed Google Chrome can be, most likely first. On Linux, Chromium after Chrome. */
+/**
+ * Where an installed Chromium browser can be, in the order tried: Google
+ * Chrome, then Microsoft Edge, then Chromium, then Brave.
+ */
 export function chromeCandidates(platform: NodeJS.Platform, env: Env, home: string = homedir()): string[] {
   if (platform === "darwin") {
-    const app = posix.join("Google Chrome.app", "Contents", "MacOS", "Google Chrome");
-    return [posix.join("/Applications", app), posix.join(home, "Applications", app)];
+    const apps: [string, string][] = [
+      ["Google Chrome.app", "Google Chrome"],
+      ["Microsoft Edge.app", "Microsoft Edge"],
+      ["Chromium.app", "Chromium"],
+      ["Brave Browser.app", "Brave Browser"],
+    ];
+    return apps.flatMap(([app, exe]) => {
+      const tail = posix.join(app, "Contents", "MacOS", exe);
+      return [posix.join("/Applications", tail), posix.join(home, "Applications", tail)];
+    });
   }
   if (platform === "win32") {
-    const tail = ["Google", "Chrome", "Application", "chrome.exe"];
-    const roots = [env.PROGRAMFILES || "C:\\Program Files", env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)", env.LOCALAPPDATA || win32.join(home, "AppData", "Local")];
-    return [...new Set(roots.map((r) => win32.join(r, ...tail)))];
+    const programFiles = env.PROGRAMFILES || "C:\\Program Files";
+    const programFilesX86 = env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)";
+    const localAppData = env.LOCALAPPDATA || win32.join(home, "AppData", "Local");
+    const at = (roots: string[], ...tail: string[]) => roots.map((r) => win32.join(r, ...tail));
+    return [
+      ...new Set([
+        ...at([programFiles, programFilesX86, localAppData], "Google", "Chrome", "Application", "chrome.exe"),
+        // Edge is installed under Program Files (x86), even on 64-bit Windows.
+        ...at([programFilesX86, programFiles, localAppData], "Microsoft", "Edge", "Application", "msedge.exe"),
+        ...at([localAppData], "Chromium", "Application", "chrome.exe"),
+        ...at([programFiles, programFilesX86, localAppData], "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+      ]),
+    ];
   }
-  // Linux and the like: the names on PATH, then the usual folders (a client started from the desktop may have a short PATH).
-  const names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+  // Linux and the like: the names on PATH and in the usual folders (a client started from the desktop may have a short PATH), then each browser's own folder.
   const dirs = [...(env.PATH ?? "").split(":").filter(Boolean), "/usr/bin", "/usr/local/bin", "/snap/bin"];
-  const out = names.flatMap((n) => dirs.map((d) => posix.join(d, n)));
-  out.push("/opt/google/chrome/chrome");
-  return [...new Set(out)];
+  const onPath = (...names: string[]) => names.flatMap((n) => dirs.map((d) => posix.join(d, n)));
+  return [
+    ...new Set([
+      ...onPath("google-chrome", "google-chrome-stable"),
+      "/opt/google/chrome/chrome",
+      ...onPath("microsoft-edge", "microsoft-edge-stable"),
+      "/opt/microsoft/msedge/msedge",
+      ...onPath("chromium", "chromium-browser"),
+      ...onPath("brave-browser"),
+      "/opt/brave.com/brave/brave",
+    ]),
+  ];
 }
+
+/** The browser a program file belongs to, for messages. */
+export function browserOfPath(exe: string): string {
+  const brand = brandOfPath(exe);
+  // SAP_CHROME_PATH may name any program file.
+  return brand ? BRAND_NAMES[brand] : "The browser";
+}
+
+/** What to do when no browser is found; doctor and the route show it as the fix. */
+export const INSTALL_BROWSER = "Install Google Chrome (https://www.google.com/chrome/) or Microsoft Edge, or set SAP_CHROME_PATH to the program file of a Chromium-based browser.";
 
 /** The Chrome to start: `SAP_CHROME_PATH` when set (it must exist), else the first candidate that exists. Throws with the step to take. */
 export function findChrome(platform: NodeJS.Platform, env: Env, home: string = homedir(), exists: (path: string) => boolean = existsSync): string {
   const named = env.SAP_CHROME_PATH?.trim();
   if (named) {
-    if (!exists(named)) throw new Error(`SAP_CHROME_PATH names ${named}, which does not exist. Set SAP_CHROME_PATH to the Chrome program file, or unset it to let the server find Google Chrome.`);
+    if (!exists(named)) throw new Error(`SAP_CHROME_PATH names ${named}, which does not exist. Set SAP_CHROME_PATH to the program file of your browser, or unset it to let the server find Chrome or Edge.`);
     return named;
   }
   const found = chromeCandidates(platform, env, home).find(exists);
   if (found) return found;
   throw new Error(
-    `Google Chrome was not found on this machine. Install Google Chrome (https://www.google.com/chrome/), or set SAP_CHROME_PATH to the program file of a Chrome or Chromium. To use a browser that already runs, set SAP_BROWSER=attach.`,
+    `No Chrome or Edge was found on this machine. ${INSTALL_BROWSER} To use a browser that already runs, set SAP_BROWSER=attach.`,
   );
 }
 
@@ -173,6 +214,8 @@ export interface SapWindowEndpoint {
   /** ws://127.0.0.1:<port>/devtools/browser/<id> */
   url: string;
   port: number;
+  /** The browser's user agent, from /json/version: says whether it is Chrome or Edge. */
+  userAgent?: string;
 }
 
 /**
@@ -193,12 +236,13 @@ export async function runningSapWindow(profileDir: string, platform: NodeJS.Plat
   try {
     const r = await fetch(`http://127.0.0.1:${named.port}/json/version`, { signal: AbortSignal.timeout(1500) });
     if (!r.ok) return undefined;
-    const version = (await r.json()) as { webSocketDebuggerUrl?: unknown };
+    const version = (await r.json()) as { webSocketDebuggerUrl?: unknown; "User-Agent"?: unknown };
     if (typeof version.webSocketDebuggerUrl !== "string" || new URL(version.webSocketDebuggerUrl).pathname !== named.path) return undefined;
+    const userAgent = version["User-Agent"];
+    return { url: `ws://127.0.0.1:${named.port}${named.path}`, port: named.port, ...(typeof userAgent === "string" ? { userAgent } : {}) };
   } catch {
     return undefined;
   }
-  return { url: `ws://127.0.0.1:${named.port}${named.path}`, port: named.port };
 }
 
 /** `SAP_CHROME_HEADLESS`: start the SAP window without a window (a machine or container with no screen). Off by default. */
@@ -292,17 +336,17 @@ export async function ensureSapWindow(env: Env, options: LaunchOptions = {}): Pr
   for (;;) {
     const up = await runningSapWindow(profileDir, platform);
     if (up) return { ...up, profileDir, launched: true };
-    if (failed) throw new Error(`Chrome could not be started (${exe}): ${failed.message}. Set SAP_CHROME_PATH to the program file of your Chrome.`);
+    if (failed) throw new Error(`The browser could not be started (${exe}): ${failed.message}. Set SAP_CHROME_PATH to the program file of your browser.`);
     if (ended && Date.now() - ended.at > graceMs) {
       if (ended.code === 0)
         throw new Error(
-          `Chrome started and ended at once without opening the SAP window's port. A Chrome that this server cannot reach may already use the profile ${profileDir}: close that Chrome window, then try again.`,
+          `${browserOfPath(exe)} started and ended at once without opening the SAP window's port. Another window of that browser, which this server cannot reach, may already use the profile ${profileDir}: close that window, then try again.`,
         );
       throw new Error(
-        `Chrome ended at once (exit code ${ended.code ?? "none"}) and opened no window. Start it by hand to see why: "${exe}" --user-data-dir="${profileDir}".${chromeHeadless(env) ? "" : " On a machine without a screen Chrome cannot open a window: set SAP_CHROME_HEADLESS=on there."}`,
+        `${browserOfPath(exe)} ended at once (exit code ${ended.code ?? "none"}) and opened no window. Start it by hand to see why: "${exe}" --user-data-dir="${profileDir}".${chromeHeadless(env) ? "" : " On a machine without a screen the browser cannot open a window: set SAP_CHROME_HEADLESS=on there."}`,
       );
     }
-    if (Date.now() > deadline) throw new Error(`Chrome was started (${exe}) but did not open the SAP window within ${Math.round(timeoutMs / 1000)} s. Look for a Chrome window that waits for an answer, then try again.`);
+    if (Date.now() > deadline) throw new Error(`${browserOfPath(exe)} was started (${exe}) but did not open the SAP window within ${Math.round(timeoutMs / 1000)} s. Look for a browser window that waits for an answer, then try again.`);
     await sleep(100);
   }
 }

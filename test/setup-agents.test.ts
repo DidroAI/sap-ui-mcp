@@ -451,7 +451,7 @@ describe("the skills: one copy, links elsewhere", () => {
     const again = setup({ verbose: true, dryRun: false, cwd, onPath: (c) => c === "claude", claude }, {}, "linux", home);
     expect(again.lines).toContain(`✓ Claude Code: server already configured (claude mcp get sap-ui-automation); skills up to date in ${sk(".claude", "skills")} (linked).`);
     expect(again.lines.some((l) => l.includes("Restart"))).toBe(false);
-    expect(again.lines).toContain("  1. Ask your agent to look at your SAP screen. For Web GUI and Fiori, log on once in the Chrome window it opens.");
+    expect(again.lines).toContain("  1. Ask your agent to look at your SAP screen. For Web GUI and Fiori, log on once in the browser window it opens.");
     // a new version: the copy is updated in place, the links stay
     writeFileSync(join(canonical(), "sap-ui-automation", "SKILL.md"), "older version");
     const update = setup({ verbose: true, dryRun: false, cwd, onPath: (c) => c === "claude", claude }, {}, "linux", home);
@@ -567,7 +567,7 @@ describe("the summary", () => {
       "",
       "Next",
       "  1. Restart your agent apps (a new Codex session; Cursor and Windsurf: reload MCP servers).",
-      "  2. Ask your agent to look at your SAP screen. For Web GUI and Fiori, log on once in the Chrome window it opens.",
+      "  2. Ask your agent to look at your SAP screen. For Web GUI and Fiori, log on once in the browser window it opens.",
       "  3. Not working? npx -y sap-ui-automation doctor",
     ]);
     const again = setup({ dryRun: false, cwd, onPath: none }, {}, "linux", home);

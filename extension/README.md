@@ -215,10 +215,13 @@ pairing code stays (in the server's settings folder), for the server. Then, in
   **Reconnect** under **Settings**.
 - **The helper stopped working after switching Node.js** (Homebrew, nvm,
   Volta): run the install command again.
-- **Chrome is closed:** on a Mac or Windows the agent starts Google Chrome
-  when it needs a system (turn that off with `SAP_EXTENSION_START_CHROME=off`).
-  If you use the extension in Edge or another Chromium browser, open that
-  browser yourself.
+- **The browser is closed:** on a Mac or Windows the agent starts it when
+  it needs a system: Edge when the extension last connected from Edge, else
+  the first installed of Chrome, Edge, Chromium and Brave (turn that off
+  with `SAP_EXTENSION_START_CHROME=off`).
+- **In Edge:** turn on **Allow extensions from other stores** at
+  `edge://extensions`, then install from the Chrome Web Store. The
+  extension is the same, so the helper works with it.
 
 ## For IT: deploy to a fleet
 

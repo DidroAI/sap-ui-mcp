@@ -166,7 +166,7 @@ describe("a headless SAP window (SAP_CHROME_HEADLESS=on)", () => {
   test("2 waiting for sign-in: the steps log on through chrome://inspect, at SAP_CHROME_INSPECT's port", async () => {
     const { webgui, surfaces } = browser();
     expect((await probe("launch", surfaces, headless)).next).toBe(
-      "While the MCP server runs, open chrome://inspect in your own Chrome, add localhost:9222 (or the host port you published) under Discover network targets, click inspect under the SAP window's page, open your SAP address there and log on.",
+      "While the MCP server runs, open chrome://inspect in your own Chrome (edge://inspect in Edge), add localhost:9222 (or the host port you published) under Discover network targets, click inspect under the SAP window's page, open your SAP address there and log on.",
     );
     webgui.add({ id: "chrome:T1", where: "Chrome tab 'Logon'" }, { view: LOGON });
     expect((await probe("launch", surfaces, headless)).next).toBe("Log on to SAP in Chrome tab 'Logon' through chrome://inspect (localhost:9222, while the MCP server runs).");
@@ -201,7 +201,7 @@ describe("your Chrome over CDP (attach)", () => {
     const fix = "Check that the Chrome at SAP_CHROME_CDP runs with --remote-debugging-port and --user-data-dir, or unset SAP_CHROME_CDP to use your everyday Chrome.";
     expect((await probe("attach", surfaces, cdp, { checks: [{ ok: false, check: "Chrome", detail: "No Chrome answers", fix }] })).next).toBe(fix);
     // Setup asks nothing: your everyday Chrome would ask "Allow remote debugging?", so it stays at installed.
-    expect(await probe("attach", surfaces, { SAP_BROWSER: "attach" }, { quick: true })).toMatchObject({ label: "Your Chrome", stage: 1, next: "Run npx -y sap-ui-automation doctor; click Allow when Chrome asks." });
+    expect(await probe("attach", surfaces, { SAP_BROWSER: "attach" }, { quick: true })).toMatchObject({ label: "Your Chrome", stage: 1, next: "Run npx -y sap-ui-automation doctor; click Allow when the browser asks." });
   });
   test("2 waiting for sign-in, 3 attached, 4 read", async () => {
     const { webgui, surfaces } = browser();
@@ -235,7 +235,7 @@ describe("the Chrome extension", () => {
     const helper = { ok: false, check: "Extension helper", detail: "not installed", fix: "Run `npx -y sap-ui-automation extension install`" };
     expect(await probe("extension", surfaces, ext, { checks: [helper, none] })).toMatchObject({ stage: 2, check: "SAP systems", next: 'Open your SAP system in Chrome, click the extension\'s icon and "Add This SAP Page".' });
     // The helper keeps passwords; without it a read still works, so it is not the next step.
-    expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 2, next: "Open a SAP system the extension knows in Chrome and log on (to add one: its icon, Add This SAP Page)." });
+    expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 2, next: "Open a SAP system the extension knows in your browser and log on (to add one: its icon, Add This SAP Page)." });
     const s = webgui.add({ id: "chrome:5", system: "ABA", client: "800", where: "Chrome tab 5" }, { view: VA03 });
     s.broken = "Chrome tab 5 is not open any more. Call sap_sessions to list the open sessions.";
     expect(await probe("extension", surfaces, ext, { checks: [helper] })).toMatchObject({ stage: 3, found: "Chrome tab 5: Chrome tab 5 is not open any more" });
@@ -444,7 +444,7 @@ describe("setup", () => {
     return out.slice(at, end < 0 ? undefined : end);
   };
   const at1: RouteState = { route: "launch", label: "SAP window", stage: 1, found: "the SAP window is not open", next: "Run npx -y sap-ui-automation browser: it opens the SAP window." };
-  const pairStep = /^ {2}2\. In Chrome: add the extension \(https:\/\/chromewebstore\.google\.com\/\S+\), restart Chrome, click its icon, Pair, and add your SAP systems\.$/;
+  const pairStep = /^ {2}2\. In Chrome or Edge: add the extension \(https:\/\/chromewebstore\.google\.com\/\S+; in Edge, first turn on Allow extensions from other stores at edge:\/\/extensions\), restart your browser, click its icon, Pair, and add your SAP systems\.$/;
 
   test("the Route and Writes blocks doctor prints, then the route's one next action after the restart; doctor shows the one after", async () => {
     const { out, asked } = await run([], [at1]);

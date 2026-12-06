@@ -1,5 +1,5 @@
 /**
- * The SAP UI MCP extension as a way into the user's Chrome: no remote
+ * The SAP UI MCP extension as a way into the user's Chrome or Edge: no remote
  * debugging switch, no "Allow?" prompt per connection, and only the tabs of
  * the sites the user allowed in the extension.
  *
@@ -7,11 +7,16 @@
  * handed to Playwright's `connectOverCDP` like any other Chrome endpoint.
  */
 import type { DoctorCheck } from "../../core/types.js";
+import { type Brand, brandOfPath, brandOfUserAgent, browserName } from "../brand.js";
 import type { ChromeEndpoint } from "../chrome.js";
 import { allowedOrigins, originAllowed } from "../classify.js";
-import { formatCode, readOrCreateCode } from "./pairing.js";
+import { chromeCandidates } from "../launch.js";
+import { formatCode, pairingFile, readOrCreateCode } from "./pairing.js";
 import { STORE_URL } from "./native.js";
 import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { posix, win32 } from "node:path";
 import { ExtensionRelay, type ExtensionInfo, type ExtensionSystem, type LogonOptions, type LogonResult } from "./relay.js";
 
 type Env = Record<string, string | undefined>;
@@ -19,8 +24,10 @@ type Env = Record<string, string | undefined>;
 /** An MV3 service worker sleeps after 30 s idle; when asleep it reconnects on its next wake-up. */
 const DEFAULT_WAIT_S = 35;
 
-const INSTALL = `Install the SAP UI MCP extension from the Chrome Web Store (${STORE_URL}), then run \`npx -y sap-ui-automation setup --extension\` and restart Chrome once.`;
-const PAIR = `Pair it: click the SAP UI MCP icon in Chrome's toolbar and Pair in the side panel (or run \`npx -y sap-ui-automation extension pair\` and paste the code it prints).`;
+/** Edge installs from the Chrome Web Store once this is on; the extension id, and so the helper, stay the same. */
+export const IN_EDGE = "In Edge: turn on Allow extensions from other stores at edge://extensions, then install from the Chrome Web Store.";
+const INSTALL = `Install the SAP UI MCP extension from the Chrome Web Store (${STORE_URL}), then run \`npx -y sap-ui-automation setup --extension\` and restart your browser once. ${IN_EDGE}`;
+const PAIR = `Pair it: click the SAP UI MCP icon in the browser's toolbar and Pair in the side panel (or run \`npx -y sap-ui-automation extension pair\` and paste the code it prints).`;
 
 let relay: ExtensionRelay | undefined;
 /** When the relay started listening: the wait for the extension counts from then, not again for every call. */
@@ -90,21 +97,23 @@ async function connected(r: ExtensionRelay, ms: number, stopOnRefusal = false): 
 /** The one step to take when no extension is connected. `chromeUp`: is Chrome running (undefined: unknown)? */
 function missingStep(info: ExtensionInfo, waitedS: number, chromeUp?: boolean): string {
   if (info.lastRefusal === "code")
-    return `The SAP UI MCP extension tried to connect with a pairing code that does not match this server's. Ask the user to click the extension's icon in Chrome and Pair again (or run \`npx -y sap-ui-automation extension pair\` and paste the code it prints).`;
+    return `The SAP UI MCP extension tried to connect with a pairing code that does not match this server's. Ask the user to click the extension's icon in their browser and Pair again (or run \`npx -y sap-ui-automation extension pair\` and paste the code it prints).`;
   if (info.lastRefusal === "busy") return "Another sap-ui-automation is connected to the user's SAP UI MCP extension already (one server at a time). Ask the user to close the other agent app that uses it, then click Reconnect in the extension's Settings.";
   if (info.attempts > 0) return `The SAP UI MCP extension reached the server but did not pair. ${PAIR}`;
-  if (chromeUp === false) return `Google Chrome is not running, so the extension cannot connect. Ask the user to open Chrome (the extension connects within a few seconds), then try again.`;
-  return `No SAP UI MCP extension connected within ${waitedS} s${chromeUp ? " although Chrome is running" : ""}: it is not installed, switched off in chrome://extensions, or in another Chrome profile. ${INSTALL} Then: ${PAIR}`;
+  if (chromeUp === false) return `No Chrome or Edge is running, so the extension cannot connect. Ask the user to open their browser (the extension connects within a few seconds), then try again.`;
+  return `No SAP UI MCP extension connected within ${waitedS} s${chromeUp ? " although the browser is running" : ""}: it is not installed, switched off in chrome://extensions (edge://extensions in Edge), or in another browser profile. ${INSTALL} Then: ${PAIR}`;
 }
 
-/** Is Google Chrome running? undefined when this cannot be told. */
+/** How to tell whether Chrome, Edge, Brave or Chromium runs: a command, its arguments, and the test of its output. */
+export function runningProbe(platform: NodeJS.Platform): readonly [string, readonly string[], (out: string) => boolean] {
+  if (platform === "win32") return ["tasklist", ["/NH", "/FO", "CSV"], (out) => /^"(chrome|msedge|brave)\.exe"/im.test(out)];
+  if (platform === "darwin") return ["pgrep", ["-x", "Google Chrome|Microsoft Edge|Brave Browser|Chromium"], (out) => out.trim() !== ""];
+  return ["pgrep", ["-f", "(google-chrome|chromium|chrome-linux|/chrome|msedge|microsoft-edge[a-z-]*|brave|brave-browser)( |$)"], (out) => out.trim() !== ""];
+}
+
+/** Is a Chromium browser the extension may live in running (Chrome, Edge, Brave, Chromium)? undefined when this cannot be told. */
 export function chromeRunning(platform: NodeJS.Platform = process.platform): Promise<boolean | undefined> {
-  const [cmd, args, test] =
-    platform === "win32"
-      ? (["tasklist", ["/FI", "IMAGENAME eq chrome.exe", "/NH"], (out: string) => /chrome\.exe/i.test(out)] as const)
-      : platform === "darwin"
-        ? (["pgrep", ["-x", "Google Chrome"], (out: string) => out.trim() !== ""] as const)
-        : (["pgrep", ["-f", "(google-chrome|chromium|chrome-linux|/chrome)( |$)"], (out: string) => out.trim() !== ""] as const);
+  const [cmd, args, test] = runningProbe(platform);
   return new Promise((resolve) => {
     execFile(cmd, [...args], { timeout: 3000, windowsHide: true }, (err, out) => {
       if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return resolve(undefined);
@@ -113,8 +122,60 @@ export function chromeRunning(platform: NodeJS.Platform = process.platform): Pro
   });
 }
 
+/** Where the browser the extension last connected from is kept: next to the pairing code. */
+export function browserFile(platform: NodeJS.Platform = process.platform, env: Env = process.env, home: string = homedir()): string {
+  const paths = platform === "win32" ? win32 : posix;
+  return paths.join(paths.dirname(pairingFile(platform, env, home)), "extension-browser");
+}
+
+/** The browser the extension last connected from, as kept by rememberBrowser. */
+export function rememberedBrowser(platform: NodeJS.Platform = process.platform, env: Env = process.env, home: string = homedir()): Brand | undefined {
+  try {
+    const brand = readFileSync(browserFile(platform, env, home), "utf8").trim();
+    return brand === "edge" || brand === "chrome" ? brand : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+let remembered: string | undefined;
 /**
- * Starts the user's own Google Chrome (their profile, no debugging switch): the extension connects once it runs.
+ * Keeps the brand of the extension's browser (from its user agent), so that the next server starts that browser.
+ * Best effort; not with SAP_EXTENSION_CODE (tests, CI), where no pairing file is used either.
+ */
+export function rememberBrowser(userAgent: string | undefined, env: Env = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): void {
+  if (!userAgent || env.SAP_EXTENSION_CODE?.trim()) return;
+  const brand = brandOfUserAgent(userAgent);
+  const file = browserFile(platform, env, home);
+  if (remembered === `${file}=${brand}`) return;
+  try {
+    mkdirSync((platform === "win32" ? win32 : posix).dirname(file), { recursive: true });
+    writeFileSync(file, `${brand}\n`);
+    remembered = `${file}=${brand}`;
+  } catch {
+    // Nothing breaks without it: the installed browser is started instead.
+  }
+}
+
+/**
+ * The browser to start for the extension: Edge when the extension last connected from Edge; else the first
+ * one installed (Chrome first, chromeCandidates), else Chrome. Brave sends no user agent token of its own.
+ */
+export function browserToStart(platform: NodeJS.Platform, env: Env, home: string, exists: (path: string) => boolean = existsSync, last: Brand | undefined = rememberedBrowser(platform, env, home)): Brand {
+  if (last === "edge") return "edge";
+  const found = chromeCandidates(platform, env, home).find(exists);
+  return (found && brandOfPath(found)) || "chrome";
+}
+
+/** The command that starts the user's own browser of this brand (their profile, no debugging switch). */
+export function startCommand(brand: Brand, platform: NodeJS.Platform): [string, string[]] {
+  if (platform === "darwin") return ["open", ["-a", { chrome: "Google Chrome", edge: "Microsoft Edge", brave: "Brave Browser", chromium: "Chromium" }[brand]]];
+  if (platform === "win32") return ["cmd", ["/c", "start", "", { chrome: "chrome", edge: "msedge", brave: "brave", chromium: "chromium" }[brand]]];
+  return [{ chrome: "google-chrome", edge: "microsoft-edge", brave: "brave-browser", chromium: "chromium" }[brand], []];
+}
+
+/**
+ * Starts the user's own browser (their profile, no debugging switch): the extension connects once it runs.
  * On by default on macOS and Windows, where a desktop is there; SAP_EXTENSION_START_CHROME=on|off decides.
  */
 export function mayStartChrome(env: Env, platform: NodeJS.Platform = process.platform): boolean {
@@ -123,10 +184,10 @@ export function mayStartChrome(env: Env, platform: NodeJS.Platform = process.pla
   return platform === "darwin" || platform === "win32";
 }
 
-function startChrome(platform: NodeJS.Platform = process.platform): boolean {
-  const [cmd, args] = platform === "darwin" ? ["open", ["-a", "Google Chrome"]] : platform === "win32" ? ["cmd", ["/c", "start", "", "chrome"]] : ["google-chrome", []];
+function startChrome(env: Env, platform: NodeJS.Platform = process.platform): boolean {
+  const [cmd, args] = startCommand(browserToStart(platform, env, homedir()), platform);
   try {
-    const child = spawn(cmd, args as string[], { detached: true, stdio: "ignore", windowsHide: true });
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
     child.on("error", () => {});
     child.unref();
     return true;
@@ -145,13 +206,16 @@ export async function extensionEndpoint(env: Env = process.env, waitMs: number =
   // The first call waits for the worker to wake; later ones (another surface, the next tool call) do not wait it all again.
   const left = Math.max(MIN_WAIT_MS, startedAt + waitMs - Date.now());
   if (!(await connected(r, Math.min(waitMs, left)))) throw new Error(missingStep(r.extensionInfo(), Math.round((Date.now() - startedAt) / 1000)));
-  const version = /(?:Chrome|Chromium)\/([\d.]+)/.exec(r.extensionInfo().userAgent ?? "")?.[1] ?? "";
-  return { url: r.cdpUrl, kind: "extension", from: `the SAP UI MCP extension in Chrome${version ? ` ${version}` : ""} (port ${r.port})` };
+  const userAgent = r.extensionInfo().userAgent;
+  rememberBrowser(userAgent, env);
+  const version = /(?:Chrome|Chromium)\/([\d.]+)/.exec(userAgent ?? "")?.[1] ?? "";
+  const browser = browserName(userAgent);
+  return { url: r.cdpUrl, kind: "extension", from: `the SAP UI MCP extension in ${browser}${version ? ` ${version}` : ""} (port ${r.port})`, browser };
 }
 
 /**
- * The relay, once the extension is connected (waits like extensionEndpoint). `start`: when Chrome is not
- * running, start it (sap_logon: the agent asked to open a system) instead of only saying so.
+ * The relay, once the extension is connected (waits like extensionEndpoint). `start`: when no browser is
+ * running, start the user's (sap_logon: the agent asked to open a system) instead of only saying so.
  */
 async function connectedRelay(env: Env, start = false): Promise<ExtensionRelay> {
   const r = await extensionRelay(env);
@@ -160,7 +224,7 @@ async function connectedRelay(env: Env, start = false): Promise<ExtensionRelay> 
   // A worker that is awake connects within a second or two; one asleep wakes with its 30 s alarm.
   if (await connected(r, Math.min(3000, waitMs))) return r;
   let up = r.extensionInfo().attempts > 0 ? true : await chromeRunning();
-  if (up === false && start && mayStartChrome(env) && startChrome()) {
+  if (up === false && start && mayStartChrome(env) && startChrome(env)) {
     if (await connected(r, Math.max(waitMs, 20000))) return r;
     up = await chromeRunning();
   }
@@ -214,9 +278,10 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
     const info = r.extensionInfo();
     if (info.lastRefusal === "code") return [{ ok: false, check, detail: "the extension is installed but holds another pairing code", fix: 'Click the extension\'s icon and Pair again (or run `npx -y sap-ui-automation extension pair` and paste the code it prints).' }];
     if (info.attempts > 0) return [{ ok: false, check, detail: "the extension is installed but not paired with this server", fix: PAIR.replace(/^Pair it:/, "Pair the extension:") }];
-    return [{ ok: false, check, detail: `no SAP UI MCP extension connected to port ${r.port} within ${Math.round(waitMs / 1000)} s`, fix: `Add the SAP UI MCP extension from the Chrome Web Store (${STORE_URL}), run \`npx -y sap-ui-automation setup --extension\`, restart Chrome, then click the extension's icon and Pair.` }];
+    return [{ ok: false, check, detail: `no SAP UI MCP extension connected to port ${r.port} within ${Math.round(waitMs / 1000)} s`, fix: `Add the SAP UI MCP extension from the Chrome Web Store (${STORE_URL}), run \`npx -y sap-ui-automation setup --extension\`, restart your browser, then click the extension's icon and Pair. ${IN_EDGE}` }];
   }
   const info = r.extensionInfo();
+  rememberBrowser(info.userAgent, env);
   const version = /(?:Chrome|Chromium)\/([\d.]+)/.exec(info.userAgent ?? "")?.[1];
   const systems = await r.systems().catch(() => undefined);
   const { nativeHostAnswers } = await import("./native.js");
@@ -224,17 +289,21 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
     {
       ok: true,
       check,
-      detail: `${info.extensionVersion || "?"}, paired${version ? `, in Chrome ${version}` : ""} (port ${r.port}); ${info.tabs} tab(s) of its SAP systems open`,
+      detail: `${info.extensionVersion || "?"}, paired${version ? `, in ${browserName(info.userAgent)} ${version}` : ""} (port ${r.port}); ${info.tabs} tab(s) of its SAP systems open`,
     },
     systems?.length
       ? { ok: true, check: "SAP systems", detail: systems.map((x) => `${x.name}${x.logon === "password" ? " (logs on by itself)" : x.logon === "sso" ? " (single sign-on)" : ""}`).join(", ") }
-      : { ok: false, check: "SAP systems", detail: "none registered in the extension", fix: "Open your SAP system in Chrome, click the extension's icon and \"Add This SAP Page\"." },
+      : { ok: false, check: "SAP systems", detail: "none registered in the extension", fix: "Open your SAP system in your browser, click the extension's icon and \"Add This SAP Page\"." },
   ];
   const helper = nativeHostAnswers();
+  // Windows: a registry key that could not be written. It matters for the browser the extension runs in.
+  const runsIn = brandOfUserAgent(info.userAgent) === "edge" ? "Microsoft Edge" : "Google Chrome";
   out.push(
-    helper.ok
-      ? { ok: true, check: "Extension helper", detail: `answers; passwords go to ${helper.keychain ?? "no keychain (none found: the extension saves no password)"}` }
-      : { ok: false, check: "Extension helper", detail: `${helper.error ?? "not installed"} (without it the extension saves no password)`, fix: "Run `npx -y sap-ui-automation extension install`, then restart Chrome (again after changing Node.js)." },
+    helper.ok && helper.missing?.includes(runsIn)
+      ? { ok: false, check: "Extension helper", detail: `not registered for ${runsIn}, where the extension runs (its registry key is missing)`, fix: "Run `npx -y sap-ui-automation extension install` again, then restart your browser." }
+      : helper.ok
+        ? { ok: true, check: "Extension helper", detail: `answers; passwords go to ${helper.keychain ?? "no keychain (none found: the extension saves no password)"}${helper.missing?.length ? `; not registered for ${helper.missing.join(" and ")}` : ""}` }
+        : { ok: false, check: "Extension helper", detail: `${helper.error ?? "not installed"} (without it the extension saves no password)`, fix: "Run `npx -y sap-ui-automation extension install`, then restart your browser (again after changing Node.js)." },
   );
   return out;
 }
@@ -255,8 +324,8 @@ export function extensionPairCommand(env: Env = process.env): string[] {
     `  ${formatCode(code)}`,
     "",
     file ? `It is kept in ${file} (readable only by you).` : "It comes from SAP_EXTENSION_CODE.",
-    "In Chrome, click the SAP UI MCP extension's icon, open Pair with a code instead and paste the code. Pair once per Chrome profile.",
-    "Not installed yet? Add SAP UI MCP from the Chrome Web Store (" + STORE_URL + "), then run `npx -y sap-ui-automation setup --extension`.",
+    "In your browser, click the SAP UI MCP extension's icon, open Pair with a code instead and paste the code. Pair once per browser profile.",
+    "Not installed yet? Add SAP UI MCP from the Chrome Web Store (" + STORE_URL + "), then run `npx -y sap-ui-automation setup --extension`. " + IN_EDGE,
   ];
 }
 

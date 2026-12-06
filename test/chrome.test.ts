@@ -100,7 +100,7 @@ describe("finding a running Chrome", () => {
   test("no file, no endpoint", async () => {
     const tried: string[] = [];
     expect(await activePortEndpoints({ CHROME_CONFIG_HOME: "/nonexistent-sap-gui-mcp", XDG_CONFIG_HOME: "/nonexistent-sap-gui-mcp" }, tried, "linux", "/nonexistent-home")).toEqual([]);
-    expect(tried).toHaveLength(3);
+    expect(tried).toHaveLength(6);
     expect(tried[2]).toContain("microsoft-edge");
   });
   test("Edge's DevToolsActivePort is an endpoint too, after Chrome's", async () => {

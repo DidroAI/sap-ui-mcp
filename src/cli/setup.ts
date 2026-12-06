@@ -568,7 +568,7 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
     else {
       try {
         const host = (opts.installHelper ?? (() => installNativeHost({ home, env })))();
-        helper = host.registered.length ? { status: "ok", count: host.registered.length } : { status: "failed", text: `copied to ${host.hostDir}, but no browser profile folder took it (is Chrome installed?). Pair by hand: npx -y ${PACKAGE} extension pair` };
+        helper = host.registered.length ? { status: "ok", count: host.registered.length } : { status: "failed", text: `copied to ${host.hostDir}, but no browser profile folder took it (is Chrome or Edge installed?). Pair by hand: npx -y ${PACKAGE} extension pair` };
       } catch (e) {
         helper = { status: "failed", text: `${(e as Error).message}. Pair by hand: npx -y ${PACKAGE} extension pair` };
       }
@@ -756,7 +756,7 @@ function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dr
       ];
       steps.push(`Restart your agent apps${special.length ? ` (${special.join("; ")})` : ""}.`);
     }
-    const pair = `In Chrome: add the extension (${STORE_URL}),${helper?.status === "ok" ? " restart Chrome," : ""} click its icon, Pair, and add your SAP systems.`;
+    const pair = `In Chrome or Edge: add the extension (${STORE_URL}; in Edge, first turn on Allow extensions from other stores at edge://extensions),${helper?.status === "ok" ? " restart your browser," : ""} click its icon, Pair, and add your SAP systems.`;
     const r = o.route;
     if (r) {
       steps.push(r.next === PAIR_STEP ? pair : r.next);
@@ -764,7 +764,7 @@ function nextLines(restart: Agent[], helper: Helper, o: { extension: boolean; dr
       else if (!r.next.includes(" doctor")) steps.push(`Run npx -y ${PACKAGE} doctor${r.route === "extension" ? " --extension" : ""}: it reads your SAP screen and gives the next step.`);
     } else {
       if (o.extension) steps.push(pair);
-      steps.push(`Ask your agent to look at your SAP screen.${o.extension ? "" : " For Web GUI and Fiori, log on once in the Chrome window it opens."}`);
+      steps.push(`Ask your agent to look at your SAP screen.${o.extension ? "" : " For Web GUI and Fiori, log on once in the browser window it opens."}`);
       steps.push(`Not working? npx -y ${PACKAGE} doctor`);
     }
   }

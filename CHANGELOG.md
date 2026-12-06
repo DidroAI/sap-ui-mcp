@@ -21,6 +21,26 @@ change the tools or the view format.
 
 ### Added
 
+- Microsoft Edge and other Chromium browsers. Edge works in every browser
+  mode; it is less tested than Chrome, and a live check follows.
+  - `launch` (the default) starts Google Chrome, else Microsoft Edge, else
+    Chromium, else Brave, on Windows, macOS and Linux. Before, a machine
+    with only Edge got "Google Chrome was not found". `SAP_CHROME_PATH`
+    still picks another.
+  - `attach` also finds Edge Beta, Chromium and Brave by their
+    `DevToolsActivePort` file, after Chrome and Edge. Messages name
+    `edge://inspect/#remote-debugging` beside `chrome://inspect`.
+  - `extension`: the server sees Edge and Brave running, and starts the
+    browser the extension last connected from when that was Edge, else the
+    first one installed (before: always Google Chrome). The helper is also
+    registered for Edge Beta and Dev on macOS and Linux, and for Edge as
+    well as Chrome when no browser folder exists yet. On Windows, doctor
+    says when the helper's registry key for Chrome or Edge is missing.
+  - Doctor and `browser` name the browser: `attached to Microsoft Edge
+    144…`, `Opened the SAP window (Microsoft Edge 144…)`. The doctor check
+    is still called `Chrome`.
+  - "Google Chrome was not found" is now "No Chrome or Edge was found";
+    the fix names both, and `SAP_CHROME_PATH`.
 - The ledger: a local log of every action sent to SAP and every action the
   guard refused, one JSON line each in a file per day. It says who asked
   (the MCP client, `replay` or `sdk`), where (system, client, user,
