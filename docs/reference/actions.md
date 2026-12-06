@@ -79,10 +79,16 @@ An `okcode` that opens a transaction (`/nVA03`) needs no `expect`: the
 batch goes on into that transaction's first screen, so one call can open
 the transaction and fill its first screen.
 
+An entry `{"do":"look"}` (with `id`, `rows`, `cols` as `sap_look` takes
+them) is a read, not one of the verbs: it answers as `sap_look` does, on
+the screen after the step before it, and the guard does not judge it.
+
 The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or
 A, or the screen changes, unless `expect` names it; when `expect` is not
-met; and when SAP is still working. An unknown key in `expect`, an entry
+met; and when SAP is still working. A warning an Enter raised on its own
+screen is accepted with Enter first (up to 3, each judged by the guard);
+an action that may write does not run after it in the same batch. An unknown key in `expect`, an entry
 that is not a valid action, or a `/o...` command refuses the whole batch
 before anything runs.
 

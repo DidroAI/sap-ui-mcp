@@ -154,8 +154,10 @@ view](../concepts/screen-view.md)):
   go to the popup until it closes (`sap_look` with `full: true` shows it
   whole);
 - a field that takes input as `NAME@col=[value]`, a read-only one as
-  `NAME@col="value"` (`""` when empty), and `(f4)` after a field SAP gives a
-  value help; a `fields` line under the header says so.
+  `NAME@col="value"` (`""` when empty), `(required)` after one that must be
+  filled, and `(f4)` after a field SAP gives a value help; a `fields` line
+  under the header says so;
+- tabs on one line, the open one marked `(selected)`.
 
 A value typed with `set` reaches SAP (and so the reader) only with the next
 Enter or function key: until then the view shows it marked `(typed, sent
