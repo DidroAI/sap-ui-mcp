@@ -15,7 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
-import { type BatchStep, idOn, isLook, lostAnswer, MAX_BATCH, parseBatch, popupPart, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
@@ -1167,6 +1167,36 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
   /**
+   * The warnings an Enter of a batch raised on its own screen, accepted with Enter as the agent would, one
+   * turn each otherwise: each Enter is judged by the guard on the screen it acts on, as a typed one, and
+   * recorded as an action of its own. It stops at anything else: a warning that was there before the
+   * agent's Enter (Save may have raised it: its Enter would save), another screen or a popup, an error, the
+   * same warning again, and an Enter the guard does not let run or judges a write. `view`: the screen after
+   * the agent's Enter (compact). Returns the screen now and the warnings accepted.
+   */
+  async function acceptWarnings(d: Driver, session: string, before: ParsedScreen, view: string): Promise<{ view: string; accepted: string[] }> {
+    const accepted: string[] = [];
+    if (before.status?.type === "W") return { view, accepted };
+    let now = parseScreen(view);
+    for (let k = 0; k < MAX_WARNINGS; k++) {
+      const st = now.status;
+      if (st?.type !== "W" || !samePlace(before, now) || accepted.includes(st.text)) break;
+      const enter = normalizeAction({ do: "key", key: 0 });
+      const j = await judge(session, enter, true).catch(() => undefined);
+      if (!j || "refused" in j || ("unsettled" in j && j.unsettled) || !j.verdict.run || j.assessment.risk === "commit") break;
+      const judged = view;
+      const r = await runWithHistory(session, enter, () => recorder.act(d, enter, j.assessment.risk, () => actAsJudged(d, enter, judged))).catch(() => undefined);
+      if (!r) break;
+      tell(j.info, enter, "ran");
+      accepted.push(st.text);
+      view = await settled(d);
+      r.entry.outcome = screenOf(view);
+      now = parseScreen(view);
+    }
+    return { view, accepted };
+  }
+
+  /**
    * Several actions in one call (batch.ts). Each is judged by the guard when
    * its turn comes, on the screen as it is then, and recorded as its own
    * step. The batch holds the session for all of them: no other call runs
@@ -1213,6 +1243,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
        * ends before the next action, as it would have right after the action.
        */
       let held: typeof end;
+      /** Warnings an Enter of this batch accepted (acceptWarnings): a write after them waits until the agent has read them. */
+      const warned: string[] = [];
       /** Rows a scroll brought into view, and a table cell read back after a set: added to the step's line once the answer's screen is known. */
       const extras: { line: number; add: (shown: string) => string }[] = [];
       for (const [i, s] of steps.entries()) {
@@ -1293,7 +1325,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           const seen = views.last(id);
           start = seen === undefined ? before : parseScreen(seen);
         }
-        const blind = j.assessment.risk === "commit" ? unseenWrite(s, start, before) : undefined;
+        const blind =
+          j.assessment.risk === "commit"
+            ? (unseenWrite(s, start, before) ??
+              (warned.length ? `it may write, and SAP warned in this batch (${warned.map((w) => `"${w}"`).join(", ")}; Enter accepted it). Read the screen below, then send it again` : undefined))
+            : undefined;
         if (blind) {
           end = { why: "unseen", text: `${what} did not run: ${blind}`, error: false, next: n };
           break;
@@ -1333,6 +1369,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         }
         view = await settled(driver);
         recorded.entry.outcome = screenOf(view);
+        if (isEnter(acting) && !s.expect?.status) {
+          const w = await acceptWarnings(driver, id, before, view);
+          if (w.accepted.length) {
+            view = w.view;
+            warned.push(...w.accepted);
+            lines[lines.length - 1] += ` (SAP warned ${w.accepted.map((x) => `"W: ${x}"`).join(", then ")}: Enter accepted ${w.accepted.length === 1 ? "it" : "each"})`;
+          }
+        }
         const after = parseScreen(view);
         const stop = stopAfter(acting, before, after, s.expect);
         // The next action, past any read steps: reads do not count as what follows (they act on nothing).

@@ -56,6 +56,11 @@ export class FakeSap implements Surface {
   /** ZA01: Save first answers with this warning in the status bar and saves nothing; the Enter that acknowledges it saves. */
   saveWarning: string | undefined;
   private warned = false;
+  /** ZA01: Enter on screen 100 answers with these warnings, one per Enter, before it goes on to screen 200. */
+  enterWarnings: string[] = [];
+  private enterWarned = 0;
+  /** The guard's view of Enter while a warning shows: a write (as Enter after Save's warning saves). */
+  enterOnWarningWrites = false;
 
   constructor(name: SurfaceName = "webgui", system = "ABA") {
     this.name = name;
@@ -157,6 +162,7 @@ export class FakeSap implements Surface {
       }
       this.transaction = t || "SMEN";
       this.screen = "100";
+      this.enterWarned = 0;
       this.fields = {};
       this.rush = false;
       this.tab = "T\\01";
@@ -166,6 +172,7 @@ export class FakeSap implements Surface {
       if (this.transaction === "ZA01" && this.screen === "500") this.screen = "200";
       else if (this.transaction === "ZA01" && this.screen === "100") {
         if (!this.fields["ctxtZORD-KUNNR"]) this.status = "E: Fill in all required fields";
+        else if (this.enterWarned < this.enterWarnings.length) this.status = `W: ${this.enterWarnings[this.enterWarned++]}`;
         else if (Number(this.fields["txtZORD-MENGE"] ?? 0) > this.available) this.screen = "500";
         else this.screen = "200";
       } else if (this.transaction === "ZA03" && this.screen === "100") {
@@ -235,7 +242,12 @@ export class FakeSap implements Surface {
         if (this.stale && this.stale.left-- > 0) return `${this.stale.view}\nNOTE SAP is still working on a step (Web GUI has locked the page until its answer is drawn): this screen is from before that step and will change.`;
         return this.view();
       },
-      assess: async (a): Promise<Assessment> => (a.do === "key" && vkeyed(a).key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do }),
+      assess: async (a): Promise<Assessment> =>
+        a.do === "key" && vkeyed(a).key === 11
+          ? { risk: "commit", reason: "key 11: Save" }
+          : a.do === "key" && vkeyed(a).key === 0 && this.enterOnWarningWrites && this.status.startsWith("W:")
+            ? { risk: "commit", reason: "key 0 on a warning" }
+            : { risk: "navigate", reason: a.do },
       act: async (a) => {
         const view = this.view();
         const note = this.run(a);

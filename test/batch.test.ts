@@ -148,6 +148,52 @@ describe("sap_act with actions: several actions, one answer", () => {
     expect(two.sap.orders.size).toBe(2);
   });
 
+  test("warnings an Enter raised are accepted with Enter, one each, and said; the batch goes on", async () => {
+    const { sap, call, batch } = await setup();
+    sap.enterWarnings = ["Delivery date is in the past", "Check credit limit"];
+    await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    const r = await batch([CUSTOMER, { ...ENTER, expect: { screen: "200" } }]);
+    expect(r.text.split("\n")[0]).toBe("Ran 2 actions.");
+    expect(r.text).toContain('2. key Enter (SAP warned "W: Delivery date is in the past", then "W: Check credit limit": Enter accepted each)');
+    expect(dos(sap)).toEqual(["okcode", "set", "key 0", "key 0", "key 0"]);
+    expect(sap.screen).toBe("200");
+  });
+
+  test("SAP_WRITE=off: an Enter the guard judges a write on the warning is not sent; the batch stops on the warning", async () => {
+    for (const write of ["off", "on"]) {
+      const { sap, call, batch } = await setup({ SAP_WRITE: write });
+      sap.enterWarnings = ["Delivery date is in the past"];
+      sap.enterOnWarningWrites = true;
+      await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+      const r = await batch([CUSTOMER, ENTER, QUANTITY]);
+      expect(r.text.split("\n")[0]).toBe("Ran 2 of 3 actions. Stopped: after action 2, the status bar shows W: Delivery date is in the past. Action 3 did not run.");
+      expect(dos(sap)).toEqual(["okcode", "set", "key 0"]);
+    }
+  });
+
+  test("a warning that was there before the Enter (Save raised it) is not accepted by the server", async () => {
+    const { sap, batch } = await setup({ SAP_WRITE: "on" });
+    sap.saveWarning = "Delivery date is in the past";
+    await batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }]);
+    await batch([SAVE]);
+    expect(sap.orders.size).toBe(1);
+    sap.saveWarning = undefined;
+    // The agent's own Enter saves (SAP takes it so); nothing after it is sent by the server.
+    const n = sap.acts.length;
+    await batch([ENTER]);
+    expect(sap.acts.length).toBe(n + 1);
+  });
+
+  test("a write after warnings the batch accepted does not run: the agent reads them first", async () => {
+    const { sap, call, batch } = await setup({ SAP_WRITE: "on" });
+    sap.enterWarnings = ["Delivery date is in the past"];
+    await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    const r2 = await batch([CUSTOMER, { ...ENTER, expect: { screen: "200" } }, { ...SAVE, unseen: true }]);
+    expect(r2.text.split("\n")[0]).toContain("Stopped: action 3");
+    expect(r2.text).toContain("SAP warned in this batch");
+    expect(dos(sap)).not.toContain("key 11");
+  });
+
   test("an action SAP does not take ends the batch with the screen as it is", async () => {
     const { sap, call, batch } = await setup();
     await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
