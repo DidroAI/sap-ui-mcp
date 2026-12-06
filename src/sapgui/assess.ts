@@ -29,8 +29,8 @@
  * The tables are in core/words.ts, shared with the other surfaces.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actsIn, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, withoutShortcut } from "../core/safe-text.js";
-import { actWord, CLOSES_SESSIONS, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actsIn, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, withoutShortcut } from "../core/safe-text.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
@@ -104,6 +104,9 @@ function tooltipKey(b: Control): number | undefined {
   return m?.[1] ? vkeyNumber(m[1]) : undefined;
 }
 
+/** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
+const TABLE_CELL = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/;
+
 /** The question of the active popup, when it asks whether to save, post, delete... */
 export function commitQuestion(screen: Screen): string | undefined {
   const w = screen.windows.find((x) => x.id === screen.activeWindow);
@@ -115,7 +118,10 @@ export function commitQuestion(screen: Screen): string | undefined {
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
   // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
   // such as MM03's "Create views selected" asks nothing.
-  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id).map((c) => clean(c.text));
+  // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
+  // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
+  const view = viewDialog(screen.language, w.title);
+  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id && !(view && TABLE_CELL.test(c.id))).map((c) => clean(c.text));
   // A popup titled like the main window carries the transaction's name, not a question.
   const own = clean(w.title) !== clean(screen.windows.find((x) => x.id === "wnd[0]")?.title);
   const question = [own ? w.title : "", ...texts].filter(Boolean).join(" ").replace(/\s+/g, " ");
@@ -288,12 +294,17 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (key !== undefined && SAFE_VKEYS.has(key)) {
     // F8 is Execute, which runs the selection; any other word that acts beside a safe key ("Print" on F8, "Copy" on F2) is held back.
     const act = actsIn([b.text, b.tip].map(withoutShortcut).join(" ").replace(EXECUTE_RE, " "));
-    if (act) return outweighed(named, `"${act}" names a function that acts beyond the screen`);
+    // Enter's own names ("Copy (Enter)", "Adopt (Enter)": core/safe-text.ts namesEnter) are no act, as on Web GUI and DIAG.
+    if (act && !(key === 0 && onlyEnterNames(b.text, b.tip))) return outweighed(named, `"${act}" names a function that acts beyond the screen`);
     // F8 is the program's own key: it decides only where the words say no more than Execute, and with no words only
     // on a selection screen (core/safe-text.ts ownKeyDecides). "Settle (F8)" is judged by its words below, as any button.
     if (ownKeyDecides(key, selectionScreen(screen, win), b.text, b.tip)) return { risk: "navigate", reason: named };
   }
   if (safe === true) return { risk: "navigate", reason: named };
+  // ALV's own totals on a screen of ALV's own program, and a document key of a list that only displays (core/words.ts).
+  const appBar = /^wnd\[0\]\/tbar\[1\]\//.test(b.id);
+  if (appBar && [b.text, b.tip].some((t) => alvTotals(screen.program, t))) return { risk: "navigate", reason: `${named} totals a column of ALV's list` };
+  if (appBar && [b.text, b.tip].some((t) => documentKey(screen.transaction, t)) && !actWord(b.text, b.tip)) return { risk: "navigate", reason: `${named} displays the document of the chosen line` };
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS).
   if (bodyButton(screen, b) && itemViewButton(screen.program, sapName(b.id), `${clean(b.text)} ${clean(b.tip)}`)) return { risk: "navigate", reason: `${named} moves to another view of the document` };
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
@@ -484,6 +495,14 @@ function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string
  * @param target the control the action's id means (resolve.ts), when it has one and it was found.
  */
 export function assess(screen: Screen, action: Action, target?: Control): Assessment {
+  const a = judge(screen, action, target);
+  // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
+  const active = screen.activeWindow;
+  if (a.risk !== "commit" || !active || active === "wnd[0]") return a;
+  return { ...a, popup: clean(screen.windows.find((w) => w.id === active)?.title) };
+}
+
+function judge(screen: Screen, action: Action, target?: Control): Assessment {
   const active = screen.activeWindow ?? "wnd[0]";
   const menu = target?.type === "GuiMenu" || /\/mbar\/menu\[/.test(target?.id ?? action.id ?? "");
   switch (action.do) {

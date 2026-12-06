@@ -89,8 +89,7 @@ describe("the command field", () => {
     const { surface, call } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "SE38" });
     surface.add({ id: "chrome:1", system: "ABA" });
     for (const action of [
-      { do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nSE38" },
-      { do: "set", id: "okcd", value: "/nSE38" },
+      { do: "set", id: "wnd[0]/tbar[0]/okcd", value: "SE38" },
       { do: "focus", id: "#ToolbarOkCode" },
       { do: "dblclick", id: "tbar[0]/okcd" },
     ]) {
@@ -99,6 +98,16 @@ describe("the command field", () => {
       expect(r.text).toContain('{"do":"okcode"');
     }
     expect(surface.log).toEqual([]);
+  });
+  test("set with a command (/n, /o, /*) is that okcode, judged as one: the lists refuse a blocked transaction", async () => {
+    const { surface, call } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "SE38" });
+    surface.add({ id: "chrome:1", system: "ABA" });
+    for (const value of ["/nSE38", "/oSE38", "/*SE38"]) {
+      const r = await call("sap_act", { action: { do: "set", id: "okcd", value } });
+      expect([value, r.error, r.text.includes("SE38 is blocked")]).toEqual([value, true, true]);
+    }
+    // Judged, never acted on.
+    expect(surface.log.filter((e) => (e as { op: string }).op === "act")).toEqual([]);
   });
 });
 
@@ -519,7 +528,7 @@ describe("the SDK line in the answer", () => {
     const no = await setup({ SAP_WRITE: "off" });
     no.surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02" }, { assess });
     expect((await no.call("sap_act", { action: { do: "key", key: 11 } })).text).not.toContain("code:");
-    const refused = await call("sap_act", { action: { do: "set", id: "okcd", value: "/nSE38" } });
+    const refused = await call("sap_act", { action: { do: "set", id: "okcd", value: "SE38" } });
     expect(refused.error).toBe(true);
     expect(refused.text).not.toContain("code:");
     // Its cost: one short line, about a dozen tokens (some 4 characters a token).

@@ -220,6 +220,14 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- With `SAP_WRITE=off` and a popup open, a refused write says how to go on
+  without it: close the popup first (Cancel/Escape), never `/n` or Back,
+  which SAP does not take while a popup is open. A write the user can see is
+  still left for them on the screen.
+- `set` on the command field with a command (`/nFB50`, `/oVA03`, `/*SE38`)
+  runs it as `{"do":"okcode"}`, judged by the guard as one. Anything else
+  typed there is still refused, and the refusal's example is the agent's own
+  command.
 - DIAG (network reader), compact view: the lines of SAP GUI scripting and
   Web GUI, one control per line, `ctxtVBAK-VBELN  field  Order = "5000"
   (read-only)  (f4)`, in place of a line per screen row. Ids as scripting
@@ -347,6 +355,12 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- Guard, with `SAP_WRITE=off`: dialogs that only change what a list shows
+  run. Execute (Enter) in ALV's filter values ("Determine Values for Filter
+  Criteria"), Copy (Enter) in S/4's Change Layout (its field list of column
+  names was read as a question), ALV's Add Up Values on ALV's own list, and
+  MB51's Material Document and Accounting Document. Saving a layout or a
+  variant, and a popup that asks to save, are still writes.
 - DIAG: a checkbox or radio button with a function code shows its whole
   text: "Database table", not "Datab" (SE11, PA20, SE09). Its text was cut
   by the code's length. The compact view shortens the main window behind a

@@ -46,6 +46,19 @@ export const STEP_VERBS = [...VERBS, LOOK] as const;
 /** Older names that are still accepted, and the verb they mean. */
 export const VERB_ALIASES: Readonly<Record<string, Verb>> = { fill: "set", double: "dblclick" };
 
+/**
+ * Is this id the command field? "okcd", "wnd[0]/tbar[0]/okcd", with or without a
+ * session prefix, and Web GUI's own element, "ToolbarOkCode" or "#ToolbarOkCode".
+ */
+export function isCommandField(id: unknown): boolean {
+  if (typeof id !== "string") return false;
+  const s = id.trim().toLowerCase();
+  return /(^|[/#])okcd$/.test(s) || /(^|[/#])(toolbar)?okcode$/.test(s);
+}
+
+/** A command that leaves for a transaction or a session: "/nFB50", "/oVA03", "/*SE38", "/n". */
+const COMMAND = /^\/[nNoO*]/;
+
 /** An action after `normalizeAction`. */
 export interface NormalizedAction extends Action {
   do: Verb;
@@ -179,6 +192,12 @@ export function normalizeAction(input: unknown): NormalizedAction {
     throw new ActionError(`${verb} needs "id": the id of a control from sap_look, e.g. {"do":"${verb}","id":"btn[8]"}.`);
   if (out.row !== undefined && out.row !== null && !(typeof out.row === "number" && Number.isInteger(out.row) && out.row >= 0))
     throw new ActionError('"row" must be a whole number, 0 or more.');
+
+  // "set" on the command field with a command (/nFB50, /oVA03, /*SE38) means that command: it is the okcode the
+  // guard judges (transaction lists, function codes), never typed text (bench FIN-01, FIN-02: refused, 1 turn each).
+  // A batch's Enter right after it does not run (batch.ts): the okcode submits.
+  if (verb === "set" && isCommandField(out.id) && typeof out.value === "string" && !/\n/.test(out.value) && COMMAND.test(out.value.trim()))
+    return Object.freeze({ do: "okcode", value: out.value.trim() }) as NormalizedAction;
 
   if (verb === "scroll" && out.to !== undefined && out.to !== null) {
     // A row counted from 0, or a direction.

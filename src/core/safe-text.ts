@@ -136,6 +136,19 @@ export function namesF8(words: string, elsewhere = false): boolean {
   return false;
 }
 
+/**
+ * The names SAP gives Enter's function that are not safe words themselves: "Copy (Enter)" (a hit list, S/4's
+ * Change Layout), "Adopt (Enter)" (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on other
+ * releases). Bare words, as namesF8 takes them.
+ */
+const ENTER_NAMES = new Set(["copy", "adopt", "übernehmen", "copier", "reprendre", "copiar", "aceptar"]);
+export const namesEnter = (words: string): boolean => ENTER_NAMES.has(words);
+/** Every text given is empty or Enter's own name (namesEnter): "Copy   (Enter)". */
+export const onlyEnterNames = (...texts: (string | undefined)[]): boolean => {
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.length > 0 && words.every(namesEnter);
+};
+
 /** Bare words that are F2's own name: F8's, or "choose", "selection options", "item detail", "analyze session". */
 export function namesF2(words: string, elsewhere = false): boolean {
   if (namesF8(words, elsewhere)) return true;

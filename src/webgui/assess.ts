@@ -27,9 +27,9 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
-import { namesF2, namesF8, SELECTION_SCREEN_ID } from "../core/safe-text.js";
+import { namesEnter, namesF2, namesF8, SELECTION_SCREEN_ID } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -326,7 +326,10 @@ function bareText(t: string): string {
 const INPUT_KINDS = new Set(["field", "dropdown", "checkbox", "radio", "table", "grid", "tree", "text-editor"]);
 
 /** The question of the topmost popup, when it asks whether to save, post, delete...: its question, shortened. */
-function commitQuestion(windows: ViewWindow[]): string | undefined {
+/** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
+const TABLE_CELL = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/;
+
+function commitQuestion(windows: ViewWindow[], language?: string): string | undefined {
   const top = topOf(windows);
   if (!top || top.number === 0) return undefined;
   // A value-help hit list (list lines or a grid, no button of its own) is not a question, whatever its entries say.
@@ -339,7 +342,11 @@ function commitQuestion(windows: ViewWindow[]): string | undefined {
   const own = top.title.trim() !== (windows.find((w) => w.number === 0)?.title ?? "").trim();
   // A question the reader merged into the name of a field below it (field-labels.ts keeps such labels; any other reader may not).
   const asking = top.controls.filter((c) => c.kind === "field").map((c) => c.text.split(' = "')[0]?.trim() ?? "").filter((t) => t.endsWith("?"));
-  const whole = [own ? top.title : "", ...top.controls.filter((c) => c.kind === "label" && !choices.has(c.text)).map((c) => c.text), ...asking].join(" ");
+  // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
+  // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
+  const view = viewDialog(language, top.title);
+  const asks = (c: ViewControl) => c.kind === "label" && !choices.has(c.text) && !(view && TABLE_CELL.test(c.id));
+  const whole = [own ? top.title : "", ...top.controls.filter(asks).map((c) => c.text), ...asking].join(" ");
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
   // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
   // label such as MM03's "Create views selected" asks nothing.
@@ -358,9 +365,9 @@ function commitQuestion(windows: ViewWindow[]): string | undefined {
  * commit question (commitQuestion), answers in its body. Each answer either
  * discards the input or goes back to it; none writes.
  */
-function discardQuestion(windows: ViewWindow[]): string | undefined {
+function discardQuestion(windows: ViewWindow[], language?: string): string | undefined {
   const top = topOf(windows);
-  if (!top || top.number === 0 || commitQuestion(windows)) return undefined;
+  if (!top || top.number === 0 || commitQuestion(windows, language)) return undefined;
   if (!top.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"))) return undefined;
   const whole = [top.title, ...top.controls.filter((c) => c.kind === "label").map((c) => c.text)].join(" ");
   return discardsInput(whole) ? whole : undefined;
@@ -576,13 +583,27 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
 }
 
 /**
- * The names SAP gives the function of a safe key that are not safe words themselves: "Copy (Enter)" (a
- * hit list), "Adopt (Enter)" (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on
- * other releases). F8's own names ("Execute", "Execute Report") are shared by every surface (namesF8).
+ * The names SAP gives the function of a safe key that are not safe words themselves: Enter's ("Copy (Enter)",
+ * "Adopt (Enter)": core/safe-text.ts namesEnter). F8's own names ("Execute", "Execute Report") are shared by every
+ * surface (namesF8).
  */
-const KEY_NAMES: Record<string, string[]> = {
-  ENTER: ["copy", "adopt", "übernehmen", "copier", "reprendre", "copiar", "aceptar"],
-};
+const KEY_NAMES: Record<string, (words: string) => boolean> = { ENTER: namesEnter };
+/** The words of an Enter button that only goes on: none, Enter's own names ("Copy", "Adopt"), or F8's ("Execute"). */
+function enterNamed(text: string): boolean {
+  const words = bareText(text);
+  return !/[\p{L}\p{N}]/u.test(words) || namesEnter(words) || namesF8(words) || words === "continue" || words === "ok";
+}
+
+/**
+ * A popup that is ALV's filter-values selection: a generated selection screen (selectionMarked) whose own title,
+ * or the title of the window under it, is a filter, sort or layout dialog's (viewDialog). Only in a covered language.
+ */
+function filterValues(scene: Scene, win: ViewWindow | undefined, ctx: AssessContext): boolean {
+  if (!win || win.number === 0 || !selectionMarked(scene, win)) return false;
+  const below = scene.windows.find((w) => w.number === win.number - 1);
+  return viewDialog(ctx.language, win.title) || (!!below && below.number > 0 && viewDialog(ctx.language, below.title));
+}
+
 /** The keys SAP keeps for the system toolbar's Back, Exit and Cancel, in every program's status. */
 const LEAVE_KEYS = new Set(["F3", "F12", "SHIFT_F3"]);
 
@@ -599,7 +620,7 @@ function keyDecides(key: string, text: string, safe: string | undefined, ctx: As
   const words = bareText(text);
   // F8 with no words (an icon alone) is Execute only on a selection screen (core/safe-text.ts ownKeyDecides).
   if (!/[\p{L}\p{N}]/u.test(words)) return key !== "F8" || selection;
-  if (KEY_NAMES[key]?.includes(words)) return true;
+  if (KEY_NAMES[key]?.(words)) return true;
   if (key === "F8" && namesF8(words)) return true;
   if (key === "F2" && namesF2(words)) return true;
   return !languageCovered(ctx.language) && standard && LEAVE_KEYS.has(key) && !actsIn(text);
@@ -641,13 +662,20 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   if (control && bodyButton(control) && topOf(scene.windows)?.number === 0 && draftEdit(text) && draftScreen(scene, ctx)) return navigate(`${named} changes only the new document, which is not saved yet`);
   if (commitWord(text)) return commit(named);
   if (control && control.window > 0 && control.kind === "button") {
-    const asked = commitQuestion(scene.windows);
+    const asked = commitQuestion(scene.windows, ctx.language);
     // "Delete the item?" on the first popup over a new, unsaved document: the answer deletes a line of that
     // document in memory (deletesLines names a line; a template or a variant is saved on its own and stays a write).
     if (asked && !declines(control, text, ctx) && control.window === 1 && topOf(scene.windows)?.number === 1 && deletesLines(ctx.language, popupText(win)) && draftScreen(scene, ctx))
       return navigate(`${named} on the popup ${quote(asked)} deletes a line of the new document, which is not saved yet`);
     if (asked && !declines(control, text, ctx)) return endsLogon(asked) ? closes(`${named} on the popup ${quote(asked)}`) : commit(`${named} on the popup ${quote(asked)}`);
   }
+  // Enter on the selection screen ALV's Filter dialog opens for the values of its criteria ("Determine Values for
+  // Filter Criteria": a generated selection screen, in a popup titled for the filter or over the Filter dialog). Its
+  // Execute hands the values to the list's filter, which only changes the rows the list shows (bench REP-03, REP-07).
+  if (control && control.window > 0 && (key === 0 || sc === "ENTER") && filterValues(scene, win, ctx) && enterNamed(text)) return navigate(`${named} sets the values of the list's filter`);
+  // ALV's own totals on a screen of ALV's own program (alvTotals), and a document key of a list that only displays (documentKey).
+  if (control && control.window === 0 && /^wnd\[0\]\/tbar\[1\]\//.test(control.id) && alvTotals(scene.program, text)) return navigate(`${named} totals a column of ALV's list`);
+  if (control && control.window === 0 && /^wnd\[0\]\/tbar\[1\]\//.test(control.id) && documentKey(scene.transaction, text)) return navigate(`${named} displays the document of the chosen line`);
   // Execute on the selection screen of a report that updates (updateRun).
   if (control && control.window === 0 && (key === 8 || sc === "F8")) {
     const writes = updateRun(scene, ctx);
@@ -666,7 +694,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
   if (control && control.kind === "button" && searchButton(control.id) && !actWord(withoutShortcuts(text).trim().replace(/^start$/i, ""))) return navigate(`${named} starts a search`);
   // An answer to "Data will be lost..." (discardQuestion) discards the input or keeps it.
-  if (control && control.window > 0 && control.kind === "button" && control.window === topOf(scene.windows)?.number && discardQuestion(scene.windows))
+  if (control && control.window > 0 && control.kind === "button" && control.window === topOf(scene.windows)?.number && discardQuestion(scene.windows, ctx.language))
     return navigate(`${named} on a popup that asks whether to discard unsaved input`);
   // Where the button sits can say it writes nothing (each rule above its function). These rules lean on the
   // commit words to keep "Delete from personal list" or a "Post" pushbutton a commit, so they hold only where
@@ -869,7 +897,7 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
     if (hit?.asksDefault) {
       // Enter on Yes / No without the focus on an answer: SAP would press the popup's default answer, which
       // the page does not tell. The reader refuses it and lists the answers; for the guard it may be any of them.
-      const asked = commitQuestion(windows);
+      const asked = commitQuestion(windows, ctx.language);
       if (asked) return (endsLogon(asked) ? closes : commit)(`${what} (Enter) would press the default answer of the popup ${quote(asked)}, which the server cannot tell`);
       return navigate(`${what} (Enter) would press the default answer of the popup, which the server cannot tell`);
     }
@@ -882,7 +910,7 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
   }
   // Enter on a popup presses its default button.
   if (name === "ENTER" && top > 0) {
-    const asked = commitQuestion(windows);
+    const asked = commitQuestion(windows, ctx.language);
     if (asked) return (endsLogon(asked) ? closes : commit)(`${what} (Enter) answers the popup ${quote(asked)}`);
   }
   // What the key does here: the button or the menu entry that carries it, by its shortcut or, on the main
@@ -986,6 +1014,13 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
  * no text is trusted to be safe.
  */
 export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
+  const a = judgeAction(action, rawView, rawMenus, ctx);
+  // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
+  const top = a.risk === "commit" ? topOf(parseView(visible(rawView))) : undefined;
+  return top && top.number > 0 ? { ...a, popup: top.title.trim() } : a;
+}
+
+function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext): Assessment {
   // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (core/words.ts visible).
   const view = visible(rawView);
   const menus = rawMenus.map((m) => ({ ...m, text: visible(m.text) }));

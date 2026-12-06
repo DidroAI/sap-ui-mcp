@@ -6,7 +6,7 @@
  * - what happens to actions that may write to the database (SAP_WRITE);
  * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
  */
-import { WDA_NAME } from "./action.js";
+import { isCommandField, WDA_NAME } from "./action.js";
 import type { Action, Assessment, SessionInfo } from "./types.js";
 import { okcodeKind as entryKind, okcodeStart, safeCode } from "./words.js";
 
@@ -212,15 +212,7 @@ export function listRefusal(policy: Policy, action: Action): string | undefined 
   return undefined;
 }
 
-/**
- * Is this id the command field? "okcd", "wnd[0]/tbar[0]/okcd", with or without a
- * session prefix, and Web GUI's own element, "ToolbarOkCode" or "#ToolbarOkCode".
- */
-export function isCommandField(id: unknown): boolean {
-  if (typeof id !== "string") return false;
-  const s = id.trim().toLowerCase();
-  return /(^|[/#])okcd$/.test(s) || /(^|[/#])(toolbar)?okcode$/.test(s);
-}
+export { isCommandField };
 
 /**
  * Why an action on the command field is refused, or undefined. Typing a command
@@ -230,7 +222,10 @@ export function isCommandField(id: unknown): boolean {
  */
 export function commandFieldRefusal(action: Action): string | undefined {
   if (action.do === "okcode" || !isCommandField(action.id)) return undefined;
-  return `"${action.do}" on the command field is not allowed. To run a command, use {"do":"okcode","value":"/nVA03"}.`;
+  // The agent's own command as the example, when it typed one (FIN-01: told "/nVA03", it ran /nVA03).
+  const typed = typeof action.value === "string" && !/[\r\n]/.test(action.value) ? action.value.trim().slice(0, 40) : "";
+  const own = !typed ? "/n<transaction>" : /^[A-Za-z0-9_]+$/.test(typed) ? `/n${typed}` : typed;
+  return `"${action.do}" on the command field is not allowed. To run a command, use {"do":"okcode","value":${JSON.stringify(own)}}.`;
 }
 
 /** Screens every session starts from: with SAP_ALLOW_TCODES set, a session may still sit on them. */
@@ -296,11 +291,12 @@ export const LEAVE_UNSAVED_FIORI =
  * there for the user, who presses the button themselves. The lock is held until they save or leave (the
  * reason for LEAVE_UNSAVED), so the text says how to release it when the user will not save.
  */
-export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab"): string {
+export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab", closePopup?: string): string {
   const fiori = surface === true || surface === "fiori";
   const page = fiori || surface === "webdynpro";
-  const leave = fiori ? 'with "Discard Draft" for a draft you created, else Back' : surface === "webdynpro" ? "with the app's Cancel" : 'by leaving without saving: {"do":"okcode","value":"/n"}';
-  return `It is left for the user: they can see this ${page ? "page" : "screen"}. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP ${seenIn ?? (page ? "tab" : "window")}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock ${leave}.`;
+  // With a popup open SAP takes no /n: the popup is closed first (its Cancel), then the transaction left.
+  const leave = closePopup ? `: ${closePopup}, then leave without saving ({"do":"okcode","value":"/n"})` : fiori ? ' with "Discard Draft" for a draft you created, else Back' : surface === "webdynpro" ? " with the app's Cancel" : ' by leaving without saving: {"do":"okcode","value":"/n"}';
+  return `It is left for the user: they can see this ${page ? "page" : "screen"}. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP ${seenIn ?? (page ? "tab" : "window")}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
 }
 
 /** LEAVE_UNSAVED for a Web Dynpro app: no command field there; the app's Cancel leaves its edit mode without saving. */
@@ -358,26 +354,38 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
       run: false,
       refused: `nothing was sent: ${assessment.reason}, and with writes off only what the server can judge runs. Look at the screen again (sap_look) and use the id of the button, link or row you mean as it shows it, or a key that has a button there; navigation and display functions it can read run with writes off. ${how}`,
     };
+  // A popup is open: SAP takes no command (not /n) and no Back until it is closed (bench REP-03, REP-07: told to
+  // leave with /n, agents looped on a popup that refused it). The way out is the popup's own Cancel.
+  const popup = !fiori && !wda && assessment.popup !== undefined;
+  const close = `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} first (Cancel/Escape)`;
   if (visible && again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off: left for the user. Stay on this ${fiori || wda ? "page" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off: left for the user. Stay on this ${fiori || wda ? "page" : popup ? "popup" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
     };
   if (visible)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${handoff(surface, visible)} ${how}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${handoff(surface, visible, popup ? close : undefined)} ${how}`,
     };
   // The second refusal in a session says the rule in one line: the agent has read the whole text once
   // (600 characters on every refusal, live 2026-11-23).
   if (again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+      refused: popup
+        ? `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user, do not retry. To go on without it, ${close}.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`
+        : `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+    };
+  const tell = `Tell the user ${unclassified(assessment) ? "which step was refused" : "what you would have saved"}; do not look for another way.`;
+  if (popup)
+    return {
+      run: false,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${tell} To go on without it, ${close}; preserve input that was there before you. ${how}`,
     };
   return {
     run: false,
-    refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user ${unclassified(assessment) ? "which step was refused" : "what you would have saved"}; do not look for another way. ${fiori ? LEAVE_UNSAVED_FIORI : wda ? LEAVE_UNSAVED_WEBDYNPRO : LEAVE_UNSAVED} ${how}`,
+    refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${tell} ${fiori ? LEAVE_UNSAVED_FIORI : wda ? LEAVE_UNSAVED_WEBDYNPRO : LEAVE_UNSAVED} ${how}`,
   };
 }
 

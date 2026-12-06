@@ -228,6 +228,8 @@ Other answers:
   what you would have saved; do not look for another way" and how to leave.
   Leaving with `/n` discards unsaved edits: preserve existing work unless
   the user authorizes discarding it.
+  With a popup open, the refusal says to close the popup first
+  (Cancel/Escape) before leaving: SAP takes no `/n` while it is open.
 - **Not run, the screen moved:** `Not run: it may write, and SAP is not on
   the screen you last saw: it is now ...`, then the screen. A write runs
   only on the screen the server last showed the agent; sent again, it runs

@@ -897,6 +897,41 @@ export function viewDialog(language: string | undefined | null, title: string | 
 }
 
 /**
+ * SAP's own ALV list programs: the full-screen grid (SAPLSLVC_FULLSCREEN) and the classic list (SAPLKKBL). Their
+ * application toolbar holds ALV's standard functions, which change only what the list shows, and the calling
+ * report's own buttons, which are judged as any button.
+ */
+const ALV_PROGRAMS: ReadonlySet<string> = new Set(["SAPLSLVC_FULLSCREEN", "SAPLKKBL"]);
+/** ALV's standard totals functions by their name (&UMC, &SUM): they add up a column of the list on the screen. */
+const ALV_TOTALS_RE = /^(?:add up values|add up|total|totals|subtotals?|summieren|summe|zwischensummen?|totaliser|total partiel|sous-totaux?|totalizar|subtotales?)$/iu;
+/**
+ * A function of ALV's own toolbar that totals the list, on a screen of ALV's own program (the screen's kind, not
+ * the words alone: a report's button called "Total" elsewhere may do anything). Bench INV-06 (MB51): "Add Up
+ * Values (Shift+F7)" was refused with writes off.
+ */
+export function alvTotals(program: string | undefined, text: string | undefined): boolean {
+  if (!ALV_PROGRAMS.has((program ?? "").trim().toUpperCase())) return false;
+  const t = clean(text).replace(/\([^()]*\)\s*$/, "").replace(/\.\.\.|…/g, "").trim();
+  return ALV_TOTALS_RE.test(t);
+}
+
+/**
+ * Report transactions whose list only displays what was selected, with no function of their own that writes:
+ * MB51 lists material documents (RM07DOCS). Its buttons that name a document open that document to display it.
+ */
+const DISPLAY_LISTS: ReadonlySet<string> = new Set(["MB51"]);
+const DOCUMENT_KEY_RE = /^(?:material|accounting|purchasing|purchase order|sales|billing|financial)?\s*(?:document|doc\.)$/iu;
+/**
+ * A button of a display list (DISPLAY_LISTS) that names only the document of the chosen line: "Material
+ * Document (Ctrl+Shift+F7)", "Accounting Document" in MB51. Bench INV-06: refused with writes off.
+ */
+export function documentKey(tcode: string | undefined, text: string | undefined): boolean {
+  if (!DISPLAY_LISTS.has((tcode ?? "").trim().split(/\s+/)[0]?.toUpperCase() ?? "")) return false;
+  const t = clean(text).replace(/\([^()]*\)\s*$/, "").trim();
+  return DOCUMENT_KEY_RE.test(t) && !commitWord(t) && !actWord(t);
+}
+
+/**
  * Does a button's text name something it only shows, whatever noun follows:
  * "Display deletion log", "Show reversal document", "Löschprotokoll
  * anzeigen"? The display verb opens it (at the start; German at the end), and

@@ -165,7 +165,7 @@ describe("Web GUI: Adopt (Enter) in ECC's Change Layout", () => {
     expect(web({ do: "press", id: "wnd[0]/usr/btnZDOIT" }, screen)).toBe("commit");
     const text = refusal({ do: "press", id: "wnd[0]/usr/btnZDOIT" }, screen);
     expect(text).toContain("Tell the user which step was refused");
-    expect(text).not.toContain("what you would have saved");
+    expect(text).not.toContain("It is left for the user");
   });
 });
 

@@ -97,6 +97,11 @@ export interface Assessment {
    * guard judged, and the answer says what was read.
    */
   resolved?: string;
+  /**
+   * The title of the popup (modal window) the action is judged on, when one is open. SAP takes no command
+   * (not /n either) and no Back while it is, so a refusal there says to close it first (core/guard.ts `decide`).
+   */
+  popup?: string;
 }
 
 export interface LookOptions {

@@ -157,7 +157,8 @@ user's `SAP_WRITE` setting decides what happens:
   and which button to press; the document stays locked until they save or
   leave. Otherwise tell the user what you would have saved and whether the
   document may be locked. Discard only your own disposable input or edits
-  the user authorized you to discard.
+  the user authorized you to discard. With a popup open, leave only after
+  closing it (Cancel), not with `/n`.
 
 Save with `sap-ui-automation act key 11` on every surface (in Web GUI the CLI presses
 the toolbar's Save button for it).

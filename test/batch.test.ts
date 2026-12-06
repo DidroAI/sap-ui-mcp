@@ -455,7 +455,9 @@ describe("a batch and the guard: each action has its own decision", () => {
   test("what needs no screen to be refused is refused before anything runs", async () => {
     const { sap, call, batch } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "ZA03" });
     for (const [bad, why] of [
-      [{ do: "set", id: "okcd", value: "/nZA03" }, "command field"],
+      [{ do: "set", id: "okcd", value: "ZA03" }, "command field"],
+      // A command typed into the command field is that okcode: the lists judge it.
+      [{ do: "set", id: "okcd", value: "/nZA03" }, "ZA03 is blocked"],
       [{ do: "okcode", value: "/nZA03" }, "ZA03 is blocked"],
       // The transaction a launchpad's Shell-startGUI would start, too.
       [{ do: "okcode", value: "#Shell-startGUI?sap-ui2-tcode=ZA03" }, "ZA03 is blocked"],

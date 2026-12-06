@@ -100,9 +100,11 @@ its name (`{"do":"open","app":"/NS/APP"}`).
 ## The command field
 
 The command field (`okcd`) takes commands through `{"do":"okcode"}` only.
-`set`, `focus` or any other action on the field itself is refused, on every
-surface, so that a command cannot go round the guard: typing `/11` or
-`=SAVE` there and pressing Enter would pass none of the rules above.
+`set` with a command that opens a transaction or a session (`/nFB50`,
+`/oVA03`, `/*SE38`) is read as that okcode and judged as one. Any other
+`set`, `focus` or action on the field itself is refused, on every surface,
+so that a command cannot go round the guard: typing `/11` or `=SAVE` there
+and pressing Enter would pass none of the rules above.
 
 ## What counts as a write
 
