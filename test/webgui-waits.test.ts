@@ -26,7 +26,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 <div id="CANCEL" title="Cancel (F12)" onclick="post('vkey/12')" lsdata="{0:'Cancel',19:'F12',28:${sid("wnd[0]/tbar[0]/btn[12]", "GuiButton")}}">Cancel</div>
 <div id="SAVE" title="Save (Ctrl+S)" onclick="post('vkey/11')" lsdata="{0:'Save',19:'Ctrl+S',28:${sid("wnd[0]/tbar[0]/btn[11]", "GuiButton")}}">Save</div>
 <label id="L1" lsdata="{1:'F1',3:'Order',19:${sid("wnd[0]/usr/lblZ-ORDER", "GuiLabel")}}">Order</label>
-<input id="F1" value="" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZ-ORDER", "GuiCTextField")}}">
+<input id="F1" value="" aria-owns="LIST" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZ-ORDER", "GuiCTextField")}}">
 <div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{13:'ZT01'}"></div>
 <div id="sysInfoAreaMenuItemSAPITS_MBAR_DYNPRO" lsdata="{13:'ZPROG/0100'}"></div>
 <div ct="PW" id="P1" style="display:none" lsdata="{0:'x',5:${sid("wnd[1]", "GuiModalWindow", 1)}}"><span class="urPWTitleText">Partner selection</span>
@@ -39,12 +39,18 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
   window.addEventListener('keydown', function (e) {
     if ((window.deaf && e.isTrusted) || window.deafAll) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
-  // Escape with a menu or a list open closes it and goes no further, as in Web GUI.
+  window.keys = [];
+  window.addEventListener('keydown', function (e) { window.keys.push(e.key); }, true);
+  // Escape with a menu open, or with the focus on the field whose list is open, closes that and goes no further,
+  // as in Web GUI. Any other Escape is SAP's Cancel (F12): a list still drawn after the focus left its field
+  // does not take it (SE38, GitHub #80).
   window.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
-    var ctx = document.getElementById('CTX'), list = document.getElementById('LIST');
+    var ctx = document.getElementById('CTX'), f = document.activeElement;
+    var list = f && f.id ? document.getElementById(f.getAttribute('aria-owns') || f.id + '_TALB') : null;
     if (ctx.style.top !== '-9999px') { ctx.style.top = '-9999px'; e.stopImmediatePropagation(); }
-    else if (list.style.display !== 'none') { list.style.display = 'none'; e.stopImmediatePropagation(); }
+    else if (list && list.style.display !== 'none') { list.style.display = 'none'; e.stopImmediatePropagation(); }
+    else post('vkey/12');
   }, true);
   window.oLS = { n: 0, bLocked: function () { return this.n > 0 || window.stuck === true; } };
   function post(what, then) {
@@ -163,6 +169,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
 
   test("a list of earlier entries over a button is closed before the click (S/4 input history, live 2026-11-23)", async () => {
     await open();
+    await page.locator("#F1").focus();
     await page.evaluate(() => {
       const r = (document.getElementById("CANCEL") as HTMLElement).getBoundingClientRect();
       const list = document.getElementById("LIST") as HTMLElement;
@@ -172,6 +179,81 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     expect(r.note).toStartWith("pressed wnd[0]/tbar[0]/btn[12]");
     expect(await posted()).toEqual(["vkey/12"]);
     expect(r.ms).toBeLessThan(5000);
+  });
+
+  // SE38 → Create → Program Attributes (live 2026-12-06, GitHub #80): the title field's list of earlier entries,
+  // still drawn after the focus moved to the next field, took no Escape; the Escape went to the popup as Cancel.
+  async function attributesPopup(): Promise<void> {
+    await page.evaluate(() => {
+      const pw = document.getElementById("P1") as HTMLElement;
+      pw.style.display = "block";
+      pw.insertAdjacentHTML(
+        "beforeend",
+        `<input id="P1T" value="SAP-39" lsdata="{0:'x',20:{ModalNo:1,SID:'wnd[1]/usr/txtRS38M-REPTI',Type:'GuiTextField'}}" data-ls="{1:'FREETEXT',3:'P1T_TALB'}">
+<input id="P1A" value="" lsdata="{0:'x',20:{ModalNo:1,SID:'wnd[1]/usr/ctxtRPY_PATTR-SECU',Type:'GuiCTextField'}}">
+<div id="P1T_TALB" ct="LIB_PJS" role="listbox" ls-layeredcontrol="X" class="lsListbox lsListbox--popup lsListbox--suggest" style="position:absolute;top:60px;left:300px;width:200px;height:40px;visibility:visible;display:block">SAP-39 throwaway</div>
+<div id="P1SAVE" title="Save (Enter)" onclick="post('vkey/0')" lsdata="{0:'Save',19:'Enter',28:{ModalNo:1,SID:'wnd[1]/tbar[0]/btn[0]',Type:'GuiButton'}}">Save</div>
+<div id="P1CAN" title="Cancel (Escape)" onclick="post('vkey/12')" lsdata="{0:'Cancel',19:'Escape',28:{ModalNo:1,SID:'wnd[1]/tbar[0]/btn[12]',Type:'GuiButton'}}">Cancel</div>`,
+      );
+    });
+    await page.locator("#P1A").focus();
+  }
+
+  test("Save in a popup with another field's list still drawn sends no Escape: it is pressed, not cancelled (SE38, GitHub #80)", async () => {
+    await open();
+    await attributesPopup();
+    const note = await act(session, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" });
+    expect(note).toStartWith("pressed wnd[1]/tbar[0]/btn[0]");
+    expect(await page.evaluate(() => (window as unknown as { keys: string[] }).keys)).not.toContain("Escape");
+    expect(await posted()).toEqual(["vkey/0"]);
+  });
+
+  test("Escape asked for with another field's list still drawn is Cancel, and not said to have closed a list", async () => {
+    await open();
+    await attributesPopup();
+    const note = await act(session, { do: "key", key: "Escape" });
+    expect(note).toBe('key Escape (pressed wnd[1]/tbar[0]/btn[12] "Cancel (Escape)")');
+    expect(await posted()).toEqual(["vkey/12"]);
+  });
+
+  test("a list of the field with the focus that covers nothing of Save gets no Escape before the press", async () => {
+    await open();
+    await attributesPopup();
+    await page.locator("#P1T").focus();
+    expect(await act(session, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toStartWith("pressed wnd[1]/tbar[0]/btn[0]");
+    expect(await page.evaluate(() => (window as unknown as { keys: string[] }).keys)).not.toContain("Escape");
+    expect(await posted()).toEqual(["vkey/0"]);
+  });
+
+  test("the list of the field with the focus is still closed before a press (S/4 input history)", async () => {
+    await open();
+    await attributesPopup();
+    await page.locator("#P1T").focus();
+    const save = await page.locator("#P1SAVE").boundingBox();
+    // The list of earlier entries covers Save, as ME23N's covered the button below its field.
+    await page.evaluate((r) => Object.assign((document.getElementById("P1T_TALB") as HTMLElement).style, { top: `${(r?.y ?? 0) - 5}px`, left: `${(r?.x ?? 0) - 5}px`, width: `${(r?.width ?? 0) + 40}px`, height: `${(r?.height ?? 0) + 10}px`, background: "white" }), save);
+    expect(await act(session, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toStartWith("pressed wnd[1]/tbar[0]/btn[0]");
+    expect(await page.evaluate(() => (window as unknown as { keys: string[] }).keys)).toContain("Escape");
+    expect(await posted()).toEqual(["vkey/0"]);
+  });
+
+  test("Save that SAP answers with Cancel's question is not answered as pressed (SE38, GitHub #80)", async () => {
+    await open();
+    await attributesPopup();
+    await page.evaluate(() => {
+      (document.getElementById("P1SAVE") as HTMLElement).onclick = () => {
+        (window as unknown as { post: (w: string) => void }).post("vkey/12");
+        document.body.insertAdjacentHTML(
+          "beforeend",
+          `<div ct="PW" id="P2" lsdata="{0:'x',5:{ModalNo:2,SID:'wnd[2]',Type:'GuiModalWindow'}}"><span class="urPWTitleText">Exit Attribute Editing</span>
+<label id="P2Q" lsdata="{3:'Cancel editing of properties?',19:{ModalNo:2,SID:'wnd[2]/usr/txtQUESTION',Type:'GuiLabel'}}">Cancel editing of properties?</label>
+<div id="P2Y" lsdata="{0:'Yes',28:{ModalNo:2,SID:'wnd[2]/usr/btnBUTTON_1',Type:'GuiButton'}}">Yes</div>
+<div id="P2N" lsdata="{0:'No',28:{ModalNo:2,SID:'wnd[2]/usr/btnBUTTON_2',Type:'GuiButton'}}">No</div></div>`,
+        );
+      };
+    });
+    const note = await act(session, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" });
+    expect(note).toStartWith('wnd[1]/tbar[0]/btn[0] "Save (Enter)" was clicked, but SAP did not do what it says: it asks "Cancel editing of properties?" in wnd[2] "Exit Attribute Editing"');
   });
 
   test("Save (key 11) presses the Save button, not Ctrl+S, which Chrome can keep for itself (live 2026-11-25)", async () => {
@@ -219,6 +301,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
 
   test("a list that opens over the button after the action began is closed, and the click made again (S/4 ME23N, live 2026-11-23 #11)", async () => {
     await open();
+    await page.locator("#F1").focus();
     await page.evaluate(() => {
       // The list of earlier entries comes with its own round trip, a moment after the field was typed into.
       setTimeout(() => {
@@ -444,6 +527,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     await page.evaluate(() => {
       (document.getElementById("LIST") as HTMLElement).style.display = "block";
     });
+    await page.locator("#F1").focus();
     expect(await act(session, { do: "key", key: "Escape" })).toBe("key Escape (closed the open list; the screen under it is as it was, nothing was sent to SAP)");
     // The window's Cancel button was not pressed, and both are closed.
     expect(await posted()).toEqual([]);

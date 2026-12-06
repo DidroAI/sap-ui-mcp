@@ -7,7 +7,7 @@ import type { Locator } from "playwright-core";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { ActionError } from "../core/types.js";
 import { vkey } from "./keys.js";
-import { type MarkedControl, markControl, menuRowOpen, normalizeLsdata, openOverlay } from "./page.js";
+import { listOverMarked, type MarkedControl, markControl, menuRowOpen, normalizeLsdata, openOverlay } from "./page.js";
 import type { WebGuiSession } from "./session.js";
 
 /**
@@ -130,8 +130,9 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
       return;
     }
     // A field's list of earlier entries (S/4: input history) opens a moment after typing and covers the
-    // controls below it: the click waited 10 s and failed (live 2026-11-23, ME23N "Select Document"). Closed first.
-    await closeList(session);
+    // controls below it: the click waited 10 s and failed (live 2026-11-23, ME23N "Select Document"). Closed
+    // first, but only when it covers this control: an Escape SAP gets is Cancel (SE38 popup, GitHub #80).
+    if (await session.frame.evaluate(listOverMarked).catch(() => false)) await closeList(session);
     try {
       // The first try waits 3 s, not 10: a list that opens meanwhile covers the control for good.
       await session.roundtrip(() => marked(session).click(attempt === 0 ? { timeout: 3000 } : {}), sure ? SURE_START_MS : 1200);
