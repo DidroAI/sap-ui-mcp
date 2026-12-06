@@ -85,6 +85,24 @@ export function secretField(action: Action, control: Control | undefined, passwo
   return undefined;
 }
 
+/**
+ * The texts left of a cell in an ABAP list (`.../txt[34,10]`), in order: a list cell has no label of its own; what
+ * names it ("PASSWORD", then maybe a type column) is on its row.
+ */
+export function rowLabel(screen: ParsedScreen, id: string): string | undefined {
+  const cellOf = (x: string) => /^(.*\/)?[a-z]+\[(\d+),(\d+)\]$/i.exec(x);
+  const m = cellOf(id);
+  if (!m) return undefined;
+  const [, prefix = "", col, row] = m;
+  const left: [number, string][] = [];
+  for (const x of screen.controls) {
+    const n = cellOf(x.id);
+    const text = (x.label || x.value || "").trim();
+    if (n && (n[1] ?? "") === prefix && n[3] === row && Number(n[2]) < Number(col) && text) left.push([Number(n[2]), text]);
+  }
+  return left.length ? left.sort((p, q) => p[0] - q[0]).map(([, t]) => t).join(" ") : undefined;
+}
+
 /** One line per step, for the agent to read back what it recorded. */
 export function stepLine(s: Step, i: number): string {
   const a = s.action ? JSON.stringify(s.action) : "(check only)";
@@ -302,7 +320,9 @@ export class Recorder {
         if (detour(before)?.kind === "pass") step.on.message = true;
       }
     }
-    const secret = secretField(action, found?.control, password);
+    const near = found?.control && !found.control.label && before ? rowLabel(before, found.control.id) : undefined;
+    const control = found?.control && near ? { ...found.control, label: near } : found?.control;
+    const secret = secretField(action, control, password);
     if (secret && step.action) {
       const name = this.secretVariable(test, String(action.id), secret);
       // As the ledger's mask: shorter than 3 characters, not looked for in other text.
@@ -384,7 +404,10 @@ export class Recorder {
     const starting = driver.watchPerson(options.busy, async (o) => {
       const step = await this.observe(info, o);
       // Where the step was done: the transaction then, not the one the recording started in.
-      if (step?.action) ledger?.observed({ ...info, ...(step.on?.transaction ? { transaction: step.on.transaction } : {}) }, step.action as Action, step.risk, step.after?.status, step.ms);
+      const where = { ...info, ...(step?.on?.transaction ? { transaction: step.on.transaction } : {}) };
+      if (step?.action) ledger?.observed(where, step.action as Action, step.risk, step.after?.status, step.ms);
+      // A step done by hand (what Web GUI sent maps to no action, or its content was kept back): in the ledger too.
+      else if (step?.unmapped) ledger?.observed(where, { do: "by hand", value: step.unmapped } as unknown as Action, step.risk, step.after?.status, step.ms);
     });
     this.starting = starting;
     let watcher: PersonWatcher;

@@ -116,8 +116,9 @@ as one done by hand, `[not replayable: a step whose content was kept
 back]`: a replay stops there. Do that step yourself, then go on from the
 next one (`sap_replay` with `from`).
 
-A field that only a text next to it calls a password (a cell in a list)
-is not recognised: its value is written as typed.
+A cell in a list (such as a function module's test screen) has no label:
+the texts left of it on its row name it, so a cell on a `PASSWORD` row is
+one too. A step done by hand is in the ledger as `by hand`.
 
 Other typed values are written as typed, as in any recording.
 
