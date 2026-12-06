@@ -524,13 +524,73 @@ export function plainText(s: string | undefined): string {
 const clean = plainText;
 
 /**
+ * The abbreviations SAP writes where a label is short ("Inv. Cancel", "Canc. Billing Doc.", "Storn.", "Lösch."),
+ * with the word each stands for: a commit word, or the object a cancel word reverses ("Inv." is invoice: "Inv.
+ * Cancel" cancels one). Only with their dot, which also ends a "sentence" for the cancel rule (cancelsDocument):
+ * read without it, "Inv. Cancel" was a bare Cancel. Where one abbreviation stands for two words, it reads as the
+ * one that writes ("Rev." reverse, not revision; "Del." delete), but for "Del." before what a delivery has
+ * ("Del. date", "Disp. del. schedule"). "Disp." reads as display.
+ */
+const ABBREVIATIONS: Record<string, string> = {
+  inv: "invoice",
+  canc: "cancel",
+  cncl: "cancel",
+  rev: "reverse",
+  revers: "reverse",
+  del: "delete",
+  dele: "delete",
+  dlt: "delete",
+  chg: "change",
+  chng: "change",
+  rel: "release",
+  rls: "release",
+  appr: "approve",
+  apprv: "approve",
+  rej: "reject",
+  pst: "post",
+  upd: "update",
+  crt: "create",
+  compl: "complete",
+  blk: "block",
+  storn: "storno",
+  lösch: "löschen",
+  loesch: "löschen",
+  sich: "sichern",
+  speich: "speichern",
+  buch: "buchen",
+  freig: "freigeben",
+  genehm: "genehmigen",
+  suppr: "supprimer",
+  annul: "annuler",
+  elim: "eliminar",
+  contab: "contabilizar",
+  disp: "display",
+  displ: "display",
+};
+const ABBREVIATION_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.keys(ABBREVIATIONS).join("|")})\\.(?=(\\s*)(\\p{L}*))`, "giu");
+/** What a delivery has: "Del." before one of these is delivery ("Del. date", "Del. schedule"). */
+const DELIVERY_NOUNS = /^(date|dates|schedule|schedules|sched|address|addr|note|notes|qty|quantity|time|priority|prio|plant|type|types|terms)$/iu;
+/** The text with its abbreviations written out ("Inv. Cancel" -> "invoice Cancel"), or undefined when it has none. */
+function expanded(t: string): string | undefined {
+  let any = false;
+  const out = t.replace(ABBREVIATION_RE, (m: string, abbr: string, space: string, next: string) => {
+    const a = abbr.toLowerCase();
+    if ((a === "del" || a === "dele") && DELIVERY_NOUNS.test(next)) return m;
+    any = true;
+    return `${ABBREVIATIONS[a] ?? abbr}${space ? "" : " "}`;
+  });
+  return any ? spaced(out) : undefined;
+}
+
+/**
  * Every way a text may be read, so that a check fails closed: an "&" may mark a mnemonic ("S&ave") or join
- * two words ("Save&Close"). The commit checks match each; a text is safe only when none holds a commit.
+ * two words ("Save&Close"), and an abbreviation stands for its word ("Inv. Cancel": ABBREVIATIONS). The
+ * commit checks match each; a text is safe only when none holds a commit.
  */
 function readings(s: string | undefined): string[] {
   const t = spaced(s);
-  if (!t.includes("&")) return t ? [t] : [];
-  return [plainText(t), spaced(t.replace(/&/g, " "))].filter(Boolean);
+  const base = !t.includes("&") ? (t ? [t] : []) : [plainText(t), spaced(t.replace(/&/g, " "))].filter(Boolean);
+  return [...base, ...base.map(expanded).filter((x): x is string => !!x && !base.includes(x))];
 }
 
 /** What a text means, if it means a commit: "save", "delete", "cancel a document"... */
