@@ -380,6 +380,9 @@ describe("Web Dynpro guard: keys", () => {
     const sel = ctl("field", "wd_select_options_20.ztest_order:v_select_options.inp_order", "Order", ["edit"]);
     expect(key("Enter", [sel.dom], pageOf(win("main", "", sel))).risk).toBe("read");
     expect(key(0, [order.dom]).risk).toBe("commit");
+    // Live, S/4 TM cockpit 2026-12-06: "Save Search As" sits in the search area; Enter there may save the search.
+    const saveAs = ctl("field", "wd_select_options_20.ztest_order:v_select_options.inp_save_search.1", "Save Search As", ["edit"]);
+    expect(key("Enter", [saveAs.dom], pageOf(win("main", "", sel, saveAs)))).toMatchObject({ risk: "commit", reason: 'key Enter in field "Save Search As": its label says it writes' });
   });
   test("Space ticks or selects; Delete and Backspace edit a field and nothing else", () => {
     expect(key("Space", [hazard.dom]).risk).toBe("navigate");

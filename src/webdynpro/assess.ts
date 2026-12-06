@@ -22,6 +22,7 @@
  */
 import { WDA_NAME } from "../core/action.js";
 import { type Action, ActionError, type Assessment } from "../core/types.js";
+import { commitWord } from "../core/words.js";
 import { keyOf } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
 import { assessPress, initialScreenForDisplay, initialScreenNotForDisplay, isValueHelp, SEARCH_SID, type WdaContext } from "./risk.js";
@@ -147,6 +148,8 @@ function assessKey(action: Action, page: WdaPage | undefined, ctx: WdaJudgeConte
     }
     if (k.name === "space" && ["checkbox", "radio", "tabs", "table", "tree", "field", "dropdown"].includes(c.kind)) return { risk: "navigate", reason: `key ${k.press} in ${on}` };
     if (k.name === "enter" && (c.kind === "field" || c.kind === "dropdown")) {
+      // "Save Search As" of a search area: Enter there may save, whatever area it is in.
+      if (commitWord(c.label)) return { risk: "commit", reason: `key ${k.press} in ${on}: its label says it writes` };
       if (searches) return { risk: "read", reason: `key ${k.press} in ${on}: searches` };
       if (win.name === "main" && initialScreenForDisplay(page as WdaPage, ctx)) return { risk: "navigate", reason: `key ${k.press} in ${on}: opens the object from the initial screen, for display` };
       return unknown(`key ${k.press} in ${on} runs the app's action for the field`);
