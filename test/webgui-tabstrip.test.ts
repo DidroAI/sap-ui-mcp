@@ -104,6 +104,20 @@ describe.skipIf(!exe)("a tab strip in the page", () => {
     expect(await page.evaluate("window.saved")).toBeUndefined();
   });
 
+  test("press on the strip with a tab's title: the tab is selected (select's path, a lost click is made again)", async () => {
+    const f = page.mainFrame();
+    await page.evaluate("window.tab = undefined");
+    const action = { do: "press", id: "tabsTS", value: "Shipping" } as const;
+    const assessment = await webguiAssessInFrame(f, action);
+    expect(assessment.resolved).toBe("wnd[0]/usr/tabsTS/tabpT\\02");
+    expect(decide(policyFromEnv({ SAP_WRITE: "off" }), action, assessment)).toEqual({ run: true });
+    const done = await webguiActInFrame(f, asJudged(action, assessment));
+    expect(done).toContain("selected wnd[0]/usr/tabsTS/tabpT\\02");
+    expect(done).not.toContain("pressed");
+    expect(await page.evaluate("window.tab")).toBe("T2");
+    expect(await page.evaluate("window.saved")).toBeUndefined();
+  });
+
   test("select on the strip with no tab: refused with the tabs, nothing clicked", async () => {
     const f = page.mainFrame();
     await page.evaluate("window.tab = undefined");
@@ -118,6 +132,29 @@ describe.skipIf(!exe)("a tab strip in the page", () => {
     );
     expect(acted).toContain("is a tab strip");
     expect(await page.evaluate("window.tab")).toBeUndefined();
+  });
+
+  test("press on the toolbar is refused with its buttons, not 'No control' and unrelated ids; nothing clicked", async () => {
+    const f = page.mainFrame();
+    const msg = (p: Promise<unknown>) =>
+      p.then(
+        () => "",
+        (e: unknown) => (e instanceof ActionError ? e.message : String(e)),
+      );
+    const judged = await msg(webguiAssessInFrame(f, { do: "press", id: "tbar[0]" }));
+    expect(judged).toBe("tbar[0] is a toolbar: press one of its buttons by its id. Buttons: btn[11] Save (Ctrl+S), btn[3] Back (F3).");
+    expect(await msg(webguiActInFrame(f, { do: "click", id: "tbar[0]" }))).toBe(judged);
+    expect(await page.evaluate("window.saved")).toBeUndefined();
+  });
+
+  test("an unknown id on an action: only ids within half their name are suggested, in assess as in the act", async () => {
+    const f = page.mainFrame();
+    const err = await webguiAssessInFrame(f, { do: "press", id: "btn[99]x" }).then(
+      () => "",
+      (e: unknown) => (e instanceof ActionError ? e.message : String(e)),
+    );
+    expect(err).toMatch(/^No control "btn\[99\]x" on this screen/);
+    expect(err).not.toContain("tabpT");
   });
 
   test("the bare tab id selects the tab", async () => {

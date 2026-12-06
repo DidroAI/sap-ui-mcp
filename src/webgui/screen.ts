@@ -288,6 +288,29 @@ export function tabOfStrip(view: string, action: { do: string; id?: unknown; val
   );
 }
 
+/**
+ * The refusal for an action on a container the compact view prints (the toolbar `tbar[0]`, a tab strip with no tab
+ * named): it is no control, so the answer names what it holds, not "No control" with ids it does not mean.
+ * Undefined when `ident` names no such container.
+ */
+export function containerRefusal(view: string, action: { do: string; id?: unknown }): string | undefined {
+  // Only the actions on a control itself ("toolbar" names its button beside the id).
+  if (typeof action.id !== "string" || !/^(press|click|select|dblclick|set|check|combo|f4|focus)$/.test(action.do)) return undefined;
+  const ident = action.id;
+  const box = containerIn(viewIds(view), ident);
+  if (!box) return undefined;
+  const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  const strip = /^tabs/.test(tail(box));
+  const kids = view
+    .split("\n")
+    .filter((l) => idOf(l).startsWith(`${box}/`) && !idOf(l).slice(box.length + 1).includes("/") && l.split("  ")[1] === (strip ? "tab" : "button"))
+    .map((l) => `${tail(idOf(l))} ${(l.split("  ")[2] ?? "").trim()}`.trim());
+  const list = kids.length ? ` ${strip ? "Tabs" : "Buttons"}: ${kids.slice(0, 12).join(", ")}${kids.length > 12 ? ", ..." : ""}.` : "";
+  return strip
+    ? `${ident.trim()} is a tab strip: select one of its tabs by its id.${list}`
+    : `${ident.trim()} is a toolbar: press one of its buttons by its id.${list}`;
+}
+
 /** The full view, read again unless one was read a moment ago. */
 export async function freshView(session: WebGuiSession): Promise<string> {
   const v = session.view;

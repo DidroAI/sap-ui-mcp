@@ -282,7 +282,9 @@ export function extractLook(limits: {
    * (assess.ts commitQuestion). A label drawn apart right before it still names it (field-labels.ts).
    * A field whose tooltip says something else than the row label is not that label's description: it keeps its
    * tooltip (VA03: "Net value [9.018,00] [USD]", the currency is "SD Document Currency", not "Net value"; MM03's
-   * description "Material Description" stays "Material"). Same rule as SAP GUI scripting (sapgui/format.ts ownLabels).
+   * description "Material Description" stays "Material"). Same rule as SAP GUI scripting (sapgui/format.ts ownLabels):
+   * there a LeftLabel is dropped when another field owns it; here every row label is one SAP ties to another field
+   * (rowLabels keeps no other), so a text that names no field never names a field here at all.
    */
   const rowNamed = (el: Element, sid: string, tip: string, ro: boolean) => {
     if (!ro || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip)) return "";

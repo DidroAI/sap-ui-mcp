@@ -35,7 +35,7 @@ import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from
 import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
-import { checkBeforeAct, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
+import { checkBeforeAct, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
 export { nothingSent, vkey } from "./keys.js";
@@ -71,6 +71,8 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // and "menu[5]/menu[3]" would be read as the handle of the open "menu[3]").
     // A tab strip means the tab the value names (tabOfStrip): that tab is judged, and the act goes to it.
     const tab = tabOfStrip(view, action);
+    const box = tab ? undefined : containerRefusal(view, action);
+    if (box) throw new ActionError(box);
     let resolved = tab ? { ...action, id: tab } : action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
     let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
     // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved):
@@ -90,7 +92,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // Only when the page has none either is it "no such control" rather than "may write".
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && action.id) {
       const found = await session.frame.evaluate(markControl, String(action.id)).catch(() => "unreadable");
-      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id), 3, false, idLabels(view)));
+      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id), 3, false, idLabels(view), 0.5));
     }
     // An id written nearly right (ctxtX for txtX): the guard judged the control it was read as, and the act goes to that one.
     if (tab) return { ...verdict, resolved: tab };
@@ -363,6 +365,8 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     const before = named ? await freshView(session) : await freshView(session).catch(() => "");
     // A tab strip: the tab the value names, as assess judged it (asJudged passes that tab's id).
     const tab = named ? tabOfStrip(before, a) : undefined;
+    const box = named && !tab ? containerRefusal(before, a) : undefined;
+    if (box) throw new ActionError(box);
     const resolved = tab ? { ...a, id: tab } : named ? { ...a, id: resolveIn(before, String(a.id)) } : a;
     // A control of a window behind a popup takes nothing: said at once, with the popup, not after a click has timed out.
     const covered = a.id === undefined ? undefined : behindPopup(before, (menuSid(String(a.id)) ?? String(resolved.id)), a.do);
@@ -803,6 +807,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     case "press":
       if (c.type === "GuiStatusBar") return messageHelp(session, c.sid);
       if (c.overflow) return pressOverflow(session, c);
+      // A tab (or a strip's tab, tabOfStrip) is selected: its lost click is made again, as select does.
+      if (c.type === "GuiTab") return run(session, { ...a, do: "select" });
       if (c.type === "GuiButton") await clickForRoundtrip(session, c.sid, true, true);
       else await session.roundtrip(() => loc.click(), 1200);
       return `pressed ${c.sid}`;

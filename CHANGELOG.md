@@ -371,12 +371,15 @@ change the tools or the view format.
   and by the label the screen shows, each with its label:
   `(closest: ctxtDD_KUNNR-LOW (Customer account))`. Web GUI says it for an
   action too, not only for `sap_look`; an id of another screen gets none.
+  On an action, only ids that differ by at most half their name are named.
 - `sap_act` with `newSession` and `actions`: the actions run in the new
   session once it is open, guarded as any batch. The call was refused, and
   the agent opened the session and acted in two calls.
 - Web GUI: `select` on a tab strip (`tabsTABSPR1`) with a tab's id or title
   as `value` selects that tab, judged as that tab. Without one it is refused
-  with the strip's tabs; it answered "selected" and nothing changed. The
+  with the strip's tabs; it answered "selected" and nothing changed. `press`
+  on a tab selects it, with select's second click when the first is lost.
+  An action on the toolbar (`tbar[0]`) is refused with its buttons. The
   handles the compact view prints for a tab strip and the toolbar
   (`tabsITEM_DETAIL`, `tbar[0]`) are read by `sap_look`. `set` on a radio
   button chooses it; errors for the wrong verb write out the right action
