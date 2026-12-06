@@ -1121,9 +1121,10 @@ function belowEdge(w: DiagWindow): boolean {
 const ORDER = " In this order, in one sap_act: the scroll, Enter, then the action again.";
 
 function edgeRemedy(w: DiagWindow, shown: number, cell?: { table: DiagTable; index: number }, then = "act on it"): string {
-  // A screen SAP lays out to the window that does not scroll (ME51N, ME21N: the wheel and Enter did nothing, three
-  // turns, P2P-01 2026-12-05): its header collapses, and what lies under it moves up.
-  const collapse = !screenScrolls(w) && shown > 0 ? w.keys.find((k) => /^collapse header\b/i.test(clean(k.text)) && k.enabled !== false) : undefined;
+  // A screen SAP lays out to the window (ME51N, ME21N: the wheel and Enter did nothing, three turns, P2P-01
+  // 2026-12-05): its header collapses, and what lies under it moves up. Even where SAP's scroll item says the screen
+  // is taller than the window (P2P-01, 2026-12-06: the scroll was advised, and did nothing, twice in each run).
+  const collapse = shown > 0 ? w.keys.find((k) => /^collapse header\b/i.test(clean(k.text)) && k.enabled !== false) : undefined;
   if (collapse) return ` Collapse the header ({"do":"key","key":"${collapse.key}"}): what lies under it moves up; then ${then}.`;
   const screen = screenScrolls(w) || belowEdge(w) || shown < 0;
   if (cell && shown >= 0) {

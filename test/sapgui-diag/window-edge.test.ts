@@ -267,6 +267,10 @@ describe("a field under the edge of a screen laid out to the window (ME51N)", ()
   test("the refusal says to collapse the header, by its key", () => {
     expect(() => plan(w, { do: "set", id: "MEREQ3328-BEDNR", value: "T1" })).toThrow('Collapse the header ({"do":"key","key":"Ctrl+F5"}): what lies under it moves up; then act on it.');
   });
+  test("also where SAP's scroll item says the screen is taller than the window: the wheel did nothing there", () => {
+    const scrolls = { ...w, scroll: { rows: 26, cols: 118, firstRow: 0, firstCol: 0, visibleRows: 20, visibleCols: 118 } } as DiagWindow;
+    expect(() => plan(scrolls, { do: "set", id: "MEREQ3328-BEDNR", value: "T1" })).toThrow('Collapse the header ({"do":"key","key":"Ctrl+F5"})');
+  });
   test("without such a key, the scroll as before", () => {
     expect(() => plan({ ...w, keys: [] } as DiagWindow, { do: "set", id: "MEREQ3328-BEDNR", value: "T1" })).toThrow('Scroll the screen down ({"do":"scroll","id":"screen","to":"next"})');
   });
