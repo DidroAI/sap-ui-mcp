@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { compact } from "../../src/core/compact.js";
 import { controlLines, esc, fullView, shownTexts } from "../../src/sapgui/format.js";
+import type { Control } from "../../src/sapgui/facts.js";
 import { mainOf, mainScreen, sapguiIdentity } from "../../src/sapgui/index.js";
 import { expected, NAMES, screen } from "./fixtures.js";
 
@@ -62,6 +63,55 @@ describe("sapgui view: what Web GUI's view says too (view-diff 2026-12-06)", () 
     expect(controlLines({ ...light, changeable: true })).toEqual(['wnd[0]/usr/txtZHDR-LIGHT  field  Bal. = ""  (edit)']);
   });
 
+  test("a field keeps a LeftLabel only where it names that field (as the Web GUI view names it)", () => {
+    const c = (id: string, type: string, extra: Partial<Control> = {}): Control => ({ id: `wnd[0]/usr/${id}`, type, name: id.replace(/^[a-z]+/, ""), text: "", tip: "", changeable: true, ...extra });
+    const s = {
+      transaction: "ZT01",
+      program: "ZPROG",
+      screen: "0100",
+      windows: [
+        {
+          id: "wnd[0]",
+          title: "Synthetic",
+          controls: [
+            // A selection screen's two columns: "Value [__] to [__]", then the unit of the second column, whose LeftLabel is the "to".
+            c("txtTXT_V01", "GuiTextField", { text: "Value", changeable: false }),
+            c("txtSO_V01-LOW", "GuiTextField", { label: "Value" }),
+            c("txt%_SO_V01_%_APP_%-TO_TEXT", "GuiTextField", { text: "to", label: "Value", changeable: false }),
+            c("txtSO_V01-HIGH", "GuiTextField", { label: "to" }),
+            c("txtSO_U01-LOW", "GuiTextField", { label: "to", tip: "Unit" }),
+            c("txtSO_U02-LOW", "GuiTextField", { label: "to" }),
+            // A parameter's description right of it keeps the parameter's name (KSB1's layout).
+            c("txt%_P_VARI_%_APP_%-TEXT", "GuiTextField", { text: "Layout", changeable: false }),
+            c("ctxtP_VARI", "GuiCTextField", { label: "Layout" }),
+            c("txtVARNAME", "GuiTextField", { label: "Layout", changeable: false }),
+            // "Tax Amount [____] [AA]": the tax code takes input; the label is the tax amount's.
+            c("lblZHDR-WMWST", "GuiLabel", { text: "Tax Amount", changeable: false }),
+            c("txtZHDR-WMWST", "GuiTextField", { label: "Tax Amount" }),
+            c("cmbZHDR-MWSKZ", "GuiComboBox", { label: "Tax Amount", tip: "Tax Code", key: "AA", text: "AA" }),
+            // With no tooltip to name it, it keeps the label it has.
+            c("ctxtZHDR-WAERS", "GuiCTextField", { label: "Tax Amount" }),
+            // "Material [M-08] [Flatscreen]": the read-only description keeps the material's label.
+            c("lblZHDR-MATNR", "GuiLabel", { text: "Material", changeable: false }),
+            c("ctxtZHDR-MATNR", "GuiCTextField", { label: "Material", text: "M-08", changeable: false }),
+            c("txtZHDR-MAKTX", "GuiTextField", { label: "Material", tip: "Material Description", text: "Flatscreen", changeable: false }),
+          ],
+        },
+      ],
+    };
+    const lines = fullView(s).split("\n");
+    expect(lines).toContain('wnd[0]/usr/txtSO_V01-HIGH  field  to = ""  (edit)');
+    expect(lines).toContain('wnd[0]/usr/txtSO_U01-LOW  field  Unit = ""  (edit)');
+    expect(lines).toContain('wnd[0]/usr/txtSO_U02-LOW  field   = ""  (edit)');
+    expect(lines).toContain('wnd[0]/usr/txtVARNAME  field  Layout = ""  (read-only)');
+    expect(lines).toContain('wnd[0]/usr/txtZHDR-WMWST  field  Tax Amount = ""  (edit)');
+    expect(lines.find((l) => l.startsWith("wnd[0]/usr/cmbZHDR-MWSKZ"))).toStartWith('wnd[0]/usr/cmbZHDR-MWSKZ  dropdown  Tax Code = "AA"');
+    expect(lines).toContain('wnd[0]/usr/ctxtZHDR-WAERS  field  Tax Amount = ""  (edit)  (f4)');
+    expect(lines).toContain('wnd[0]/usr/txtZHDR-MAKTX  field  Material = "Flatscreen"  (read-only)');
+    // The screen read is left as it was.
+    expect(s.windows[0]?.controls.find((x) => x.id.endsWith("SO_U01-LOW"))?.label).toBe("to");
+  });
+
   test("a control toolbar's greyed-out button says so", () => {
     const bar = { id: "wnd[0]/usr/cntlBAR/shellcont/shell", type: "GuiShell", name: "shell", sub: "Toolbar", buttons: [{ id: "SHOW", text: "Show", tip: "" }, { id: "COMPARE", text: "Compare", tip: "", disabled: true }] };
     expect(controlLines(bar)).toEqual(["wnd[0]/usr/cntlBAR/shellcont/shell  toolbar  Show {SHOW}, Compare {COMPARE} (greyed out)"]);
@@ -94,7 +144,7 @@ describe("sapgui header: the main window's place under a popup", () => {
 
   test("a read with no popup open remembers the main window; under a popup of the same screen its program is the header's", () => {
     const last = mainOf(main);
-    expect(last).toEqual({ transaction: "ZT01", program: "ZMAIN", screen: "0100", title: "Synthetic Main" });
+    expect(last).toEqual({ transaction: "ZT01", program: "ZMAIN", screen: "0100", title: "Synthetic Main", usr: "" });
     expect(mainOf(popup)).toBeUndefined();
     expect(mainScreen(popup, last)).toEqual({ program: "ZMAIN", screen: "0100" });
     expect(compact(fullView(popup), { identity: sapguiIdentity(popup, { id: "", surface: "sapgui", where: "" }, mainScreen(popup, last)) }).split("\n")[0]).toBe("TRANSACTION ZT01  PROGRAM ZMAIN  SCREEN 100");
@@ -106,6 +156,18 @@ describe("sapgui header: the main window's place under a popup", () => {
     expect(mainScreen({ ...popup, windows: [{ id: "wnd[0]", title: "Other Screen", controls: [] }, popup.windows[1] as never] }, last)).toBeUndefined();
     expect(mainScreen(popup, undefined)).toBeUndefined();
     expect(mainScreen(main, last)).toBeUndefined();
+  });
+
+  test("another dynpro under the same title and transaction, reached with no read before the popup: unknown", () => {
+    const field = (id: string) => ({ id, type: "GuiCTextField", name: id.slice(id.lastIndexOf("/") + 4), text: "", tip: "", changeable: true });
+    const first = { ...main, windows: [{ id: "wnd[0]", title: "Synthetic Main", controls: [field("wnd[0]/usr/ctxtZHDR-TYPE")] }] };
+    const last = mainOf(first);
+    // The same screen area behind the popup: its program.
+    const over = { ...popup, windows: [first.windows[0] as never, popup.windows[1] as never] };
+    expect(mainScreen(over, last)).toEqual({ program: "ZMAIN", screen: "0100" });
+    // Enter moved the main window to its next screen (same title) and opened a popup at once: the header keeps the popup's.
+    const moved = { ...popup, windows: [{ id: "wnd[0]", title: "Synthetic Main", controls: [field("wnd[0]/usr/ctxtZITEM-MATNR")] }, popup.windows[1] as never] };
+    expect(mainScreen(moved, last)).toBeUndefined();
   });
 
   test("the user comes from the screen read, else from the session", () => {

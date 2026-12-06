@@ -191,7 +191,14 @@ export function extractLook(limits: {
    * of its own may stand right of one (rowName). Its text is on that field's line already, so the guard reads
    * no word it did not read before (a list choice, a question).
    */
-  const rowLabels: { r: DOMRect; modal: number; text: string }[] = [];
+  const rowLabels: { r: DOMRect; modal: number; text: string; sel?: string }[] = [];
+  /**
+   * A selection screen's texts belong to one criterion ("%_SO_V01_%_APP_%-TEXT", its name; "-TO_TEXT", the "to"
+   * before its upper bound), as a field of one (SO_V01-LOW, %_SO_V01_%_APP_%-OPTI_PUSH): its select-option or
+   * parameter, else "". A "to" names no other field (KSB1's second column: the field right of a criterion is not its
+   * "to"), and a criterion's name no field of another (a field of none, a description, keeps it); see rowName.
+   */
+  const criterion = (sid: string) => /\/[a-z]+%_(.+)_%_APP_%-[A-Z_]+$/.exec(sid)?.[1] ?? /\/[a-z]+([^/]+)-(?:LOW|HIGH)$/.exec(sid)?.[1] ?? "";
   const LABELLED = /^Gui(C?TextField|PasswordField|ComboBox)$/;
   for (const el of Array.from(
     document.querySelectorAll("[data-ls*=\"Type:'GuiLabel'\"]"),
@@ -207,7 +214,9 @@ export function extractLook(limits: {
     const field = k ? document.getElementById(k) : null;
     const after = !!field && visible(field) && el.getBoundingClientRect().left >= field.getBoundingClientRect().right - 1;
     if (!forId) continue;
-    if (!after && field && visible(field) && LABELLED.test(info(field).type) && !/\[\d+,\d+\]$/.test(own)) rowLabels.push({ r: el.getBoundingClientRect(), modal: info(el).modal, text: t });
+    const selText = /%_APP_%-(TO_)?TEXT$/.exec(own);
+    if (!after && field && visible(field) && LABELLED.test(info(field).type) && !/\[\d+,\d+\]$/.test(own) && !selText?.[1])
+      rowLabels.push({ r: el.getBoundingClientRect(), modal: info(el).modal, text: t, ...(selText ? { sel: criterion(own) } : {}) });
     if (after) {
       describedBy.set(k, describedBy.has(k) ? `${describedBy.get(k)} ${t}` : t);
       continue;
@@ -244,18 +253,28 @@ export function extractLook(limits: {
    * The label the screen shows left of a field that has none of its own: the nearest one on its row, in its
    * window, across the fields between (MM03: "Material [M-08] [Flatscreen ...]" names the description field
    * "Material", as SAP GUI's LeftLabel does), rather than the field's dictionary text ("Material Description").
+   * Only for a read-only field (the description of the one before it): an input keeps its tooltip, the words of
+   * what it takes (FB70's tax code right of "Tax Amount [____]" stays "Tax Code").
    */
-  const rowName = (el: Element) => {
+  const rowName = (el: Element, sid: string) => {
     const f = el.getBoundingClientRect();
     const modal = info(el).modal;
+    const own = criterion(sid);
     let best: { right: number; text: string } | undefined;
     for (const x of rowLabels) {
-      if (x.modal !== modal || x.r.right > f.left + 1) continue;
+      // A selection screen's name of another criterion is not this field's.
+      if (x.modal !== modal || x.r.right > f.left + 1 || (own && x.sel !== undefined && x.sel !== own)) continue;
       const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
       if (sameRow && (!best || x.r.right > best.right)) best = { right: x.r.right, text: x.text };
     }
     return best?.text ?? "";
   };
+  /**
+   * The row label a field or dropdown with no label of its own takes (rowName), or "": only a read-only one, not a
+   * cell ([col,row]), and not one whose tooltip asks ("...?"): the guard reads a popup's question from its fields' names
+   * (assess.ts commitQuestion). A label drawn apart right before it still names it (field-labels.ts).
+   */
+  const rowNamed = (el: Element, sid: string, tip: string, ro: boolean) => (!ro || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip) ? "" : rowName(el, sid));
   /** The name of a field: its label, else the label of its SAP name (S/4HANA writes some as lbl*NAME), else "". */
   const nameOf = (el: Element, sid: string) =>
     labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl*$1")) ?? "";
@@ -439,11 +458,9 @@ export function extractLook(limits: {
         const inTable = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid);
         const own = nameOf(el, sid) || (inTable ? (tip ? "" : colTitle) : besideName(el));
         if (own && !inTable) nameKept(modal, sid);
-        // Else the label on its row (a label drawn apart right before it still names it: field-labels.ts). A tooltip
-        // that asks ("...?") stays the name: the guard reads a popup's question from its fields' names.
-        const lab = own || (inTable || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip) ? "" : rowName(el));
         const described = describedBy.get(el.id);
         const ro = fieldLocked(el);
+        const lab = own || rowNamed(el, sid, tip, ro);
         // A password is never written out, whatever type SAP gives the field.
         const secret =
           type === "GuiPasswordField" ||
@@ -515,7 +532,7 @@ export function extractLook(limits: {
         // A dropdown cell of a table control scrolled out sideways is not on the screen.
         const tblC = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
         if (tblC && !inView(el, tblC.getBoundingClientRect())) break;
-        const lab = nameOf(el, sid) || (/\[\d+,\d+\]$/.test(sid) ? "" : rowName(el)) || tip;
+        const lab = nameOf(el, sid) || rowNamed(el, sid, tip, fieldLocked(el)) || tip;
         if (nameOf(el, sid)) nameKept(modal, sid);
         // S/4HANA 2025 keeps the field name in key 3 (VBAK-LIFSKSAPMV45A), not the selected key.
         const k3 = prop(ls, 3);

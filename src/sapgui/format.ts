@@ -403,12 +403,56 @@ function offScreenColumns(controls: Control[]): Map<string, number[]> {
   return out;
 }
 
+/** A selection screen's criterion a control belongs to: "SO_V01" for SO_V01-LOW, %_SO_V01_%_APP_%-TO_TEXT; else "". */
+const criterion = (name: string) => /^%_(.+)_%_APP_%-[A-Z_]+$/.exec(name)?.[1] ?? /^(.+)-(LOW|HIGH)$/.exec(name)?.[1] ?? "";
+
+/**
+ * The window's controls with each field's LeftLabel kept only where it names that field, as the Web GUI reader
+ * names it (webgui/page.ts rowName). SAP GUI gives a field with no label of its own the nearest label left of it
+ * on its row, whatever it belongs to:
+ *
+ * - a selection screen's text of another criterion: KSB1's second column (the unit right of "Value TranCurr
+ *   [__] to [__]") is not "to". It goes: the field keeps its tooltip, if any.
+ * - the label of another field on its row, for a field that takes input: FB70's tax code right of "Tax Amount
+ *   [____]" takes its tooltip, the words of what it takes, when it has one. A read-only field keeps it: the
+ *   description of the field before it (MM03: Material [M-08] [Flatscreen ...]).
+ *
+ * Copies: the screen read stays as it was.
+ */
+function ownLabels(controls: Control[]): Control[] {
+  // A text's criteria by the text: "to" (TO_TEXT) names no field but its own criterion's; a criterion's name names
+  // no field of another criterion (a field of none, a description such as KSB1's layout name, keeps it).
+  const texts = new Map<string, { to: boolean; of: string }[]>();
+  const fields = new Set<string>();
+  const labels = new Map<string, string>();
+  for (const c of controls) {
+    const sel = /^%_.+_%_APP_%-(TO_)?TEXT$/.exec(c.name);
+    if (sel && esc(c.text)) texts.set(esc(c.text), [...(texts.get(esc(c.text)) ?? []), { to: !!sel[1], of: criterion(c.name) }]);
+    const k = KIND.exec(last(c.id));
+    if (!k) continue;
+    if (k[1] === "lbl") labels.set(`${parentOf(c.id)}/${k[2]}`, esc(c.text));
+    else fields.add(`${parentOf(c.id)}/${k[2]}`);
+  }
+  return controls.map((c) => {
+    const label = esc(c.label);
+    if (!label || !(INPUTS.has(c.type) || c.type === "GuiPasswordField")) return c;
+    const of = texts.get(label);
+    const own = criterion(c.name);
+    if (of && !of.some((x) => x.of === own) && of.some((x) => x.to || own)) return { ...c, label: "" };
+    const k = KIND.exec(last(c.id));
+    const home = parentOf(c.id);
+    if (c.changeable !== true || !esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
+    for (const [field, text] of labels) if (text === label && fields.has(field) && field !== `${home}/${k[2]}` && parentOf(field) === home) return { ...c, label: "" };
+    return c;
+  });
+}
+
 export function fullView(s: Screen): string {
   const out = [`TRANSACTION ${s.transaction}  PROGRAM ${s.program}  SCREEN ${s.screen}`];
   for (const w of s.windows) {
     out.push(`WINDOW ${w.id}  "${esc(w.title)}"`);
     const off = offScreenColumns(w.controls);
-    for (const c of forTabs(w.controls)) out.push(...controlLines(c, off.get(c.id)));
+    for (const c of forTabs(ownLabels(w.controls))) out.push(...controlLines(c, off.get(c.id)));
   }
   return out.join("\n");
 }

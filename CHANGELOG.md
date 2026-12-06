@@ -208,10 +208,13 @@ change the tools or the view format.
   window's program and screen when it read that window before; a read-only
   field that shows an icon is `label  icon "<tooltip>"`, and a control
   toolbar's greyed-out button says `(greyed out)`, as on Web GUI.
-- Web GUI: a field with no label of its own is named by the label SAP shows
-  on its row (MM03's description field: Material), as SAP GUI scripting
-  names it, not by its dictionary text; a field with nothing on its row
-  keeps its tooltip.
+- Web GUI: a read-only field with no label of its own is named by the
+  label SAP shows on its row (MM03's description field: Material), as SAP
+  GUI scripting names it, not by its dictionary text. A field that takes
+  input keeps its tooltip (FB70's Tax Code), and so does one whose tooltip
+  asks a question. SAP GUI scripting: a field that takes input and whose
+  left label is another field's is named by its tooltip when it has one; a
+  selection screen's text of another criterion ("to") names no field.
 - SAP GUI scripting and Web GUI: a field with a value help ends in `(f4)`,
   as on DIAG and Fiori (`{"do":"f4"}` opens it); not on table or list cells.
 - `sap_act` with `actions`: a warning (W) that an Enter raised on its own

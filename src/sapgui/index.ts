@@ -76,24 +76,39 @@ export interface MainScreen {
   program: string;
   screen: string;
   title: string;
+  /** The ids of the main window's screen area (usrOf): another dynpro under the same title has others. */
+  usr: string;
+}
+
+/** The ids of the controls of the main window's screen area, which a popup over it leaves readable. */
+function usrOf(screen: Screen): string {
+  const main = screen.windows.find((w) => w.id === "wnd[0]");
+  return (main?.controls ?? [])
+    .map((c) => c.id)
+    .filter((id) => id.startsWith("wnd[0]/usr/"))
+    .sort()
+    .join("\n");
 }
 
 /** The main window's place when `screen` is read with no popup open (the session's Program is then the main window's). */
 export function mainOf(screen: Screen): MainScreen | undefined {
   if ((screen.activeWindow ?? "wnd[0]") !== "wnd[0]" || screen.windows.length > 1 || !screen.program) return undefined;
-  return { transaction: screen.transaction, program: screen.program, screen: screen.screen, title: screen.windows[0]?.title ?? "" };
+  return { transaction: screen.transaction, program: screen.program, screen: screen.screen, title: screen.windows[0]?.title ?? "", usr: usrOf(screen) };
 }
 
 /**
  * The main window's program and screen while a popup is open. SAP GUI scripting names the program of the
  * active window only (Info.Program: the popup's, SAPLSPO4 300), where the Web GUI and DIAG views name the
- * main window's. It is the one `last` saw with no popup open, when the transaction and the main window's
- * title are still the same; else unknown, and the header keeps the popup's.
+ * main window's. It is the one `last` saw with no popup open, when the transaction, the main window's title
+ * and the controls of its screen area are all still the same: an action may have moved the main window to
+ * another dynpro under the same title before it opened the popup, with no read in between. Else unknown, and
+ * the header keeps the popup's. The header's PROGRAM and SCREEN key the screen for core/views.ts (hints,
+ * diffs) and cli/route.ts (the logon screen): a key of the wrong screen is worse than the popup's own.
  */
 export function mainScreen(screen: Screen, last: MainScreen | undefined): { program: string; screen: string } | undefined {
   if (!last || (screen.activeWindow ?? "wnd[0]") === "wnd[0]") return undefined;
   const main = screen.windows.find((w) => w.id === "wnd[0]");
-  if (!main || last.transaction !== screen.transaction || last.title !== main.title) return undefined;
+  if (!main || last.transaction !== screen.transaction || last.title !== main.title || last.usr !== usrOf(screen)) return undefined;
   return { program: last.program, screen: last.screen };
 }
 

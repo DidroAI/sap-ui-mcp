@@ -31,8 +31,9 @@ toolbar (the buttons SAP offers), each tab strip and each control's own
 toolbar (an ALV grid's, Services for Object) are one line, each item as
 `Text {id}`: the id in braces is the one to press or select. A button is
 named by the text the screen shows, then its tooltip when that adds words,
-then its key: `Hold: Hold Document (F5)`. A field is named by the label
-the screen shows next to it, else by its tooltip. Under a popup, the header
+then its key: `Hold: Hold Document (F5)`. A field is named by its own
+label, else by its tooltip; a read-only field with neither of its own
+(a description) by the label on its row. Under a popup, the header
 names the main window's program and screen (SAP GUI scripting: when it has
 read that window before).
 An ABAP editor is an `abap-editor` line, then its visible source as

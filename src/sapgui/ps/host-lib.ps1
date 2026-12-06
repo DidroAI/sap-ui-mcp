@@ -514,8 +514,9 @@ function Walk($o, $list) {
       $n.tip = [string](T $o 'Tooltip')
       $lab = T $o 'LeftLabel'
       if ($null -ne $lab) { $n.label = [string](T $lab 'Text') }
-      # A field with no text may show an icon (a traffic light): its name, asked only then.
-      if (-not $n.text) { $ic = [string](T $o 'IconName'); if ($ic) { $n.icon = $ic } }
+      # A read-only field with no text and a tooltip may show an icon (a traffic light): its name, asked only then
+      # (the view names only such a field by its icon: format.ts), not for every empty input.
+      if (-not $n.text -and -not $n.changeable -and $n.tip) { $ic = [string](T $o 'IconName'); if ($ic) { $n.icon = $ic } }
       # A field the user must fill (SAP GUI draws a tick or a "?" in it); said only when it is one.
       if ([bool](T $o 'Required')) { $n.required = $true }
     }
