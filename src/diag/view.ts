@@ -261,9 +261,14 @@ const HTML_COMPACT = 400;
 /** The most nodes of a tree shown whole, closed folders included. */
 const WHOLE_TREE = 40;
 
+/** A grid or tree of which nothing was read: no column and no row, no node. */
+export const emptyControl = (c: DiagControl): boolean => (c.kind === "tree" && !c.tree?.nodes.length) || (c.kind === "grid" && !c.grid?.columns.length && !c.grid?.rows.length);
+
 function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows = maxRows): string[] {
   const where = `${c.area ? `r${c.area.row}  ` : ""}`;
   const id = `${c.container ?? (c.dynpro ? "value-help" : "")} (shell ${c.id})`.trim();
+  // A grid or tree with nothing read: its content came in a way this reader does not know (VA03's document flow).
+  if (emptyControl(c)) return [`${where}${c.kind} ${id}  (its content is not read: sap_screenshot shows it)`];
   if (c.grid) {
     const g = c.grid;
     // The grid as an action names it: its container, else its shell number.

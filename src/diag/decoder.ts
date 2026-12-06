@@ -43,6 +43,7 @@ import { ClassicState, type SentCell } from "./classic.js";
 import { Controls } from "./controls.js";
 import { parseRfc } from "./rfc.js";
 import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagTableRow, DiagWindow } from "./screen.js";
+import { emptyControl } from "./view.js";
 import { clean, decode, keep } from "./text.js";
 import { type DiagItem, type FrameEvent, hasId, ID, NiFramer, parseItems, parseMessage } from "./wire.js";
 
@@ -456,8 +457,10 @@ export class DiagDecoder {
       // A toolbar or an HTML page in a docking container of a main window's dynpro (ME23N's help pane): shown with
       // it. They take no action of their own; a grid or a tree docked so keeps the rule below. Never on a popup: a
       // control there makes the guard read it as more than a message (sapgui-diag plainPopup, lossUnclear).
+      // A grid or tree docked so whose content this reader has not (VA03's document flow): shown too, as not read, so
+      // that the agent goes to the screenshot instead of guessing at ids (O2C-08, 2026-12-06).
       for (const c of controls) {
-        if (w.modal || c.container !== undefined || c.dynpro || (c.kind !== "toolbar" && c.kind !== "html")) continue;
+        if (w.modal || c.container !== undefined || c.dynpro || (c.kind !== "toolbar" && c.kind !== "html" && !emptyControl(c))) continue;
         let at = c.parent === undefined ? undefined : byId.get(c.parent);
         for (let i = 0; at && !at.dynpro && i < 20; i++) at = at.parent === undefined ? undefined : byId.get(at.parent);
         if (here(at)) mine.push(c);
