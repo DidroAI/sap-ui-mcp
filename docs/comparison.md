@@ -68,8 +68,9 @@ What this server does that these READMEs do not describe, in one place:
 - **Three surfaces with one view and one action set:** SAP GUI for Windows,
   Web GUI and Fiori, including Web GUI apps inside the launchpad.
 - **SAP GUI without scripting** (experimental): the network reader decodes
-  SAP's DIAG traffic through a local SAProuter, for systems where
-  `sapgui/user_scripting` is off.
+  SAP's DIAG traffic through a local SAProuter, for systems where SAP GUI
+  scripting is not available, with the agreement of the team that runs the
+  system.
 - **A guard that fails closed** on every surface, rating each action read,
   navigate or commit from the screen as it is, with system, transaction and
   origin lists.

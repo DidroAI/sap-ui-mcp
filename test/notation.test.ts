@@ -76,7 +76,7 @@ describe("quantities with three decimals, and tree nodes (MMBE, live 2026-11-25:
     expect(decimalOf('x  field  Q = "1.000"')).toBeUndefined();
   });
   test("the nodes of a column tree tell it", () => {
-    const view = "shell[1]  tree  9 nodes shown; columns: Plant | Unrestricted use\n  [-] Full | 9.983,000  {node 1}\n    0001 Materiallager | 9.815,000  {node 5}";
+    const view = "shell[1]  tree  9 nodes shown; columns: Plant | Unrestricted use\n  [-] Full | 9.983,000  {node 1}\n    0001 Main Store | 9.815,000  {node 5}";
     expect(decimalOf(view)?.sign).toBe(",");
     expect(notationIn(view)?.sign).toBe(",");
   });

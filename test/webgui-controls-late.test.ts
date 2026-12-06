@@ -52,7 +52,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 <label id="LA" style="position:absolute;left:600px;top:20px" lsdata="{1:'BTNS',3:'Customer',19:${sid("wnd[0]/usr/lblRF02D-KUNNR", "GuiLabel")}}">Customer</label>
 <div id="BTNS" style="position:absolute;left:700px;top:20px;width:20px" title="Search" lsdata="{4:'Search',28:${sid("wnd[0]/usr/btnSEARCH_CUSTOMER", "GuiButton")}}">S</div>
 <input id="FK" style="position:absolute;left:730px;top:20px;width:80px" value="1000" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtRF02D-KUNNR", "GuiCTextField")}}">
-<label id="LD" style="position:absolute;left:830px;top:20px" lsdata="{1:'FK',3:'x',19:${sid("wnd[0]/usr/txtINT_KNA1-NAME1", "GuiLabel")}}">Becker Berlin</label>
+<label id="LD" style="position:absolute;left:830px;top:20px" lsdata="{1:'FK',3:'x',19:${sid("wnd[0]/usr/txtINT_KNA1-NAME1", "GuiLabel")}}">Example Trading</label>
 <label id="LV" style="position:absolute;left:600px;top:50px" lsdata="{1:'FV',3:'x',19:${sid("wnd[0]/usr/lblRF02D-VKORG", "GuiLabel")}}">Sales Organization</label>
 <input id="FV" style="position:absolute;left:730px;top:50px;width:80px" value="1000" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtRF02D-VKORG", "GuiCTextField")}}">
 <label id="LT" style="position:absolute;left:830px;top:50px" lsdata="{1:'FV',3:'x',19:${sid("wnd[0]/usr/txtTVKOT-VTEXT", "GuiLabel")}}">Germany Frankfurt</label>
@@ -82,8 +82,8 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 
 <div ct="PW" id="P1" style="position:absolute;top:700px;left:20px;width:500px" lsdata="{0:'x',5:${sid("wnd[1]", "GuiModalWindow", 1)}}"><span class="urPWTitleText" id="P1-ttltxt">Partner selection</span>
   <table id="userarealist1" ct="AL" lsdata="{4:3,5:1,6:3,10:${sid("wnd[1]/usr", "ABAPLIST", 1)}}"><tr><td>
-    <div id="LINE5" ct="ALT" onclick="lineClick('cursor')" lsdata="{2:${sid("wnd[1]/usr/lbl[4,5]", "ABAPLISTTEXT", 1)}}">1000 Becker Berlin</div>
-    <div id="LINE6" ct="ALT" onclick="lineClick('mark')" lsdata="{2:${sid("wnd[1]/usr/lbl[4,6]", "ABAPLISTTEXT", 1)}}">1010 Becker Berlin (Versand)</div>
+    <div id="LINE5" ct="ALT" onclick="lineClick('cursor')" lsdata="{2:${sid("wnd[1]/usr/lbl[4,5]", "ABAPLISTTEXT", 1)}}">1000 Example Trading</div>
+    <div id="LINE6" ct="ALT" onclick="lineClick('mark')" lsdata="{2:${sid("wnd[1]/usr/lbl[4,6]", "ABAPLISTTEXT", 1)}}">1010 Example Trading (Shipping)</div>
     <div id="LINE7" ct="ALT" lsdata="{2:${sid("wnd[1]/usr/lbl[4,7]", "ABAPLISTTEXT", 1)}}">not marked</div>
   </td></tr></table>
 
@@ -269,7 +269,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     await open();
     const full = await fullView();
     // "Customer" points at the search button before the field, and the customer's name at the field.
-    expect(full).toContain('wnd[0]/usr/ctxtRF02D-KUNNR  field  Customer = "1000" Becker Berlin  (edit)');
+    expect(full).toContain('wnd[0]/usr/ctxtRF02D-KUNNR  field  Customer = "1000" Example Trading  (edit)');
     expect(full).toContain('wnd[0]/usr/ctxtRF02D-VKORG  field  Sales Organization = "1000" Germany Frankfurt  (edit)');
   });
 

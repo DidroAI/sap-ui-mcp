@@ -1,6 +1,7 @@
 /**
- * Classic lists as SAP GUI and Web GUI showed them in the Haiku benchmark of
- * 2026-11-23, rebuilt from the tool outputs of the runs:
+ * Classic lists laid out as SAP GUI and Web GUI showed them in the Haiku
+ * benchmark of 2026-11-23 (the same rows, columns and page sizes), with the
+ * names, addresses and texts of the demo systems replaced by made-up ones:
  *
  * - ME2L on S/4HANA (P2P-05): 47 lines below 3 title rows and a blank row
  *   (the lines start at screen row 5), 16 shown at a time. Read with title
@@ -33,7 +34,7 @@ export interface ListFixture {
 }
 
 const po = (num: string, date: string, item: string, plant: string, qty: string, unit: string, price: string, value: string, cur: string, invoiced = qty, invValue = value, pct = "100.00"): string[] => [
-  `${num} {1} | NB {12} | 17300002 {17} | Domestic US Supplier 2 {28} | 001 {65} | ${date} {69}`,
+  `${num} {1} | NB {12} | 17300002 {17} | Example Supplier 2 {28} | 001 {65} | ${date} {69}`,
   item,
   `${plant} | ${qty} {27} | ${unit} {45} | ${price} {50} | ${cur} {65} | 1 {71} | ${unit} {77}`,
   `Still to be delivered {6} | ${qty} {27} | ${unit} {45} | ${value} {48} | ${cur} {65} | 100.00 {70} | % {78}`,
@@ -41,8 +42,8 @@ const po = (num: string, date: string, item: string, plant: string, qty: string,
 ];
 
 const ME2L_LINES: string[] = [
-  "4500000028 {1} | NB {12} | 17300002 {17} | Domestic US Supplier 2 {28} | 001 {65} | 10/10/2017 {69}",
-  "00010 {3} | TG0011 {9} | Trading Good 0011,PD {50} | L001 {71}",
+  "4500000028 {1} | NB {12} | 17300002 {17} | Example Supplier 2 {28} | 001 {65} | 10/10/2017 {69}",
+  "00010 {3} | TG0011 {9} | Synthetic good 11,PD {50} | L001 {71}",
   "1710 {9} | 10 {27} | PC {45} | 9.00 {50} | EUR {65} | 1 {71} | PC {77}",
   "In stockkeeping unit {6} | 10 {27} | PC {45} | 8.24 {50} | USD {65} | 1 {71} | PC {77}",
   "Still to be delivered {6} | 10 {27} | PC {45} | 90.00 {48} | EUR {65} | 100.00 {70} | % {78}",
@@ -51,8 +52,8 @@ const ME2L_LINES: string[] = [
   ...po("4500000614", "01/28/2020", "00010 {3} | RM233-4 {9} | RAW233-4,ND,KANBAN,s {50} | L002 {71}", "1710 {9} | 171B {14}", "910", "PC", "3.00", "2,730.00", "USD"),
   // Not shown by the run: the PO it lost (10 PC, the 3090 - 3080 of the answer).
   ...po("4500001184", "05/12/2021", "00010 {3} | RM233-2 {9} | RAW233-2,ND,KANBAN,s {50} | L002 {71}", "1710 {9} | 171E {14}", "10", "PC", "3.00", "30.00", "USD"),
-  ...po("4500001264", "11/04/2021", "00010 {3} | TG0011 {9} | Trading Good 0011,PD {50} | L001 {71}", "1710 {9} | 171A {14}", "100", "PC", "50.00", "5,000.00", "USD"),
-  ...po("4500001265", "11/17/2021", "00010 {3} | TG0011 {9} | Trading Good 0011,PD {50} | L001 {71}", "1710 {9}", "50", "PC", "70.00", "3,500.00", "USD"),
+  ...po("4500001264", "11/04/2021", "00010 {3} | TG0011 {9} | Synthetic good 11,PD {50} | L001 {71}", "1710 {9} | 171A {14}", "100", "PC", "50.00", "5,000.00", "USD"),
+  ...po("4500001265", "11/17/2021", "00010 {3} | TG0011 {9} | Synthetic good 11,PD {50} | L001 {71}", "1710 {9}", "50", "PC", "70.00", "3,500.00", "USD"),
   ...po("4500001385", "10/29/2022", "00010 {3} | office supply {50} | YBMM00 {71}", "K {7} | 1710 {9}", "100", "EA", "100.00", "10,000.00", "USD"),
   ...po("4500001456", "11/11/2022", "00010 {3} | RM233-2 {9} | RAW233-2,ND,KANBAN,s {50} | L002 {71}", "1710 {9} | 171E {14}", "10", "PC", "3.00", "30.00", "USD"),
   ...po("4500001762", "11/06/2023", "00010 {3} | office supply {50} | YBMM00 {71}", "K {7} | 1710 {9}", "100", "EA", "100.00", "10,000.00", "USD", "99", "9,900.00", "99.00"),
@@ -128,11 +129,11 @@ const FBL5N_LINES: string[] = [
 
 const FBL5N_HEAD: [number, string][] = [
   [1, "Customer {0} | 2004 {26}"],
-  [2, "Name {0} | SudaTech GmbH {26}"],
-  [3, "Street {0} | Triberger Strasse 9 {26}"],
-  [4, "City {0} | Stuttgart {26} | 70569 {62}"],
-  [5, "TelephoneNumber {0} | +49 (711) 7992-00 {26}"],
-  [7, "Company Code {0} | 1000 {26} | Best Run (do not change!) {31}"],
+  [2, "Name {0} | Example Trading Ltd {26}"],
+  [3, "Street {0} | 1 Sample Street {26}"],
+  [4, "City {0} | Testville {26} | 10000 {62}"],
+  [5, "TelephoneNumber {0} | +00 0000 000000 {26}"],
+  [7, "Company Code {0} | 1000 {26} | Sample Company {31}"],
   [8, "Customer user {0}"],
   [9, "Act.clk tel.no. {0}"],
   [10, "Clrk's internet {0}"],

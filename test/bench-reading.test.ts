@@ -23,7 +23,7 @@ describe("1. classic lists read page by page: every line once, title rows once, 
       const out = await readRows(listSource(f), "usr", 0, 46);
       const rows = rowLines(out);
       expect(rows.map(numberOf)).toEqual(Array.from({ length: 46 }, (_, i) => i));
-      expect(rows[16]).toBe("  row 16: 4500001184 {1} | NB {12} | 17300002 {17} | Domestic US Supplier 2 {28} | 001 {65} | 05/12/2021 {69}");
+      expect(rows[16]).toBe("  row 16: 4500001184 {1} | NB {12} | 17300002 {17} | Example Supplier 2 {28} | 001 {65} | 05/12/2021 {69}");
       // The title rows once, as titles; never among the rows.
       expect(out.split("\n").filter((l) => l.includes("PO         Type Supplier"))).toEqual(["  title 1: PO         Type Supplier   Name                                 PGp Order Date {1}"]);
       // Every PO once.
@@ -48,7 +48,7 @@ describe("1. classic lists read page by page: every line once, title rows once, 
     expect(items.map(numberOf)).toEqual(Array.from({ length: 34 }, (_, i) => i));
     expect(new Set(items.map((l) => /\| (\d+) \{78\}$/.exec(l)?.[1])).size).toBe(34);
     // The header block of the customer: titles, once.
-    expect(out.split("\n").filter((l) => l.includes("SudaTech GmbH"))).toEqual(["  title 2: Name {0} | SudaTech GmbH {26}"]);
+    expect(out.split("\n").filter((l) => l.includes("Example Trading Ltd"))).toEqual(["  title 2: Name {0} | Example Trading Ltd {26}"]);
     expect(rows.some((l) => l.includes("2004 {26}"))).toBe(false);
     expect(Math.max(...rows.map(numberOf))).toBe(55);
     expect(rows.find((l) => l.includes("***"))).toStartWith("  row 55: ");
@@ -86,7 +86,7 @@ describe("2. a table control's values are read: Web GUI out of view, cells that 
   // MD-02 (S/4 Web GUI): the Output Tax table below the part of the page in view had its line and no cell.
   const OUT_OF_VIEW = [
     "TRANSACTION BP  PROGRAM SAPLBUS_LOCATOR  SCREEN 3000",
-    'WINDOW wnd[0]  "Change Organization: USCU_S04, role Customer"',
+    'WINDOW wnd[0]  "Change Organization: CUST-04, role Customer"',
     "wnd[0]/usr/boxGV_A06  group  Output Tax",
     "wnd[0]/usr/tblSAPLCVI_FS_UI_CUSTOMER_SALESTCTRL_KNVI  table  rows 9 (visible 8); columns: Dep. Ctry/Reg. | Country/Region | Tax Cndn Type | Name | Tax Classific. | Description",
     "wnd[0]/usr/btnPUSH_CVIC_TAX_LICENSE  button  Licenses  (License Detail)",

@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { diagColumns, diffViews } from "../src/core/diff.js";
 import { type HintMemory, hintsOnce, legendsOf, Views } from "../src/core/views.js";
+import { va02After, va02Before } from "./fixtures/views.js";
 
 const legend = `columns: ${Array.from({ length: 20 }, (_, i) => `${i} Column ${i}=txtVBAP-F${i}`).join(", ")}`;
 const screen = (block: string) =>
   [
     "TRANSACTION VA02  PROGRAM SAPMV45A  SCREEN 4001",
-    'WINDOW wnd[0]  "Change Returns 60000226: Overview"',
+    'WINDOW wnd[0]  "Change Standard Order 4711: Overview"',
     ...Array.from({ length: 30 }, (_, i) => `txtF${i}  field  Field ${i} = "${i}"  (read-only)`),
     `cmbVBAK-FAKSK  dropdown  Billing block = "${block}"  (14 options)`,
     "tblSAPMV45ATCTRL_U_ERF_AUFTRAG  table  rows 3 (visible 2)  (cell id: <id>[col,row], e.g. txtVBAP-POSNR[0,0])",
@@ -15,11 +15,12 @@ const screen = (block: string) =>
     "  row 0: Item=10; Material=M-17",
   ].join("\n");
 
-describe("a table's columns said once do not make the next answer whole (VA02, live 2026-11-25)", () => {
-  // Two answers of a live run: after the popup (the table's legend in full), then after the billing block was cleared.
-  const before = readFileSync(new URL("./fixtures/views/va02-before.txt", import.meta.url), "utf8");
-  const after = readFileSync(new URL("./fixtures/views/va02-after.txt", import.meta.url), "utf8");
-  test("live: the diff is the one changed line, not the old legend as removed", () => {
+describe("a table's columns said once do not make the next answer whole (VA02)", () => {
+  // Two answers as a live run gave them (test/fixtures/views.ts, synthetic): the table's legend in full, then,
+  // after the billing block was cleared, the legend as listed before.
+  const before = va02Before;
+  const after = va02After;
+  test("the diff is the one changed line, not the old legend as removed", () => {
     expect(diffViews(before, after).text.length).toBeGreaterThan(after.length * 0.6);
     const d = diffViews(before, legendsOf(before, after)).text;
     expect(d.split("\n")).toHaveLength(2);

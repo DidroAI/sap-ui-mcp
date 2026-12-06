@@ -376,7 +376,7 @@ function primaryOf(x) {
   return { label: logsOn ? "Log on" : "Open", run: () => openSystem(x) };
 }
 
-/** "Client 800; User IDADMIN": the second line of a row. */
+/** "Client 100; User TESTER": the second line of a row. */
 function factsOf(x) {
   return [x.client && `Client ${x.client}`, x.sso ? "Single sign-on" : x.user && `User ${x.user}`].filter(Boolean).join("; ");
 }

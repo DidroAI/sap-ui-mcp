@@ -135,7 +135,7 @@ public static class SapScreen {
   /**
    * Page Up/Down, End, Home, the arrows, Insert and Delete are the extended keys. Sent without that flag they are the
    * number pad's, and with Num Lock on Windows lets Shift go for them: Shift+End then only moved to the end, so set
-   * typed after what the field held ("5045" became "50455045").
+   * typed after what the field held ("4711" became "47114711").
    */
   static bool Extended(byte vk) { return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E; }
   /** One key with modifiers (virtual key codes), to the foreground window. */

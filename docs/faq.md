@@ -94,8 +94,10 @@ production systems often do not. Or no system is logged on yet.
 
 **Fix.** Ask your SAP basis team to set `sapgui/user_scripting = TRUE`
 (transaction RZ11, and in the default profile to keep it), then log on
-again. If they will not, try the [network reader](guides/network-reader.md)
-or Web GUI in Chrome. If no system is logged on, log on in SAP Logon.
+again. If scripting must stay off, use Web GUI in Chrome, which needs none.
+The [network reader](guides/network-reader.md) is for systems where scripting
+is not available; agree it with your SAP Basis and security teams first. If
+no system is logged on, log on in SAP Logon.
 
 ### Notice "a script is attaching" is off / "a script opens a connection" is off
 

@@ -487,7 +487,7 @@ change the tools or the view format.
     on it (MM01's Select View(s): 17 of 28 on show answered "already there").
   - A grid read by range says which rows it shows ("(rows 49 to 70 of 71)"),
     not "49 more rows (22 sent so far)".
-  - A key SAP shows with its text ("1000 C.E.B. BERLIN" for "1000") is not
+  - A key SAP shows with its text ("1000 EXAMPLE SUPPLIES" for "1000") is not
     reported as a value SAP did not take.
   - A `set` after a dropdown choice on the same row typed into the dropdown
     (the click only closed it, and the caret check passed on the dropdown's
@@ -1002,9 +1002,9 @@ The first public version.
 
 ### SAP GUI without scripting (DIAG method, experimental)
 
-- **Reading.** The decoder is our own (MIT), its item types, ids and sizes
-  established from captured traffic. On the ECC screens captured while it
-  was built, the view held nearly all the texts and values that SAP GUI
+- **Reading.** The decoder is our own (MIT), written from the traffic
+  between SAP GUI and SAP as SAP GUI sends and receives it. On the ECC
+  screens it was built on, the view held nearly all the texts and values that SAP GUI
   scripting reads of the same screens, including ALV cells, tree nodes,
   table-control columns and popup entries. Controls of an ended
   transaction no longer show on the next one.

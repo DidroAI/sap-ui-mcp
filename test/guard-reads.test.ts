@@ -97,9 +97,9 @@ describe("words", () => {
     expect(viewDialog("EN", "Save Layout")).toBe(false);
   });
   test("a display transaction is a display screen unless its title says it changes", () => {
-    expect(displayScreen("EN", "Standard PO 4500000061 Created by Franz Musterman", "ME23N")).toBe(true);
+    expect(displayScreen("EN", "Standard PO 4500000061 Created by Test User", "ME23N")).toBe(true);
     expect(displayScreen("EN", "Standard PO 4500000061 Change", "ME23N")).toBe(false);
-    expect(displayScreen("EN", "Standard PO 4500000061 Created by Franz Musterman", "ME22N")).toBe(false);
+    expect(displayScreen("EN", "Standard PO 4500000061 Created by Test User", "ME22N")).toBe(false);
     expect(displayScreen("JA", "Standard PO 4500000061", "ME23N")).toBe(false);
   });
 });
@@ -140,7 +140,7 @@ describe("SAP GUI: navigation on display transactions runs with writes off", () 
   });
   test("ME23N, whose title names the order: a button of the transaction navigates; with Save on offer, or in ME22N, it does not", () => {
     const body = [btn("wnd[0]/tbar[1]/btn[9]", "Account Assignments   (Shift+F9)", "Account Assignments")];
-    const title = "Standard PO 4500000061 Created by Franz Musterman";
+    const title = "Standard PO 4500000061 Created by Test User";
     expect(risk(gui("ME23N", title, [...SYSTEM_TOOLBAR(), ...body]), { do: "press", id: "btn[9]" })).toBe("navigate");
     expect(risk(gui("ME23N", title, [...SYSTEM_TOOLBAR(true), ...body]), { do: "press", id: "btn[9]" })).toBe("commit");
     expect(risk(gui("ME22N", title, [...SYSTEM_TOOLBAR(), ...body]), { do: "press", id: "btn[9]" })).toBe("commit");
@@ -234,7 +234,7 @@ describe("Web GUI: the same reads", () => {
   test("ME23N's buttons navigate when Save is not on offer", () => {
     const view = lines(
       "TRANSACTION ME23N  PROGRAM SAPLMEGUI  SCREEN 14  SYSTEM XYZ (100) host",
-      'WINDOW wnd[0]  "Standard PO 4500000061 Created by Franz Musterman"',
+      'WINDOW wnd[0]  "Standard PO 4500000061 Created by Test User"',
       "wnd[0]/tbar[0]/okcd  command-field",
       "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
       "wnd[0]/tbar[1]/btn[9]  button  Account Assignments (Shift+F9)",

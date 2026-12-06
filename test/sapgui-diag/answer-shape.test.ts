@@ -30,7 +30,7 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     const overview = answer("va03-lookup", 3);
     const again = answer("va03-lookup", 5);
     expect(again.split("\n")[0]).toBe(UNCHANGED);
-    for (const line of ["Item VBAP-POSNR | Material RV45A-MABNR", "keys: Item (F2) | Back (F3)", "toolbar: Display document flow (F5)", 'menu: Sales document | Edit | Goto', 'WINDOW 0  "Display Rush Order 5045: Overview"  area 26x185', "sbar  status  S: Consider the subsequent documents  (V1 081)", "  row 1 r19: Item=20; Material=P-103; Order Quantity=20"]) {
+    for (const line of ["Item VBAP-POSNR | Material RV45A-MABNR", "keys: Item (F2) | Back (F3)", "toolbar: Display document flow (F5)", 'menu: Sales document | Edit | Goto', 'WINDOW 0  "Display Standard Order 4711: Overview"  area 26x185', "sbar  status  S: Consider the subsequent documents  (V1 081)", "  row 1 r19: Item=20; Material=WIDGET-B; Order Quantity=12"]) {
       expect(overview).toContain(line);
       expect(again).toContain(line);
     }
@@ -41,7 +41,7 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     expect(second).toStartWith("Ran 5 actions.");
     expect(second).toContain("CHANGED 6 of 16 lines on FB50");
     expect(second).toContain('~ r11  table TABLE "2 Items ( No entry variant selected )"  14 rows (2 with data on show), 9 columns as before');
-    expect(second).toContain("row 1 r14: G/L acct=[113100]; Short Text=Dte Bank (domestic)");
+    expect(second).toContain("row 1 r14: G/L acct=[113100]; Short Text=Sample Bank (domestic)");
     expect(second).not.toContain("G/L acct ACGL_ITEM-HKONT |");
     expect(second).not.toContain("keys:");
   });
@@ -68,9 +68,9 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
 
 describe("DIAG flows: what the answers cost", () => {
   test("no more than measured (characters of every answer of every flow)", () => {
-    // 48,546 when last measured (origin/main: 50,166). A change that adds to the answers raises it: run
-    // bun test/dev/diag-tokens.ts --show to see where, and raise the bound only when the text is worth its tokens.
+    // 22,872 when last measured, on the synthetic screens of test/diag/scenarios.ts. A change that adds to the answers
+    // raises it: run bun test/dev/diag-tokens.ts --show to see where, and raise the bound only when the text is worth its tokens.
     const total = [...answers.values()].flat().reduce((sum, m) => sum + m.answer.length, 0);
-    expect(total).toBeLessThan(49_500);
+    expect(total).toBeLessThan(23_500);
   });
 });
