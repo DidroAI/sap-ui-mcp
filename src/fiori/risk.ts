@@ -400,6 +400,14 @@ const safeDialog = (f: ControlFacts, ctx: RuleContext) => {
   if (!d || d.buttons?.length !== 1) return false;
   return TELLS_ICON.test(d.icon ?? "") || (d.type === "sap.m.MessageBox" && !d.icon);
 };
+/** A barcode scanner button's text. */
+const SCAN_TEXT = /^(scan|scan barcode|barcode|scannen|barcode scannen)$/i;
+/** Press handlers, all named, each for scanning and for nothing that writes ("onClickScanningButton", "onScan"). */
+const scanOnly = (f: ControlFacts) => {
+  const hs = (f.handlers ?? []).filter((h) => h !== "");
+  return hs.length > 0 && hs.every((h) => h !== ANONYMOUS && handlerWords(h).some((w) => /^scan(ning|ner)?$/.test(w)) && !namedWrites(h));
+};
+
 /** What a refusal of a dialog's button tells the agent to do instead. */
 const DIALOG_HINT = "if you only want it gone, press its Cancel or Close, or key Escape";
 
@@ -475,6 +483,10 @@ export const RULES: Rule[] = [
       BUTTON_LIKE.test(f.type) && !/Link$/.test(f.type) && !!f.dialog && DIALOG_LIKE.test(f.dialog.type) && (!f.dialog.buttons || f.dialog.buttons.includes(f.text) || STRONG_TYPE.test(f.buttonType ?? "")) && !declines(f, ctx) && !safeDialog(f, ctx),
   },
   { name: "button of a filter bar or value help", risk: "read", when: (f) => isButton(f) && (!!f.inFilterBar || !!f.inValueHelp) },
+  // "Scan" beside a field opens the barcode scanner, which scans into the field; the driver closes it when it runs no
+  // app code. Only with press handlers all named for scanning and for nothing that writes (bench 2026-12-07, INV-01:
+  // set's Tab put the focus on it, and Enter was refused in every run).
+  { name: "opens the barcode scanner", risk: "navigate", when: (f) => isButton(f) && !f.dialog && SCAN_TEXT.test(f.text.trim()) && scanOnly(f) },
   { name: "text says it does not write", risk: "navigate", when: (f, ctx) => (isButton(f) || isPressable(f)) && safeText(f, ctx) },
   { name: "emphasized button of a footer toolbar", risk: "commit", when: (f) => isButton(f) && !!f.inFooter && STRONG_TYPE.test(f.buttonType ?? "") },
   { name: "emphasized button of a dialog", risk: "commit", when: (f) => isButton(f) && !!f.dialog && DIALOG_LIKE.test(f.dialog.type) && STRONG_TYPE.test(f.buttonType ?? "") },

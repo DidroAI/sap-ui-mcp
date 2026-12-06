@@ -383,7 +383,7 @@ part of the app's address after `#`, with parameters if needed.
 | `combo` | yes | cached value list by key or text (types when uncached) | yes | yes | yes |
 | `okcode` | yes | yes | yes | in a Web GUI app inside the launchpad; elsewhere `/n<intent>` opens that app and `/n` the home page | no |
 | `f4` | yes | fields | fields, dropdowns | yes | fields |
-| `focus` | yes | fields, grid rows, tree nodes | yes | no | no |
+| `focus` | yes | fields, grid rows, tree nodes | yes | yes | no |
 | `dblclick` | yes (F2) | yes | yes | yes | buttons and links |
 | `tree` | yes | yes | yes | in a Web GUI app inside the launchpad | by `row`: expand, collapse, select |
 | `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |

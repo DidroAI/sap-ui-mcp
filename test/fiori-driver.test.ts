@@ -146,7 +146,8 @@ describe("fiori driver: open, Back and unknown keys", () => {
   test("open sets the launchpad's hash and is rated before any control is looked up", async () => {
     const { d, ran } = on({ ui5Open: "OK" });
     expect(await d.assess({ do: "open", app: "#SalesOrder-manage" })).toMatchObject({ risk: "navigate" });
-    expect(ran).toEqual(["ui5Logon"]);
+    // The launchpad is asked whether it has the app (ui5Apps); no control is looked up.
+    expect(ran).toEqual(["ui5Logon", "ui5Apps"]);
     expect(await d.act({ do: "open", app: "SalesOrder-manage" })).toContain("open #SalesOrder-manage; idle");
     expect(ran).toContain("ui5Open(#SalesOrder-manage)");
   });

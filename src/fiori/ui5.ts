@@ -1114,7 +1114,7 @@ export interface ControlFacts {
 export interface ControlRequest {
   /** Id from the view: full id or compact tail, with or without "#". Empty: the focused control. */
   handle: string;
-  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "scroll";
+  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll";
   value?: unknown;
   how?: string;
 }
@@ -1742,6 +1742,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (cur === want) return { status: "DONE", note: `${what} is already ${want ? "checked" : "unchecked"}` };
     return mark(dom, `${what} -> ${want ? "checked" : "unchecked"}`);
   }
+
+  // The focus on the control (its input), nothing pressed: what a key then lands on.
+  if (a.op === "focus") return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), what);
 
   if (a.op === "f4") {
     const vhi = c.getDomRef?.("vhi") ?? (c.getDomRef?.() as Element | null)?.querySelector?.("[id$='-vhi']");

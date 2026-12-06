@@ -46,6 +46,7 @@ const OPS: Record<string, ControlRequest["op"]> = {
   check: "check",
   combo: "combo",
   f4: "f4",
+  focus: "focus",
   scroll: "scroll",
 };
 
@@ -176,6 +177,77 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
   }
   return { why: `${h} is not a table or a list` };
 }
+
+/** An app of the launchpad: its title (and subtitle) and the intent that opens it. */
+export interface LaunchpadApp {
+  title: string;
+  subtitle?: string;
+  intent: string;
+}
+
+/**
+ * In the page: whether the launchpad can open `hash` (its Navigation service), and else, or for a `title` that is no
+ * intent, the apps of the user's catalogs whose titles are closest (SearchableContent): the same title first, then
+ * the most words of the title or of the intent ("#CustomerLineItem-manage": customer, line, item, manage). `ok`
+ * undefined: the launchpad did not say. Runs in the browser: it uses nothing from outside itself.
+ */
+export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ ok?: boolean; apps: LaunchpadApp[] }> {
+  // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
+  const c = (window as any).sap?.ushell?.Container;
+  if (!c?.getServiceAsync) return { apps: [] };
+  let ok: boolean | undefined;
+  if (a.hash) {
+    try {
+      const nav = await c.getServiceAsync("Navigation");
+      const r = await nav.isNavigationSupported([{ target: { shellHash: a.hash } }]);
+      ok = typeof r?.[0]?.supported === "boolean" ? r[0].supported : undefined;
+    } catch {
+      ok = undefined;
+    }
+    if (ok !== false) return ok === undefined ? { apps: [] } : { ok, apps: [] };
+  }
+  const norm = (t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const words = (t: string) =>
+    t
+      .replace(/^#/, "")
+      .replace(/\?.*$/, "")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .split(/[^A-Za-z0-9]+/)
+      .map((w) => w.toLowerCase().replace(/s$/, ""))
+      .filter((w) => w.length > 1);
+  const want = a.title ? norm(a.title) : "";
+  const asked = words(a.title ?? a.hash ?? "");
+  // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
+  let list: any[] = [];
+  try {
+    const svc = await c.getServiceAsync("SearchableContent");
+    list = await svc.getApps({ includeAppsWithoutVisualizations: true });
+  } catch {
+    return ok === undefined ? { apps: [] } : { ok, apps: [] };
+  }
+  const scored: { app: LaunchpadApp; score: number }[] = [];
+  const seen = new Set<string>();
+  for (const x of list) {
+    const so = x?.target?.semanticObject;
+    const ac = x?.target?.action;
+    const intent = so && ac ? `#${so}-${ac}` : /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+/.exec(String(x?.targetURL ?? ""))?.[0];
+    const title = String(x?.title ?? "").trim();
+    if (!intent || !title || seen.has(`${title} ${intent}`)) continue;
+    seen.add(`${title} ${intent}`);
+    const have = new Set([...words(title), ...words(intent)]);
+    const hit = asked.filter((w) => have.has(w)).length;
+    // The intent's object ("Customer" of "#Customer-displayLineItems") weighs a little more than its other words.
+    const object = a.hash ? words(a.hash.replace(/-.*$/, "")) : [];
+    const bonus = object.length && object.every((w) => have.has(w)) ? 0.5 : 0;
+    const score = want && norm(title) === want ? 1000 : hit === asked.length && hit > 0 ? 100 + hit + bonus : hit >= Math.max(2, asked.length - 1) ? hit + bonus : 0;
+    if (score > 0) scored.push({ app: { title, ...(x?.subtitle ? { subtitle: String(x.subtitle) } : {}), intent }, score });
+  }
+  scored.sort((p, q) => q.score - p.score || p.app.title.length - q.app.title.length);
+  return { ...(ok === undefined ? {} : { ok }), apps: scored.slice(0, 5).map((x) => x.app) };
+}
+
+/** The apps an answer names: title, subtitle and the open action for each. */
+export const appsText = (apps: LaunchpadApp[]): string => apps.map((x) => `${x.title}${x.subtitle ? ` (${x.subtitle})` : ""}: {"do":"open","app":"${x.intent}"}`).join("; ");
 
 /** SAP's user defaults as codes (USR01-DCPFM, USR01-DATFM) as a notation; undefined when neither is known. */
 export function notationOfCodes(num: string | null, date: string | null): { sign?: "," | "."; spaced?: boolean; date?: string } | undefined {
@@ -665,7 +737,13 @@ export class FioriDriver implements Driver {
   private async assessHere(action: Action): Promise<Assessment> {
     // Opening an app is the launchpad's, whatever app is on screen.
     if (action.do === "open") {
-      if (!intentOf(action.app)) throw new ActionError(OPEN_HELP);
+      const app = intentOf(action.app);
+      // An app's title, or an intent the launchpad cannot open (bench 2026-12-07, O2C-08: guessed intents answered
+      // with an error dialog, 17-33 turns): nothing is opened; the apps of that title or those words are named.
+      const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim() } : undefined;
+      const found = ask ? await within(this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[] }) : undefined;
+      if (!app) throw new ActionError(found?.apps.length ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that title: ${appsText(found.apps)}.` : OPEN_HELP);
+      if (found?.ok === false) throw new ActionError(`This launchpad has no app ${app} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : " Take the intent from a tile or a link, or search the launchpad."}`);
       return assessAction(action, undefined);
     }
     const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
@@ -804,7 +882,7 @@ export class FioriDriver implements Driver {
     if (onRow) return this.act1(onRow);
 
     const op = OPS[action.do];
-    if (!op) throw new ActionError(`Unknown action "${action.do}" for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, scroll or open.`);
+    if (!op) throw new ActionError(`Unknown action "${action.do}" for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, focus, scroll or open.`);
     const id = action.id ?? "";
     if (!id && op !== "scroll") throw new ActionError(`"${action.do}" needs the id of a control from sap_look.`);
     const value = op === "combo" || (op === "select" && action.value == null) ? (action.key ?? action.value) : action.value;
@@ -849,7 +927,8 @@ export class FioriDriver implements Driver {
               if ((await target.count().catch(() => 1)) > 0) throw e;
               await this.page.keyboard.press(key);
             }
-          } else if (op === "dblclick" && !r.single) await target.dblclick({ timeout: 8000 });
+          } else if (op === "focus") await target.focus({ timeout: 8000 });
+          else if (op === "dblclick" && !r.single) await target.dblclick({ timeout: 8000 });
           else await target.click({ timeout: 8000 });
           break;
         case "TWOSTEP":
