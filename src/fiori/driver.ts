@@ -150,7 +150,7 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
     const t = h.replace(/^:+/, "");
     const tailHits = t.length < 4 ? [] : all.filter((x) => {
       const id = String(x.getId?.() ?? "");
-      return id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1)));
+      return !x.isA?.("sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
     });
     const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
     c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
@@ -807,10 +807,18 @@ export class FioriDriver implements Driver {
     // A number: the row to scroll to (a table's), from 0.
     const how = action.how ?? (op === "scroll" && typeof action.to === "string" ? (TO[action.to] ?? (/^\d+$/.test(action.to) ? action.to : undefined)) : op === "scroll" && typeof action.to === "number" ? String(action.to) : undefined);
     const req: ControlRequest = { handle: id, op, ...(value !== undefined ? { value } : {}), ...(how ? { how } : {}) };
-    const hit = await this.control(req, ui5);
+    let hit = await this.control(req, ui5);
     if (!hit) throw await this.noControl(id, ui5);
-    const { frame: f, result: r } = hit;
     let said = "";
+    // A filter put in the filter bar first: drawn, then typed into (the same control: its id).
+    if (hit.result.status === "SHOWN") {
+      said = ` (${hit.result.note})`;
+      await this.idle();
+      hit = await this.control(req, ui5);
+      if (!hit) throw await this.noControl(id, ui5);
+      if (hit.result.status === "SHOWN") throw new ActionError(`Could not ${action.do} "${id}": it was put in the filter bar, but is not drawn there yet. Look at the screen, then set it again.`);
+    }
+    const { frame: f, result: r } = hit;
     const target = f.locator(`[${TARGET_ATTR}]`).first();
     const unmark = () => f.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
     try {
@@ -821,8 +829,9 @@ export class FioriDriver implements Driver {
           if (op === "fill") {
             // A text area has lines; an input has one, and the browser would drop the line breaks and join the words.
             const lines = await target.evaluate((e) => e.tagName === "TEXTAREA" || (e as HTMLElement).isContentEditable).catch(() => false);
-            const single = oneLine(action.value == null ? "" : String(action.value));
-            if (!lines && single.had) said = ` (${ONE_LINE_NOTE})`;
+            const single = oneLine(r.text ?? (action.value == null ? "" : String(action.value)));
+            if (!lines && single.had) said += ` (${ONE_LINE_NOTE})`;
+            if (r.text !== undefined) said += ` (typed "${r.text}": a range, as the filter takes it)`;
             await target.fill(lines ? String(action.value ?? "") : single.text, { timeout: 8000 });
             // Tab leaves the field, which is when UI5 takes the value; a search field searches on Enter.
             const key = r.enter || action.enter === true ? "Enter" : "Tab";

@@ -290,11 +290,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     if (!root) {
       // A tail of an id cut at "-", ":" or "." ("LineItem-__clone904"), a leading ":" left out, that names one control
-      // (one of those on screen). The same rule as ui5Control's and ui5RowOf's.
+      // (one of those on screen), labels left out (a filter's label has its field's name). The same rule as
+      // ui5Control's and ui5RowOf's.
       const t = h.replace(/^:+/, "");
       const tailHits = t.length < 4 ? [] : allControls.filter((x) => {
         const id = String(x.getId?.() ?? "");
-        return id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1)));
+        return !isA(x, "sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
       });
       const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
       root = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
@@ -1010,7 +1011,49 @@ export function ui5Look(opts: Ui5LookOptions): string {
         /* a control that cannot answer is left out */
       }
     }
-    if (said.length) filters = `FILTERS ${said.slice(0, 10).join("; ")}  (set in the filter bar, maybe from before: they apply with Go)\n`;
+    if (said.length) filters = `FILTERS ${said.slice(0, 10).join("; ")}  (set in the filter bar, maybe from before: they apply with Go; set "" clears one)\n`;
+  }
+  // The filters of a smart filter bar that are not in the bar, only in "Adapt Filters": how many (the whole view), or
+  // each by label and an id that finds it (the bar read alone). A set on one puts it in the bar (ui5Control).
+  const notInBar = (fb: C, withIds = true): [string, string][] => {
+    const out: [string, string][] = [];
+    try {
+      for (const it of (fb.getAllFilterItems?.(false) ?? []) as C[]) {
+        if (it.getVisibleInFilterBar?.() !== false || it.getVisible?.() === false) continue;
+        const ctl = it.getControl?.();
+        const id = String(ctl?.getId?.() ?? "");
+        if (!id) continue;
+        // The shortest tail cut at "-", ":" or "." that names this control alone (ui5Control's rule), else the id.
+        let handle = id;
+        for (let i = withIds ? id.length - 1 : 0; i > 0; i--) {
+          if (!/[-:.]/.test(id.charAt(i - 1))) continue;
+          const t = id.slice(i);
+          if (t.length < 4 || /^[-:.]/.test(t)) continue;
+          if (allControls.filter((x) => {
+            const o = String(x.getId?.() ?? "");
+            return !isA(x, "sap.m.Label") && (o === t || (o.endsWith(t) && /[-:.]/.test(o.charAt(o.length - t.length - 1))));
+          }).length === 1) {
+            handle = t;
+            break;
+          }
+        }
+        out.push([norm(it.getLabel?.() ?? it.getName?.() ?? ""), handle]);
+      }
+    } catch {
+      /* a bar that cannot say */
+    }
+    return out;
+  };
+  let more = "";
+  if (!opts.id) {
+    for (const fb of allControls) {
+      if (!isA(fb, "sap.ui.comp.filterbar.FilterBar") || !onScreen(fb)) continue;
+      const n = notInBar(fb, false).length;
+      if (n) more += `FILTERS ${n} more in "Adapt Filters", not in the bar: sap_look {"id":"${handleOf(fb.getId())}"} lists them; a set on one puts it in the bar\n`;
+    }
+  } else if (root && isA(root, "sap.ui.comp.filterbar.FilterBar")) {
+    const hidden = notInBar(root);
+    if (hidden.length) lines.push(`NOT IN THE BAR (a set on one puts it there): ${hidden.map(([l, h]) => `${l} #${h}`).join(" | ")}`);
   }
   // The launchpad shows its home page while the address names an app that did not open (its logon expired,
   // live 2026-11-23: "PAGE Home (#PurchaseOrder-manage)"): the page is named as what it is.
@@ -1022,7 +1065,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
     home = false;
   }
   const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${hash.slice(0, 120)} was asked for and has not opened` : hash.slice(0, 120);
-  return `PAGE ${title} (${where})\n${draft}${filters}${lines.join("\n")}`;
+  return `PAGE ${title} (${where})\n${draft}${filters}${more}${lines.join("\n")}`;
 }
 
 /** What the risk rule needs to know about a control (see risk.ts). */
@@ -1082,13 +1125,15 @@ export interface ControlResult {
    * TWOSTEP: marked, open it and pick the option. FOCUSENTER: marked, focus
    * it and press Enter. Others: why not.
    */
-  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "NOUI5" | "NOTFOUND" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
+  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
   note: string;
   facts?: ControlFacts;
   /** For Enter: the default button of the open dialog. */
   dialogDefault?: ControlFacts;
   /** fill: finish with Enter instead of Tab (search fields). */
   enter?: boolean;
+  /** fill: the text to type in place of the value (a range in a filter, as UI5 takes it: "a...b"). */
+  text?: string;
   /** With facts: the logon language of the page (`sap.ui.getCore().getConfiguration().getLanguage()`), e.g. "en-US". */
   language?: string;
   /** dblclick: the marked element opens what the control opens with one click (a row's navigation arrow): click it once. */
@@ -1428,12 +1473,12 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     if (!c) {
       // A tail of an id cut at "-", ":" or "." ("LineItem-__clone904" for "...UI.v1.LineItem-__clone904"), a leading ":"
-      // left out, that names one control (one of those on screen): the same rule as ui5Look's and ui5RowOf's, so the
+      // left out, that names one control (one of those on screen; labels left out): the same rule as ui5Look's and ui5RowOf's, so the
       // control judged is the control acted on. A tail several controls end with ("__clone19") names none.
       const t = h.replace(/^:+/, "");
       const tailHits = t.length < 4 ? [] : all.filter((x) => {
         const id = String(x.getId?.() ?? "");
-        return id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1)));
+        return !isA(x, "sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
       });
       const tailShown = tailHits.filter(shownNow);
       c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
@@ -1630,12 +1675,43 @@ export function ui5Control(a: ControlRequest): ControlResult {
         return { status: "DONE", note: `${what}: removed ${tokens.length} value${tokens.length > 1 ? "s" : ""} (${tokens.map((t) => `"${text(t.getText?.())}"`).slice(0, 10).join(", ")})` };
       }
     }
+    // A filter of a smart filter bar that is not in the bar (only in "Adapt Filters"): put in the bar, then typed into
+    // (bench 2026-12-07: about 1 turn a run went to Adapt Filters, and a set on such a filter failed as "hidden").
+    const item = all.find((x) => isA(x, "sap.ui.comp.filterbar.FilterItem") && x.getControl?.() === c);
+    if (item && item.getVisibleInFilterBar?.() === false && typeof item.setVisibleInFilterBar === "function") {
+      item.setVisibleInFilterBar(true);
+      return { status: "SHOWN", note: `${what}: put in the filter bar` };
+    }
+    // A range of dates or numbers in a filter's multi-input ("01/01/2019 - 12/31/2019", "100 to 200"): typed as UI5
+    // takes a range there, "a...b", which becomes one "between" condition. Text stays as it is ("EWM17-CU01", "A - B").
+    const range = typeof a.value === "string" && !a.value.includes("...") && isA(c, "sap.m.MultiInput") && item ? /^\s*(\d[\d.,/:-]*?)\s*(?:\s-\s|\s–\s|\sto\s|\.\.|–)\s*(\d[\d.,/:-]*)\s*$/i.exec(a.value) : null;
+    const typed = range ? `${range[1]}...${range[2]}` : undefined;
+    // A filter that takes values from its value help only (a date of a smart filter bar: its input is read-only): the
+    // value goes through the filter's own check of typed values (its token validator), as a typed one would, and
+    // becomes its token. Live 2026-12-06: "01/01/2019...12/31/2019" became the "between" condition the value help makes.
+    if (item && isA(c, "sap.m.MultiInput") && c.getValueHelpOnly?.() === true && a.value != null && String(a.value).trim()) {
+      const want = typed ?? String(a.value).trim();
+      for (const v of (c._aTokenValidators ?? []) as C[]) {
+        let tok: C;
+        try {
+          tok = typeof v === "function" ? v({ text: want }) : null;
+        } catch {
+          tok = null;
+        }
+        if (!tok?.getText) continue;
+        c.addToken(tok);
+        c.fireTokenUpdate?.({ type: "added", addedTokens: [tok], removedTokens: [] });
+        return { status: "DONE", note: `${what}: added "${text(tok.getText())}"${typed ? " (a range)" : ""}` };
+      }
+      return { status: "NOTFIT", note: `${what} takes values from its value help only, and it did not take "${want}": open it with f4` };
+    }
     let d: Element | null = c.getFocusDomRef?.() ?? null;
     if (!d?.matches?.("input,textarea")) d = (c.getDomRef?.() as Element | null)?.querySelector?.("input:not([type=checkbox]):not([type=radio]),textarea") ?? null;
     if (!d) return { status: "NOTFIT", note: `${what} is not an input field` };
     if ((d as HTMLInputElement).type === "password") return { status: "NOTFIT", note: `${what} is a password field: this server never types a password. Type it yourself.` };
     const r = mark(d, what);
     if (isA(c, "sap.m.SearchField")) r.enter = true;
+    if (typed) r.text = typed;
     return r;
   }
 
