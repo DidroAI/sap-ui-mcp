@@ -178,8 +178,9 @@ export function namedControl(s: DiagScreen, raw: string | undefined): Named | un
   }
   const e = w.elements.find((x) => x.kind === "dropdown" && !x.hidden && lower(x.name) === want);
   if (e) return { kind: "dropdown", element: e, window: w, id: e.name };
-  // A dropdown as the compact view writes it: scripting's cmbNAME, or its place @row,col when it has no name of its own.
-  const cmb = /^cmb(.+)$/.exec(scripting)?.[1];
+  // A dropdown as the compact view writes it: scripting's cmbNAME (cmb/NS/NAME for a name with slashes, whose last
+  // part is not its name), or its place @row,col when it has no name of its own.
+  const cmb = /(?:^|\/)cmb(\/[^/]+\/.+)$/.exec(want)?.[1] ?? /^cmb(.+)$/.exec(scripting)?.[1];
   const pos = /^@(\d+),(\d+)$/.exec(want);
   const d = w.elements.filter((x) => x.kind === "dropdown" && !x.hidden && (cmb ? lower(x.name) === cmb : pos ? x.row === Number(pos[1]) && x.col === Number(pos[2]) : false));
   if (d.length === 1 && d[0]) return { kind: "dropdown", element: d[0], window: w, id: d[0].name || want };

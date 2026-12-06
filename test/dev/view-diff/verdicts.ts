@@ -110,6 +110,10 @@ function diagModelIds(s: DiagScreen): string[] {
   const out = new Set<string>(idsOf(s));
   const w = s.windows[s.windows.length - 1];
   if (!w) return [...out];
+  // The ids of the full view and of workflows recorded before the compact view took scripting's: SAP names, {FCODE}.
+  for (const e of w.elements) if (!e.hidden && e.name && e.kind !== "label" && e.kind !== "group") out.add(e.name);
+  for (const e of w.elements) if (!e.hidden && e.fcode) out.add(`{${e.fcode}}`);
+  for (const ts of w.tabstrips) for (const t of ts.tabs) if (t.fcode) out.add(`{${t.fcode}}`);
   for (const e of w.elements) if (!e.hidden && e.kind !== "label" && e.kind !== "group") out.add(`@${e.row},${e.col}`);
   for (const k of [...w.toolbar, ...w.keys]) out.add(`btn[${k.vkey}]`);
   for (const t of w.tables) {

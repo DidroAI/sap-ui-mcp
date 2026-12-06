@@ -100,6 +100,14 @@ export class Views {
     return this.bySession.get(session)?.at(-1)?.view;
   }
 
+  /**
+   * The view the agent got last as the driver read it, before its hints: a line said "as listed before" (the
+   * standard toolbar) still names its buttons there, for what reads a label off it (server.ts labelOn).
+   */
+  lastComplete(session: string): string | undefined {
+    return this.bySession.get(session)?.at(-1)?.complete;
+  }
+
   /** Is `view` (as the driver reads it) the one the agent was given last? */
   unchanged(session: string, view: string): boolean {
     return this.bySession.get(session)?.at(-1)?.complete === view;

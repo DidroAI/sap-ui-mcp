@@ -324,7 +324,7 @@ export const FLOWS: Flow[] = [
       },
       { phase: "input", tool: "sap_act", args: { action: { do: "key", key: 11 } } },
       { phase: "input", tool: "sap_act", args: { action: { do: "key", key: 3 } } },
-      { phase: "input", tool: "sap_act", args: { action: { do: "press", id: "{NO}" } } },
+      { phase: "input", tool: "sap_act", args: { action: { do: "press", id: "btnSPOP-OPTION2" } } },
     ],
     facts: [
       [1, "Enter G/L Account Document"],
@@ -338,7 +338,7 @@ export const FLOWS: Flow[] = [
       [4, "Refused"],
       [5, "Exit Editing"],
       [5, "Do you want to exit editing?"],
-      [5, "{NO}"],
+      [5, "btnSPOP-OPTION2  button  No"],
       [6, "Enter G/L Account Document"],
     ],
   },

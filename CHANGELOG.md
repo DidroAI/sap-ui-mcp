@@ -202,11 +202,17 @@ change the tools or the view format.
   toolbar on one line; application toolbar keys as `btn[N]  button` lines;
   the keys with no button on one `keys` line; a read-only text right before
   a field is its label; a dropdown shows its key, never its list's internal
-  id; an icon is `icon "<quick info>"`. The header no longer says MODE, and
-  the `fields` line is gone. The full view is unchanged.
+  id; an icon is `icon "<quick info>"`; a popup's keys are `btn[N]` under
+  its `WINDOW` line; a button shows its function code only when it goes by
+  its place; a greyed-out button and a window behind a popup are said as on
+  the other surfaces. The header no longer says MODE, and the `fields` line
+  is gone. The full view is unchanged. A name with slashes
+  (`ctxt/SCWM/FIELD`) names that element, never one named by its last part.
+  An unknown id is answered with the closest ids as the view writes them.
 - Every surface: a window's menu bar, standard toolbar and keys line say
   `as listed before` in an action's answer when given unchanged on the same
-  visit to a screen.
+  visit to a screen; the activity line and the ledger still name the button
+  pressed there.
 - SAP GUI scripting and Web GUI, compact view: the header names the system,
   client and user as on DIAG; the standard toolbar (the buttons SAP offers),
   each tab strip and each control's toolbar are one line, `Text {id}`; an
@@ -313,6 +319,9 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- Guard, DIAG: an action on a dropdown with `row` is judged as on the
+  dropdown: with a function code, choosing an entry is a write, as it is
+  without `row` (it was rated as selecting a table row).
 - Guard: F8 and F2 count as Execute and Choose only where every word of
   their button or key is that name or what it names; other words decide
   ("Process (F2)", "Settle Item (F2)" are writes). F8 with no button is

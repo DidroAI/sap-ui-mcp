@@ -178,7 +178,7 @@ describe("ids written nearly right resolve by the shared rule (core/ids.ts)", ()
   });
   test("an id that means nothing is refused with the closest ids of the screen", () => {
     expect(resolveTarget(s, { do: "set", id: "VBAK-AURT", value: "OR" } as never)).toBeUndefined();
-    expect(noTargetText(s, "VBAK-AURT")).toStartWith('No control "VBAK-AURT" on this screen (closest: VBAK-AUART, ');
+    expect(noTargetText(s, "VBAK-AURT")).toStartWith('No control "VBAK-AURT" on this screen (closest: txtVBAK-AUART, ');
   });
   test("a cell of a table row not on show says so, with the scroll (O2C-08: SE16N's row 1 after a read left the table at row 6)", () => {
     const t = (s.windows[0] as DiagWindow).tables[0] as DiagTable;

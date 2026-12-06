@@ -47,9 +47,9 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
   });
   test("FB50: the popup's own keys are given; the screen below is only named, blocked", () => {
     const popup = answer("fb50-entry", 5);
-    expect(popup).toContain('WINDOW wnd[0]  "Enter G/L Account Document: Company Code 1000"\n(blocked by the popup: 20 lines not shown; sap_look full=true shows them)\nWINDOW wnd[1]  "Exit Editing"');
+    expect(popup).toContain('WINDOW wnd[0]  "Enter G/L Account Document: Company Code 1000"\n  (30 more lines behind the popup; sap_look full=true shows them)\nWINDOW wnd[1]  "Exit Editing"');
     expect(popup).not.toContain("mbar");
-    expect(popup).toContain("wnd[1]/btn[0]  button  Continue (Enter)\nwnd[1]/btn[12]  button  Cancel (F12)");
+    expect(popup).toContain("btn[0]  button  Continue (Enter)\nbtn[12]  button  Cancel (F12)");
   });
   test("NUMBERS: whole in a session's first answer that shows an amount, then in brief", () => {
     const numbers = (flow: string) => (answers.get(flow) ?? []).map((m) => m.answer.split("\n").find((l) => l.startsWith("NUMBERS ")));

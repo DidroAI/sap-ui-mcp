@@ -380,7 +380,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     };
   }
   /** One step for the side panel: what ran or was refused. Field values are cut short; the panel is local. */
-  const tell = (info: SessionInfo, action: NormalizedAction, state: "ran" | "refused", label = labelOn(views.last(info.id), action.id)) => {
+  const tell = (info: SessionInfo, action: NormalizedAction, state: "ran" | "refused", label = labelOn(views.lastComplete(info.id), action.id)) => {
     if (!systems?.activity) return;
     const value = action.do === "key" ? String(action.key ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" || action.do === "combo" ? String(action.value ?? action.app ?? "").slice(0, 80) : "";
     systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
@@ -1141,7 +1141,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (verdict.run) {
         // An id written nearly right: the act goes to the control the guard judged (asJudged).
         const acting = asJudged(action, assessment);
-        const label = labelOn(views.last(info.id), acting.id);
+        const label = labelOn(views.lastComplete(info.id), acting.id);
         const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id).catch((e: unknown) =>
           e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail((e as Error).message) : failedOn(at, e),
         );
@@ -1378,7 +1378,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         let recorded: Awaited<ReturnType<typeof runWithHistory>>;
         // An id written nearly right: the act goes to the control the guard judged (asJudged).
         const acting = asJudged(s.action, j.assessment);
-        const label = labelOn(view ?? views.last(j.info.id), acting.id);
+        const label = labelOn(view ?? views.lastComplete(j.info.id), acting.id);
         try {
           const d = driver;
           const judged = before.text;

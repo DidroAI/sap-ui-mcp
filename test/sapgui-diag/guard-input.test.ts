@@ -510,7 +510,7 @@ describe("live 2026-11-20: ids an agent wrote the scripting way", () => {
   });
   test("an id that names nothing is said so with the closest ids, not refused as a write", async () => {
     const f = fake(screen());
-    await expect(f.d.assess({ do: "select", id: "ZHDR-NOTX" })).rejects.toThrow('No control "ZHDR-NOTX" on this screen (closest: ZHDR-NOTE');
+    await expect(f.d.assess({ do: "select", id: "ZHDR-NOTX" })).rejects.toThrow('No control "ZHDR-NOTX" on this screen (closest: txtZHDR-NOTE');
     await expect(f.d.assess({ do: "dblclick", id: "lbl[9,40]" })).resolves.toMatchObject({ risk: "navigate" });
     expect(acts(f)).toEqual([]);
   });

@@ -135,29 +135,40 @@ connection entry whose SAProuter string does not lead on from this router.
 
 ## What the view gives
 
-The same kind of view as the other surfaces ([The screen
-view](../concepts/screen-view.md)):
+The same view as the other surfaces ([The screen
+view](../concepts/screen-view.md)): one control per line, with ids as SAP
+GUI scripting names them:
 
 - the status bar as an `sbar` line (an error or warning comes first in an
   answer);
 - the command field as `okcd  command-field` while no popup is open: it
   takes `{"do":"okcode"}`;
-- what SAP greys out, marked `(greyed out)`;
-- every menu entry, with `sap_look` and `id "mbar"`;
-- controls: a grid, a tree (its folders open as SAP GUI shows them), a text
-  editor, a toolbar control's buttons by text (`toolbar BOX (shell 107):
-  Expand subtree | Find`, pressed with `{"do":"toolbar"}` on the grid or
-  tree in the same container), an HTML page's text (`html`, cut at 400
-  characters in the compact view). An ABAP editor's source is not read yet:
-  its line says so, and `sap_screenshot` shows it;
-- a window behind a popup by its `WINDOW` line only, marked blocked: actions
-  go to the popup until it closes (`sap_look` with `full: true` shows it
-  whole);
-- a field that takes input as `NAME@col=[value]`, a read-only one as
-  `NAME@col="value"` (`""` when empty), `(required)` after one that must be
-  filled, and `(f4)` after a field SAP gives a value help; a `fields` line
-  under the header says so;
-- tabs on one line, the open one marked `(selected)`.
+- `mbar  menubar` with the menus' names; every entry with `sap_look` and
+  `id "mbar"`;
+- the standard toolbar on one `tbar[0]` line, the application toolbar's
+  and a popup's buttons as `btn[N]` lines, the other function keys on one
+  `keys  keys` line;
+- a field as `ctxtVBAK-VBELN  field  Order = "4711"  (edit)  (f4)`, with
+  `(read-only)`, `required` and `(f4)` as on the other surfaces; a check box
+  `chk`, a radio button `rad`, a dropdown `cmb` with its current entry, a
+  push button `btn`, a group `box`; an element with no name of its own, or
+  one another element shares, by its place `@row,col` (a button with its
+  function code: `@4,2  button  Details {DETA}`);
+- tabs on one line, `tabsNAME  tabs  Sales {tabpT\01} (selected), ...`;
+- what SAP greys out, marked as on the other surfaces;
+- controls: a table control, a grid, a tree (its folders open as SAP GUI
+  shows them), a text editor, a toolbar control's buttons by text
+  (`toolbar BOX (shell 107): Expand subtree | Find`, pressed with
+  `{"do":"toolbar"}` on the grid or tree in the same container), an HTML
+  page's text (`html`, cut at 400 characters). An ABAP editor's source is
+  not read yet: its line says so, and `sap_screenshot` shows it;
+- a window behind a popup by its `WINDOW` line only, with how many lines
+  are behind the popup: actions go to the popup until it closes (`sap_look`
+  with `full: true` shows it whole).
+
+`sap_look` with `full: true` gives the reader's own view: one line per
+screen row, a field as `NAME@col=[value]` (takes input) or
+`NAME@col="value"` (read-only), with every key and greyed-out key.
 
 A value typed with `set` reaches SAP (and so the reader) only with the next
 Enter or function key: until then the view shows it marked `(typed, sent
@@ -170,7 +181,12 @@ counts both.
 
 ## Ids
 
-- A SAP field name: `VBAK-VBELN`.
+The ids the view writes (`ctxtVBAK-VBELN`, `btnBT_HEAD`, `chkVBAK-AUTLF`,
+`cmbVBAK-LIFSK`, `tabpT\01`, `btn[3]`, `@row,col`), and the forms below,
+which recorded workflows hold, name the same element:
+
+- A SAP field name: `VBAK-VBELN`; one with slashes as `/SCWM/FIELD` or
+  `ctxt/SCWM/FIELD`.
 - A push button or a tab by its function code in braces: `{HEAD}`. Without
   the braces it is taken too, when it names one button or tab.
 - A tree node by its key, as the view writes it after the node (`{1}`).

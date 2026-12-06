@@ -75,8 +75,9 @@ its intent (`#SalesOrder-manage`), not by an id; see [Chrome and Edge: Web GUI a
 
 ## The network reader
 
-A session read by the network reader has no scripting ids: there are none
-in the traffic. Controls go by SAP field names (`VBAK-VBELN`), function codes in
-braces (`{HEAD}`), button texts (`Back`), `FIELD[n]` table cells and
-`@row,col` positions; a scripting id written nearly right is still taken
-when it means one thing. See [Network reader](../guides/network-reader.md#ids).
+The traffic has no scripting ids, so the network reader makes them from
+SAP's names as scripting does: its view writes `ctxtVBAK-VBELN`,
+`btnBT_HEAD`, `tabpT\01`, `btn[3]`, and `@row,col` for an element with no
+name of its own. SAP field names (`VBAK-VBELN`), function codes in braces
+(`{HEAD}`), button texts (`Back`) and `FIELD[n]` table cells work too, and
+a whole scripting id when it means one thing. See [Network reader](../guides/network-reader.md#ids).

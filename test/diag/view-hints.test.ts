@@ -59,7 +59,7 @@ describe("a window behind a popup", () => {
   const help = win({ index: 1, modal: true, title: "Thing Type (2 Entries)", program: "ZHELP", dynpro: "0100", position: { row: 3, col: 20 }, size: { rows: 6, cols: 30 }, list: { rows: [{ row: 1, cells: [{ col: 1, text: "AA", width: 2 }] }, { row: 2, cells: [{ col: 1, text: "AB", width: 2 }] }] } });
   test("compact: its WINDOW line and that it is blocked, nothing of its fields, menus or keys", () => {
     const lines = diagView(screen(main, help), { compact: true }).split("\n");
-    expect(lines.slice(1, 4)).toEqual(['WINDOW wnd[0]  "Change Thing"', "(blocked by the popup: 2 lines not shown; sap_look full=true shows them)", 'WINDOW wnd[1]  "Thing Type (2 Entries)"']);
+    expect(lines.slice(1, 4)).toEqual(['WINDOW wnd[0]  "Change Thing"', "  (4 more lines behind the popup; sap_look full=true shows them)", 'WINDOW wnd[1]  "Thing Type (2 Entries)"']);
     expect(lines.join("\n")).not.toContain("ZF-A");
     expect(lines).toContain("r1  AA@1");
   });
@@ -98,8 +98,9 @@ describe("compact folds: keys, greyed out keys, multiple selection buttons", () 
     expect(diagView(screen(win({ elements: [b] })), { compact: true })).toContain("\nbtn%_ZS_%_APP_%-VALU_PUSH  button  Multiple selection");
     expect(diagView(screen(win({ elements: [b] })), { compact: true })).not.toContain("%00212000001154945");
     expect(diagView(screen(win({ elements: [b] })))).toContain("r1  <Multiple selection>{%00212000001154945}@78");
-    // Another button keeps its function code.
-    expect(diagView(screen(win({ elements: [{ ...b, name: "ZB", tooltip: "", text: "Go", fcode: "ZGO" }] })), { compact: true })).toContain("\nbtnZB  button  Go {ZGO}");
+    // Another button goes by its name, its function code left out; one without a name by its place and function code.
+    expect(diagView(screen(win({ elements: [{ ...b, name: "ZB", tooltip: "", text: "Go", fcode: "ZGO" }] })), { compact: true })).toEndWith("\nbtnZB  button  Go");
+    expect(diagView(screen(win({ elements: [{ ...b, name: "", tooltip: "", text: "Go", fcode: "ZGO" }] })), { compact: true })).toEndWith("\n@1,78  button  Go {ZGO}");
   });
   test("the multiple selection buttons of several fields: one line, their names in braces", () => {
     const b = (n: string, row: number) => ({ kind: "button", name: `%_${n}_%_APP_%-VALU_PUSH`, text: "", tooltip: "Multiple selection", row, col: 78, width: 3, input: true, hidden: false, path: [], etype: 0, fcode: `%00${row}` }) as DiagElement;

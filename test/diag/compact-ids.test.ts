@@ -182,3 +182,132 @@ describe("chrome lines said once per visit to a screen", () => {
     expect(hintsOnce(view(other), memory).split("\n")[3]).toBe(other);
   });
 });
+
+describe("guard: a dropdown with a function code is judged on itself, with or without row", () => {
+  // A dropdown that sends POST when its value changes: choosing an entry may post. `row` does not make it a table's row:
+  // act ignores `row` on a dropdown (combo and set choose its entry), so the guard must not either.
+  const s = screen(
+    win({
+      elements: [
+        el({ kind: "dropdown", name: "ZDD-KEY", row: 4, col: 20, key: "A", text: "A", fcode: "POST" }),
+        el({ kind: "dropdown", name: "", row: 5, col: 20, key: "B", text: "B", fcode: "POST" }),
+      ],
+    }),
+  );
+  for (const id of ["ZDD-KEY", "cmbZDD-KEY", "@4,20", "@5,20"])
+    for (const row of [undefined, 0])
+      for (const a of [
+        { do: "combo", key: "B" },
+        { do: "set", value: "B" },
+        { do: "press" },
+        { do: "select" },
+        { do: "click" },
+      ] as const)
+        test(`${a.do} ${id}${row === undefined ? "" : ` row ${row}`}: commit`, () => {
+          const action = { ...a, id, ...(row === undefined ? {} : { row }) } as Action;
+          expect(reach(s, action)).toEndWith("| commit");
+        });
+});
+
+describe("a name with slashes is that name, never its last part", () => {
+  const s = screen(
+    win({
+      elements: [
+        el({ kind: "button", name: "/ZNS/GO", text: "Post", row: 1, col: 20, fcode: "POST" }),
+        el({ name: "GO", row: 2, col: 20 }),
+        el({ name: "/ZNS/A-B", row: 3, col: 20 }),
+        el({ name: "A-B", row: 4, col: 20 }),
+        el({ kind: "dropdown", name: "/ZNS/DD", row: 5, col: 20, key: "A", text: "A" }),
+        el({ kind: "dropdown", name: "DD", row: 6, col: 20, key: "A", text: "A" }),
+      ],
+      tabstrips: [{ name: "TS", row: 0, col: 0, tabs: [{ id: "T1", name: "", fcode: "/ZNS/TAB", text: "Slashed", row: 0, col: 1, active: false }, { id: "T2", name: "", fcode: "TAB", text: "Plain", row: 0, col: 20, active: true }] }] as DiagWindow["tabstrips"],
+    }),
+  );
+  const w = s.windows[0] as DiagWindow;
+  test("the view writes the scripting ids of both", () => {
+    expect(w.elements.map((e) => elementId(w, e))).toEqual(["btn/ZNS/GO", "txtGO", "txt/ZNS/A-B", "txtA-B", "cmb/ZNS/DD", "cmbDD"]);
+  });
+  test("btn/ZNS/GO is the button, rated as a write; txtGO the field", () => {
+    expect(reach(s, { do: "press", id: "btn/ZNS/GO" })).toBe("element button /ZNS/GO @1,20 | commit");
+    expect(reach(s, { do: "press", id: "wnd[0]/usr/btn/ZNS/GO" })).toBe("element button /ZNS/GO @1,20 | commit");
+    expect(reach(s, { do: "press", id: "txtGO" })).toStartWith("element field GO @2,20");
+  });
+  test("txt/ZNS/A-B is the field /ZNS/A-B, not A-B", () => {
+    expect(reach(s, { do: "set", id: "txt/ZNS/A-B", value: "1" })).toStartWith("element field /ZNS/A-B @3,20");
+    expect(reach(s, { do: "set", id: "txtA-B", value: "1" })).toStartWith("element field A-B @4,20");
+  });
+  test("cmb/ZNS/DD is the dropdown /ZNS/DD for combo", () => {
+    expect(namedControl(s, "cmb/ZNS/DD")).toMatchObject({ kind: "dropdown", element: { name: "/ZNS/DD" } });
+    expect(namedControl(s, "wnd[0]/usr/cmb/ZNS/DD")).toMatchObject({ kind: "dropdown", element: { name: "/ZNS/DD" } });
+    expect(namedControl(s, "cmbDD")).toMatchObject({ kind: "dropdown", element: { name: "DD" } });
+  });
+  test("tabp/ZNS/TAB is the tab with that function code", () => {
+    expect(reach(s, { do: "select", id: "tabp/ZNS/TAB" })).toStartWith("tab @0,1");
+    expect(reach(s, { do: "select", id: "tabpTAB" })).toStartWith("tab @0,20");
+  });
+  test("a slashed name that is not on the screen names nothing, not its last part", () => {
+    expect(reach(s, { do: "press", id: "btn/ZOTHER/GO" })).toStartWith("none");
+  });
+});
+
+describe("a name an element shares with a group or a group with another: by place, as lookup counts them", () => {
+  const s = screen(
+    win({
+      elements: [
+        el({ kind: "group", name: "ZF", text: "Frame", row: 1, col: 0, width: 60 }),
+        el({ name: "ZF", row: 2, col: 20 }),
+        el({ kind: "group", name: "ZBOX", text: "One", row: 4, col: 0, width: 60 }),
+        el({ kind: "group", name: "ZBOX", text: "Two", row: 8, col: 0, width: 60 }),
+      ],
+    }),
+  );
+  const w = s.windows[0] as DiagWindow;
+  test("each by its place, and the field's place is the field", () => {
+    expect(w.elements.map((e) => elementId(w, e))).toEqual(["@1,0", "@2,20", "@4,0", "@8,0"]);
+    expect(reach(s, { do: "set", id: "@2,20", value: "1" })).toStartWith("element field ZF @2,20");
+    // The name alone is refused with the places, as before.
+    expect(reach(s, { do: "press", id: "ZF" })).toStartWith("refused");
+  });
+});
+
+describe("the compact view", () => {
+  test("a window behind a popup: its WINDOW line and how many lines are behind it, its command field and toolbar counted", () => {
+    const main = win({ elements: [el({ name: "ZF-A", text: "1", row: 1, col: 20 })] });
+    const popup = win({ index: 1, modal: true, title: "Pop", elements: [el({ name: "ZP", row: 1, col: 1 })] });
+    const v = diagView({ ...screen(main), windows: [main, popup] } as DiagScreen, { compact: true });
+    expect(v).toContain('WINDOW wnd[0]  "T"\n  (2 more lines behind the popup; sap_look full=true shows them)\nWINDOW wnd[1]  "Pop"');
+    expect(v).not.toContain("ZF-A");
+    // Its command field alone is a line behind the popup, as on the other surfaces.
+    const bare = win({ program: "SAPLSMTR_NAVIGATION", index: 0 });
+    const w2 = { ...bare, index: 0 } as DiagWindow;
+    expect(diagView({ ...screen(w2), windows: [w2, popup] } as DiagScreen, { compact: true })).toContain('WINDOW wnd[0]  "T"\n  (1 more line behind the popup');
+  });
+  test("a greyed-out button in the other surfaces' words; a popup's keys as btn[N] under its WINDOW line", () => {
+    const main = win({});
+    const popup = win({ index: 1, modal: true, title: "Pop", keys: [{ vkey: 0, key: "Enter", text: "Continue", tooltip: "", icon: "", enabled: true }], elements: [el({ kind: "button", name: "ZB", text: "Go", row: 1, col: 1, input: false, fcode: "GO" })] });
+    const v = diagView({ ...screen(main), windows: [main, popup] } as DiagScreen, { compact: true });
+    expect(v).toContain("\nbtnZB  button  Go  (greyed out: SAP does not offer it now)");
+    expect(v).toContain('WINDOW wnd[1]  "Pop"\nbtn[0]  button  Continue (Enter)');
+  });
+  test("an unknown id is answered with the closest ids as the view writes them", async () => {
+    const { noTargetText } = await import("../../src/sapgui-diag/index.js");
+    const s = screen(win({ elements: [el({ name: "VBAK-VBELN", row: 1, col: 20, valueHelp: true })] }));
+    expect(noTargetText(s, "ctxtVBAK-VBLN")).toContain("closest: ctxtVBAK-VBELN");
+    expect(noTargetText(s, "VBAK-VBLN")).toContain("closest: ctxtVBAK-VBELN");
+  });
+});
+
+describe("the activity line's label after the standard toolbar was said as listed before", () => {
+  test("labelOn reads the view as the driver read it", async () => {
+    const { Views } = await import("../../src/core/views.js");
+    const { labelOn } = await import("../../src/server.js");
+    const tbar = "tbar[0]  toolbar  Save {btn[11]} (F11), Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)";
+    const view = ["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100", 'WINDOW wnd[0]  "T"', tbar, 'txtZ-A  field  A = ""  (edit)'].join("\n");
+    const views = new Views();
+    views.acted("s", view);
+    views.acted("s", view);
+    expect(views.last("s")).toContain("tbar[0]  toolbar  as listed before");
+    expect(labelOn(views.last("s"), "btn[3]")).toBe("");
+    expect(labelOn(views.lastComplete("s"), "btn[3]")).toBe("Back");
+  });
+});

@@ -41,7 +41,7 @@ An ABAP editor is an `abap-editor` line, then its visible source as
 explained in [Ids and handles](ids.md).
 
 The network reader (DIAG) writes its compact view in the same lines, with
-ids as SAP GUI scripting names them (`ctxtVBAK-VBELN`, `btnBT_HEAD {HEAD}`,
+ids as SAP GUI scripting names them (`ctxtVBAK-VBELN`, `btnBT_HEAD`,
 `tabpT\01`), or `@row,col` for an element without a name of its own; a
 read-only text right before a field is that field's label. Function keys
 without a button are one `keys  keys` line. Its full view keeps one line per
@@ -56,11 +56,11 @@ names alone (`VBAK-VBELN`, `{HEAD}`), name the same element.
 | read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
 | must be filled | `required` | `(required)` | `(required)` |
 | has a value help (`{"do":"f4"}`) | `(f4)`, not on table or list cells | `(f4)` | `(f4)` |
-| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)` (network reader: `(greyed out)`); in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)` |
+| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)`; in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)` |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
-| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI) | compact: `right of the edge, open: <titles>` | |
-| dropdown entries | `N options: K:Text, ...` | `sap_look` with its id | |
+| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | |
+| dropdown entries | `N options: K:Text, ...` (network reader: the current entry only) | `sap_look` with its id | |
 
 The network reader marks fewer fields: only those SAP's screen data flags
 for a value help. A field without `(f4)` there can still have one.
@@ -166,7 +166,7 @@ Nothing the screen shows is left out without a way to get it:
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
 | A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |
 | A grid names the columns that are empty in every row shown once, with their titles | `full: true` gives every cell |
-| Behind a popup, the main window keeps values, checked boxes, the selected tab and the status bar | `full: true`; buttons and menus there cannot be used until the popup closes |
+| Behind a popup, the main window keeps values, checked boxes, the selected tab and the status bar (network reader: its `WINDOW` line only) | `full: true`; buttons and menus there cannot be used until the popup closes |
 | A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |
 | The menu bar is one line with the menus' names | Web GUI (and the `diag` method): `sap_look` with `id: "mbar"` lists every entry with its id |
 | Network reader: the function keys without a button, the first 12, on one `keys` line | `full: true` lists every key |

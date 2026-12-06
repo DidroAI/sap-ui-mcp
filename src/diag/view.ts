@@ -100,6 +100,8 @@ const selectionText = (e: DiagElement): boolean => e.kind === "field" && !e.inpu
 
 /** What marks something SAP shows greyed out: it takes no click on this screen. */
 export const GREYED = "(greyed out)";
+/** How a button line of the compact view says SAP greys it out: the words of the other surfaces (sapgui/format.ts). */
+const GREYED_BUTTON = "  (greyed out: SAP does not offer it now)";
 /** What marks a field SAP gives a value help (F4) to: {"do":"f4"} opens it. */
 export const F4 = "(f4)";
 /** What marks a value typed in SAP GUI that SAP has not received yet. */
@@ -439,7 +441,9 @@ const dropdownKey = (e: DiagElement): string => {
 export function elementId(w: DiagWindow, e: DiagElement): string {
   const at = `@${e.row},${e.col}`;
   if (!e.name) return at;
-  const others = w.elements.filter((x) => x !== e && !x.hidden && x.name === e.name && (e.kind === "label" ? true : x.kind !== "label" && x.kind !== "group"));
+  // As findTarget's lookup counts them: every element of the name, a label only when this is a label too (a name
+  // is a label's field's, and a group counts as a field).
+  const others = w.elements.filter((x) => x !== e && !x.hidden && x.name === e.name && (e.kind === "label" || x.kind !== "label"));
   if (others.length) return at;
   const prefix = e.kind === "field" ? (e.valueHelp ? "ctxt" : "txt") : PREFIX[e.kind];
   return prefix ? `${prefix}${e.name}` : e.name;
@@ -478,7 +482,8 @@ function compactChrome(w: DiagWindow, top: boolean): string[] {
   const toolbar = easy ? [] : unique(w.toolbar.filter((k) => k.enabled));
   const onToolbar = new Set(toolbar.map((k) => k.vkey));
   const keys = unique(w.keys.filter((k) => k.enabled && !onToolbar.has(k.vkey)));
-  const btn = (k: DiagKey) => `${w.index ? `wnd[${w.index}]/` : ""}btn[${k.vkey}]`;
+  // A key's button as scripting names it in its window (`btn[0]` under `WINDOW wnd[1]`): actions go to the window in front.
+  const btn = (k: DiagKey) => `btn[${k.vkey}]`;
   // The main window's standard toolbar, one line, the buttons SAP offers: as the other surfaces write it.
   const standard = w.index === 0 && !easy ? STANDARD.map((v) => keys.find((k) => k.vkey === v)).filter((k): k is DiagKey => !!k) : [];
   if (standard.length) out.push(`tbar[0]  toolbar  ${standard.map((k) => `${keyLabel(k)} {${btn(k)}} (${k.key})`).join(", ")}`);
@@ -558,7 +563,7 @@ function compactWindowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOpt
   // Selection screens: the multiple selection buttons of several fields on one line, their names in braces.
   const multi = shown.filter((e) => multipleSelection(e) && !!e.name && elementId(w, e) !== `@${e.row},${e.col}`);
   const folded = multi.length > 1 ? foldNames(multi.map((e) => `btn${e.name}`)) : undefined;
-  if (folded) blocks.push({ row: multi[0]?.row ?? 0, order: 0, col: multi[0]?.col ?? 0, lines: [`${folded}  button  Multiple selection${multi.every((e) => e.input) ? "" : `  ${GREYED}`}  (${multi.length} buttons: one id per name in braces)`] });
+  if (folded) blocks.push({ row: multi[0]?.row ?? 0, order: 0, col: multi[0]?.col ?? 0, lines: [`${folded}  button  Multiple selection${multi.every((e) => e.input) ? "" : GREYED_BUTTON}  (${multi.length} buttons: one id per name in braces)`] });
   for (const e of shown) {
     if (used.has(e) || (folded && multi.includes(e))) continue;
     const line = compactElement(w, e, labels.get(e) ?? "", blank(e) && (!labels.get(e) || fieldLabels.has(labels.get(e))));
@@ -611,9 +616,10 @@ function compactElement(w: DiagWindow, e: DiagElement, label: string, drop: bool
       return e.text ? `${id}  group  ${iconFree(e.text)}${scrolled}` : "";
     case "button": {
       const text = keyLabel({ vkey: 0, key: "", text: e.text, tooltip: e.tooltip ?? "", icon: "", enabled: true }) || one(e.name);
-      // A selection screen's multiple selection button has a generated function code (%000...): left out.
-      const fcode = e.fcode && !(multipleSelection(e) && e.fcode.startsWith("%")) ? ` {${e.fcode}}` : "";
-      return `${id}  button  ${text}${fcode}${e.input ? "" : `  ${GREYED}`}${scrolled}`;
+      // Its function code only where the button has no name of its own to go by (`@row,col`): `{FCODE}` names it
+      // too, and outlives a change of place. A selection screen's multiple selection button's is generated (%000...).
+      const fcode = e.fcode && id.startsWith("@") && !(multipleSelection(e) && e.fcode.startsWith("%")) ? ` {${e.fcode}}` : "";
+      return `${id}  button  ${text}${fcode}${e.input ? "" : GREYED_BUTTON}${scrolled}`;
     }
     case "checkbox":
     case "radio": {
@@ -676,8 +682,10 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
     const top = i === s.windows.length - 1;
     const lines = o.compact ? compactWindowLines(w, top, o) : windowLines(w, top, o);
     // Compact: a window behind a popup takes no input until the popup closes (actions go to the popup), so only
-    // its title is said; the full view keeps it whole.
-    if (!top && o.compact && lines.length > 2) body.push(lines[0] as string, `(blocked by the popup: ${lines.length - 1} lines not shown; sap_look full=true shows them)`);
+    // its title is said, and how many lines are behind the popup as the other surfaces say it; the full view keeps it whole.
+    // Its menu bar and toolbar are counted too, as the other surfaces count them.
+    const behind = !top && o.compact ? compactWindowLines(w, true, o).length - 1 : 0;
+    if (!top && o.compact) body.push(lines[0] as string, ...(behind > 0 ? [`  (${behind} more ${behind === 1 ? "line" : "lines"} behind the popup; sap_look full=true shows them)`] : []));
     else body.push(...lines);
   });
   // How to read a field, once, when the view shows one: the notation is this reader's own.

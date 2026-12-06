@@ -108,7 +108,7 @@ export function parseClassic(text: string, method: Method): ViewModel {
     }
     // DIAG's compact view (src/diag/view.ts since 2026-12-06): the shared grammar, with DIAG's own control blocks.
     if (diag) {
-      if (/^(cursor:|note |\(blocked by the popup)/.test(line)) continue;
+      if (/^(cursor:|note |\(blocked by the popup| {2}\(\d+ more lines? behind the popup)/.test(line)) continue;
       if (line.startsWith("keys  keys  ")) {
         diagKeyItems(m, line.slice(12).replace(/ {2}\(\d+ more: .*\)$/, ""), win, line);
         continue;
