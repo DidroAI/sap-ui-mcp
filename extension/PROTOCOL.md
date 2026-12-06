@@ -101,6 +101,8 @@ Messages from the extension without `id`:
 | `{"type":"tabRemoved","tabId","reason":"closed"\|"left_origin"\|"origin_revoked"\|"paused"\|"logon"}` | a tab is no longer allowed; the extension has already detached it |
 | `{"type":"detached","tabId","reason"}` | `chrome.debugger.onDetach` (`target_closed`, `canceled_by_user`) |
 | `{"type":"ping"}` | every 20 s (keeps the MV3 service worker alive); relay answers `{"type":"pong"}` |
+| `{"type":"settings","recordingDisabled"}` | after `welcome`, and when the managed policy changes: IT turned recording off (see Recording) |
+| `{"type":"request","rid",...}` | a request from the side panel to the server (see Requests from the extension) |
 
 Notes from the relay without `id`, for the side panel (no answer; an older
 extension ignores them):
@@ -109,6 +111,42 @@ extension ignores them):
 |---|---|
 | `{"type":"panel","agent","policy":{"write","systems","transactions","blocked","logoff"}}` | after `welcome`, and when the agent's client says its name: who the agent is ("Codex") and what `SAP_WRITE`, `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` and `SAP_ALLOW_LOGOFF` allow. Never a secret |
 | `{"type":"activity","state","do","label","value","transaction","title","system","client","agent","at"}` | a step of the agent: `ran` or `refused` (the extension shows no other state); `label` is the control's label on the screen the agent saw, `value` what it typed (at most 80 characters). The extension keeps the last 80 in `chrome.storage.session` |
+| `{"type":"recording","state","name","steps","actor","tabId"?}` | a recording started (`state` `on`), got or lost a step, or ended (`off`); `actor` `person` or `agent`; `tabId` the tab it records, when the relay knows it. Sent again after `welcome`. The extension keeps it in `chrome.storage.session` and forgets it when the socket closes |
+
+## Requests from the extension
+
+The side panel can ask the server for something. Such a request carries
+`rid` (an integer, or a string of at most 64 characters), never `id`, so it
+cannot be taken for an answer to one of the relay's requests. The relay
+answers each with `{"type":"reply","rid","result":{...}}` or
+`{"type":"reply","rid","error":{"message"}}`. An unknown `op` gets an
+`error`. An older relay ignores the request: the extension gives up after
+90 s and says the agent did not answer.
+
+| Ext → relay | Result |
+|---|---|
+| `{"type":"request","rid","op":"record","action":"start","tabId","name"?}` | `{"state":"on","name","steps","message"}`: a person recording on the tab's session (`chrome:<targetId>`), the same as `sap_record {"op":"watch"}`. `name` at most 80 characters; without it, `person <date and time>` |
+| `{"type":"request","rid","op":"record","action":"stop"}` | `{"state":"off","name","steps","message"}`: the person recording is saved; `message` says where |
+
+### Recording
+
+- **Start** works on a tab the extension shares (the relay asks the
+  extension for its tabs when it does not know it), in Web GUI only. A
+  Fiori tab gets "Not yet: recording works in Web GUI only." A tab that
+  is not shared, a recording already on, or a session outside
+  `SAP_ALLOW_SYSTEMS` gets an error that says what to do.
+- **Stop** stops a person recording only. When the agent recorded on its
+  own (`sap_record start`), Stop is refused: the agent stops it.
+- A recording only reads: the server watches the requests the tab sends
+  SAP. It never acts on SAP, and the guard decides every step of a later
+  replay as always.
+- **`recordingDisabled`** (managed policy): the side panel refuses Start
+  and says so; the extension sends `{"type":"settings","recordingDisabled":true}`,
+  and the server then refuses every person recording in the extension's
+  tabs, whoever asks (the panel, `sap_record watch`, `record start
+  --person`). A person recording that runs when the policy arrives is
+  stopped and saved as it is.
+- While a recording is on, the extension shows **REC** on its toolbar icon.
 
 ## Systems and logging on
 
