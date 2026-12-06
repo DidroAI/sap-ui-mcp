@@ -139,7 +139,7 @@ export function fb50(o: { items?: number; popup?: boolean } = {}): DiagScreen {
   const col = (index: number, name: string, title: string, width: number, at: number) => ({ index, position: index, name, title, width, col: at, visible: true });
   const items: [string, string, string, string, string][] = [
     ["476000", "Office supplies", "S", "125,40", "ZTEST-0001"],
-    ["113100", "Dte Bank (domestic)", "H", "125,40", "ZTEST-0001"],
+    ["113100", "Sample Bank (domestic)", "H", "125,40", "ZTEST-0001"],
   ];
   const table = {
     name: "TABLE", program: "SAPLFSKB", title: `${n} Items ( No entry variant selected )`, row: 11, col: 1, width: 150, height: 6,
@@ -162,7 +162,7 @@ export function fb50(o: { items?: number; popup?: boolean } = {}): DiagScreen {
       l(4, 1, "Reference"), f(4, 17, "ACGL_HEAD-XBLNR", "", true, 16),
       l(5, 1, "Doc.Header Text"), f(5, 17, "ACGL_HEAD-BKTXT", done ? "ZTEST-0001" : "", true, 25), l(5, 60, "Total Cr."),
       l(6, 1, "Cross-CCode No."), f(6, 17, "ACGL_HEAD-BVORG", "", true, 16), f(6, 69, "ACGL_HEAD-SUMHABEN", n >= 2 ? "125,40" : "0,00", false, 16), f(6, 88, "ACGL_HEAD-WAERS", "EUR", false, 5),
-      l(8, 1, "Company Code"), f(8, 17, "ACGL_HEAD-BUKRS", "1000", false, 4), f(8, 22, "ACGL_HEAD-BUTXT", "Best Run (do not change!)", false, 25),
+      l(8, 1, "Company Code"), f(8, 17, "ACGL_HEAD-BUKRS", "1000", false, 4), f(8, 22, "ACGL_HEAD-BUTXT", "Sample Company", false, 25),
       f(8, 69, "RF05A-AMPEL", n === 2 ? "@08\\QBalance equals zero@" : n ? "@0A\\QBal. not equal to zero@" : "@09\\QBalance not yet determined@", false, 4),
     ],
     tables: [table],
@@ -217,7 +217,7 @@ export const FLOWS: Flow[] = [
     sap: [],
     calls: [
       { phase: "read", tool: "sap_look", args: {} },
-      { phase: "input", tool: "sap_act", args: { actions: [{ do: "set", id: "VBKD-BSTKD", value: "BE-876002" }, { do: "key", key: 11 }] } },
+      { phase: "input", tool: "sap_act", args: { actions: [{ do: "set", id: "VBKD-BSTKD", value: "PO-0002" }, { do: "key", key: 11 }] } },
       { phase: "input", tool: "sap_act", args: { action: { do: "key", key: 11 } } },
     ],
     facts: [
@@ -331,7 +331,7 @@ export const FLOWS: Flow[] = [
       [2, "Office supplies"],
       [2, "Bal. not equal to zero"],
       [3, "Ran 5 actions"],
-      [3, "Dte Bank (domestic)"],
+      [3, "Sample Bank (domestic)"],
       [3, "Balance equals zero"],
       [3, "2 Items"],
       [4, "Refused"],

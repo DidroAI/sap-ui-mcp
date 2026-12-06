@@ -16,7 +16,7 @@
  *   --out FILE         write the numbers as JSON (step names and numbers only, no screen content)
  *   --texts DIR        also write each answer to DIR (screen content: keep it out of Git)
  *
- * The defaults below are keys of SAP's IDES demo data; set your own for
+ * The defaults below are keys of a demo system; set your own for
  * another system.
  *
  *   SOAK_SRC       root of the server to test (default: this checkout)

@@ -6,7 +6,7 @@ import { type AssessContext, assessAction, popupButton, questionRefusal, SAFE_KE
 import type { MenuEntry } from "../src/webgui/page.js";
 
 // Regression tests for the guard, built from full views saved from live screens of the bench of
-// 2026-11-15 (ECC sandbox, IDES demo data; bench/findings md.md MD-03, key.md KEY-02/03, p2p.md
+// 2026-11-15 (ECC sandbox; bench/findings md.md MD-03, key.md KEY-02/03, p2p.md
 // P2P-10). Each view is cut down to the lines the rules read. With writing off, every "navigate"
 // below was refused before ("this action may write to SAP"), which blocked display transactions.
 

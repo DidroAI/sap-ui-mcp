@@ -243,11 +243,11 @@ describe("table controls", () => {
     const text = [
       'tblSAPMV45ATCTRL_U_ERF_AUFTRAG  table  rows 9 (visible 9) "All items"; rows can be selected  (cell id: <id>[col,row], e.g. txtVBAP-POSNR[0,0])',
       '  columns: 0 Item=txtVBAP-POSNR (read-only), 1 Material=ctxtRV45A-MABNR (read-only), 4 Description=txtVBAP-ARKTX (read-only), 5 S=chkVBAPD-EPMEH (read-only), 67 Description=txtTPRIT-BEZEI; 41 more to the right (scroll "to":"right"): Ship./Receiving Pnt, Route, ...',
-      "  row 0: Item=10; Material=P-109; Description [col 4]=Pumpe Stahlguss; S [x]; Description [col 67]=Standard item",
+      "  row 0: Item=10; Material=PUMP-01; Description [col 4]=Synthetic pump; S [x]; Description [col 67]=Standard item",
     ].join("\n");
     const g = parseGrid(text, "tbl");
     bunExpect(g.columns).toEqual(["VBAP-POSNR", "RV45A-MABNR", "VBAP-ARKTX", "VBAPD-EPMEH", "TPRIT-BEZEI"]);
-    bunExpect(g.rows[0]?.cells).toEqual(["10", "P-109", "Pumpe Stahlguss", "true", "Standard item"]);
+    bunExpect(g.rows[0]?.cells).toEqual(["10", "PUMP-01", "Synthetic pump", "true", "Standard item"]);
   });
 
   test("long adversarial lines are read in linear time", () => {

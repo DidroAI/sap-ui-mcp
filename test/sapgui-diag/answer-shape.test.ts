@@ -41,7 +41,7 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     expect(second).toStartWith("Ran 5 actions.");
     expect(second).toContain("CHANGED 6 of 16 lines on FB50");
     expect(second).toContain('~ r11  table TABLE "2 Items ( No entry variant selected )"  14 rows (2 with data on show), 9 columns as before');
-    expect(second).toContain("row 1 r14: G/L acct=[113100]; Short Text=Dte Bank (domestic)");
+    expect(second).toContain("row 1 r14: G/L acct=[113100]; Short Text=Sample Bank (domestic)");
     expect(second).not.toContain("G/L acct ACGL_ITEM-HKONT |");
     expect(second).not.toContain("keys:");
   });

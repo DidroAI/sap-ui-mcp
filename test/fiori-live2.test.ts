@@ -3,10 +3,9 @@
  * rows that open through their row action, an error's details, rows and columns of a table read alone,
  * one line per smart field and per row, section tabs behind the overflow, and the answers built from the
  * views (diffs on one page, a popup without the page behind it). Synthetic pages for the reader; the
- * views of the answers are the live ones (test/fixtures/fiori-live, NNN = the call of that test).
+ * views of the answers are synthetic, laid out as the live ones were (test/fixtures/fiori-views.ts).
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { idOn } from "../src/batch.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import { diffViews, whereLine } from "../src/core/diff.js";
@@ -15,10 +14,13 @@ import { leftDraftNote } from "../src/fiori/driver.js";
 import { assessAction } from "../src/fiori/risk.js";
 import { ui5Control, ui5Draft, ui5Look } from "../src/fiori/ui5.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
+import { poGeneral, poItems, soList, soListAfterTile, soPopover, soValueHelp } from "./fixtures/fiori-views.js";
 
 afterAll(removePage);
 
-const live = (n: string) => readFileSync(new URL(`./fixtures/fiori-live/${n}.txt`, import.meta.url), "utf8").trimEnd();
+/** The views of the live test by the number of its call. */
+const VIEWS: Record<string, string> = { "015": soPopover, "019": poGeneral, "020": poItems, "033": soValueHelp, "040": soList, "048": soListAfterTile };
+const live = (n: string): string => VIEWS[n] ?? "";
 
 /** The page's text as a person sees it: each element's own `texts` (shownText walks them). */
 function withTexts(): void {
@@ -52,7 +54,7 @@ describe("F3: an error's View Details", () => {
 describe("F6: a smart field in display mode is one line", () => {
   test("its text, key, amount and unit on the field's line; its parts have none", () => {
     const sf = new FakeControl({ type: "sap.ui.comp.smartfield.SmartField", id: "po::Details--Supplier::Field", props: { value: "17300001" } });
-    const txt = new FakeControl({ type: "sap.m.Text", id: "po::Details--Supplier::Field-text", props: { text: "Domestic US Supplier 1 (17300001)" }, parent: sf });
+    const txt = new FakeControl({ type: "sap.m.Text", id: "po::Details--Supplier::Field-text", props: { text: "Example Supplies Ltd (SUPP-01)" }, parent: sf });
     inside(txt, sf);
     const label = new FakeControl({ type: "sap.m.Label", id: "po::Details--Supplier::Field-label", isA: ["sap.m.Label"], props: { text: "Supplier" }, methods: { getLabelFor: () => "po::Details--Supplier::Field" } });
     const amount = new FakeControl({ type: "sap.ui.comp.smartfield.SmartField", id: "po::Details--NetAmount::Field", props: { value: "420.00" } });
@@ -60,10 +62,10 @@ describe("F6: a smart field in display mode is one line", () => {
     inside(unit, amount);
     installPage([label, sf, txt, amount, unit]);
     withTexts();
-    texts(sf, "Domestic US Supplier 1 (17300001)");
+    texts(sf, "Example Supplies Ltd (SUPP-01)");
     texts(amount, "420.00", "USD");
     const view = ui5Look({ compact: true });
-    expect(view).toContain('smartfield.SmartField #Supplier::Field "Supplier": "Domestic US Supplier 1 (17300001)"');
+    expect(view).toContain('smartfield.SmartField #Supplier::Field "Supplier": "Example Supplies Ltd (SUPP-01)"');
     expect(view).toContain('smartfield.SmartField #NetAmount::Field "420.00 USD"');
     expect(view).not.toContain("Field-text");
     expect(view).not.toContain("sfDisp");
@@ -279,11 +281,11 @@ describe("F1: drafts", () => {
 });
 
 describe("F7: answers on one page are its changes; a popup comes without the page behind it", () => {
-  test("a section tab on the same object page: the changes, with what left the view on one line (live #20: 6.5 KB)", () => {
+  test("a section tab on the same object page: the changes, with what left the view on one line (live #20)", () => {
     const views = new Views();
     views.present("s", live("019"), true);
     const answer = views.present("s", live("020"));
-    expect(answer).toStartWith('CHANGED 45 of 73 lines on "4500000509 (Standard PO) - Purchase Order" (same screen');
+    expect(answer).toStartWith('CHANGED 45 of 65 lines on "4500000001 (Standard PO) - Purchase Order" (same screen');
     expect(answer).toContain('~ IconTabFilter #ItemsFacet::Section-anchor "Items" (selected)');
     expect(answer).toMatch(/^- \d+ lines left the view \(scrolled away or closed\): #/m);
     expect(answer.length).toBeLessThan(live("020").length * 0.4);
@@ -293,7 +295,7 @@ describe("F7: answers on one page are its changes; a popup comes without the pag
     views.present("s", live("040"), true);
     expect(views.present("s", live("019"))).toBe(live("019"));
   });
-  test("a popup: the popup whole, the page behind it one line (live #33 9.7 KB, #15 4.4 KB)", () => {
+  test("a popup: the popup whole, the page behind it one line (live #33, #15)", () => {
     for (const n of ["033", "015"]) {
       const views = new Views();
       views.present("s", live("040"), true);
