@@ -1881,6 +1881,12 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     try {
       const comps = sap.ui.require?.("sap/ui/core/Component")?.registry?.all?.() ?? {};
       for (const c of Object.values(comps) as C[]) for (const m of Object.values(c?.oModels ?? {}) as C[]) if (m?.hasPendingRequests?.()) return "OData request";
+      // A change typed into a draft that the app has not sent yet: Fiori elements sends it (and reads its side effects
+      // back) a moment after the field is left. Read before, a page showed checkboxes flip and flip back that nobody
+      // touched (bench 2026-12-07, MD-02 and MD-05). Waited for PENDING_CHANGES_MS at most: an app may hold changes
+      // until Save.
+      if (Date.now() - t0 < PENDING_CHANGES_MS)
+        for (const c of Object.values(comps) as C[]) for (const m of Object.values(c?.oModels ?? {}) as C[]) if (/v2\.ODataModel$/.test(m?.getMetadata?.()?.getName?.() ?? "") && m.hasPendingChanges?.()) return "OData change not sent yet";
     } catch {
       /* next */
     }
@@ -1901,6 +1907,8 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   };
   /** The controls that show a busy sign now (their ids), for the note. */
   let busyIds = "";
+  /** How long changes the app has not sent are waited for (busyNow). */
+  const PENDING_CHANGES_MS = 3000;
   /** A busy sign that stays the same this long, with nothing else pending, is not waited for: a tile that never loads, a button kept busy. */
   const SAME_BUSY_MS = 5000;
   let sameSince = 0;
