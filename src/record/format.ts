@@ -92,9 +92,18 @@ const step = z.object({
   shot: z.string().optional(),
   /** Trace only: the SDK line that repeats this action. */
   code: z.string().optional(),
+  /** A person did this step (a person recording): it had already happened, so the guard did not decide it. `risk` is advice. */
+  observed: z.boolean().optional(),
+  /** The step left evidence of a write: rated commit, and SAP answered with a success message. */
+  wrote: z.literal("observed").optional(),
+  /** A value SAP had filled in (from its memory) and the person left as it was: set again at replay, so the replay does not depend on it. */
+  prefilled: z.boolean().optional(),
+  /** What the surface sent that this version cannot turn into an action (Web GUI: "action/12/wnd[0]/usr/cntlGRID/shell"). A replay stops at this step. */
+  unmapped: z.string().optional(),
 });
 
-const variable = z.object({ value: z.string(), description: z.string().optional() });
+/** `secret`: a password or other secret, never written to the file: its value is "" and a replay needs it given. */
+const variable = z.object({ value: z.string(), description: z.string().optional(), secret: z.boolean().optional() });
 
 export const testSchema = z.object({
   format: z.literal(FORMAT),
@@ -108,6 +117,10 @@ export const testSchema = z.object({
     method: z.string().optional(),
     system: z.string().optional(),
     client: z.string().optional(),
+    /** Who did the steps: "person" (recorded while a person worked) or "agent" (actions sent through this server). */
+    actor: z.enum(["person", "agent"]).optional(),
+    /** The recording was not stopped: the server ended while it was on. The steps saved so far are all there. */
+    incomplete: z.boolean().optional(),
   }),
   /** The screen the recording started on. */
   start: screenRef,

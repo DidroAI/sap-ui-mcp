@@ -79,8 +79,9 @@ function control(id: string, type: string, rest: string, window: string): Contro
       label = (m[2] ?? "").trim();
     }
   } else if (type === "tab") {
-    const selected = /\s*\(selected\)\s*$/.test(rest);
-    label = rest.replace(/\s*\(selected\)\s*$/, "");
+    const t = rest.trimEnd();
+    const selected = t.endsWith("(selected)");
+    label = selected ? t.slice(0, -"(selected)".length).trimEnd() : rest;
     value = selected ? "selected" : "";
   } else if (type === "status") {
     const m = /^([A-Z]): (.*)$/.exec(rest);
@@ -90,6 +91,19 @@ function control(id: string, type: string, rest: string, window: string): Contro
     label = rest.split("  (")[0] ?? rest;
   }
   return { id, type, rest, label, value, window };
+}
+
+/** `TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 0102  SYSTEM S4H`, split without a regular expression that could backtrack. */
+function headParts(head: string): [string, string, string, string, string | undefined] | undefined {
+  if (!head.startsWith("TRANSACTION ")) return undefined;
+  const p = head.indexOf("  PROGRAM ", 12);
+  if (p < 0) return undefined;
+  for (let s = head.indexOf("  SCREEN ", p + 10); s >= 0; s = head.indexOf("  SCREEN ", s + 1)) {
+    const sp = head.indexOf(" ", s + 9);
+    if (sp < 0) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9), undefined];
+    if (head.startsWith("  SYSTEM ", sp)) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9, sp), head.slice(sp + 9)];
+  }
+  return undefined;
 }
 
 export function parseScreen(text: string): ParsedScreen {
@@ -109,7 +123,7 @@ export function parseScreen(text: string): ParsedScreen {
     if (toasts.length) out.status = { text: toasts.join(" | ") };
     return out;
   }
-  const h = /^TRANSACTION (.*?)  PROGRAM (.*?)  SCREEN ([^ ]*)(?:  SYSTEM (.*))?$/.exec(head);
+  const h = headParts(head);
   if (h) {
     put("transaction", h[1]?.split(/\s+/)[0]);
     put("program", h[2]);

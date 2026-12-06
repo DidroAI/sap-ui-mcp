@@ -510,10 +510,15 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * Runs `f` when every call before it on the session has ended: one call at a time per session. `f` gets
    * the session the call queued for, so a sap_use, a logon or a new list while it waits does not move it.
    */
-  async function serial(ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>): Promise<CallToolResult> {
+  async function serial(ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>, options: { reads?: boolean } = {}): Promise<CallToolResult> {
     const lane = await laneOf(ref);
-    return queue.run(lane, label, async (turn) => withTurn(await f(lane, turn.holdUntil), turn));
+    return queue.run(lane, label, async (turn) => withTurn(await f(lane, turn.holdUntil), turn), options);
   }
+  /**
+   * Only reads, sending SAP nothing: a person recording goes on recording what the person does meanwhile
+   * (webgui/observe.ts). Never a call that may send SAP a request, such as a look that scrolls a table.
+   */
+  const READS = { reads: true };
 
   server.registerTool(
     "sap_sessions",
@@ -651,7 +656,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           actShown.delete(info.id);
           const v = await driver.look({ compact: true });
           return text(await said(driver, info.id, v, views.present(info.id, v, true)));
-        }),
+        }, READS),
       ),
   );
 
@@ -673,7 +678,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       _meta: ALWAYS_LOAD,
     },
     ({ session: raw, full, diff, id, rows, cols }) =>
-      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols))).then(removedNotice),
+      // A look at one control may scroll it (Web GUI sends SAP a request): that is the server acting, not a read.
+      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols), id ? {} : READS)).then(removedNotice),
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined): Promise<CallToolResult> {
@@ -714,7 +720,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const shown = withStatus(views.present(info.id, v, true), v);
       const top = statusTop(shown, v);
       return withData(text(await said(driver, info.id, v, `${head}${top ? `\n${top}` : ""}\n\n${shown}`)), data((): ActOutput => ({ ran: 0, total: 0, ...screenOf(v) })));
-    });
+    }, READS);
   }
 
   /**
@@ -1362,7 +1368,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         serial(raw, "screenshot", async (at) => {
           const png = await (await registry.driver(at)).screenshot();
           return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
-        }),
+        }, READS),
       ),
   );
 
@@ -1370,9 +1376,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return queue.run(id, "read session history", async () => {
       await attach(id);
       return history.get(id)?.slice() ?? [];
-    });
+    }, READS);
   }
-  registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured);
+  registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured, (id) => queue.acting(id));
   registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions, structured);
   withoutSdkDefaults(server);
 

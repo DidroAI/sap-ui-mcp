@@ -7,17 +7,19 @@
  * field. Web GUI inside a Fiori launchpad (an iframe) belongs to the Fiori
  * surface, which reads and drives it with the three `...InFrame` functions.
  */
-import type { Frame, Page } from "playwright-core";
+import type { Frame, Page, Request } from "playwright-core";
 import { chromeAttached, chromeDoctor, chromeTabs, extensionMode, targetOf, type ChromeTab, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
 import { isWebguiUrl, tabWhere, WEBGUI_PATH } from "../browser/classify.js";
 import { screenshotTab, within } from "../browser/tab.js";
 import { compact } from "../core/compact.js";
-import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
+import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
+import { assessAction } from "./assess.js";
+import { PersonWatch } from "./observe.js";
 import { extractFacts, type PageFacts } from "./page.js";
 import { act, assess, look, view } from "./reader.js";
 import { runningSince } from "./running.js";
 import { cookieIdentity, lookRead } from "./screen.js";
-import { endedText, WebGuiSession } from "./session.js";
+import { endedText, fromWebGui, WebGuiSession } from "./session.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -224,6 +226,38 @@ class WebGuiDriver implements Driver {
 
   screenshot(): Promise<Buffer> {
     return screenshotTab(this.page);
+  }
+
+  /** What a person does in this tab, from the requests it sends SAP (observe.ts). */
+  async watchPerson(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<PersonWatcher> {
+    const session = sessionOf(this.frame);
+    const page = this.page;
+    // The logon language: the guard's words count only in a language it covers.
+    const language = (await facts(this.frame))?.language;
+    const watch = new PersonWatch(
+      {
+        look: () => webguiView(sessionOf(this.frame), { compact: false }),
+        settle: () => session.waitIdle(session.baseQuietMs, false, 0, "answer").catch(() => {}),
+        requests: (cb) => {
+          const seen = (r: Request) => {
+            try {
+              if (r.method() !== "POST" || !/\/batch\/json/.test(r.url()) || !fromWebGui(r)) return;
+              const body = r.postData();
+              if (body) cb(body);
+            } catch {
+              // A request that cannot be read is not the person's step to record.
+            }
+          };
+          page.on("request", seen);
+          return () => void page.off("request", seen);
+        },
+        rate: (action, view) => assessAction(action, view, [], { language }),
+      },
+      busy,
+      on,
+    );
+    await watch.start();
+    return watch;
   }
 
   /** Nothing to release: the tab is the user's, and the Chrome connection is shared with the other surfaces. */

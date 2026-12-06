@@ -52,6 +52,7 @@ export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the
   sap-ui-automation use <ref>                        make a session the active one (sessions lists them)
   sap-ui-automation screenshot                       a PNG of the session's window or tab
   sap-ui-automation record <op> ['<json>']           start <name>, assert '{"check":"status","contains":"saved"}', stop, list, ...
+  sap-ui-automation record start --person [name]    record what you do by hand in the Web GUI tab, until record stop
   sap-ui-automation daemon status|stop               the background process that keeps the SAP connection
   look, act, okcode, open, new-session, screenshot and record take --session <ref>. Exit code: 0 done, 1 error or refused, 2 usage.
   Writes run unless SAP_WRITE=off; your own command approval is the only question before one.
@@ -80,7 +81,7 @@ interface Parsed {
 }
 
 const VALUE_FLAGS = new Set(["session", "id", "rows", "cols"]);
-const BOOL_FLAGS = new Set(["full", "diff", "print"]);
+const BOOL_FLAGS = new Set(["full", "diff", "print", "person"]);
 
 function parse(argv: string[]): Parsed {
   const positional: string[] = [];
@@ -229,13 +230,16 @@ function callOf(cmd: string, p: Parsed): Call {
       only(p, ["session"], cmd);
       return { tool: "sap_screenshot", args: withSession({}), kind: "image", print, tag: cmd };
     case "record": {
-      only(p, ["session", "print"], cmd);
+      only(p, ["session", "print", "person"], cmd);
       const [op, more, ...extra] = p.positional;
       if (!op) throw new Usage("record needs an operation: start, assert, capture, variable, note, undo, status, stop, list, export.");
       if (extra.length) throw new Usage(`record ${op} takes one more argument at most: JSON, or a name.`);
-      let args: Record<string, unknown> = { op };
+      const person = p.flags.get("person") === true;
+      if (person && op !== "start") throw new Usage("--person goes with record start: record start --person [name].");
+      // A person recording: what the user does by hand in the Web GUI tab (sap_record watch).
+      let args: Record<string, unknown> = { op: person ? "watch" : op };
       if (more !== undefined) {
-        if (more.trimStart().startsWith("{")) args = { ...json(more, `record ${op}'s argument`), op };
+        if (more.trimStart().startsWith("{")) args = { ...json(more, `record ${op}'s argument`), op: args.op };
         else if (op === "note") args.text = more;
         else if (op === "start" || op === "export") args.name = more;
         else throw new Usage(`record ${op} takes JSON, e.g. record assert '{"check":"status","contains":"saved"}'.`);

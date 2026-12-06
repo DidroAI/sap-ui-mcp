@@ -135,6 +135,41 @@ describe("the DIAG view as the recorder reads it", () => {
     expect(detour(p)?.kind).toBe("stop");
   });
 
+  test("hostile long lines are read in linear time (CodeQL js/polynomial-redos), and tabs, tables and keys still parse", () => {
+    const n = 100_000;
+    const head = "TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM XYZ (100)  USER T  MODE 0";
+    const v = [
+      head,
+      'WINDOW 0  "Order"  area 20x100',
+      "r1  tabs TS: Sales (selected) {T1} | Items {T2}",
+      'r2  table TC "Items"  2 rows, 2 columns: Item VBAP-POSNR | Material VBAP-MATNR',
+      "keys: Save (Ctrl+S) | Orders: List of sales orders (F7)",
+      `r3  tabs TX: ${" {{a".repeat(n / 4)}`,
+      `r4  table TY  ${" columns: a".repeat(n / 10)}`,
+      `r5  grid (shell 9)  ${" columns: a".repeat(n / 10)}`,
+      `r6  tree TR (shell 7)  1 node`,
+      `  ${"\t".repeat(n)}x`,
+      `keys: ${" ()".repeat(n / 3)}x`,
+      `keys: ${" () (".repeat(n / 4)}`,
+    ].join("\n");
+    let t0 = performance.now();
+    const p = parseScreen(v);
+    expect(performance.now() - t0).toBeLessThan(500);
+    const c = (id: string) => locate(p, id)?.control;
+    expect([c("{T1}")?.label, c("{T1}")?.value, c("{T2}")?.label, c("{T2}")?.value]).toEqual(["Sales", "selected", "Items", ""]);
+    expect([c("TC")?.label, c("TC")?.rest]).toEqual(["Items", '"Items"  2 rows, 2 columns: Item VBAP-POSNR | Material VBAP-MATNR; columns: Item | Material']);
+    expect([c("Save")?.label, c("Orders")?.label]).toEqual(["Save", "Orders: List of sales orders"]);
+    expect(p.transaction).toBe("VA01");
+    expect(p.controls.filter((x) => x.type === "node")).toEqual([]);
+    // The head of a screen, and a tab line of the scripting view.
+    t0 = performance.now();
+    parseScreen(`TRANSACTION   PROGRAM ${"  PROGRAM a".repeat(n / 10)}`);
+    parseScreen(`TRANSACTION   PROGRAM   SCREEN   SYSTEM ${"  SCREEN   SYSTEM a".repeat(n / 20)}`);
+    parseScreen(`TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101\nWINDOW wnd[0]  "x"\nwnd[0]/usr/tabsT/tabpA  tab  A${"\t".repeat(n)}x`);
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(parseScreen('TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)\nWINDOW wnd[0]  "x"\nwnd[0]/usr/tabsT/tabpA  tab  Sales (selected) ').controls.find((x) => x.type === "tab")).toMatchObject({ label: "Sales", value: "selected" });
+  });
+
   test("an Information popup on the DIAG view is passed with its Enter key; a question stops", () => {
     const head = 'TRANSACTION ZA03  PROGRAM SAPLSPO1  SCREEN 100  SYSTEM XYZ (100)  USER T  MODE 0\nWINDOW 0  "Display Order"  area 20x100\nWINDOW 1 popup  "Information"  SAPLSPO1 0100  area 6x50';
     const info = detour(parseScreen(`${head}\nkeys: Cancel (F12)\ntoolbar: Continue (Enter)\nr1  Order is blocked`));

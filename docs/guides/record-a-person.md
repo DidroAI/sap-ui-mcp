@@ -1,0 +1,142 @@
+---
+title: "Record a person doing a transaction in Web GUI"
+description: "Do a transaction by hand in Web GUI while sap-ui-automation records it, then replay the file as a test with no model."
+---
+
+# Record a person
+
+You do a transaction by hand, as you always do. The server records each
+step you take and writes the same `.saptest.json` file an agent's
+recording gives. You then replay it, export it or tidy it as any
+[recording](record-replay.md).
+
+This works in **Web GUI** (SAP GUI for HTML) only for now. Fiori and SAP GUI
+for Windows say "not yet".
+
+## Start and stop
+
+You or the agent can start the recording, and either can stop it. You,
+from the CLI, in the folder where you work:
+
+```sh
+sap-ui-automation record start --person "VA03 by hand"
+# now work in the Web GUI tab: /nVA03, the order, Enter, a tab, Back ...
+sap-ui-automation record stop
+```
+
+The agent, from an MCP client, calls:
+
+```json
+{"op": "watch", "name": "VA03 by hand"}
+```
+
+on `sap_record`, and `{"op": "stop"}` when you are done (or runs the same
+`record start --person` and `record stop` through the CLI). The recording
+runs on the active Web GUI session (`--session <ref>` or `"session"` for
+another).
+
+Start with `/n<transaction>` in the command field, so the replay starts
+clean. Stop the recording before you replay: while it runs, it also
+records what a replay in another process sends to that tab.
+
+The agent may look at the screen while you work: your steps are still
+recorded. What the agent does on that session through this server is
+recorded as the agent's step, not as yours, also a value it typed that
+Web GUI sends with your next step. A look at one table or grid
+(`sap_look` with `id`) may scroll it: it counts as the agent acting, so
+what is sent meanwhile is not recorded as yours.
+
+The CLI's background process holds the recording. It does not stop on
+idle while a recording runs. If the server ends while the recording is on
+(the MCP client quits, the daemon is stopped), the file is closed and
+marked `"incomplete": true`. The steps until then are all in it.
+
+## What is recorded
+
+The server reads what the Web GUI page sends SAP at each step (one small
+JSON request per round trip, with SAP's control ids). It adds nothing to
+the page and reads no keystrokes. Each request becomes steps: the values
+you typed, then what sent them (Enter, a button, a key, a tab). The screen
+before and after each step is read as for an agent's step.
+
+| What you do | Step |
+| --- | --- |
+| a command in the command field | `okcode` |
+| a value typed into a field | `set` |
+| Enter, F3, F8, Escape ... | `key` |
+| a button | `press` |
+| a tab, a radio button | `select` |
+| a checkbox | `check` |
+| a dropdown entry | `combo` |
+| F4 on a field | `f4` |
+| a tree node, selected or double-clicked | `tree` |
+| a button of a grid's own toolbar | `toolbar` |
+
+Each step is marked `"observed": true`.
+
+Something the server cannot map yet (a grid's context menu, for example)
+is kept as a step with `unmapped` and a note. A replay stops there and says
+so: do that part by hand, then go on with `"from"`. An export refuses such
+a recording: the exported test would skip the step.
+
+### Values SAP filled in
+
+On a transaction's first screen SAP often fills in a value from its
+memory, such as the last order in VA03. If you leave it as it is, Web GUI
+does not send it. The recording then adds a `set` step marked
+`"prefilled": true`, so the replay does not depend on what SAP remembers
+on another session.
+
+### Passwords
+
+A value typed into a password field, or a field whose name looks secret,
+is never written. The step types a variable with no value, `${password}`,
+and the replay asks for it:
+
+```sh
+sap-ui-automation replay va03-by-hand.saptest.json --var password=...
+```
+
+Where SAP repeats the value (the status bar, the screen a trace keeps),
+the file has `***` in its place, and a trace keeps no screenshot of a
+screen that shows it.
+
+The replay shows the value as `***`: in its answer, `--json` and the
+JUnit report. A value shorter than 3 characters is `***` as the variable
+but is not looked for in other text, as in the ledger. Replaying several
+files in a row, each gets the real value.
+
+An export reads the value from `SAP_VAR_<NAME>` (`/password:` for VBS)
+and stops when it is not given. Cloud ALM and Gherkin write that it must
+be given.
+
+Other typed values are written as typed, as in any recording.
+
+## The guard
+
+The guard cannot stop your own click: with `SAP_WRITE=off`, your Save is
+"the agent prepares, you save". Each step is still rated on the screen
+before it, as advice in `risk`. A step rated `commit` that SAP answered
+with a success message is marked `"wrote": "observed"`.
+
+A replay decides every step live, as always: with `SAP_WRITE=off`, a step
+that may write is refused at replay, whoever recorded it.
+
+The [ledger](../concepts/safety.md#the-ledger) lists your steps with
+`via: "person"`.
+
+## Replay
+
+```sh
+SAP_WRITE=off sap-ui-automation replay va03-by-hand.saptest.json
+```
+
+or `sap_replay {"name": "VA03 by hand"}`. Add checks with
+[tidy](record-replay.md#tidy-code-from-a-recording) or by editing the
+file: a person recording has none of its own.
+
+Checked live on 2026-12-06, in a browser the server attached to
+(`SAP_CHROME_CDP`), on SAP ECC and S/4HANA Web GUI: VA03 done by
+keyboard and mouse (the order typed, or left as SAP filled it in), a tab,
+Back; F4 and Escape; a checkbox; replayed with `SAP_WRITE=off`, all steps
+passed.

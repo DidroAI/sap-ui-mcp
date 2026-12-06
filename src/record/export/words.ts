@@ -15,6 +15,22 @@ export function keyName(k: unknown): string {
 
 const lastSegment = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 
+/**
+ * Refuses a recording with a step a person did that maps to no action (`unmapped`): an export would skip it
+ * and run another flow without a word. A replay stops at it the same way.
+ */
+export function refuseUnmapped(test: SapTest): void {
+  const i = test.steps.findIndex((s) => s.unmapped && !s.action);
+  if (i < 0) return;
+  throw new Error(`step ${i + 1} was recorded from what Web GUI sent (${test.steps[i]?.unmapped}), which no export can write: the exported test would skip it. Record the transaction again without that step, or let the agent do that part with sap_act while the recording runs`);
+}
+
+/** The environment variable an exported test reads a variable from: SAP_VAR_<NAME>. */
+export const envName = (k: string) => `SAP_VAR_${k.toUpperCase()}`;
+
+/** What an export that only describes the test writes for a secret's value: it is never in the recording. */
+export const SECRET_VALUE = "(secret: never recorded, give it when you run the test)";
+
 /** `"Standard Order" (VBAK-VBELN)`: the label a tester sees, and the field name a consultant looks for. */
 export function controlName(s: Step): string {
   const id = String(s.target?.id ?? s.action?.id ?? "");
