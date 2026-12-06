@@ -515,9 +515,21 @@ const SAFE_RE = [
  * UI5 hyphenate long labels with soft hyphens. Taken out before any word is matched, on every surface.
  */
 const INVISIBLE = /[\p{Cf}\u034F]/gu;
-/** A text without the characters that show nothing (INVISIBLE): "Sa\u00ADve" -> "Save". */
-export const visible = (s: string | undefined): string => (s ?? "").replace(INVISIBLE, "");
-const spaced = (s: string | undefined) => visible(s).normalize("NFC").replace(/\s+/g, " ").trim();
+/**
+ * A text as the word tables read it: without the characters that show nothing (INVISIBLE), and with fullwidth
+ * and compatibility letters folded (NFKC): "Sa\u00ADve" and "Ｓａｖｅ" are "Save", "ﬁ" is "fi". A fullwidth or
+ * ligature letter shows as the letter and splits no word for the reader, only for a regex.
+ */
+export const visible = (s: string | undefined): string => (s ?? "").replace(INVISIBLE, "").normalize("NFKC").replace(INVISIBLE, "");
+const spaced = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
+
+/** Every string of a value read as `visible` reads it (arrays and plain objects copied): for a surface's facts before it judges them. */
+export function folded<T>(v: T): T {
+  if (typeof v === "string") return visible(v) as T;
+  if (Array.isArray(v)) return v.map(folded) as T;
+  if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, folded(x)])) as T;
+  return v;
+}
 /** An "&" before a letter or a digit marks a mnemonic in SAP's menus ("S&ave", "Log &Off"); "&&" is a written "&". */
 const MNEMONIC = /&&|&(?=[\p{L}\p{N}])/gu;
 

@@ -280,6 +280,8 @@ change the tools or the view format.
   write). F8 with no button is trusted only on a selection screen: DIAG
   showed functions on F8 that SAP GUI and Web GUI do not show (SE14's Mass
   Processing, SM59's Create). DIAG: an F8 the screen does not have runs nothing.
+- Guard: fullwidth and compatibility letters ("Ｓａｖｅ", "ﬁ") are folded
+  before words are matched, on every surface; "Ｐｏｓｔ" was no commit word.
 - Network reader: a `set` whose text cursor never came to the field typed
   nothing, yet the view showed the value as `(typed, …)` and agents sent
   Enter for it. A value is now kept as typed only once every input of its

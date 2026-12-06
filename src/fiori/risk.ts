@@ -38,7 +38,7 @@
  */
 import { decodeRounds } from "../core/guard.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, commitWord, discardsInput, endsLogon, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
+import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -702,7 +702,10 @@ export function noControl(id: string): ActionError {
  * One action, from the facts of its control (undefined when the id is not on
  * the screen: the action fails here with "No control", before any risk is judged).
  */
-export function assessAction(action: Action, facts: ControlFacts | undefined, ctx: KeyContext = {}): Assessment {
+export function assessAction(action: Action, rawFacts: ControlFacts | undefined, rawCtx: KeyContext = {}): Assessment {
+  // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (core/words.ts visible).
+  const facts = folded(rawFacts);
+  const ctx = folded(rawCtx);
   const d = action.do === "fill" ? "set" : action.do === "double" ? "dblclick" : action.do;
   if (d === "scroll" || d === "f4") return { risk: "read", reason: d === "f4" ? "value help" : "scroll" };
   if (d === "key") {

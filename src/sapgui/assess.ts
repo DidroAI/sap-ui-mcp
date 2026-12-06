@@ -30,7 +30,7 @@
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actsIn, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, withoutShortcut } from "../core/safe-text.js";
-import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
@@ -56,7 +56,8 @@ const INERT_TYPES = new Set([
 ]);
 const BUTTON_TYPES = new Set(["GuiButton"]);
 
-const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+/** One space, and read as the word tables read it (core/words.ts visible: no invisible characters, fullwidth letters folded). */
+const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
 /** A search button's label without its key ("Start   (F8)") and without "Start" alone, which there only starts the search. */
 const searchLabel = (s: string | undefined) => clean(s).replace(/\([^()]*\)\s*$/, "").trim().replace(/^start$/i, "");
 const shown = (c: Control) => [c.text, c.tip].map(clean).find(Boolean) ?? c.id;
@@ -362,7 +363,7 @@ function assessEntry(screen: Screen, entry: string, id: string, label: string, q
   if (safe === true) return { risk: "navigate", reason: named };
   if (safe) return outweighed(named, safe);
   if (ALV_VIEW_ENTRIES[id]?.test(entry)) return { risk: "navigate", reason: `${named} changes only what the list shows` };
-  if (query && !actWord(entry) && !EDITS_RE.test(entry)) return { risk: "navigate", reason: `${named} chooses a stored query to show` };
+  if (query && !actWord(entry) && !EDITS_RE.test(clean(entry))) return { risk: "navigate", reason: `${named} chooses a stored query to show` };
   return notSafe(`${named} {${id}}`);
 }
 

@@ -29,7 +29,7 @@
 import { menuSid, resolveId } from "../core/ids.js";
 import { namesF2, namesF8, SELECTION_SCREEN_ID } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -979,7 +979,10 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
  * `ctx` holds the logon language and the focused control; without a language
  * no text is trusted to be safe.
  */
-export function assessAction(action: Action, view: string, menus: MenuEntry[], ctx: AssessContext = {}): Assessment {
+export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
+  // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (core/words.ts visible).
+  const view = visible(rawView);
+  const menus = rawMenus.map((m) => ({ ...m, text: visible(m.text) }));
   const windows = parseView(view);
   const scene: Scene = { windows, menus, program: programOf(view), transaction: /^TRANSACTION (\S+)/.exec(view)?.[1] ?? "", dynpro:/  SCREEN (\S+)/.exec(view.split("\n", 1)[0] ?? "")?.[1] ?? "" };
   const id = String(action.id ?? "");
