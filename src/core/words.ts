@@ -485,8 +485,18 @@ function cancelsDocument(t: string): boolean {
  * stands before them in a compound ("Positionsübersicht", "Ausgabevorschau").
  */
 const SAFE_COMPOUND_ENDS_DE = ["übersicht", "anzeige", "vorschau", "information", "informationen", "historie", "dokumentation", "hilfe"];
+/**
+ * "No" answers a popup only as the whole label, but for its key ("No (F8)", "No (Ctrl+F8)"), punctuation, and
+ * a tail that only declines: "No to All", "No, do not save", "No guardar". In any other text it is a prefix or
+ * a number ("Non-Validating Action", "Doc. No. Ranges", "No. of Items"), which says nothing safe. A tail of a
+ * save word alone ("No, save") is a commit to commitWord, which safeMeaning asks first.
+ */
+const NO_KEY = "\\s*[([]\\s*(?:(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\\s*\\+\\s*)*(?:f\\d{1,2}|esc|escape)\\s*[)\\]]";
+const SAVE_WORDS = Object.values(COMMIT_WORDS.find((r) => r.means === "save")?.words ?? {}).flat();
+const NO_TAIL = `(?:\\s*[,:–-]\\s*|\\s+)(?:to\\s+all|(?:(?:do\\s+not|don['’]?t|not|nicht|ne\\s+pas)\\s+)?(?:${SAVE_WORDS.map(escapeRe).join("|")}))`;
+const answerOnly = (words: string[]) => new RegExp(`^(${words.map(escapeRe).join("|")})(?:${NO_TAIL})?(?:${NO_KEY})?[\\s.!?:,…]*$`, "iu");
 const SAFE_RE = [
-  ...SAFE_WORDS.map((row) => ({ means: row.means, re: wholeWords(Object.values(row.words).flat()) })),
+  ...SAFE_WORDS.map((row) => ({ means: row.means, re: row.means === "no" ? answerOnly(Object.values(row.words).flat()) : wholeWords(Object.values(row.words).flat()) })),
   { means: "show information", re: new RegExp(`(?<![\\p{L}\\p{N}])\\p{L}+(${SAFE_COMPOUND_ENDS_DE.join("|")})(?![\\p{L}\\p{N}])`, "iu") },
 ];
 
