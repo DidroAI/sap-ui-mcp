@@ -339,8 +339,9 @@ sap-ui-automation import Script1.vbs --name "VA03 display order"
 ```
 
 It writes `Script1.saptest.json`, with `recorded.actor` `"person"`.
-Replay it as any other test: through the guard, so under `SAP_WRITE=off`
-a step that may write is refused.
+Replay it as any other test, in SAP GUI or in Web GUI (the two name
+controls alike): through the guard, so under `SAP_WRITE=off` a step that
+may write is refused.
 
 | Script line | Action |
 | --- | --- |
