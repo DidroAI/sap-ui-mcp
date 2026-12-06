@@ -119,3 +119,26 @@ export function closedByMessage(view: string): string | undefined {
     ? `the status bar shows the warning "${s.text}", and SAP keeps fields closed until a warning is answered: Enter ({"do":"key","key":0}) accepts it, then set the field.`
     : `the status bar shows the error "${s.text}", and SAP keeps fields closed until an error is corrected: correct the field it is about (marked "cursor here"), then Enter.`;
 }
+
+/** A button whose press may well end in a question about cancelling or leaving. */
+const LEAVING = /cancel|exit|back|close|quit|leave|abbrech|beend|zurück|verlass|schließ/i;
+/** A question SAP asks before it throws input away (Cancel's own question). */
+const CANCEL_QUESTION = /\b(cancel|exit|quit|leave|abbrechen|beenden|verlassen)\b/i;
+
+/**
+ * After a press of `id` (not Cancel, Exit or Back), a new popup in front that
+ * asks about cancelling or leaving: SAP took the press as Cancel. Says so,
+ * for the answer to give instead of "pressed"; undefined otherwise.
+ */
+export function cancelAsked(before: string, after: string, id: string): string | undefined {
+  const line = before.split("\n").find((l) => l.startsWith(`${id}  `));
+  const label = line?.split("  ").slice(2).join("  ").trim() ?? "";
+  if (!label || LEAVING.test(label)) return undefined;
+  const now = topPopup(after);
+  if (!now || (topPopup(before)?.n ?? 0) >= now.n) return undefined;
+  // A text line of the popup: indented (an HTML viewer's text), or a label's text after its id and type.
+  const text = (l: string) => (/^\s/.test(l) ? l.trim() : l.split("  ").slice(2).join("  ").trim());
+  const question = now.lines.map(text).find((l) => /\?$/.test(l) && CANCEL_QUESTION.test(l));
+  if (!question && !CANCEL_QUESTION.test(now.title)) return undefined;
+  return `${id} "${label}" was clicked, but SAP did not do what it says: it asks${question ? ` "${question}"` : ""} in ${popupName(after, now)}, the question Cancel asks. Answer No to return to the input, look, then press ${id} again.`;
+}
