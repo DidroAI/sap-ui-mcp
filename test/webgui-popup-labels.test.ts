@@ -1,0 +1,133 @@
+/**
+ * A popup's fields are named from the popup, never from the window behind it.
+ *
+ * S/4HANA's SE38, Create, Save: the popup "Create Object Directory Entry"
+ * stands over SE38's initial screen. Its labels name no field (an S/4HANA
+ * label's SID is lbl*NAME), so a field without a name of its own was named by
+ * the radio button left of it on its row: the radio button of wnd[0] under
+ * the popup ("Package" read as "Text elements"). Synthetic page, made-up ids.
+ * The browser part needs a Chrome:
+ *
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui-popup-labels.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { BrowserContext, Page } from "playwright-core";
+import type { Action } from "../src/core/types.js";
+import { assessAction, parseView } from "../src/webgui/assess.js";
+import { webguiLookInFrame } from "../src/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
+
+const exe = process.env.SAP_TEST_CHROME;
+const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
+const radio = (name: string, text: string, top: number) =>
+  `<span ct="R_standards" class="lsRadioButton--unchecked" style="position:absolute;top:${top}px;left:20px;width:380px;height:20px" lsdata="{4:'${text.replace(/ /g, "\\x20")}',13:${sid(`wnd[0]/usr/rad${name}`, "GuiRadioButton")}}"><input type="checkbox"><span>${text}</span></span>`;
+/** A popup row: S/4HANA's label (key 1 its text, no field named), then the field 10 px right of it. */
+const row = (name: string, label: string, value: string, top: number, tip = label) =>
+  `<span ct="L" style="position:absolute;top:${top}px;left:10px;width:120px;height:20px" lsdata="{0:'L-${name}',1:'${label.replace(/ /g, "\\x20")}',15:${sid(`wnd[1]/usr/lbl*ZOBJ-${name}`, "GuiLabel", 1)}}">${label}</span>
+<input id="F-${name}" style="position:absolute;top:${top}px;left:140px;width:150px;height:20px" value="${value}" title="${tip}" lsdata="{0:'x',20:${sid(`wnd[1]/usr/ctxtZOBJ-${name}`, "GuiCTextField", 1)}}">`;
+
+const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body style="margin:0">
+<div id="cuaheader" lsdata="{1:'Synthetic\\x20Editor'}">Synthetic Editor</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+${radio("ZF-SOURCE", "Source Code", 200)}
+${radio("ZF-TEXT", "Text elements", 260)}
+${radio("ZF-DOCU", "Documentation", 290)}
+<div ct="PW" id="P1" style="position:absolute;z-index:6;top:190px;left:290px;width:420px;height:200px;background:#fff" lsdata="{0:'x',13:${sid("wnd[1]", "GuiModalWindow", 1)}}"><span class="urPWTitleText" id="P1-ttltxt">Create Synthetic Directory Entry</span>
+<div style="position:absolute;top:0;left:0">
+<input style="position:absolute;top:10px;left:140px;width:150px;height:20px" value="R3TR" title="Object" lsdata="{0:'x',20:${sid("wnd[1]/usr/ctxtZOBJ-PGMID", "GuiCTextField", 1)}}">
+${row("DEVCLASS", "Package", "", 70)}
+${row("AUTHOR", "Person Responsible", "SOMEONE", 100, "Person Responsible for an Object")}
+<span ct="L" style="position:absolute;top:130px;left:10px;width:80px;height:20px" lsdata="{0:'L-LANG',1:'Language',15:${sid("wnd[1]/usr/lbl*ZOBJ-LANG", "GuiLabel", 1)}}">Language</span>
+<span ct="L" style="position:absolute;top:130px;left:300px;width:60px;height:20px" lsdata="{3:'English',15:${sid("wnd[1]/usr/txtZOBJ-LANG_TEXT", "GuiLabel", 1)}}">English</span>
+<input style="position:absolute;top:130px;left:140px;width:40px;height:20px" value="EN" lsdata="{0:'x',20:${sid("wnd[1]/usr/ctxtZOBJ-LANG", "GuiCTextField", 1)}}">
+</div>
+<div title="Save (Enter)" style="position:absolute;top:170px;left:10px" lsdata="{0:'Save',28:${sid("wnd[1]/tbar[0]/btn[0]", "GuiButton", 1)}}">Save</div>
+<div title="Local Object (F7)" style="position:absolute;top:170px;left:80px" lsdata="{0:'Local\\x20Object',28:${sid("wnd[1]/tbar[0]/btn[7]", "GuiButton", 1)}}">Local Object</div>
+<div title="Cancel (Escape)" style="position:absolute;top:170px;left:200px" lsdata="{0:'Cancel',28:${sid("wnd[1]/tbar[0]/btn[12]", "GuiButton", 1)}}">Cancel</div>
+</div>
+</body></html>`;
+
+describe.skipIf(!exe)("a popup's labels, in a browser", () => {
+  let context: BrowserContext;
+  let page: Page;
+  beforeAll(async () => {
+    ({ context, page } = await openTestPage({ viewport: { width: 1000, height: 600 } }));
+    fastWebGuiFrame(page.mainFrame());
+  });
+  afterAll(async () => {
+    await context?.close();
+  });
+
+  test("a popup field is named by its own label, not by a radio button of the window behind", async () => {
+    await page.setContent(PAGE);
+    const v = ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
+    const at = (id: string) => v.find((l) => l.startsWith(`wnd[1]/usr/${id}  `));
+    expect(at("ctxtZOBJ-PGMID")).toBe('wnd[1]/usr/ctxtZOBJ-PGMID  field  Object = "R3TR"  (edit)');
+    expect(at("ctxtZOBJ-DEVCLASS")).toBe('wnd[1]/usr/ctxtZOBJ-DEVCLASS  field  Package = ""  (edit)');
+    expect(at("ctxtZOBJ-AUTHOR")).toBe('wnd[1]/usr/ctxtZOBJ-AUTHOR  field  Person Responsible = "SOMEONE"  (edit)');
+    // Named by its label (lbl*NAME) with no tooltip: the text before it is its value's description.
+    expect(at("ctxtZOBJ-LANG")).toBe('wnd[1]/usr/ctxtZOBJ-LANG  field  Language = "EN"  (edit)');
+    expect(at("txtZOBJ-LANG_TEXT")).toBe("wnd[1]/usr/txtZOBJ-LANG_TEXT  label  English");
+    // The label went into its field's line; no text of wnd[0] is in wnd[1].
+    expect(v.some((l) => /^wnd\[1\]\/usr\/lbl\*ZOBJ-(DEVCLASS|AUTHOR) /.test(l))).toBe(false);
+    const popup = parseView(v.join("\n")).find((w) => w.number === 1);
+    expect(popup?.controls.some((c) => /Source Code|Text elements|Documentation/.test(c.text))).toBe(false);
+    // The radio buttons behind keep their own lines in wnd[0].
+    expect(v).toContain("wnd[0]/usr/radZF-TEXT  radio  [ ] Text elements");
+  });
+
+  test("a field of the window behind is still named by the radio button before it", async () => {
+    await page.setContent(`${PAGE.replace(/<div ct="PW"[\s\S]*<\/div>\n<\/body>/, "</body>")}`.replace(
+      "</body>",
+      `<input style="position:absolute;top:260px;left:420px;width:100px" value="" title="Some field" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZF-VAR", "GuiCTextField")}}"></body>`,
+    ));
+    const v = ((await webguiLookInFrame(page.mainFrame(), false)) ?? "").split("\n");
+    expect(v).toContain('wnd[0]/usr/ctxtZF-VAR  field  Text elements = ""  (edit)');
+  });
+});
+
+// The guard reads the same popup as the reader showed it before the fix (fields named by wnd[0]'s radio
+// buttons, the labels on lines of their own) and after: its verdicts do not depend on those names.
+const HEAD = [
+  "TRANSACTION ZSE38  PROGRAM ZPROG  SCREEN 0100  SYSTEM XYZ (100) host",
+  'WINDOW wnd[0]  "Synthetic Editor"',
+  "wnd[0]/tbar[0]/okcd  command-field",
+  "wnd[0]/usr/radZF-SOURCE  radio  [x] Source Code  (read-only)",
+  "wnd[0]/usr/radZF-TEXT  radio  [ ] Text elements  (read-only)",
+  "wnd[0]/usr/radZF-DOCU  radio  [ ] Documentation  (read-only)",
+  'WINDOW wnd[1]  "Create Synthetic Directory Entry"',
+];
+const TAIL = ["wnd[1]/tbar[0]/btn[0]  button  Save (Enter)", "wnd[1]/tbar[0]/btn[7]  button  Local Object (F7)", "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)"];
+const BEFORE = [
+  ...HEAD,
+  "wnd[1]/usr/lbl*ZOBJ-DEVCLASS  label  Package",
+  'wnd[1]/usr/ctxtZOBJ-DEVCLASS  field  Text elements = ""  (edit)',
+  "wnd[1]/usr/lbl*ZOBJ-AUTHOR  label  Person Responsible",
+  'wnd[1]/usr/ctxtZOBJ-AUTHOR  field  Documentation = "SOMEONE"  (edit)',
+  ...TAIL,
+].join("\n");
+const AFTER = [
+  ...HEAD,
+  'wnd[1]/usr/ctxtZOBJ-DEVCLASS  field  Package = ""  (edit)',
+  'wnd[1]/usr/ctxtZOBJ-AUTHOR  field  Person Responsible = "SOMEONE"  (edit)',
+  ...TAIL,
+].join("\n");
+
+describe("the guard on the directory entry popup, before and after the labels fix", () => {
+  const cases: [string, Action, string][] = [
+    ["Package filled", { do: "set", id: "ctxtZOBJ-DEVCLASS", value: "ZLOCAL" }, "navigate"],
+    ["Person Responsible filled", { do: "set", id: "wnd[1]/usr/ctxtZOBJ-AUTHOR", value: "X" }, "navigate"],
+    ["Save", { do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, "commit"],
+    ["Local Object", { do: "press", id: "wnd[1]/tbar[0]/btn[7]" }, "commit"],
+    ["F7", { do: "key", key: "F7" }, "commit"],
+    ["Enter", { do: "key", key: "Enter" }, "commit"],
+    ["Cancel", { do: "press", id: "wnd[1]/tbar[0]/btn[12]" }, "navigate"],
+  ];
+  for (const [name, action, want] of cases)
+    test(name, () => {
+      const before = assessAction(action, BEFORE, [], { language: "EN" }).risk;
+      const after = assessAction(action, AFTER, [], { language: "EN" }).risk;
+      expect([name, before, after]).toEqual([name, want, want]);
+    });
+});
+

@@ -208,26 +208,31 @@ export function extractLook(limits: {
   // Radio buttons: a field with no label of its own to the right of one is named by its text
   // (SM30: "( ) Variant [______]", whose field's tooltip is "extended table maintenance: Name of a selection variant").
   // A checkbox's text names the box, not a field after it ("[ ] Test run" then "Posting date").
+  // Only one of the field's own window: a popup stands over the screen behind it, whose radio buttons may
+  // sit on a popup field's row.
   const selectors = Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiRadioButton'\"]"))
     .filter((x) => x.tagName !== "INPUT" && !/\[\d+,\d+\]$/.test(info(x).sid) && visible(x))
     .map((x) => {
       const xls = x.getAttribute("data-ls") ?? "";
-      return { r: x.getBoundingClientRect(), text: prop(xls, 4) || norm((x as HTMLElement).innerText) || prop(xls, 5) };
+      return { r: x.getBoundingClientRect(), modal: info(x).modal, text: prop(xls, 4) || norm((x as HTMLElement).innerText) || prop(xls, 5) };
     })
     .filter((x) => x.text);
-  /** The text of the radio button right before a field on its row, if one is there. */
+  /** The text of the radio button of the field's window right before it on its row, if one is there. */
   const besideName = (el: Element) => {
     const f = el.getBoundingClientRect();
+    const modal = info(el).modal;
     let best: { gap: number; text: string } | undefined;
     for (const x of selectors) {
+      if (x.modal !== modal) continue;
       const gap = f.left - x.r.right;
       const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
       if (sameRow && gap >= -1 && gap < 160 && (!best || gap < best.gap)) best = { gap, text: x.text };
     }
     return best?.text ?? "";
   };
-  /** The name of a field: its label, else the label of its SAP name, else "". */
-  const nameOf = (el: Element, sid: string) => labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? "";
+  /** The name of a field: its label, else the label of its SAP name (S/4HANA writes some as lbl*NAME), else "". */
+  const nameOf = (el: Element, sid: string) =>
+    labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl*$1")) ?? "";
 
   // SAP's message popup (a message shown in a window of its own): an icon label says its type, and the
   // text is cut over the labels MESSTXT1, MESSTXT2... The view gives it as the status bar's message is
