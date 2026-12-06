@@ -295,7 +295,9 @@ export const LEDGER_HELP = `  sap-ui-automation ledger [--day YYYY-MM-DD] [--jso
 /** One entry as a line a person reads. */
 export function ledgerLine(e: LedgerEntry): string {
   const a = e.action;
-  const what = [a.do, a.id, a.key, a.value !== undefined ? JSON.stringify(a.value) : undefined, a.app]
+  // A table cell is its column (or id) and row: "set ctxtRV45A-MABNR row 0", not the whole column.
+  const cell = [a.row !== undefined ? `row ${String(a.row)}` : undefined, a.col !== undefined ? `col ${String(a.col)}` : undefined].filter(Boolean).join(" ");
+  const what = [a.do, a.id, cell, a.key, a.value !== undefined ? JSON.stringify(a.value) : undefined, a.app]
     .filter((x) => x !== undefined && x !== "")
     .map(String)
     .join(" ");
