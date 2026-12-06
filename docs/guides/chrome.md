@@ -192,8 +192,9 @@ server works in a tab, Chrome shows
 there stops the sharing until you click **Share again** in the side panel.
 
 In a Web GUI tab, **Start recording** in the side panel records what you
-do by hand, until **Stop recording**: see
-[Record a person](record-a-person.md#from-the-chrome-extension).
+do by hand; your agent can start a recording too. **REC** on the toolbar
+icon shows it while it runs, and **Stop recording** ends it at any time:
+see [Record a person](record-a-person.md#from-the-chrome-extension).
 
 ![The SAP UI MCP Chrome extension side panel showing live actions and the read-only guard](/assets/side-panel.png)
 `npx -y sap-ui-automation extension uninstall` removes the helper, the

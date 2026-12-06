@@ -107,6 +107,9 @@ export interface RecordingState {
   session?: string;
 }
 
+/** The requests from the extension this relay answers, said in `hello`: an extension asks an older relay for none. */
+const PANEL_REQUESTS = ["record"];
+
 /** A logon waits for SAP's logon page, then for SAP's answer. */
 const LOGON_TIMEOUT_MS = 150_000;
 
@@ -369,7 +372,7 @@ export class ExtensionRelay {
     const timer = setTimeout(() => {
       if (!authed) ws.close(4000, "no auth");
     }, this.authTimeoutMs);
-    ws.send(JSON.stringify({ type: "hello", v: 1, nonce: nS, server: "sap-ui-automation", version: this.version }));
+    ws.send(JSON.stringify({ type: "hello", v: 1, nonce: nS, server: "sap-ui-automation", version: this.version, requests: PANEL_REQUESTS }));
     ws.on("message", (bytes: Buffer, isBinary: boolean) => {
       if (authed) {
         // After `welcome` only encrypted binary frames: anything else is a process in the middle, or a bug.

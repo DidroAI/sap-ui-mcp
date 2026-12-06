@@ -38,7 +38,7 @@ UTF-8 bytes of the normalized code.
 
 Handshake (JSON text frames), mutual, the code itself never crosses the wire:
 
-1. Relay → ext: `{"type":"hello","v":1,"nonce":"<b64 16 bytes>","server":"sap-ui-automation","version":"0.1.0"}`
+1. Relay → ext: `{"type":"hello","v":1,"nonce":"<b64 16 bytes>","server":"sap-ui-automation","version":"0.1.0","requests":["record"]}`. `requests`: the requests from the extension this relay answers (see Requests from the extension); an older relay sends none
 2. Ext → relay: `{"type":"auth","nonce":"<b64 16 bytes>","mac":"<b64 HMAC-SHA256(key, 'sap-gui-ext|' + nS + '|' + nE)>","extensionVersion":"0.1.0","userAgent":"<navigator.userAgent>"}`
 3. Relay → ext, mac good: `{"type":"welcome","mac":"<b64 HMAC-SHA256(key, 'sap-gui-srv|' + nS + '|' + nE)>"}`.
    The extension checks this mac before it executes anything; a bad mac closes
@@ -120,8 +120,10 @@ The side panel can ask the server for something. Such a request carries
 cannot be taken for an answer to one of the relay's requests. The relay
 answers each with `{"type":"reply","rid","result":{...}}` or
 `{"type":"reply","rid","error":{"message"}}`. An unknown `op` gets an
-`error`. An older relay ignores the request: the extension gives up after
-90 s and says the agent did not answer.
+`error`. The extension sends only the `op`s the relay listed in its
+hello's `requests`: an older relay lists none (it would ignore the
+request), so the panel's Start is off and says to update
+sap-ui-automation. A request still without a reply after 90 s fails.
 
 | Ext → relay | Result |
 |---|---|
@@ -130,6 +132,9 @@ answers each with `{"type":"reply","rid","result":{...}}` or
 
 ### Recording
 
+- A person recording starts when the user presses **Start** in the panel,
+  or when the agent starts one (`sap_record watch`); both show the same
+  `recording` note and **REC**, and Stop ends either at any time.
 - **Start** works on a tab the extension shares (the relay asks the
   extension for its tabs when it does not know it), in Web GUI only. A
   Fiori tab gets "Not yet: recording works in Web GUI only." A tab that

@@ -25,7 +25,7 @@ import {
   siteUrls,
   webPattern,
 } from "./policy.js";
-import { RECORDING_OFF, recordingOf } from "./record.js";
+import { RECORDING_OFF, SERVER_TOO_OLD, recordingOf } from "./record.js";
 
 const NATIVE_HOST = "ai.didro.sap_ui_automation";
 const PORT_FIRST = 47823;
@@ -873,6 +873,7 @@ function tryPort(port, code) {
     let stage = "open";
     let nS;
     let nE;
+    let requests = []; // the requests the server answers, from its hello
     let done = false;
     const pending = []; // frames that arrive while the welcome mac is checked and the keys imported
     let timer = setTimeout(() => finish({ ok: false, reason: "not_found" }), OPEN_TIMEOUT_MS);
@@ -929,6 +930,7 @@ function tryPort(port, code) {
         }
         stage = "auth";
         nS = m.nonce;
+        requests = Array.isArray(m.requests) ? m.requests.filter((x) => typeof x === "string").slice(0, 20) : [];
         nE = b64(crypto.getRandomValues(new Uint8Array(16)));
         const mac = await hmacB64(code, `sap-gui-ext|${nS}|${nE}`);
         if (done) return;
@@ -955,7 +957,7 @@ function tryPort(port, code) {
         const c = makeChannel(sock, Promise.resolve(keys));
         sock.onmessage = (e) => c.recv(e.data);
         for (const d of pending.splice(0)) c.recv(d);
-        finish({ ok: true, chan: c });
+        finish({ ok: true, chan: c, requests });
       }
     };
   });
@@ -1007,6 +1009,7 @@ async function adopt(r, port) {
   if (sock.readyState !== WebSocket.OPEN || r.chan.dead) return false;
   ws = sock;
   chan = r.chan;
+  serverRequests = r.requests || [];
   lastHeard = Date.now();
   ws.onclose = (ev) => {
     // The channel closes the socket itself when a frame fails to decrypt.
@@ -1137,9 +1140,13 @@ function showBadge() {
 const SERVER_REQUEST_MS = 90000;
 const serverPending = new Map();
 let nextRid = 0;
+// The requests the connected server answers, from its hello: an older server answers none, and would
+// leave a request without a reply.
+let serverRequests = [];
 
 function serverRequest(op, fields) {
   if (!ws) return Promise.reject(new Error("No agent is connected. Start your agent app, then try again."));
+  if (!serverRequests.includes(op)) return Promise.reject(new Error(SERVER_TOO_OLD));
   const rid = ++nextRid;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -1175,6 +1182,7 @@ async function teardown(sock, state, refused) {
   if (ws !== sock) return;
   ws = null;
   chan = null;
+  serverRequests = [];
   for (const p of serverPending.values()) p.reject(new Error("The agent disconnected."));
   serverPending.clear();
   setRecording(null);
@@ -2127,6 +2135,8 @@ async function panelState(tabId) {
     currentTab,
     recording,
     recordingDisabled: cfg.recordingDisabled,
+    // The server can start and stop a recording from the panel (an older one cannot).
+    serverRecords: !!ws && serverRequests.includes("record"),
     version: EXT_VERSION,
   };
 }

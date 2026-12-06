@@ -15,7 +15,7 @@ runs on your own computer open and work in the SAP systems you register.
 | The content of the shared tabs (pages of your registered SAP systems) | Not stored by the extension | The sap-ui-automation process on this computer, over an encrypted local connection, while you have not stopped sharing |
 | The pairing code | `chrome.storage.local` and a file readable only by you | The extension and the server on this computer |
 | What the agent did in SAP (transaction, field label, value typed, at most 80 characters each) and who the agent is, as the local server reports them | In `chrome.storage.session`, the last 80 steps, until you click Clear or Chrome closes | Shown in the side panel only; sent nowhere |
-| What you do in SAP while you record (user activity): the transaction, the fields you fill in and their values, the buttons and keys you press, the screens before and after | Only while a recording is on: you start one with **Start recording** in the side panel, and your agent can start one too. **REC** on the toolbar icon shows it; **Stop recording** ends it. Only in tabs of your registered systems. Never a password field: a value typed there is not written. Saved by the sap-ui-automation process as a file in your recordings folder on this computer | The sap-ui-automation process on this computer (127.0.0.1). The extension keeps only the recording's name and step count, in `chrome.storage.session`. Nothing leaves your computer |
+| What you do in SAP while you record (user activity): the transaction, the fields you fill in and their values, the buttons and keys you press, the screens before and after | Only while a recording is on: it starts when you press **Start recording** in the side panel or when your agent starts one. **REC** on the toolbar icon shows it while it runs; **Stop recording** ends it at any time. Your organization can turn both off (policy `recordingDisabled`). Only in tabs of your registered systems. Never a password field: a value typed there is not written. Saved by the sap-ui-automation process as a file in your recordings folder on this computer | The sap-ui-automation process on this computer (127.0.0.1). The extension keeps only the recording's name and step count, in `chrome.storage.session`. Nothing leaves your computer |
 | SAP's answer to the last logon (e.g. "password is not correct", at most 300 characters, never the password) | With the system in `chrome.storage.local`, until the next good logon or until you edit the system | Shown in the side panel; the server is told only its kind (`wrong_password`, `user_locked`) |
 | Passwords saved by version 0.2 without the helper | `chrome.storage.local`, in clear | Moved to the keychain and deleted from Chrome as soon as the helper is installed |
 | Which tabs are shared or held back (tab ids) | `chrome.storage.session` (gone when Chrome closes) | Nobody |
@@ -44,12 +44,12 @@ not read by humans.
 ## Your control
 
 - Remove a system in the side panel and its saved password is deleted.
-- Nothing you do is recorded unless a recording is on. You start one with
-  **Start recording**; your agent can start one too. The toolbar icon
-  shows **REC** while a recording is on, whoever started it; **Stop
+- Nothing you do is recorded unless a recording is on. It starts when you
+  press **Start recording**, or when your agent starts one. The toolbar
+  icon shows **REC** while a recording is on, whoever started it; **Stop
   recording** ends it at any time, also under the policy below. Delete a
   recording by deleting its file. Your organization can turn recording
-  off (policy `recordingDisabled`).
+  off for you and your agent alike (policy `recordingDisabled`).
 - **Cancel** on Chrome's "started debugging this browser" bar stops all access by the agent at once, until you click **Share again** in the side panel.
 - `npx -y sap-ui-automation extension uninstall` deletes the helper and every
   password the extension saved; then remove the extension in

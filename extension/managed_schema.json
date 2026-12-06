@@ -18,7 +18,7 @@
     },
     "recordingDisabled": {
       "title": "Turn recording off",
-      "description": "When true, nobody records what the user does in SAP through this extension: the side panel's Start recording button is off and says so, and the local server refuses a person recording in the extension's tabs, also when an agent asks for one (sap_record watch). A recording running when the policy arrives is stopped and saved as it is. Unset or false: the user may record, only after pressing Start.",
+      "description": "When true, nobody records what the user does in SAP through this extension, whether the user or an agent starts it: the side panel's Start recording button is off and says so, and the local server refuses a person recording in the extension's tabs, also when an agent asks for one (sap_record watch). A recording running when the policy arrives is stopped and saved as it is. Unset or false: a recording starts when the user presses Start recording or when the user's local agent starts one (sap_record watch); the toolbar icon shows REC while it runs, and the user can stop it at any time.",
       "type": "boolean"
     },
     "pairingCode": {

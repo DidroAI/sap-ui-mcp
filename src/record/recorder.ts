@@ -439,9 +439,15 @@ export class Recorder {
     this.watcher = watcher;
     const lateWatch = this.refusePerson?.(info);
     if (lateWatch) {
-      // The policy came while the watch started: what was seen is saved, and the recording ends.
+      // The policy came while the watch started: the recording ends. Nothing seen yet: no file is left
+      // under that name, as the refusal says. A step seen already: saved, and the error says where.
       await this.stop().catch(() => {});
-      throw new Error(lateWatch);
+      const n = test?.steps.length ?? 0;
+      if (n === 0) {
+        if (path) await rm(path, { force: true }).catch(() => {});
+        throw new Error(lateWatch);
+      }
+      throw new Error(`${lateWatch.replace(/\s*Nothing was recorded\.$/, "")} The recording stopped; the ${n} step${n === 1 ? "" : "s"} seen before ${n === 1 ? "is" : "are"} saved to ${path}.`);
     }
     return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded. Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
   }

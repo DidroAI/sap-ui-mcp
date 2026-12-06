@@ -19,7 +19,7 @@ The extension is distributed unpacked until the first store release.
   > • nearly 3x faster than computer use
   >
   > • Register each SAP system once: your agent opens it and logs on by itself.
-  > • Press Start recording, do a transaction by hand in Web GUI, press Stop: it becomes a test you can replay. Saved on your computer only; passwords are never recorded.
+  > • Press Start recording (or let your agent start it), do a transaction by hand in Web GUI, press Stop: it becomes a test you can replay. REC shows while it records. Saved on your computer only; passwords are never recorded.
   > • Your password stays in your operating system's keychain. The agent never sees it.
   > • Works with Claude Code, Codex, Cursor and any MCP client, through the open-source sap-ui-automation package (npx -y sap-ui-automation setup --extension).
   >
@@ -74,12 +74,13 @@ local automation (such as Playwright's MCP bridge) follow the same model.
   systems, passed to the local server only), **User activity** (from
   0.4.7: what the user does in a registered SAP system's tab, the fields
   filled in and the buttons and keys pressed, only while a recording is on:
-  the user starts one with Start recording, and the user's local agent
-  can start one too; REC shows on the toolbar icon while it runs, and Stop
-  ends it at any time; never a password field;
+  it starts when the user presses Start recording or when the user's
+  local agent starts one; REC shows on the toolbar icon while it runs, and
+  Stop ends it at any time; never a password field;
   passed to the local server on 127.0.0.1, which writes it to a file in the
-  user's recordings folder. Nothing leaves the device. IT can turn it off
-  with the managed policy `recordingDisabled`).
+  user's recordings folder. Nothing leaves the device. IT can turn it off,
+  for the user and the agent alike, with the managed policy
+  `recordingDisabled`).
 - Certify: not sold; not used or transferred for purposes unrelated to the
   single purpose; not used for creditworthiness or lending.
 

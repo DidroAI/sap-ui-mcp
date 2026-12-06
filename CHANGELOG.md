@@ -39,11 +39,15 @@ change the tools or the view format.
 - Extension 0.4.7: a **Start recording** button in the side panel. In a
   Web GUI tab it starts the same person recording as `sap_record watch`,
   held by the agent's server; **Stop recording** saves it and says where.
-  The panel shows the step count while it records, and the toolbar icon
-  shows **REC**. A Fiori tab says "not yet". The managed policy
-  `recordingDisabled` turns recording off: the panel says so, and the
-  server refuses a person recording in the extension's tabs, also when an
-  agent asks for one. New in the protocol: a request from the extension
+  The agent can start the same recording too (`sap_record watch`). The
+  panel shows the step count while one runs, whoever started it, and the
+  toolbar icon shows **REC**; Stop ends it at any time. A Fiori tab says
+  "not yet", and an agent too old for the button says to update
+  sap-ui-automation (the relay's `hello` now lists the requests it
+  answers). The managed policy `recordingDisabled` turns recording off:
+  the panel says so, and the server refuses a person recording in the
+  extension's tabs, also when an agent asks for one. A policy that comes
+  while a recording starts leaves no empty file behind. New in the protocol: a request from the extension
   (`{"type":"request","op":"record"}`) with its reply, the server's
   `recording` note, and the extension's `settings` note. PRIVACY.md and
   the store text list the new data: what you do in SAP, only while you
