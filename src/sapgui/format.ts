@@ -14,6 +14,7 @@
  * code as {<code>}. A password field never shows its content. The Web GUI
  * reader writes the same format, and core/compact.ts shortens both.
  */
+import { alike } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 
 /** Containers and frames: they hold controls and show nothing themselves. */
@@ -422,8 +423,10 @@ const criterion = (name: string) => /^%_(.+)_%_APP_%-[A-Z_]+$/.exec(name)?.[1] ?
  * - a selection screen's text of another criterion: KSB1's second column (the unit right of "Value TranCurr
  *   [__] to [__]") is not "to". It goes: the field keeps its tooltip, if any.
  * - the label of another field on its row, for a field that takes input: FB70's tax code right of "Tax Amount
- *   [____]" takes its tooltip, the words of what it takes, when it has one. A read-only field keeps it: the
- *   description of the field before it (MM03: Material [M-08] [Flatscreen ...]).
+ *   [____]" takes its tooltip, the words of what it takes, when it has one. A read-only field keeps it when its
+ *   tooltip says something alike: the description of the field before it (MM03: Material [M-08] [Flatscreen ...],
+ *   "Material Description"); else its tooltip (VA03: the currency right of "Net value [9.018,00]" is "SD Document
+ *   Currency").
  *
  * Copies: the screen read stays as it was.
  */
@@ -449,7 +452,8 @@ function ownLabels(controls: Control[]): Control[] {
     if (of && !of.some((x) => x.of === own) && of.some((x) => x.to || own)) return { ...c, label: "" };
     const k = KIND.exec(last(c.id));
     const home = parentOf(c.id);
-    if (c.changeable !== true || !esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
+    if (!esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
+    if (c.changeable !== true && alike(esc(c.tip), label)) return c;
     for (const [field, text] of labels) if (text === label && fields.has(field) && field !== `${home}/${k[2]}` && parentOf(field) === home) return { ...c, label: "" };
     return c;
   });

@@ -132,6 +132,10 @@ describe("sapgui view: what Web GUI's view says too (view-diff 2026-12-06)", () 
             c("lblZHDR-MATNR", "GuiLabel", { text: "Material", changeable: false }),
             c("ctxtZHDR-MATNR", "GuiCTextField", { label: "Material", text: "M-08", changeable: false }),
             c("txtZHDR-MAKTX", "GuiTextField", { label: "Material", tip: "Material Description", text: "Flatscreen", changeable: false }),
+            // "Net value [9.018,00] [USD]" read-only: the currency is no description of the amount, its tooltip names it (VA03).
+            c("lblZHDR-NETWR", "GuiLabel", { text: "Net value", changeable: false }),
+            c("txtZHDR-NETWR", "GuiTextField", { label: "Net value", text: "9.018,00", changeable: false }),
+            c("ctxtZHDR-WAERK", "GuiCTextField", { label: "Net value", tip: "SD Document Currency", text: "USD", changeable: false }),
           ],
         },
       ],
@@ -145,6 +149,7 @@ describe("sapgui view: what Web GUI's view says too (view-diff 2026-12-06)", () 
     expect(lines.find((l) => l.startsWith("wnd[0]/usr/cmbZHDR-MWSKZ"))).toStartWith('wnd[0]/usr/cmbZHDR-MWSKZ  dropdown  Tax Code = "AA"');
     expect(lines).toContain('wnd[0]/usr/ctxtZHDR-WAERS  field  Tax Amount = ""  (edit)  (f4)');
     expect(lines).toContain('wnd[0]/usr/txtZHDR-MAKTX  field  Material = "Flatscreen"  (read-only)');
+    expect(lines).toContain('wnd[0]/usr/ctxtZHDR-WAERK  field  SD Document Currency = "USD"  (read-only)  (f4)');
     // The screen read is left as it was.
     expect(s.windows[0]?.controls.find((x) => x.id.endsWith("SO_U01-LOW"))?.label).toBe("to");
   });

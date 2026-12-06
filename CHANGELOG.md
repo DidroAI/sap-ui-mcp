@@ -366,6 +366,10 @@ change the tools or the view format.
   help's hit list. Elsewhere, such as SE38's "Copy Program" popup, it does
   the copy and is a write, on SAP GUI, Web GUI and DIAG. DIAG also holds back
   an Enter whose words act ("Print (Enter)"), as SAP GUI does.
+- Web GUI and SAP GUI: a read-only field with no label of its own takes the
+  label on its row only when its tooltip says something alike (MM03's
+  description stays "Material"). VA03's currency right of "Net value" is
+  "SD Document Currency" again, MIRO's right of "Amount" its currency.
 - DIAG: a checkbox or radio button with a function code shows its whole
   text: "Database table", not "Datab" (SE11, PA20, SE09). Its text was cut
   by the code's length. The compact view shortens the main window behind a

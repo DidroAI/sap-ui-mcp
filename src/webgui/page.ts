@@ -53,6 +53,13 @@ export function extractLook(limits: {
       t.endsWith(" ") ? t.length - 1 : t.length,
     );
   };
+  /** Do two texts say something alike (core/words.ts alike; this code runs in the page, so it is written out here). */
+  const alikeTexts = (a: string, b: string) => {
+    const stop = ["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "f\u00fcr", "mit"];
+    const ws = (s: string) => s.toLowerCase().split(/[^a-z0-9\u00e4\u00f6\u00fc\u00df]+/).filter((w) => w.length > 2 && !stop.includes(w));
+    const y = ws(b);
+    return ws(a).some((p) => y.some((q) => p === q || (p.length >= 4 && q.length >= 4 && p.slice(0, 4) === q.slice(0, 4))));
+  };
   const unesc = (s: string) =>
     s
       .replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) =>
@@ -260,21 +267,29 @@ export function extractLook(limits: {
     const f = el.getBoundingClientRect();
     const modal = info(el).modal;
     const own = criterion(sid);
-    let best: { right: number; text: string } | undefined;
+    let best: { right: number; text: string; mine: boolean } | undefined;
     for (const x of rowLabels) {
       // A selection screen's name of another criterion is not this field's.
       if (x.modal !== modal || x.r.right > f.left + 1 || (own && x.sel !== undefined && x.sel !== own)) continue;
       const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
-      if (sameRow && (!best || x.r.right > best.right)) best = { right: x.r.right, text: x.text };
+      if (sameRow && (!best || x.r.right > best.right)) best = { right: x.r.right, text: x.text, mine: !!own && x.sel === own };
     }
-    return best?.text ?? "";
+    return best ?? { text: "", mine: false };
   };
   /**
    * The row label a field or dropdown with no label of its own takes (rowName), or "": only a read-only one, not a
    * cell ([col,row]), and not one whose tooltip asks ("...?"): the guard reads a popup's question from its fields' names
    * (assess.ts commitQuestion). A label drawn apart right before it still names it (field-labels.ts).
+   * A field whose tooltip says something else than the row label is not that label's description: it keeps its
+   * tooltip (VA03: "Net value [9.018,00] [USD]", the currency is "SD Document Currency", not "Net value"; MM03's
+   * description "Material Description" stays "Material"). Same rule as SAP GUI scripting (sapgui/format.ts ownLabels).
    */
-  const rowNamed = (el: Element, sid: string, tip: string, ro: boolean) => (!ro || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip) ? "" : rowName(el, sid));
+  const rowNamed = (el: Element, sid: string, tip: string, ro: boolean) => {
+    if (!ro || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip)) return "";
+    // A selection screen's text of the field's own criterion names it whatever its tooltip ("Selection option").
+    const { text, mine } = rowName(el, sid);
+    return text && tip && !mine && !alikeTexts(tip, text) ? "" : text;
+  };
   /** The name of a field: its label, else the label of its SAP name (S/4HANA writes some as lbl*NAME), else "". */
   const nameOf = (el: Element, sid: string) =>
     labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl*$1")) ?? "";

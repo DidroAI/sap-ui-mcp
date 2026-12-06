@@ -193,6 +193,26 @@ ${ro("%_SO_U01_%_APP_%-OPTI_PUSH")}</div>
     await p.close();
   });
 
+  test("a read-only field takes the label on its row only where its tooltip says something alike (VA03's currency)", async () => {
+    const p = await newPage();
+    await p.setContent(`<!doctype html><html lang="en"><body>
+<div id="cuaheader" lsdata="{1:'Display\\x20Synthetic\\x20Order'}">Display Synthetic Order</div>
+<div><label id="LN" lsdata="{1:'FN',3:'Net\\x20value',19:${sid("wnd[0]/usr/lblZHDR-NETWR", "GuiLabel")}}">Net value</label>
+<input id="FN" value="9.018,00" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZHDR-NETWR", "GuiTextField")}}">
+<input id="FW" title="SD Document Currency" value="USD" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZHDR-WAERK", "GuiCTextField")}}"></div>
+<div><label id="LM" lsdata="{1:'FM',3:'Material',19:${sid("wnd[0]/usr/lblZMAT-MATNR", "GuiLabel")}}">Material</label>
+<input id="FM" value="M-08" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZMAT-MATNR", "GuiCTextField")}}">
+<input id="FD" title="Material Description" value="Flatscreen" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZMAT-MAKTX", "GuiTextField")}}"></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT04'}"></div>
+</body></html>`);
+    const view = (await webguiLookInFrame(p.mainFrame(), false))?.split("\n") ?? [];
+    // Not "Net value": the currency is a field of its own (O2C-10, P2P-08 named it by the amount's label).
+    expect(view).toContain('wnd[0]/usr/ctxtZHDR-WAERK  field  SD Document Currency = "USD"  (read-only)');
+    // MM03: the description is the material's, named as the screen shows it.
+    expect(view).toContain('wnd[0]/usr/txtZMAT-MAKTX  field  Material = "Flatscreen"  (read-only)');
+    await p.close();
+  });
+
   test("the compact view shortens the ids", async () => {
     const lines = (await webguiLookInFrame(page.mainFrame(), true))?.split("\n") ?? [];
     expect(lines).toContain('ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');

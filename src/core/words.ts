@@ -1297,3 +1297,17 @@ export function isoDateAs(value: string, format: string | undefined): string | u
   const part = (p: string | undefined) => (p === "YYYY" ? y : p === "MM" ? mo : d);
   return [part(f[1]), part(f[3]), part(f[4])].join(f[2] ?? ".");
 }
+
+/** Words that say nothing about what a text names ("Maximum no. of hits" and "Row Index of Internal Tables" share only "of"). */
+const NAME_STOP = new Set(["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "für", "mit"]);
+const nameWords = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^a-z0-9äöüß]+/)
+    .filter((w) => w.length > 2 && !NAME_STOP.has(w));
+/** Do two texts say something alike: a word in common, or words that start the same (Valid / Validity)? */
+export function alike(a: string, b: string): boolean {
+  const x = nameWords(a);
+  const y = nameWords(b);
+  return x.some((p) => y.some((q) => p === q || (p.length >= 4 && q.length >= 4 && p.slice(0, 4) === q.slice(0, 4))));
+}
