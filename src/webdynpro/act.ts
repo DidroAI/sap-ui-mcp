@@ -182,7 +182,7 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       const how = String(action.how ?? "expand").toLowerCase();
       if (how === "select") return selectRow(frame, t, row);
       if (how !== "expand" && how !== "collapse") throw new ActionError(`tree "how" is expand, collapse or select, not ${quote(how)}.`);
-      const m = await markPart(frame, t, "expander", { row });
+      const m = await markRow(frame, t, "expander", row);
       if (m.open === null) return `tree ${id} row ${row}: a leaf, nothing to ${how}`;
       if (m.open === (how === "expand")) return `tree ${id} row ${row}: already ${how === "expand" ? "open" : "closed"}`;
       return `tree ${how} ${id} row ${row}; ${await click(frame)}`;
@@ -252,8 +252,22 @@ async function pressMenu(frame: Frame, t: WdaTarget, entry: string): Promise<str
   return `press ${quote(t.c.label)} > ${quote(m.text)}; ${opened === "idle" ? await click(frame) : opened}`;
 }
 
+/**
+ * Marks a row's part, scrolled to first when the table holds it but does not show it (the agent read it further down,
+ * or the table moved): a scroll only reads, and the row is the one the action names.
+ */
+async function markRow(frame: Frame, t: WdaTarget, part: "row" | "expander", row: number): Promise<Marked> {
+  try {
+    return await markPart(frame, t, part, { row });
+  } catch (e) {
+    if (!(e instanceof ActionError) || !/ is not on show \(rows /.test(e.message)) throw e;
+    await scroll(frame, t, row);
+    return markPart(frame, t, part, { row });
+  }
+}
+
 async function selectRow(frame: Frame, t: WdaTarget, row: number): Promise<string> {
-  const m = await markPart(frame, t, "row", { row });
+  const m = await markRow(frame, t, "row", row);
   if (m.selected) return `select ${t.id} row ${row}: already selected`;
   return `select ${t.id} row ${row}; ${await click(frame)}`;
 }

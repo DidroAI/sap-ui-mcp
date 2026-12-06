@@ -185,8 +185,15 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("a menu entry is pressed only by its whole text: the judge rated that text", async () => {
-      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consist" })).rejects.toThrow('No entry "Consist" in the menu of fpm_ca_toolbar_element_id_23. Entries: Consistency.');
+      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consist" })).rejects.toThrow('No entry "Consist" in the menu of fpm_ca_toolbar_element_id_23. Entries: Consistency | Capacity (greyed out).');
       // The menu was opened and closed again: nothing in it was clicked.
+      expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
+    });
+
+    test("a greyed-out menu entry is refused at once, not waited for", async () => {
+      // Live, S/4 TM 2026-12-06: Check > Document in display waited 8 s for the click to time out. Now the mark says
+      // why (not "did not take the click in time"), and no click is tried.
+      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Capacity" })).rejects.toThrow('fpm_ca_toolbar_element_id_23: menu entry "Capacity" is greyed out: SAP does not offer it on this screen now, so it was not pressed.');
       expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
     });
 
@@ -212,16 +219,19 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       await expect(act({ do: "tree", id: "dynamic_table", row: 7 })).rejects.toThrow("dynamic_table: the table has 3 rows (0 to 2).");
     });
 
-    test("scroll: to a row, next, last, first; a row not on show is scrolled to before it is selected", async () => {
+    test("scroll: to a row, next, last, first; select scrolls to a row not on show itself", async () => {
       expect(await act({ do: "scroll", id: "stops", to: 12 })).toBe("scroll stops: rows 12 to 16 of 30 on show");
       expect(await act({ do: "scroll", id: "stops", to: "next" })).toBe("scroll stops: rows 17 to 21 of 30 on show");
       expect(await act({ do: "scroll", id: "stops", to: "last" })).toBe("scroll stops: rows 25 to 29 of 30 on show");
       expect(await act({ do: "scroll", id: "stops", to: "prev" })).toBe("scroll stops: rows 20 to 24 of 30 on show");
       expect(await act({ do: "scroll", id: "stops", to: "first" })).toBe("scroll stops: rows 0 to 4 of 30 on show");
-      await expect(act({ do: "select", id: "stops", row: 8 })).rejects.toThrow('stops: row 8 is not on show (rows 0 to 4 are): scroll to it first, {"do":"scroll","id":"<table>","to":8}.');
-      await act({ do: "scroll", id: "stops", to: 6 });
+      // Live, S/4 2026-12-06: a row read further down was refused with "scroll to it first"; a scroll only reads.
       expect(await act({ do: "select", id: "stops", row: 8 })).toBe("select stops row 8; idle");
       expect((await events()).at(-1)?.row).toBe("9");
+      await act({ do: "scroll", id: "stops", to: "last" });
+      expect(await act({ do: "select", id: "stops", row: 2 })).toBe("select stops row 2; idle");
+      expect((await events()).at(-1)?.row).toBe("3");
+      await expect(act({ do: "select", id: "stops", row: 30 })).rejects.toThrow("stops: the table has 30 rows (0 to 29).");
     });
 
     test("sap_look with rows reads the rows asked for", async () => {

@@ -328,5 +328,7 @@ ${tree}
 ${stopsTable()}`;
   return wdaOvp("s4")
     .replace('<div id="WD40" ct="POMN" role="menu" style="display:none">', '<div id="WD40" ct="POMN" role="menu" style="display:none;position:absolute;top:0;right:0;background:#fff">')
+    // A greyed-out entry, as TM's Check > Document in display: aria-disabled, lsdata 5 false.
+    .replace('role="menuitem">Consistency</div>', 'role="menuitem">Consistency</div><div ct="POMNI" id="WD42" lsdata=\'{"1":"Capacity","5":false}\' role="menuitem" aria-disabled="true" class="urMnuRowDsblOn">Capacity</div>')
     .replace("</body>", `${more}\n${FAKE_LS}\n</body>`);
 }

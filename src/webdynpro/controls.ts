@@ -215,7 +215,17 @@ export function markWda(req: MarkRequest): Marked | string {
         .filter(shown)
         .map((e) => ({ e, texts: [String(lsv(e, "0") ?? "") || norm(e.textContent)] }));
       if (!items.length) return "its menu is not open";
-      return pick(items, req.name ?? "", true);
+      // A greyed-out entry takes no click: said, not waited for (live, TM's Check > Document in display).
+      const off = (e: Element) => e.getAttribute("aria-disabled") === "true" || lsv(e, "5") === false || /urMnuRowDsbl/.test(e.className);
+      const r = pick(items, req.name ?? "", true);
+      if (typeof r === "string") return r;
+      if (r.names) return { names: items.map((i) => `${i.texts[0] ?? ""}${off(i.e) ? " (greyed out)" : ""}`).filter((n) => n.trim()) };
+      const hit = document.querySelector(`[${req.attr}]`);
+      if (hit && off(hit)) {
+        hit.removeAttribute(req.attr);
+        return `menu entry "${r.text}" is greyed out: SAP does not offer it on this screen now, so it was not pressed`;
+      }
+      return r;
     }
     case "row":
     case "expander": {
