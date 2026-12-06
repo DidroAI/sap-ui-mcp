@@ -275,13 +275,15 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
-- Guard: F8 and F2 count as Execute and Choose only where their button or
-  key says no more than that; other words decide ("Process (F2)" is a
-  write). F8 with no button is trusted only on a selection screen: DIAG
+- Guard: F8 and F2 count as Execute and Choose only where every word of
+  their button or key is that name or what it names; other words decide
+  ("Process (F2)", "Settle Item (F2)" are writes). F8 with no button is
+  trusted only on a selection screen: DIAG
   showed functions on F8 that SAP GUI and Web GUI do not show (SE14's Mass
   Processing, SM59's Create). DIAG: an F8 the screen does not have runs nothing.
 - Guard: fullwidth and compatibility letters ("Ｓａｖｅ", "ﬁ") are folded
   before words are matched, on every surface; "Ｐｏｓｔ" was no commit word.
+  DIAG finds a key by its text folded the same way ("明細（Ｆ５）", "Find…").
 - Fiori: with a Web Dynpro and a Web GUI app shown at once, a key goes to
   the frame that has the focus. With the focus in the Web Dynpro frame it
   was judged on the Web GUI screen.
