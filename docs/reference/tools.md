@@ -282,6 +282,11 @@ other call runs in between. It ends before the next action when:
 - a popup opened;
 - the status bar shows an error, a warning or a termination (a `set`,
   `check` or `focus` does not end it on a message that was there before);
+  a warning an Enter raised on its own screen is first accepted with
+  Enter, up to 3 in a row, each judged by the guard as a typed Enter and
+  named in the Enter's line. Not a warning that was there before the Enter
+  (Save may have raised it), nor one SAP shows again. An action that may
+  write does not run after such warnings in the same batch;
 - the screen is another one (transaction, program or screen number);
 - a step's `expect` is not met;
 - SAP is still working on the step.
