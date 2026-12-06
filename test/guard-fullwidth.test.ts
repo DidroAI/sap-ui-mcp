@@ -76,4 +76,15 @@ describe("fullwidth and compatibility letters do not hide a word", () => {
     const block = policyFromEnv({ SAP_BLOCK_TCODES: "SE38" });
     expect(listRefusal(block, normalizeAction({ do: "okcode", value: "／ｎＳＥ３８" }))).toContain("SE38");
   });
+  test("DIAG: a toolbar key whose text is folded is still found by the text the agent copies", () => {
+    const keys = [
+      { vkey: 5, key: "F5", text: "明細（Ｆ５）", tooltip: "", icon: "", enabled: true },
+      { vkey: 6, key: "F6", text: "Find…", tooltip: "", icon: "", enabled: true },
+    ];
+    const d = { ...diag("x"), windows: [{ ...diag("x").windows[0], toolbar: keys } as unknown as DiagWindow] } as DiagScreen;
+    for (const [id, vkey] of [["明細（Ｆ５）", 5], ["明細(F5)", 5], ["Find…", 6], ["Find...", 6]] as const) {
+      const t = resolveTarget(d, normalizeAction({ do: "press", id }));
+      expect([id, t?.kind === "key" ? t.key.vkey : undefined]).toEqual([id, vkey]);
+    }
+  });
 });

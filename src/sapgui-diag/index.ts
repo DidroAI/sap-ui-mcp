@@ -607,7 +607,9 @@ function lookup(w: DiagWindow, raw: string, action: Action, ci: boolean): Found 
   const e = best[0];
   if (e) return { target: { kind: "element", element: e, window: w, row: e.row, col: e.col, what: `${e.kind} ${e.name}` } };
   // a toolbar button by its text ("Back", "Display document flow") or tooltip, also with the key the view prints after it ("Display Document (F2)")
-  const said = [raw, raw.replace(/\s*\((?:(?:Shift|Ctrl|Alt)\+)*(?:F\d{1,2}|Enter|Esc|PageUp|PageDown|[A-Z])\)\s*$/i, "")].map((x) => x.trim().toLowerCase());
+  // Folded as the key's text is (clean: fullwidth "（Ｆ５）", "…"), so the text as the agent copies it matches.
+  const text = clean(raw);
+  const said = [text, text.replace(/\s*\((?:(?:Shift|Ctrl|Alt)\+)*(?:F\d{1,2}|Enter|Esc|PageUp|PageDown|[A-Z])\)\s*$/i, "")].map((x) => x.trim().toLowerCase());
   const k = [...w.toolbar, ...w.keys].find((x) => said.includes(clean(x.text).toLowerCase())) ?? [...w.toolbar, ...w.keys].find((x) => !clean(x.text) && said.includes(clean(x.tooltip).toLowerCase()));
   // Any action that clicks finds it too: so that the guard judges a focus or a check on it as pressing it.
   if (k && /^(press|click|dblclick|select|focus|f4|set|check)$/.test(action.do)) return { target: { kind: "key", key: k, what: `button "${clean(k.text || k.tooltip)}"` } };
