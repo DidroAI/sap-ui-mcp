@@ -6,6 +6,11 @@
  * Like the workflow receipts of code-tools.ts: `latest` is the last run,
  * `lastPass` the last run that passed, kept when a later run fails. Only how
  * the run ended is kept: no screens, values or messages.
+ *
+ * A receipt holds the revision (a hash) of the recording it ran: a recording
+ * recorded again or edited at the same path has no last replay until it is
+ * replayed. A resumed or repaired run ("from", "repair") writes no receipt:
+ * it did not run the file as saved from start to end.
  */
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
@@ -15,6 +20,7 @@ import { privateDir } from "../cli/local.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { readRegular } from "./files.js";
 import { slug } from "./format.js";
+import type { SapTest } from "./format.js";
 import type { ReplayResult } from "./replay.js";
 
 const run = z.object({
@@ -30,6 +36,8 @@ const run = z.object({
 const receiptSchema = z.object({
   /** The recording's full path, so a receipt is never taken for another file's. */
   file: z.string(),
+  /** revisionOf the recording that ran. */
+  revision: z.string(),
   name: z.string(),
   latest: run.extend({ status: z.enum(["passed", "failed"]) }),
   lastPass: run.optional(),
@@ -58,15 +66,26 @@ export function fileKey(full: string): string {
   return `${name}-${createHash("sha256").update(full).digest("hex").slice(0, 16)}`;
 }
 
+/** A hash of a recording's content: a receipt is for this content only. */
+export const revisionOf = (test: SapTest): string => createHash("sha256").update(JSON.stringify(test)).digest("hex").slice(0, 32);
+
+/** True when the run did not run the recording as saved from start to end: resumed ("from") or repaired. */
+export const partialRun = (result: ReplayResult): boolean => result.from !== undefined || result.steps.some((s) => s.repair !== undefined);
+
 /** The receipt file of a recording. */
 async function receiptOf(state: string, file: string): Promise<{ path: string; file: string }> {
   const full = await fullPath(file);
   return { path: join(receiptsDir(state), `${fileKey(full)}.json`), file: full };
 }
 
-/** Writes the receipt of one replay of `file`. Throws when it cannot: the caller says so and goes on. */
-export async function writeReceipt(state: string, file: string, result: ReplayResult, total: number, write: string, now: Date = new Date()): Promise<void> {
+/**
+ * Writes the receipt of one replay of `test`, read from `file` before the run.
+ * A resumed or repaired run writes none. Throws when it cannot: the caller says so and goes on.
+ */
+export async function writeReceipt(state: string, file: string, test: SapTest, result: ReplayResult, write: string, now: Date = new Date()): Promise<void> {
+  if (partialRun(result)) return;
   const { path, file: full } = await receiptOf(state, file);
+  const revision = revisionOf(test);
   privateDir(receiptsDir(state), process.platform);
   const passed = result.passed && !result.aborted;
   const context: ReceiptRun = {
@@ -74,34 +93,35 @@ export async function writeReceipt(state: string, file: string, result: ReplayRe
     system: result.system,
     surface: result.surface,
     write,
-    steps: { passed: result.steps.filter((s) => s.outcome === "pass").length, total },
+    steps: { passed: result.steps.filter((s) => s.outcome === "pass").length, total: test.steps.length },
   };
   await updateFileExclusive(
     path,
     async () => {
-      const lastPass = passed ? context : (await readAt(path, full))?.lastPass;
-      const receipt: ReplayReceipt = { file: full, name: result.name, latest: { ...context, status: passed ? "passed" : "failed" }, ...(lastPass ? { lastPass } : {}) };
+      // A pass of another revision is not a pass of this one.
+      const lastPass = passed ? context : (await readAt(path, full, revision))?.lastPass;
+      const receipt: ReplayReceipt = { file: full, revision, name: result.name, latest: { ...context, status: passed ? "passed" : "failed" }, ...(lastPass ? { lastPass } : {}) };
       return `${JSON.stringify(receipt, null, 2)}\n`;
     },
     0o600,
   );
 }
 
-async function readAt(path: string, full: string): Promise<ReplayReceipt | undefined> {
+async function readAt(path: string, full: string, revision: string): Promise<ReplayReceipt | undefined> {
   try {
     const raw = await readRegular(path, 8192);
     if (raw === undefined) return undefined;
     const r = receiptSchema.parse(JSON.parse(raw));
-    return r.file === full ? r : undefined;
+    return r.file === full && r.revision === revision ? r : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** The receipt of `file`, or undefined when it has none (or it cannot be read). */
-export async function readReceipt(state: string, file: string): Promise<ReplayReceipt | undefined> {
+/** The receipt of `file` with the content `test`, or undefined when it has none for that content (or it cannot be read). */
+export async function readReceipt(state: string, file: string, test: SapTest): Promise<ReplayReceipt | undefined> {
   const { path, file: full } = await receiptOf(state, file);
-  return readAt(path, full);
+  return readAt(path, full, revisionOf(test));
 }
 
 /**
@@ -110,10 +130,10 @@ export async function readReceipt(state: string, file: string): Promise<ReplayRe
  */
 export function receiptWriter(state: string | undefined, write: string, warn: (s: string) => void = (s) => process.stderr.write(`${s}\n`)) {
   let warned = false;
-  return async (file: string, result: ReplayResult, total: number): Promise<void> => {
+  return async (file: string, test: SapTest, result: ReplayResult): Promise<void> => {
     if (!state) return;
     try {
-      await writeReceipt(state, file, result, total, write);
+      await writeReceipt(state, file, test, result, write);
     } catch (e) {
       if (!warned) warn(`sap-ui-automation: the replay result could not be saved in ${receiptsDir(state)}: ${(e as Error).message}. The library page will not show it.`);
       warned = true;

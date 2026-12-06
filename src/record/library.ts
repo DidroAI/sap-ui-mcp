@@ -67,7 +67,7 @@ function transactionsOf(t: SapTest): string[] {
 
 async function recordingEntry(file: string, text: string, state: string): Promise<LibraryEntry> {
   const t = parseTest(text);
-  const r = await readReceipt(state, file);
+  const r = await readReceipt(state, file, t);
   const r0 = t.recorded;
   return {
     kind: "recording",
@@ -151,9 +151,20 @@ export async function scanLibrary(dir: string, state: string, traces?: string): 
   return out.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "") || a.name.localeCompare(b.name));
 }
 
-/** A path as one shell word: as it is when nothing in it needs quoting, else quoted for the platform's shell. */
+/**
+ * A path as one shell word: as it is when nothing in it needs quoting, else
+ * quoted so that the shell runs nothing from it. On Windows: in double
+ * quotes when that is safe in both PowerShell and cmd (no `$`, backtick,
+ * double quote or `%` in it), else as a PowerShell literal in single quotes,
+ * which runs nothing in PowerShell and fails harmlessly in cmd.
+ */
 export function shellArg(s: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === "win32") return /^[A-Za-z0-9_@%+=:,./\\-]+$/.test(s) ? s : `"${s.replace(/"/g, '""')}"`;
+  if (platform === "win32") {
+    if (/^[A-Za-z0-9_.:\\/-]+$/.test(s)) return s;
+    // PowerShell also takes the typographic quotes as quotes.
+    if (!/[$`%"“”„]/.test(s)) return `"${s}"`;
+    return `'${s.replace(/['‘’‚‛]/g, "$&$&")}'`;
+  }
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 

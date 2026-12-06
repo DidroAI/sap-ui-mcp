@@ -13,7 +13,7 @@ import { Registry } from "../core/registry.js";
 import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { atomicWrite, exists, writeNew } from "./files.js";
-import { FILE_SUFFIX, parseTest } from "./format.js";
+import { FILE_SUFFIX, parseTest, type SapTest } from "./format.js";
 import type { Ledger } from "../ledger.js";
 import { receiptWriter } from "./receipts.js";
 import { junit, replayAll, resultText } from "./replay.js";
@@ -89,7 +89,7 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
       leaveOnFailure: !flags.has("--stay"),
     });
     const receipt = receiptWriter(state, policy.write);
-    for (const [i, r] of results.entries()) await receipt(files[i] as string, r, tests[i]?.steps.length ?? 0);
+    for (const [i, r] of results.entries()) await receipt(files[i] as string, tests[i] as SapTest, r);
     if (json) out(JSON.stringify(results, null, 2));
     else out(results.map(resultText).join("\n\n"));
     const notRun = tests.length - results.length;

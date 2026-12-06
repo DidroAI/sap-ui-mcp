@@ -275,7 +275,8 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
           ledger?.hide(Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])));
           ledger?.hide(a.variables ?? {});
           const r = await replay(driver, policy, test, { ...(a.variables ? { variables: a.variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
-          await receipt(recorder.pathOf(name), r, test.steps.length);
+          // A resumed or repaired run writes none (receipts.ts): the file as saved did not run end to end.
+          await receipt(recorder.pathOf(name), test, r);
           const needs = inputsOf(test);
           const failed = r.steps.find((s) => s.outcome === "fail");
           const said = `${resultText(r)}${r.aborted && needs.length ? `\nThe test takes: ${needs.join(", ")}.` : ""}${failed ? `\n\n${goOnText(failed.n)}` : ""}`;

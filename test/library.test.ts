@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FORMAT, type SapTest, serializeTest } from "../src/record/format.js";
+import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/format.js";
 import { commandsOf, libraryCommand, scanLibrary, shellArg } from "../src/record/library.js";
 import { writeReceipt } from "../src/record/receipts.js";
 import type { ReplayResult } from "../src/record/replay.js";
@@ -57,7 +57,8 @@ async function linked(target: string, path: string): Promise<boolean> {
 describe("library", () => {
   test("lists recordings and workflows: who, when, where, steps, writes, last replay", async () => {
     const { dir, state } = await folder();
-    await writeFile(join(dir, "display.saptest.json"), serializeTest(recording("Display order", { actor: "agent" })));
+    const display = parseTest(serializeTest(recording("Display order", { actor: "agent" })));
+    await writeFile(join(dir, "display.saptest.json"), serializeTest(display));
     const person = recording("Change by hand", { actor: "person", at: "2026-12-03T09:00:00.000Z" }, [
       { action: { do: "okcode", value: "/nZA02" }, observed: true, risk: "navigate", after: { transaction: "ZA02" } },
       { action: { do: "key", key: 11 }, observed: true, risk: "commit", wrote: "observed", on: { transaction: "ZA02" } },
@@ -66,8 +67,8 @@ describe("library", () => {
     await writeFile(join(dir, "old.saptest.json"), serializeTest(recording("Old one", {}, [{ action: { do: "key", key: 11 }, risk: "commit" }])));
     await writeFile(join(dir, "lookup.sap.ts"), `// @sap-workflow {"description":"Look up an order","inputs":{},"verifies":"it opens"}\nimport { test } from "sap-ui-automation/test";\ntest("x", async ({ sap }) => { await sap.okcode("/nZA03"); });\n`);
     await writeFile(join(dir, "notes.txt"), "not listed");
-    await writeReceipt(state, join(dir, "display.saptest.json"), result("Display order", true, 3), 3, "off");
-    await writeReceipt(state, join(dir, "display.saptest.json"), result("Display order", false, 2), 3, "off");
+    await writeReceipt(state, join(dir, "display.saptest.json"), display, result("Display order", true, 3), "off");
+    await writeReceipt(state, join(dir, "display.saptest.json"), display, result("Display order", false, 2), "off");
 
     const entries = await scanLibrary(dir, state);
     expect(entries.map((e) => e.name).sort()).toEqual(["Change by hand", "Display order", "Old one", "lookup"]);
@@ -81,6 +82,35 @@ describe("library", () => {
     expect(by.lookup?.writes).toBeUndefined();
     // Newest first: the workflow was saved just now.
     expect(entries.map((e) => e.name)).toEqual(["lookup", "Change by hand", "Display order", "Old one"]);
+  });
+
+  test("a replay result is for the content it ran: recorded again at the same path, the recording has no last replay", async () => {
+    const { dir, state } = await folder();
+    const path = join(dir, "check.saptest.json");
+    const first = parseTest(serializeTest(recording("Check")));
+    await writeFile(path, serializeTest(first));
+    await writeReceipt(state, path, first, result("Check", true, 3), "off");
+    expect((await scanLibrary(dir, state))[0]?.last).toMatchObject({ status: "passed", steps: { passed: 3, total: 3 } });
+    const again = recording("Check", { system: "XYZ", at: "2026-12-04T10:00:00.000Z" }, [{ action: { do: "okcode", value: "/nZA03" }, risk: "navigate" }]);
+    await writeFile(path, serializeTest(again));
+    expect((await scanLibrary(dir, state))[0]?.last).toBeUndefined();
+    // A failure of the new content does not carry the old content's pass.
+    await writeReceipt(state, path, parseTest(serializeTest(again)), result("Check", false, 1), "off");
+    const last = (await scanLibrary(dir, state))[0]?.last;
+    expect(last).toMatchObject({ status: "failed", steps: { passed: 0, total: 1 } });
+    expect(last?.lastPass).toBeUndefined();
+  });
+
+  test("a resumed or repaired run writes no receipt: the file as saved did not run end to end", async () => {
+    const { dir, state } = await folder();
+    const path = join(dir, "check.saptest.json");
+    const t = parseTest(serializeTest(recording("Check")));
+    await writeFile(path, serializeTest(t));
+    await writeReceipt(state, path, t, { ...result("Check", true, 2), from: 2 }, "off");
+    const repaired = result("Check", true, 3);
+    repaired.steps[0]!.repair = { why: "a popup", outcome: "repaired", did: [] };
+    await writeReceipt(state, path, t, repaired, "off");
+    expect((await scanLibrary(dir, state))[0]?.last).toBeUndefined();
   });
 
   test("the page: one file in the state folder, trace pages beside it, nothing written in the recordings folder", async () => {
@@ -162,7 +192,14 @@ describe("library", () => {
     expect(shellArg("/a b/it's.saptest.json", "linux")).toBe(`'/a b/it'\\''s.saptest.json'`);
     expect(shellArg("/a/$(rm).json", "linux")).toBe(`'/a/$(rm).json'`);
     expect(shellArg("C:\\a\\b.saptest.json", "win32")).toBe("C:\\a\\b.saptest.json");
-    expect(shellArg('C:\\my tests\\"x".json', "win32")).toBe('"C:\\my tests\\""x"".json"');
+    expect(shellArg("C:\\my tests\\x.json", "win32")).toBe('"C:\\my tests\\x.json"');
+    // PowerShell runs $(...), $var and backtick escapes in double quotes: a literal in single quotes then.
+    expect(shellArg("C:\\rec\\x$(Start-Process calc).saptest.json", "win32")).toBe("'C:\\rec\\x$(Start-Process calc).saptest.json'");
+    expect(shellArg("C:\\rec\\it's `n $env:X.json", "win32")).toBe("'C:\\rec\\it''s `n $env:X.json'");
+    expect(shellArg("C:\\rec\\a\u2019b$x.json", "win32")).toBe("'C:\\rec\\a\u2019\u2019b$x.json'");
+    // cmd expands %VAR% even in double quotes, and splits words at , ; and =.
+    expect(shellArg("C:\\rec\\%PATH%.json", "win32")).toBe("'C:\\rec\\%PATH%.json'");
+    expect(shellArg("C:\\rec\\a,b=c.json", "win32")).toBe('"C:\\rec\\a,b=c.json"');
     const c = commandsOf({ kind: "workflow", file: "/t/x.sap.ts", name: "x", actor: "unknown", transactions: [] }, "linux");
     expect(c).toEqual({ run: "sap-ui-automation test /t/x.sap.ts", exports: [] });
   });

@@ -400,4 +400,7 @@ and every text from a file is shown as text.
 `replay` and `sap_replay` save the last result of each recording there
 (`replays/`): passed or failed, when, the system, the surface,
 `SAP_WRITE`, and how many steps passed. A later failure keeps the time of
-the last pass. Nothing else from the run is kept.
+the last pass. Nothing else from the run is kept. A result is for the file
+as it was: once the recording is recorded again or edited, it has no last
+replay until it is replayed. A run resumed with `from` or repaired saves
+no result.
