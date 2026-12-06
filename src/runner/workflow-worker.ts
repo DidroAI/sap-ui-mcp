@@ -2,6 +2,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { Assessment, Driver, SessionInfo, Surface } from "../core/types.js";
 import type { HostCall, WorkerMessage, WorkflowJob } from "./isolated-workflow.js";
 import { runTests } from "./run.js";
+import { withoutUser } from "../record/screen.js";
 
 const port = parentPort!;
 const job = workerData as WorkflowJob;
@@ -49,7 +50,8 @@ try {
   });
   // Report the original failure even if SAP cannot provide a final screen.
   const failureScreen = !result.ok && await Promise.race([
-    driver.look({ compact: true }).catch(() => undefined),
+    // Without the logon user: a run report is shared.
+    driver.look({ compact: true }).then(withoutUser).catch(() => undefined),
     new Promise<undefined>(resolve => setTimeout(resolve, 1500)),
   ]);
   send({ type: "result", result: failureScreen ? { ...result, failureScreen } : result });

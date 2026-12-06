@@ -102,7 +102,7 @@ function control(id: string, type: string, rest: string, window: string): Contro
 }
 
 /** The compact view's header ends with `  USER <user>`: not part of the system. */
-function withoutUser(system: string): string {
+function systemOf(system: string): string {
   const u = system.lastIndexOf("  USER ");
   return u >= 0 && !system.includes(" ", u + 7) ? system.slice(0, u) : system;
 }
@@ -115,7 +115,7 @@ function headParts(head: string): [string, string, string, string, string | unde
   for (let s = head.indexOf("  SCREEN ", p + 10); s >= 0; s = head.indexOf("  SCREEN ", s + 1)) {
     const sp = head.indexOf(" ", s + 9);
     if (sp < 0) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9), undefined];
-    if (head.startsWith("  SYSTEM ", sp)) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9, sp), withoutUser(head.slice(sp + 9))];
+    if (head.startsWith("  SYSTEM ", sp)) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9, sp), systemOf(head.slice(sp + 9))];
     if (head.startsWith("  USER ", sp) && !head.includes(" ", sp + 7)) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9, sp), undefined];
   }
   return undefined;
@@ -204,6 +204,17 @@ export async function readSettled(look: () => Promise<string>, maxMs = 15_000, p
     view = await look();
   }
   return parseScreen(view);
+}
+
+/**
+ * A view without the logon user of its header (`  USER JDOE`): what a recording or a run report stores is
+ * shared and committed, and names no one.
+ */
+export function withoutUser(view: string): string {
+  const nl = view.indexOf("\n");
+  const head = nl < 0 ? view : view.slice(0, nl);
+  if (!head.startsWith("TRANSACTION ")) return view;
+  return head.replace(/ {2}USER \S*(?= {2}|$)/, "") + (nl < 0 ? "" : view.slice(nl));
 }
 
 export const refOf = (s: ParsedScreen): ScreenRef => ({

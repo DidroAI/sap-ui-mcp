@@ -145,8 +145,8 @@ Nothing the screen shows is left out without a way to get it:
 | --- | --- |
 | Buttons that differ only by their field (`Multiple selection` on a selection screen) share a line: `btn%_S{VBELN,AUART}_%_APP_%-VALU_PUSH` | one id per name in braces: `btn%_SVBELN_%_APP_%-VALU_PUSH` |
 | The standard toolbar, a tab strip, a control's toolbar: one line each, `Text {id}`; a greyed-out button of the standard toolbar is left out | `full: true` gives a line per button or tab |
-| An empty read-only text field that only names what another field holds (no label of its own, or that field's) is left out | `full: true` |
-| A table control's legend names the columns that hold a value in the rows shown, take input or hold buttons; the others are counted | `sap_look` with the table's `id`, or `full: true` |
+| An empty read-only text field that only names what another field holds (no label of its own, or that of a field with a value or input) is left out | `full: true` |
+| A table control's legend names the columns that hold a value in the rows shown, take input or hold buttons, with their ids; the others by title only | `sap_look` with the table's `id`, or `full: true` |
 | A dropdown shows its current entry and, with up to 12 entries, the entries; a longer one their number: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
 | A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |

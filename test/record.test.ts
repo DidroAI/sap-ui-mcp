@@ -17,7 +17,7 @@ import { fill, FORMAT, inputsOf, parseTest, type SapTest, sameControl, serialize
 import { readReceipt as readReceiptOf } from "../src/record/receipts.js";
 import { hints, Recorder, recorderOptionsFromEnv, stepLine } from "../src/record/recorder.js";
 import { detour, junit, replay, replayAll, resultText, slowerNote, type StepResult } from "../src/record/replay.js";
-import { locate, parseScreen } from "../src/record/screen.js";
+import { locate, parseScreen, withoutUser } from "../src/record/screen.js";
 import { tidy } from "../src/record/tidy.js";
 import { registerRecordTools } from "../src/record/tools.js";
 import { connect } from "../src/sdk/index.js";
@@ -76,6 +76,14 @@ describe("reading a screen from its text view", () => {
   test("a compact view's header: the system without the user", () => {
     const c = parseScreen('TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  USER JDOE\nWINDOW wnd[0]  "Display"');
     expect([c.transaction, c.program, c.screen, c.system]).toEqual(["VA03", "SAPMV45A", "4001", "ABA (800)"]);
+  });
+  test("a stored view names no logon user: recordings and run reports are shared", () => {
+    expect(withoutUser('TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  USER JDOE\nWINDOW wnd[0]  "Display"')).toBe('TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)\nWINDOW wnd[0]  "Display"');
+    // DIAG's header goes on with MODE.
+    expect(withoutUser("TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  USER JDOE  MODE 0")).toBe("TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  MODE 0");
+    // A field that says USER is not the header.
+    const body = 'TRANSACTION SU01  PROGRAM SAPLSUU5  SCREEN 50  SYSTEM ABA (800)\nwnd[0]/usr/ctxtSUID_ST_BNAME-BNAME  field  User = "X  USER Y"';
+    expect(withoutUser(body)).toBe(body);
   });
   test("the title is the popup's while one is open", () => {
     const p = parseScreen(`${SCREEN}\nWINDOW wnd[1]  "Information"\nwnd[1]/usr/txtMESSTXT1  label  No data`);

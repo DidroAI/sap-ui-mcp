@@ -21,7 +21,7 @@ import { captureValue, evaluate } from "./checks.js";
 import { atomicWrite, NotRegularFile, readRegular } from "./files.js";
 import { type Capture, type Check, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable } from "./format.js";
 import { detour } from "./replay.js";
-import { type Control, locate, parseScreen, type ParsedScreen, readSettled, refOf } from "./screen.js";
+import { type Control, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
 export interface RecorderOptions {
   /** Where recordings are written and read (SAP_RECORD_DIR). */
@@ -526,7 +526,8 @@ export class Recorder {
   /** Adds what a trace keeps to a step: the SDK line, the compact screen, a screenshot. */
   private async traceStep(driver: Driver, test: SapTest, step: Step, n: number, path = this.path): Promise<void> {
     if (step.action) step.code = codeOf(step.action as NormalizedAction);
-    const screen = await driver.look({ compact: true, keep: true });
+    // The view without the logon user: a recording is shared and committed.
+    const screen = withoutUser(await driver.look({ compact: true, keep: true }));
     step.screen = this.hide(test, screen);
     // A picture cannot be masked: none of a screen that shows a secret, or of the step that typed one.
     const secret = step.screen !== screen || (typeof step.action?.value === "string" && /^\$\{[^}]+\}$/.test(step.action.value) && test.variables[step.action.value.slice(2, -1)]?.secret === true);

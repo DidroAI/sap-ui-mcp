@@ -22,6 +22,7 @@ import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { cellReadBack, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
 import { Registry } from "./core/registry.js";
+import { names } from "./core/ids.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
 import { ActionError, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
@@ -286,13 +287,20 @@ export function labelOn(view: string | undefined, id: unknown): string {
     return label.slice(0, 80);
   }
   // A button or tab of a line that holds several (the standard toolbar, a tab strip, a control's toolbar): `Text {id}`.
+  // The id in braces is a handle, the line's own id (`tbar[0]`) that of the toolbar or strip that holds it: an
+  // action that names the control by its whole id names both, in the window of the line's WINDOW block.
+  const wantWindow = /^wnd\[\d+\]/.exec(want)?.[0];
+  const segs = want.split("/");
+  const holds = (line: string) => segs.slice(0, -1).some((_, k) => names(segs.slice(0, k + 1).join("/"), line));
+  let window = "wnd[0]";
   for (const l of view.split("\n")) {
-    const items = /^\S+ {2}(?:toolbar|tabs|menubar) {2}(.*)$/.exec(l.trim())?.[1];
-    if (!items) continue;
-    for (const m of items.matchAll(/(?:^|, )([^{]*?) \{([^{}]+)\}/g)) {
+    if (l.startsWith("WINDOW ")) window = /^WINDOW (\S+)/.exec(l)?.[1] ?? window;
+    const line = /^(\S+) {2}(?:toolbar|tabs|menubar) {2}(.*)$/.exec(l.trim());
+    if (!line) continue;
+    if (wantWindow && wantWindow !== window) continue;
+    for (const m of (line[2] ?? "").matchAll(/(?:^|, )([^{]*?) \{([^{}]+)\}/g)) {
       const got = m[2] ?? "";
-      // The id in braces is a handle: an action may name the control by its whole id.
-      if (got === want || want.endsWith(`/${got}`)) return (m[1] ?? "").trim().slice(0, 80);
+      if (got === want || (names(want, got) && holds(line[1] ?? ""))) return (m[1] ?? "").trim().slice(0, 80);
     }
   }
   return "";

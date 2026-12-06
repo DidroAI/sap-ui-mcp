@@ -32,7 +32,7 @@ export function topPopup(view: string): Popup | undefined {
   return { n, title, lines: lines.slice(start + 1, next < 0 ? lines.length : next) };
 }
 
-/** The popup's buttons as an answer names them: `btnSPOP-OPTION1 "Yes", btn[12] "Cancel (Escape)"`. At most eight. */
+/** The popup's buttons as an answer names them: `btnSPOP-OPTION1 "Yes", btn[12] "Cancel (F12)"` (F12 for Escape, as the compact view says). At most eight. */
 export function popupButtons(view: string, p: Popup): string {
   const ids = view
     .split("\n")
@@ -43,7 +43,7 @@ export function popupButtons(view: string, p: Popup): string {
     .filter((l) => l.startsWith("wnd[") && l.split("  ")[1] === "button")
     .map((l) => {
       const [id = "", , ...rest] = l.split("  ");
-      return `${short.get(id) ?? id} "${rest.join("  ").replace(/"/g, "'")}"`;
+      return `${short.get(id) ?? id} "${rest.join("  ").replace(/"/g, "'").replace(/\(Escape\)$/, "(F12)")}"`;
     });
   return buttons.slice(0, 8).join(", ") + (buttons.length > 8 ? ", ..." : "");
 }

@@ -196,8 +196,11 @@ change the tools or the view format.
   client and user as on DIAG; the standard toolbar (the buttons SAP offers),
   each tab strip and each control's toolbar are one line, `Text {id}`; an
   empty read-only text field that only names another field's value is left
-  out; a table's legend counts the columns that are empty and read-only in
-  the rows shown. The full view is unchanged.
+  out; a table's legend names the columns that are empty and read-only in
+  the rows shown by title only; a control's dropdown button says `(menu)`
+  and Cancel is `(F12)` on Web GUI too. The full view is unchanged. A
+  recording's screens and a run's failure screen leave the header's user
+  out.
 - SAP GUI scripting and Web GUI: a field with a value help ends in `(f4)`,
   as on DIAG and Fiori (`{"do":"f4"}` opens it); not on table or list cells.
 - `sap_act` with `actions`: a warning (W) that an Enter raised on its own

@@ -63,12 +63,14 @@
  *   the buttons SAP offers, each `Text {id} (key)`; greyed-out ones are left out.
  * - **Tab strips.** One line per strip, each tab `Text {id}`, the open one `(selected)`.
  * - **Control toolbars** (an ALV grid's, a tree's, Services for Object): one
- *   line each, `Text {id}`, as SAP GUI writes them.
+ *   line each, `Text {id}`, as SAP GUI writes them; a dropdown button `(menu)`.
  * - **Empty read-only text fields** (`txt...`) that only describe another
- *   field (no label of their own, or the label of the field they describe)
- *   are left out: they show nothing. A blank field of its own stays.
+ *   field (no label of their own, or the label of a field that holds a value
+ *   or takes input) are left out: they show nothing. A blank field of its own
+ *   stays, and so do two blank fields that share a label.
  * - **Table controls.** The column legend names the columns that hold a value
- *   in the rows shown, take input or hold buttons; the others are counted.
+ *   in the rows shown, take input (a checkbox not read-only, ticked or not) or
+ *   hold buttons, with their ids; the others by title only.
  */
 import { shortIds } from "./ids.js";
 import { decimalOf, numbersLine } from "./notation.js";
@@ -405,7 +407,8 @@ function legend(t: Table, foldEmpty = false): string {
     return !col || col.held === true || col.edit.size > 0;
   };
   const named = foldEmpty && drawn.some((c) => t.columns.get(c) && holds(c)) ? drawn.filter(holds) : drawn;
-  const empty = drawn.length - named.length;
+  const kept = new Set(named);
+  const empty = drawn.filter((c) => !kept.has(c)).map((c) => ({ x: t.titles[c] || (t.columns.get(c)?.id ?? "").replace(/^[a-z]+/, ""), i: c }));
   const parts = named.map((c) => {
     const col = t.columns.get(c);
     if (!col) return `${c} ${t.titles[c] || "?"}`;
@@ -421,7 +424,8 @@ function legend(t: Table, foldEmpty = false): string {
   const left = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i < lo && !shown.has(c.i) && !t.off.has(c.i));
   const right = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i > hi && !shown.has(c.i) && !t.off.has(c.i));
   const names = (cs: { x: string; i: number }[]) => `${cs.slice(0, 12).map((c) => c.x || "?").join(", ")}${cs.length > 12 ? ", ..." : ""}`;
-  const out = [`  columns: ${parts.join(", ")}${empty ? `; ${empty} more empty and read-only in these rows` : ""}`];
+  // The empty columns by title (an agent asked for one sees it is there and blank), without ids: the view of the table names them.
+  const out = [`  columns: ${parts.join(", ")}${empty.length ? `; empty and read-only in these rows: ${names(empty)}` : ""}`];
   if (left.length) out.push(`; ${left.length} more to the left (scroll "to":"left"): ${names(left)}`);
   // Web GUI draws only the columns in view: "set" with "row" and "col" (a title) scrolls to its column, and so does a read with "cols"
   // (bench 2026-12-05: a scroll and a look cost a turn before FB50's Cost center could be set).
@@ -705,6 +709,7 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
   const groups = new Map<string, Group>();
   const at = new Map<number, Group>();
   const drop = new Set<number>();
+  const renamed = new Map<number, string>();
   const add = (i: number, key: string, head: string, item: string) => {
     let g = groups.get(key);
     if (!g) {
@@ -714,14 +719,22 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
     } else drop.add(i);
     g.items.push(item);
   };
-  // The labels of the fields of each window, and how many fields carry each.
-  const labels = new Map<string, number>();
+  // An empty read-only text field (not a cell): its label, else null.
+  const emptyText = (l: string): string | null => {
+    const id = idOf(l);
+    if (!/^txt[^[]*$/.test(lastSegment(id))) return null;
+    const e = /^field {2}(.*?) ?= ""\s+\(read-only\)$/.exec(l.slice(id.length + 2));
+    return e ? (e[1] ?? "").trim() : null;
+  };
+  // The labels of the fields of each window that hold a value or take input: an empty read-only text field
+  // with one of them only describes that field. Two blank fields that share a label are fields of their own.
+  const labels = new Set<string>();
   let window = "";
   for (const l of lines) {
     if (l.startsWith("WINDOW ")) window = l;
-    const f = l.startsWith("wnd[") ? /^\S+ {2}(?:field|dropdown) {2}(.*?) ?= "/.exec(l) : null;
-    const label = f?.[1]?.trim();
-    if (label) labels.set(`${window}|${label}`, (labels.get(`${window}|${label}`) ?? 0) + 1);
+    if (!l.startsWith("wnd[") || emptyText(l) !== null) continue;
+    const label = /^\S+ {2}(?:field|dropdown) {2}(.*?) ?= "/.exec(l)?.[1]?.trim();
+    if (label) labels.add(`${window}|${label}`);
   }
   window = "";
   lines.forEach((l, i) => {
@@ -745,9 +758,12 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
       // A control's toolbar (Web GUI: .../shell/btnX, .../shell/tbar/btn&X): one line, as SAP GUI writes it.
       const owner = /\/tbar$/.test(parent) && /\/shell$/.test(parentOf(parent)) ? parentOf(parent) : /\/shell$/.test(parent) ? parent : "";
       if (owner && /^d?btn[^[]/.test(last)) {
-        add(i, `${window}|${owner}`, `${handleOf(owner)}  toolbar  `, `${name.replace(/ {2}\(/, " (")} {${short(id)}}${greyed ? " (greyed out)" : ""}`);
+        // A dropdown button (dbtn) opens a menu: `(menu)`, as SAP GUI and DIAG say.
+        add(i, `${window}|${owner}`, `${handleOf(owner)}  toolbar  `, `${name.replace(/ {2}\(/, " (")} {${short(id)}}${last.startsWith("dbtn") ? " (menu)" : ""}${greyed ? " (greyed out)" : ""}`);
         return;
       }
+      // Any other button's key as SAP GUI and DIAG name it (a popup's Cancel is F12 too).
+      if (/\(Escape\)(?:  \(greyed out: SAP does not offer it now\))?$/.test(text)) renamed.set(i, l.replace(/\(Escape\)(?=  \(greyed|$)/, "(F12)"));
     }
     // A tab strip: one line, the open tab marked.
     if (kind === "tab" && /^tabs/.test(lastSegment(parent))) {
@@ -758,13 +774,10 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
     }
     // An empty read-only text field that only describes another (the name next to a key, with no label of its
     // own or the key's) shows nothing; a field of its own (a blank reference) stays. Not a cell of a table or list.
-    const empty = kind === "field" && /^txt[^[]*$/.test(last) ? /^(.*?) ?= ""\s+\(read-only\)$/.exec(text) : null;
-    if (empty) {
-      const label = (empty[1] ?? "").trim();
-      if (!label || label === "/" || (labels.get(`${window}|${label}`) ?? 0) > 1) drop.add(i);
-    }
+    const label = emptyText(l);
+    if (label !== null && (!label || label === "/" || labels.has(`${window}|${label}`))) drop.add(i);
   });
-  if (!groups.size && !drop.size) return lines;
+  if (!groups.size && !drop.size && !renamed.size) return lines;
   return lines.flatMap((l, i) => {
     const g = at.get(i);
     if (g) {
@@ -772,7 +785,7 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
       made.add(line);
       return [line];
     }
-    return drop.has(i) ? [] : [l];
+    return drop.has(i) ? [] : [renamed.get(i) ?? l];
   });
 }
 
@@ -864,9 +877,11 @@ export function compact(full: string, options: CompactOptions = {}): string {
           info = { id: `${g.ctl}${g.name}`, ro: new Set(), edit: new Set() };
           t.columns.set(c, info);
         }
+        // A checkbox or radio button not marked read-only takes a click: its column takes input, ticked or not.
         if (/\(read-only\)/.test(cellRest)) info.ro.add(r);
-        else if (/\(edit\)/.test(cellRest)) info.edit.add(r);
-        if (button || (cell !== null && !cell.endsWith(" [ ]"))) info.held = true;
+        else if (/\(edit\)/.test(cellRest) || /^(?:checkbox|radio)\b/.test(cellRest)) info.edit.add(r);
+        // Only a column whose cells all say read-only and empty is counted, not named: any other cell is held.
+        if (button || !/\(read-only\)/.test(cellRest) || (cell !== null && !cell.endsWith(" [ ]"))) info.held = true;
       }
       const key = `${tbl}|${r}`;
       let cells = tableRows.get(key);

@@ -73,6 +73,10 @@ describe("compact", () => {
     expect(described).not.toContain("txtZPLANT-NAME");
     expect(described).not.toContain("txtZHDR-ICON");
     expect(described).toContain('txtZHDR-REF  field  Reference = ""  (read-only)');
+    // Two blank fields that share a label are fields of their own, not the description of a field with a value.
+    const twins = compact([...MAIN.split("\n").slice(0, 2), 'wnd[0]/usr/txtZADR-TEL_EXTENS  field  Extension = ""  (read-only)', 'wnd[0]/usr/txtZADR-FAX_EXTENS  field  Extension = ""  (read-only)'].join("\n"));
+    expect(twins).toContain("txtZADR-TEL_EXTENS");
+    expect(twins).toContain("txtZADR-FAX_EXTENS");
     // The cells of a table keep their columns: "Qty" is named with its id.
     expect(out.find((l) => l.startsWith("  columns: "))).toContain("2 Qty=txtZITM-QTY");
   });
@@ -556,14 +560,14 @@ describe("compact: one layout on Web GUI and SAP GUI scripting (view-diff 2026-1
   });
 
   test("a control's toolbar is one line, each button with its id, as SAP GUI writes it", () => {
-    expect(out).toContain("cntlGRID1/shell  toolbar  Sort in Ascending Order {btn&SORT_ASC}, Find Next {btn&FIND_MORE} (greyed out), Export {dbtn&MB_EXPORT}");
-    expect(out).toContain("titl/shell  toolbar  Services for Object {dbtn%GOS_TOOLBOX}");
+    expect(out).toContain("cntlGRID1/shell  toolbar  Sort in Ascending Order {btn&SORT_ASC}, Find Next {btn&FIND_MORE} (greyed out), Export {dbtn&MB_EXPORT} (menu)");
+    expect(out).toContain("titl/shell  toolbar  Services for Object {dbtn%GOS_TOOLBOX} (menu)");
     // Every button is still named by the id that presses it.
     for (const id of ["btn[3]", "btn[12]", "tabpT1", "tabpT2", "btn&SORT_ASC", "dbtn%GOS_TOOLBOX"]) expect(out.join("\n")).toContain(`{${id}}`);
   });
 
-  test("a table's legend names the columns that hold a value or take input, and counts the others", () => {
-    expect(out).toContain("  columns: 0 Item=txtZITM-POSNR (read-only), 3 Qty=txtZITM-QTY; 2 more empty and read-only in these rows");
+  test("a table's legend names the columns that hold a value or take input, and the others by title only", () => {
+    expect(out).toContain("  columns: 0 Item=txtZITM-POSNR (read-only), 3 Qty=txtZITM-QTY; empty and read-only in these rows: Batch, Note");
     // The view of the table alone names them all.
     const one = compact(controlBlock(full, "wnd[0]/usr/tblZPROGTC") ?? "", { dropdowns: false, maxChars: 0, screen: full });
     expect(one).toContain("1 Batch=txtZITM-CHARG (read-only), 2 Note=txtZITM-NOTE (read-only)");
@@ -572,5 +576,31 @@ describe("compact: one layout on Web GUI and SAP GUI scripting (view-diff 2026-1
   test("the view of one control keeps its lines as they are", () => {
     const one = compact(controlBlock(full, "wnd[0]/usr/tabsHEAD/tabpT2") ?? "", { dropdowns: false, maxChars: 0, screen: full });
     expect(one).toContain("tabpT2  tab  Shipping, Billing");
+  });
+
+  test("an unticked checkbox column that takes a click is named with its id, not counted as read-only", () => {
+    // FB50-like: a checkbox cell not marked read-only has no "(edit)" either.
+    const T = "wnd[0]/usr/ssubITEMS:ZPROG:0100/tblZPROGTABLE";
+    const fb = compact(
+      [
+        ...full.split("\n").slice(0, 3),
+        `${T}  table  rows 10 (visible 2); columns: Status | G/L acct | Short Text | W/o Cash Dscnt | Locked`,
+        `${T}/ctxtZITEM-HKONT[1,0]  field  G/L acct = ""  (edit)`,
+        `${T}/txtZITEM-TEXT[2,0]  field  Short Text = ""  (read-only)`,
+        `${T}/chkZITEM-XSKRL[3,0]  checkbox  [ ] `,
+        `${T}/chkZITEM-LOCK[4,0]  checkbox  [ ]   (read-only)`,
+        `${T}/ctxtZITEM-HKONT[1,1]  field  G/L acct = ""  (edit)`,
+        `${T}/txtZITEM-TEXT[2,1]  field  Short Text = ""  (read-only)`,
+        `${T}/chkZITEM-XSKRL[3,1]  checkbox  [ ] `,
+        `${T}/chkZITEM-LOCK[4,1]  checkbox  [ ]   (read-only)`,
+      ].join("\n"),
+    );
+    expect(fb).toContain("1 G/L acct=ctxtZITEM-HKONT, 3 W/o Cash Dscnt=chkZITEM-XSKRL; empty and read-only in these rows: Short Text, Locked");
+  });
+
+  test("a popup's Cancel and a control's dropdown button say what SAP GUI says: F12, (menu)", () => {
+    const popup = compact([...full.split("\n").slice(0, 3), 'WINDOW wnd[1]  "Synthetic Question"', "wnd[1]/usr/btnSPOP-OPTION1  button  Yes", "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)"].join("\n"));
+    expect(popup).toContain("btn[12]  button  Cancel (F12)");
+    expect(out).toContain("titl/shell  toolbar  Services for Object {dbtn%GOS_TOOLBOX} (menu)");
   });
 });
