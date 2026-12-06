@@ -215,6 +215,10 @@ describe("scroll and set answers hold what the agent would look for", () => {
     const add = scrollAddition("moved tblZPROGITEMS to rows 5 to 9 of 13", screen(5), "NO CHANGE");
     expect(add.split("\n")).toEqual(["rows now in view:", ...ROWS.slice(5, 10)]);
   });
+  test('"moved the page to show ..." (Web GUI, rows below the page) lists the rows the page move revealed', () => {
+    const add = scrollAddition("moved the page to show tblZPROGITEMS: rows 0 to 4 of 13; its rows did not move", screen(0), "NO CHANGE");
+    expect(add.split("\n")).toEqual(["rows now in view:", ...ROWS.slice(0, 5)]);
+  });
   test('a scroll SAP did not make adds no call to read rows SAP will not show either', () => {
     expect(scrollAddition("tblZPROGITEMS did not move: it still shows rows 6 to 11 of 13, not row 0", screen(6), "")).toBe("");
   });

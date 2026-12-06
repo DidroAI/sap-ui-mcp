@@ -262,17 +262,21 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     };
     // Columns asked for by name that are scrolled out sideways: brought into view first (they stay there).
     if (!unscrolled && options.cols?.length && kindIn(full, sid) === "table") await columnsIntoView(session, full, sid, options.cols).catch(noBar);
+    // A grid with no scrollbar drew all its rows: past the views' cap they are read from the page as they are.
+    let whole: number | undefined;
+    const upTo = options.rows.to;
     const answer = await readRows(
       {
         scrollTo: async (row) => {
-          if (unscrolled) return;
+          if (unscrolled) return false;
           let sc: Awaited<ReturnType<typeof scrollTo>>;
           try {
             sc = await scrollTo(session, sid, row);
           } catch (e) {
             noBar(e);
-            return;
+            return false;
           }
+          if (grid && typeof sc === "string") whole = upTo + 1;
           // The rows SAP shows are read only where the page shows them (shortTables): the row is brought there.
           await tableIntoView(session, sid, typeof sc === "string" ? row : row - sc.first);
           // A grid draws the rows it scrolled to a moment after the scroll's request: read before, a long
@@ -280,7 +284,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
           if (grid && typeof sc !== "string") await rowDrawn(session, sid, Math.min(row, sc.total - 1));
         },
         block: async () => {
-          const screen = await look(session);
+          const screen = await look(session, whole);
           const block = controlBlock(screen, sid);
           return block === undefined ? undefined : { block, screen };
         },

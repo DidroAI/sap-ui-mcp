@@ -241,3 +241,55 @@ describe("a column that is not there: the error lists the columns close to it (A
     expect(performance.now() - t0).toBeLessThan(1000);
   });
 });
+
+/** A table control of `total` rows, `visible` shown; `held` keeps it where it is, `refuse` does not scroll on purpose. */
+function table(total: number, visible: number, opts: { first?: number; held?: boolean; refuse?: boolean } = {}): RowSource {
+  let first = opts.first ?? 0;
+  return {
+    scrollTo: async (row) => {
+      if (opts.refuse) return false;
+      if (!opts.held) first = Math.max(0, Math.min(row, total - visible));
+    },
+    block: async () => {
+      const cells = Array.from({ length: visible }, (_, i) => `wnd[0]/usr/tblT/txtZ-NAME[0,${i}]  field  Name = "N${first + i}"  (read-only)`);
+      const block = [...FRAME, `wnd[0]/usr/tblT  table  rows ${total} (visible ${visible}${first ? `, first ${first}` : ""}); columns: Name`, ...cells].join("\n");
+      return { block, screen: block };
+    },
+  };
+}
+
+describe("rows a read did not reach: the cause said is the one that held", () => {
+  test("a control with no rows says so, not rows 0 to -1", async () => {
+    const empty: RowSource = {
+      scrollTo: async () => {},
+      block: async () => {
+        const block = [...FRAME, "wnd[0]/usr/cntlG/shellcont/shell  grid  0 rows (the list is empty: SAP found no data for it); columns: A=Doc"].join("\n");
+        return { block, screen: block };
+      },
+    };
+    const out = await readRows(empty, "cntlG/shell", 0, 10);
+    expect(out).toContain("(no rows 0 to 10: the control has no rows)");
+    expect(out).not.toContain("-1");
+  });
+
+  test("the page limit ends a long read: read from the next row, not SAP did not scroll", async () => {
+    const out = await readRows(table(300, 2), "tblT", 0, 199);
+    expect(out).toContain("Rows 120 to 199 are not read in one call: read from row 120.");
+    expect(out).not.toContain("SAP did not scroll");
+  });
+
+  test("a table SAP held: SAP did not scroll the table there", async () => {
+    const out = await readRows(table(13, 6, { held: true }), "tblT", 0, 12);
+    expect(out).toContain("Rows 6 to 12 are not read: SAP did not scroll the table there.");
+  });
+
+  test("a source that did not scroll on purpose: the rows are named, no cause of SAP's", async () => {
+    const below = await readRows(table(13, 6, { refuse: true }), "tblT", 0, 12);
+    expect(below).toContain("Rows 6 to 12 are not read.");
+    expect(below).not.toContain("SAP did not scroll");
+    const above = await readRows(table(13, 6, { first: 6, refuse: true }), "tblT", 0, 5);
+    expect(above).toContain("Rows 0 to 5 are not read.");
+    expect(above).not.toContain("SAP did not scroll");
+    expect(above).not.toContain("hold nothing");
+  });
+});

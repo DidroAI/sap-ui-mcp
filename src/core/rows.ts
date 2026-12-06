@@ -27,8 +27,11 @@ import { type Column, pickColumns } from "./reads.js";
 import { ActionError } from "./types.js";
 
 export interface RowSource {
-  /** Scrolls the control so that `row` (from 0) is the first row shown, or as near as the list allows. */
-  scrollTo(row: number): Promise<void>;
+  /**
+   * Scrolls the control so that `row` (from 0) is the first row shown, or as near as the list allows.
+   * False when it did not scroll on purpose (a warning in the status bar): the read says why itself.
+   */
+  scrollTo(row: number): Promise<void | boolean>;
   /**
    * The control's lines of the full view, under the header and window lines
    * (`controlBlock`), with the full view they come from; undefined when the
@@ -529,8 +532,12 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   let next = from;
   // The lowest row a page of a table control started at: rows above it were never on the screen.
   let lowest = Number.MAX_SAFE_INTEGER;
-  for (let n = 0; n < MAX_PAGES && next <= to; n++) {
-    await source.scrollTo(next);
+  // Why the read stopped short: the source did not scroll on purpose, SAP left the table where it was, or the page limit.
+  let unscrolled = false;
+  let held = false;
+  let pages = 0;
+  for (; pages < MAX_PAGES && next <= to; pages++) {
+    if ((await source.scrollTo(next)) === false) unscrolled = true;
     const now = await source.block();
     if (!now) throw new ActionError(`No control "${id}" on this screen any more. Look at the screen again.`);
     read = pageOf(now.block, now.screen);
@@ -547,8 +554,11 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
       got.set(r.n, r);
       progress = true;
     }
-    // The end of the list, or a control that does not move.
-    if (!progress || last < next) break;
+    // The end of the list, or a control that does not move (it starts short of the row aimed at).
+    if (!progress || last < next) {
+      held = read.first < next;
+      break;
+    }
     next = last + 1;
     // An editor's last line is `total` (lines from 1); a grid's last row is `total - 1`.
     if (page.total !== undefined && next >= page.total + (read.kind === "editor" ? 1 : 0)) break;
@@ -609,14 +619,28 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   // A table control SAP did not scroll up to `from` (an error in the status bar holds the screen): its rows
   // above are not read, which is not "they hold nothing" (bench MD-01, Web GUI ECC, 2026-12-06).
   const span = (a: number, b: number) => (a === b ? `Row ${a} is` : `Rows ${a} to ${b} are`);
-  const above = table && from < lowest && lowest !== Number.MAX_SAFE_INTEGER ? ` ${span(from, Math.min(to, lowest - 1))} not read: SAP did not scroll the table there; it starts at row ${lowest}.` : "";
+  // A source that did not scroll on purpose says why itself: the rows are only named.
+  const above =
+    table && from < lowest && lowest !== Number.MAX_SAFE_INTEGER
+      ? ` ${span(from, Math.min(to, lowest - 1))} not read${unscrolled ? "." : `: SAP did not scroll the table there; it starts at row ${lowest}.`}`
+      : "";
   const readTo = rows.length ? (rows[rows.length - 1]?.n ?? -1) : -1;
-  const after = table && !blank && end !== undefined && rows.length && readTo < end ? ` ${span(readTo + 1, end)} not read: SAP did not scroll the table there.` : "";
+  const limited = pages >= MAX_PAGES && next <= to;
+  const short = table && !blank && end !== undefined && rows.length && readTo < end;
+  const after = !short
+    ? ""
+    : unscrolled
+      ? ` ${span(readTo + 1, end)} not read.`
+      : limited
+      ? ` ${span(readTo + 1, end)} not read in one call: read from row ${readTo + 1}.`
+      : held
+        ? ` ${span(readTo + 1, end)} not read: SAP did not scroll the table there.`
+        : ` ${span(readTo + 1, end)} not read: the table did not draw them.`;
   const unreached = `${above}${after}`;
   // Rows count from 0: the last row is said, so that no read is aimed past it (REP-02, ME2N: rows "43-60" of 43).
   const lastRow = page.total === undefined ? undefined : page.total - (page.kind === "editor" ? 0 : 1);
   const theEnd = lastRow !== undefined && rows.length && rows[rows.length - 1]?.n === lastRow ? " (the end)" : "";
-  const range = lastRow === undefined ? (page.total ?? "fewer") : page.kind === "editor" ? `lines 1 to ${lastRow}` : `rows 0 to ${lastRow}`;
+  const range = lastRow === undefined ? (page.total ?? "fewer") : page.total === 0 ? `no ${unit}` : page.kind === "editor" ? `lines 1 to ${lastRow}` : `rows 0 to ${lastRow}`;
   const note = rows.length
     ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total}${theEnd};${scrolledTo}${unreached}${blank}${where}${skipped}${said})`
     : unreached

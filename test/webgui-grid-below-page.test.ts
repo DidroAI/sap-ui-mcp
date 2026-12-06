@@ -20,12 +20,13 @@ const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'
 const G = "wnd[0]/usr/cntlZBAL/shell";
 const ROWS = 18;
 
-const rowsHtml = Array.from(
-  { length: ROWS },
-  (_, i) => `<tr><td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="1">${i === ROWS - 1 ? "Total" : `P${i}`}</td><td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="2">${(100 + i).toFixed(2)}</td></tr>`,
-).join("\n");
+const rowsHtml = (n: number) =>
+  Array.from(
+    { length: n },
+    (_, i) => `<tr><td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="1">${i === n - 1 ? "Total" : `P${i}`}</td><td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="2">${(100 + i).toFixed(2)}</td></tr>`,
+  ).join("\n");
 
-const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title><style>td{height:30px}</style></head><body style="margin:0">
+const page = (n: number) => `<!doctype html><html lang="en"><head><title>Synthetic</title><style>td{height:30px}</style></head><body style="margin:0">
 <div id="cuaheader" lsdata="{1:'Balance'}">Balance</div>
 <input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
 <div style="height:120px">&nbsp;</div>
@@ -33,7 +34,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title><styl
   <thead><tr><th lsmatrixrowindex="0" lsmatrixcolindex="1" lsdata="{17:${sid(`${G}/colPERIOD`, "GuiTableColumn")}}">Period</th>
     <th lsmatrixrowindex="0" lsmatrixcolindex="2" lsdata="{17:${sid(`${G}/colBAL`, "GuiTableColumn")}}">Balance</th></tr></thead>
   <tbody>
-${rowsHtml}
+${rowsHtml(n)}
   </tbody>
 </table>
 <div style="height:300px">&nbsp;</div>
@@ -50,7 +51,7 @@ describe.skipIf(!exe)("Web GUI grid with no scrollbar, half below the bottom of 
     // 460 px high: the grid starts at about 150 px, so rows past about 9 are below the page's view.
     ({ context, page: p } = await openTestPage({ viewport: { width: 1000, height: 460 } }));
     fastWebGuiFrame(p.mainFrame());
-    await p.setContent(PAGE);
+    await p.setContent(page(ROWS));
   });
   afterAll(async () => {
     await context?.close();
@@ -92,5 +93,41 @@ describe.skipIf(!exe)("Web GUI grid with no scrollbar, half below the bottom of 
     expect(answer).toStartWith(`all rows of ${G} are drawn (0 to 17) and in the view: nothing to scroll`);
     const inPage = await p.evaluate(() => document.querySelector("td[lsmatrixrowindex='18']")!.getBoundingClientRect().bottom <= innerHeight);
     expect(inPage).toBe(true);
+  });
+});
+
+/**
+ * More rows than the views' cap (120) and no scrollbar: the view shows the
+ * first rows and names the read of the rest; that read gives them, and
+ * scroll names the same read (it said "in the view" before).
+ */
+describe.skipIf(!exe)("Web GUI grid with no scrollbar and more rows than the view shows, in a browser", () => {
+  const MANY = 130;
+  let context: BrowserContext;
+  let p: Page;
+  beforeAll(async () => {
+    ({ context, page: p } = await openTestPage({ viewport: { width: 1000, height: 460 } }));
+    fastWebGuiFrame(p.mainFrame());
+    await p.setContent(page(MANY));
+  });
+  afterAll(async () => {
+    await context?.close();
+  });
+  const session = () => webguiSessionOf(p.mainFrame());
+
+  test('the view\'s hint reads rows 120 to 129: "rows 120-129" gives them, and says the end', async () => {
+    const v = await view(session(), { compact: true });
+    expect(v).toContain(`"rows":"120-129"`);
+    const out = await view(session(), { compact: true, id: "cntlZBAL/shell", rows: { from: 120, to: 129 } });
+    expect(out).not.toContain("not read");
+    expect(rowsOf(out)).toHaveLength(10);
+    expect(rowsOf(out).at(-1)).toBe("  row 129: Total | 229.00");
+    expect(out).toContain("(rows 120 to 129 of 130 (the end);");
+  });
+
+  test("scroll names the same read, not \"in the view\"", async () => {
+    const answer = await webguiActInFrame(p.mainFrame(), { do: "scroll", id: "cntlZBAL/shell", to: 125 });
+    expect(answer).not.toContain("in the view");
+    expect(answer).toStartWith(`all rows of ${G} are drawn (0 to 129): nothing to scroll; sap_look {"id":"${G}","rows":"120-129"} reads the rest`);
   });
 });

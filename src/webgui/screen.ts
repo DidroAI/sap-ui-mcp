@@ -222,10 +222,11 @@ export async function freshView(session: WebGuiSession): Promise<string> {
 /**
  * The full view: a header line, a WINDOW line per window, then one line per
  * control. A read fails while Web GUI replaces the page under it: then it
- * waits for the new screen and reads once more.
+ * waits for the new screen and reads once more. `gridRows` raises the
+ * rows a grid gives past the views' cap (a read of rows a grid drew whole).
  */
-export async function look(session: WebGuiSession): Promise<string> {
-  return (await lookRead(session)).text;
+export async function look(session: WebGuiSession, gridRows?: number): Promise<string> {
+  return (await lookRead(session, false, gridRows)).text;
 }
 
 /**
@@ -233,19 +234,19 @@ export async function look(session: WebGuiSession): Promise<string> {
  * facts, and Web GUI's lock. With `ended`, a page whose session has ended
  * is not read: `ended` then says what it says, and `text` is "".
  */
-export async function lookRead(session: WebGuiSession, ended = false): Promise<ScreenRead> {
+export async function lookRead(session: WebGuiSession, ended = false, gridRows?: number): Promise<ScreenRead> {
   let r: ScreenRead;
   try {
-    r = await read(session, ended);
+    r = await read(session, ended, gridRows);
   } catch (e) {
     if (!/context was destroyed|navigat|detached|Target closed/i.test((e as Error).message) || session.page.isClosed()) throw e;
     await session.waitIdle().catch(() => {});
-    r = await read(session, ended);
+    r = await read(session, ended, gridRows);
   }
   // A grid that was just scrolled far fetches its rows after the scroll: for a moment it has rows and draws none.
   for (let i = 0; i < 20 && r.text.includes(NONE_DRAWN); i++) {
     await session.page.waitForTimeout(250);
-    r = await read(session, ended);
+    r = await read(session, ended, gridRows);
   }
   if (!r.ended) {
     session.view = { at: Date.now(), text: r.text };
@@ -336,14 +337,14 @@ interface Snapshot {
  * dialogs, the HTML viewers, and the lock. A part that may fail on its own
  * fails as before: the controls fail the read, the rest reads as nothing.
  */
-const snapshotScript = (ended: boolean): string => `(() => {
+const snapshotScript = (ended: boolean, gridRows = MAX_GRID_ROWS): string => `(() => {
   const out = { ended: "", popups: [], viewers: [] };
   ${ended ? `try { out.ended = (${extractEnded})(); } catch {}
   if (out.ended) return out;` : ""}
   try { out.facts = (${extractFacts})(); } catch {}
   if (out.facts && out.facts.logon) return out;
   try { (${normalizeLsdata})(); } catch {}
-  out.look = (${extractLook})(${JSON.stringify({ grid: MAX_GRID_ROWS, tree: MAX_TREE_NODES })});
+  out.look = (${extractLook})(${JSON.stringify({ grid: gridRows, tree: MAX_TREE_NODES })});
   try { out.popups = (${extractClientPopups})(); } catch {}
   try { out.viewers = (${extractViewerIds})(); } catch {}
   try {
@@ -383,9 +384,10 @@ async function systemFromCookie(f: Frame): Promise<string> {
   return id.system ? `${id.system} (${id.client})` : "";
 }
 
-async function read(session: WebGuiSession, ended: boolean): Promise<ScreenRead> {
+async function read(session: WebGuiSession, ended: boolean, gridRows?: number): Promise<ScreenRead> {
   const f = session.frame;
-  const s = await f.evaluate<Snapshot>(ended ? SNAPSHOT_UNLESS_ENDED : SNAPSHOT);
+  const script = gridRows !== undefined && gridRows > MAX_GRID_ROWS ? snapshotScript(ended, gridRows) : ended ? SNAPSHOT_UNLESS_ENDED : SNAPSHOT;
+  const s = await f.evaluate<Snapshot>(script);
   if (s.ended) return { text: "", ended: s.ended, facts: undefined, locked: undefined };
   const facts = s.facts;
   if (facts?.logon) {

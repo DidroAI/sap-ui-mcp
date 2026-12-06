@@ -207,13 +207,14 @@ export const SCROLL_ROWS = 15;
  * "" when there is nothing to add.
  */
 export function scrollAddition(note: string, view: string, shown: string): string {
-  const m = /(?:^|\b)(?:scrolled (\S+?): |moved (\S+) to |(\S+) is already there: )(?:rows|lines) (\d+) to (\d+)(?: of (\d+))?/.exec(note);
+  // "moved the page to show X: rows ..." (Web GUI: the rows below the page came into view) is a scroll that moved.
+  const m = /(?:^|\b)(?:scrolled (\S+?): |moved the page to show (\S+?): |moved (\S+) to |(\S+) is already there: )(?:rows|lines) (\d+) to (\d+)(?: of (\d+))?/.exec(note);
   if (!m) return "";
-  const id = (m[1] ?? m[2] ?? m[3] ?? "").replace(/:$/, "");
-  const from = Number(m[4]);
-  const to = Number(m[5]);
-  const total = m[6] === undefined ? undefined : Number(m[6]);
-  if (m[3] !== undefined) {
+  const id = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").replace(/:$/, "");
+  const from = Number(m[5]);
+  const to = Number(m[6]);
+  const total = m[7] === undefined ? undefined : Number(m[7]);
+  if (m[4] !== undefined) {
     const off: string[] = [];
     if (from > 0) off.push(`rows 0 to ${from - 1} (${lookCall(id, 0, from - 1)})`);
     if (total !== undefined && to + 1 < total) off.push(`rows ${to + 1} to ${total - 1} (${lookCall(id, to + 1, total - 1)})`);

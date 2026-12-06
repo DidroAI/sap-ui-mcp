@@ -2149,6 +2149,8 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
     const grid = /Type:'GuiGridView'/.test(root.getAttribute("data-ls") ?? "");
     const rows = new Set(Array.from(grid ? root.querySelectorAll("td[lsmatrixrowindex]") : []).map((td) => Number(td.getAttribute("lsmatrixrowindex"))).filter((n) => n > 0));
     if (grid && typeof a.to === "number") root.querySelector(`td[lsmatrixrowindex='${a.to + 1}']`)?.closest("tr")?.scrollIntoView({ block: "nearest" });
+    // Past the views' cap (core/reads.ts ROW_CAP, 120) the view shows the first rows only: lists.ts adds the read of the rest.
+    if (rows.size > 120) return `all rows of ${a.sid} are drawn (0 to ${rows.size - 1}): nothing to scroll`;
     return rows.size ? `all rows of ${a.sid} are drawn (0 to ${rows.size - 1}) and in the view: nothing to scroll` : `all rows of ${a.sid} are drawn and in the view: nothing to scroll`;
   }
   // The scrollbar's object, from the event it handles: it knows where the list is now. The element's
