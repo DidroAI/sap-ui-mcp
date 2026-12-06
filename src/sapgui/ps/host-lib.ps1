@@ -264,7 +264,11 @@ function Grid-Toolbar($o, $n) {
       $txt = [string](G $o 'GetToolbarButtonText' @($i))
       $tip = [string](G $o 'GetToolbarButtonTooltip' @($i))
       $bt = [string](T $o 'GetToolbarButtonType' @($i))
-      [void]$btns.Add(@{ id = $bid; text = $txt; tip = $tip; type = $bt })
+      $b = @{ id = $bid; text = $txt; tip = $tip; type = $bt }
+      # A button SAP greys out takes no click: the view says so, as on Web GUI.
+      $en = T $o 'GetToolbarButtonEnabled' @($i)
+      if ($null -ne $en -and -not [bool]$en) { $b.disabled = $true }
+      [void]$btns.Add($b)
     } catch { }
   }
   if ($btns.Count -gt 0) { $n.buttons = $btns }
@@ -452,7 +456,12 @@ function Shell-Facts($o, $n) {
           $txt = [string](G $o 'GetButtonText' @($i))
           $tip = [string](G $o 'GetButtonTooltip' @($i))
           $bt = [string](T $o 'GetButtonType' @($i))
-          if ($bid) { [void]$btns.Add(@{ id = $bid; text = $txt; tip = $tip; type = $bt }) }
+          if ($bid) {
+            $b = @{ id = $bid; text = $txt; tip = $tip; type = $bt }
+            $en = T $o 'GetButtonEnabled' @($i)
+            if ($null -ne $en -and -not [bool]$en) { $b.disabled = $true }
+            [void]$btns.Add($b)
+          }
         } catch { }
       }
       $n.buttons = $btns
@@ -505,6 +514,8 @@ function Walk($o, $list) {
       $n.tip = [string](T $o 'Tooltip')
       $lab = T $o 'LeftLabel'
       if ($null -ne $lab) { $n.label = [string](T $lab 'Text') }
+      # A field with no text may show an icon (a traffic light): its name, asked only then.
+      if (-not $n.text) { $ic = [string](T $o 'IconName'); if ($ic) { $n.icon = $ic } }
       # A field the user must fill (SAP GUI draws a tick or a "?" in it); said only when it is one.
       if ([bool](T $o 'Required')) { $n.required = $true }
     }
@@ -587,6 +598,7 @@ function Op-Screen($req) {
     screen = [string](T $info 'ScreenNumber')
     system = [string](T $info 'SystemName')
     client = [string](T $info 'Client')
+    user = [string](T $info 'User')
     language = [string](T $info 'Language')
   }
   $aw = T $ses 'ActiveWindow'

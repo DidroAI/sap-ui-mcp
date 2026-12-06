@@ -50,9 +50,27 @@ export function esc(s: unknown): string {
     .replace(EDGES, "");
 }
 
-/** One toolbar's buttons, as the view prints them: text or tip, then the id to press. */
+/** One toolbar's buttons, as the view prints them: text or tip, then the id to press; one SAP greys out says so, as on Web GUI. */
 function toolbarText(buttons: NonNullable<Control["buttons"]>): string {
-  return buttons.map((b) => `${esc(b.text) || esc(b.tip)} {${b.id}}${b.type === "Menu" ? " (menu)" : b.type === "ButtonAndMenu" ? " (also a menu)" : ""}`).join(", ");
+  return buttons
+    .map((b) => `${esc(b.text) || esc(b.tip)} {${b.id}}${b.type === "Menu" ? " (menu)" : b.type === "ButtonAndMenu" ? " (also a menu)" : ""}${b.disabled ? " (greyed out)" : ""}`)
+    .join(", ");
+}
+
+/**
+ * The buttons the view names by their tooltip because it starts with the text they show ("Hold Document
+ * (F5)" for "Hold"): that text, by id, for the compact view (core/compact.ts `shown`).
+ */
+export function shownTexts(s: Screen): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const w of s.windows)
+    for (const c of w.controls) {
+      if (c.type !== "GuiButton") continue;
+      const text = esc(c.text);
+      const tip = esc(c.tip);
+      if (text && tip !== text && tip.startsWith(text)) out[c.id] = text;
+    }
+  return out;
 }
 
 /**
@@ -133,6 +151,8 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
     return [`${id}  list  ${c.scroll.maximum + c.scroll.pageSize} rows (visible ${c.scroll.pageSize}${c.scroll.position ? `, first ${c.scroll.position}` : ""}; scroll for the others, or read them in one call: sap_look with this id and "rows")`];
   if (t === "GuiMenubar") return [`${id}  menubar  ${(c.menus ?? []).map((m, i) => `${esc(m)} {menu[${i}]}`).join(", ")}`];
   if (SKIP.has(t)) return [];
+  // A read-only field that shows an icon (FB50's balance light): its tooltip says what it shows, as for a label.
+  if ((t === "GuiTextField" || t === "GuiCTextField") && c.icon && !text && c.changeable === false && tip) return [`${id}  label  icon "${tip}"`];
   if (t === "GuiTextField" || t === "GuiCTextField" || t === "GuiPasswordField") {
     const value = t === "GuiPasswordField" ? "" : text;
     // SAP GUI draws a field with a value help as a GuiCTextField (its F4 button): "(f4)", as the DIAG and Fiori views

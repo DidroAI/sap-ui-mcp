@@ -250,6 +250,7 @@ export async function lookRead(session: WebGuiSession, ended = false): Promise<S
   if (!r.ended) {
     session.view = { at: Date.now(), text: r.text };
     if (r.facts) session.identity = identityOf(r.facts);
+    session.shown = r.shown ?? {};
     session.unsaved.seen(r.text);
     // The user's date format, for an ISO date typed later (reader.ts "set").
     const date = dateFormatOf(r.text);
@@ -315,6 +316,8 @@ export interface ScreenRead {
   facts: PageFacts | undefined;
   /** Web GUI's lock after the read: true while a step runs; undefined when this Web GUI does not say. */
   locked: boolean | undefined;
+  /** The text of each button the view names by its tooltip (LookResult.shown), for the compact view. */
+  shown?: Record<string, string>;
 }
 
 interface Snapshot {
@@ -415,7 +418,7 @@ async function read(session: WebGuiSession, ended: boolean): Promise<ScreenRead>
       }
     }
   }
-  return { text: out.join("\n"), ended: "", facts, locked: s.locked };
+  return { text: out.join("\n"), ended: "", facts, locked: s.locked, shown: r.shown ?? {} };
 }
 
 /**

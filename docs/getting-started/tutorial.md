@@ -106,8 +106,8 @@ WINDOW wnd[0]  "SAP Easy Access"
 mbar  menubar  Menu {menu[0]}, Edit {menu[1]}, Favorites {menu[2]}, Extras {menu[3]}, System {menu[4]}, Help {menu[5]}
 tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 okcd  command-field
-btn[16]  button  User menu   (Shift+F10)
-btn[17]  button  SAP menu   (Ctrl+F10)
+btn[16]  button  User menu (Shift+F10)
+btn[17]  button  SAP menu (Ctrl+F10)
 cntlIMAGE_CONTAINER/shell  tree  9 nodes shown
   [+] Favorites  {node 1}
   [-] SAP menu  {node 2}

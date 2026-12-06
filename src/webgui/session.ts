@@ -435,6 +435,8 @@ export class WebGuiSession {
   view: { at: number; text: string } | undefined;
   /** The system, client and user the page names (its session facts), for the compact view's header. */
   identity: { system?: string; client?: string; user?: string } = {};
+  /** The last read's buttons named by their tooltip: the text each shows, by id (compact view: `Hold: Hold Document (F5)`). */
+  shown: Record<string, string> = {};
   /** What the agent typed into the transaction since its last success message (see unsaved.ts). */
   readonly unsaved = new Unsaved();
   /** Where the time of the current (or last) action went. */

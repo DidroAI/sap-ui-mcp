@@ -62,6 +62,8 @@
  * - **System toolbar.** The main window's standard toolbar is one line with
  *   the buttons SAP offers, each `Text {id} (key)`; greyed-out ones are left out.
  * - **Tab strips.** One line per strip, each tab `Text {id}`, the open one `(selected)`.
+ * - **Buttons.** The text the button shows, then its tooltip when that adds
+ *   words, then its key: `Hold: Hold Document (F5)` (buttonName).
  * - **Control toolbars** (an ALV grid's, a tree's, Services for Object): one
  *   line each, `Text {id}`, as SAP GUI writes them; a dropdown button `(menu)`.
  * - **Empty read-only text fields** (`txt...`) that only describe another
@@ -123,8 +125,16 @@ export interface CompactOptions {
    * control toolbar on one line, empty read-only text fields left out (default true).
    */
   chrome?: boolean;
-  /** Who and where the session is, for the header when the full view does not say it (SAP GUI: no system line). */
-  identity?: { system?: string; client?: string; user?: string };
+  /**
+   * Who and where the session is, for the header when the full view does not say it (SAP GUI: no system line).
+   * `program` and `screen`: the main window's, when the full view's header names a popup's (SAP GUI).
+   */
+  identity?: { system?: string; client?: string; user?: string; program?: string; screen?: string };
+  /**
+   * The text a button shows, by full id, where the full view names it by its tooltip only because the tooltip
+   * starts with it ("Hold Document (F5)" for a button that shows "Hold"): the compact view writes both.
+   */
+  shown?: Readonly<Record<string, string>>;
 }
 
 export const DEFAULT_MAX_CHARS = VIEW_BUDGET;
@@ -689,7 +699,44 @@ export function headerLine(line: string, identity: CompactOptions["identity"] = 
   const client = identity.client || said?.[2] || "";
   const user = identity.user || h[5] || "";
   const system = sid ? `  SYSTEM ${sid}${client ? ` (${client})` : ""}` : "";
-  return `TRANSACTION ${h[1]}  PROGRAM ${h[2]}  SCREEN ${(h[3] ?? "").replace(/^0+(?=\d)/, "")}${system}${user ? `  USER ${user}` : ""}`;
+  const main = identity.program && identity.screen ? identity : undefined;
+  return `TRANSACTION ${h[1]}  PROGRAM ${main?.program ?? h[2]}  SCREEN ${(main?.screen ?? h[3] ?? "").replace(/^0+(?=\d)/, "")}${system}${user ? `  USER ${user}` : ""}`;
+}
+
+/** A key as the readers write it after a button's name: "F5", "Shift+F1", "Ctrl+S", "Escape". */
+const KEY = String.raw`(?:(?:Ctrl|Shift|Alt)\+)*(?:F\d{1,2}|Enter|Escape|Esc)|(?:(?:Ctrl|Shift|Alt)\+)+[A-Z0-9]`;
+/** SAP GUI's tooltips set the key apart with several blanks ("Hold Document   (F5)"): one, as Web GUI writes it. */
+const SPACED_KEY = new RegExp(String.raw`\s+\((${KEY})\)(?=\)|$| {2})`, "g");
+const KEY_END = new RegExp(String.raw`\s*\((${KEY})\)$`);
+/** The reader's notes after a button's name. */
+const BUTTON_NOTE = /^\((?:behind ">>"|greyed out\b.*)\)$/;
+const wordsOf = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * A button's name as the screen shows it, then its tooltip when that adds words, then its key, as the DIAG
+ * view writes it: `Hold: Hold Document (F5)`, `Tree on: Display Templates (Shift+F1)`, `Back (F3)`. `text` is
+ * the full view's (`Tree on  (Display Templates (Shift+F1))`, or the tooltip alone when it starts with the
+ * text the button shows: `shown`). A shape it does not know is left as it is.
+ */
+export function buttonName(text: string, shown?: string): string {
+  const parts = text.replace(SPACED_KEY, " ($1)").split("  ");
+  const notes: string[] = [];
+  while (parts.length > 1 && BUTTON_NOTE.test(parts[parts.length - 1] ?? "")) notes.unshift(parts.pop() ?? "");
+  const [first = "", tip] = parts;
+  if (parts.length > 2 || (tip !== undefined && !/^\(.*\)$/.test(tip))) return text;
+  let name = first;
+  if (tip !== undefined) {
+    const inner = tip.slice(1, -1);
+    const base = first.replace(KEY_END, "");
+    const key = KEY_END.exec(inner)?.[1] ?? KEY_END.exec(first)?.[1];
+    const said = new Set(wordsOf(base));
+    const adds = wordsOf(inner.replace(KEY_END, "")).some((w) => !said.has(w));
+    name = `${base}${adds ? `: ${inner.replace(KEY_END, "")}` : ""}${key ? ` (${key})` : ""}`;
+  } else if (shown && first !== shown && first.startsWith(shown)) {
+    const said = new Set(wordsOf(shown));
+    if (wordsOf(first.replace(KEY_END, "")).some((w) => !said.has(w))) name = `${shown}: ${first}`;
+  }
+  return [name, ...notes].join("  ");
 }
 
 const parentOf = (id: string): string => id.slice(0, id.lastIndexOf("/"));
@@ -701,7 +748,7 @@ const keyText = (s: string): string => s.replace(/\(Escape\)$/, "(F12)");
  * head of this file); empty read-only text fields left out. `lines` are full-view lines (ids whole); the lines
  * made here carry handles already, and are listed in `made`.
  */
-function foldChrome(lines: string[], short: (id: string) => string, handleOf: (id: string) => string, made: Set<string>): string[] {
+function foldChrome(lines: string[], short: (id: string) => string, handleOf: (id: string) => string, made: Set<string>, shown: Readonly<Record<string, string>> = {}): string[] {
   interface Group {
     head: string;
     items: string[];
@@ -746,9 +793,11 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
     const text = rest.slice((kind?.length ?? 0) + 2);
     const last = lastSegment(id);
     const parent = parentOf(id);
-    if (kind === "button") {
+    // A button of a table cell or a list keeps its line: the row shows its text.
+    if (kind === "button" && !/\[\d+,\d+\]$/.test(id) && !/^wnd\[\d+\]\/close$/.test(id)) {
       const greyed = text.includes(GREYED);
-      const name = text.replace(GREYED, "").replace(/\s+/g, " ").trim();
+      const named = buttonName(text, shown[id]);
+      const name = named.replace(GREYED, "").replace(/\s+/g, " ").trim();
       // The standard toolbar of the main window: the buttons SAP offers (a greyed-out one takes no click).
       if (/^wnd\[0\]\/tbar\[0\]\/btn\[\d+\]$/.test(id)) {
         if (greyed) drop.add(i);
@@ -762,8 +811,9 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
         add(i, `${window}|${owner}`, `${handleOf(owner)}  toolbar  `, `${name.replace(/ {2}\(/, " (")} {${short(id)}}${last.startsWith("dbtn") ? " (menu)" : ""}${greyed ? " (greyed out)" : ""}`);
         return;
       }
-      // Any other button's key as SAP GUI and DIAG name it (a popup's Cancel is F12 too).
-      if (/\(Escape\)(?:  \(greyed out: SAP does not offer it now\))?$/.test(text)) renamed.set(i, l.replace(/\(Escape\)(?=  \(greyed|$)/, "(F12)"));
+      // Any other button: its name as above, its key as SAP GUI and DIAG name it (a popup's Cancel is F12 too).
+      const line = `${id}  button  ${named.replace(/\(Escape\)(?=  \(|$)/, "(F12)")}`;
+      if (line !== l) renamed.set(i, line);
     }
     // A tab strip: one line, the open tab marked.
     if (kind === "tab" && /^tabs/.test(lastSegment(parent))) {
@@ -808,7 +858,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
   };
   const made = new Set<string>();
   // The screen's chrome folded, on a whole view only: the view of one control keeps its lines as they are.
-  const lines = opt.screen === undefined && opt.chrome ? foldChrome(trimmed, short, handleOf, made) : trimmed;
+  const lines = opt.screen === undefined && opt.chrome ? foldChrome(trimmed, short, handleOf, made, opt.shown) : trimmed;
 
   const tables = new Map<string, Table>();
   const tableRows = new Map<string, Cell[]>();

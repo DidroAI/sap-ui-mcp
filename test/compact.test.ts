@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { compact, controlBlock } from "../src/core/compact.js";
+import { buttonName, compact, controlBlock } from "../src/core/compact.js";
 
 // Synthetic screen: no SAP data.
 const FULL = [
@@ -266,7 +266,7 @@ describe("compact: classic lists", () => {
   ].join("\n");
   test("one line per row of the list; rows that share their columns are written without them", () => {
     expect(compact(SAPGUI).split("\n").slice(2)).toEqual([
-      "btn[0]  button  Copy   (Enter)",
+      "btn[0]  button  Copy (Enter)",
       "wnd[1]/usr  list  3 rows  (cell ids: wnd[1]/usr/lbl[col,row], col in braces; rows without braces have their cells in columns 1,6; a checkbox is chk[col,row])",
       "  row 1: Type | Description",
       "  row 3: AA | First kind",
@@ -604,3 +604,53 @@ describe("compact: one layout on Web GUI and SAP GUI scripting (view-diff 2026-1
     expect(out).toContain("titl/shell  toolbar  Services for Object {dbtn%GOS_TOOLBOX} (menu)");
   });
 });
+
+describe("compact: a button's text, then its tooltip when it adds words (view-diff 2026-12-06)", () => {
+  test("the text the button shows, the tooltip, the key, as the DIAG view writes them", () => {
+    // Web GUI and SAP GUI write the tooltip in parentheses when it does not start with the text.
+    expect(buttonName("Tree on  (Display Templates (Shift+F1))")).toBe("Tree on: Display Templates (Shift+F1)");
+    // SAP GUI sets the key apart with several blanks.
+    expect(buttonName("Company Code  (Switch Company Code   (F7))")).toBe("Company Code: Switch Company Code (F7)");
+    // A tooltip that starts with the text is the full view's name: the text comes from the reader (`shown`).
+    expect(buttonName("Hold Document   (F5)", "Hold")).toBe("Hold: Hold Document (F5)");
+    // A tooltip that adds no word: the text and the key.
+    expect(buttonName("Back (F3)", "Back")).toBe("Back (F3)");
+    expect(buttonName("Save  (Save (Ctrl+S))")).toBe("Save (Ctrl+S)");
+    expect(buttonName("Execute (F8)")).toBe("Execute (F8)");
+    // The reader's notes stay after the name.
+    expect(buttonName('Date  (Sort by Date)  (greyed out: SAP does not offer it now)')).toBe("Date: Sort by Date  (greyed out: SAP does not offer it now)");
+    expect(buttonName('Copy  (Copy Item (F6))  (behind ">>")')).toBe('Copy: Copy Item (F6)  (behind ">>")');
+    // A shape it does not know stays as it is.
+    expect(buttonName("Close  (the x in the title)  (more)")).toBe("Close  (the x in the title)  (more)");
+  });
+
+  test("the whole view writes every button so; a table's cells and the standard toolbar keep their texts", () => {
+    // Synthetic screen: no SAP data.
+    const full = [
+      "TRANSACTION ZT04  PROGRAM ZPROG  SCREEN 100",
+      'WINDOW wnd[0]  "Synthetic Entry"',
+      "wnd[0]/tbar[0]/btn[3]  button  Back   (F3)",
+      "wnd[0]/tbar[1]/btn[5]  button  Hold Entry   (F5)",
+      "wnd[0]/tbar[1]/btn[13]  button  Tree on  (Display Templates   (Shift+F1))",
+      "wnd[0]/usr/btnZDETAIL  button  Details  (Item details)",
+      "wnd[0]/usr/tblZPROGTC  table  rows 1 (visible 1); columns: Status",
+      "wnd[0]/usr/tblZPROGTC/btnZITM-STATE[0,0]  button  Status  (Item status)",
+    ].join("\n");
+    const out = compact(full, { shown: { "wnd[0]/tbar[1]/btn[5]": "Hold", "wnd[0]/tbar[0]/btn[3]": "Back" } }).split("\n");
+    expect(out).toContain("tbar[0]  toolbar  Back {btn[3]} (F3)");
+    expect(out).toContain("btn[5]  button  Hold: Hold Entry (F5)");
+    expect(out).toContain("btn[13]  button  Tree on: Display Templates (Shift+F1)");
+    expect(out).toContain("btnZDETAIL  button  Details: Item details");
+    // Without the text the reader saw, the tooltip alone, as the full view has it.
+    expect(compact(full)).toContain("btn[5]  button  Hold Entry (F5)");
+    // The full view is not changed: the guard and the recorder read it.
+    expect(full).toContain("wnd[0]/tbar[1]/btn[5]  button  Hold Entry   (F5)");
+  });
+
+  test("the header names the main window's program and screen when the surface knows them under a popup", () => {
+    const full = ["TRANSACTION ZT05  PROGRAM ZPOPUP  SCREEN 0300", 'WINDOW wnd[0]  "Synthetic Main"', 'WINDOW wnd[1]  "Synthetic Question"'].join("\n");
+    expect(compact(full, { identity: { program: "ZMAIN", screen: "0100" } }).split("\n")[0]).toBe("TRANSACTION ZT05  PROGRAM ZMAIN  SCREEN 100");
+    expect(compact(full).split("\n")[0]).toBe("TRANSACTION ZT05  PROGRAM ZPOPUP  SCREEN 300");
+  });
+});
+

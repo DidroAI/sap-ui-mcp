@@ -170,7 +170,8 @@ export function parseClassic(text: string, method: Method): ViewModel {
             continue;
           }
           // Web GUI writes such a button as btn<FCODE> (btnLEFT for `Back {LEFT}`).
-          m.buttons.push({ keys: [`ctl:${norm(t.text)}`, `btn:${t.id}`], window: win, where: "control", text: t.text, states: isStates(t.notes), line });
+          const text = shownPart(t.text);
+          m.buttons.push({ keys: [`ctl:${norm(text)}`, `btn:${t.id}`], window: win, where: "control", text, states: isStates(t.notes), line });
         }
         break;
       case "tabs":
@@ -237,14 +238,18 @@ function pushField(m: ViewModel, f: Omit<Field, "keys">) {
   m.fields.push({ ...f, keys: [`f:${f.name}`, ...(f.label ? [`fl:${norm(f.label)}`] : [])] });
 }
 
+/** `Hold: Hold Document`: the text the button shows, before its tooltip (as parseDiag reads `keys:` and `toolbar:`). */
+const shownPart = (s: string): string => (s.includes(": ") ? (s.split(": ")[0] as string) : s);
+
 function pushClassicButton(m: ViewModel, id: string, rest: string, win: number, line: string) {
   const states = isStates(rest);
   // Web GUI: `(behind ">>")`, a toolbar button in the overflow menu.
   const body = rest.replace(/\s+\(behind "[^"]*"\)\s*$/, "").replace(/\s+\(greyed out[^)]*\)\s*$/, "");
   const fkey = /^btn\[(\d+)\]$/.test(id.split("/").pop() ?? "");
   const key = KEY_AT_END.exec(body)?.[1];
-  // Text: up to two blanks before a parenthesis (the tooltip), or the key in parentheses.
-  const text = body.replace(KEY_AT_END, "").replace(/\s{2,}\(.*$/, "").replace(/\s+$/, "").replace(/\s+\($/, "");
+  // Text: up to two blanks before a parenthesis (the tooltip), or the key in parentheses; `Hold: Hold Document`
+  // (compact.ts since 2026-12-06, as DIAG writes it): the text before the tooltip.
+  const text = shownPart(body.replace(KEY_AT_END, "").replace(/\s{2,}\(.*$/, "").replace(/\s+$/, "").replace(/\s+\($/, ""));
   const multi = /^(.*)\{([^}]+)\}(.*)$/.exec(id);
   if (multi && /Multiple selection/i.test(text)) {
     // SAP GUI folds the multiple selection buttons of a selection screen: one per name in braces.

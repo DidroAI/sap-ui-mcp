@@ -27,6 +27,8 @@ export interface LookResult {
    * label: mergeLabels (field-labels.ts) leaves such a field's name alone.
    */
   windows: { id: string; title: string; lines: string[]; named?: string[] }[];
+  /** Buttons the lines name by their tooltip, which starts with the text the button shows ("Hold Document (F5)"): that text ("Hold"), by id. */
+  shown?: Record<string, string>;
 }
 
 /** The full read of one Web GUI frame: every control as a line, by window. */
@@ -184,6 +186,13 @@ export function extractLook(limits: {
   const labelEl = new Map<string, Element>();
   const describedBy = new Map<string, string>();
   const labelNamed = new Map<string, string>();
+  /**
+   * The labels SAP ties to a field on screen (not a description written after its field): a field with no label
+   * of its own may stand right of one (rowName). Its text is on that field's line already, so the guard reads
+   * no word it did not read before (a list choice, a question).
+   */
+  const rowLabels: { r: DOMRect; modal: number; text: string }[] = [];
+  const LABELLED = /^Gui(C?TextField|PasswordField|ComboBox)$/;
   for (const el of Array.from(
     document.querySelectorAll("[data-ls*=\"Type:'GuiLabel'\"]"),
   )) {
@@ -194,10 +203,11 @@ export function extractLook(limits: {
     if (!t || !visible(el)) continue;
     const own = info(el).sid;
     if (/\/lbl[^/]+$/.test(own) && !labelNamed.has(own)) labelNamed.set(own, t);
-    if (!forId) continue;
-    const k = unesc(forId);
-    const field = document.getElementById(k);
+    const k = forId ? unesc(forId) : "";
+    const field = k ? document.getElementById(k) : null;
     const after = !!field && visible(field) && el.getBoundingClientRect().left >= field.getBoundingClientRect().right - 1;
+    if (!forId) continue;
+    if (!after && field && visible(field) && LABELLED.test(info(field).type) && !/\[\d+,\d+\]$/.test(own)) rowLabels.push({ r: el.getBoundingClientRect(), modal: info(el).modal, text: t });
     if (after) {
       describedBy.set(k, describedBy.has(k) ? `${describedBy.get(k)} ${t}` : t);
       continue;
@@ -227,6 +237,22 @@ export function extractLook(limits: {
       const gap = f.left - x.r.right;
       const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
       if (sameRow && gap >= -1 && gap < 160 && (!best || gap < best.gap)) best = { gap, text: x.text };
+    }
+    return best?.text ?? "";
+  };
+  /**
+   * The label the screen shows left of a field that has none of its own: the nearest one on its row, in its
+   * window, across the fields between (MM03: "Material [M-08] [Flatscreen ...]" names the description field
+   * "Material", as SAP GUI's LeftLabel does), rather than the field's dictionary text ("Material Description").
+   */
+  const rowName = (el: Element) => {
+    const f = el.getBoundingClientRect();
+    const modal = info(el).modal;
+    let best: { right: number; text: string } | undefined;
+    for (const x of rowLabels) {
+      if (x.modal !== modal || x.r.right > f.left + 1) continue;
+      const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
+      if (sameRow && (!best || x.r.right > best.right)) best = { right: x.r.right, text: x.text };
     }
     return best?.text ?? "";
   };
@@ -264,6 +290,8 @@ export function extractLook(limits: {
     if (!named.has(modal)) named.set(modal, []);
     named.get(modal)!.push(sid);
   };
+  /** Buttons the view names by their tooltip, which starts with the text they show: that text, by id. */
+  const shown: Record<string, string> = {};
   const out = (modal: number, line: string) => {
     if (!lines.has(modal)) lines.set(modal, []);
     lines.get(modal)!.push(line);
@@ -409,8 +437,11 @@ export function extractLook(limits: {
           }
         }
         const inTable = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid);
-        const lab = nameOf(el, sid) || (inTable ? (tip ? "" : colTitle) : besideName(el));
-        if (lab && !inTable) nameKept(modal, sid);
+        const own = nameOf(el, sid) || (inTable ? (tip ? "" : colTitle) : besideName(el));
+        if (own && !inTable) nameKept(modal, sid);
+        // Else the label on its row (a label drawn apart right before it still names it: field-labels.ts). A tooltip
+        // that asks ("...?") stays the name: the guard reads a popup's question from its fields' names.
+        const lab = own || (inTable || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip) ? "" : rowName(el));
         const described = describedBy.get(el.id);
         const ro = fieldLocked(el);
         // A password is never written out, whatever type SAP gives the field.
@@ -484,7 +515,7 @@ export function extractLook(limits: {
         // A dropdown cell of a table control scrolled out sideways is not on the screen.
         const tblC = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
         if (tblC && !inView(el, tblC.getBoundingClientRect())) break;
-        const lab = nameOf(el, sid) || tip;
+        const lab = nameOf(el, sid) || (/\[\d+,\d+\]$/.test(sid) ? "" : rowName(el)) || tip;
         if (nameOf(el, sid)) nameKept(modal, sid);
         // S/4HANA 2025 keeps the field name in key 3 (VBAK-LIFSKSAPMV45A), not the selected key.
         const k3 = prop(ls, 3);
@@ -548,6 +579,8 @@ export function extractLook(limits: {
         if (!t && !tip) break;
         // "Back" with tooltip "Back (F3)": one name, with its key.
         const name = tip && (!t || tip.startsWith(t)) ? tip : t;
+        // "Hold" with tooltip "Hold Document (F5)": the text it shows, for the compact view (`Hold: Hold Document (F5)`).
+        if (t && name === tip && tip !== t) shown[sid] = t;
         // A button SAP shows greyed out takes no click (the role details of a partner that has no role to show).
         const grey = /--disabled\b|Dsbl\b/.test(typeof h.className === "string" ? h.className : "") || el.getAttribute("aria-disabled") === "true";
         out(
@@ -1098,6 +1131,7 @@ export function extractLook(limits: {
     screen: screen ?? "",
     system,
     windows,
+    shown,
   };
 }
 

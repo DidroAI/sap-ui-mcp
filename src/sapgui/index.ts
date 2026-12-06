@@ -26,7 +26,7 @@ import { type Action, ActionError, type Assessment, type DoctorCheck, type Drive
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
 import { assess, toolbarEntry } from "./assess.js";
 import type { Control, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
-import { esc, forAgent, fullView, listsOnly } from "./format.js";
+import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { allControls, relativeId, resolve, resolveStrict } from "./resolve.js";
@@ -70,11 +70,39 @@ export interface SapguiOptions {
   transport?: Transport;
 }
 
-/** The header's system, client and user: the screen read names the system and client, the session the user. */
-export function sapguiIdentity(screen: Screen, info: SessionInfo): { system?: string; client?: string; user?: string } {
+/** The main window's place, as the last read with no popup open saw it: see mainScreen. */
+export interface MainScreen {
+  transaction: string;
+  program: string;
+  screen: string;
+  title: string;
+}
+
+/** The main window's place when `screen` is read with no popup open (the session's Program is then the main window's). */
+export function mainOf(screen: Screen): MainScreen | undefined {
+  if ((screen.activeWindow ?? "wnd[0]") !== "wnd[0]" || screen.windows.length > 1 || !screen.program) return undefined;
+  return { transaction: screen.transaction, program: screen.program, screen: screen.screen, title: screen.windows[0]?.title ?? "" };
+}
+
+/**
+ * The main window's program and screen while a popup is open. SAP GUI scripting names the program of the
+ * active window only (Info.Program: the popup's, SAPLSPO4 300), where the Web GUI and DIAG views name the
+ * main window's. It is the one `last` saw with no popup open, when the transaction and the main window's
+ * title are still the same; else unknown, and the header keeps the popup's.
+ */
+export function mainScreen(screen: Screen, last: MainScreen | undefined): { program: string; screen: string } | undefined {
+  if (!last || (screen.activeWindow ?? "wnd[0]") === "wnd[0]") return undefined;
+  const main = screen.windows.find((w) => w.id === "wnd[0]");
+  if (!main || last.transaction !== screen.transaction || last.title !== main.title) return undefined;
+  return { program: last.program, screen: last.screen };
+}
+
+/** The header's system, client and user: the screen read names the system, the client and the user (the session too). */
+export function sapguiIdentity(screen: Screen, info: SessionInfo, main?: { program: string; screen: string }): { system?: string; client?: string; user?: string; program?: string; screen?: string } {
   const system = screen.system || info.system;
   const client = screen.client || info.client;
-  return { ...(system ? { system } : {}), ...(client ? { client } : {}), ...(info.user ? { user: info.user } : {}) };
+  const user = screen.user || info.user;
+  return { ...(system ? { system } : {}), ...(client ? { client } : {}), ...(user ? { user } : {}), ...(main ?? {}) };
 }
 
 function sessionInfo(s: SessionFacts, where: string): SessionInfo {
@@ -160,6 +188,8 @@ class SapguiDriver implements Driver {
   private last: { at: number; screen: Screen; typed?: boolean } | undefined;
   /** Trees longer than the host reads at once: the node each is read from, until the screen changes. */
   private treeFrom: Record<string, number> = {};
+  /** The main window as the last read with no popup open saw it: the compact view's header under a popup (mainScreen). */
+  private main: MainScreen | undefined;
 
   constructor(
     info: SessionInfo,
@@ -184,6 +214,8 @@ class SapguiDriver implements Driver {
     // A tree that is gone takes its place in the paging with it.
     if (paged && !Object.keys(this.treeFrom).every((id) => screen.windows.some((w) => w.controls.some((c) => c.id === id)))) this.treeFrom = {};
     this.last = { at: Date.now(), screen };
+    const main = mainOf(screen);
+    if (main) this.main = main;
     return screen;
   }
 
@@ -197,7 +229,11 @@ class SapguiDriver implements Driver {
     const screen = await this.screen(this.last?.typed === true);
     const full = fullView(screen);
     // The compact view leaves out what SAP GUI adds around the transaction (forAgent); the full view keeps all.
-    if (!options.id) return options.compact ? compact(fullView(forAgent(screen)), { identity: sapguiIdentity(screen, this.info) }) : full;
+    if (!options.id) {
+      if (!options.compact) return full;
+      const agent = forAgent(screen);
+      return compact(fullView(agent), { identity: sapguiIdentity(screen, this.info, mainScreen(screen, this.main)), shown: shownTexts(agent) });
+    }
     const target = this.strict(screen, options.id);
     const missing = () => new ActionError(`No control "${options.id}" on this screen. Use an id from sap_look (the screen may have changed).`);
     if (!target) throw missing();

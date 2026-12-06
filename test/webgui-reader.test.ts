@@ -12,7 +12,7 @@ import { normalizeAction } from "../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
-import { extractFacts, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
+import { extractFacts, extractLook, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
 import { vkeyNumber } from "../src/webgui/keys.js";
 import { vkey } from "../src/webgui/reader.js";
 import { fastWebGuiFrame, openTestPage, sharedChrome } from "./shared-chrome.js";
@@ -29,7 +29,8 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 <input id="F1" value="AB" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZHDR-TYPE", "GuiCTextField")}}">
 <label id="L2" lsdata="{1:'F2',3:'Net\\x20value',19:${sid("wnd[0]/usr/lblZHDR-NETWR", "GuiLabel")}}">Net value</label>
 <input id="F2" value="1.250,00" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZHDR-NETWR", "GuiTextField")}}">
-<input id="F3" title="Reference" value="R1" lsdata='{"0":"x","20":{"ModalNo":0,"SID":"wnd[0]/usr/txtZHDR-REF","Type":"GuiTextField"}}'>
+<input id="F2C" title="Currency of the net value" value="EUR" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZHDR-WAERK", "GuiTextField")}}">
+<br><input id="F3" title="Reference" value="R1" lsdata='{"0":"x","20":{"ModalNo":0,"SID":"wnd[0]/usr/txtZHDR-REF","Type":"GuiTextField"}}'>
 <span class="lsCheckBox lsCheckBox--checked" lsdata="{4:'Complete',9:${sid("wnd[0]/usr/chkZHDR-DONE", "GuiCheckBox")}}">Complete</span>
 <span aria-selected="true" lsdata="{2:'Sales',9:${sid("wnd[0]/usr/tabsTS/tabpT\\\\01", "GuiTab")}}">Sales</span>
 <span lsdata="{2:'Shipping',9:${sid("wnd[0]/usr/tabsTS/tabpT\\\\02", "GuiTab")}}">Shipping</span>
@@ -60,6 +61,9 @@ const EXPECTED = [
   "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
   'wnd[0]/usr/ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)',
   'wnd[0]/usr/txtZHDR-NETWR  field  Net value = "1.250,00"  (read-only)',
+  // No label of its own: the one on its row, as the screen shows it (not its tooltip, the dictionary text).
+  'wnd[0]/usr/txtZHDR-WAERK  field  Net value = "EUR"  (read-only)',
+  // Nothing on its row: its tooltip.
   'wnd[0]/usr/txtZHDR-REF  field  Reference = "R1"  (edit)',
   "wnd[0]/usr/chkZHDR-DONE  checkbox  [x] Complete",
   "wnd[0]/usr/tabsTS/tabpT\\01  tab  Sales (selected)",
@@ -133,6 +137,13 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
 
   test("the full view has one line per control, by window", async () => {
     expect((await webguiLookInFrame(page.mainFrame(), false))?.split("\n")).toEqual(EXPECTED);
+  });
+
+  test("the reader keeps the text a button shows where the view names it by its tooltip, for the compact view", async () => {
+    const r = (await page.evaluate(`(${extractLook})({ grid: 100, tree: 100 })`)) as { shown?: Record<string, string> };
+    // "Back" with tooltip "Back (F3)": the view says "Back (F3)", the compact view "Back (F3)" too (the tooltip adds no word).
+    expect(r.shown?.["wnd[0]/tbar[0]/btn[3]"]).toBe("Back");
+    expect(r.shown?.["wnd[0]/usr/btnBT_DEL"]).toBeUndefined();
   });
 
   test("the compact view shortens the ids", async () => {

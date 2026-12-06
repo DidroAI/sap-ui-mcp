@@ -13,6 +13,8 @@ export interface Control {
   name: string;
   text?: string;
   tip?: string;
+  /** A field with no text that shows an icon: the icon's name (IconName), e.g. "S_TL_Y". */
+  icon?: string;
   changeable?: boolean;
   selected?: boolean;
   /** A field or dropdown the user must fill (not read for a table control's cells). */
@@ -49,7 +51,7 @@ export interface Control {
   /** `nodes` are the nodes on show from the `first` one on (0 when absent), up to the host's limit. */
   tree?: { shown: number; headers: string[]; nodes: TreeNode[]; first?: number };
   /** A toolbar's buttons, or an ALV grid's own toolbar; `type` as SAP GUI names it: Button, Menu, ButtonAndMenu, ... */
-  buttons?: { id: string; text: string; tip: string; type?: string }[];
+  buttons?: { id: string; text: string; tip: string; type?: string; disabled?: boolean }[];
   /**
    * An ABAP editor's source, the visible window only. Lines are numbered from
    * 1 (the editor's gutter): `lines[0]` is the text of line `first`.
@@ -83,6 +85,8 @@ export interface Screen {
   screen: string;
   system?: string;
   client?: string;
+  /** The logon user (Info.User), for the compact view's header. */
+  user?: string;
   /** The window that has the focus: the topmost popup, or "wnd[0]". */
   activeWindow?: string;
   /** Id of the control that has the keyboard focus (the active window's GuiFocus), when SAP GUI gives one. */

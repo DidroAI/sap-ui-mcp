@@ -201,6 +201,17 @@ change the tools or the view format.
   and Cancel is `(F12)` on Web GUI too. The full view is unchanged. A
   recording's screens and a run's failure screen leave the header's user
   out.
+- SAP GUI scripting and Web GUI, compact view: a button is named by the text
+  it shows, then its tooltip when that adds words, then its key
+  (`Hold: Hold Document (F5)`), as on DIAG. SAP GUI scripting: the header
+  names the logon user from the screen read, and under a popup the main
+  window's program and screen when it read that window before; a read-only
+  field that shows an icon is `label  icon "<tooltip>"`, and a control
+  toolbar's greyed-out button says `(greyed out)`, as on Web GUI.
+- Web GUI: a field with no label of its own is named by the label SAP shows
+  on its row (MM03's description field: Material), as SAP GUI scripting
+  names it, not by its dictionary text; a field with nothing on its row
+  keeps its tooltip.
 - SAP GUI scripting and Web GUI: a field with a value help ends in `(f4)`,
   as on DIAG and Fiori (`{"do":"f4"}` opens it); not on table or list cells.
 - `sap_act` with `actions`: a warning (W) that an Enter raised on its own
