@@ -279,9 +279,10 @@ tab the extension opened (Log on or Open in the side panel, or the tab
 
 `Network.enable` is always sent with `maxPostDataSize: 65536`, so that the
 extension sees a request's body inline. A request whose body names a
-password field (form or JSON), and any request whose body Chrome left out,
-is forwarded without its body, and `Network.getRequestPostData` for it is
-refused. Web GUI's own JSON posts pass as they are.
+password field (form, JSON, or a Web GUI post that sets a field whose id
+has a part starting with `pwd`), and any request whose body Chrome left
+out, is forwarded without its body, and `Network.getRequestPostData` for
+it is refused. Web GUI's other JSON posts pass as they are.
 
 Only the user adds systems and passwords, in the side panel. The relay has no
 request that adds, reads or changes a password or a system.
