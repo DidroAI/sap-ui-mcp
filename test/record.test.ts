@@ -86,6 +86,78 @@ describe("reading a screen from its text view", () => {
   });
 });
 
+describe("the views' newer notes, each read as what it is", () => {
+  const head = 'TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100)\nWINDOW wnd[0]  "Change Synthetic Order"';
+  const of = (p: ReturnType<typeof parseScreen>, id: string) => {
+    const c = locate(p, id)?.control;
+    return [c?.type, c?.label, c?.value];
+  };
+
+  test("scripting: greyed out, required, selected, an icon, a dropdown's entries, columns off screen, ABAP editor lines", () => {
+    const p = parseScreen(
+      [
+        head,
+        "wnd[0]/usr/btnBT_POST  button  Post  (greyed out: SAP does not offer it now)",
+        'wnd[0]/usr/ctxtZHDR-KUNNR  field  Sold-to = ""  (edit)  required',
+        'wnd[0]/usr/cmbZHDR-TYPE  dropdown  Type = "B" Bulk  (edit)  required  2 options: A:Single, B:Bulk',
+        "wnd[0]/usr/tabsTS/tabpT\\01  tab  Sales (selected)",
+        'wnd[0]/usr/lblICON_STATUS  label  icon "Processed"',
+        "wnd[0]/usr/tblZITEMS  table  rows 3 (visible 3); off screen: columns 2-3; columns: Item | Material | Plant | Batch",
+        'wnd[0]/usr/tblZITEMS/txtZPOS-CHARG[3,0]  field   = "B1"  (read-only)',
+        "wnd[0]/usr/cntlEDIT/shellcont/shell  abap-editor  2 lines, cursor 1:1; lines 1 to 2",
+        "  line 1: REPORT zdemo.",
+        "  line 2: WRITE 'x'.",
+      ].join("\n"),
+    );
+    expect(of(p, "btnBT_POST")).toEqual(["button", "Post", "Post  (greyed out: SAP does not offer it now)"]);
+    expect(of(p, "ctxtZHDR-KUNNR")).toEqual(["field", "Sold-to", ""]);
+    expect(of(p, "cmbZHDR-TYPE")).toEqual(["dropdown", "Type", "B"]);
+    expect(of(p, "tabpT\\01")).toEqual(["tab", "Sales", "selected"]);
+    // An icon says what its tooltip says, and is not a label of anything.
+    expect(of(p, "lblICON_STATUS")).toEqual(["icon", "", "Processed"]);
+    expect(of(p, "txtZPOS-CHARG[3,0]")).toEqual(["field", "Batch, row 1", "B1"]);
+    // The editor's lines are its content, not controls.
+    expect(p.controls.map((c) => c.type)).toEqual(["button", "field", "dropdown", "tab", "icon", "table", "field", "abap-editor"]);
+  });
+
+  test("Web GUI: columns on screen, a tab's notes, a dropdown's entries, a text editor's lines, the cursor", () => {
+    const p = parseScreen(
+      [
+        head,
+        'wnd[0]/usr/tblZITEMS  table  rows 3 (visible 3) "All items"; columns on screen: 1-2; columns: Item | Material | Plant',
+        'wnd[0]/usr/tblZITEMS/ctxtZPOS-WERKS[2,1]  field   = "1000"  (read-only)',
+        'wnd[1]/usr/tabsG_SELONETABSTRIP/tabpTAB001  tab  Material by description  (closed: "select" opens it and shows its fields)  (1 of 3 search helps: "combo" on this id lists them, with "key" chooses one)',
+        'wnd[1]/usr/tabsG_SELONETABSTRIP/tabpTAB002  tab  Material by plant (selected)  (1 of 3 search helps: "combo" on this id lists them, with "key" chooses one)',
+        'wnd[0]/usr/cmbZHDR-TYPE  dropdown  Type = "A" Single  (edit)  2 options: A:Single, B:Bulk',
+        'wnd[0]/usr/ctxtZHDR-KUNNR  field  Sold-to = "2200"  (edit)  required  (cursor here)',
+        "wnd[0]/usr/cntlTEXT/shellcont/shell  text-editor  2 lines",
+        "  line 1: Deliver to gate 1",
+        "  line 2: before noon",
+      ].join("\n"),
+    );
+    expect(of(p, "ctxtZPOS-WERKS[2,1]")).toEqual(["field", "Plant, row 2", "1000"]);
+    expect(of(p, "tabpTAB001")).toEqual(["tab", "Material by description", ""]);
+    expect(of(p, "tabpTAB002")).toEqual(["tab", "Material by plant", "selected"]);
+    expect(of(p, "cmbZHDR-TYPE")).toEqual(["dropdown", "Type", "A"]);
+    expect(of(p, "ctxtZHDR-KUNNR")).toEqual(["field", "Sold-to", "2200"]);
+    expect(p.controls.map((c) => c.type)).toEqual(["table", "field", "tab", "tab", "dropdown", "field", "text-editor"]);
+  });
+
+  test("Fiori: the SHELL line, (f4), ~ handles and a Web Dynpro frame give no controls; the header and toasts are read", () => {
+    const f = parseScreen(
+      [
+        "FIORI  SalesOrder-create  system S4H/100  user X",
+        "SHELL #backBtn Back | #homeBtn Home | #meAreaHeaderButton Profile",
+        '  Input #~soldTo "Sold-To Party": "" (required) (f4)',
+        '  Button #~save "Save"',
+        "FRAME Web Dynpro app ZAPP: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.",
+        'TOAST "Draft saved"',
+      ].join("\n"),
+    );
+    expect([f.transaction, f.system, f.status?.text, f.controls.length, f.method]).toEqual(["SalesOrder-create", "S4H/100", "Draft saved", 0, undefined]);
+  });
+});
+
 describe("finding a control again", () => {
   const s = parseScreen(SCREEN);
   test("by its recorded id, or by a short id", () => {

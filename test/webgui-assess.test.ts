@@ -1016,3 +1016,63 @@ describe("transaction codes with a dot", () => {
     expect(risk({ do: "okcode", value: "/oF.05" })).toBe("navigate");
   });
 });
+
+describe("the views' notes leave parseView and the verdicts as they were", () => {
+  // The same synthetic screen twice: plain, and with every note the readers add now.
+  const lines = (noted: boolean) =>
+    [
+      "TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Change Synthetic Order: Overview"',
+      "wnd[0]/tbar[0]/okcd  command-field",
+      "wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)",
+      "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+      `wnd[0]/usr/btnBT_POST  button  Post${noted ? "  (greyed out: SAP does not offer it now)" : ""}`,
+      `wnd[0]/usr/btnBT_DETAIL  button  Display item details${noted ? '  (behind ">>")' : ""}`,
+      `wnd[0]/usr/ctxtZHDR-KUNNR  field  Sold-to = "2200"  (edit)${noted ? "  required  (cursor here)" : ""}`,
+      `wnd[0]/usr/cmbZHDR-TYPE  dropdown  Type = "A" Single  (edit)${noted ? "  required  2 options: A:Single, B:Bulk" : ""}`,
+      `wnd[0]/usr/tabsTS/tabpT\\01  tab  Sales${noted ? " (selected)" : ""}`,
+      "wnd[0]/usr/tabsTS/tabpT\\02  tab  Shipping",
+      `wnd[0]/usr/lblICON_STATUS  label  ${noted ? 'icon "Released"' : "Released"}`,
+      `wnd[0]/usr/tblZITEMS  table  rows 3 (visible 3)${noted ? "; columns on screen: 1-2; off screen: columns 3" : ""}; columns: Item | Material | Plant`,
+      'wnd[0]/usr/tblZITEMS/ctxtZPOS-MATNR[1,0]  field   = "M-08"  (edit)',
+      `wnd[0]/usr/cntlEDIT/shellcont/shell  text-editor  ${noted ? "2 lines" : '"Deliver to gate 1 before noon"'}`,
+      ...(noted ? ["  line 1: Deliver to gate 1", "  line 2: before noon"] : []),
+      "wnd[0]/sbar  status  S: Document was saved",
+      `wnd[0]/mbar  menubar  Order {menu[0]}, Edit {menu[1]}${noted ? '  (its menus and their entries: sap_look with id "mbar"; one menu whole: id "menu[N]")' : ""}`,
+      'WINDOW wnd[1]  "Information"',
+      `wnd[1]/usr/lblICON  label  ${noted ? 'icon "Information"' : "Information"}`,
+      "wnd[1]/usr/txtMESSTXT1  label  The document was saved and posted",
+      "wnd[1]/tbar[0]/btn[0]  button  Continue (Enter)",
+    ].join("\n");
+  const plain = lines(false);
+  const noted = lines(true);
+
+  test("the same controls, of the same kinds; the editor's lines are no controls", () => {
+    const shape = (v: string) => parseView(v).map((w) => [w.number, w.title, w.controls.map((c) => `${c.id} ${c.kind}`)]);
+    expect(shape(noted)).toEqual(shape(plain));
+  });
+
+  test("each action is judged as on the plain screen", () => {
+    const actions: Action[] = [
+      { do: "press", id: "btnBT_POST" },
+      { do: "press", id: "btnBT_DETAIL" },
+      { do: "press", id: "wnd[0]/tbar[0]/btn[11]" },
+      { do: "set", id: "ctxtZHDR-KUNNR", value: "2300" },
+      { do: "combo", id: "cmbZHDR-TYPE", key: "B" },
+      { do: "select", id: "tabpT\\02" },
+      { do: "set", id: "ctxtZPOS-MATNR[1,0]", value: "M-09" },
+      { do: "set", id: "cntlEDIT/shellcont/shell", value: "x" },
+      { do: "press", id: "wnd[1]/tbar[0]/btn[0]" },
+      { do: "key", key: "Enter" },
+      { do: "key", key: "F3" },
+      { do: "f4", id: "ctxtZHDR-KUNNR" },
+    ];
+    for (const a of actions) {
+      const before = assessAction(a, plain, MENUS, EN);
+      const after = assessAction(a, noted, MENUS, EN);
+      // The reason may quote the button's line with the reader's note ("Post (greyed out: ...)"); the verdict is the same.
+      const reason = (r: string | undefined) => r?.replace(/ \(greyed out: SAP does not offer it now\)/, "");
+      expect([JSON.stringify(a), after.risk, reason(after.reason)]).toEqual([JSON.stringify(a), before.risk, before.reason]);
+    }
+  });
+});

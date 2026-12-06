@@ -18,8 +18,11 @@
  * popup), so what the replay knows about popups holds for both methods.
  *
  * The view is read leniently: an element it does not know is a label, and
- * notes in parentheses after an element ("(required)", "(read-only)", a
- * newer note) are kept in `rest`.
+ * notes in parentheses after an element ("(required)", "(f4)", "(greyed
+ * out)", a newer note) are kept in `rest`. Lines that are not elements of a
+ * row (the `fields` legend, `(N more keys ...)`, `(blocked by the popup ...)`,
+ * `greyed out (...)`, `note` lines) give no control; `okcd  command-field`,
+ * `toolbar` and `html` lines give one each.
  */
 import { isLogonScreen } from "../core/words.js";
 import { keyName } from "../diag/text.js";
@@ -140,6 +143,24 @@ function afterColumns(head: RegExpExecArray | null, body: string): (string | und
   return [...head, rest.slice(0, k), rest.slice(k + 10)];
 }
 
+/** A tree node's text without the notes the view writes after it: `(selected)`, `(greyed out)`, `(in a closed folder)`. */
+function nodeText(t: string): string {
+  for (;;) {
+    const note = [" (selected)", " (greyed out)", " (in a closed folder)"].find((x) => t.endsWith(x));
+    if (!note) return t;
+    t = t.slice(0, -note.length);
+  }
+}
+
+/** A table head's columns, without `| right of the edge, open: ...` and `| (N more, empty and read-only ...)`. */
+function headColumns(t: string): string[] {
+  const cols = t.split(" | ");
+  const last = cols.at(-1) ?? "";
+  if (last.startsWith("(") && last.endsWith(" more, empty and read-only in the rows on show)")) cols.pop();
+  const edge = cols.findIndex((c) => c.startsWith("right of the edge, open: "));
+  return edge < 0 ? cols : cols.slice(0, edge);
+}
+
 /** `Display document flow (F5) | Orders: List of sales orders (F7)`: the function keys or toolbar of a window. */
 function keyControls(list: string, window: string, bar: string): Control[] {
   const out: Control[] = [];
@@ -228,14 +249,16 @@ export function parseDiagView(text: string): ParsedScreen {
           for (const [handle, raw] of tableCells(r[3] ?? "", table.columns.map((c) => c.handle))) {
             const col = table.columns.find((c) => c.handle === handle);
             if (!col) continue;
-            const input = /^\[.*\]$/.test(raw);
-            const box = raw === "[x]";
+            // A value or a tick typed and not sent yet keeps its note in `rest`; the value is what the cell holds.
+            const cell = raw.replace(/ \((?:typed|ticked), sent with the next Enter\)$/, "");
+            const input = /^\[.*\]$/.test(cell);
+            const box = cell === "[x]";
             add({
               id: `${col.name}[${index}]`,
               type: box ? "checkbox" : "field",
               rest: `${raw}${input && !box ? "" : " (read-only)"}`,
               label: `${col.title || col.name}, row ${index + 1}`,
-              value: box ? "true" : input ? raw.slice(1, -1) : raw,
+              value: box ? "true" : input ? cell.slice(1, -1) : cell,
               window: table.window,
             });
           }
@@ -264,7 +287,9 @@ export function parseDiagView(text: string): ParsedScreen {
         const t = inner.trimStart();
         // The same match as /^\s*(?:\[([+-])\] )?(.*?)( \(selected\))? {2}\{(.*)\}$/, without its slow backtracking.
         const n = (/^\[[+-]\] /.test(t) ? namedId(t.slice(4), "  ") : undefined) ?? namedId(t, "  ") ?? (inner.slice(0, inner.length - t.length).endsWith("  ") ? namedId(`  ${t}`, "  ") : undefined);
-        if (n) add({ id: `{${n[2]}}`, type: "node", rest: inner.trim(), label: n[0], value: n[0], window });
+        // `[+] Text (selected) (greyed out) (in a closed folder)  {key}`: the notes are not the node's text.
+        const text = n ? nodeText(n[0]) : "";
+        if (n) add({ id: `{${n[2]}}`, type: "node", rest: inner.trim(), label: text, value: text, window });
         continue;
       }
       continue;
@@ -288,9 +313,16 @@ export function parseDiagView(text: string): ParsedScreen {
       add({ id: "list", type: "list", rest: l.slice(6), label: "", value: "", window });
       continue;
     }
-    if (!r) continue;
-    const row = Number(r[1]);
-    const body = r[3] ?? "";
+    // The main window's command field ({"do":"okcode"} types into it), as scripting names it a command-field.
+    if (l === "okcd  command-field") {
+      add({ id: "okcd", type: "command-field", rest: "", label: "", value: "", window });
+      continue;
+    }
+    // A control with no place on the dynpro (the value help's hit list) has no r<row> before its line.
+    const bare = !r && /^(?:grid|tree|text-editor|control|toolbar|html) /.test(l) ? l : undefined;
+    if (!r && bare === undefined) continue;
+    const row = r ? Number(r[1]) : 0;
+    const body = r ? (r[3] ?? "") : (bare ?? "");
     block = "area";
     const tabs = /^tabs (\S+): (.*)$/.exec(body);
     if (tabs) {
@@ -302,7 +334,9 @@ export function parseDiagView(text: string): ParsedScreen {
     }
     const tbl = afterColumns(/^table (\S+)(?: "((?:[^"\\]|\\.)*)")? {2}/.exec(body), body);
     if (tbl) {
-      const cols = (tbl[4] ?? "").split(" | ").map((c) => {
+      // The head ends with what is not a column of its own: `| right of the edge, open: A, B` (compact: titles of
+      // columns an action reaches by title) and `| (N more, empty and read-only in the rows on show)`.
+      const cols = headColumns(tbl[4] ?? "").map((c) => {
         const i = c.lastIndexOf(" ");
         return i < 0 ? { title: "", name: c } : { title: c.slice(0, i), name: c.slice(i + 1) };
       });
@@ -332,18 +366,26 @@ export function parseDiagView(text: string): ParsedScreen {
       add({ id: te[1] ?? `shell ${te[2]}`, type: "textedit", rest: `${te[3] ? "(read-only) " : ""}${te[4]}`, label: "", value: unquote(te[4] ?? ""), window });
       continue;
     }
-    // A toolbar control ("toolbar BOX (shell 102): Open all | ...") or an HTML page ("html BOX (shell 103)  \"...\"").
-    const shell = /^(toolbar|html) (?:(\S+) )?\(shell (\d+)\):? ?(.*)$/.exec(body);
-    if (shell) {
-      const rest = (shell[4] ?? "").trim();
-      add({ id: shell[2] ?? `shell ${shell[3]}`, type: shell[1] ?? "html", rest, label: "", value: shell[1] === "html" && /^"/.test(rest) ? unquote(/^"((?:[^"\\]|\\.)*)"/.exec(rest)?.[1] ?? "") : "", window });
-      continue;
-    }
     const ctl = /^control (?:(\S+) )?\(shell (\d+)\) {2}(.*)$/.exec(body);
     if (ctl) {
       add({ id: ctl[1] ?? `shell ${ctl[2]}`, type: "control", rest: ctl[3] ?? "", label: "", value: "", window });
       continue;
     }
+    // A toolbar control: its buttons by text. {"do":"toolbar"} names the grid or tree it belongs to, so the line is
+    // known by its shell number: a container it shares with that grid or tree keeps naming the grid or tree.
+    const tb = /^toolbar (?:(\S+) )?\(shell (\d+)\): (.*)$/.exec(body);
+    if (tb) {
+      const buttons = tb[3] ?? "";
+      add({ id: `shell ${tb[2]}`, type: "toolbar", rest: buttons, label: tb[1] ?? "", value: buttons.endsWith("  (read only)") ? buttons.slice(0, -"  (read only)".length) : buttons, window });
+      continue;
+    }
+    // An HTML control: the text it shows, maybe cut (`(N characters more: ...)` after it).
+    const html = /^html (?:(\S+) )?\(shell (\d+)\) {2}"((?:[^"\\]|\\.)*)"(?: {2}(.*))?$/.exec(body);
+    if (html) {
+      add({ id: html[1] ?? `shell ${html[2]}`, type: "html-viewer", rest: body, label: "", value: unquote(html[3] ?? ""), window });
+      continue;
+    }
+    if (!r) continue;
     for (const c of rowControls(row, body, window, !!r[2])) add(c);
   }
   const top = out.windows.at(-1);
