@@ -15,7 +15,8 @@ for Windows say "not yet".
 
 ## Start and stop
 
-From the agent CLI, in the folder where you work:
+You or the agent can start the recording, and either can stop it. You,
+from the CLI, in the folder where you work:
 
 ```sh
 sap-ui-automation record start --person "VA03 by hand"
@@ -23,13 +24,14 @@ sap-ui-automation record start --person "VA03 by hand"
 sap-ui-automation record stop
 ```
 
-From an MCP client, the agent calls:
+The agent, from an MCP client, calls:
 
 ```json
 {"op": "watch", "name": "VA03 by hand"}
 ```
 
-on `sap_record`, and `{"op": "stop"}` when you are done. The recording
+on `sap_record`, and `{"op": "stop"}` when you are done (or runs the same
+`record start --person` and `record stop` through the CLI). The recording
 runs on the active Web GUI session (`--session <ref>` or `"session"` for
 another).
 
@@ -40,7 +42,9 @@ records what a replay in another process sends to that tab.
 The agent may look at the screen while you work: your steps are still
 recorded. What the agent does on that session through this server is
 recorded as the agent's step, not as yours, also a value it typed that
-Web GUI sends with your next step.
+Web GUI sends with your next step. A look at one table or grid
+(`sap_look` with `id`) may scroll it: it counts as the agent acting, so
+what is sent meanwhile is not recorded as yours.
 
 The CLI's background process holds the recording. It does not stop on
 idle while a recording runs. If the server ends while the recording is on
@@ -72,7 +76,8 @@ Each step is marked `"observed": true`.
 
 Something the server cannot map yet (a grid's context menu, for example)
 is kept as a step with `unmapped` and a note. A replay stops there and says
-so: do that part by hand, then go on with `"from"`.
+so: do that part by hand, then go on with `"from"`. An export refuses such
+a recording: the exported test would skip the step.
 
 ### Values SAP filled in
 
@@ -92,8 +97,18 @@ and the replay asks for it:
 sap-ui-automation replay va03-by-hand.saptest.json --var password=...
 ```
 
+Where SAP repeats the value (the status bar, the screen a trace keeps),
+the file has `***` in its place, and a trace keeps no screenshot of a
+screen that shows it.
+
 The replay shows the value as `***`: in its answer, `--json` and the
-JUnit report.
+JUnit report. A value shorter than 3 characters is `***` as the variable
+but is not looked for in other text, as in the ledger. Replaying several
+files in a row, each gets the real value.
+
+An export reads the value from `SAP_VAR_<NAME>` (`/password:` for VBS)
+and stops when it is not given. Cloud ALM and Gherkin write that it must
+be given.
 
 Other typed values are written as typed, as in any recording.
 

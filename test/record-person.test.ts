@@ -18,7 +18,8 @@ import type { Action, Assessment, Driver, ObservedStep, SessionInfo, Surface } f
 import { Ledger, type LedgerEntry } from "../src/ledger.js";
 import { FORMAT, parseTest, type SapTest } from "../src/record/format.js";
 import { Recorder, recorderOptionsFromEnv } from "../src/record/recorder.js";
-import { junit, replay, resultText } from "../src/record/replay.js";
+import { hideSecrets, junit, replay, replayAll, resultText } from "../src/record/replay.js";
+import { exportSapTs, exportTest, TARGET_NAMES } from "../src/record/export/index.js";
 import { SessionQueue } from "../src/core/queue.js";
 import { normalizeAction } from "../src/core/action.js";
 import { createServer } from "../src/server.js";
@@ -257,6 +258,37 @@ describe("a person recording", () => {
     expect(await read("pw.saptest.json")).not.toContain(secret);
   });
 
+  test("a secret SAP repeats in its status bar is *** there too, in the file", async () => {
+    const { recorder, read } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    const token = "abc123zz";
+    await recorder.watch(driver, sap.info, "token", { busy: () => false });
+    // SAP answers the step with the typed value in its status bar.
+    sap.status = `E: Token ${token} is not valid`;
+    await person([{ content: token, post: "value/wnd[0]/usr/txtZCFG-API_TOKEN" }, enter, screen]);
+    const { test: t } = await recorder.stop();
+    expect(t.steps.at(-1)?.after?.status).toEqual({ type: "E", text: "Token *** is not valid" });
+    expect(await read("token.saptest.json")).not.toContain(token);
+  });
+
+  test("an agent's step into a secret field: the trace screen has the secret as *** and no screenshot is kept", async () => {
+    const { dir, read } = await recorderIn();
+    const recorder = new Recorder({ dir, auto: false, by: "test", now: () => new Date("2026-01-02T03:04:05Z"), pollMs: 5, trace: { screens: true, screenshots: true } });
+    const sap = new FakeSap("webgui");
+    const driver = sap.driver();
+    const token = "abc123zz";
+    await recorder.start(driver, sap.info, "agent token");
+    await recorder.act(driver, normalizeAction({ do: "set", id: "wnd[0]/usr/txtZCFG-API_TOKEN", value: token }), "navigate", async () => {
+      sap.status = `E: Token ${token} is not valid`;
+      return "set";
+    });
+    const { test: t } = await recorder.stop();
+    expect(t.steps[0]?.action?.value).toBe("${secret}");
+    expect(t.steps[0]?.screen).toContain("E: Token *** is not valid");
+    expect(t.steps[0]?.shot).toBeUndefined();
+    expect(await read("agent-token.saptest.json")).not.toContain(token);
+  });
+
   test("a step that may write and got a success message has left evidence; risk is advice", async () => {
     const { recorder } = await recorderIn();
     const { sap, driver, person } = personSap();
@@ -430,9 +462,63 @@ describe("replaying what a person did", () => {
     expect(resultText(r)).toContain('${password} = "***"');
   });
 
+  test("two files that share a secret: the second types the real value, the answers show ***", async () => {
+    const file = (name: string): SapTest => ({
+      format: FORMAT,
+      name,
+      recorded: { at: "", surface: "webgui" },
+      start: {},
+      variables: { password: { value: "", secret: true } },
+      steps: [{ action: { do: "okcode", value: "/nZA03" } }, { action: { do: "set", id: "ctxtZORD-VBELN", value: "${password}" } }],
+    });
+    const sap = new FakeSap();
+    const rs = await replayAll(sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), [file("logon"), file("va03")], { pollMs: 5, variables: { password: "5000" } });
+    expect(rs.map((r) => r.passed)).toEqual([true, true]);
+    expect(sap.acts.filter((a) => a.do === "set").map((a) => a.value)).toEqual(["5000", "5000"]);
+    expect(rs.map((r) => r.variables.password)).toEqual(["***", "***"]);
+  });
+
+  test("a short secret is *** as a variable, but not looked for in other text (as the ledger)", async () => {
+    expect(hideSecrets({ s: "ABA/800, order 80" }, ["80"])).toEqual({ s: "ABA/800, order 80" });
+    expect(hideSecrets({ s: "ABA/800, order 80" }, ["800"])).toEqual({ s: "ABA/***, order 80" });
+    const t: SapTest = {
+      format: FORMAT,
+      name: "short",
+      recorded: { at: "", surface: "webgui" },
+      start: {},
+      variables: { password: { value: "", secret: true } },
+      steps: [{ action: { do: "okcode", value: "/nZA03" } }, { action: { do: "set", id: "ctxtZORD-VBELN", value: "${password}" } }],
+    };
+    const r = await replay(new FakeSap().driver(), policyFromEnv({ SAP_WRITE: "off" }), t, { pollMs: 5, variables: { password: "80" } });
+    expect(r.passed).toBe(true);
+    expect(r.system).toBe("ABA/800");
+    expect(r.variables.password).toBe("***");
+  });
+
   test("files without the new fields still load", () => {
     const old = { format: FORMAT, name: "old", recorded: { at: "", surface: "webgui" }, start: {}, variables: { a: { value: "1" } }, steps: [{ action: { do: "key", key: 0 } }] };
     expect(parseTest(JSON.stringify(old)).recorded.actor).toBeUndefined();
+  });
+});
+
+describe("exporting what a person did", () => {
+  const base = (steps: SapTest["steps"], variables: SapTest["variables"] = {}): SapTest => ({ format: FORMAT, name: "by hand", recorded: { at: "", surface: "webgui", actor: "person" }, start: {}, variables, steps });
+
+  test("a step that maps to no action is refused by every export, never skipped", () => {
+    const t = base([{ action: { do: "okcode", value: "/nZA03" } }, { unmapped: "action/12/wnd[0]/usr/cntlGRID/shellcont/shell", observed: true }]);
+    for (const to of TARGET_NAMES) expect(() => exportTest(t, to)).toThrow("step 2 was recorded from what Web GUI sent");
+    expect(() => exportSapTs(t, { tidy: true })).toThrow("no export can write");
+  });
+
+  test("a secret is read from the environment and required, never written as its empty value", () => {
+    const t = base([{ action: { do: "okcode", value: "/nZA03" } }, { action: { do: "set", id: "wnd[0]/usr/pwdZPW-NEW", value: "${password}" } }], { password: { value: "", secret: true } });
+    const ts = exportTest(t, "sap-ts").text;
+    expect(ts).toContain("password: process.env.SAP_VAR_PASSWORD ?? \"\",");
+    expect(ts).toContain('if (!vars.password) throw new Error("Set SAP_VAR_PASSWORD: the recording never keeps a secret.");');
+    expect(exportSapTs(t, { tidy: true })).toContain("if (!vars.password) throw");
+    expect(exportTest(t, "playwright").text).toContain('if (!vars.password) throw new Error("Set SAP_VAR_PASSWORD');
+    expect(exportTest(t, "vbs").text).toContain('If v_password = "" Then Err.Raise');
+    for (const to of ["calm", "gherkin"]) expect(exportTest(t, to).text).toContain("(secret: never recorded, give it when you run the test)");
   });
 });
 
@@ -544,6 +630,25 @@ describe("the ledger and the controls", () => {
     ]);
     expect(t.steps.at(-1)?.wrote).toBe("observed");
     expect((await entries()).filter((e) => e.via === "person")).toHaveLength(4);
+  });
+
+  test("a look at one control that scrolls it is the server's own round trip, not the person's step", async () => {
+    const { call, person, driver, entries, dir } = await personServer();
+    await call("sap_record", { op: "watch", name: "scroll" });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    const look = driver.look.bind(driver);
+    // Reading rows 40-80 scrolls the table: Web GUI sends SAP a request while the look runs.
+    driver.look = async (o) => {
+      if (o?.id) await person([{ post: "action/22/wnd[0]/usr/tblZTAB", content: "firstrow=40" }, screen]);
+      return look(o);
+    };
+    await call("sap_look", { id: "wnd[0]/usr/tblZTAB", rows: "40-80" });
+    driver.look = look;
+    await new Promise((r) => setTimeout(r, 50));
+    await call("sap_record", { op: "stop" });
+    const t = parseTest(await readFile(join(dir, "scroll.saptest.json"), "utf8"));
+    expect(t.steps.map((s) => s.action?.do ?? s.unmapped)).toEqual(["okcode"]);
+    expect((await entries()).filter((e) => e.via === "person")).toHaveLength(1);
   });
 
   test("the queue tells a call that may act from one that only reads", async () => {
