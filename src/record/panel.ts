@@ -1,0 +1,39 @@
+/**
+ * The extension's Start/Stop recording button (extension/PROTOCOL.md, "Requests from the extension"): a person
+ * recording on the tab's session, through the same code as sap_record watch and stop (tools.ts). A recording
+ * only reads: it never acts on SAP, so it changes nothing the guard decides.
+ */
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { PanelRecordRequest, PanelRecordResult } from "../browser/extension/relay.js";
+import type { Registry } from "../core/registry.js";
+import type { Recorder } from "./recorder.js";
+import type { RecordControls } from "./tools.js";
+
+const said = (r: CallToolResult): string =>
+  r.content
+    .map((c) => (c.type === "text" ? c.text : ""))
+    .join("\n")
+    .trim();
+
+const SURFACE_NAME: Record<string, string> = { fiori: "Fiori", sapgui: "SAP GUI for Windows" };
+
+/** Answers the side panel's Start and Stop. Errors say what to do instead. */
+export function panelRecorder(registry: Pick<Registry, "target">, recorder: Recorder, controls: RecordControls): (req: PanelRecordRequest) => Promise<PanelRecordResult> {
+  return async (req) => {
+    if (req.action === "stop") {
+      const t = recorder.current;
+      if (!t) throw new Error("No recording is on.");
+      if (t.recorded.actor !== "person") throw new Error(`The agent is recording "${t.name}". The agent stops its own recording.`);
+      const path = recorder.file;
+      const r = await controls.stop();
+      if (r.isError) throw new Error(said(r));
+      return { state: "off", name: t.name, steps: t.steps.length, message: `Saved ${t.steps.length} step${t.steps.length === 1 ? "" : "s"} to ${path ?? t.name}.` };
+    }
+    const info = await registry.target(req.session);
+    if (info.surface !== "webgui") throw new Error(`Not yet: recording works in Web GUI only. This tab is ${SURFACE_NAME[info.surface] ?? info.surface}.`);
+    const r = await controls.watch(req.session, req.name);
+    if (r.isError) throw new Error(said(r));
+    const t = recorder.current;
+    return { state: "on", name: t?.name ?? req.name ?? "", steps: t?.steps.length ?? 0, message: "Recording. Do the transaction in this tab, starting with /n and the transaction code. Press Stop when you are done." };
+  };
+}

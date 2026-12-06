@@ -25,6 +25,7 @@ import {
   siteUrls,
   webPattern,
 } from "./policy.js";
+import { RECORDING_OFF, SERVER_TOO_OLD, recordingOf } from "./record.js";
 
 const NATIVE_HOST = "ai.didro.sap_ui_automation";
 const PORT_FIRST = 47823;
@@ -150,6 +151,8 @@ async function getConfig() {
     sites: [...(Array.isArray(local.sites) ? local.sites.filter((x) => typeof x === "string") : []), ...validSystems(local.systems).map((x) => systemPattern(x.url)).filter(Boolean)],
     systems: validSystems(local.systems),
     managedOrigins: Array.isArray(managed.allowedOrigins) ? managed.allowedOrigins.filter((x) => typeof x === "string") : [],
+    // IT's switch: no recording of what the user does, from the side panel or by the agent.
+    recordingDisabled: managed.recordingDisabled === true,
   };
 }
 
@@ -870,6 +873,7 @@ function tryPort(port, code) {
     let stage = "open";
     let nS;
     let nE;
+    let requests = []; // the requests the server answers, from its hello
     let done = false;
     const pending = []; // frames that arrive while the welcome mac is checked and the keys imported
     let timer = setTimeout(() => finish({ ok: false, reason: "not_found" }), OPEN_TIMEOUT_MS);
@@ -926,6 +930,7 @@ function tryPort(port, code) {
         }
         stage = "auth";
         nS = m.nonce;
+        requests = Array.isArray(m.requests) ? m.requests.filter((x) => typeof x === "string").slice(0, 20) : [];
         nE = b64(crypto.getRandomValues(new Uint8Array(16)));
         const mac = await hmacB64(code, `sap-gui-ext|${nS}|${nE}`);
         if (done) return;
@@ -952,7 +957,7 @@ function tryPort(port, code) {
         const c = makeChannel(sock, Promise.resolve(keys));
         sock.onmessage = (e) => c.recv(e.data);
         for (const d of pending.splice(0)) c.recv(d);
-        finish({ ok: true, chan: c });
+        finish({ ok: true, chan: c, requests });
       }
     };
   });
@@ -1004,6 +1009,7 @@ async function adopt(r, port) {
   if (sock.readyState !== WebSocket.OPEN || r.chan.dead) return false;
   ws = sock;
   chan = r.chan;
+  serverRequests = r.requests || [];
   lastHeard = Date.now();
   ws.onclose = (ev) => {
     // The channel closes the socket itself when a frame fails to decrypt.
@@ -1031,6 +1037,7 @@ async function adopt(r, port) {
   // Frames decrypted so far (and from now on) are handled in order. A frame
   // that fails to decrypt: nothing after it is obeyed, everything is released.
   r.chan.attach(onRelayMessage, () => teardown(sock, "tampered", false));
+  await sendSettings().catch(() => {});
   return true;
 }
 
@@ -1043,6 +1050,8 @@ function onRelayMessage(data) {
     return;
   }
   if (!m || m.type === "pong") return;
+  if (m.type === "reply") return onReply(m);
+  if (m.type === "recording") return setRecording(recordingOf(m));
   if (!Number.isInteger(m.id)) return onServerNote(m);
   privateRestored.then(() => handleRequest(m)).then(
     (result) => send({ id: m.id, result }),
@@ -1100,10 +1109,83 @@ function onServerNote(m) {
   }
 }
 
+// ---------------------------------------------------------------- recording a person (PROTOCOL.md, "Recording")
+
+// The recording the server holds, from its "recording" notes: the side panel shows it, the toolbar icon
+// a badge. Gone with the server: a server that ends closes its recording.
+let recording = null;
+const recordingRestored = chrome.storage.session
+  .get("recording")
+  .then((r) => {
+    recording = r.recording || null;
+    showBadge();
+  })
+  .catch(() => {});
+
+function setRecording(r) {
+  recording = r;
+  chrome.storage.session.set({ recording }).catch(() => {});
+  showBadge();
+}
+
+function showBadge() {
+  if (!chrome.action) return;
+  const on = !!(recording && recording.state === "on");
+  chrome.action.setBadgeText({ text: on ? "REC" : "" }).catch(() => {});
+  if (on) chrome.action.setBadgeBackgroundColor({ color: "#b3402f" }).catch(() => {});
+  chrome.action.setTitle({ title: on ? "SAP UI MCP: recording" : "SAP UI MCP" }).catch(() => {});
+}
+
+// Requests from the extension to the server ({type:"request", rid, op}), answered by {type:"reply", rid}.
+const SERVER_REQUEST_MS = 90000;
+const serverPending = new Map();
+let nextRid = 0;
+// The requests the connected server answers, from its hello: an older server answers none, and would
+// leave a request without a reply.
+let serverRequests = [];
+
+function serverRequest(op, fields) {
+  if (!ws) return Promise.reject(new Error("No agent is connected. Start your agent app, then try again."));
+  if (!serverRequests.includes(op)) return Promise.reject(new Error(SERVER_TOO_OLD));
+  const rid = ++nextRid;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (serverPending.delete(rid)) reject(new Error("The agent did not answer. Try again."));
+    }, SERVER_REQUEST_MS);
+    const done = (f) => (v) => {
+      clearTimeout(timer);
+      f(v);
+    };
+    serverPending.set(rid, { resolve: done(resolve), reject: done(reject) });
+    if (!send({ ...fields, type: "request", rid, op })) {
+      serverPending.delete(rid);
+      done(reject)(new Error("No agent is connected. Start your agent app, then try again."));
+    }
+  });
+}
+
+function onReply(m) {
+  const p = serverPending.get(m.rid);
+  if (!p) return;
+  serverPending.delete(m.rid);
+  if (m.error && typeof m.error === "object") p.reject(new Error(str(m.error.message, 600) || "The agent refused."));
+  else p.resolve(m.result && typeof m.result === "object" ? m.result : {});
+}
+
+// What the server must know of the managed policy: IT may turn recording off.
+async function sendSettings() {
+  const cfg = await getConfig();
+  send({ type: "settings", recordingDisabled: cfg.recordingDisabled });
+}
+
 async function teardown(sock, state, refused) {
   if (ws !== sock) return;
   ws = null;
   chan = null;
+  serverRequests = [];
+  for (const p of serverPending.values()) p.reject(new Error("The agent disconnected."));
+  serverPending.clear();
+  setRecording(null);
   clearInterval(pingTimer);
   pingTimer = null;
   known = new Map();
@@ -2024,7 +2106,7 @@ async function panelState(tabId) {
   if (Number.isInteger(tabId) && all.has(tabId)) {
     const t = all.get(tabId);
     const system = cfg.systems.find((x) => tabOfSystem(x, t.url)) || null;
-    currentTab = { tabId, title: t.title, shared: allowed.has(tabId), system: system ? system.id : null, suggestion: system ? null : suggestionFor(t) };
+    currentTab = { tabId, title: t.title, shared: allowed.has(tabId), system: system ? system.id : null, kind: system ? system.kind || kindOf(system.url) : null, suggestion: system ? null : suggestionFor(t) };
   }
   const shared = [...attached].map((id) => allowed.get(id)).filter(Boolean);
   let agent = null;
@@ -2035,6 +2117,7 @@ async function panelState(tabId) {
   }
   const targets = [...all.values()];
   await panelRestored;
+  await recordingRestored;
   return {
     status: status.state,
     port: status.port,
@@ -2050,6 +2133,10 @@ async function panelState(tabId) {
     agentInfo: panelInfo,
     activity,
     currentTab,
+    recording,
+    recordingDisabled: cfg.recordingDisabled,
+    // The server can start and stop a recording from the panel (an older one cannot).
+    serverRecords: !!ws && serverRequests.includes("record"),
     version: EXT_VERSION,
   };
 }
@@ -2157,6 +2244,16 @@ async function handlePanel(msg) {
     case "resume":
       await chrome.storage.local.set({ paused: false });
       return { ok: true };
+    // Start or Stop recording what the user does in the tab in front; the server holds the recording.
+    case "record": {
+      const action = msg.action === "stop" ? "stop" : "start";
+      // The policy refuses Start only: a recording still on can always be stopped.
+      if (action === "start" && (await getConfig()).recordingDisabled) throw new Error(RECORDING_OFF);
+      if (action === "start" && !(Number.isInteger(msg.tabId) && (await computeAllowed()).allowed.has(msg.tabId))) throw new Error("This tab is not shared with the agent. Add its SAP system first.");
+      const name = typeof msg.name === "string" ? msg.name.trim().slice(0, 80) : "";
+      const r = await serverRequest("record", { action, ...(action === "start" ? { tabId: msg.tabId } : {}), ...(name ? { name } : {}) });
+      return { ok: true, state: r.state === "on" ? "on" : "off", message: str(r.message, 600) };
+    }
     case "clearActivity":
       activity = [];
       await chrome.storage.session.set({ activity }).catch(() => {});
@@ -2202,6 +2299,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" || area === "managed") {
     if ("pairingCode" in changes || "port" in changes) reconnect();
     if ("paused" in changes || "allowedOrigins" in changes || "sites" in changes || "systems" in changes) scheduleRecompute();
+    if (area === "managed" && "recordingDisabled" in changes) sendSettings().catch(() => {});
   }
 });
 

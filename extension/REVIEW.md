@@ -157,3 +157,18 @@ hold or hold in part except U8 (one command without `npx`), fixed below.
 Open after both rounds, as follow-ups: a system-level helper install for
 managed fleets (D8, R19); the store's 1280×800 screenshots and promo tile
 (D15); a signed helper that the keychain could trust alone (S1).
+
+## 0.4.7: recording what the user does
+
+Version 0.4.7 adds a Start/Stop recording button. The questions a store or
+security reviewer asks of it, and the answers:
+
+| # | Question | Answer |
+|---|---|---|
+| A1 | Is it a keylogger? | **No.** The extension adds no listener to the page and reads no keystrokes (S2's rule stands). The local server reads the requests the SAP page itself sends SAP, through the `debugger` session it already has on shared tabs, and only while a recording is on. |
+| A2 | When does it record? | **Only while a recording is on**, and only in a tab of a registered system the extension shares. A recording starts when the user presses Start recording, or when the local agent starts one (`sap_record watch`), with or without the user asking. The toolbar icon shows **REC** and the panel the step count while one runs, whoever started it; Stop recording ends it at any time. `recordingDisabled` turns both off (A5). |
+| A3 | Passwords? | **Never written.** A value typed into a password field, or a field whose name looks secret, becomes a variable with no value in the file; a replay asks for it. |
+| A4 | Where does the data go? | **To the local server only** (127.0.0.1, encrypted as every frame), which writes the recording to a file in the user's recordings folder. The extension keeps only the recording's name and step count, in `chrome.storage.session`. Nothing leaves the computer; no new permission. |
+| A5 | Can IT turn it off? | **Yes:** the managed policy `recordingDisabled`. The panel says so; the extension tells the server, which then refuses a person recording in the extension's tabs, whoever asks (the user's Start or the agent's `sap_record watch`), and stops one already running. |
+| A6 | Does it let anything write to SAP? | **No.** Recording only reads. A replay of the file decides every step live with the guard, as before: under `SAP_WRITE=off` a step that may write is refused. |
+| A7 | Store listing | `STORE.md` declares **User activity** in the data use form, and `PRIVACY.md` lists it. |

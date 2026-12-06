@@ -10,7 +10,7 @@
  *
  * The file is written after every change, so a recording survives a crash.
  */
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tailHandle } from "../core/ids.js";
 import { codeOf } from "../sdk/code.js";
@@ -145,6 +145,16 @@ export function hints(t: SapTest): string[] {
   return out;
 }
 
+/** A recording started, got or lost a step, or ended: for the extension's side panel (extension/PROTOCOL.md, "recording"). */
+export interface RecordingNote {
+  state: "on" | "off";
+  name: string;
+  steps: number;
+  actor: "person" | "agent";
+  /** The session it records. */
+  session?: string;
+}
+
 export class Recorder {
   private test: SapTest | undefined;
   private sessionId: string | undefined;
@@ -166,7 +176,30 @@ export class Recorder {
   /** Actions being recorded now: `stop` waits for them, so a step that ran is in the file. */
   private readonly acting = new Set<Promise<unknown>>();
 
+  private readonly listeners = new Set<(note: RecordingNote) => void>();
+  /** Why a person recording may not run on a session (the extension's managed policy), or undefined. */
+  refusePerson: ((info: SessionInfo) => string | undefined) | undefined;
+
   constructor(readonly options: RecorderOptions) {}
+
+  /** Calls `f` when a recording starts, gets or drops a step, or ends. Returns the call that stops it. */
+  onChange(f: (note: RecordingNote) => void): () => void {
+    this.listeners.add(f);
+    return () => this.listeners.delete(f);
+  }
+
+  private notify(test: SapTest, state: "on" | "off", session = this.sessionId): void {
+    // A step saved into a recording stopped meanwhile says nothing: its "off" was said.
+    if (state === "on" && test !== this.test) return;
+    const note: RecordingNote = { state, name: test.name, steps: test.steps.length, actor: test.recorded.actor ?? "agent", ...(session ? { session } : {}) };
+    for (const f of this.listeners) {
+      try {
+        f(note);
+      } catch {
+        // A listener never breaks a recording.
+      }
+    }
+  }
 
   get recording(): boolean {
     return !!this.test;
@@ -244,6 +277,7 @@ export class Recorder {
     this.path = path;
     this.skipped = 0;
     await this.save();
+    this.notify(this.test, "on");
     const t = screen.transaction;
     const clean = !t || HOME.has(t.toUpperCase()) ? `Begin with {"do":"okcode","value":"/n<transaction>"} so the replay starts clean.` : `The session is in ${t}: if the first step is not an okcode, the replay will start with /n${t}. Begin with {"do":"okcode","value":"/n<transaction>"} so the test does not depend on that.`;
     // A popup open now is not in the recording: a replay cancels it before its first step, so a first step that answers it would find nothing.
@@ -282,6 +316,7 @@ export class Recorder {
       test.steps.push(step);
       if (this.options.trace?.screens) await this.traceStep(driver, test, step, test.steps.length, path).catch(() => {});
       await this.save(test, path).catch(() => {});
+      this.notify(test, "on");
       return note;
     })();
     this.acting.add(done);
@@ -388,6 +423,7 @@ export class Recorder {
     if (step.risk === "commit" && after?.status?.type === "S") step.wrote = "observed";
     test.steps.push(step);
     if (test === this.test) await this.save().catch(() => {});
+    this.notify(test, "on");
     return step;
   }
 
@@ -396,10 +432,25 @@ export class Recorder {
    * Web GUI only for now. `busy` says when this server acts on the session itself: those steps are recorded by `act`.
    */
   async watch(driver: Driver, info: SessionInfo, name: string, options: { busy: () => boolean; description?: string | undefined; replace?: boolean }): Promise<string> {
+    const refused = this.refusePerson?.(info);
+    if (refused) throw new Error(refused);
     if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI only for now: this session is ${info.surface === "sapgui" ? "SAP GUI for Windows" : info.surface === "fiori" ? "Fiori" : info.surface}. Not yet supported there.`);
     await this.start(driver, info, name, options.description, options.replace === true, { actor: "person" });
     const path = this.path;
     const test = this.test;
+    // The policy can come while the recording starts: checked again, so no recording runs against it.
+    const late = this.refusePerson?.(info);
+    if (late) {
+      if (test && this.test === test) {
+        const session = this.sessionId;
+        this.test = undefined;
+        this.sessionId = undefined;
+        // Nothing was recorded: no empty file is left under that name.
+        if (path) await rm(path, { force: true }).catch(() => {});
+        this.notify(test, "off", session);
+      }
+      throw new Error(late);
+    }
     const ledger = ledgerOf(driver);
     const starting = driver.watchPerson(options.busy, async (o) => {
       const step = await this.observe(info, o);
@@ -415,9 +466,11 @@ export class Recorder {
       watcher = await starting;
     } catch (e) {
       // No watch: no recording either.
-      if (this.test === test) {
+      if (test && this.test === test) {
+        const session = this.sessionId;
         this.test = undefined;
         this.sessionId = undefined;
+        this.notify(test, "off", session);
       }
       throw e;
     } finally {
@@ -429,6 +482,18 @@ export class Recorder {
       throw new Error(`The recording "${name}" was stopped before the watch had started: nothing was recorded. Start it again.`);
     }
     this.watcher = watcher;
+    const lateWatch = this.refusePerson?.(info);
+    if (lateWatch) {
+      // The policy came while the watch started: the recording ends. Nothing seen yet: no file is left
+      // under that name, as the refusal says. A step seen already: saved, and the error says where.
+      await this.stop().catch(() => {});
+      const n = test?.steps.length ?? 0;
+      if (n === 0) {
+        if (path) await rm(path, { force: true }).catch(() => {});
+        throw new Error(lateWatch);
+      }
+      throw new Error(`${lateWatch.replace(/\s*Nothing was recorded\.$/, "")} The recording stopped; the ${n} step${n === 1 ? "" : "s"} seen before ${n === 1 ? "is" : "are"} saved to ${path}.`);
+    }
     return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded. Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
   }
 
@@ -448,10 +513,13 @@ export class Recorder {
     const w = this.watcher;
     this.watcher = undefined;
     await w?.stop().catch(() => {});
-    if (!this.test) return;
+    const test = this.test;
+    if (!test) return;
     await this.save().catch(() => {});
+    const session = this.sessionId;
     this.test = undefined;
     this.sessionId = undefined;
+    this.notify(test, "off", session);
   }
 
   /** Adds what a trace keeps to a step: the SDK line, the compact screen, a screenshot. */
@@ -566,6 +634,7 @@ export class Recorder {
     if (!dropped) throw new Error("There is no step to drop.");
     for (const c of dropped.capture ?? []) delete test.variables[c.var];
     await this.save();
+    this.notify(test, "on");
     return `Dropped step ${test.steps.length + 1} from the recording (${dropped.action ? JSON.stringify(dropped.action) : "check only"}). SAP was not touched: the screen is where that step left it.`;
   }
 
@@ -599,8 +668,10 @@ export class Recorder {
     const path = this.path as string;
     await this.save();
     const summary = this.status().replace(/^Recording/, "Recorded");
+    const session = this.sessionId;
     this.test = undefined;
     this.sessionId = undefined;
+    this.notify(test, "off", session);
     const h = hints(test);
     return { test, path, text: [summary, ...(h.length ? ["", ...h.map((x) => `Hint: ${x}`)] : []), "", `Replay it with sap_replay {"name":"${test.name}"}, or: sap-ui-automation replay ${path}`].join("\n") };
   }

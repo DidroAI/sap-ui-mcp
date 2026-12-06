@@ -211,6 +211,15 @@ svg { display: block; width: 16px; height: 16px; }
 .status-actions:empty { display: none; }
 .status-actions .btn { margin-top: 10px; }
 
+/* Recording what the user does: a surface of its own, red while it records. */
+.record { flex-shrink: 0; display: flex; flex-direction: column; gap: 2px; margin: 12px 12px 0; padding: 12px; border-radius: var(--r); background: var(--surface); box-shadow: 0 0 0 1px var(--ring), 0 1px 2px var(--shadow); }
+.record.on { background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--danger-line); }
+.record-head { display: flex; align-items: center; gap: 9px; font-weight: 600; color: var(--ink); }
+.record-detail { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.record.on .record-detail { color: var(--text); }
+.record-actions { display: flex; gap: 8px; margin-top: 10px; }
+.record-actions[hidden] { display: none; }
+
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; box-shadow: inset 0 0 0 1.5px var(--faint); }
 .dot.none { display: none; }
 .dot.green, .dot.accent { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

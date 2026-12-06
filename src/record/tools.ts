@@ -9,7 +9,7 @@
  * an agent cannot make the server read or write elsewhere, and a link in
  * that directory is never read or written through (files.ts).
  */
-import { mkdir, readdir } from "node:fs/promises";
+import { lstat, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -80,13 +80,37 @@ const direct: Serial = (ref, _label, f) => f(ref);
 const READS = { reads: true };
 
 /** `state`: the state folder where sap_replay writes each recording's receipt (receipts.ts); none: no receipts. */
-export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false, state?: string): void {
+export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false, state?: string): RecordControls {
   const receipt = receiptWriter(state, policy.write);
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
   /** The name of the last recording stopped in this server, for export and replay without a name. */
   let last: string | undefined;
   const session = z.string().optional().describe("session from sap_sessions; default: the active one");
+
+  /** A name no recording has yet: the time to the second, then a counter (the panel's Start sends no name). */
+  async function freeName(): Promise<string> {
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? `person ${stamp}` : `person ${stamp} ${n}`;
+      if (n >= 100 || !(await lstat(recorder.pathOf(name)).then(() => true, () => false))) return name;
+    }
+  }
+
+  /** A person recording on a session: sap_record watch, and the extension's Start button (record/panel.ts). */
+  function watch(ref: string | undefined, name: string | undefined, description?: string, replace = false): Promise<CallToolResult> {
+    return serial(ref, "sap_record watch", async (at) => {
+      const { driver, info } = await registry.session(at);
+      const named = name ?? (await freeName());
+      return text(await recorder.watch(driver, info, named, { busy: () => acting(info.id), description, replace }));
+    }, READS);
+  }
+
+  async function stop(): Promise<CallToolResult> {
+    const r = await recorder.stop();
+    last = r.test.name;
+    return text(r.text);
+  }
 
   async function readHistory(ref?: string, count?: number, includeSdk = false) {
     const id = (await registry.target(ref)).id;
@@ -148,19 +172,10 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
                 return text(await recorder.start(driver, info, name, a.description, a.replace === true));
               }, READS);
             }
-            case "watch": {
-              const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 13);
-              const name = a.name ?? `person ${stamp}`;
-              return serial(a.session, "sap_record watch", async (at) => {
-                const { driver, info } = await registry.session(at);
-                return text(await recorder.watch(driver, info, name, { busy: () => acting(info.id), description: a.description, replace: a.replace === true }));
-              }, READS);
-            }
-            case "stop": {
-              const r = await recorder.stop();
-              last = r.test.name;
-              return text(r.text);
-            }
+            case "watch":
+              return watch(a.session, a.name, a.description, a.replace === true);
+            case "stop":
+              return stop();
             case "status":
               return text(recorder.status());
             case "help":
@@ -285,4 +300,11 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         });
       }),
   );
+  return { watch, stop };
+}
+
+/** What other controls than sap_record use to start and stop a person recording: the same code. */
+export interface RecordControls {
+  watch(ref: string | undefined, name: string | undefined): Promise<CallToolResult>;
+  stop(): Promise<CallToolResult>;
 }

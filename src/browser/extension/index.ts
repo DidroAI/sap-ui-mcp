@@ -7,6 +7,7 @@
  * handed to Playwright's `connectOverCDP` like any other Chrome endpoint.
  */
 import type { DoctorCheck } from "../../core/types.js";
+import type { Recorder } from "../../record/recorder.js";
 import { type Brand, brandOfPath, brandOfUserAgent, browserName } from "../brand.js";
 import type { ChromeEndpoint } from "../chrome.js";
 import { allowedOrigins, originAllowed } from "../classify.js";
@@ -17,7 +18,7 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
-import { ExtensionRelay, type ExtensionInfo, type ExtensionSystem, type LogonOptions, type LogonResult } from "./relay.js";
+import { ExtensionRelay, type ExtensionInfo, type ExtensionSystem, type LogonOptions, type LogonResult, type PanelRecordRequest, type PanelRecordResult, type RecordingState } from "./relay.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -61,6 +62,10 @@ export async function extensionRelay(env: Env = process.env): Promise<ExtensionR
     const r = new ExtensionRelay({ code: readOrCreateCode(env).code, version: SERVER_VERSION, ...(port !== undefined ? { port } : {}) });
     await r.start();
     if (panel) r.setPanel(panel);
+    if (recordWiring) {
+      recordThrough(r, recordWiring.handler, recordWiring.recorder);
+      if (recordWiring.last) r.recording(recordWiring.last);
+    }
     startedAt = Date.now();
     relay = r;
     return r;
@@ -257,6 +262,31 @@ export function panelActivity(event: Record<string, unknown>): void {
   relay?.tell(event);
 }
 
+type RecordHandler = (req: PanelRecordRequest) => Promise<PanelRecordResult>;
+type PanelRecorder = Pick<Recorder, "onChange" | "refusePerson">;
+
+/** The side panel's Start/Stop recording in this process, and the last recording state; kept for a relay started later. */
+let recordWiring: { handler: RecordHandler; recorder: PanelRecorder; last?: RecordingState } | undefined;
+
+/**
+ * Wires a relay to this process's recorder: the side panel's Start and Stop (record/panel.ts), the
+ * "recording" notes, and the extension's managed policy recordingDisabled, which refuses a person
+ * recording in the extension's tabs however it is started (the panel, sap_record watch, the CLI).
+ */
+export function recordThrough(r: ExtensionRelay, handler: RecordHandler, recorder: PanelRecorder): () => void {
+  r.onRecord(handler);
+  recorder.refusePerson = (info) => (info.id.startsWith("chrome:") ? r.recordingRefused : undefined);
+  return recorder.onChange((state) => r.recording(state));
+}
+
+/** Lets the side panel start and stop a person recording in this process, now or once the relay runs. */
+export function panelRecording(handler: RecordHandler, recorder: PanelRecorder): void {
+  const wiring: { handler: RecordHandler; recorder: PanelRecorder; last?: RecordingState } = { handler, recorder };
+  recordWiring = wiring;
+  recorder.onChange((state) => (wiring.last = state));
+  if (relay) recordThrough(relay, handler, recorder);
+}
+
 /** The SAP systems registered in the extension: what sap_systems lists and sap_logon opens. */
 export const extensionSystems = {
   list: async (env: Env = process.env): Promise<ExtensionSystem[]> => (await connectedRelay(env)).systems(),
@@ -339,5 +369,5 @@ export function extensionPairCommand(env: Env = process.env): string[] {
   ];
 }
 
-export { CdpError, ExtensionRelay, type ExtensionInfo, type ExtensionSystem, type LogonOptions, type LogonResult } from "./relay.js";
+export { CdpError, ExtensionRelay, type ExtensionInfo, type ExtensionSystem, type LogonOptions, type LogonResult, type PanelRecordRequest, type PanelRecordResult, type RecordingState } from "./relay.js";
 export { formatCode, normalizeCode, pairingFile, readOrCreateCode } from "./pairing.js";

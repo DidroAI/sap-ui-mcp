@@ -86,6 +86,30 @@ export interface LogonResult {
   message?: string;
 }
 
+/** The side panel's Start or Stop recording, as the server handles it: Start names the tab's session. */
+export type PanelRecordRequest = { action: "start"; session: string; name?: string | undefined } | { action: "stop" };
+
+/** What Start and Stop answer: the recording's state, and a line for the person. */
+export interface PanelRecordResult {
+  state: "on" | "off";
+  name: string;
+  steps: number;
+  message: string;
+}
+
+/** A recording started, got a step, or ended (src/record/recorder.ts, RecordingNote). */
+export interface RecordingState {
+  state: "on" | "off";
+  name: string;
+  steps: number;
+  actor: "person" | "agent";
+  /** The session it records: "chrome:<targetId>" for a tab. */
+  session?: string;
+}
+
+/** The requests from the extension this relay answers, said in `hello`: an extension asks an older relay for none. */
+const PANEL_REQUESTS = ["record"];
+
 /** A logon waits for SAP's logon page, then for SAP's answer. */
 const LOGON_TIMEOUT_MS = 150_000;
 
@@ -348,7 +372,7 @@ export class ExtensionRelay {
     const timer = setTimeout(() => {
       if (!authed) ws.close(4000, "no auth");
     }, this.authTimeoutMs);
-    ws.send(JSON.stringify({ type: "hello", v: 1, nonce: nS, server: "sap-ui-automation", version: this.version }));
+    ws.send(JSON.stringify({ type: "hello", v: 1, nonce: nS, server: "sap-ui-automation", version: this.version, requests: PANEL_REQUESTS }));
     ws.on("message", (bytes: Buffer, isBinary: boolean) => {
       if (authed) {
         // After `welcome` only encrypted binary frames: anything else is a process in the middle, or a bug.
@@ -420,6 +444,7 @@ export class ExtensionRelay {
         lastSeen: Date.now(),
       };
       if (this.panel) this.ext.send({ type: "panel", ...this.panel });
+      if (this.lastRecording) this.ext.send(this.lastRecording);
       const waiters = this.waiters;
       this.waiters = [];
       for (const w of waiters) w();
@@ -507,6 +532,78 @@ export class ExtensionRelay {
     this.ext?.send({ type: "activity", ...event });
   }
 
+  /** Handles the side panel's Start and Stop recording; without one the panel is told this server cannot. */
+  private recordHandler?: (req: PanelRecordRequest) => Promise<PanelRecordResult>;
+  /** The extension's managed policy turns recording off (`recordingDisabled`): no person recording in its tabs. */
+  private recordingDisabled = false;
+
+  /** Why a person recording may not run in the extension's tabs now, or undefined. */
+  get recordingRefused(): string | undefined {
+    return this.recordingDisabled ? "Your organization turned recording off in the SAP UI MCP extension (policy recordingDisabled). Nothing was recorded." : undefined;
+  }
+
+  /** The last recording note, sent again when the extension connects. */
+  private lastRecording?: Params;
+  /** The tab of the recording's session, once known: kept when the relay forgets its tabs (the extension reconnected). */
+  private recordingTab?: { session: string; tabId: number };
+
+  onRecord(handler: (req: PanelRecordRequest) => Promise<PanelRecordResult>): void {
+    this.recordHandler = handler;
+  }
+
+  /** A recording started, got a step, or ended: the side panel shows it, and the toolbar icon a badge. */
+  recording(state: RecordingState): void {
+    const note = this.recordingNote(state);
+    this.lastRecording = note;
+    this.ext?.send(note);
+  }
+
+  private recordingNote(s: RecordingState): Params {
+    const targetId = s.session?.startsWith("chrome:") ? s.session.slice("chrome:".length) : undefined;
+    const tab = targetId ? this.tabByTarget(targetId) : undefined;
+    if (tab && s.session) this.recordingTab = { session: s.session, tabId: tab.tab.tabId };
+    const tabId = tab?.tab.tabId ?? (s.session && this.recordingTab?.session === s.session ? this.recordingTab.tabId : undefined);
+    return { type: "recording", state: s.state, name: s.name.slice(0, 120), steps: s.steps, actor: s.actor, ...(tabId !== undefined ? { tabId } : {}) };
+  }
+
+  /** A request from the extension (`{type:"request", rid, op}`): answered with `{type:"reply", rid, result|error}`. */
+  private async onPanelRequest(msg: Params): Promise<void> {
+    const ext = this.ext;
+    const rid = msg.rid;
+    if (!ext || !((typeof rid === "number" && Number.isSafeInteger(rid)) || (typeof rid === "string" && rid.length > 0 && rid.length <= 64))) return;
+    try {
+      const result = await this.panelRequest(msg);
+      ext.send({ type: "reply", rid, result });
+    } catch (e) {
+      ext.send({ type: "reply", rid, error: { message: (e instanceof Error ? e.message : String(e)).slice(0, 600) } });
+    }
+  }
+
+  private async panelRequest(msg: Params): Promise<PanelRecordResult> {
+    if (msg.op !== "record") throw new CdpError(`Unknown request "${String(msg.op).slice(0, 40)}".`);
+    if (msg.action !== "start" && msg.action !== "stop") throw new CdpError('A record request says "start" or "stop".');
+    const handler = this.recordHandler;
+    if (!handler) throw new CdpError("This agent cannot record from the side panel. Update sap-ui-automation, or run: sap-ui-automation record start --person.");
+    if (msg.action === "stop") return handler({ action: "stop" });
+    const refused = this.recordingRefused;
+    if (refused) throw new CdpError(refused);
+    if (typeof msg.tabId !== "number" || !Number.isInteger(msg.tabId)) throw new CdpError("A record request names its tab.");
+    const tab = await this.sharedTab(msg.tabId);
+    if (!tab) throw new CdpError("This tab is not shared with the agent. Add its SAP system in the side panel, then try again.");
+    const name = typeof msg.name === "string" && msg.name.trim() ? msg.name.trim().slice(0, 80) : undefined;
+    return handler({ action: "start", session: `chrome:${tab.targetId}`, ...(name ? { name } : {}) });
+  }
+
+  /** A tab the extension shares, by its id: the extension's own list when the relay has not heard of it yet. */
+  private async sharedTab(tabId: number): Promise<ExtensionTab | undefined> {
+    const known = this.tabs.get(tabId);
+    if (known) return known.tab;
+    const listed = await this.request("tabs");
+    const tabs = isObject(listed) && Array.isArray(listed.tabs) ? (listed.tabs.filter((t) => isObject(t) && typeof t.tabId === "number" && typeof t.targetId === "string") as unknown as ExtensionTab[]) : [];
+    for (const tab of tabs) this.remember(tab);
+    return this.tabs.get(tabId)?.tab;
+  }
+
   /** Sends a request to the extension; resolves with its `result`. */
   private request(type: string, fields: Params = {}, timeoutMs = this.requestTimeoutMs): Promise<unknown> {
     const ext = this.ext;
@@ -541,6 +638,14 @@ export class ExtensionRelay {
     switch (msg.type) {
       case "ping":
         ext.send({ type: "pong" });
+        return;
+      case "request":
+        void this.onPanelRequest(msg);
+        return;
+      case "settings":
+        this.recordingDisabled = msg.recordingDisabled === true;
+        // IT turned recording off while a person recording runs: it ends now, saved as it is.
+        if (this.recordingDisabled && this.lastRecording?.state === "on" && this.lastRecording.actor === "person") this.recordHandler?.({ action: "stop" }).catch(() => {});
         return;
       case "event":
         if (typeof msg.tabId === "number" && typeof msg.method === "string") this.onTabEvent(msg.tabId, msg.method, isObject(msg.params) ? msg.params : {}, typeof msg.sessionId === "string" ? msg.sessionId : undefined);

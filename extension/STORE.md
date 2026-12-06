@@ -19,6 +19,7 @@ The extension is distributed unpacked until the first store release.
   > • nearly 3x faster than computer use
   >
   > • Register each SAP system once: your agent opens it and logs on by itself.
+  > • Press Start recording (or let your agent start it), do a transaction by hand in Web GUI, press Stop: it becomes a test you can replay. REC shows while it records. Saved on your computer only; passwords are never recorded.
   > • Your password stays in your operating system's keychain. The agent never sees it.
   > • Works with Claude Code, Codex, Cursor and any MCP client, through the open-source sap-ui-automation package (npx -y sap-ui-automation setup --extension).
   >
@@ -38,6 +39,9 @@ The extension is distributed unpacked until the first store release.
 "Let a local AI agent open, log on to and operate the SAP systems the user
 registered, in the user's own Chrome." Saving logons is part of that purpose:
 it is how the agent opens a system without ever holding the password.
+Recording what the user does (Start/Stop recording, from 0.4.7) is part of
+it too: it shows the local agent how the user does a transaction, as a
+test the agent can replay.
 
 ## Permission justifications
 
@@ -46,7 +50,7 @@ it is how the agent opens a system without ever holding the password.
 | `debugger` | Attaches only to tabs of the SAP systems the user registered (and granted site access to), to let the user's local automation server (127.0.0.1, paired with a one-time code) read and operate SAP's screens through the DevTools Protocol, and to type the user's saved SAP password into SAP's logon page. It never attaches to other tabs, and refuses commands that reach other sites, cookies or the browser. |
 | `nativeMessaging` | Talks to the extension's own helper (installed by the user with npm) to read the local pairing code and to keep SAP passwords in the operating system's keychain instead of the browser. |
 | `storage` | Keeps the user's list of SAP systems and settings in `chrome.storage.local` (never sync). |
-| `sidePanel` | Shows the extension's interface in Chrome's side panel, next to the user's SAP tabs: the SAP systems the user registered (to add, open or log on to them), and each step the user's agent takes in SAP, so the user can follow and stop the agent while it works. |
+| `sidePanel` | Shows the extension's interface in Chrome's side panel, next to the user's SAP tabs: the SAP systems the user registered (to add, open or log on to them), and each step the user's agent takes in SAP, so the user can follow and stop the agent while it works; and the Start/Stop recording button, with what it records now. |
 | `alarms` | Wakes the service worker every 30 seconds to reconnect to the local server when the user's agent starts. |
 | Optional host permissions `http://*/*`, `https://*/*` | Requested one site at a time, at the moment the user saves an SAP system, for that system's host only. Never requested for all sites; patterns matching every host are ignored. |
 
@@ -67,7 +71,16 @@ local automation (such as Playwright's MCP bridge) follow the same model.
 
 - Collects: **Authentication information** (SAP passwords, kept in the OS
   keychain on the device), **Website content** (pages of registered SAP
-  systems, passed to the local server only).
+  systems, passed to the local server only), **User activity** (from
+  0.4.7: what the user does in a registered SAP system's tab, the fields
+  filled in and the buttons and keys pressed, only while a recording is on:
+  it starts when the user presses Start recording or when the user's
+  local agent starts one; REC shows on the toolbar icon while it runs, and
+  Stop ends it at any time; never a password field;
+  passed to the local server on 127.0.0.1, which writes it to a file in the
+  user's recordings folder. Nothing leaves the device. IT can turn it off,
+  for the user and the agent alike, with the managed policy
+  `recordingDisabled`).
 - Certify: not sold; not used or transferred for purposes unrelated to the
   single purpose; not used for creditworthiness or lending.
 

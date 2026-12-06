@@ -27,6 +27,14 @@
       </details>
     </section>
 
+    <!-- Record what the user does in the tab in front: a test the agent can replay. -->
+    <section id="record" class="record" aria-label="Recording" aria-live="polite" hidden>
+      <div class="record-head"><span id="record-dot" class="dot" aria-hidden="true"></span><span id="record-title" class="record-title"></span></div>
+      <p id="record-detail" class="record-detail"></p>
+      <div id="record-actions" class="record-actions"><button id="record-btn" class="btn" type="button">Start recording</button></div>
+      <p id="record-error" class="msg error" role="alert" hidden></p>
+    </section>
+
     <!-- Chrome started by automation software: a note, dismissed once. -->
     <aside id="automation" class="note" hidden>
       <span data-icon="info"></span>
