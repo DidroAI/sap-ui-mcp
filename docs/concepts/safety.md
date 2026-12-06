@@ -225,6 +225,17 @@ a list ("Deletion of Jobs", "Batch Input: Process All Sessions"). A report
 that updates without any of these signs still runs: put known update
 programs in `SAP_BLOCK_TCODES`.
 
+### Display and change mode (SAP GUI, Web GUI)
+
+The button that switches a screen between display and change mode
+("Switch Between Display and Change" in BP, "Display <-> Change") counts as
+navigate when its words say nothing else. It saves nothing: to change mode
+SAP locks the object, as "Change (F8)" does, and Save is a step of its own;
+leaving change mode with unsaved input brings SAP's "save?" popup, whose Yes
+is a commit. Other buttons of a screen in change mode stay commits unless
+they are known to be safe; with `SAP_WRITE=off` the refusal says to switch
+to display mode first, where the transaction's buttons read.
+
 ### Fiori
 
 On Fiori the same rule reads a control's id (Fiori elements gives its

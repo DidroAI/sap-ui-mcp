@@ -27,7 +27,7 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
-import { namesEnter, namesF2, namesF8, SELECTION_SCREEN_ID } from "../core/safe-text.js";
+import { namesEnter, namesF2, namesF8, SELECTION_SCREEN_ID, switchesMode } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -689,6 +689,10 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
     const writes = updateRun(scene, ctx);
     if (writes) return commit(`${named}: ${writes}`);
   }
+  // The transaction's display/change switch ("Switch Between Display and Change (F6)" in BP): it saves nothing, and
+  // with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
+  if (control && control.window === 0 && topOf(scene.windows)?.number === 0 && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(control.id) && switchesMode(text))
+    return navigate(`${named} switches between display and change mode`);
   const safe = safeText(ctx.language, text);
   if (safe === true) return NAVIGATE;
   // The key the button is bound to, by its id (btn[8]) or its shortcut: it decides only where the words do not (keyDecides).

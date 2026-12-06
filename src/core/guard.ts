@@ -358,6 +358,10 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   // leave with /n, agents looped on a popup that refused it). The way out is the popup's own Cancel.
   const popup = !fiori && !wda && assessment.popup !== undefined;
   const close = `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} first (Cancel/Escape)`;
+  // A function only not known to be safe, with a way round it (a view button in change mode: switch to display
+  // first): said in place of the handoff, which is for a write the user saves.
+  if (visible && unclassified(assessment) && assessment.instead)
+    return { run: false, refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${assessment.instead} Otherwise tell the user which step was refused. ${how}` };
   if (visible && again)
     return {
       run: false,
@@ -375,9 +379,13 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
       run: false,
       refused: popup
         ? `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user, do not retry. To go on without it, ${close}.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`
-        : `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+        : `this action may write to SAP (${assessment.reason}) and writes are off. ${unclassified(assessment) && assessment.instead ? `${assessment.instead} Otherwise tell the user` : "Tell the user"}. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
     };
-  const tell = `Tell the user ${unclassified(assessment) ? "which step was refused" : "what you would have saved"}; do not look for another way.`;
+  const tell = unclassified(assessment)
+    ? assessment.instead
+      ? `${assessment.instead} Otherwise tell the user which step was refused.`
+      : "Tell the user which step was refused; do not look for another way."
+    : "Tell the user what you would have saved; do not look for another way.";
   if (popup)
     return {
       run: false,

@@ -29,7 +29,7 @@
  * The tables are in core/words.ts, shared with the other surfaces.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actsIn, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, withoutShortcut } from "../core/safe-text.js";
+import { actsIn, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
 import { actWord, alvTotals, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
@@ -296,6 +296,10 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
     return { risk: "navigate", reason: `"${shown(b)}" on the popup "${short(question)}" deletes a line of the new document, which is not saved yet` };
   if (question && b.id.startsWith(`${screen.activeWindow}/`) && !declines(screen, b))
     return endsLogon(question) ? closes(`"${shown(b)}" on the popup "${short(question)}"`) : commit(`"${shown(b)}" on the popup "${short(question)}"`);
+  // The transaction's display/change switch ("Switch Between Display and Change (F6)" in BP): it saves nothing, and
+  // with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
+  if (screen.activeWindow === "wnd[0]" && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(b.id) && !b.id.includes("/shell") && switchesMode(b.text, b.tip))
+    return { risk: "navigate", reason: `${named} switches between display and change mode` };
   // A safe word, unless the label says it does more ("Close Period", "Print Overview": core/safe-text.ts).
   // Said once, that holds on every path below: a key, a display screen or a twin does not excuse it.
   const safe = safeTexts(screen.language, b.text, b.tip);
@@ -325,7 +329,18 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (displayButton(screen, b)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
   const twin = mainTwin(screen, b);
   if (twin && displayButton(screen, twin)) return { risk: "navigate", reason: `${named} repeats the button of a screen that only displays` };
+  // A view button of a screen in change mode that has the display/change switch (BP's "Company Code"): in display mode
+  // the transaction's buttons read (displayButton). The refusal says so, in place of "do not look for another way".
+  const toggle = /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(b.id) && !actWord(b.text, b.tip) ? modeSwitch(screen) : undefined;
+  if (toggle && toggle.id !== b.id)
+    return { ...notSafe(`${named} on a screen in change mode`), instead: `To read, switch to display mode first (button "${shown(toggle)}", ${toggle.id.replace(/^wnd\[0\]\/tbar\[1\]\//, "")}) and press it there; nothing is saved.` };
   return notSafe(named);
+}
+
+/** The display/change switch of the main window's application toolbar (core/safe-text.ts switchesMode), with no popup open. */
+function modeSwitch(screen: Screen): Control | undefined {
+  if (screen.activeWindow !== "wnd[0]") return undefined;
+  return screen.windows.find((w) => w.id === "wnd[0]")?.controls.find((c) => c.type === "GuiButton" && /^wnd\[0\]\/tbar\[1\]\/btn\[\d+\]$/.test(c.id) && switchesMode(c.text, c.tip));
 }
 
 function assessMenu(screen: Screen, m: Control | undefined): Assessment {
