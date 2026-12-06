@@ -284,6 +284,19 @@ describe("Web Dynpro guard: the wizard (GAF) and the initial screen", () => {
     expect(judge(init, { do: "key", key: "Enter" }, { language: "EN", title: "Display Test Order", focus: [num.dom] }).risk).toBe("navigate");
     expect(judge(init, { do: "key", key: "Enter" }, { language: "EN", title: "Test Order", focus: [num.dom] }).risk).toBe("commit");
   });
+  test("a value help's row on an initial screen: it opens the object picked (SAP TM), for display only on a display screen", () => {
+    // Live, S/4 TM 2026-12-06: picking 6100000050 in the value help of the initial screen opened the freight order.
+    const num = ctl("field", `${FORM}.fgl2_init_order.1`, "Order", ["edit", "required", "f4"]);
+    const cont = btn(`${FOOT}.fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_1`, "Continue", "emphasized");
+    const list = ctl("table", "wdr_f4_elementary.wdr_f4_elementary_/ztest/sh_order:v_value_list.c_table", "", [], { table: { cols: ["Order"], rows: [{ index: 0, cells: ["4711"] }], total: 1, first: 0, visible: 5, tree: false } });
+    const p = pageOf(win("main", "", num, cont), win("popup1", "Select: Order", list, btn("", "Cancel")));
+    expect(judge(p, { do: "select", id: "c_table", row: 0 }, { language: "EN", title: "Display Test Order" }).risk).toBe("navigate");
+    expect(judge(p, { do: "select", id: "c_table", row: 0 }, { language: "EN", title: "Change Test Order" })).toMatchObject({ risk: "commit", reason: expect.stringContaining("may open the object for editing") });
+    expect(runsOff(p, { do: "select", id: "c_table", row: 0 }, { language: "EN", title: "Test Order" })).toBe(false);
+    // Not on an initial screen: a value help's row only fills the field.
+    const form = pageOf(win("main", "", num), win("popup1", "Select: Order", list, btn("", "Cancel")));
+    expect(judge(form, { do: "select", id: "c_table", row: 0 }, { language: "EN", title: "Change Test Order" }).risk).toBe("navigate");
+  });
 });
 
 describe("Web Dynpro guard: other actions", () => {

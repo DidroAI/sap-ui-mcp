@@ -8,7 +8,8 @@
  * nothing. Presses go through the rule table of risk.ts; the other actions:
  *
  *   set, check, combo   unsaved input (navigate); in a value help or search, read
- *   select              a tab, a radio button, a row: navigate; a wizard's last step: commit
+ *   select              a tab, a radio button, a row: navigate; a wizard's last step, a value help's row on an
+ *                       initial screen not for display (SAP TM opens what it picks): commit
  *   tree, scroll, f4    read; a tree's select, navigate
  *
  * Keys: a key a button is bound to (its hotkey, "Ctrl+E") is a press of that
@@ -23,7 +24,7 @@ import { WDA_NAME } from "../core/action.js";
 import { type Action, ActionError, type Assessment } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
-import { assessPress, initialScreenForDisplay, isValueHelp, SEARCH_SID, type WdaContext } from "./risk.js";
+import { assessPress, initialScreenForDisplay, initialScreenNotForDisplay, isValueHelp, SEARCH_SID, type WdaContext } from "./risk.js";
 import { wdaFind } from "./view.js";
 
 export interface WdaJudgeContext extends WdaContext {
@@ -220,7 +221,10 @@ export function assessWda(action: Action, page: WdaPage | undefined, ctx: WdaJud
     case "tree":
       if (d === "scroll") return done({ risk: "read", reason: `scroll ${on}` });
       if (d === "tree") return done(String(action.how ?? "expand").toLowerCase() === "select" ? { risk: "navigate", reason: `select a row of ${on}` } : { risk: "read", reason: `open or close a node of ${on}` });
-      if (d === "select" || d === "press") return done({ risk: "navigate", reason: `select a row of ${on}` });
+      if (d === "select" || d === "press") {
+        if (isValueHelp(win) && initialScreenNotForDisplay(page, ctx)) return done({ risk: "commit", reason: `a row of ${on}: picked in a value help of an initial screen that is not for display, it may open the object for editing` });
+        return done({ risk: "navigate", reason: `select a row of ${on}` });
+      }
       break;
   }
   return done(unknown(`"${d}" on ${on}`));

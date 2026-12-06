@@ -144,9 +144,17 @@ const finishes = (p: WdaPress) => {
   return rm.selected >= n - 2;
 };
 
+/** The main window is an initial screen (OVP, OIF): it has the button that leaves it, Continue. */
+const onInitialScreen = (page: WdaPage) => !!page.windows[0]?.controls.some((c) => c.kind === "button" && LEAVE_INITIAL.test(sidTail(c.sid)));
+
+/**
+ * An initial screen that is not for display ("Change Freight Order", no title): what leaves it may open the object
+ * for editing, with its lock. A value help's row leaves it too: SAP TM opens the object it picks at once.
+ */
+export const initialScreenNotForDisplay = (page: WdaPage, ctx: WdaContext) => onInitialScreen(page) && !displayTitle(ctx.language, ctx.title);
+
 /** An initial screen of a display app (OVP, OIF): Continue, and Enter in its fields, open the object for display. */
-export const initialScreenForDisplay = (page: WdaPage, ctx: WdaContext) =>
-  !!page.windows[0]?.controls.some((c) => c.kind === "button" && LEAVE_INITIAL.test(sidTail(c.sid))) && page.windows.length === 1 && displayTitle(ctx.language, ctx.title);
+export const initialScreenForDisplay = (page: WdaPage, ctx: WdaContext) => onInitialScreen(page) && page.windows.length === 1 && displayTitle(ctx.language, ctx.title);
 
 const DIALOG_HINT = "if you only want it gone, press its Cancel or No, or key Escape";
 
