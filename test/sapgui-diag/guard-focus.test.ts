@@ -211,6 +211,13 @@ describe("the cursor after the agent's own input (review of the S6(b) fix)", () 
     expect(r.risk).toBe("navigate");
     expect(decide(off, enter, r)).toEqual({ run: true });
   });
+  test("a field of the main window behind a popup: refused at assess, the popup named, before the guard", async () => {
+    const popup = win({ index: 1, modal: true, title: "Pop", keys: [{ vkey: 0, key: "Enter", text: "Continue", tooltip: "", icon: "", enabled: true }], elements: [el({ name: "ZP", input: true, row: 1, col: 1 })] });
+    const f = driver({ ...screen(MAIN), windows: [MAIN, popup] } as DiagScreen);
+    for (const a of [{ do: "set", id: "txtVBAK-VBELN", value: "1" }, { do: "press", id: "btnBT_POST" }] as Action[])
+      await expect(f.d.assess(a)).rejects.toThrow(`is in wnd[0] "${MAIN.title}", behind the popup wnd[1] "Pop" (its buttons: btn[0] "Continue")`);
+    expect(f.log.some((x) => x.op === "act")).toBe(false);
+  });
   test("SAP's next screen puts the cursor on Post again: Enter is a write again", async () => {
     const f = driver(screen(MAIN));
     await f.d.act({ do: "set", id: "VBAK-VBELN", value: "4711" });

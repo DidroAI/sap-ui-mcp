@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buttonName, compact, controlBlock } from "../src/core/compact.js";
+import { buttonName, compact, controlBlock, trimBehindPopups } from "../src/core/compact.js";
 
 // Synthetic screen: no SAP data.
 const FULL = [
@@ -380,6 +380,54 @@ describe("compact: the screen behind a popup", () => {
     expect(c).not.toContain("Sold-To Party");
     expect(c).toContain("2 more lines behind the popup");
     expect(c).toContain("btn[0]  button  Continue (Enter)");
+  });
+  test("one line behind the popup is said as one line", () => {
+    const c = compact(full.split("\n").filter((l) => !l.includes("Sold-To")).join("\n"));
+    expect(c).toContain("  (1 more line behind the popup:");
+  });
+  test("a popup behind the popup in front keeps its elements, not its keys: they take nothing until the front one closes", () => {
+    const three = [
+      ...full.split("\n"),
+      'WINDOW wnd[2]  "Restrict Value Range"',
+      'wnd[2]/usr/txtDDSHF4CTRL-MAXRECORDS  field  Restrict number to = "500"  (edit)',
+      "wnd[2]/tbar[0]/btn[0]  button  Continue (Enter)",
+      "wnd[2]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ].join("\n");
+    const c = compact(three);
+    const middle = c.slice(c.indexOf('WINDOW wnd[1]'), c.indexOf('WINDOW wnd[2]'));
+    expect(middle).toContain("label  Consider the subsequent documents");
+    expect(middle).not.toContain("Continue (Enter)");
+    expect(middle).toContain("  (1 more line behind the popup:");
+    expect(c.slice(c.indexOf('WINDOW wnd[2]'))).toContain("Continue (Enter)");
+  });
+  test("the network reader's lines: a table control's rows go with its line, out of view is left out, its keys counted", () => {
+    // SE11's fields table behind a popup, as DIAG's compact view writes it: the table's line is not a value, so its rows go too.
+    const lines = [
+      "TRANSACTION SE11  PROGRAM SAPLSD41  SCREEN 2000  SYSTEM DEM (001)",
+      'WINDOW wnd[0]  "Dictionary: Display Table"',
+      "tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)",
+      'txtDD02D-TABNAME  field  Transparent Table = "VBAK"  (read-only)',
+      "r5  table TC0  174 rows (12 with data on show), 9 columns: Field DD03D-FIELDNAME | Key DD03P-KEYFLAG",
+      "  row 0 r6: Field=MANDT; Key=[x]",
+      "  row 1 r7: Field=VBELN; Key=[x]",
+      "  row 2 r8: Field=ERDAT",
+      // VA01's sales area, scrolled out of view: neither kept nor in the read-only values kept.
+      ...["VKORG", "VTWEG", "SPART", "VKBUR", "VKGRP", "VTEXT"].map((n) => `txtVBAK-${n}  field  Sales area = "${n}"  (read-only)  (scrolled out of view)`),
+      ...["A", "B", "C", "D", "E", "F"].map((n) => `txtZ-${n}  field  ${n} = "${n}"  (read-only)  (f4)`),
+      'WINDOW wnd[1]  "Pop"',
+      "btn[0]  button  Continue (Enter)",
+    ];
+    const t = trimBehindPopups(lines).join("\n");
+    expect(t).toContain('txtDD02D-TABNAME  field  Transparent Table = "VBAK"');
+    expect(t).not.toContain("row 0");
+    expect(t).not.toContain("toolbar");
+    expect(t).not.toContain("scrolled out of view");
+    // 5 read-only values at most: the table's name and Z-A to Z-D.
+    expect(t).toContain('txtZ-D  field');
+    expect(t).not.toContain('txtZ-E  field');
+    // The toolbar, the table's line and its 3 rows, 6 out of view, Z-E and Z-F.
+    expect(t).toContain("  (13 more lines behind the popup:");
+    expect(t).toContain('WINDOW wnd[1]  "Pop"\nbtn[0]  button  Continue (Enter)');
   });
   test("leaves a screen without popup alone", () => {
     const one = full.split("\n").slice(0, 6).join("\n");

@@ -323,7 +323,11 @@ change the tools or the view format.
   text: "Database table", not "Datab" (SE11, PA20, SE09). Its text was cut
   by the code's length. The compact view shortens the main window behind a
   popup as the other surfaces do (its values, ticked boxes, selected tab),
-  and a popup behind the popup in front keeps its elements.
+  and a popup behind the popup in front keeps its elements. An id of a
+  window behind the popup is refused with the popup and its buttons.
+- Compact view, every surface: a popup behind the popup in front leaves
+  out its keys (they take nothing until it closes), a table's rows behind a
+  popup go with the table's line, and "1 more line behind the popup".
 - Guard, DIAG: an action on a dropdown with `row` is judged as on the
   dropdown: with a function code, choosing an entry is a write, as it is
   without `row` (it was rated as selecting a table row).

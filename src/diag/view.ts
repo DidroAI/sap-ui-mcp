@@ -682,10 +682,10 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
   const body: string[] = [];
   s.windows.forEach((w, i) => {
     const top = i === s.windows.length - 1;
-    // Compact: the main window behind a popup as the other surfaces shorten it (src/core/compact.ts): its status,
-    // values and ticked boxes, the rest counted; its menu bar and keys are counted too. A popup behind the popup in
-    // front keeps its elements, not its keys: actions go to the window in front.
-    body.push(...(o.compact ? compactWindowLines(w, top || i === 0, o, !top && i === 0) : windowLines(w, top, o)));
+    // Compact: every window with its chrome, then the windows behind the popup in front shortened as on the other
+    // surfaces (src/core/compact.ts trimBehindPopups): the main window keeps its status, values and ticked boxes; a
+    // popup behind another keeps its elements, not its keys. The rest is counted: actions go to the window in front.
+    body.push(...(o.compact ? compactWindowLines(w, true, o, !top && i === 0) : windowLines(w, top, o)));
   });
   if (o.compact) body.splice(0, body.length, ...trimBehindPopups(body));
   // How to read a field, once, when the view shows one: the notation is this reader's own.

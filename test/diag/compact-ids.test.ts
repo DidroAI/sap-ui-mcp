@@ -281,7 +281,7 @@ describe("the compact view", () => {
     // Its command field alone is a line behind the popup, as on the other surfaces.
     const bare = win({ program: "SAPLSMTR_NAVIGATION", index: 0 });
     const w2 = { ...bare, index: 0 } as DiagWindow;
-    expect(diagView({ ...screen(w2), windows: [w2, popup] } as DiagScreen, { compact: true })).toContain('WINDOW wnd[0]  "T"\n  (1 more lines behind the popup');
+    expect(diagView({ ...screen(w2), windows: [w2, popup] } as DiagScreen, { compact: true })).toContain('WINDOW wnd[0]  "T"\n  (1 more line behind the popup:');
   });
   test("behind a popup, a tab strip keeps its selected tab only", () => {
     const tab = (fcode: string, text: string, active: boolean, index: number) => ({ id: fcode, name: "", text, fcode, active, index, row: 1, col: index * 10 });
@@ -297,7 +297,26 @@ describe("the compact view", () => {
     const first = win({ index: 1, modal: true, title: "First", keys, elements: [el({ kind: "button", name: "ZFIND", text: "Find", row: 1, col: 1, fcode: "FIND" })] });
     const second = win({ index: 2, modal: true, title: "Second", keys, elements: [el({ name: "ZP", row: 1, col: 1 })] });
     const v = diagView({ ...screen(main), windows: [main, first, second] } as DiagScreen, { compact: true });
-    expect(v).toContain('WINDOW wnd[1]  "First"\nbtnZFIND  button  Find\nWINDOW wnd[2]  "Second"\nbtn[0]  button  Continue (Enter)');
+    // Its keys counted, as SAP GUI scripting and Web GUI count them (src/core/compact.ts trimBehindPopups).
+    expect(v).toContain('WINDOW wnd[1]  "First"\nbtnZFIND  button  Find\n  (1 more line behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)\nWINDOW wnd[2]  "Second"\nbtn[0]  button  Continue (Enter)');
+  });
+  test("an id of a window behind a popup is refused with the popup and its buttons, not the popup's closest id", async () => {
+    const { noTargetText } = await import("../../src/sapgui-diag/index.js");
+    const keys = [{ vkey: 0, key: "Enter", text: "Continue", tooltip: "", icon: "", enabled: true }, { vkey: 12, key: "F12", text: "Cancel", tooltip: "", icon: "", enabled: true }];
+    const main = win({ elements: [el({ name: "ZF-A", text: "1", row: 1, col: 20 })] });
+    const popup = win({ index: 1, modal: true, title: "Pop", keys, elements: [el({ name: "ZP", row: 1, col: 1 }), el({ kind: "button", name: "ZYES", text: "Yes", row: 2, col: 1, fcode: "YES" })] });
+    const s = { ...screen(main), windows: [main, popup] } as DiagScreen;
+    // The compact view shows the main window's value: an agent may send its id.
+    expect(diagView(s, { compact: true })).toContain("txtZF-A  field");
+    expect(resolveTarget(s, { do: "set", id: "txtZF-A", value: "2" })).toBeUndefined();
+    const text = noTargetText(s, "txtZF-A", "set");
+    expect(text).toBe('"txtZF-A" is in wnd[0] "T", behind the popup wnd[1] "Pop" (its buttons: btn[0] "Continue", btn[12] "Cancel", btnZYES "Yes"): actions go to the popup until it closes, so nothing was done. Answer or close the popup first.');
+    expect(text).not.toContain("closest");
+    // A popup behind another: its id is said with the window it is in.
+    const second = win({ index: 2, modal: true, title: "Second", elements: [el({ name: "ZQ", row: 1, col: 1 })] });
+    expect(noTargetText({ ...s, windows: [main, popup, second] } as DiagScreen, "txtZP")).toStartWith('"txtZP" is in wnd[1] "Pop", behind the popup wnd[2] "Second"');
+    // An id no window has: the closest ids of the popup, as before.
+    expect(noTargetText(s, "txtZX")).toStartWith('No control "txtZX" on this screen');
   });
   test("a greyed-out button in the other surfaces' words; a popup's keys as btn[N] under its WINDOW line", () => {
     const main = win({});

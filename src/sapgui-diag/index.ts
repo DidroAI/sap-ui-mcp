@@ -883,8 +883,45 @@ export function idsOf(s: DiagScreen): string[] {
   return [...new Set(out)];
 }
 
+/**
+ * The refusal for an id of a window behind the popup in front (the compact view shows the main window's values, and
+ * the elements of a popup behind another): the window it is in, and the popup with its buttons. Undefined when no
+ * window behind has it.
+ */
+function behindPopupText(s: DiagScreen, ident: string, doing: string): string | undefined {
+  if (s.windows.length < 2 || !ident.trim()) return undefined;
+  const front = active(s);
+  for (let i = s.windows.length - 2; i >= 0; i--) {
+    const w = s.windows[i] as DiagWindow;
+    let found: Found;
+    try {
+      found = findTarget({ ...s, windows: s.windows.slice(0, i + 1) }, { do: doing, id: ident } as Action);
+    } catch {
+      continue;
+    }
+    if ("none" in found) continue;
+    // Its keys first (Continue, Cancel: what answers it), not Help, Possible Entries or New GUI window; then its own buttons, one per text.
+    const keys = [...front.toolbar, ...front.keys].filter((k) => k.enabled && (k.text || k.tooltip) && ![1, 4, 74].includes(k.vkey));
+    const said = new Map<string, string>();
+    for (const k of keys) if (!said.has(`btn[${k.vkey}]`)) said.set(`btn[${k.vkey}]`, clean(k.text || k.tooltip));
+    const texts = new Set(said.values());
+    for (const e of front.elements.filter((x) => x.kind === "button" && x.input && !x.hidden)) {
+      const text = clean(e.text || e.tooltip);
+      if (!texts.has(text)) said.set(elementId(front, e), text);
+      texts.add(text);
+    }
+    const buttons = [...said].map(([id, text]) => `${id} "${text}"`);
+    const its = buttons.length ? ` (its buttons: ${buttons.slice(0, 8).join(", ")}${buttons.length > 8 ? ", ..." : ""})` : "";
+    return `"${ident.trim()}" is in wnd[${w.index}] "${clean(w.title)}", behind the popup wnd[${front.index}] "${clean(front.title)}"${its}: actions go to the popup until it closes, so nothing was done. Answer or close the popup first.`;
+  }
+  return undefined;
+}
+
 /** The refusal for an id that means nothing on the screen, with the closest ids the screen has. */
-export function noTargetText(s: DiagScreen, ident: string): string {
+export function noTargetText(s: DiagScreen, ident: string, doing = "press"): string {
+  // An id of a window behind the popup: said so, with the popup, not the popup's ids closest to it.
+  const behind = behindPopupText(s, ident, doing);
+  if (behind) return behind;
   // A scripting path's last part; a name with slashes (`ctxt/SCWM/FIELD`) whole.
   const want = ident.trim().replace(slashedName(ident) ? /^.*\/(?=(?:ctxt|txt|lbl|chk|rad|cmb|btn|pwd|box|tabp)\/[^/]+\/[^/]+$)/ : /^.*\//, "");
   // btn[N] is function key N: a key the screen does not have is said with the keys it has.
@@ -1283,7 +1320,7 @@ export class DiagDriver implements Driver {
     const target = resolveTarget(s, action);
     // An id that names nothing here is said as such, with the closest ids, not refused as a write the guard cannot see.
     if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do) && !rowControl(s, action))
-      throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? "")));
+      throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? ""), action.do));
     // A toolbar control's buttons are read only: said as such, not refused as a write.
     const bar = action.do === "toolbar" && !namedControl(s, action.id) ? toolbarControl(s, action.id) : undefined;
     if (bar) throw new ActionError(readOnlyToolbar(bar));
@@ -1802,7 +1839,7 @@ export class DiagDriver implements Driver {
         }
         // check: the box's state as on show, a tick of this step included, decides whether it is clicked.
         const target = resolveTarget(action.do === "check" ? withTyped(s, this.typed()) : s, action);
-        if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do)) throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? "")));
+        if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do)) throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? ""), action.do));
         // The field SAP put the cursor on, scrolled out of view by SAP's count (SAP GUI scrolls to the cursor, MD-01's country
         // after "Fill out all required entry fields"): typed where the cursor is, with no click, while nothing was input since.
         const atCursor =

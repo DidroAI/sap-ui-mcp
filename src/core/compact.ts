@@ -183,9 +183,14 @@ function listRest(text: string, id: string, fixed: number | undefined, first: nu
   return text.replace("; scroll for the others)", `; ${how}: ${lookCall(id, 0, total - 1)})`);
 }
 
+/** What the network reader writes after an element of a part of the screen scrolled out of view. */
+const SCROLLED_OUT = "  (scrolled out of view)";
+
 /** Is this line of the screen behind a popup worth keeping? */
 function keepBehind(l: string): boolean {
   if (/\bsbar\b|  status  /.test(l)) return true;
+  // Out of view on the screen too (network reader): the screenshot does not show it.
+  if (l.trimEnd().endsWith(SCROLLED_OUT)) return false;
   // A table's own line: its rows behind the popup keep their column titles.
   if (/^\S+  table  rows /.test(l)) return true;
   // A value (read-only ones are counted by trimBehindPopups); a table's cells keep their rows.
@@ -236,19 +241,34 @@ const withoutF4 = (s: string): string => (s.endsWith("  (f4)") ? s.slice(0, -6) 
 
 /** Is this line a non-cell read-only field or dropdown line? Linear-time replacement for regex backtracking. */
 function isReadOnlyFieldOrDropdown(line: string): boolean {
-  const trimmed = withoutF4(line.trimEnd());
+  const end = line.trimEnd();
+  const trimmed = withoutF4(end.endsWith(SCROLLED_OUT) ? end.slice(0, -SCROLLED_OUT.length) : end);
   return trimmed.endsWith("(read-only)") && (trimmed.includes("  field  ") || trimmed.includes("  dropdown  "));
 }
 
-/** Shortens the main window while a popup (wnd[1] and up, or a browser dialog) is open. DIAG's compact view uses it too. */
+/**
+ * A key of a window's toolbars, or its menu bar: `wnd[1]/tbar[0]/btn[0]` (SAP GUI scripting, Web GUI), `btn[0]`,
+ * `tbar[0]  toolbar`, `keys  keys` (network reader). Not a control's own toolbar (`wnd[2]/shell/tbar/btnCLOSE`).
+ */
+const keyLine = (l: string): boolean => /^(?:wnd\[\d+\]\/)?(?:tbar\[\d+\](?:\/|  )|btn\[\d+\]  |mbar(?:\/|  )|keys  )/.test(l);
+
+/**
+ * Shortens the windows behind the popup in front (wnd[1] and up, or a browser dialog). The main window keeps its
+ * values, ticked boxes, selected tab and status; a popup behind another keeps its elements, not its keys and
+ * menus: actions go to the window in front until it closes. The rest is counted. DIAG's compact view uses it too.
+ */
 export function trimBehindPopups(lines: string[]): string[] {
-  const popup = lines.some((l) => /^WINDOW (wnd\[[1-9]\d*\]|browser)(\s|$)/.test(l));
+  const windows = lines.filter((l) => l.startsWith("WINDOW "));
+  const popup = windows.some((l) => /^WINDOW (wnd\[[1-9]\d*\]|browser)(\s|$)/.test(l));
   if (!popup) return lines;
+  const front = windows[windows.length - 1];
   const out: string[] = [];
-  let behind = false;
+  let behind: "main" | "popup" | undefined;
   let dropped = 0;
+  // An indented line (a table control's row, an HTML viewer's text) goes with the line it belongs to.
+  let headDropped = false;
   const flush = () => {
-    if (dropped) out.push(`  (${dropped} more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)`);
+    if (dropped) out.push(`  (${dropped} more ${dropped === 1 ? "line" : "lines"} behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)`);
     dropped = 0;
   };
   // Read-only values behind it: the first few say where the popup came from; the rest (a VA01 overview: some 25) were in the view before it.
@@ -256,12 +276,19 @@ export function trimBehindPopups(lines: string[]): string[] {
   for (const l of lines) {
     if (l.startsWith("WINDOW ")) {
       flush();
-      behind = /^WINDOW wnd\[0\]/.test(l);
+      behind = /^WINDOW wnd\[0\]/.test(l) ? "main" : l === front ? undefined : "popup";
+      headDropped = false;
       out.push(l);
       continue;
     }
-    const fixed = behind && isReadOnlyFieldOrDropdown(l) && !parseCell(l) && ++readOnly > READ_ONLY_BEHIND;
-    if (behind && (fixed || !keepBehind(l))) {
+    const indented = l.startsWith("  ");
+    let drop = false;
+    if (behind === "main") {
+      // Only the read-only values kept count (not an empty one, not one out of view).
+      drop = (indented && headDropped) || !keepBehind(l) || (isReadOnlyFieldOrDropdown(l) && !parseCell(l) && ++readOnly > READ_ONLY_BEHIND);
+    } else if (behind === "popup") drop = (indented && headDropped) || (!indented && keyLine(l));
+    if (!indented) headDropped = drop;
+    if (drop) {
       dropped++;
       continue;
     }

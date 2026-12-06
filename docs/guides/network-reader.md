@@ -162,9 +162,12 @@ GUI scripting names them:
   `{"do":"toolbar"}` on the grid or tree in the same container), an HTML
   page's text (`html`, cut at 400 characters). An ABAP editor's source is
   not read yet: its line says so, and `sap_screenshot` shows it;
-- a window behind a popup by its `WINDOW` line only, with how many lines
-  are behind the popup: actions go to the popup until it closes (`sap_look`
-  with `full: true` shows it whole).
+- a window behind a popup as on the other surfaces: its values (5
+  read-only ones at most), ticked boxes, selected tab and status, the rest
+  counted; a popup behind the popup in front keeps its elements, not its
+  keys. Actions go to the popup until it closes; an id of a window behind
+  it is refused with the popup and its buttons (`sap_look` with
+  `full: true` shows it whole).
 
 `sap_look` with `full: true` gives the reader's own view: one line per
 screen row, a field as `NAME@col=[value]` (takes input) or
