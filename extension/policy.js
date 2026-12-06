@@ -232,6 +232,10 @@ export function hostOfHeaders(headers) {
 // Form fields that hold a password, as SAP's and other logon forms name them.
 export const PASSWORD_FIELD = /(^|[&\s"'])(sap-password\w*|sap-system-login-password\w*|j_password|password|passwd|pwd)=/i;
 export const PASSWORD_JSON = /"(sap-password\w*|password|passwd|pwd|j_password)"\s*:/i;
+// Web GUI names the field in the post, not in a key:
+// [{"post":"value/wnd[1]/usr/pwdRSYST-BCODE","content":"..."}]. A password
+// field's id has a part that starts with "pwd". One pass, no backtracking.
+export const PASSWORD_WEBGUI = /"post"\s*:\s*"value\\?\/(?:[^"\\/]*\\?\/)*pwd|GuiPasswordField/i;
 
 export function postBody(req) {
   if (!req) return "";
@@ -255,7 +259,7 @@ export function carriesPassword(req) {
   try {
     decoded = decodeURIComponent(body.replace(/\+/g, " "));
   } catch {}
-  return PASSWORD_FIELD.test(body) || PASSWORD_FIELD.test(decoded) || PASSWORD_JSON.test(body) || /name="(sap-password|password|j_password)"/i.test(body);
+  return PASSWORD_FIELD.test(body) || PASSWORD_FIELD.test(decoded) || PASSWORD_JSON.test(body) || PASSWORD_WEBGUI.test(body) || PASSWORD_WEBGUI.test(decoded) || /name="(sap-password|password|j_password)"/i.test(body);
 }
 
 export function withoutBody(p) {

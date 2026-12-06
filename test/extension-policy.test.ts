@@ -140,6 +140,32 @@ describe("network events", () => {
     expect(p.carriesPassword(undefined)).toBe(false);
   });
 
+  test("a Web GUI post that sends a password field's value is seen; other value posts are not", () => {
+    const post = (postData: string) => ({ hasPostData: true, postData });
+    const logon = '[{"post":"value/wnd[1]/usr/txtRSYST-BNAME","content":"JDOE"},{"post":"value/wnd[1]/usr/pwdRSYST-BCODE","content":"secret"},{"post":"action/304/wnd[1]/tbar[0]/btn[0]"}]';
+    expect(p.carriesPassword(post(logon))).toBe(true);
+    // key order, spacing, case, escaped slashes, a table cell, URL encoding
+    expect(p.carriesPassword(post('[{"content":"x", "post" : "value/wnd[0]/usr/PWDNEW"}]'))).toBe(true);
+    expect(p.carriesPassword(post('[{"post":"value\\/wnd[0]\\/usr\\/pwdX","content":"x"}]'))).toBe(true);
+    expect(p.carriesPassword(post('[{"post":"value/wnd[0]/usr/tblT/pwdCELL[1,0]","content":"x"}]'))).toBe(true);
+    expect(p.carriesPassword(post(encodeURIComponent(logon)))).toBe(true);
+    expect(p.carriesPassword(post('[{"post":"value/wnd[0]/usr/x","type":"GuiPasswordField","content":"x"}]'))).toBe(true);
+    // ordinary posts: values in other fields, a focus on a password field, "pwd" inside a name
+    expect(p.carriesPassword(post('[{"content":"1000","post":"value/wnd[1]/usr/ctxtVBAK-VBELN"},{"post":"action/304/wnd[1]/tbar[0]/btn[0]"},{"get":"state/ur"}]'))).toBe(false);
+    expect(p.carriesPassword(post('[{"post":"focus/wnd[1]/usr/pwdRSYST-BCODE","logic":"ignore"}]'))).toBe(false);
+    expect(p.carriesPassword(post('[{"post":"value/wnd[0]/usr/txtPWDCHANGE","content":"x"}]'))).toBe(false);
+    expect(p.carriesPassword(post('[{"post":"value/wnd[0]/usr/txtX","content":"pwd"}]'))).toBe(false);
+  });
+
+  test("the password check stays fast on a large Web GUI post", () => {
+    const one = '{"post":"value/wnd[0]/usr/tblT/txtCELL[1,0]","content":"' + "a/".repeat(20) + '"},';
+    const big = "[" + one.repeat(20000) + '{"post":"value/' + "x/".repeat(50000) + '"}]';
+    const t = performance.now();
+    expect(p.carriesPassword({ hasPostData: true, postData: big })).toBe(false);
+    expect(p.carriesPassword({ hasPostData: true, postData: big.replace(/\]$/, ',{"post":"value/wnd[0]/usr/pwdX"}]') })).toBe(true);
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
+
   const setup = () => {
     const log = p.createNetworkLog((u) => p.isAllowedResourceUrl(u, scope));
     return { log, f: (method: string, params: Record<string, unknown>) => log.filterNetworkEvent(1, undefined, method, params) };
@@ -170,6 +196,19 @@ describe("network events", () => {
     const unknown = f("Network.requestWillBeSent", sent("2", "https://sap.example.com/big", { hasPostData: true }));
     expect(log.requests.get(1)?.get("|2")?.secret).toBe(true);
     expect((unknown[0]![1] as { request: Record<string, unknown> }).request.postData).toBeUndefined();
+  });
+
+  test("a Web GUI logon post keeps its body in the browser; an ordinary Web GUI post passes whole", () => {
+    const { f, log } = setup();
+    const url = "https://sap.example.com/sap/bc/gui/sap/its/webgui/batch/json";
+    const logon = '[{"post":"value/wnd[1]/usr/pwdRSYST-BCODE","content":"secret"},{"post":"action/304/wnd[1]/tbar[0]/btn[0]"}]';
+    const out = f("Network.requestWillBeSent", sent("1", url, { method: "POST", hasPostData: true, postData: logon }));
+    expect((out[0]![1] as { request: Record<string, unknown> }).request.postData).toBeUndefined();
+    expect(log.requests.get(1)?.get("|1")?.secret).toBe(true);
+    const step = '[{"content":"1000","post":"value/wnd[0]/usr/ctxtVBAK-VBELN"},{"post":"action/304/wnd[0]/tbar[0]/btn[0]"}]';
+    const kept = f("Network.requestWillBeSent", sent("2", url, { method: "POST", hasPostData: true, postData: step }));
+    expect((kept[0]![1] as { request: Record<string, unknown> }).request.postData).toBe(step);
+    expect(log.requests.get(1)?.get("|2")?.secret).toBe(false);
   });
 
   test("a shared request redirected off the shared sites ends as blocked", () => {

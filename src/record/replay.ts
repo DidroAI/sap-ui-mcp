@@ -345,7 +345,14 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   if (options.repair && options.from === undefined) return finish('a repair needs "from", the step it is for');
   if (!Number.isInteger(from) || from < 1 || from > test.steps.length) return finish(`"from" is a step of the test, 1 to ${test.steps.length} (got ${from})`);
   if (resumed) result.from = from;
-  if (info.surface !== test.recorded.surface) return finish(`the test was recorded on ${test.recorded.surface}; this session is ${info.surface}. Ids differ between Fiori and SAP GUI screens.`);
+  // SAP GUI (scripting) and Web GUI name a screen's controls alike: a recording of one replays on the other
+  // (an imported SAP GUI script in Web GUI). Fiori, and SAP GUI read through DIAG, have ids of their own.
+  const dynpro = (s: string) => s === "sapgui" || s === "webgui";
+  const sameIds = info.surface === test.recorded.surface || (dynpro(info.surface) && dynpro(test.recorded.surface) && test.recorded.method !== "diag");
+  if (!sameIds) {
+    const on = test.recorded.surface === "fiori" ? "a Fiori" : test.recorded.method === "diag" ? "a SAP GUI (DIAG)" : "a SAP GUI or Web GUI";
+    return finish(`the test was recorded on ${test.recorded.surface}${test.recorded.method === "diag" ? " through DIAG" : ""}; this session is ${info.surface}, whose controls have other ids. Replay it on ${on} session`);
+  }
   // SAP GUI read by scripting and by the DIAG method name controls differently (wnd[0]/usr/ctxtVBAK-VBELN, VBAK-VBELN).
   const method = (m: string | undefined) => (m === "diag" ? "the DIAG method (SAP_GUI_METHOD=diag)" : "SAP GUI scripting");
   const diag = test.recorded.method === "diag";
