@@ -852,6 +852,16 @@ export function noTargetText(s: DiagScreen, ident: string): string {
   // A toolbar control's button by its text or code: read only, never a target.
   const bar = toolbarControlOf(s, want);
   if (bar) return readOnlyToolbar(bar, want);
+  // A cell of a table row not on show (the table scrolled by a read): said, with the scroll.
+  const cell = /^(.+)\[(\d+)\]$/.exec(want);
+  const owner = cell ? active(s).tables.find((t) => t.columns.some((c) => same(c.name, cell[1] ?? "", true))) : undefined;
+  if (cell && owner && !owner.rows.some((r) => r.index === Number(cell[2]))) {
+    const on = owner.rows.map((r) => r.index);
+    const shown = on.length ? ` (rows ${Math.min(...on)} to ${Math.max(...on)} are)` : "";
+    const n = Number(cell[2]);
+    if (!owner.totalRows || n < owner.totalRows)
+      return `Row ${n} of table ${owner.name} is not on show${shown}. Scroll the table to it first ({"do":"scroll","id":"${owner.name}","to":${n}}), then act on it.`;
+  }
   const close = idsOf(s)
     .map((id) => ({ id, d: distance(id, want) / Math.max(id.length, want.length, 1) }))
     .sort((a, b) => a.d - b.d)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/index.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
 import { assessDiag, cellPoint, findTarget, greyedRefusal, noTargetText, resolveTarget, typedMisses, withTyped } from "../../src/sapgui-diag/index.js";
 import { diagView } from "../../src/diag/index.js";
 
@@ -179,6 +179,15 @@ describe("ids written nearly right resolve by the shared rule (core/ids.ts)", ()
   test("an id that means nothing is refused with the closest ids of the screen", () => {
     expect(resolveTarget(s, { do: "set", id: "VBAK-AURT", value: "OR" } as never)).toBeUndefined();
     expect(noTargetText(s, "VBAK-AURT")).toStartWith('No control "VBAK-AURT" on this screen (closest: VBAK-AUART, ');
+  });
+  test("a cell of a table row not on show says so, with the scroll (O2C-08: SE16N's row 1 after a read left the table at row 6)", () => {
+    const t = (s.windows[0] as DiagWindow).tables[0] as DiagTable;
+    const col = t.columns[0]?.name as string;
+    const on = t.rows.map((r) => r.index);
+    const away = { ...s, windows: [{ ...(s.windows[0] as DiagWindow), tables: [{ ...t, totalRows: 50, rows: t.rows.map((r) => ({ ...r, index: r.index + 20 })) }] }] } as DiagScreen;
+    expect(noTargetText(away, `${col}[${on[0]}]`)).toStartWith(`Row ${on[0]} of table ${t.name} is not on show (rows ${Math.min(...on) + 20} to ${Math.max(...on) + 20} are). Scroll the table to it first ({"do":"scroll","id":"${t.name}","to":${on[0]}})`);
+    // Past the table's last row: the usual answer.
+    expect(noTargetText(away, `${col}[60]`)).toStartWith(`No control "${col}[60]"`);
   });
 });
 
