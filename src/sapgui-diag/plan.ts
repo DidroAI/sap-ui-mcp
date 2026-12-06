@@ -15,6 +15,7 @@
  * steps out. The driver (index.ts) sends them and waits for SAP's answer.
  */
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { containerOf } from "../core/reads.js";
 import { ActionError, type Action } from "../core/types.js";
 import type { DiagControl, DiagElement, DiagElementKind, DiagElementScroll, DiagKey, DiagScreen, DiagTable, DiagTreeNode, DiagWindow } from "../diag/index.js";
 import { keyName } from "../diag/text.js";
@@ -151,7 +152,11 @@ export function namedControl(s: DiagScreen, raw: string | undefined): Named | un
   const w = activeWindow(s);
   const id = clean(raw);
   if (!id) return undefined;
-  const want = id.toLowerCase().replace(/^shell\s+/, "");
+  // A whole scripting path of another window (behind the popup) names nothing on this one.
+  const wnd = /^wnd\[(\d+)\]/i.exec(id);
+  if (wnd && Number(wnd[1]) !== w.index) return undefined;
+  // A grid's or a tree's scripting id (`cntlRESULT_LIST/shell`, as the compact view and SAP GUI scripting write it): its container.
+  const want = containerOf(id).toLowerCase().replace(/^shell\s+/, "");
   for (const c of w.controls) {
     if (!c.grid && !c.tree) continue;
     const names = [c.container, String(c.id), c.dynpro ? "value-help" : undefined].filter(Boolean).map((x) => lower(x));
@@ -182,8 +187,18 @@ export function namedControl(s: DiagScreen, raw: string | undefined): Named | un
   // part is not its name), or its place @row,col when it has no name of its own.
   const cmb = /(?:^|\/)cmb(\/[^/]+\/.+)$/.exec(want)?.[1] ?? /^cmb(.+)$/.exec(scripting)?.[1];
   const pos = /^@(\d+),(\d+)$/.exec(want);
-  const d = w.elements.filter((x) => x.kind === "dropdown" && !x.hidden && (cmb ? lower(x.name) === cmb : pos ? x.row === Number(pos[1]) && x.col === Number(pos[2]) : false));
-  if (d.length === 1 && d[0]) return { kind: "dropdown", element: d[0], window: w, id: d[0].name || want };
+  // Only the element the guard judges for that id (index.ts lookup): at @row,col the first element that covers the
+  // place, by cmbNAME the one element of that name. A field in front of the dropdown, or a second element of the name,
+  // means it is not the dropdown that is judged: nothing is named here, and the action is refused.
+  if (pos) {
+    const row = Number(pos[1]);
+    const col = Number(pos[2]);
+    const first = w.elements.find((x) => !x.hidden && x.row === row && x.col <= col && col < x.col + Math.max(1, x.width) && x.kind !== "label" && x.kind !== "group");
+    return first?.kind === "dropdown" && first.col === col ? { kind: "dropdown", element: first, window: w, id: first.name || want } : undefined;
+  }
+  if (!cmb) return undefined;
+  const d = w.elements.filter((x) => !x.hidden && x.kind !== "label" && lower(x.name) === cmb);
+  if (d.length === 1 && d[0]?.kind === "dropdown") return { kind: "dropdown", element: d[0], window: w, id: d[0].name || want };
   return undefined;
 }
 

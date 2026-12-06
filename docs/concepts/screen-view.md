@@ -42,8 +42,9 @@ explained in [Ids and handles](ids.md).
 
 The network reader (DIAG) writes its compact view in the same lines, with
 ids as SAP GUI scripting names them (`ctxtVBAK-VBELN`, `btnBT_HEAD`,
-`tabpT\01`), or `@row,col` for an element without a name of its own; a
-read-only text right before a field is that field's label. Function keys
+`tabpT\01`, `cntlGRID1/shell`, `tblSAPMV45ATCTRL_U_ERF_AUFTRAG`), or
+`@row,col` for an element without a name of its own; a read-only text right
+before a field is that field's label. Function keys
 without a button are one `keys  keys` line. Its full view keeps one line per
 screen row (`r3  label  NAME@col="value"`). The ids of both views, and SAP
 names alone (`VBAK-VBELN`, `{HEAD}`), name the same element.
@@ -60,7 +61,7 @@ names alone (`VBAK-VBELN`, `{HEAD}`), name the same element.
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
 | table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | |
-| dropdown entries | `N options: K:Text, ...` (network reader: the current entry only) | `sap_look` with its id | |
+| dropdown entries | `N options: K:Text, ...` (network reader: the current key only; SAP does not send the texts) | `sap_look` with its id | |
 
 The network reader marks fewer fields: only those SAP's screen data flags
 for a value help. A field without `(f4)` there can still have one.

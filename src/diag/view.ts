@@ -55,7 +55,7 @@
  */
 import type { DiagControl, DiagElement, DiagGridColumn, DiagKey, DiagList, DiagMenuEntry, DiagScreen, DiagStatus, DiagTable, DiagTabstrip, DiagWindow } from "./screen.js";
 import { keyName } from "./text.js";
-import { trimBehindPopups } from "../core/compact.js";
+import { foldWideGrids, GRID_COLUMNS, trimBehindPopups } from "../core/compact.js";
 import { lookCall, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "../core/reads.js";
 
 export interface DiagViewOptions {
@@ -164,7 +164,7 @@ const MAX_EDGE_TITLES = 40;
 /** How many of `n` rows a control shows: all up to `max`, else `stub`. */
 const shownOf = (n: number, max: number, stub: number) => (n <= max ? n : Math.min(stub, max));
 
-function tableLines(t: DiagTable, maxRows: number, compact = false, stubRows = maxRows): string[] {
+function tableLines(t: DiagTable, maxRows: number, compact = false, stubRows = maxRows, w?: DiagWindow): string[] {
   const columns = [...t.columns].sort((a, b) => a.position - b.position);
   // A column is named as the head shows it: its title, else its tooltip (an icon's quick info).
   const shown = (c: DiagTable["columns"][number]) => one(c.title || c.tooltip || "");
@@ -202,7 +202,9 @@ function tableLines(t: DiagTable, maxRows: number, compact = false, stubRows = m
     return title && count.get(title) === 1 ? title : `${title} ${c.name}`.trim();
   };
   const edgeText = edged.length ? ` | right of the edge, open: ${edged.slice(0, MAX_EDGE_TITLES).map(edgeTitle).join(", ")}${edged.length > MAX_EDGE_TITLES ? `, and ${edged.length - MAX_EDGE_TITLES} more (sap_look with the table's id names every column)` : ""}` : "";
-  const out = [`r${t.row}  table ${t.name}${t.title ? ` ${quote(t.title)}` : ""}  ${t.totalRows ?? t.rows.length} rows (${filled.length} with data on show), ${columns.length} columns: ${listed.map((c) => `${shown(c)} ${c.name}`.trim()).join(" | ")}${edgeText}${rest ? ` | (${rest} more, empty and read-only in the rows on show)` : ""}`];
+  const cols = `${columns.length} columns: ${listed.map((c) => `${shown(c)} ${c.name}`.trim()).join(" | ")}${edgeText}${rest ? ` | (${rest} more, empty and read-only in the rows on show)` : ""}`;
+  // Compact: `<id>  table  ...`, the grammar of the other surfaces, by scripting's id (the table's name names it too).
+  const out = [compact ? `${tableScriptId(t, w)}  table  rows ${t.totalRows ?? t.rows.length} (${filled.length} with data on show)${t.title ? ` ${quote(t.title)}` : ""}, ${cols}` : `r${t.row}  table ${t.name}${t.title ? ` ${quote(t.title)}` : ""}  ${t.totalRows ?? t.rows.length} rows (${filled.length} with data on show), ${cols}`];
   const upTo = shownOf(filled.length, maxRows, stubRows);
   for (const r of filled.slice(0, upTo)) {
     const cells: string[] = [];
@@ -217,7 +219,7 @@ function tableLines(t: DiagTable, maxRows: number, compact = false, stubRows = m
     }
     out.push(`  row ${r.index} r${r.row}: ${cells.join("; ")}`);
   }
-  if (filled.length > upTo) out.push(`  ... ${filled.length - upTo} more rows: ${lookCall(t.name, filled[upTo]?.index ?? upTo, filled.at(-1)?.index ?? filled.length - 1)} reads them`);
+  if (filled.length > upTo) out.push(`  ... ${filled.length - upTo} more rows: ${lookCall(compact ? tableScriptId(t, w) : t.name, filled[upTo]?.index ?? upTo, filled.at(-1)?.index ?? filled.length - 1)} reads them`);
   const empty = t.rows.filter((r) => !filled.includes(r));
   if (empty.length) out.push(`  (${empty.length} empty ${empty.length === 1 ? "row" : "rows"} below, from r${empty[0]?.row}${empty.some((r) => r.cells.some((c) => c.input && !c.hidden)) ? ", open for input" : ""})`);
   return out;
@@ -274,22 +276,34 @@ const WHOLE_TREE = 40;
 /** A grid or tree of which nothing was read: no column and no row, no node. */
 export const emptyControl = (c: DiagControl): boolean => (c.kind === "tree" && !c.tree?.nodes.length) || (c.kind === "grid" && !c.grid?.columns.length && !c.grid?.rows.length);
 
+/**
+ * The id the compact view writes for a custom control, as SAP GUI scripting names it: `cntl<CONTAINER>/shell`; the
+ * value help's hit list `value-help`, a control without a container `shell N`. Each names it for actions and reads.
+ */
+export const controlScriptId = (c: DiagControl): string => (c.container ? `cntl${c.container}/shell` : c.dynpro ? "value-help" : `shell ${c.id}`);
+
+/** The id the compact view writes for a table control, as SAP GUI scripting names it: `tbl<program><name>`. */
+export const tableScriptId = (t: DiagTable, w?: DiagWindow): string => `tbl${t.program || w?.program || ""}${t.name}`;
+
 function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows = maxRows): string[] {
   const where = `${c.area ? `r${c.area.row}  ` : ""}`;
   const id = `${c.container ?? (c.dynpro ? "value-help" : "")} (shell ${c.id})`.trim();
+  // The head of the control's line. Compact: `<id>  <kind>  `, the grammar of the other surfaces; full: `r<row>  <kind> <id>  `.
+  const head = (kind: string) => (compact ? `${controlScriptId(c)}  ${kind}  ` : `${where}${kind} ${id}  `);
   // A grid or tree with nothing read: its content came in a way this reader does not know (VA03's document flow).
-  if (emptyControl(c)) return [`${where}${c.kind} ${id}  (its content is not read: sap_screenshot shows it)`];
+  if (emptyControl(c)) return [`${head(c.kind)}(its content is not read: sap_screenshot shows it)`];
   if (c.grid) {
     const g = c.grid;
-    // The grid as an action names it: its container, else its shell number.
-    const name = c.container || (c.dynpro ? "value-help" : `shell ${c.id}`);
+    // The grid as an action names it: its container, else its shell number; in the compact view, as the view writes it.
+    const name = compact ? controlScriptId(c) : c.container || (c.dynpro ? "value-help" : `shell ${c.id}`);
     const shown = g.rows.slice(0, shownOf(Math.max(g.rows.length, g.totalRows), maxRows, stubRows));
     // Compact: a column empty in every row on show is named by its id only, after the others, and left out of the rows.
     const empty = new Set(compact && shown.length ? g.columns.map((_, i) => i).filter((i) => shown.every((r) => !one(r.cells[i] ?? ""))) : []);
     const kept = g.columns.map((col, i) => ({ col, i })).filter(({ i }) => !empty.has(i));
     const titles = (col: DiagGridColumn) => (compact ? one(col.title || col.titles[0] || "") : [col.title, ...col.titles.filter((t) => t !== col.title)].map(one).join(" / "));
-    const emptyText = empty.size ? `; empty in the rows on show: ${[...empty].map((i) => g.columns[i]?.name).join(", ")}` : "";
-    const out = [`${where}grid ${id}  ${g.totalRows} rows, ${g.columns.length} columns: ${kept.map(({ col }) => `${col.name}=${titles(col)}`).join(" | ")}${emptyText}`];
+    const emptyText = empty.size ? (compact ? `; empty in these rows: ${[...empty].map((i) => g.columns[i]?.name).join(" | ")}` : `; empty in the rows on show: ${[...empty].map((i) => g.columns[i]?.name).join(", ")}`) : "";
+    const columns = kept.map(({ col }) => `${col.name}=${titles(col)}`).join(" | ");
+    const out = [compact ? `${head("grid")}${g.totalRows} rows; columns: ${columns}${emptyText}` : `${where}grid ${id}  ${g.totalRows} rows, ${g.columns.length} columns: ${columns}${emptyText}`];
     const text = (s: string) => (compact ? iconText(one(s)) : one(s));
     for (const r of shown) out.push(`  row ${r.index}: ${kept.map(({ i }) => text(r.cells[i] ?? "")).join(" | ")}`);
     const first = shown[0]?.index ?? 0;
@@ -310,7 +324,7 @@ function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows
       open.set(n.key, visible && n.expanded);
       if (visible) shown.push(n);
     }
-    const out = [`${where}tree ${id}  ${shown.length} nodes on show${c.tree.headers.length ? `; columns: ${c.tree.headers.map(one).join(" | ")}` : ""}`];
+    const out = [`${head("tree")}${shown.length} nodes ${compact ? "shown" : "on show"}${c.tree.headers.length ? `; columns: ${c.tree.headers.map(one).join(" | ")}` : ""}`];
     // SAP often sends the nodes of closed folders too (MMBE's stock levels): a small tree is shown whole, those
     // marked. A large one (the SAP menu) only as it is on show.
     const budget = stubRows * 4;
@@ -327,7 +341,7 @@ function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows
     if (closed > 0 && !whole) out.push(`  (${closed} more nodes in closed folders)`);
     return out;
   }
-  if (c.kind === "text") return [`${where}text-editor ${id}${c.readOnly ? " (read-only)" : ""}  ${quote(c.text ?? "")}`];
+  if (c.kind === "text") return [compact ? `${head("text-editor")}${quote(c.text ?? "")}${c.readOnly ? "  (read-only)" : ""}` : `${where}text-editor ${id}${c.readOnly ? " (read-only)" : ""}  ${quote(c.text ?? "")}`];
   if (c.kind === "container" || c.kind === "splitter") return [];
   if (c.buttons) {
     // A toolbar control: its buttons by text (the quick info when it has none). Read only: no action presses them.
@@ -336,7 +350,7 @@ function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows
       const tip = !compact && b.text && b.tooltip && b.tooltip !== b.text ? `: ${one(b.tooltip)}` : "";
       return `${b.checked ? "[x] " : ""}${text}${tip}${b.menu ? " (menu)" : ""}${b.enabled ? "" : ` ${GREYED}`}`;
     });
-    return shown.length ? [`${where}toolbar ${id}: ${shown.join(" | ")}  (read only)`] : [];
+    return shown.length ? [compact ? `${head("toolbar")}${shown.join(" | ")}  (read only)` : `${where}toolbar ${id}: ${shown.join(" | ")}  (read only)`] : [];
   }
   if (c.kind === "html") {
     // The text the page shows; nothing when it shows none (an empty header).
@@ -344,11 +358,11 @@ function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows
     if (!text) return [];
     const shown = compact && text.length > HTML_COMPACT ? text.slice(0, HTML_COMPACT) : text;
     const more = shown.length < text.length ? `  (${text.length - shown.length} characters more: sap_look full=true shows them)` : "";
-    return [`${where}html ${id}  ${quote(shown)}${more}`];
+    return [`${head("html")}${quote(shown)}${more}`];
   }
   // A picture (a logo) in the compact view says nothing; another control says that its content is not read.
   if (c.kind === "picture") return compact ? [] : [`${where}control ${id}  ${c.type}`];
-  return [`${where}control ${id}  ${c.type}  (its content is not read: sap_screenshot shows it)`];
+  return [`${head("control")}${c.type}  (its content is not read: sap_screenshot shows it)`];
 }
 
 function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>): string[] {
@@ -477,16 +491,16 @@ function compactChrome(w: DiagWindow, top: boolean): string[] {
   // A popup shows no menu bar, and the main window's takes no click behind one.
   if (!top) return out;
   if (w.menus.length && w.index === 0) out.push(`mbar  menubar  ${w.menus.map((m) => `${one(m.text)}${m.enabled ? "" : ` ${GREYED}`}`).join(", ")}  (every entry: sap_look with id "mbar")`);
-  // SAP Easy Access: the command field is what is used there, not its keys.
+  // SAP Easy Access: its toolbars as on any screen (SAP menu, Add to favorites, Log Off), not its other keys.
   const easy = w.program === "SAPLSMTR_NAVIGATION" && w.index === 0;
   const unique = (ks: DiagKey[]) => ks.filter((k, i) => ks.findIndex((x) => x.vkey === k.vkey) === i);
-  const toolbar = easy ? [] : unique(w.toolbar.filter((k) => k.enabled));
+  const toolbar = unique(w.toolbar.filter((k) => k.enabled));
   const onToolbar = new Set(toolbar.map((k) => k.vkey));
   const keys = unique(w.keys.filter((k) => k.enabled && !onToolbar.has(k.vkey)));
   // A key's button as scripting names it in its window (`btn[0]` under `WINDOW wnd[1]`): actions go to the window in front.
   const btn = (k: DiagKey) => `btn[${k.vkey}]`;
   // The main window's standard toolbar, one line, the buttons SAP offers: as the other surfaces write it.
-  const standard = w.index === 0 && !easy ? STANDARD.map((v) => keys.find((k) => k.vkey === v)).filter((k): k is DiagKey => !!k) : [];
+  const standard = w.index === 0 ? STANDARD.map((v) => keys.find((k) => k.vkey === v)).filter((k): k is DiagKey => !!k) : [];
   if (standard.length) out.push(`tbar[0]  toolbar  ${standard.map((k) => `${keyLabel(k)} {${btn(k)}} (${k.key})`).join(", ")}`);
   if (w.index === 0) out.push("okcd  command-field");
   // A popup's Continue (Enter) and Cancel (F12), as SAP GUI shows them on its own toolbar: first and last.
@@ -542,7 +556,13 @@ function compactWindowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOpt
     for (let i = at - 1; i >= 0 && !label; i--) {
       const p = row[i] as DiagElement;
       if (p.kind === "label" && worded(p.text)) label = iconFree(p.text);
-      else if ((p.kind === "field" || p.kind === "dropdown") && worded(labels.get(p))) label = labels.get(p) as string;
+      // The label of the field before it, of the same kind and state (a criterion's "to" field, an amount's currency):
+      // never a dropdown's or an input field's for a read-only field (ME23N's document number is no "Order Type").
+      else if (p.kind === "field" || p.kind === "dropdown") {
+        if (p.kind === e.kind && !!p.input === !!e.input && worded(labels.get(p))) label = labels.get(p) as string;
+        // Another kind's label is that field's, and so is a label before it.
+        else if (p.kind !== e.kind || !!p.input !== !!e.input) break;
+      }
     }
     if (!label) label = iconFree(e.tooltip ?? "");
     labels.set(e, label);
@@ -572,7 +592,7 @@ function compactWindowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOpt
   }
   // Behind a popup, a strip's selected tab only (it says where the popup came from), as the other surfaces keep it.
   for (const t of w.tabstrips) blocks.push({ row: t.row, order: 1, col: t.col, lines: [`tabs${t.name}  tabs  ${t.tabs.filter((tab) => !behind || tab.active).map((tab) => `${iconFree(tab.text || tab.tooltip || "") || tab.id} {${tabId(tab)}}${tab.active ? " (selected)" : ""}`).join(", ")}`] });
-  for (const t of w.tables) blocks.push({ row: t.row, order: 2, col: t.col, lines: tableLines(t, o.maxRows, true, o.stubRows) });
+  for (const t of w.tables) blocks.push({ row: t.row, order: 2, col: t.col, lines: tableLines(t, o.maxRows, true, o.stubRows, w) });
   for (const c of w.controls) {
     const lines = controlLines(c, o.maxRows, true, o.stubRows);
     if (lines.length) blocks.push({ row: c.area?.row ?? Number.MAX_SAFE_INTEGER, order: 3, col: c.area?.col ?? 0, lines });
@@ -687,7 +707,8 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
     // popup behind another keeps its elements, not its keys. The rest is counted: actions go to the window in front.
     body.push(...(o.compact ? compactWindowLines(w, true, o, !top && i === 0) : windowLines(w, top, o)));
   });
-  if (o.compact) body.splice(0, body.length, ...trimBehindPopups(body));
+  // A grid with more than GRID_COLUMNS columns shows that many, the others by id, as on the other surfaces.
+  if (o.compact) body.splice(0, body.length, ...foldWideGrids(trimBehindPopups(body), GRID_COLUMNS));
   // How to read a field, once, when the view shows one: the notation is this reader's own.
   if (o.chrome && !o.compact && body.some((l) => FIELD_SHOWN.test(l))) out.push(`fields  =[v] takes input, ="v" read-only${body.some((l) => l.includes(` ${F4}`)) ? `, ${F4} value help` : ""}`);
   out.push(...body);

@@ -10,8 +10,10 @@ import { DiagDecoder } from "../../src/diag/decoder.js";
 import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/screen.js";
 import { diagView, elementId, tabId } from "../../src/diag/view.js";
 import { assessDiag, nearId, resolveTarget, type Target, tableCell } from "../../src/sapgui-diag/index.js";
-import { namedControl } from "../../src/sapgui-diag/plan.js";
+import { type Geometry, namedControl, planCombo } from "../../src/sapgui-diag/plan.js";
 import { type Chunk, orderChange, orderItems, orderSearch, purchaseOrder, startMenu, stockSelection, stockTree } from "./scenarios.js";
+
+const NO_G = {} as Geometry;
 
 function replay(chunks: Chunk[]): DiagScreen[] {
   const d = new DiagDecoder();
@@ -207,6 +209,35 @@ describe("guard: a dropdown with a function code is judged on itself, with or wi
           const action = { ...a, id, ...(row === undefined ? {} : { row }) } as Action;
           expect(reach(s, action)).toEndWith("| commit");
         });
+
+  // An element in front of the dropdown's place (a scrolled-out field, a plain overlap, a second dropdown): the guard
+  // finds it for @row,col; set and combo must not then act on the dropdown judged as that field.
+  const dd = el({ kind: "dropdown", name: "", row: 4, col: 20, key: "A", text: "A", fcode: "ZGO" });
+  const fronts: [string, DiagElement][] = [
+    ["a scrolled-out field", el({ name: "ZFLD", row: 4, col: 15, width: 20, scrolledOut: true })],
+    ["a field over it", el({ name: "ZFLD", row: 4, col: 15, width: 20 })],
+    ["another dropdown", el({ kind: "dropdown", name: "ZDD2", row: 4, col: 15, width: 20, key: "X", text: "X" })],
+  ];
+  for (const [what, front] of fronts)
+    for (const a of [
+      { do: "set", id: "@4,20", value: "B" },
+      { do: "combo", id: "@4,20", key: "B" },
+    ] as Action[])
+      test(`${a.do} @4,20 with ${what} in front: not acted on as that element`, () => {
+        const s2 = screen(win({ elements: [front, dd] }));
+        // The guard judges the element in front; the act's resolver names no dropdown there, so planCombo refuses.
+        expect(resolveTarget(s2, a)).toMatchObject({ kind: "element", element: front });
+        expect(namedControl(s2, "@4,20")).toBeUndefined();
+        expect(() => planCombo(s2, a, NO_G)).toThrow(/No dropdown "@4,20"/);
+      });
+  test("set on a field whose place a dropdown also names: judged as the dropdown the act chooses in", () => {
+    // assessDiag on its own: a target found in front of the dropdown namedControl gives is judged as that dropdown.
+    const s2 = screen(win({ elements: [el({ kind: "dropdown", name: "ZDD", row: 4, col: 20, key: "A", text: "A", fcode: "ZGO" })] }));
+    const field = el({ name: "ZFLD", row: 4, col: 15, width: 20 });
+    const found: Target = { kind: "element", element: field, window: s2.windows[0] as DiagWindow, row: 4, col: 15, what: "field ZFLD" };
+    expect(assessDiag(s2, { do: "set", id: "ZDD", value: "B" }, found).risk).toBe("commit");
+    expect(assessDiag(s2, { do: "combo", id: "cmbZDD", key: "B" }, found).risk).toBe("commit");
+  });
 });
 
 describe("a name with slashes is that name, never its last part", () => {
@@ -317,6 +348,21 @@ describe("the compact view", () => {
     expect(noTargetText({ ...s, windows: [main, popup, second] } as DiagScreen, "txtZP")).toStartWith('"txtZP" is in wnd[1] "Pop", behind the popup wnd[2] "Second"');
     // An id no window has: the closest ids of the popup, as before.
     expect(noTargetText(s, "txtZX")).toStartWith('No control "txtZX" on this screen');
+  });
+  test("a whole scripting path of a window behind the popup is refused, even when the popup has that name too", async () => {
+    const { noTargetText } = await import("../../src/sapgui-diag/index.js");
+    const main = win({ elements: [el({ name: "VBAK-VBELN", text: "123", row: 1, col: 20 })] });
+    const first = win({ index: 1, modal: true, title: "Save changes?", elements: [el({ kind: "button", name: "SPOP-OPTION1", text: "Yes", row: 3, col: 1, fcode: "OPT1" })] });
+    const second = win({ index: 2, modal: true, title: "Info", elements: [el({ name: "VBAK-VBELN", row: 1, col: 20 }), el({ kind: "button", name: "SPOP-OPTION1", text: "Yes", row: 3, col: 1, fcode: "OPT1" })] });
+    const s = { ...screen(main), windows: [main, first, second] } as DiagScreen;
+    expect(resolveTarget(s, { do: "set", id: "wnd[0]/usr/txtVBAK-VBELN", value: "9" })).toBeUndefined();
+    expect(resolveTarget(s, { do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" })).toBeUndefined();
+    expect(noTargetText(s, "wnd[0]/usr/txtVBAK-VBELN", "set")).toStartWith('"wnd[0]/usr/txtVBAK-VBELN" is in wnd[0] "T", behind the popup wnd[2] "Info"');
+    expect(noTargetText(s, "wnd[1]/usr/btnSPOP-OPTION1")).toStartWith('"wnd[1]/usr/btnSPOP-OPTION1" is in wnd[1] "Save changes?", behind the popup wnd[2] "Info"');
+    // The front popup's own path, and the bare id, are its elements.
+    expect(reach(s, { do: "set", id: "wnd[2]/usr/txtVBAK-VBELN", value: "9" })).toBe("element field VBAK-VBELN @1,20 | navigate");
+    expect(reach(s, { do: "press", id: "btnSPOP-OPTION1" })).toBe("element button SPOP-OPTION1 @3,1 | commit");
+    expect(namedControl({ ...s, windows: [main, first, { ...second, elements: [el({ kind: "dropdown", name: "ZDD", row: 1, col: 1 })] }] } as DiagScreen, "wnd[0]/usr/cmbZDD")).toBeUndefined();
   });
   test("a greyed-out button in the other surfaces' words; a popup's keys as btn[N] under its WINDOW line", () => {
     const main = win({});

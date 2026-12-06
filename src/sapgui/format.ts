@@ -86,6 +86,9 @@ function columnCells(text: string, items: string[]): string {
   return cells.join(" | ");
 }
 
+/** A field's label, else its tooltip; " = " in it (SM59's "1: not secure = ...") is written ": ", so that the line's own ` = "value"` stays the only one. */
+const named = (label: string | undefined, tip: string): string => (esc(label) || tip).replace(/ = /g, ": ");
+
 function shellLines(c: Control): string[] {
   if (c.error !== undefined) return [`${c.id}  shell error ${esc(c.error)}`];
   const out: string[] = [];
@@ -93,8 +96,12 @@ function shellLines(c: Control): string[] {
     const g = c.grid;
     const first = g.first ?? 0;
     out.push(`${c.id}  grid  ${g.rowCount} rows; columns: ${g.cols.map((col, i) => `${col}=${esc(g.titles[i])}`).join(" | ")}`);
-    g.rows.forEach((cells, r) => out.push(`  row ${first + r}: ${cells.map(esc).join(" | ")}`));
-    if (g.rowCount > g.rows.length) out.push(`  ... ${g.rowCount - g.rows.length} more rows (shown: ${first} to ${first + g.rows.length - 1}; scroll for the others)`);
+    // An ALV grid fetches its rows as they are scrolled to: SAP GUI gives the ones it has not loaded as blank (SE16N's
+    // 25 hits, rows 13 to 24). Blank rows at the end of a grid with data were not read, and are said as such.
+    let read = g.rows.length;
+    if (g.rows.some((cells) => cells.some(Boolean))) while (read > 0 && (g.rows[read - 1] ?? []).every((x) => !x)) read--;
+    g.rows.slice(0, read).forEach((cells, r) => out.push(`  row ${first + r}: ${cells.map(esc).join(" | ")}`));
+    if (g.rowCount > read) out.push(`  ... ${g.rowCount - read} more rows (shown: ${first} to ${first + read - 1}; scroll for the others)`);
     // The id is the grid: {"do":"toolbar","button":"..."} presses one of these.
     if (c.buttons?.length) out.push(`${c.id}  toolbar  ${toolbarText(c.buttons)}`);
   } else if (c.sub === "Tree" && c.tree) {
@@ -158,7 +165,7 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
     // SAP GUI draws a field with a value help as a GuiCTextField (its F4 button): "(f4)", as the DIAG and Fiori views
     // say it. A table control's cells are left unmarked: the compact view folds them into rows.
     const f4 = t === "GuiCTextField" && !CELL.test(id) ? `  ${F4}` : "";
-    return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}${f4}`];
+    return [`${id}  field  ${named(c.label, tip)} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}${f4}`];
   }
   // A value shown as text, named by the label before it (forAgent gives it that label).
   if (t === "GuiLabel") {
@@ -174,7 +181,7 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
     const all = c.entries ?? [];
     const options = all.slice(0, 30).map(([k, v]) => `${esc(k)}:${esc(v)}`);
     const state = c.changeable === undefined ? "" : `  (${c.changeable ? "edit" : "read-only"})`;
-    return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}${state}${c.required ? "  required" : ""}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
+    return [`${id}  dropdown  ${named(c.label, tip)} = "${esc(c.key)}" ${text}${state}${c.required ? "  required" : ""}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
   }
   if (t === "GuiButton") {
     // "Back" with tooltip "Back   (F3)": one name, with its key, as the Web GUI view writes it (not "Back  (Back   (F3))").
@@ -312,8 +319,9 @@ export function forAgent(s: Screen): Screen {
           const k = KIND.exec(last(c.id));
           const field = k?.[1] === "lbl" ? fields.get(`${c.id.slice(0, c.id.lastIndexOf("/") + 1)}${k[2]}`) : undefined;
           const text = esc(c.text);
-          if (field && !esc(field.label) && text) {
-            // The field had no left label of its own: it takes this one's text, and the label's line goes.
+          if (field && text && esc(field.label) !== text) {
+            // The field's own label (lbl<NAME>, SAP draws it for that field) names it, whatever LeftLabel gave it (SE16N:
+            // "Maximum no. of hits", not "Runtime" of the row above's group); the label's line goes.
             field.label = text;
             labels.add(text);
             continue;

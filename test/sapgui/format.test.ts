@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { compact } from "../../src/core/compact.js";
-import { controlLines, esc, fullView, shownTexts } from "../../src/sapgui/format.js";
-import type { Control } from "../../src/sapgui/facts.js";
+import { controlLines, esc, forAgent, fullView, shownTexts } from "../../src/sapgui/format.js";
+import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { mainOf, mainScreen, sapguiIdentity } from "../../src/sapgui/index.js";
 import { expected, NAMES, screen } from "./fixtures.js";
 
@@ -33,6 +33,43 @@ describe("sapgui full view", () => {
     expect(view).toContain("  [-] Header texts  {node 1}\n    Form Header  {node 2}");
     expect(view).toContain("  [+] Other  {node 4}");
     expect(view).not.toContain("Hidden under a closed folder");
+  });
+
+  test("rows SAP GUI has not loaded yet (blank at the end) are said as not read, not as empty rows", () => {
+    // SE16N: 25 hits, the grid has loaded rows 0 to 12; scripting gives rows 13 to 24 as blank cells.
+    const rows = Array.from({ length: 25 }, (_, i) => (i < 13 ? [String(4970 + i), "OR"] : ["", ""]));
+    const grid: Control = { id: "wnd[0]/usr/cntlRESULT_LIST/shellcont/shell", type: "GuiShell", name: "shell", sub: "GridView", grid: { cols: ["VBELN", "AUART"], titles: ["Sales Doc.", "SaTy"], rowCount: 25, rows } };
+    const lines = controlLines(grid);
+    expect(lines).toContain("  row 12: 4982 | OR");
+    expect(lines.some((l) => l.startsWith("  row 13:"))).toBe(false);
+    expect(lines).toContain("  ... 12 more rows (shown: 0 to 12; scroll for the others)");
+    expect(compact(`TRANSACTION SE16N  PROGRAM SAPLSE16N  SCREEN 200\nWINDOW wnd[0]  "Hits"\n${lines.join("\n")}`)).toContain('  ... 12 more rows (shown: 0 to 12): sap_look {"id":"cntlRESULT_LIST/shell","rows":"13-24"} reads them');
+    // A grid whose rows are all blank keeps them: nothing says they were not loaded.
+    expect(controlLines({ ...grid, grid: { ...grid.grid, rowCount: 2, rows: [["", ""], ["", ""]] } } as Control)).toContain("  row 1:  | ");
+  });
+
+  test("a field's own label (lbl<NAME>) names it over LeftLabel; a label with ' = ' keeps the line's grammar", () => {
+    // SE16N: SAP GUI's LeftLabel of GD-MAX_LINES is "Runtime" (the row's first label); lblGD-MAX_LINES is its own.
+    const s = {
+      transaction: "SE16N",
+      program: "SAPLSE16N",
+      screen: "100",
+      windows: [
+        {
+          id: "wnd[0]",
+          title: "General Table Display",
+          controls: [
+            { id: "wnd[0]/usr/lblGD-MAX_LINES", type: "GuiLabel", name: "GD-MAX_LINES", text: "Maximum no. of hits" },
+            { id: "wnd[0]/usr/txtGD-MAX_LINES", type: "GuiTextField", name: "GD-MAX_LINES", text: "25", label: "Runtime", changeable: true },
+            { id: "wnd[0]/usr/txtRFCDES-SECURITY", type: "GuiTextField", name: "RFCDES-SECURITY", text: "x", tip: "1: not secure = RFC callback check not secure", changeable: false },
+          ],
+        },
+      ],
+    } as unknown as Screen;
+    const view = fullView(forAgent(s));
+    expect(view).toContain('wnd[0]/usr/txtGD-MAX_LINES  field  Maximum no. of hits = "25"  (edit)');
+    expect(view).not.toContain("lblGD-MAX_LINES");
+    expect(view).toContain('wnd[0]/usr/txtRFCDES-SECURITY  field  1: not secure: RFC callback check not secure = "x"  (read-only)');
   });
 
   test("a shell that could not be read says so", () => {

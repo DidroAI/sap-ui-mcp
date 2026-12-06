@@ -30,6 +30,7 @@
 import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance } from "../core/ids.js";
+import { containerOf } from "../core/reads.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { ownKeyDecides, SELECTION_SCREEN_ID, safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, visible } from "../core/words.js";
@@ -304,8 +305,22 @@ function displayOnly(s: DiagScreen): boolean {
   return keys.length > 0 && !keys.some((k) => SAVE_VKEYS.has(k.vkey) && k.enabled);
 }
 
-export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: DiagContext = {}): Assessment {
+/**
+ * The target set and combo act on: the dropdown namedControl gives (the act path: planCombo), when it gives one that
+ * is not the element found for the id. Judged as that dropdown, never as what the id found in front of it.
+ */
+function actedOn(s: DiagScreen, action: Action, found: Target | undefined): Target | undefined {
+  if (action.do !== "set" && action.do !== "combo") return found;
+  const n = namedControl(s, action.id);
+  if (n?.kind !== "dropdown" || n.cell) return found;
+  const e = n.element;
+  if (found?.kind === "element" && (found.element === e || (found.element.kind === "dropdown" && found.element.row === e.row && found.element.col === e.col))) return found;
+  return { kind: "element", element: e, window: n.window, row: e.row, col: e.col, what: `dropdown ${e.name || `@${e.row},${e.col}`}` };
+}
+
+export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: DiagContext = {}): Assessment {
   const w = active(s);
+  const target = actedOn(s, action, found);
   const lang = s.session.language;
   const shows = !w.modal && displayOnly(s);
   // SAP Easy Access (and the older start menus): Shift+F3 logs off there, whatever the logon language calls it.
@@ -587,7 +602,9 @@ function lookup(w: DiagWindow, raw: string, action: Action, ci: boolean): Found 
   }
   const cell = /^(.+)\[(\d+)\]$/.exec(raw);
   if (cell) {
-    const [, name = "", n = ""] = cell;
+    const [, given = "", n = ""] = cell;
+    // A grid's row by its scripting id, as the compact view writes the grid: cntlRESULT_LIST/shell[3].
+    const name = containerOf(given);
     const index = Number(n);
     // a grid row: the grid's container name and the row number of the view
     const grid = w.controls.find((c) => c.grid && ((c.container !== undefined && same(c.container, name, ci)) || String(c.id) === name || (!c.area && same(name, "value-help", ci))));
@@ -643,6 +660,12 @@ export function slashedName(id: string): { type: string; name: string } | undefi
   return m ? { type: m[1] as string, name: m[2] as string } : undefined;
 }
 
+/** A scripting path (`wnd[0]/usr/txtX`) of a window other than `w`. */
+export const otherWindow = (w: { index: number }, id: string): boolean => {
+  const m = /^\s*wnd\[(\d+)\]/i.exec(id);
+  return !!m && Number(m[1]) !== w.index;
+};
+
 /**
  * What an action's id means on the screen, by the rule every surface uses
  * (core/ids.ts `resolveId`): the id as the view writes it, then an id
@@ -663,6 +686,9 @@ export function findTarget(s: DiagScreen, action: Action): Found {
   const w = active(s);
   const raw = String(action.id ?? action.name ?? "").trim();
   if (!raw) return { none: true };
+  // A whole scripting path names its window: another window's (one behind the popup) is not this one's element of
+  // the same name. Nothing here; noTargetText says where it is.
+  if (otherWindow(w, raw)) return { none: true };
   const exact = lookup(w, raw, action, false);
   if (!("none" in exact)) return exact;
   // A scripting id of a name with slashes in it (`ctxt/SCWM/FIELD`, as the compact view writes it, also in a whole

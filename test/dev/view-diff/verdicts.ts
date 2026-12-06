@@ -28,6 +28,7 @@ import type { Screen } from "../../../src/sapgui/facts.js";
 import { listsOnly } from "../../../src/sapgui/format.js";
 import { resolveStrict } from "../../../src/sapgui/resolve.js";
 import { idsOf, resolveTarget, type Target, tableCell } from "../../../src/sapgui-diag/index.js";
+import { namedControl } from "../../../src/sapgui-diag/plan.js";
 import { findControl, parseView } from "../../../src/webgui/assess.js";
 import { resolveIn, viewIds } from "../../../src/webgui/screen.js";
 import { diagFcodeBoxes, diagItems, diagJudge, diagKeys, type Item, menusFromSapgui, sapguiItems, sapguiJudge, sapguiMenus, screenKeys, urlLanguage, type Verdict, webguiItems, webguiJudge } from "../guard-inventory/judge.js";
@@ -88,7 +89,7 @@ export function diagViewIds(view: string): string[] {
   const out = new Set<string>();
   for (const line of view.split("\n")) {
     if (/^(TRANSACTION|WINDOW) /.test(line)) continue;
-    const head = /^(\S+) {2}(?:field|dropdown|checkbox|radio|button|label|group|other|tabs|toolbar) {2}/.exec(line)?.[1];
+    const head = /^(\S+) {2}(?:field|dropdown|checkbox|radio|button|label|group|other|tabs|toolbar|table|grid|tree|html|control|text-editor) {2}/.exec(line)?.[1];
     if (head) {
       const fold = /^(.*)\{([^{}]+)\}(.*)$/.exec(head);
       if (fold?.[2]?.includes(",")) for (const part of fold[2].split(",")) out.add(`${fold[1]}${part}${fold[3]}`);
@@ -213,6 +214,24 @@ function diagRecord(screen: string, s: DiagScreen, views: Views, keys: number[],
     }
     ids[tok] = `${r} | press ${verdictText(diagJudge(s, press(tok)))}`;
   }
+  // set and combo on every id of a dropdown: the control the act chooses in (namedControl, planCombo's resolver) and
+  // the verdict, which must be the dropdown's whenever the act chooses in one.
+  const drops = new Set<string>();
+  for (const line of views.compact.split("\n")) {
+    const m = /^(\S+) {2}dropdown {2}/.exec(line);
+    if (m?.[1]) drops.add(m[1]);
+  }
+  for (const e of s.windows.at(-1)?.elements ?? []) {
+    if (e.kind !== "dropdown" || e.hidden) continue;
+    drops.add(`@${e.row},${e.col}`);
+    if (e.name) for (const x of [e.name, `cmb${e.name}`]) drops.add(x);
+  }
+  for (const tok of [...drops].sort())
+    for (const a of [{ do: "set", id: tok, value: "X" }, { do: "combo", id: tok, key: "X" }] as Action[]) {
+      const n = namedControl(s, tok);
+      const acts = n?.kind === "dropdown" ? `dropdown ${n.element.name || "-"} @${n.element.row},${n.element.col}${n.element.fcode ? " fcode" : ""}` : (n?.kind ?? "none");
+      ids[`${a.do} ${tok}`] = `act ${acts} | ${verdictText(diagJudge(s, a))}`;
+    }
   return { verdicts: itemMap(items), ids };
 }
 

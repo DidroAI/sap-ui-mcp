@@ -40,7 +40,7 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     const second = answer("fb50-entry", 3);
     expect(second).toStartWith("Ran 5 actions.");
     expect(second).toContain("CHANGED 6 of 32 lines on FB50");
-    expect(second).toContain('~ r11  table TABLE "2 Items ( No entry variant selected )"  14 rows (2 with data on show), 9 columns as before');
+    expect(second).toContain('~ tblSAPLFSKBTABLE  table  rows 14 (2 with data on show) "2 Items ( No entry variant selected )", 9 columns as before');
     expect(second).toContain("row 1 r14: G/L acct=[113100]; Short Text=Sample Bank (domestic)");
     expect(second).not.toContain("G/L acct ACGL_ITEM-HKONT |");
     expect(second).not.toContain("keys  keys");
@@ -49,7 +49,8 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     const popup = answer("fb50-entry", 5);
     // Its values (the read-only ones up to 5) say where the popup came from; the rest is counted.
     expect(popup).toContain('txtACGL_HEAD-BKTXT  field  Doc.Header Text = "ZTEST-0001"  (edit)');
-    expect(popup).toContain('txtACGL_HEAD-BUKRS  field  Company Code = "1000"  (read-only)\n  (21 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)\nWINDOW wnd[1]  "Exit Editing"');
+    // The table's line behind the popup, as on the other surfaces (a table's own line is kept); its rows are counted.
+    expect(popup).toContain('txtACGL_HEAD-BUKRS  field  Company Code = "1000"  (read-only)\ntblSAPLFSKBTABLE  table  rows 14 (2 with data on show) "2 Items ( No entry variant selected )", 9 columns: as listed before\n  (20 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)\nWINDOW wnd[1]  "Exit Editing"');
     expect(popup).not.toContain("mbar");
     expect(popup).toContain("btn[0]  button  Continue (Enter)\nbtn[12]  button  Cancel (F12)");
   });

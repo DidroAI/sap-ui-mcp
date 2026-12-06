@@ -183,6 +183,9 @@ function listRest(text: string, id: string, fixed: number | undefined, first: nu
   return text.replace("; scroll for the others)", `; ${how}: ${lookCall(id, 0, total - 1)})`);
 }
 
+/** A SAP GUI scripting line of a layout container: `<id>  splittershell  SAPGUI.SplitterCtrl.1`, `<id>  gosshell  ...`, `<id>  shell Picture`. */
+const LAYOUT_LINE = /^wnd\[\d+\]\/\S+ {2}(?:(?:splittershell|gosshell) {2}\S+|shell Picture)$/;
+
 /** What the network reader writes after an element of a part of the screen scrolled out of view. */
 const SCROLLED_OUT = "  (scrolled out of view)";
 
@@ -600,7 +603,7 @@ const NAMED_LEFT_OUT = 80;
  * characters) shows its first `max` columns; its line names the others by
  * id, to be read with sap_look's "cols" (by id or title).
  */
-function foldWideGrids(lines: string[], max: number): string[] {
+export function foldWideGrids(lines: string[], max: number): string[] {
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const head = lines[i] ?? "";
@@ -872,8 +875,11 @@ const GREYED = "  (greyed out: SAP does not offer it now)";
 export function compact(full: string, options: CompactOptions = {}): string {
   const opt: CompactOptions = { handles: true, chrome: true, repeatedButtons: true, dropdowns: true, lists: true, listColumns: true, emptyColumns: true, shortRows: true, emptyRuns: true, maxChars: DEFAULT_MAX_CHARS, ...options };
   // The view of one control (`screen` given) keeps a viewer whole.
-  const trimmed = trimBehindPopups(opt.screen === undefined ? foldSideViewers(full.split("\n")) : full.split("\n"));
-  const ids = (opt.screen === undefined ? trimmed : opt.screen.split("\n")).filter((l) => l.startsWith("wnd[")).map(idOf);
+  const all = trimBehindPopups(opt.screen === undefined ? foldSideViewers(full.split("\n")) : full.split("\n"));
+  // Handles are made among every control's id, layout containers too: a handle names one control of the screen.
+  const ids = (opt.screen === undefined ? all : opt.screen.split("\n")).filter((l) => l.startsWith("wnd[")).map(idOf);
+  // Layout containers (a splitter, the GOS container, a picture) hold nothing to read or act on: the full view has them.
+  const trimmed = all.filter((l) => !LAYOUT_LINE.test(l));
   const handles = opt.handles ? shortIds(ids) : plainHandles(ids);
   const short = (id: string) => handles.get(id) ?? id;
   if (trimmed.length && opt.chrome) trimmed[0] = headerLine(trimmed[0] ?? "", opt.identity);

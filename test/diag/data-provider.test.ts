@@ -47,7 +47,7 @@ describe("a toolbar control", () => {
     ]);
   });
   test("one line: by text, else quick info; a menu and what SAP greys out are marked", () => {
-    expect(diagView(s, { compact: true })).toContain("r2  toolbar BOX (shell 102): Open all | Totals (menu) | Delete (greyed out)  (read only)");
+    expect(diagView(s, { compact: true })).toContain("cntlBOX/shell  toolbar  Open all | Totals (menu) | Delete (greyed out)  (read only)");
     expect(diagView(s)).toContain("r2  toolbar BOX (shell 102): Open all: Open all nodes | Totals (menu) | Delete (greyed out)");
   });
 });
@@ -72,8 +72,8 @@ describe("an HTML control", () => {
     q.document("SAPHTMLP://h/abc/P.htm", `<body><p>${long}</p></body>`);
     q.verb(html, "ShowData", "C", ["P.htm", "", 1], true);
     const s = decode(q);
-    const compact = diagView(s, { compact: true }).split("\n").find((l) => l.includes("html BOX")) ?? "";
-    expect(compact).toMatch(/^r2 {2}html BOX \(shell 102\) {2}"Line 0\. .*" {2}\(\d+ characters more: sap_look full=true shows them\)$/);
+    const compact = diagView(s, { compact: true }).split("\n").find((l) => l.includes("  html  ")) ?? "";
+    expect(compact).toMatch(/^cntlBOX\/shell {2}html {2}"Line 0\. .*" {2}\(\d+ characters more: sap_look full=true shows them\)$/);
     expect(diagView(s)).toContain("Line 79.");
   });
   test("a page with no text says nothing; an image is read as known, not noted", () => {
@@ -202,8 +202,8 @@ describe("a grid or tree docked to the screen whose content is not read (VA03's 
   }
   test("the tree is named, as not read, with the screenshot as the way in", () => {
     const v = diagView(flow(), { compact: true });
-    expect(v).toContain('html (shell 105)  "Business partner 4711 Example GmbH"');
-    expect(v).toContain("tree (shell 106)  (its content is not read: sap_screenshot shows it)");
+    expect(v).toContain('shell 105  html  "Business partner 4711 Example GmbH"');
+    expect(v).toContain("shell 106  tree  (its content is not read: sap_screenshot shows it)");
   });
   test("a tree whose nodes came before its screen is shown with them (it was left out)", () => {
     const v = diagView(flow(false, true));

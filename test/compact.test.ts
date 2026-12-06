@@ -207,6 +207,22 @@ describe("compact", () => {
   });
 });
 
+describe("compact: layout containers", () => {
+  test("a splitter, the GOS container and a picture are left out; a dialog shell (F1 help) stays", () => {
+    const full = [
+      "TRANSACTION SM59  PROGRAM RSRFCTREE  SCREEN 100",
+      'WINDOW wnd[0]  "Configuration of RFC Connections"',
+      "wnd[0]/usr/cntlSM59CNTL_AREA/shell  splittershell  SAPGUI.SplitterCtrl.1",
+      "wnd[0]/shellcont  gosshell  SAPGUI.GOSCONTAINERCTRL.1",
+      "wnd[0]/usr/cntlLOGO_CONTAINER/shell  shell Picture",
+      "wnd[0]/shellcont[1]  dialogshell  SAPGUI.DIALOGCTRL.1",
+    ].join("\n");
+    const v = compact(full);
+    expect(v).not.toMatch(/splittershell|gosshell|Picture/);
+    expect(v).toContain("dialogshell");
+  });
+});
+
 describe("compact: repeated buttons", () => {
   const view = (lines: string[]) => compact(["TRANSACTION Z  PROGRAM Z  SCREEN 1", 'WINDOW wnd[0]  "Z"', ...lines].join("\n")).split("\n").slice(2);
   test("buttons of the screen that differ only by their field share a line, the names in braces", () => {
