@@ -886,7 +886,7 @@ function belowShown(w: DiagWindow, e: DiagElement): boolean {
 export function scrolledOutRefusal(w: DiagWindow, e: DiagElement | undefined, what: string): string | undefined {
   if (!e?.scrolledOut) return undefined;
   const down = belowShown(w, e);
-  return `${what} is in a part of the screen that SAP GUI has scrolled out of view, where a click lands elsewhere: nothing was done. Scroll it ${down ? "down" : "up"} ({"do":"scroll","id":"screen","to":"${down ? "next" : "prev"}"}), send Enter, then act on it.`;
+  return `${what} is in a part of the screen that SAP GUI has scrolled out of view, where a click lands elsewhere: nothing was done. Scroll it ${down ? "down" : "up"} ({"do":"scroll","id":"screen","to":"${down ? "next" : "prev"}"}), send Enter, then act on it.${ORDER}`;
 }
 
 /** What scrollerPlace needs of an element, or of a table cell (its row, column and width; the table's path and scroll). */
@@ -1036,6 +1036,9 @@ function belowEdge(w: DiagWindow): boolean {
  * A table row is brought up by scrolling its table only when that can: the row becomes the table's first on show,
  * so when it is that already (or the table's first row is itself under the edge), the screen is scrolled instead.
  */
+/** Enter before the scroll leaves the screen unscrolled for SAP (REP-01: three runs out of three, a turn each). */
+const ORDER = " In this order, in one sap_act: the scroll, Enter, then the action again.";
+
 function edgeRemedy(w: DiagWindow, shown: number, cell?: { table: DiagTable; index: number }, then = "act on it"): string {
   // A screen SAP lays out to the window that does not scroll (ME51N, ME21N: the wheel and Enter did nothing, three
   // turns, P2P-01 2026-12-05): its header collapses, and what lies under it moves up.
@@ -1048,9 +1051,9 @@ function edgeRemedy(w: DiagWindow, shown: number, cell?: { table: DiagTable; ind
     const at = cell.table.rows.find((r) => r.index === cell.index)?.row;
     if (first - scrolledRows(w) <= lastClickRow(w) && at !== first) return ` Scroll the table so that the row comes up ({"do":"scroll","id":"${cell.table.name}","to":${cell.index}}), then ${then}.`;
     const already = at === first ? ` The table ${cell.table.name} already shows row ${cell.index} first, so scrolling the table does not help:` : "";
-    return screen ? `${already} Scroll the screen down ({"do":"scroll","id":"screen","to":"next"}), send Enter, then ${then}.` : `${already} Make SAP GUI's window larger (maximize it).`;
+    return screen ? `${already} Scroll the screen down ({"do":"scroll","id":"screen","to":"next"}), send Enter, then ${then}.${ORDER}` : `${already} Make SAP GUI's window larger (maximize it).`;
   }
-  return screen ? ` Scroll the screen ${shown < 0 ? "up" : "down"} ({"do":"scroll","id":"screen","to":"${shown < 0 ? "prev" : "next"}"}), send Enter, then ${then}.` : " Make SAP GUI's window larger (maximize it).";
+  return screen ? ` Scroll the screen ${shown < 0 ? "up" : "down"} ({"do":"scroll","id":"screen","to":"${shown < 0 ? "prev" : "next"}"}), send Enter, then ${then}.${ORDER}` : " Make SAP GUI's window larger (maximize it).";
 }
 
 /** The refusal for a click at a row SAP GUI's window does not show whole. */

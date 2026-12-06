@@ -271,3 +271,10 @@ describe("a field under the edge of a screen laid out to the window (ME51N)", ()
     expect(() => plan({ ...w, keys: [] } as DiagWindow, { do: "set", id: "MEREQ3328-BEDNR", value: "T1" })).toThrow('Scroll the screen down ({"do":"scroll","id":"screen","to":"next"})');
   });
 });
+
+describe("the scroll a refusal asks for", () => {
+  test("says the order: the scroll, Enter, then the action, in one call (REP-01 sent Enter first)", () => {
+    const w = win({ title: "List of Sales Orders", size: { rows: 20, cols: 156 }, scroll: { rows: 29, cols: 156, firstRow: 0, firstCol: 0, visibleRows: 20, visibleCols: 156 }, elements: [el({ name: "SVKORG-LOW", row: 19, col: 34 })] } as Partial<DiagWindow>);
+    expect(() => plan(w, { do: "set", id: "SVKORG-LOW", value: "1000" })).toThrow('send Enter, then act on it. In this order, in one sap_act: the scroll, Enter, then the action again.');
+  });
+});
