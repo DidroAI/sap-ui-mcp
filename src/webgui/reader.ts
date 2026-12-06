@@ -21,7 +21,7 @@
  *   {"do":"toolbar","id":"shell","button":"&FIND"}
  */
 import { compact, controlBlock } from "../core/compact.js";
-import { closestIds, menuSid, nearMiss, shortIds } from "../core/ids.js";
+import { closestIds, closestText, menuSid, nearMiss, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
 import { lookCall, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
@@ -35,7 +35,7 @@ import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from
 import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
-import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
+import { checkBeforeAct, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
 export { nothingSent, vkey } from "./keys.js";
@@ -90,7 +90,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // Only when the page has none either is it "no such control" rather than "may write".
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && action.id) {
       const found = await session.frame.evaluate(markControl, String(action.id)).catch(() => "unreadable");
-      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id)));
+      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id), 3, false, idLabels(view)));
     }
     // An id written nearly right (ctxtX for txtX): the guard judged the control it was read as, and the act goes to that one.
     if (tab) return { ...verdict, resolved: tab };
@@ -252,7 +252,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
   const full = await withTablesInView(session, read, sid);
   if (options.rows) {
     const before = controlBlock(full, sid);
-    if (!before) throw noControlLook(options.id);
+    if (!before) throw noControlLook(options.id, closestIds(viewIds(full), options.id, 3, false, idLabels(full)));
     // A text editor holds all its lines in the page: they are read from the view, numbered from 1.
     if (kindIn(full, sid) === "text-editor") return editorLines(before, full, options.rows.from, options.rows.to);
     const grid = kindIn(full, sid) === "grid";
@@ -306,7 +306,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     return [answer, unscrolled, why].filter(Boolean).join("\n");
   }
   let block = controlBlock(full, sid);
-  if (!block) throw noControlLook(options.id);
+  if (!block) throw noControlLook(options.id, closestIds(viewIds(full), options.id, 3, false, idLabels(full)));
   if (kindIn(full, sid) === "html-viewer") {
     // The viewer alone: its text whole (the view of the screen holds the start of it).
     const v = (await viewerFrames(session)).find((x) => x.sid === sid);
@@ -374,7 +374,14 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
         `The command field is behind a popup, so okcode ${String(a.value ?? "")} was not run: ${popupName(before, inFront)} is open, and SAP takes no command while a popup is open (not /n either). Answer or close the popup first, then send the command again.`,
       );
     const windows = session.windowsOpened;
-    const done = await run(session, resolved);
+    const done = await run(session, resolved).catch((e: unknown) => {
+      // An id that names nothing: the closest ones of the screen, by name and label, so the next call can be right.
+      if (e instanceof ActionError && before && /^No control "[^"]*" on this screen\. /.test(e.message)) {
+        const close = closestIds(viewIds(before), String(a.id ?? ""), 3, false, idLabels(before), 0.5);
+        if (close.length) throw new ActionError(e.message.replace(/ on this screen\. /, ` on this screen${closestText(close)}. `));
+      }
+      throw e;
+    });
     // Said only when no frame of the page sent a request either: a request this session does not count as Web GUI's
     // (a Web Dynpro frame taken for Web GUI, live 2026-12-06: Enter reached SAP and the answer said nothing was sent)
     // leaves what SAP got unknown.

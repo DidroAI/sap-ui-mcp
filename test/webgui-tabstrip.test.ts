@@ -61,6 +61,8 @@ const PAGE = `<!doctype html><html lang="en"><body>
 <span id="T2" onclick="window.tab='T2'" lsdata="{2:'Shipping',9:${sid("wnd[0]/usr/tabsTS/tabpT\\\\02", "GuiTab")}}">Shipping</span>
 <input id="F1" title="Order Type" value="AB" lsdata="{0:'x',20:${sid("wnd[0]/usr/tabsTS/tabpT\\\\01/ssubBODY:ZPROG:0200/ctxtZHDR-TYPE", "GuiCTextField")}}">
 </div>
+<label id="LK" lsdata="{1:'FK',3:'Customer\\x20account',19:${sid("wnd[0]/usr/lblDD_KUNNR-LOW", "GuiLabel")}}">Customer account</label>
+<input id="FK" value="" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtDD_KUNNR-LOW", "GuiCTextField")}}">
 <span id="R1" class="lsRadioButton" onclick="window.radio='R1'" lsdata="{4:'Detailed\\x20list',9:${sid("wnd[0]/usr/radZSEL-DETAIL", "GuiRadioButton")}}">Detailed list</span>
 <div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT01'}"></div>
 </body></html>`;
@@ -141,5 +143,19 @@ describe.skipIf(!exe)("a tab strip in the page", () => {
     expect(decide(policyFromEnv({ SAP_WRITE: "off" }), action, await webguiAssessInFrame(f, action))).toEqual({ run: true });
     await webguiActInFrame(f, action).catch(() => "");
     expect(await page.evaluate("window.radio")).toBe("R1");
+  });
+
+  test("an id that names nothing: the error names the closest ids by SAP name and label (bench: KUNNR)", async () => {
+    const f = page.mainFrame();
+    const err = await webguiActInFrame(f, { do: "set", id: "KUNNR", value: "1000" }).then(
+      () => "",
+      (e: unknown) => (e instanceof ActionError ? e.message : String(e)),
+    );
+    expect(err).toContain('No control "KUNNR" on this screen (closest: ctxtDD_KUNNR-LOW (Customer account)');
+    const look = await view(webguiSessionOf(f), { compact: false, id: "KUNNR" }).then(
+      () => "",
+      (e: unknown) => (e instanceof ActionError ? e.message : String(e)),
+    );
+    expect(look).toContain("(closest: ctxtDD_KUNNR-LOW (Customer account)");
   });
 });

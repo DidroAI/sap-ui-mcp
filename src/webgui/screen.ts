@@ -169,6 +169,18 @@ export const viewIds = (view: string): string[] =>
     .filter((l) => l.startsWith("wnd["))
     .map(idOf);
 
+/** The name each control of a view shows (a field's label, a button's or a tab's text), by id: for "closest" suggestions. */
+export function idLabels(view: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const l of view.split("\n")) {
+    if (!l.startsWith("wnd[")) continue;
+    const [id = "", kind = "", rest = ""] = l.split("  ");
+    const name = (/^(field|dropdown)$/.test(kind) ? (/^(.*?) ?= "/.exec(rest)?.[1] ?? "") : /^(button|tab|radio|checkbox)$/.test(kind) ? rest.replace(/^\[[ x]\] /, "").replace(/ \(selected\)$/, "") : "").trim();
+    if (name) out.set(id, name.length > 40 ? `${name.slice(0, 40)}...` : name);
+  }
+  return out;
+}
+
 /** What kind of control a line of the view says `sid` is ("grid", "table", "tree", "list", "field" ...), "" when the view has no such line. */
 export function kindIn(view: string, sid: string): string {
   return lineOf(view, sid)?.split("  ")[1] ?? "";

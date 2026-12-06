@@ -30,7 +30,7 @@ import type { Control, DoctorEngine, DoctorLocal, Screen, SessionFacts, Sessions
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
-import { allControls, relativeId, resolve, resolveStrict } from "./resolve.js";
+import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
 import { cellParts, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
 
 const PREFIX = "sapgui:";
@@ -417,7 +417,7 @@ class SapguiDriver implements Driver {
       const column = tableOfColumn(screen, action.id);
       if (column) return this.act({ ...action, id: column.table.id, col: column.col });
     }
-    if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id)))}. Use an id from sap_look (the screen may have changed).`);
+    if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
     const id = target.id;
     switch (doing) {
       case "set":

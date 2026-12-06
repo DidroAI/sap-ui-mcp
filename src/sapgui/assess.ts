@@ -34,7 +34,7 @@ import { actWord, alvTotals, CLOSES_SESSIONS, documentKey, visible, commitBeside
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
-import { allControls } from "./resolve.js";
+import { allControls, controlLabels } from "./resolve.js";
 
 export { commitCode, commitWord } from "../core/words.js";
 
@@ -547,7 +547,7 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       if (action.do === "dblclick" && (action.node !== undefined || action.row !== undefined)) return or({ risk: "navigate", reason: "open a row" });
       if (menu) return or(assessMenu(screen, target));
       // Nothing to press: the driver could not find it either. Say so instead of "may write".
-      if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id ?? "")))}. Use an id from sap_look (the screen may have changed).`);
+      if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id ?? ""), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
       if (f2?.risk === "commit") return f2;
       if (BUTTON_TYPES.has(target.type)) return assessButton(screen, target, "button ");
       if (INERT_TYPES.has(target.type)) return { risk: "navigate", reason: action.do };

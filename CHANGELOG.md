@@ -366,6 +366,11 @@ change the tools or the view format.
   help's hit list. Elsewhere, such as SE38's "Copy Program" popup, it does
   the copy and is a write, on SAP GUI, Web GUI and DIAG. DIAG also holds back
   an Enter whose words act ("Print (Enter)"), as SAP GUI does.
+- An id that names nothing is answered with the closest ids of the screen,
+  by the SAP name written as a part of one (`KUNNR`: `ctxtDD_KUNNR-LOW`)
+  and by the label the screen shows, each with its label:
+  `(closest: ctxtDD_KUNNR-LOW (Customer account))`. Web GUI says it for an
+  action too, not only for `sap_look`; an id of another screen gets none.
 - `sap_act` with `newSession` and `actions`: the actions run in the new
   session once it is open, guarded as any batch. The call was refused, and
   the agent opened the session and acted in two calls.

@@ -184,21 +184,35 @@ export function distance(a: string, b: string): number {
 }
 
 /**
- * The `n` ids of `ids` closest to `want` (by their last segment without its
- * type prefix), as the compact view names them: for the refusal of an id
- * that names nothing. Labels are left out (an action never means one).
+ * The `n` ids of `ids` closest to `want`, as the compact view names them: for the refusal of an id that names
+ * nothing. Closest by the last segment without its type prefix (edits), and before that by the SAP name written
+ * as a part of it (`KUNNR` for `ctxtDD_KUNNR-LOW`, `MARA-MATNR` for `ctxtRMMG1-MATNR`) or by the label the screen
+ * shows (`labels`, id to label: "Customer" for the field labelled "Customer account"). With a label the id comes
+ * with it: `ctxtDD_KUNNR-LOW (Customer account)`. Labels are left out (an action never means one). `within`: the
+ * largest share of the name that may differ (0.5: half), so that an id of another screen gets no unrelated ones.
  */
-export function closestIds(ids: Iterable<string>, want: string, n = 3, whole = false): string[] {
+export function closestIds(ids: Iterable<string>, want: string, n = 3, whole = false, labels?: ReadonlyMap<string, string>, within = 1): string[] {
   const all = [...new Set(ids)].filter((id) => !/^lbl/.test(lastOf(id)));
   // `whole`: the ids are already the view's handles (Web Dynpro's "popup1/btn[0]"), not SAP GUI paths to shorten.
   const shown = whole ? new Map<string, string>() : shortIds(all);
   const w = wantedName(lastOf(want.trim()));
+  const field = w.includes("-") ? w.slice(w.lastIndexOf("-") + 1) : "";
+  const text = want.trim().toLowerCase();
   return all
     .map((id) => {
       const b = bareName(lastOf(id));
-      return { id: shown.get(id) ?? id, d: distance(b, w) / Math.max(b.length, w.length, 1) };
+      const edits = distance(b, w) / Math.max(b.length, w.length, 1);
+      const parts = b.split(/[-_[\],%/]+/);
+      const label = labels?.get(id)?.trim() ?? "";
+      let d = edits;
+      if (w.length >= 3 && parts.includes(w)) d = Math.min(d, 0.05);
+      else if (w.length >= 3 && b.includes(w)) d = Math.min(d, 0.15);
+      if (field.length >= 3 && parts.includes(field)) d = Math.min(d, 0.2);
+      if (text.length >= 3 && label && label.toLowerCase().includes(text)) d = Math.min(d, 0.1);
+      return { id: `${shown.get(id) ?? id}${label ? ` (${label})` : ""}`, d, edits };
     })
-    .sort((a, b) => a.d - b.d)
+    .filter((x) => x.d <= within)
+    .sort((a, b) => a.d - b.d || a.edits - b.edits)
     .slice(0, n)
     .map((x) => x.id);
 }
