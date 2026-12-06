@@ -646,7 +646,7 @@ describe("a failed action says where the session is, compared with the screen as
   const base = [
     "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
     'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
-    'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")',
+    'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look with id "mbar")',
     "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)",
     'r0  Order  VBAK-VBELN@17="4711"',
   ].join("\n");

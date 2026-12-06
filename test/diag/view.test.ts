@@ -88,7 +88,7 @@ describe("diagView", () => {
   const lines = view([message(SCREEN, { compress: true })]);
 
   test("header, window, status, menus, keys and toolbar", () => {
-    expect(lines.slice(0, 7)).toEqual(["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)  USER TESTER  MODE 0", "sbar  status  S: Order 4711 saved", 'fields  =[v] takes input, ="v" read-only', 'WINDOW 0  "Synthetic Order: Overview"  area 20x100', "okcd  command-field", 'menu: Order | Edit  (every entry: sap_look id "mbar")', "keys: Back (F3)"]);
+    expect(lines.slice(0, 7)).toEqual(["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)  USER TESTER  MODE 0", "sbar  status  S: Order 4711 saved", 'fields  =[v] takes input, ="v" read-only', 'WINDOW 0  "Synthetic Order: Overview"  area 20x100', "okcd  command-field", 'menu: Order | Edit  (every entry: sap_look with id "mbar")', "keys: Back (F3)"]);
   });
 
   test("one line per screen row: labels, fields by SAP name and column, their state", () => {
@@ -131,7 +131,7 @@ describe("diagView", () => {
     expect(out.slice(1)).toEqual([
       'fields  =[v] takes input, ="v" read-only',
       'WINDOW 0  "Synthetic Order: Overview"  area 20x100',
-      'menu: Order  (every entry: sap_look id "mbar")',
+      'menu: Order  (every entry: sap_look with id "mbar")',
       "(behind the popup: its keys and toolbar are left out)",
       "r2  Order Type  ZHDR-TYPE@20=[]",
       'WINDOW 1 popup  "Order Type (40 Entries)"  ZPOPUP 0120  at r3 c24  area 12x34',
@@ -286,7 +286,7 @@ describe("what SAP greys out is shown and marked", () => {
   ];
   const lines = view([message(frames)]);
   test("a greyed-out push button, top menu and toolbar button", () => {
-    expect(lines).toContain('menu: Order | Extras (greyed out)  (every entry: sap_look id "mbar")');
+    expect(lines).toContain('menu: Order | Extras (greyed out)  (every entry: sap_look with id "mbar")');
     expect(lines).toContain("toolbar: Copy: Copy the order (F8)");
     expect(lines).toContain("greyed out (SAP does not offer it on this screen): Assign: Assign users (Shift+F5)");
     expect(lines).toContain("r12  <Create item>{POAN}@1 (greyed out)  <Display item>{ITEM}@20");
