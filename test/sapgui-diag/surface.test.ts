@@ -257,6 +257,8 @@ describe("typed values in the view and after the step", () => {
     // never reached it; said so, not "SAP did not take it". Not when the request's cells were of a table not known,
     // nor when the request was not read.
     expect(typedMisses(cell, after, [], true)).toEqual(['RV45A-MABNR[2]: SAP GUI sent nothing of table TC_ITEMS with this step, so the "M-03" typed there never reached SAP (the click may have landed beside the cell). Type it again; if it is lost again, ask the user to fill it in SAP GUI.']);
+    // Typed at the cursor, with no click: no click to blame.
+    expect(typedMisses([{ ...(cell[0] as (typeof cell)[0]), atCursor: true }], after, [], true)[0]).not.toContain("click");
     expect(typedMisses(cell, after, [{ table: "", index: 2, column: 1, text: "M-03" }], true)[0]).toContain("SAP changed it or did not take it");
     expect(typedMisses(cell, after, [])[0]).toContain("SAP changed it or did not take it");
     // Another screen: nothing to compare.

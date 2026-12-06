@@ -39,7 +39,7 @@ import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } fro
 import type { Transport } from "../sapgui/facts.js";
 import { tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
-import { type ComboEntry, type ComboHow, type Geometry, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, sameArea, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
+import { type ComboEntry, type ComboHow, type Geometry, lastClickRow, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, sameArea, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { Hop, Tap } from "./router.js";
@@ -930,6 +930,8 @@ export interface Typed {
   value: string;
   /** A checkbox or radio button ticked or cleared by `check`: its new state (SAP gets it with the next Enter, like a typed value). */
   checked?: boolean;
+  /** Typed where SAP put the cursor, with no click. */
+  atCursor?: boolean;
 }
 
 /** A copy of the screen with the typed values in their fields, marked as typed. */
@@ -995,6 +997,10 @@ export function onlyOpen(s: DiagScreen, t: Extract<Target, { kind: "element" | "
   if (s.message?.type !== "E") return false;
   const w = active(s);
   if (t.window.index !== w.index) return false;
+  // A grid or a text editor may hold the caret: where it is, the decoder does not know.
+  if (w.controls.some((c) => c.kind === "grid" || (c.kind === "text" && !c.readOnly))) return false;
+  // The cursor SAP set, where known: on the target, never on another element (a cell's focus is not read).
+  if (w.focus && (t.kind === "cell" || !atFocus(w, t.element))) return false;
   const open = (e: DiagElement) => e.input && !e.hidden && e.kind !== "label" && e.kind !== "group";
   const elements = w.elements.filter(open);
   const cells = w.tables.flatMap((tb) => tb.rows.flatMap((r) => r.cells.filter((c) => c.input && !c.hidden).map((c) => ({ table: tb.name, index: r.index, column: c.column }))));
@@ -1003,10 +1009,22 @@ export function onlyOpen(s: DiagScreen, t: Extract<Target, { kind: "element" | "
   return elements.length === 0 && cells.length === 1 && !!only && only.table === t.table && only.index === t.index && only.column === t.column;
 }
 
-/** Typing into the field the cursor is in: its text selected and replaced, no click. */
-function cursorPlan(what: string, value: string, below?: number): Plan {
+/**
+ * The screen y of the row of a target typed at the cursor, when sure: not in a subscreen that scrolls on its own
+ * (SAP GUI scrolls it to the cursor by itself), not scrolled out, on show in the window.
+ */
+function caretRow(t: Extract<Target, { kind: "element" | "cell" }>, g: Geometry): number | undefined {
+  const sc = t.kind === "element" ? t.element.scroll : t.window.tables.find((tb) => tb.name === t.table)?.scroll;
+  if ((sc && sc.rows > sc.bottom - sc.top) || (t.kind === "element" && t.element.scrolledOut)) return undefined;
+  const shown = t.row - scrolledRows(t.window);
+  if (shown < 0 || shown > lastClickRow(t.window)) return undefined;
+  return g.at(t.window, t.row, t.col, 1)[1];
+}
+
+/** Typing into the field the cursor is in: its text selected and replaced, no click (the caret checked on its row `y` when known, below `below`). */
+function cursorPlan(what: string, value: string, below?: number, y?: number): Plan {
   return {
-    steps: typeHere(value, undefined, below),
+    steps: typeHere(value, y, below),
     note: `typed into ${what}, where SAP put the cursor`,
     answer: "no",
   };
@@ -1053,7 +1071,7 @@ export function typedMisses(typed: Typed[], after: DiagScreen, sentCells: readon
     // time, then called "SAP did not take it"): the typing never reached the table. Not said when the request had
     // cells of a table not known, nor when nothing of the request was read (a test, an older decoder).
     if (t.table && sentRead && !sentCells.some((c) => c.table === t.table?.name || c.table === "")) {
-      out.push(`${t.name}[${t.table.index}]: SAP GUI sent nothing of table ${t.table.name} with this step, so the "${t.value}" typed there never reached SAP (the click may have landed beside the cell). Type it again; if it is lost again, ask the user to fill it in SAP GUI.`);
+      out.push(`${t.name}[${t.table.index}]: SAP GUI sent nothing of table ${t.table.name} with this step, so the "${t.value}" typed there never reached SAP${t.atCursor ? "" : " (the click may have landed beside the cell)"}. Type it again; if it is lost again, ask the user to fill it in SAP GUI.`);
       continue;
     }
     out.push(`${t.name}${t.table ? `[${t.table.index}]` : ""} shows "${clean(now)}" after this step, not the typed "${t.value}": SAP changed it or did not take it.`);
@@ -1648,6 +1666,11 @@ export class DiagDriver implements Driver {
     if (action.do === "scroll" && (/^(screen|usr|wnd\[0\](\/usr)?)$/i.test(String(action.id ?? "")) || ((action.id === undefined || action.id === "") && !scrollables(s).length && (screenScrolls(active(s)) || active(s).elements.some((e) => e.scrolledOut && !e.hidden))))) {
       const wins = await this.windows(s);
       const plan = planScreenScroll(active(s), action.to, this.geometry(s, wins));
+      // The cursor in a table of a subscreen that scrolls on its own: the wheel may go to that table (the focus window),
+      // whose scrolling sends the screen to SAP. Refused, wherever the wheel turns.
+      const inTable = this.focusTable && this.focusTable.step === step0 && this.focusTable.mode === this.mode ? this.focusTable : undefined;
+      if (inTable && plan.steps.some((x) => x.do === "wheel"))
+        throw new ActionError(`The cursor is in table ${inTable.table} now (in a part of the screen that scrolls on its own), so the mouse wheel may scroll that table and send the screen to SAP: nothing was done. Send Enter ({"do":"key","key":0}) first, then scroll.`);
       if (plan.steps.length) this.screenMoved = { step: step0, mode: this.mode, why: "wheel" };
       return this.run(s, plan, wins, waitOptions(action, this.shared.env, MAX_TIMEOUT_MS), t0);
     }
@@ -1743,8 +1766,9 @@ export class DiagDriver implements Driver {
           !this.inputSince(step0) &&
           ((target?.kind === "element" && target.element.scrolledOut && target.element.input && atFocus(active(s), target.element)) || ((target?.kind === "element" || target?.kind === "cell") && onlyOpen(s, target)));
         // The caret must be in the screen area, below SAP GUI's toolbar: never in the command field, where Enter would run the text.
-        plan = atCursor ? cursorPlan(target.what, String(action.value ?? ""), g.at(active(s), 0, 0, 1)[1] - g.cells.y0) : planPlain(s, action, target, g, local(named));
-        if (action.do === "set" && (target?.kind === "element" || target?.kind === "cell")) plan = { ...plan, note: this.keepTyped(target, String(action.value ?? ""), s) };
+        // The area's top as SAP GUI shows it: a screen SAP GUI scrolled has its first row there, not row 0.
+        plan = atCursor ? cursorPlan(target.what, String(action.value ?? ""), g.at(active(s), scrolledRows(active(s)), 0, 1)[1] - g.cells.y0, caretRow(target, g)) : planPlain(s, action, target, g, local(named));
+        if (action.do === "set" && (target?.kind === "element" || target?.kind === "cell")) plan = { ...plan, note: this.keepTyped(target, String(action.value ?? ""), s, atCursor) };
         // A box ticked without a function code stays in SAP GUI until the next Enter: kept like a typed value.
         if (action.do === "check" && plan.answer === "no" && plan.steps.length && (target?.kind === "element" || target?.kind === "cell")) this.keepTicked(target, s);
       }
@@ -1800,7 +1824,7 @@ export class DiagDriver implements Driver {
     const moved = (this.conn.steps.get(this.mode) ?? 0) !== before;
     // The status bar is the view's (sbar line): the server puts an error, a warning or a termination first.
     const lines = [note];
-    if (after && moved && sent.length) lines.push(...typedMisses(sent, after, this.conn.decoder.sentCells?.(this.mode) ?? [], !!this.conn.decoder.sentCells));
+    if (after && moved && sent.length) lines.push(...typedMisses(sent, after, this.conn.decoder.sentCells?.(this.mode) ?? [], this.conn.decoder.sentRead?.(this.mode) ?? false));
     if (after && moved) lines.push(...passedMessages(this.conn.messages?.get(this.mode) ?? [], before, after.message ? statusLine(after.message) : undefined));
     const said = successNote(moved, after);
     if (said) lines[0] += `; ${said}`;
@@ -1905,13 +1929,13 @@ export class DiagDriver implements Driver {
   private onTop: string | undefined;
 
   /** Keeps a value typed into a field or a table cell until SAP gets it with the next step (once sent: commitTyped); the note of the set. */
-  private keepTyped(t: Extract<Target, { kind: "element" | "cell" }>, value: string, s: DiagScreen): string {
+  private keepTyped(t: Extract<Target, { kind: "element" | "cell" }>, value: string, s: DiagScreen, atCursor = false): string {
     // SAP, and so this reader, sees the value with the next Enter: until then the view shows it as typed.
     const single = oneLine(value);
     const step = this.conn.steps.get(this.mode) ?? 0;
     const name = t.kind === "element" ? t.element.name : (t.what.split(" ")[0] ?? "");
     const typed = this.typed().filter((x) => !(x.window === t.window.index && x.row === t.row && x.col === t.col && x.name === name));
-    typed.push({ step, window: t.window.index, program: t.window.program, dynpro: t.window.dynpro, name, row: t.row, col: t.col, ...(t.kind === "cell" ? { table: { name: t.table, index: t.index, column: t.column } } : {}), value: single.text });
+    typed.push({ step, window: t.window.index, program: t.window.program, dynpro: t.window.dynpro, name, row: t.row, col: t.col, ...(t.kind === "cell" ? { table: { name: t.table, index: t.index, column: t.column } } : {}), value: single.text, ...(atCursor ? { atCursor } : {}) });
     this.staged = { mode: this.mode, typed };
     const notation = notationNote(single.text, diagView(s));
     return `set ${t.kind === "cell" ? `${name}[${t.index}]` : name || t.what} = "${single.text}" (typed, sent with the next Enter)${single.had ? ` (${ONE_LINE_NOTE})` : ""}${notation ? ` (${notation})` : ""}`;

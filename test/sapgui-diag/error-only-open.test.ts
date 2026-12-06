@@ -104,3 +104,69 @@ describe("with the keyboard focus in a table of a subscreen that scrolls on its 
     expect(sent(f).filter((x) => x === "set").length).toBe(2);
   });
 });
+
+describe("typed at the cursor only where the cursor is known to be", () => {
+  const caretOf = (f: ReturnType<typeof fakeDriver>) => f.log.find((x) => x.op === "act" && (x.action as { do: string }).do === "caret")?.action as { below?: number; y?: number } | undefined;
+  test("a main screen SAP GUI scrolled: the caret is checked below the area's top, not rows above it", async () => {
+    const one = { kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, name: "A-ONE", row: 30, col: 10, scrolledOut: true } as unknown as DiagElement;
+    const w = win({ elements: [one], scroll: { rows: 40, cols: 148, firstRow: 8, firstCol: 0, visibleRows: 20, visibleCols: 156 } } as Partial<DiagWindow>);
+    const f = fakeDriver(withError(w));
+    await f.d.act({ do: "set", id: "A-ONE", value: "1" });
+    expect(sent(f)).toContain("type");
+    expect(caretOf(f)?.below).toBe(AREA[1]);
+  });
+  test("SAP's cursor on another element: the only open field is clicked as before, not typed at the cursor", async () => {
+    const w = win({ elements: [{ kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, name: "A-ONE", row: 3, col: 10 } as DiagElement, { kind: "field", text: "x", width: 10, input: false, hidden: false, path: [], etype: 131, name: "A-TWO", row: 5, col: 10 } as DiagElement], focus: { row: 5, col: 10, name: "A-TWO" } });
+    const f = fakeDriver(withError(w));
+    await f.d.act({ do: "set", id: "A-ONE", value: "1" });
+    expect(sent(f)).toEqual(["set"]);
+  });
+  test("SAP's cursor on an element, the target a cell: clicked as before", async () => {
+    const f = fakeDriver(withError(taxes([0], { focus: { row: 17, col: 21, name: "ZHEAD-GROUP" } })));
+    await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
+    expect(sent(f)).toContain("set");
+    expect(sent(f)).not.toContain("type");
+  });
+  test("a grid or a text editor on the window may hold the caret: clicked as before", async () => {
+    for (const control of [{ id: 1, kind: "grid", type: "SAPGUI.GridViewCtrl.1" }, { id: 2, kind: "text", type: "SAPGUI.TextEditCtrl.1" }]) {
+      const f = fakeDriver(withError(taxes([0], { controls: [control] } as Partial<DiagWindow>)));
+      await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
+      expect(sent(f)).not.toContain("type");
+    }
+  });
+  test("a cell of a table on show, not in an area that scrolls: the caret is checked on its row", async () => {
+    const plain = () => {
+      const w = taxes([0]);
+      const { scroll: _, ...t } = w.tables[0] as DiagTable;
+      return { ...w, elements: [], tables: [{ ...t, path: [], rows: t.rows.map((r) => ({ ...r, row: r.row - 12 })) }] } as DiagWindow;
+    };
+    const clicked = fakeDriver(screen([plain()]));
+    await clicked.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
+    const at = clicked.log.find((x) => x.op === "act" && (x.action as { do: string }).do === "set")?.action as { y: number };
+    expect(at.y).toBeNumber();
+    const f = fakeDriver(withError(plain()));
+    await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
+    expect(sent(f)).toContain("type");
+    expect(caretOf(f)?.y).toBe(at.y);
+  });
+  test("in a subscreen that scrolls on its own, where SAP GUI shows the row is not known: no row checked", async () => {
+    const f = fakeDriver(withError(taxes([0])));
+    await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
+    expect(caretOf(f)?.y).toBeUndefined();
+  });
+});
+
+describe("the screen's wheel with the cursor in such a table", () => {
+  test("scroll screen after a cell was typed: refused, nothing sent; after SAP's screen it goes", async () => {
+    const f = fakeDriver(screen([taxes([0, 1, 2])]));
+    await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
+    const n = sent(f).length;
+    const r = await f.d.act({ do: "scroll", id: "screen", to: "next" }).then(String, (e: Error) => e.message);
+    expect(r).toContain("The cursor is in table TC_TAX now");
+    expect(sent(f).length).toBe(n);
+    // Before any cell: the wheel as before.
+    const g = fakeDriver(screen([taxes([0, 1, 2])]));
+    await g.d.act({ do: "scroll", id: "screen", to: "next" });
+    expect(sent(g)).toContain("wheel");
+  });
+});

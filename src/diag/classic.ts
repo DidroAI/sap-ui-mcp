@@ -226,6 +226,8 @@ export class ClassicState {
   modeEnded?: (internalMode: number, budget: Budget) => void;
   /** What the message being read may still make. */
   private budget = new Budget();
+  /** SAP GUI's last request was read whole by clientValues: the budget not spent, nothing failed. */
+  sentComplete = false;
 
   constructor(private readonly note: (what: string) => void) {}
 
@@ -384,9 +386,11 @@ export class ClassicState {
    */
   clientValues(items: DiagItem[], budget = new Budget()): SentCell[] {
     this.budget = budget;
+    this.sentComplete = false;
     const w = this.windows[this.windows.length - 1];
     const sent: SentCell[] = [];
     if (!w) return sent;
+    let failed = false;
     const { path, deep } = this;
     this.leave();
     try {
@@ -403,6 +407,7 @@ export class ClassicState {
         }
       }
     } catch (e) {
+      failed = true;
       this.note(`values from SAP GUI not read: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       this.path = path;
@@ -410,6 +415,7 @@ export class ClassicState {
       this.named = undefined;
       this.unlook();
     }
+    this.sentComplete = !failed && !budget.short;
     return sent;
   }
 

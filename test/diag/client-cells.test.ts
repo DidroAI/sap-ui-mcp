@@ -5,7 +5,8 @@
  * cells: the table holds what SAP GUI sent, and the driver can tell "SAP GUI did not have it" from "SAP
  * did not take it".
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { Budget } from "../../src/diag/budget.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
 import { areaLevel, areaName, END, idItem, message, RESET, screenHead, tableControl } from "./build.js";
 
@@ -31,6 +32,7 @@ describe("table cells in SAP GUI's request", () => {
     const t = d.screen()?.windows[0]?.tables[0];
     expect(t?.rows[0]?.cells[0]?.text).toBe("476000");
     expect(t?.rows[1]?.cells[0]?.text).toBe("113100");
+    expect(d.sentRead(0)).toBe(true);
     expect(d.sentCells(0)).toEqual([
       { table: "TABLE", index: 0, column: 0, text: "476000" },
       { table: "TABLE", index: 0, column: 1, text: "" },
@@ -64,5 +66,21 @@ describe("table cells in SAP GUI's request", () => {
     expect(two.screen()?.windows[0]?.tables.length).toBe(2);
     two.push(0, message([RESET, areaLevel(5, 15, 1, 90, 6), cells([1, 1, "1"])], { info: 0 }));
     expect(two.sentCells(0)).toEqual([{ table: "", index: 0, column: 0, text: "1" }]);
+  });
+  test("a request not read whole (the budget spent) is not said read: none of its cells is said missing", () => {
+    const d = new DiagDecoder();
+    d.push(1, screen());
+    const spy = spyOn(Budget.prototype, "take").mockImplementation(function (this: Budget) {
+      this.short = true;
+      return false;
+    });
+    try {
+      d.push(0, message([RESET, areaLevel(5, 11, 1, 90, 6), cells([1, 1, "476000    "])], { info: 0 }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(d.sentRead(0)).toBe(false);
+    d.push(0, message([RESET, areaLevel(5, 11, 1, 90, 6), cells([1, 1, "476000    "])], { info: 0 }));
+    expect(d.sentRead(0)).toBe(true);
   });
 });

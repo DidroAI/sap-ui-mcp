@@ -67,6 +67,7 @@ function connection() {
     screen: (mode: number) => (synthetic && synthetic.mode === mode ? synthetic : real.screen(mode)),
     screens: () => (synthetic ? new Map([[synthetic.mode, synthetic]]) : real.screens()),
     sentCells: (mode: number) => (synthetic ? [] : real.sentCells(mode)),
+    sentRead: (mode: number) => !synthetic && real.sentRead(mode),
   };
   const c = { n: 0, target: { host: "sap.test", service: "3200" }, decoder, open: true, traffic: new Traffic(), steps: new Map<number, number>(), typed: new Map(), messages: new Map<number, { step: number; line: string }[]>() };
   const onScreen = (screen: DiagScreen, mode: number) => {
