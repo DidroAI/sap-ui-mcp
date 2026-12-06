@@ -19,7 +19,7 @@ import { screenshotTab, within } from "../browser/tab.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { startGuiTcodes } from "../core/guard.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiTransactionInFrame } from "../webgui/index.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { assessAction, intentOf, keyOf } from "./risk.js";
@@ -465,8 +465,22 @@ export class FioriDriver implements Driver {
       // One control of a Web Dynpro app in the launchpad: read there, with its rows scrolled to.
       if (parts.length === 1)
         for (const f of wd) if (await webdynproHas(f, options.id)) return (await webdynproLookInFrame(f, { id: options.id, ...(options.rows ? { rows: options.rows } : {}) })) ?? "";
+      // One control of a Web GUI app in the launchpad: read by the Web GUI reader, as in a Web GUI tab (rows scrolled to,
+      // columns, the menu bar). Bench 2026-12-07: 16 "No control" answers on grids and table controls in the frame.
+      if (parts.length === 1 && wf.length) {
+        let miss: unknown;
+        for (const f of wf) {
+          try {
+            return await webguiView(webguiSessionOf(f), options);
+          } catch (e) {
+            if (!(e instanceof ActionError) || !/^No control /.test(e.message)) throw e;
+            miss ??= e;
+          }
+        }
+        throw miss;
+      }
       // One control: its lines only, also the part of it below the fold.
-      if (parts.length === 1) throw new ActionError(`No control "${options.id}" on this Fiori screen (a control of a Web GUI app inside the launchpad is read with the whole screen). Take the id from sap_look: the text after # in the compact view.`);
+      if (parts.length === 1) throw new ActionError(`No control "${options.id}" on this Fiori screen. Take the id from sap_look: the text after # in the compact view.`);
       return parts.join("\n");
     }
     if (!ui5.length) {
