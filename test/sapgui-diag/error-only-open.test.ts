@@ -67,11 +67,40 @@ describe("the only field open after an error is typed where the cursor is", () =
     expect(r).toContain("read-only");
     expect(sent(f)).toEqual([]);
   });
-  test("after an input in this step the cursor may have moved: clicked as before", async () => {
+  test("after an input in this step the cursor may have moved: not typed at the cursor (and no wheel into the table)", async () => {
     const f = fakeDriver(withError(taxes([0])));
     await f.d.act({ do: "focus", id: "ZTAX-CLASS[0]" });
     const n = sent(f).length;
+    const r = await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" }).then(String, (e: Error) => e.message);
+    expect(r).toContain("The cursor is in table TC_TAX now");
+    expect(sent(f).slice(n)).not.toContain("type");
+  });
+});
+
+describe("with the keyboard focus in a table of a subscreen that scrolls on its own, no wheel there", () => {
+  // MD-01, 2026-12-06: a tax row typed, then the next row's set turned the wheel to bring it on show: SAP GUI scrolled
+  // the table the focus was in, which sent the screen to SAP; the row "took no text" and SAP answered with the error.
+  test("a second cell of the table in the same step is refused before any input; after SAP's screen it goes", async () => {
+    const f = fakeDriver(screen([taxes([0, 1, 2])]));
     await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
-    expect(sent(f).slice(n)).toContain("set");
+    const n = sent(f).length;
+    const r = await f.d.act({ do: "set", id: "ZTAX-CLASS[1]", value: "1" }).then(String, (e: Error) => e.message);
+    expect(r).toContain("The cursor is in table TC_TAX now");
+    expect(r).toContain('Send Enter ({"do":"key","key":0}) first');
+    expect(sent(f).length).toBe(n);
+  });
+  test("a field of the same area after a cell: refused too (the wheel would go to the table)", async () => {
+    const w = taxes([0], { elements: [field({ name: "ZHEAD-GROUP", row: 17, col: 21, input: true })] });
+    const f = fakeDriver(screen([w]));
+    await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
+    const r = await f.d.act({ do: "set", id: "ZHEAD-GROUP", value: "02" }).then(String, (e: Error) => e.message);
+    expect(r).toContain("The cursor is in table TC_TAX now");
+  });
+  test("a field of the area before any cell: the wheel as before", async () => {
+    const w = taxes([0], { elements: [field({ name: "ZHEAD-GROUP", row: 17, col: 21, input: true })] });
+    const f = fakeDriver(screen([w]));
+    await f.d.act({ do: "set", id: "ZHEAD-GROUP", value: "02" });
+    await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
+    expect(sent(f).filter((x) => x === "set").length).toBe(2);
   });
 });

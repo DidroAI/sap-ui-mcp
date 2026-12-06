@@ -39,7 +39,7 @@ import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } fro
 import type { Transport } from "../sapgui/facts.js";
 import { tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
-import { type ComboEntry, type ComboHow, type Geometry, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
+import { type ComboEntry, type ComboHow, type Geometry, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, sameArea, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { Hop, Tap } from "./router.js";
@@ -1762,7 +1762,15 @@ export class DiagDriver implements Driver {
       const moved = this.wheeled && this.wheeled.step === step0 && this.wheeled.mode === this.mode ? this.wheeled.areas : [];
       const refusal = movedAreaRefusal(moved, spot, plan, t?.what ?? String(action.id ?? "it"));
       if (refusal) throw new ActionError(refusal);
+      // The keyboard focus in a table of a subscreen that scrolls on its own (a cell clicked or typed into in this step):
+      // SAP GUI turns the wheel to that table, not to the subscreen, and scrolling it sends the screen to SAP (MD-01,
+      // 2026-12-06: the next tax row "took no text" each run, and SAP got the screen with the error). Refused.
+      const inTable = this.focusTable && this.focusTable.step === step0 && this.focusTable.mode === this.mode ? this.focusTable : undefined;
+      if (inTable && plan.steps.some((x) => x.do === "wheel") && spot?.scroll && sameArea(spot.scroll, inTable.area))
+        throw new ActionError(`The cursor is in table ${inTable.table} now (in a part of the screen that scrolls on its own), so the mouse wheel that brings ${t?.what ?? "it"} on show would scroll that table and send the screen to SAP: nothing was done. Send Enter ({"do":"key","key":0}) first, then set it.`);
       if (spot?.scroll && plan.steps.some((x) => x.do === "wheel")) this.wheeled = { step: step0, mode: this.mode, areas: [...moved, spot.scroll] };
+      // A cell of such a table clicked or typed into: the focus is in the table until SAP's next screen.
+      if (t?.kind === "cell" && spot?.scroll && /^(set|focus|click|check|combo|f4)$/.test(action.do) && plan.steps.length) this.focusTable = { step: step0, mode: this.mode, table: t.table, area: spot.scroll };
     }
     const before = this.conn.steps.get(this.mode) ?? 0;
     if (plan.sideways || plan.tabbed) {
@@ -1807,6 +1815,9 @@ export class DiagDriver implements Driver {
   private inputSince(step: number): boolean {
     return !!this.lastInput && this.lastInput.mode === this.mode && this.lastInput.step === step;
   }
+
+  /** A table of a subscreen that scrolls on its own whose cell has the keyboard focus since an action of this step. */
+  private focusTable: { step: number; mode: number; table: string; area: DiagElementScroll } | undefined;
 
   /** The scroll areas the wheel moved in this step (set, combo, click in a subscreen that scrolls on its own): known again with SAP's next screen. */
   private wheeled: { step: number; mode: number; areas: DiagElementScroll[] } | undefined;
