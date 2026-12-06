@@ -225,6 +225,15 @@ export function editorLines(block: string, full: string, from: number, to: numbe
 }
 const idOfLine = (l: string) => l.split("  ", 1)[0] ?? "";
 
+/** Waits, 3 s at most, until grid `sid` draws row `row` (as the view numbers it). */
+async function rowDrawn(session: WebGuiSession, sid: string, row: number): Promise<void> {
+  const drawn = new RegExp(`^ {2}row ${row}\\b`, "m");
+  for (let i = 0; i < 12; i++) {
+    if (drawn.test(controlBlock(await look(session), sid) ?? "")) return;
+    await session.page.waitForTimeout(250);
+  }
+}
+
 /** The screen, or one control of it, as the tools show it. */
 export async function view(session: WebGuiSession, options: LookOptions): Promise<string> {
   if (!options.id) {
@@ -243,6 +252,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     if (!before) throw noControlLook(options.id);
     // A text editor holds all its lines in the page: they are read from the view, numbered from 1.
     if (kindIn(full, sid) === "text-editor") return editorLines(before, full, options.rows.from, options.rows.to);
+    const grid = kindIn(full, sid) === "grid";
     // Columns asked for by name that are scrolled out sideways: brought into view first (they stay there).
     if (options.cols?.length && kindIn(full, sid) === "table") await columnsIntoView(session, full, sid, options.cols);
     return readRows(
@@ -251,6 +261,9 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
           const sc = await scrollTo(session, sid, row);
           // The rows SAP shows are read only where the page shows them (shortTables): the row is brought there.
           await tableIntoView(session, sid, typeof sc === "string" ? row : row - sc.first);
+          // A grid draws the rows it scrolled to a moment after the scroll's request: read before, a long
+          // read ended short with no word of the rest (ME2N, rows 22 to 74 read as 22 to 65, bench 2026-12-05).
+          if (grid && typeof sc !== "string") await rowDrawn(session, sid, Math.min(row, sc.total - 1));
         },
         block: async () => {
           const screen = await look(session);

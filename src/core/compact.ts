@@ -132,6 +132,20 @@ function exactStub(line: string, id: string): string {
   return calls.length ? `  ... ${count} more rows (shown: ${a} to ${b}): ${calls.join(" or ")} reads them${after > 200 ? " (200 at a time)" : ""}` : line;
 }
 
+/**
+ * A list's line from its reader ("54 rows (visible 25, below 5 title rows; scroll for the others)") with the
+ * exact call that reads the rows it does not show in place of "scroll": agents scrolled a page and looked,
+ * twice, where one read does it (ME2L, bench 2026-12-05). Only where the rows are numbered in the whole list.
+ */
+function listRest(text: string, id: string, fixed: number | undefined, first: number): string {
+  const total = Number(/^(\d+) rows \(visible (\d+)/.exec(text)?.[1] ?? NaN);
+  const visible = Number(/^\d+ rows \(visible (\d+)/.exec(text)?.[1] ?? NaN);
+  if (fixed === undefined || Number.isNaN(total) || Number.isNaN(visible) || !text.includes("; scroll for the others)")) return text;
+  const last = Math.min(total, first + visible) - 1;
+  const calls = [...(first > 0 ? [lookCall(id, 0, first - 1)] : []), ...(last < total - 1 ? [lookCall(id, last + 1, total - 1)] : [])];
+  return calls.length ? text.replace("; scroll for the others)", `; the others: ${calls.join(" or ")})`) : text;
+}
+
 /** Is this line of the screen behind a popup worth keeping? */
 function keepBehind(l: string): boolean {
   if (/\bsbar\b|  status  /.test(l)) return true;
@@ -853,7 +867,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
           : scrolls && !opt.screenRows
             ? `rows here are screen rows, as cell ids count them: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]. "rows" and scroll count the list's lines from 0, below its title rows: sap_look with id "${h}" and rows numbers each line`
             : `cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`;
-      return [`${h}  list  ${x.list.text || `${x.list.lines.size} rows`}  (${ids})`];
+      return [`${h}  list  ${listRest(x.list.text, h, fixed, first) || `${x.list.lines.size} rows`}  (${ids})`];
     }
     const cells = x.list.lines.get(x.r) ?? [];
     // A line whose cells are in some of the shared columns is written without braces too, an empty cell where a
