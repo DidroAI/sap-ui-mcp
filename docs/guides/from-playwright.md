@@ -52,7 +52,7 @@ mean the same thing.
 
 | `playwright.config.ts` | `sap.config.ts` |
 | --- | --- |
-| `testDir`, `testMatch`, `timeout`, `retries`, `outputDir` | the same. `testMatch` defaults to `**/*.sap.{ts,js,mjs}`, `outputDir` to `sap-results` |
+| `testDir`, `testMatch`, `timeout`, `retries`, `outputDir` | the same. `testMatch` defaults to `**/*.sap.{ts,js,mjs}`, `outputDir` to `sap-results`. A run that may have written to SAP is not retried |
 | `expect: { timeout }` | `expectTimeout` (default 5000 ms) |
 | `reporter` | the same: `list`, `junit`, `json`, `html` |
 | `projects: [{ name, use }]` | the same. A project picks a surface or a system, not a browser |

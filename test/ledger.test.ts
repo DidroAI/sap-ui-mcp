@@ -288,6 +288,12 @@ describe("settings and reading", () => {
     await expect(ledgerCommand(["--day", "yesterday"], {}, () => {})).rejects.toThrow("--day takes a date as YYYY-MM-DD");
   });
 
+  test("ledgerLine says the row (and column) of a table cell", () => {
+    const base = { at: `${DAY}T10:00:00.000Z`, via: "mcp" as const, outcome: "ran" as const, session: "s", surface: "sapgui", system: "ABA", client: "800", transaction: "VA01" };
+    expect(ledgerLine({ ...base, action: { do: "set", id: "ctxtRV45A-MABNR", row: 0, value: "M-17" } })).toContain('set ctxtRV45A-MABNR row 0 "M-17"');
+    expect(ledgerLine({ ...base, action: { do: "set", id: "grid", row: 3, col: "MATNR", value: "M-18" } })).toContain('set grid row 3 col MATNR "M-18"');
+    expect(ledgerLine({ ...base, action: { do: "set", id: "ctxtVBAK-AUART", value: "OR" } })).toContain('set ctxtVBAK-AUART "OR"');
+  });
   test("ledgerLine shows a status bar after an action that ran", () => {
     const line = ledgerLine({ at: `${DAY}T10:00:00.000Z`, via: "sdk", outcome: "ran", session: "s", surface: "sapgui", system: "DEV", client: "100", transaction: "VA01", action: { do: "key", key: 11 }, risk: "commit", status: { type: "S", text: "Standard Order 12345 has been saved" } });
     expect(line).toBe(`${DAY} 10:00:00  ran      DEV/100 VA01  key 11 (may write)  → S: Standard Order 12345 has been saved  · sdk`);

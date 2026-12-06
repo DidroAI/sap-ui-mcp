@@ -39,6 +39,8 @@ export interface Attempt {
   drift?: DriftInfo;
   /** What the lock said about this run, when one was used. */
   lock?: LockReport;
+  /** Why this run must not be run again, when it failed: it sent an action that may write, or timed out while SAP had one. */
+  noRetry?: string;
 }
 
 /** The lock's part of a test result. */
@@ -333,8 +335,12 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   let error: unknown;
   let skipped = false;
   let timedOut = false;
+  // The session, once connected: what it sent decides whether a failed run may run again (runOne).
+  let session: Sap | undefined;
+  let inFlightAtTimeout: string | undefined;
   const body = (async () => {
     const sap = await sapP;
+    if (sap !== NO_SAP) session = sap;
     for (const s of suites) for (const h of s.beforeEach) await h({ sap, info, input, output });
     await p.test.fn({ sap, info, input, output });
   })();
@@ -345,7 +351,10 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
     if (isSkip(e)) skipped = true;
     else error = e;
     timedOut = e instanceof TimeoutSignal;
-    if (e instanceof TimeoutSignal) locking.onTimeout?.(e.message);
+    if (e instanceof TimeoutSignal) {
+      inFlightAtTimeout = session?.inFlight;
+      locking.onTimeout?.(e.message);
+    }
   }
   // Teardown gets a time of its own, as long as the test's.
   const down = new Deadline(deadline.ms);
@@ -393,7 +402,11 @@ async function attempt(p: Planned, retry: number, slugDir: string, config: Resol
   const ms = Date.now() - t0;
   const status = error ? "failed" : skipped ? "skipped" : "passed";
   const drift = driftOf(error);
-  return { status, ms, ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
+  // Read after the afterEach hooks, which may have written too.
+  const wrote = session?.mayHaveWritten;
+  const noRetry =
+    status !== "failed" ? undefined : wrote ? `it sent ${wrote}, which may have written to SAP; a retry could save it twice` : inFlightAtTimeout ? `it timed out while SAP was still working on ${inFlightAtTimeout}, which may still finish` : undefined;
+  return { status, ms, ...(noRetry ? { noRetry } : {}), ...(status === "passed" && outputs.size ? { outputs: Object.fromEntries(outputs) } : {}), ...(error ? { error: errorOf(error) } : {}), ...(trace ? { trace } : {}), ...(drift ? { drift } : {}), ...(lock ? { lock } : {}) };
 }
 
 /** Runs one planned test with its retries. */
@@ -410,6 +423,11 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
     const a = await attempt(p, retry, slugDir, config, surfaces, clamp, locking, inputs);
     attempts.push(a);
     if (a.status !== "failed") break;
+    // A run that may have written is not run again: a second VA01 would post a second order.
+    if (a.noRetry && retry < retries) {
+      if (a.error) a.error = { ...a.error, message: `${a.error.message}\nNot retried: ${a.noRetry}.` };
+      break;
+    }
   }
   const last = attempts[attempts.length - 1] as Attempt;
   const status: Status = last.status === "failed" ? "failed" : last.status === "passed" && attempts.length > 1 ? "flaky" : last.status;
