@@ -42,8 +42,12 @@ export interface LibraryEntry {
   surface?: string;
   transactions: string[];
   steps?: number;
-  /** "wrote": a step left evidence of a write; "may write": a step rated commit, or a call that may save. */
-  writes?: "wrote" | "may write" | undefined;
+  /**
+   * "wrote": a step left evidence of a write; "may write": a step rated commit, or a call that may save;
+   * "unknown": a workflow with no such call found, as code can save in ways a read of it does not see.
+   * Unset: a recording with no step that writes.
+   */
+  writes?: "wrote" | "may write" | "unknown" | undefined;
   incomplete?: boolean;
   description?: string;
   last?: { status: string; at: string; system?: string; steps?: { passed: number; total: number }; lastPass?: string };
@@ -104,7 +108,8 @@ async function workflowEntry(file: string, src: string, mtime: Date): Promise<Li
     actor: "unknown",
     at: mtime.toISOString(),
     transactions: [...new Set(Array.from(src.matchAll(/\.okcode\(\s*["'`]\/[no]?([A-Za-z0-9_]+)["'`]/g), (m) => (m[1] ?? "").toUpperCase()))],
-    ...(commitCalls(src).length ? { writes: "may write" as const } : {}),
+    // Code is never "reads only": a press of a popup's Yes (btnSPOP-OPTION1) saves, and a read of the code does not see it.
+    writes: commitCalls(src).length ? ("may write" as const) : ("unknown" as const),
     ...(description ? { description } : {}),
     ...(r ? { last: { status: r.latest.status, at: r.latest.at, ...(r.latest.status !== "passed" && r.lastPass ? { lastPass: r.lastPass.at } : {}) } } : {}),
   };
@@ -153,24 +158,35 @@ export async function scanLibrary(dir: string, state: string, traces?: string): 
 
 /**
  * A path as one shell word: as it is when nothing in it needs quoting, else
- * quoted so that the shell runs nothing from it. On Windows: in double
- * quotes when that is safe in both PowerShell and cmd (no `$`, backtick,
- * double quote or `%` in it), else as a PowerShell literal in single quotes,
- * which runs nothing in PowerShell and fails harmlessly in cmd.
+ * quoted so that the shell runs nothing from it; undefined when it cannot be.
+ *
+ * On Windows the word must be safe in both cmd and PowerShell, as the page
+ * cannot know where it is pasted. In double quotes when neither runs
+ * anything there: no `%` (cmd expands %VAR% even in quotes), no `$`,
+ * backtick or double quote (PowerShell). Else in single quotes, a literal in
+ * PowerShell; cmd does not take ' as a quote, so only when nothing in the
+ * path is special to cmd: no & | < > ^ % or double quote. Else undefined.
  */
-export function shellArg(s: string, platform: NodeJS.Platform = process.platform): string {
+export function shellArg(s: string, platform: NodeJS.Platform = process.platform): string | undefined {
   if (platform === "win32") {
+    if (/[\x00-\x1f\x7f]/.test(s)) return undefined;
     if (/^[A-Za-z0-9_.:\\/-]+$/.test(s)) return s;
     // PowerShell also takes the typographic quotes as quotes.
     if (!/[$`%"“”„]/.test(s)) return `"${s}"`;
-    return `'${s.replace(/['‘’‚‛]/g, "$&$&")}'`;
+    if (!/[&|<>^%"]/.test(s)) return `'${s.replace(/['‘’‚‛]/g, "$&$&")}'`;
+    return undefined;
   }
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** The commands shown for an entry: how to run it, and (a recording) how to export it. */
-export function commandsOf(e: LibraryEntry, platform: NodeJS.Platform = process.platform): { run: string; exports: string[] } {
+/** Why an entry shows no command: its path cannot be quoted safely for both cmd and PowerShell. */
+export const NO_COMMAND =
+  "No command shown: cmd or PowerShell could run part of this path as a command (it has a %, or one of & | < > ^ with a $ or backtick). Rename the file or its folder to get one.";
+
+/** The commands shown for an entry: how to run it, and (a recording) how to export it; none when its path cannot be quoted safely. */
+export function commandsOf(e: LibraryEntry, platform: NodeJS.Platform = process.platform): { run: string; exports: string[] } | undefined {
   const f = shellArg(e.file, platform);
+  if (f === undefined) return undefined;
   if (e.kind === "workflow") return { run: `sap-ui-automation test ${f}`, exports: [] };
   return { run: `sap-ui-automation replay ${f}`, exports: TARGET_NAMES.map((t) => `sap-ui-automation export ${f} --to ${t}`) };
 }
@@ -214,15 +230,22 @@ function entryHtml(e: LibraryEntry, linkDir: string, platform: NodeJS.Platform):
     e.surface ? `<span>${esc(e.surface)}</span>` : "",
     e.steps !== undefined ? `<span>${e.steps} step${e.steps === 1 ? "" : "s"}</span>` : "",
   ].filter(Boolean);
-  const by = e.actor === "unknown" ? "made by: unknown" : `made by a ${e.actor}`;
-  const writes = e.writes ? `<span class="badge b-write" title="${e.writes === "wrote" ? "a step wrote to SAP when recorded" : "a step may write to SAP"}">${e.writes === "wrote" ? "wrote" : "may write"}</span>` : `<span class="badge">reads only</span>`;
+  // Who did the steps, not who started the recording: you or the agent can start either kind.
+  const by = e.actor === "unknown" ? "made by: unknown" : e.actor === "agent" ? "made by an agent" : "made by a person";
+  const writes =
+    e.writes === "unknown"
+      ? `<span class="badge" title="the code may save in ways the page cannot see: run it with SAP_WRITE=off first">writes: unknown</span>`
+      : e.writes
+        ? `<span class="badge b-write" title="${e.writes === "wrote" ? "a step wrote to SAP when recorded" : "a step may write to SAP"}">${e.writes === "wrote" ? "wrote" : "may write"}</span>`
+        : `<span class="badge">reads only</span>`;
+  const red = e.writes === "wrote" || e.writes === "may write";
   const c = commandsOf(e, platform);
   const trace = e.trace ? `<a href="${esc(`${linkDir}/${e.trace}`)}">Trace page</a>` : "";
-  return `<section class="entry${e.writes ? " writes" : ""}">
+  return `<section class="entry${red ? " writes" : ""}">
 <h2>${esc(e.name)} <span class="badge">${e.kind}</span> <span class="badge">${by}</span> ${writes}${e.incomplete ? ' <span class="badge">incomplete</span>' : ""}</h2>
 ${e.description ? `<div>${esc(e.description)}</div>` : ""}<div class="meta">${meta.join("")}</div>
 ${lastHtml(e)}${trace}
-${cmd(c.run)}${c.exports.length ? `<details><summary>Export</summary>${c.exports.map(cmd).join("")}</details>` : ""}
+${c ? `${cmd(c.run)}${c.exports.length ? `<details><summary>Export</summary>${c.exports.map(cmd).join("")}</details>` : ""}` : `<div class="err">${esc(NO_COMMAND)}</div>`}
 <div class="dim"><code>${esc(e.file)}</code></div>
 </section>`;
 }
@@ -238,7 +261,7 @@ export function renderLibraryHtml(entries: LibraryEntry[], o: { dir: string; at:
 <title>SAP recordings and workflows</title><style>${CSS}</style></head><body>
 <h1>Recordings and workflows</h1>
 <div class="dim"><code>${esc(o.dir)}</code>: ${recordings} recording${recordings === 1 ? "" : "s"}, ${workflows} workflow${workflows === 1 ? "" : "s"}. Written ${esc(o.at.toISOString())}; run <code>sap-ui-automation library</code> again to update it.</div>
-${entries.length ? `<input type="search" id="q" placeholder="Filter: name, system, transaction, person, agent ..." aria-label="filter">\n${entries.map((e) => entryHtml(e, o.linkDir, platform)).join("\n")}` : `<p>No recordings or workflows here yet. Record one with <code>sap-ui-automation record start --person</code> or <code>sap_record</code>, or set SAP_RECORD_DIR.</p>`}
+${entries.length ? `<input type="search" id="q" placeholder="Filter: name, system, transaction, person, agent ..." aria-label="filter">\n${entries.map((e) => entryHtml(e, o.linkDir, platform)).join("\n")}` : `<p>No recordings or workflows here yet. You or the agent can start a recording: <code>sap-ui-automation record start --person</code>, or <code>sap_record</code> from the agent. Or set SAP_RECORD_DIR.</p>`}
 <script>${JS}</script></body></html>
 `;
 }
