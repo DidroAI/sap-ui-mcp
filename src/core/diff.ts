@@ -195,8 +195,12 @@ const GONE = "\u0000";
 export interface ViewDiff {
   /** The diff as text, with its header line. */
   text: string;
-  /** Lines of the diff that are changes. */
+  /** Lines of the new view that are new or changed. */
   changed: number;
+  /** Lines of the old view that are gone. */
+  gone?: number;
+  /** Lines of the new view. */
+  total?: number;
 }
 
 /**
@@ -215,7 +219,10 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
   if (prev === next) return { text: `NO CHANGE${on}${back} (${total} lines, exactly as ${names ? "you saw them before it" : "in your last view"}).`, changed: 0 };
   const before = new Map(blocks(prev).map((b) => [b.key, b]));
   const out: string[] = [];
+  // Lines of the new view that are new or changed, and lines of the old one that are gone: counted apart, "of" the
+  // new view's lines (bench 2026-12-07: "CHANGED 48 of 45 lines" counted the gone lines too).
   let changed = 0;
+  let gone = 0;
   const seen = new Set<string>();
   // Fields whose only change is that they closed for input, or opened again (see foldFlips).
   const closed: Flip[] = [];
@@ -255,25 +262,25 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
       rowLines.push(`${was === undefined ? "+" : "~"} ${r}`);
       rowChanges++;
     }
-    const gone = old.rows.filter((r) => !newKeys.has(rowKey(r)));
-    rowChanges += gone.length;
-    if (rowChanges * 2 > Math.max(b.rows.length, 1) + 1) {
+    const goneRows = old.rows.filter((r) => !newKeys.has(rowKey(r)));
+    if ((rowChanges + goneRows.length) * 2 > Math.max(b.rows.length, 1) + 1) {
       // Most rows changed (a scroll, a new list): the control as it is now.
       out.push(`~ ${changedHead(old.head, b.head, o)}`, ...b.rows.map((r) => `  ${r}`));
       changed += 1 + b.rows.length;
       continue;
     }
-    out.push(headChanged ? `~ ${changedHead(old.head, b.head, o)}` : `= ${contextHead(b.head, o)}`, ...rowLines, ...gone.map((r) => `- ${r}`));
+    out.push(headChanged ? `~ ${changedHead(old.head, b.head, o)}` : `= ${contextHead(b.head, o)}`, ...rowLines, ...goneRows.map((r) => `- ${r}`));
     changed += rowChanges + (headChanged ? 1 : 0);
+    gone += goneRows.length;
   }
   for (const [k, b] of before)
     if (!seen.has(k)) {
       out.push(`- ${b.head}`);
-      changed += 1 + b.rows.length;
+      gone += 1 + b.rows.length;
     }
   let lines = foldFlips(foldFlips(out, closed, "closed for input (read-only now), values as before"), opened, "open for input again (edit), values as before").filter((l) => l !== GONE);
   if (isFioriView(next)) lines = foldGone(lines);
-  return { text: [`CHANGED ${changed} of ${total} lines${on}${back} (${from}same screen; every other line is unchanged):`, ...lines].join("\n"), changed };
+  return { text: [`CHANGED ${changed} of ${total} lines${gone ? ` (${gone} gone)` : ""}${on}${back} (${from}same screen; every other line is unchanged):`, ...lines].join("\n"), changed, gone, total };
 }
 
 /** From this many lines on, the lines of a Fiori view that are gone share one line of the diff. */

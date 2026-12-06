@@ -168,13 +168,23 @@ export class Views {
         const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true });
         // Weighed against the whole view, before its hints (shortening it must not turn a short diff into a
         // whole view), and shorter than the view that would go out instead.
-        if (d.text.length <= complete.length * WORTH_IT && d.text.length < view.length) {
+        // A Fiori page where most lines changed (a section tab, a scroll): the page whole, not a diff longer to read
+        // than the page (bench 2026-12-07: 0.42 looks a run followed a diff).
+        const most = isFioriView(view) && d.total !== undefined && d.changed * 2 > d.total;
+        if (!most && d.text.length <= complete.length * WORTH_IT && d.text.length < view.length) {
           answer = d.text;
           carried = prev.full === true;
         }
         break;
       }
-      if (answer === view) answer = fioriPopupFirst(view);
+      if (answer === view) {
+        // The launchpad's shell bar, as the agent was given it on the view before: said once (3.6% of what Fiori
+        // answers held, bench 2026-12-07). The diff compares the line as read (chromeOf, diagWhole).
+        const shell = view.split("\n").find((l) => l.startsWith("SHELL "));
+        const last = kept[kept.length - 1];
+        if (this.shorten && shell && last && last.complete.split("\n").includes(shell)) view = view.replace(shell, SHELL_AS_BEFORE);
+        answer = fioriPopupFirst(view);
+      }
     }
     // The hints this view's run counted as given did not go out: they start over.
     if (carried) this.hints.delete(session);
@@ -251,7 +261,11 @@ export interface HintMemory {
  * `kind` keys it; `head` is what the line keeps when its rest is "as listed
  * before".
  */
+/** A Fiori view's shell bar line, when it is as on the view before. */
+const SHELL_AS_BEFORE = "SHELL as before";
+
 function chromeOf(line: string): { kind: string; head: string } | undefined {
+  if (line.startsWith("SHELL ")) return { kind: "SHELL", head: "SHELL " };
   const compact = /^(?:wnd\[\d+\]\/)?(mbar {2}menubar|tbar\[0\] {2}toolbar|keys {2}keys) {2}/.exec(line);
   if (compact) return { kind: compact[1] as string, head: compact[0] };
   const kind = /^(menu|keys|toolbar|greyed out)(?=: | \(SAP does not offer)/.exec(line)?.[1];
