@@ -23,7 +23,7 @@ import { codeOf, draftTest, literal, templateSafe } from "../../sdk/code.js";
 import type { Capture, Check, SapTest, Step } from "../format.js";
 import { inputsOf } from "../format.js";
 import { exportTidy } from "./sap-ts-tidy.js";
-import { oneLine } from "./words.js";
+import { envName, oneLine, refuseUnmapped } from "./words.js";
 
 const q = literal;
 export const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -156,6 +156,13 @@ function actionLines(s: Step, refs: Refs): string[] {
   return [`// a popup that only informs${s.on.title ? ` ("${oneLine(s.on.title)}")` : ""}: SAP may not show it again`, `if (${there}) ${line}`];
 }
 
+/** A variable's value in `const vars`: the recorded one, or a secret from the environment (never in the recording). */
+export const varValue = (k: string, v: { value: string; secret?: boolean | undefined }) => (v.secret ? `process.env.${envName(k)} ?? ""` : q(v.value));
+
+/** The lines that stop the test when a secret was not given: it would type "" in its place. */
+export const secretChecks = (vars: [string, { secret?: boolean | undefined }][]) =>
+  vars.filter(([, v]) => v.secret).map(([k]) => `if (!vars.${k}) throw new Error(${q(`Set ${envName(k)}: the recording never keeps a secret.`)});`);
+
 /** Text as `//` lines: one per line of the text, broken where a parser would break it. */
 export const comment = (text: string) => text.split(/\r\n|[\r\n\u2028\u2029]/).map((l) => `// ${oneLine(l)}`.trimEnd());
 
@@ -168,6 +175,7 @@ export interface SapTsOptions {
 
 /** The recording as a `*.sap.ts` test. */
 export function exportSapTs(test: SapTest, options: SapTsOptions = {}): string {
+  refuseUnmapped(test);
   if (options.tidy) return exportTidy(test, options).text;
   const inputs = new Set(inputsOf(test));
   const times = new Map<string, number>();
@@ -179,7 +187,7 @@ export function exportSapTs(test: SapTest, options: SapTsOptions = {}): string {
   for (const [k] of kept) refs.set(k, `vars.${k}`);
 
   const lines: string[] = [];
-  if (kept.length) lines.push("const vars = {", ...kept.flatMap(([k, v]) => [...(v.description ? comment(v.description).map((l) => `  ${l}`) : []), `  ${k}: ${q(v.value)},`]), "};");
+  if (kept.length) lines.push("const vars = {", ...kept.flatMap(([k, v]) => [...(v.description ? comment(v.description).map((l) => `  ${l}`) : []), `  ${k}: ${varValue(k, v)},`]), "};", ...secretChecks(kept));
   // A replay opens the start transaction fresh when the recording does not begin with an okcode: so does the test.
   const first = test.steps[0]?.action;
   const t = test.start.transaction;

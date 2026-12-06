@@ -515,7 +515,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const lane = await laneOf(ref);
     return queue.run(lane, label, async (turn) => withTurn(await f(lane, turn.holdUntil), turn), options);
   }
-  /** Only reads: a person recording goes on recording what the person does meanwhile (webgui/observe.ts). */
+  /**
+   * Only reads, sending SAP nothing: a person recording goes on recording what the person does meanwhile
+   * (webgui/observe.ts). Never a call that may send SAP a request, such as a look that scrolls a table.
+   */
   const READS = { reads: true };
 
   server.registerTool(
@@ -676,7 +679,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       _meta: ALWAYS_LOAD,
     },
     ({ session: raw, full, diff, id, rows, cols }) =>
-      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols), READS)).then(removedNotice),
+      // A look at one control may scroll it (Web GUI sends SAP a request): that is the server acting, not a read.
+      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols), id ? {} : READS)).then(removedNotice),
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined): Promise<CallToolResult> {

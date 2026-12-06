@@ -29,8 +29,14 @@ change the tools or the view format.
   nothing to the page. Values SAP filled in on a transaction's first screen
   become `set` steps marked `prefilled`. A password, or a field whose name
   looks secret, becomes a variable with no value that a replay asks for
-  (in an agent's recording too); a replay shows its value as `***`. A step the server cannot map yet is kept
-  as `unmapped`, and a replay stops there. The ledger lists the steps with
+  (in an agent's recording too); where SAP repeats it (status bar, trace
+  screen) the file has `***`, and a replay shows its value as `***`
+  (3 characters or longer in other text, as the ledger) while each file of
+  a multi-file replay gets the real value. Exports read a secret from
+  `SAP_VAR_<NAME>` and stop without it. A step the server cannot map yet is kept
+  as `unmapped`: a replay stops there and an export refuses the recording.
+  You or the agent can start and stop the recording. A `sap_look` at one
+  control (it may scroll) counts as the agent acting, not as the person. The ledger lists the steps with
   `via: "person"`. The CLI's daemon does
   not stop on idle while a recording runs; a server that ends mid-recording
   marks the file `incomplete`. Agent recordings now say `actor: "agent"`.

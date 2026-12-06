@@ -112,11 +112,39 @@ function rowControls(row: number, text: string, window: string, scrolled: boolea
   return out;
 }
 
+/** `Save (Ctrl+S)`: the whole text, the text before the last ` (...)`, and what that holds. */
+function lastParen(t: string): [string, string, string] | undefined {
+  if (!t.endsWith(")")) return undefined;
+  const i = t.lastIndexOf(" (");
+  if (i < 0) return undefined;
+  const inner = t.slice(i + 2, -1);
+  return /[()]/.test(inner) ? undefined : [t, t.slice(0, i), inner];
+}
+
+/** `Name (selected)  {id}` (gap "  ") or `Name (selected) {id}` (gap " ") → [name, selected, id]. */
+function namedId(t: string, gap: string): [string, boolean, string] | undefined {
+  if (!t.endsWith("}")) return undefined;
+  const k = t.indexOf(`${gap}{`);
+  if (k < 0 || k + gap.length + 1 > t.length - 1) return undefined;
+  const name = t.slice(0, k);
+  const selected = name.endsWith(" (selected)");
+  return [selected ? name.slice(0, -" (selected)".length) : name, selected, t.slice(k + gap.length + 1, -1)];
+}
+
+/** The head's groups, then the text up to the first ` columns: ` and the text after it; undefined when there is none. */
+function afterColumns(head: RegExpExecArray | null, body: string): (string | undefined)[] | undefined {
+  if (!head) return undefined;
+  const rest = body.slice(head[0].length);
+  const k = rest.indexOf(" columns: ");
+  if (k < 0) return undefined;
+  return [...head, rest.slice(0, k), rest.slice(k + 10)];
+}
+
 /** `Display document flow (F5) | Orders: List of sales orders (F7)`: the function keys or toolbar of a window. */
 function keyControls(list: string, window: string, bar: string): Control[] {
   const out: Control[] = [];
   for (const part of list.split(" | ")) {
-    const m = /^(.*) \(([^()]*)\)((?: \([^()]*\))*)$/.exec(part.trim());
+    const m = lastParen(part.trim());
     const label = (m?.[1] ?? part).trim();
     const vkey = m ? vkeyOfName(m[2] ?? "") : undefined;
     // The key's own text is the part before the tooltip ("Orders: List of sales orders"): what a press by text matches.
@@ -233,8 +261,10 @@ export function parseDiagView(text: string): ParsedScreen {
         continue;
       }
       if (block === "tree") {
-        const n = /^\s*(?:\[([+-])\] )?(.*?)( \(selected\))? {2}\{(.*)\}$/.exec(inner);
-        if (n) add({ id: `{${n[4]}}`, type: "node", rest: inner.trim(), label: n[2] ?? "", value: n[2] ?? "", window });
+        const t = inner.trimStart();
+        // The same match as /^\s*(?:\[([+-])\] )?(.*?)( \(selected\))? {2}\{(.*)\}$/, without its slow backtracking.
+        const n = (/^\[[+-]\] /.test(t) ? namedId(t.slice(4), "  ") : undefined) ?? namedId(t, "  ") ?? (inner.slice(0, inner.length - t.length).endsWith("  ") ? namedId(`  ${t}`, "  ") : undefined);
+        if (n) add({ id: `{${n[2]}}`, type: "node", rest: inner.trim(), label: n[0], value: n[0], window });
         continue;
       }
       continue;
@@ -265,14 +295,14 @@ export function parseDiagView(text: string): ParsedScreen {
     const tabs = /^tabs (\S+): (.*)$/.exec(body);
     if (tabs) {
       for (const part of (tabs[2] ?? "").split(" | ")) {
-        const m = /^(.*?)( \(selected\))? \{(.*)\}$/.exec(part);
-        if (m) add({ id: `{${m[3]}}`, type: "tab", rest: part, label: m[1] ?? "", value: m[2] ? "selected" : "", window });
+        const m = namedId(part, " ");
+        if (m) add({ id: `{${m[2]}}`, type: "tab", rest: part, label: m[0], value: m[1] ? "selected" : "", window });
       }
       continue;
     }
-    const tbl = /^table (\S+)(?: "((?:[^"\\]|\\.)*)")? {2}.*? columns: (.*)$/.exec(body);
+    const tbl = afterColumns(/^table (\S+)(?: "((?:[^"\\]|\\.)*)")? {2}/.exec(body), body);
     if (tbl) {
-      const cols = (tbl[3] ?? "").split(" | ").map((c) => {
+      const cols = (tbl[4] ?? "").split(" | ").map((c) => {
         const i = c.lastIndexOf(" ");
         return i < 0 ? { title: "", name: c } : { title: c.slice(0, i), name: c.slice(i + 1) };
       });
@@ -283,7 +313,7 @@ export function parseDiagView(text: string): ParsedScreen {
       block = "table";
       continue;
     }
-    const g = /^grid (?:(\S+) )?\(shell (\d+)\) {2}(.*?) columns: (.*)$/.exec(body);
+    const g = afterColumns(/^grid (?:(\S+) )?\(shell (\d+)\) {2}/.exec(body), body);
     if (g) {
       const name = g[1] ?? `shell ${g[2]}`;
       grid = { name, columns: (g[4] ?? "").split(" | ").map((c) => c.split("=")[0] ?? c) };
