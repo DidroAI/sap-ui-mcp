@@ -69,8 +69,19 @@ export function fileKey(full: string): string {
 /** A hash of a recording's content: a receipt is for this content only. */
 export const revisionOf = (test: SapTest): string => createHash("sha256").update(JSON.stringify(test)).digest("hex").slice(0, 32);
 
-/** True when the run did not run the recording as saved from start to end: resumed ("from") or repaired. */
-export const partialRun = (result: ReplayResult): boolean => result.from !== undefined || result.steps.some((s) => s.repair !== undefined);
+/** What the caller asked of the run: a run asked to resume ("from") or to repair is partial, even when it stopped before any step. */
+export interface RunAsked {
+  from?: number | undefined;
+  repair?: unknown;
+}
+
+/**
+ * True when the run did not run the recording as saved from start to end: asked to resume ("from") or to
+ * repair, or its result says so. Decided from what was asked too: replay() sets `result.from` only after its
+ * checks, so a resumed run that stops in them has no `from` in its result.
+ */
+export const partialRun = (result: ReplayResult, asked: RunAsked = {}): boolean =>
+  asked.from !== undefined || asked.repair !== undefined || result.from !== undefined || result.steps.some((s) => s.repair !== undefined);
 
 /** The receipt file of a recording. */
 async function receiptOf(state: string, file: string): Promise<{ path: string; file: string }> {
@@ -80,10 +91,10 @@ async function receiptOf(state: string, file: string): Promise<{ path: string; f
 
 /**
  * Writes the receipt of one replay of `test`, read from `file` before the run.
- * A resumed or repaired run writes none. Throws when it cannot: the caller says so and goes on.
+ * A resumed or repaired run (`asked`, or the result) writes none. Throws when it cannot: the caller says so and goes on.
  */
-export async function writeReceipt(state: string, file: string, test: SapTest, result: ReplayResult, write: string, now: Date = new Date()): Promise<void> {
-  if (partialRun(result)) return;
+export async function writeReceipt(state: string, file: string, test: SapTest, result: ReplayResult, write: string, now: Date = new Date(), asked: RunAsked = {}): Promise<void> {
+  if (partialRun(result, asked)) return;
   const { path, file: full } = await receiptOf(state, file);
   const revision = revisionOf(test);
   privateDir(receiptsDir(state), process.platform);
@@ -130,10 +141,10 @@ export async function readReceipt(state: string, file: string, test: SapTest): P
  */
 export function receiptWriter(state: string | undefined, write: string, warn: (s: string) => void = (s) => process.stderr.write(`${s}\n`)) {
   let warned = false;
-  return async (file: string, test: SapTest, result: ReplayResult): Promise<void> => {
+  return async (file: string, test: SapTest, result: ReplayResult, asked: RunAsked = {}): Promise<void> => {
     if (!state) return;
     try {
-      await writeReceipt(state, file, test, result, write);
+      await writeReceipt(state, file, test, result, write, new Date(), asked);
     } catch (e) {
       if (!warned) warn(`sap-ui-automation: the replay result could not be saved in ${receiptsDir(state)}: ${(e as Error).message}. The library page will not show it.`);
       warned = true;
