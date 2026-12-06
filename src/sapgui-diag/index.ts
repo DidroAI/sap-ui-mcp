@@ -31,7 +31,7 @@ import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { safeTexts } from "../core/safe-text.js";
+import { f8Decides, safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
@@ -338,7 +338,11 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     // A key's words decide before the key: "Close Period" on F8 is no Execute (core/safe-text.ts).
     const outweighs = k ? safeTexts(lang, k.text, k.tooltip) : undefined;
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
-    if (SAFE_VKEYS.has(n) || (k && safeWord(lang, k.text, k.tooltip))) return { risk: "navigate", reason: named };
+    if (k && safeWord(lang, k.text, k.tooltip)) return { risk: "navigate", reason: named };
+    // F8 is the program's own key: it decides only where its words say no more than Execute (core/safe-text.ts
+    // f8Decides); "Settle (F8)" is judged by its words. With no key the server read, what F8 runs is unknown.
+    if (n === 8 && !k) return commit(`${how} has no key on this screen, so what it does is unknown`);
+    if (SAFE_VKEYS.has(n) && (n !== 8 || f8Decides(k?.text, k?.tooltip))) return { risk: "navigate", reason: named };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     return commit(`${named} is not known to be safe, so it is treated as a write`);
   };

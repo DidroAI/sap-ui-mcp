@@ -75,6 +75,42 @@ const withoutShownRecords = (text: string): string => {
   return text.replace(SHOWN_PAIR_RE, (m: string, word: string) => (actWord(word) ? m.slice(word.length) : m)).replace(SHOWN_COMPOUND_RE, " record ");
 };
 
+/**
+ * F8 is counted safe (core/words.ts SAFE_VKEYS) because on a selection screen it is Execute, and a report reads.
+ * But F8 is the program's own key: a program may bind any function to it ("Settle (F8)", "Run Payment (F8)").
+ * So F8 decides for the button or key bound to it only where the words say no more than F8's own name: none,
+ * "Execute", "Execute Report", "Programm ausführen", or "Change" (XD03's initial popup). Any other words decide
+ * by themselves (a safe word, or else a write), on every surface. The system toolbar's keys (Enter, Back, Exit,
+ * Cancel, paging, find) are SAP's own and still decide by the key.
+ */
+const F8_NAMES = new Set(["execute", "ausführen", "exécuter", "ejecutar", "change", "ändern", "modifier", "modificar"]);
+const EXECUTES = new Set(["execute", "ausführen", "exécuter", "ejecutar"]);
+const PROGRAM_WORDS = new Set(["program", "programm", "programme", "programa", "report", "bericht", "rapport", "informe"]);
+
+/** A label's words, bare: "Execute   (F8)" -> "execute", "Close  (Period close)" -> "close period close". */
+const bareWords = (text: string | undefined): string =>
+  withoutShortcut(plainText(text))
+    .replace(/[()]/g, " ")
+    .replace(/\.\.\.|…/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+/** Bare words (lower case, one space) that are F8's own name: "execute", "execute report", "change". */
+export function namesF8(words: string): boolean {
+  if (F8_NAMES.has(words)) return true;
+  const w = words.split(" ");
+  return w.some((x) => EXECUTES.has(x)) && w.every((x) => EXECUTES.has(x) || PROGRAM_WORDS.has(x));
+}
+
+/** Does F8 decide for a control bound to it? Only when each of its texts is empty or F8's own name (namesF8). */
+export function f8Decides(...texts: (string | undefined)[]): boolean {
+  return texts.every((t) => {
+    const w = bareWords(t);
+    return !/[\p{L}\p{N}]/u.test(w) || namesF8(w);
+  });
+}
+
 /** Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. */
 export const actsIn = (text: string | undefined): string | undefined => actWord(withoutShownRecords(outsidePreview(clean(text))));
 

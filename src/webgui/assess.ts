@@ -27,6 +27,7 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
+import { namesF8 } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -562,18 +563,13 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
 }
 
 /**
- * The names SAP gives the function of a safe key that are not safe words themselves:
- * "Execute (F8)", "Change (F8)" (XD03's initial popup), "Copy (Enter)" (a hit list), "Adopt (Enter)"
- * (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on other releases).
+ * The names SAP gives the function of a safe key that are not safe words themselves: "Copy (Enter)" (a
+ * hit list), "Adopt (Enter)" (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on
+ * other releases). F8's own names ("Execute", "Execute Report") are shared by every surface (namesF8).
  */
 const KEY_NAMES: Record<string, string[]> = {
   ENTER: ["copy", "adopt", "übernehmen", "copier", "reprendre", "copiar", "aceptar"],
-  F8: ["execute", "ausführen", "exécuter", "ejecutar", "change", "ändern", "modifier", "modificar"],
 };
-/** "Execute" on F8 and what it runs, a program or a report: "Programm ausführen (F8)", "Execute  (Execute report (F8))". */
-const EXECUTES = new Set(["execute", "ausführen", "exécuter", "ejecutar"]);
-const PROGRAM_WORDS = new Set(["program", "programm", "programme", "programa", "report", "bericht", "rapport", "informe"]);
-const runsProgram = (words: string[]): boolean => words.some((w) => EXECUTES.has(w)) && words.every((w) => EXECUTES.has(w) || PROGRAM_WORDS.has(w));
 /** The keys SAP keeps for the system toolbar's Back, Exit and Cancel, in every program's status. */
 const LEAVE_KEYS = new Set(["F3", "F12", "SHIFT_F3"]);
 
@@ -588,7 +584,7 @@ function keyDecides(key: string, text: string, safe: string | undefined, ctx: As
   if (!SAFE_KEYS.has(key) || safe) return false;
   const words = bareText(text);
   if (!/[\p{L}\p{N}]/u.test(words) || KEY_NAMES[key]?.includes(words)) return true;
-  if (key === "F8" && runsProgram(words.split(" "))) return true;
+  if (key === "F8" && namesF8(words)) return true;
   return !languageCovered(ctx.language) && standard && LEAVE_KEYS.has(key) && !actsIn(text);
 }
 const keyNameOf = (n: number): string | undefined => {
