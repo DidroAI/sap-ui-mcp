@@ -52,6 +52,11 @@ interface Traffic {
   inflight: number;
   /** POST requests started so far: each Web GUI round trip is one POST. */
   posts: number;
+  /**
+   * POST requests from the page's other frames (not Web GUI's): a frame taken for Web GUI that is not (a Web Dynpro
+   * app) or the launchpad around it. Any of them during an action and "nothing was sent to SAP" is not known.
+   */
+  others: number;
   lastChange: number;
   /** The last round trip that failed on the network (the connection to SAP dropped), and when. */
   failed: { at: number; error: string } | undefined;
@@ -130,10 +135,13 @@ function valueOnly(r: Request): boolean {
 function watch(page: Page): Traffic {
   let t = trafficOf.get(page);
   if (t) return t;
-  const traffic: Traffic = { inflight: 0, posts: 0, lastChange: Date.now(), failed: undefined, postAt: [], lastEnd: 0, maxGap: 0, opened: [], openedAt: 0 };
+  const traffic: Traffic = { inflight: 0, posts: 0, others: 0, lastChange: Date.now(), failed: undefined, postAt: [], lastEnd: 0, maxGap: 0, opened: [], openedAt: 0 };
   t = traffic;
   page.on("request", (r) => {
-    if (!fromWebGui(r)) return;
+    if (!fromWebGui(r)) {
+      if (r.method() === "POST") traffic.others++;
+      return;
+    }
     const now = Date.now();
     if (traffic.inflight === 0 && traffic.lastEnd) traffic.maxGap = Math.max(traffic.maxGap, now - traffic.lastEnd);
     traffic.inflight++;
@@ -557,14 +565,16 @@ export class WebGuiSession {
    * logon) was otherwise answered "nothing was sent" with the old screen, and the agent's next action went
    * to a screen it had not seen. When something did leave, its answer is waited for. True when it did.
    */
-  async sentLate(before: number, requirePost = false): Promise<boolean> {
+  async sentLate(before: number, requirePost = false, beforeAll?: number): Promise<boolean> {
     // Enter can briefly lock the page or fetch suggestions before its own request leaves.
     const ms = requirePost ? this.requirePostMs : this.lateMs;
     const t0 = Date.now();
-    let sent = this.traffic.posts > before || (!requirePost && this.traffic.inflight > 0);
+    // A POST of another frame of the page (a Web Dynpro frame taken for Web GUI) counts too: what SAP got is then not known.
+    const others = () => beforeAll !== undefined && this.allPosts > beforeAll;
+    let sent = this.traffic.posts > before || others() || (!requirePost && this.traffic.inflight > 0);
     while (!sent && Date.now() - t0 < ms) {
       await this.pause(this.pollMs * 4);
-      sent = this.traffic.posts > before;
+      sent = this.traffic.posts > before || others();
       if (!sent && !requirePost) {
         const st = await this.state();
         sent = this.traffic.inflight > 0 || st.busy || st.locked === true;
@@ -572,17 +582,22 @@ export class WebGuiSession {
     }
     if (!sent && requirePost) {
       const st = await this.state();
-      sent = this.traffic.posts > before || this.traffic.inflight > 0 || st.busy || st.locked === true;
+      sent = this.traffic.posts > before || others() || this.traffic.inflight > 0 || st.busy || st.locked === true;
     }
     if (!sent) return false;
     await this.waitIdle(this.quietMs, false, 0, "answer");
     this.started = this.traffic.posts > before;
-    return requirePost ? this.started : true;
+    return requirePost ? this.started || others() : true;
   }
 
   /** Requests that carried a step so far: an action that ends with the same count sent nothing to SAP. */
   get posts(): number {
     return this.traffic.posts;
+  }
+
+  /** POST requests of every frame of the page so far, Web GUI's and the others': "nothing was sent" needs both unchanged. */
+  get allPosts(): number {
+    return this.traffic.posts + this.traffic.others;
   }
 
   /** Adds one wait to `timing`: `t0` when the wait began, `seen` when the request was seen (or the wait for it ended). */

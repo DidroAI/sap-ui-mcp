@@ -215,6 +215,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // The id as the screen holds it now: a handle becomes its full id, one that names several controls is refused.
     const named = a.id !== undefined && String(a.id).trim() && !isMenuPath(String(a.id));
     const mark = session.posts;
+    const markAll = session.allPosts;
     await watchFiles(session).catch(() => {});
     const before = named ? await freshView(session) : await freshView(session).catch(() => "");
     const resolved = named ? { ...a, id: resolveIn(before, String(a.id)) } : a;
@@ -229,15 +230,18 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       );
     const windows = session.windowsOpened;
     const done = await run(session, resolved);
-    let nothing = session.posts === mark && !done.endsWith(NOTHING_TO_SAP) ? nothingSent(a) : undefined;
+    // Said only when no frame of the page sent a request either: a request this session does not count as Web GUI's
+    // (a Web Dynpro frame taken for Web GUI, live 2026-12-06: Enter reached SAP and the answer said nothing was sent)
+    // leaves what SAP got unknown.
+    let nothing = session.posts === mark && session.allPosts === markAll && !done.endsWith(NOTHING_TO_SAP) ? nothingSent(a) : undefined;
     // "Nothing was sent" is checked twice before it is said: once more for a request that left late, then by
     // the screen itself. Said wrongly, the agent's next action goes to a screen it has not seen.
     // A box that was already as asked: nothing is waiting in the page for SAP either.
     if (nothing?.startsWith("(Set in the page") && /nothing changed/.test(done)) nothing = undefined;
     // A dropdown can carry a function code of its own, whose request may leave a moment later.
-    if (nothing?.startsWith("(Set in the page") && a.do === "combo" && (await session.sentLate(mark))) nothing = undefined;
+    if (nothing?.startsWith("(Set in the page") && a.do === "combo" && (await session.sentLate(mark, false, markAll))) nothing = undefined;
     if (nothing?.startsWith("Nothing was sent")) {
-      if (await session.sentLate(mark, a.do === "key" && vkey(a.key ?? a.value) === "Enter")) nothing = undefined;
+      if (await session.sentLate(mark, a.do === "key" && vkey(a.key ?? a.value) === "Enter", markAll)) nothing = undefined;
       else if (before) {
         const now = await look(session).catch(() => "");
         if (now && headerOf(now) !== headerOf(before)) nothing = undefined;

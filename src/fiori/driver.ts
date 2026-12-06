@@ -182,6 +182,15 @@ export async function frameShown(f: Pick<Frame, "frameElement">): Promise<boolea
   return within(Promise.resolve().then(ask), 3000, true);
 }
 
+/** Is the focus in one of these frames (its iframe is the active element of the page around it)? A frame that cannot say counts as focused. */
+export async function focusIn(frames: Pick<Frame, "frameElement">[]): Promise<boolean> {
+  for (const f of frames) {
+    const ask = async () => (await f.frameElement()).evaluate((node) => (node as Element).ownerDocument.activeElement === node);
+    if (await within(Promise.resolve().then(ask), 3000, true)) return true;
+  }
+  return false;
+}
+
 /** What the top frame knows about itself; never throws, never waits long. */
 export async function pageInfo(page: Page): Promise<Ui5Info> {
   const none: Ui5Info = { ui5: false, launchpad: false, title: "", sources: {} };
@@ -330,9 +339,11 @@ export class FioriDriver implements Driver {
 
   // ---- frames
 
-  private async frames(): Promise<{ ui5: Frame[]; webgui: Frame[] }> {
+  private async frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; unread: Frame[] }> {
     const ui5: Frame[] = [];
     const webguiFrames: Frame[] = [];
+    /** Drawn frames that are neither (a Web Dynpro app in the launchpad, another non-UI5 page) or did not answer. Nothing in them is read or acted on. */
+    const unread: Frame[] = [];
     let silent = 0;
     for (const f of this.page.frames()) {
       if (f.isDetached()) continue;
@@ -340,19 +351,27 @@ export class FioriDriver implements Driver {
       const kind = await within(
         f.evaluate(() => {
           const w = window as unknown as { sap?: { ui?: { getCore?: unknown } } };
-          return w.sap?.ui?.getCore ? "ui5" : document.querySelector("[lsdata]") ? "webgui" : "";
+          // Web GUI's own markers, as classify.ts readSigns: [lsdata] alone is Lightspeed, which Web Dynpro draws with too.
+          if (w.sap?.ui?.getCore) return "ui5";
+          return document.querySelector("[lsdata]") && (document.getElementById("ToolbarOkCode") || document.querySelector("[id^='sysInfoAreaMenuItemSAPITS_']")) ? "webgui" : "";
         }).catch(() => ""),
         5000,
         "silent",
       );
       if (kind === "silent") silent++;
-      if (!top && (isWebguiUrl(f.url()) || kind === "webgui")) {
+      // Web Dynpro ABAP draws with Lightspeed too ([lsdata]), but it is no SAP GUI screen: the Web GUI reader would
+      // find none in it and its judge would rate a key there blind (live 2026-12-05: Enter in the MDG inbox, navigate).
+      if (!top && /\/sap\/bc\/webdynpro\//i.test(f.url())) {
+        if (await frameShown(f)) unread.push(f);
+      } else if (!top && (isWebguiUrl(f.url()) || kind === "webgui")) {
         // The launchpad keeps the frame of a Web GUI app it left, hidden: that screen is not on screen, and no key may go to it.
         if (await frameShown(f)) webguiFrames.push(f);
       } else if (kind === "ui5") ui5.push(f);
+      // Neither UI5 nor Web GUI, or silent (a Web Dynpro app mid round trip at another address): what a key does there is not known.
+      else if (!top && (kind === "" || kind === "silent") && (await frameShown(f))) unread.push(f);
     }
     this.silentFrames = silent;
-    return { ui5, webgui: webguiFrames };
+    return { ui5, webgui: webguiFrames, unread };
   }
 
   // ---- idle
@@ -494,7 +513,7 @@ export class FioriDriver implements Driver {
       if (!intentOf(action.app)) throw new ActionError(OPEN_HELP);
       return assessAction(action, undefined);
     }
-    const { ui5, webgui: wf } = await this.frames();
+    const { ui5, webgui: wf, unread } = await this.frames();
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) return webguiAssessInFrame(frame, action);
     // A key the surface does not have fails here, before the guard judges it.
@@ -510,7 +529,8 @@ export class FioriDriver implements Driver {
     const { answers: here, unanswered } = await this.focusFacts(ui5);
     const [focused, ...alsoFocused] = here.flatMap((r) => (r.facts ? [r.facts] : []));
     const [dialogDefault, ...alsoDefaults] = here.flatMap((r) => (r.dialogDefault ? [r.dialogDefault] : []));
-    const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + this.silentFrames, language: here.find((r) => r.language)?.language };
+    const unreadFocus = action.do === "key" && (await focusIn(unread));
+    const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + this.silentFrames, unreadFocus, language: here.find((r) => r.language)?.language };
     if (action.do === "key" || !action.id) return assessAction(action, undefined, ctx);
     // An action on a control: Enter after set lands in the control's frame, on that frame's dialog (the others' too, as
     // which frame has the focus then is not certain).
