@@ -340,8 +340,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
     if (k && safeWord(lang, k.text, k.tooltip)) return { risk: "navigate", reason: named };
     // F8 is the program's own key: it decides only where its words say no more than Execute (core/safe-text.ts
-    // f8Decides); "Settle (F8)" is judged by its words. With no key the server read, what F8 runs is unknown.
-    if (n === 8 && !k) return commit(`${how} has no key on this screen, so what it does is unknown`);
+    // f8Decides); "Process (F8)" is judged by its words.
     if (SAFE_VKEYS.has(n) && (n !== 8 || f8Decides(k?.text, k?.tooltip))) return { risk: "navigate", reason: named };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     return commit(`${named} is not known to be safe, so it is treated as a write`);

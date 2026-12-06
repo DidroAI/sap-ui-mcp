@@ -1015,7 +1015,7 @@ export const SAVE_VKEYS: ReadonlySet<number> = new Set([11]);
  * the README says so, and SAP_BLOCK_TCODES is the tool for known update
  * programs. F8 is the program's own key, though: it decides only where the
  * words of its button say no more than Execute (core/safe-text.ts
- * f8Decides), and F8 with no button or key the server read is unknown.
+ * f8Decides).
  */
 export const SAFE_VKEYS: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 8, 12, 15, 71, 80, 81, 82, 83, 84]);
 

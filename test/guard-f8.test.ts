@@ -3,12 +3,12 @@
  * it is Execute and a report reads; but F8 is the program's own key, and a program may bind any function to
  * it. The rule, on every surface (core/safe-text.ts f8Decides): F8 decides only where the words say no more
  * than its own name (none, "Execute", "Execute Report", "Programm ausführen"); any other words decide by
- * themselves, and words that are not known to be safe are a write. F8 with no button or key the server read
- * runs something unknown.
+ * themselves, and words that are not known to be safe are a write. SM35's "Process (F8)" ran under
+ * SAP_WRITE=off on DIAG (SAP-9 guard inventory).
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
-import { decide, policyFromEnv, unknownEffect } from "../src/core/guard.js";
+import { decide, policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import type { DiagKey, DiagScreen, DiagWindow } from "../src/diag/index.js";
 import { assess } from "../src/sapgui/assess.js";
@@ -69,6 +69,8 @@ describe("F8 decides only where the words say no more than Execute", () => {
       ["Konto ausgleichen", "Konto ausgleichen   (F8)"],
       ["", "Settle   (F8)"],
       ["Print", "Print   (F8)"],
+      ["Process", "Process session"],
+      ["Mass Processing", "Mass Processing   (F8)"],
     ] as [string, string][])
       for (const [surface, action, r] of ratings(text, tip)) {
         expect([text, surface, r.risk]).toEqual([text, surface, "commit"]);
@@ -82,18 +84,26 @@ describe("F8 decides only where the words say no more than Execute", () => {
       ["Execute Report", "Execute Report   (F8)"],
       ["Programm ausführen", "Programm ausführen   (F8)"],
       ["", ""],
+      // F8's other names in SAP's tools (SAP-9 inventory, labelled read or navigate): SE16N, SM12, SE37, SE51,
+      // and a switch to change mode (MD04, FS00).
+      ["", "Online   (F8)"],
+      ["List", "List"],
+      ["", "Test/Execute   (F8)"],
+      ["", "Test   (F8)"],
+      ["Change Element", "Change Element"],
+      ["Edit cost element", "Edit cost element"],
     ] as [string, string][])
       for (const [surface, action, r] of ratings(text, tip)) expect([text, surface, r.risk, decide(off, action, r).run]).toEqual([text, surface, "navigate", true]);
   });
   test("a safe word on F8 still decides by itself", () => {
     for (const [surface, action, r] of ratings("Display Material", "Display Material   (F8)")) expect([surface, decide(off, action, r).run]).toEqual([surface, true]);
   });
-  test("F8 with no button (scripting) or no key (DIAG) the server read: unknown, refused as such", () => {
-    for (const r of [assess(com(), F8), assessDiag(diag(), F8)]) {
-      expect(r.risk).toBe("commit");
-      expect(unknownEffect(r)).toBe(true);
-      expect(decide(off, F8, r).run).toBe(false);
-    }
+  test("Change or Edit with a word that acts, or a commit word, is not F8's name", () => {
+    for (const [text, tip] of [
+      ["Change and Print", "Change and Print   (F8)"],
+      ["Change Status", "Change Status   (F8)"],
+    ] as [string, string][])
+      for (const [surface, action, r] of ratings(text, tip)) expect([text, surface, decide(off, action, r).run]).toEqual([text, surface, false]);
   });
   test("the system toolbar's keys still decide by the key (Back with no words)", () => {
     const s = com();

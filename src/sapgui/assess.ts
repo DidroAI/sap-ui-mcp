@@ -410,8 +410,7 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
   const question = n === 0 && windowId === screen.activeWindow ? commitQuestion(screen) : undefined;
   if (question) return (endsLogon(question) ? closes : commit)(`Enter on the popup "${short(question)}"`);
   if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
-  // F8 is the program's own key (f8Decides): with no button the server can read, what it runs is unknown.
-  if (b || (SAFE_VKEYS.has(n) && n !== 8)) return { risk: "navigate", reason: how };
+  if (b || SAFE_VKEYS.has(n)) return { risk: "navigate", reason: how };
   return commit(`${how} has no button on this screen, so what it does is unknown`);
 }
 

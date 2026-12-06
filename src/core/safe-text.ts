@@ -78,15 +78,20 @@ const withoutShownRecords = (text: string): string => {
 
 /**
  * F8 is counted safe (core/words.ts SAFE_VKEYS) because on a selection screen it is Execute, and a report reads.
- * But F8 is the program's own key: a program may bind any function to it ("Settle (F8)", "Run Payment (F8)").
- * So F8 decides for the button or key bound to it only where the words say no more than F8's own name: none,
- * "Execute", "Execute Report", "Programm ausführen", or "Change" (XD03's initial popup). Any other words decide
- * by themselves (a safe word, or else a write), on every surface. The system toolbar's keys (Enter, Back, Exit,
- * Cancel, paging, find) are SAP's own and still decide by the key.
+ * But F8 is the program's own key: a program may bind any function to it ("Settle (F8)", "Process (F8)" in SM35).
+ * So F8 decides for the button or key bound to it only where the words say no more than F8's own name:
+ * - none, or Execute and what it runs: "Execute", "Execute Report", "Execute Transaction" (SUIM), "Test/Execute" (SE37),
+ *   "Online" (SE16N), "List" (SM12), "Test" (SE51);
+ * - Change or Edit and what it names, with no word that acts: "Change (F8)" (XD03's initial popup), "Change
+ *   Element" (MD04), "Edit cost element" (FS00) switch to change mode; Save is a step of its own. Not a program
+ *   or a report ("Change Report (F8)" is development).
+ * Any other words decide by themselves (a safe word, or else a write), on every surface. A commit word is judged
+ * before the key everywhere ("Change Status", "Release"). The system toolbar's keys (Enter, Back, Exit, Cancel,
+ * paging, find) are SAP's own and still decide by the key.
  */
-const F8_NAMES = new Set(["execute", "ausführen", "exécuter", "ejecutar", "change", "ändern", "modifier", "modificar"]);
-const EXECUTES = new Set(["execute", "ausführen", "exécuter", "ejecutar"]);
-const PROGRAM_WORDS = new Set(["program", "programm", "programme", "programa", "report", "bericht", "rapport", "informe"]);
+const EXECUTES = new Set(["execute", "ausführen", "exécuter", "ejecutar", "test", "testen", "tester", "probar", "online", "list", "liste", "lista"]);
+const PROGRAM_WORDS = new Set(["program", "programm", "programme", "programa", "report", "bericht", "rapport", "informe", "environment", "transaction", "transaktion", "transacción"]);
+const CHANGES = new Set(["change", "edit", "ändern", "bearbeiten", "modifier", "modificar", "editar"]);
 
 /** A label's words, bare: "Execute   (F8)" -> "execute", "Close  (Period close)" -> "close period close". */
 const bareWords = (text: string | undefined): string =>
@@ -97,11 +102,12 @@ const bareWords = (text: string | undefined): string =>
     .trim()
     .toLowerCase();
 
-/** Bare words (lower case, one space) that are F8's own name: "execute", "execute report", "change". */
+/** Bare words (lower case, one space) that are F8's own name: "execute", "execute report", "test/execute", "change element". */
 export function namesF8(words: string): boolean {
-  if (F8_NAMES.has(words)) return true;
-  const w = words.split(" ");
-  return w.some((x) => EXECUTES.has(x)) && w.every((x) => EXECUTES.has(x) || PROGRAM_WORDS.has(x));
+  const w = words.split(/[\s/]+/).filter(Boolean);
+  if (w.some((x) => EXECUTES.has(x)) && w.every((x) => EXECUTES.has(x) || PROGRAM_WORDS.has(x))) return true;
+  // Changing a program or a report is development, not a switch to change mode ("Change Report (F8)").
+  return (CHANGES.has(w[0] ?? "") || CHANGES.has(w[w.length - 1] ?? "")) && !w.some((x) => PROGRAM_WORDS.has(x)) && !actsIn(words);
 }
 
 /** Does F8 decide for a control bound to it? Only when each of its texts is empty or F8's own name (namesF8). */
