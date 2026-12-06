@@ -82,6 +82,7 @@ check its sold-to party (system and numbers are samples).
 | `method` | string | no | how the surface was read when it is not the usual way: `diag` for the network reader. Absent for SAP GUI scripting and the other surfaces. On SAP GUI, replay refuses a session read another way, and `vbs` refuses a `diag` recording |
 | `system` | string | no | the system id |
 | `client` | string | no | the client |
+| `actor` | string | no | who did the steps: `person` (a SAP GUI recorder script, [imported](cli.md#import)) or `agent`. Absent in older files |
 
 ### Screen references
 

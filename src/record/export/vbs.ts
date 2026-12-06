@@ -92,10 +92,20 @@ function actionLines(s: Step): string[] {
       const call = a.how === "expand" ? "expandNode" : a.how === "collapse" ? "collapseNode" : a.how === "select" ? "selectNode" : "doubleClickNode";
       return [`' Node keys are padded with spaces in some trees: NodeKey finds the real one.`, `${o}.${call} NodeKey(${o}, ${node})`];
     }
-    case "grid":
-      return [`${o}.setCurrentCell ${Number(a.row ?? 0)}, ${vbsString(String(a.col ?? ""))}`, a.how === "select" ? `${o}.selectedRows = "${Number(a.row ?? 0)}"` : `${o}.doubleClickCurrentCell`];
-    case "toolbar":
-      return [`${o}.pressToolbarButton ${vbsString(String(a.button ?? ""))}`];
+    case "grid": {
+      const cell = `${o}.setCurrentCell ${Number(a.row ?? 0)}, ${vbsString(String(a.col ?? ""))}`;
+      // "cell" only puts the cursor on the cell.
+      if (a.how === "cell") return [cell];
+      return [cell, a.how === "select" ? `${o}.selectedRows = "${Number(a.row ?? 0)}"` : `${o}.doubleClickCurrentCell`];
+    }
+    case "toolbar": {
+      const button = vbsString(String(a.button ?? ""));
+      if (a.value === undefined || a.value === null || String(a.value).trim() === "") return [`${o}.pressToolbarButton ${button}`];
+      // An entry of the button's menu: by its function code, or by its text (as the server's driver chooses it).
+      const entry = String(a.value).trim();
+      const byCode = /^[A-Z0-9&%_+\-=./*]+$/.test(entry);
+      return [`${o}.pressToolbarContextButton ${button}`, `${o}.${byCode ? "selectContextMenuItem" : "selectContextMenuItemByText"} ${vbsString(entry)}`];
+    }
     default:
       return [oneLine(`' TODO: "${a.do}" has no SAP GUI scripting equivalent`)];
   }

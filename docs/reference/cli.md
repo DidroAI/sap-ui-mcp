@@ -26,6 +26,7 @@ sap-ui-automation <command> [options]
 | [`diag-router`](#diag-router) | the network reader's router (SAP GUI without scripting): `status`, `start`, `stop`, `run` | 0; 1 when it cannot listen or answers an error; 2 for an unknown subcommand |
 | [`replay`](#replay) | runs recorded tests on an open session, with no model | 0 all passed, 1 otherwise |
 | [`export`](#export) | writes a recorded test in another format | 0 |
+| [`import`](#import) | turns a SAP GUI recorder script (`.vbs`) into a recorded test | 0; 1 for a line it cannot map |
 | `--help`, `-h`, `help` | the usage and the main settings | 0 |
 | `--version`, `-v` | the version | 0 |
 
@@ -360,3 +361,25 @@ Writes one recording in another format.
 | `--force` | write over a file that is there (an earlier export, perhaps edited, or a workflow). Without it the export fails and the file is kept |
 
 It prints the path written.
+
+## import
+
+```sh
+sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]
+```
+
+Turns a script that SAP GUI's recorder wrote (Script Recording and
+Playback) into a recorded test, `recorded.actor` `"person"`. Replay it
+like any other. The mapping:
+[Recording and replay](../guides/record-replay.md#import-a-sap-gui-recording).
+
+| Option | Effect |
+| --- | --- |
+| `--out <file>` | where to write. `-` prints to stdout. Default: next to the script, `.saptest.json` in place of `.vbs` |
+| `--name <name>` | the test's name. Default: the file name |
+| `--force` | write over a file that is there. Without it the import fails and the file is kept |
+
+A line it cannot map stops the import with its line number. A loop or an
+`If` block is left out, and the command prints its lines (on stderr with
+`--out -`). It prints the path written and the number of steps. A
+password is never imported.
