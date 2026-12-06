@@ -818,6 +818,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       return done;
     }
     default:
+      // "click" as SAP GUI's scripting says it, on a control whose one click is clear: a tab or a radio button is
+      // selected, a button pressed (bench 2026-12-05: 8 of 37 Web GUI tasks lost a turn to this refusal). The guard
+      // judged the click as it judges a press or a select of that control.
+      if (a.do === "click" && (c.type === "GuiTab" || c.type === "GuiRadioButton")) return run(session, { ...a, do: "select" });
+      if (a.do === "click" && c.type === "GuiButton") return run(session, { ...a, do: "press" });
       // Web GUI takes "press" for a button (docs/reference/actions.md); "click" only on an HTML viewer's element.
       throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: use "press" for a button, "select" for a tab, a radio button or a menu entry.` : `unknown action ${a.do}`);
   }

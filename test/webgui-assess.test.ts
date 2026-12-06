@@ -143,6 +143,10 @@ describe("assess: buttons fail closed", () => {
     for (const id of ["btnBT_DEL", "btnBT_POST", "btnBT_CANC", "btnBT_STAT", "btnBT_SICH", "wnd[0]/tbar[1]/btn[14]", "wnd[0]/tbar[1]/btn[20]"])
       expect([id, risk({ do: "press", id })]).toEqual([id, "commit"]);
   });
+  test('"click" on a button is judged as its press: the reader presses it (SAP_WRITE=off refuses it)', () => {
+    for (const id of ["btnBT_DEL", "btnBT_POST", "wnd[0]/tbar[1]/btn[13]", "btnBT_DETAIL"]) expect([id, risk({ do: "click", id })]).toEqual([id, risk({ do: "press", id })]);
+    expect(risk({ do: "click", id: "btnBT_DEL" })).toBe("commit");
+  });
   test("a button that is not known to be safe is a commit, and the reason says so", () => {
     expect(risk({ do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toBe("navigate"); // Execute (F8): safe by choice, see SAFE_VKEYS
     expect(risk({ do: "press", id: "wnd[0]/tbar[1]/btn[13]" })).toBe("commit");
