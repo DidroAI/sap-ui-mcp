@@ -133,8 +133,9 @@ sap-ui-automation library --open
 ```
 
 writes one page that lists every recording and workflow in
-`SAP_RECORD_DIR`: made by a person or an agent, when, on which system and
-transaction, its steps, whether it writes, and its last replay. Each entry
+`SAP_RECORD_DIR`: whether a person or an agent did the steps, when, on
+which system and transaction, its steps, whether it writes, and its last
+replay. Either one can start a recording. Each entry
 links to its trace page and gives its replay and export commands. The page
 is local and goes to your state folder, not into the recordings folder:
 [library](../reference/cli.md#library).

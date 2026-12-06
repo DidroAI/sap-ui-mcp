@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Registry } from "../src/core/registry.js";
-import { Ledger } from "../src/ledger.js";
+import { Ledger, stateHome } from "../src/ledger.js";
 import { exportCommand, replayCommand } from "../src/record/cli.js";
 import { registerCodeTools } from "../src/record/code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, toCalm } from "../src/record/export/index.js";
@@ -1064,8 +1064,18 @@ describe("command line", () => {
     const { test: t, sap, dir, policy } = await recordCreateAndDisplay();
     const path = join(dir, "create-and-display.saptest.json");
     const state = join(dir, "state");
-    expect(await replayCommand([path], [sap], policy, () => {})).toBe(0);
-    expect(await readdir(dir)).not.toContain("state");
+    // No state folder given: no receipt anywhere, not in the user's default state folder either.
+    const home = await mkdtemp(join(tmpdir(), "saprec-home-"));
+    const saved = { HOME: process.env.HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, LOCALAPPDATA: process.env.LOCALAPPDATA, USERPROFILE: process.env.USERPROFILE };
+    Object.assign(process.env, { HOME: home, XDG_STATE_HOME: join(home, "xdg"), LOCALAPPDATA: join(home, "local"), USERPROFILE: home });
+    try {
+      expect(stateHome().startsWith(home)).toBe(true);
+      expect(await replayCommand([path], [sap], policy, () => {})).toBe(0);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    expect(await readdir(home)).toEqual([]);
     expect(await replayCommand([path], [sap], policy, () => {}, undefined, state)).toBe(0);
     const pass = await readReceipt(state, path);
     expect(pass).toMatchObject({ name: "Create and display", latest: { status: "passed", system: "ABA/800", surface: "webgui", write: "on", steps: { passed: 9, total: 9 } } });
@@ -1117,7 +1127,11 @@ describe("command line", () => {
     const full = await readReceipt(state, path);
     expect(full).toMatchObject({ latest: { status: "passed", steps: { passed: 9, total: 9 } } });
     await call("sap_replay", { name: "Create and display", from: 6 });
-    expect(await readReceipt(state, path)).toEqual(full);
+    expect(await readReceipt(state, path)).toEqual(full);    // Resumed or repaired, and stopped by the checks before any step ran: still no receipt.
+    for (const a of [{ from: 99 }, { repair: { why: "a popup", actions: [{ do: "key", key: 0 }] } }, { from: 6, variables: { nope: "1" } }]) {
+      await call("sap_replay", { name: "Create and display", ...a });
+      expect(await readReceipt(state, path)).toEqual(full);
+    }
   });
 
   test("export: writes the file next to the recording", async () => {

@@ -374,14 +374,20 @@ Writes one HTML page that lists the recordings (`.saptest.json`) and
 workflows (`.sap.ts`) in `SAP_RECORD_DIR` (default `./sap-tests`). For
 each one it shows:
 
-- who made it: a person, an agent, or unknown (a workflow, or a recording
-  made before files said);
+- who did its steps: a person or an agent (you or the agent can start
+  either kind of recording), or unknown (a workflow, or a recording made
+  before files said);
 - when, and on which system, client and transactions;
 - the number of steps, and whether it writes: `wrote` when a person's step
-  saved, `may write` when a step is rated `commit` or the code may save;
+  saved, `may write` when a step is rated `commit` or the code calls a save.
+  A workflow is never `reads only`: its code can save in ways a read of it
+  does not see (a popup's Yes), so with no save call found it says
+  `writes: unknown`;
 - the last replay (`replay`, `sap_replay`) or the last `sap_workflow_run`;
 - a link to its trace page, and its replay and export commands, with a
-  Copy button.
+  Copy button. On Windows a command must be safe in both cmd and
+  PowerShell: a path with a `%`, or with one of `& | < > ^` and a `$` or
+  backtick, gets no command, and the page says why.
 
 | Option | Effect |
 | --- | --- |
@@ -402,5 +408,5 @@ and every text from a file is shown as text.
 `SAP_WRITE`, and how many steps passed. A later failure keeps the time of
 the last pass. Nothing else from the run is kept. A result is for the file
 as it was: once the recording is recorded again or edited, it has no last
-replay until it is replayed. A run resumed with `from` or repaired saves
-no result.
+replay until it is replayed. A run asked to resume (`from`) or to repair
+saves no result, even one that stops before its first step.

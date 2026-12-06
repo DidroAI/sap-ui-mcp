@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/format.js";
-import { commandsOf, libraryCommand, scanLibrary, shellArg } from "../src/record/library.js";
-import { fullPath, writeReceipt } from "../src/record/receipts.js";
+import { commandsOf, libraryCommand, NO_COMMAND, renderLibraryHtml, scanLibrary, shellArg, type LibraryEntry } from "../src/record/library.js";
+import { fullPath, receiptWriter, writeReceipt } from "../src/record/receipts.js";
+import { workflowRevisionPath } from "../src/runner/workflow.js";
 import { esc } from "../src/trace/html.js";
 import type { ReplayResult } from "../src/record/replay.js";
 
@@ -80,7 +81,8 @@ describe("library", () => {
     expect(by["Display order"]?.last?.lastPass).toBeDefined();
     expect(by["Old one"]).toMatchObject({ actor: "unknown", writes: "may write" });
     expect(by.lookup).toMatchObject({ kind: "workflow", actor: "unknown", description: "Look up an order", transactions: ["ZA03"] });
-    expect(by.lookup?.writes).toBeUndefined();
+    // Code is never "reads only": a read of it cannot prove it does not save.
+    expect(by.lookup?.writes).toBe("unknown");
     // Newest first: the workflow was saved just now.
     expect(entries.map((e) => e.name)).toEqual(["lookup", "Change by hand", "Display order", "Old one"]);
   });
@@ -202,9 +204,116 @@ describe("library", () => {
     expect(shellArg("C:\\rec\\it's `n $env:X.json", "win32")).toBe("'C:\\rec\\it''s `n $env:X.json'");
     expect(shellArg("C:\\rec\\a\u2019b$x.json", "win32")).toBe("'C:\\rec\\a\u2019\u2019b$x.json'");
     // cmd expands %VAR% even in double quotes, and splits words at , ; and =.
-    expect(shellArg("C:\\rec\\%PATH%.json", "win32")).toBe("'C:\\rec\\%PATH%.json'");
+    // cmd expands %VAR% in double quotes and anywhere outside them: no command.
+    expect(shellArg("C:\\rec\\%PATH%.json", "win32")).toBeUndefined();
     expect(shellArg("C:\\rec\\a,b=c.json", "win32")).toBe('"C:\\rec\\a,b=c.json"');
+    // & | < > ^ are text in double quotes, for both shells.
+    expect(shellArg("C:\\rec\\a&b|c^d.json", "win32")).toBe('"C:\\rec\\a&b|c^d.json"');
+    // cmd does not take ' as a quote: with a $ (PowerShell) and an & (cmd), no quoting is safe in both.
+    expect(shellArg("C:\\sap-tests\\a$&calc&.saptest.json", "win32")).toBeUndefined();
+    expect(shellArg("C:\\sap-tests\\a`|calc.saptest.json", "win32")).toBeUndefined();
+    expect(shellArg("C:\\sap-tests\\a$^b.saptest.json", "win32")).toBeUndefined();
+    expect(shellArg("C:\\sap-tests\\a$<b.saptest.json", "win32")).toBeUndefined();
     const c = commandsOf({ kind: "workflow", file: "/t/x.sap.ts", name: "x", actor: "unknown", transactions: [] }, "linux");
     expect(c).toEqual({ run: "sap-ui-automation test /t/x.sap.ts", exports: [] });
+  });
+  test("Windows commands: every word shown runs nothing in cmd or in PowerShell", () => {
+    // How each shell reads the word, from its own rules: what it would run or expand.
+    const cmdRuns = (w: string) => (w.startsWith('"') ? /[%"]/.test(w.slice(1, -1)) : /[&|<>^%"]/.test(w));
+    const psRuns = (w: string) =>
+      w.startsWith('"') ? /[$`"\u201c\u201d\u201e]/.test(w.slice(1, -1)) : w.startsWith("'") ? /(^|[^'\u2018\u2019\u201a\u201b])['\u2018\u2019\u201a\u201b]([^'\u2018\u2019\u201a\u201b]|$)/.test(w.slice(1, -1)) : /[^A-Za-z0-9_.:\\/-]/.test(w);
+    const chars = ["a", " ", "$", "`", "%", "&", "|", "<", ">", "^", "'", "\u2019", "(", ")", "!", ";", ",", "=", "\u201c"];
+    let shown = 0;
+    let hidden = 0;
+    for (const x of chars)
+      for (const y of chars) {
+        const w = shellArg(`C:\\rec\\${x}b${y}.saptest.json`, "win32");
+        if (w === undefined) {
+          hidden++;
+          continue;
+        }
+        shown++;
+        expect([w, cmdRuns(w)]).toEqual([w, false]);
+        expect([w, psRuns(w)]).toEqual([w, false]);
+      }
+    expect(shown).toBeGreaterThan(0);
+    expect(hidden).toBeGreaterThan(0);
+  });
+
+  test("a path no command is safe for gets no command and says why", () => {
+    const e: LibraryEntry = { kind: "recording", file: "C:\\sap-tests\\a$&calc&.saptest.json", name: "x", actor: "person", transactions: [], steps: 1 };
+    expect(commandsOf(e, "win32")).toBeUndefined();
+    const html = renderLibraryHtml([e], { dir: "C:\\sap-tests", at: new Date("2026-12-06T00:00:00Z"), linkDir: "library", platform: "win32" });
+    expect(html).not.toContain("sap-ui-automation replay");
+    expect(html).not.toContain("--to vbs");
+    expect(html).not.toContain('class="copy"');
+    expect(html).toContain(esc(NO_COMMAND));
+    // The same path on Linux is one quoted word.
+    expect(commandsOf({ ...e, file: "/t/a$&calc&.saptest.json" }, "linux")?.run).toBe("sap-ui-automation replay '/t/a$&calc&.saptest.json'");
+  });
+
+  test("a workflow is never 'reads only': a press of a popup's Yes saves and its code does not say so", async () => {
+    const { dir, state } = await folder();
+    const head = `import { test } from "sap-ui-automation/test";\n`;
+    await writeFile(join(dir, "popup.sap.ts"), `${head}test("x", async ({ sap }) => { await sap.okcode("/nZA02"); await sap.press("wnd[1]/usr/btnSPOP-OPTION1"); });\n`);
+    await writeFile(join(dir, "save.sap.ts"), `${head}test("x", async ({ sap }) => { await sap.okcode("/nZA02"); await sap.press("wnd[0]/tbar[0]/btn[11]"); });\n`);
+    const by = Object.fromEntries((await scanLibrary(dir, state)).map((e) => [e.name, e]));
+    expect(by.popup?.writes).toBe("unknown");
+    expect(by.save?.writes).toBe("may write");
+    expect(await libraryCommand(["--dir", dir], { state, out: () => {}, err: () => {}, env: {} })).toBe(0);
+    const html = await readFile(join(state, "library.html"), "utf8");
+    expect(html).not.toContain("reads only");
+    expect(html).toContain("writes: unknown");
+    expect(html.match(/class="entry writes"/g)?.length).toBe(1);
+  });
+
+  test("a workflow shows its last sap_workflow_run, from its receipt in .workflows beside it", async () => {
+    const { dir, state } = await folder();
+    const file = join(dir, "lookup.sap.ts");
+    const src = `import { test } from "sap-ui-automation/test";\ntest("x", async ({ sap }) => { await sap.okcode("/nZA03"); });\n`;
+    await writeFile(file, src);
+    await mkdir(join(dir, ".workflows"));
+    const ctx = { surface: "webgui", write: "off" };
+    const receipt = { latest: { ...ctx, at: "2026-12-05T10:00:00.000Z", status: "failed" }, lastPass: { ...ctx, at: "2026-12-04T10:00:00.000Z" } };
+    await writeFile(`${workflowRevisionPath(await fullPath(file), src)}.status.json`, JSON.stringify(receipt));
+    const [e] = await scanLibrary(dir, state);
+    expect(e?.last).toEqual({ status: "failed", at: "2026-12-05T10:00:00.000Z", lastPass: "2026-12-04T10:00:00.000Z" });
+    expect(await libraryCommand(["--dir", dir], { state, out: () => {}, err: () => {}, env: {} })).toBe(0);
+    expect(await readFile(join(state, "library.html"), "utf8")).toContain("Last run (sap_workflow_run): <span class=\"fail\">failed</span> 2026-12-05T10:00:00.000Z. Last passed 2026-12-04T10:00:00.000Z");
+  });
+
+  test("a resumed or repaired run that stops before any step writes no receipt: it is decided from what was asked", async () => {
+    const { dir, state } = await folder();
+    const path = join(dir, "check.saptest.json");
+    const t = parseTest(serializeTest(recording("Check")));
+    await writeFile(path, serializeTest(t));
+    // What replay() answers when "from" is out of range: no from in the result, no steps.
+    const stopped: ReplayResult = { ...result("Check", false, 0), aborted: '"from" is a step of the test, 1 to 3 (got 99)' };
+    await writeReceipt(state, path, t, stopped, "off", new Date(), { from: 99 });
+    await writeReceipt(state, path, t, stopped, "off", new Date(), { repair: { why: "x" } });
+    expect((await scanLibrary(dir, state))[0]?.last).toBeUndefined();
+    const write = receiptWriter(state, "off");
+    await write(path, t, stopped, { from: 99 });
+    expect((await scanLibrary(dir, state))[0]?.last).toBeUndefined();
+    // Asked nothing: the same stop is a failed full run.
+    await write(path, t, stopped);
+    expect((await scanLibrary(dir, state))[0]?.last).toMatchObject({ status: "failed", steps: { passed: 0, total: 3 } });
+  });
+
+  test("a receipt that cannot be written never fails the replay, and is said once", async () => {
+    const { root, dir } = await folder();
+    const path = join(dir, "check.saptest.json");
+    const t = parseTest(serializeTest(recording("Check")));
+    await writeFile(path, serializeTest(t));
+    // The state folder is a file: no folder can be made in it.
+    const state = join(root, "state-is-a-file");
+    await writeFile(state, "x");
+    const warned: string[] = [];
+    const write = receiptWriter(state, "off", (s) => warned.push(s));
+    await write(path, t, result("Check", true, 3));
+    await write(path, t, result("Check", false, 3));
+    expect(warned.length).toBe(1);
+    expect(warned[0]).toContain("could not be saved");
+    expect(warned[0]).toContain("library page will not show it");
   });
 });
