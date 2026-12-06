@@ -61,9 +61,21 @@ const marked = (frame: Frame): Locator => frame.locator(`[${ACT_ATTR}]`).first()
 async function click(frame: Frame, how: "click" | "dblclick" = "click"): Promise<string> {
   const mark = wdaMark(frame);
   const loc = marked(frame);
-  if (how === "dblclick") await loc.dblclick(CLICK);
-  else await loc.click(CLICK);
+  try {
+    if (how === "dblclick") await loc.dblclick(CLICK);
+    else await loc.click(CLICK);
+  } catch (e) {
+    throw new ActionError(clickFailed(e as Error));
+  }
   return wdaIdle(frame, mark);
+}
+
+/** A click Playwright could not make, in one line: not Playwright's call log. */
+export function clickFailed(e: Error): string {
+  const msg = e.message ?? "";
+  if (/intercepts pointer events/.test(msg)) return "The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.";
+  if (/Timeout \d+ms exceeded/.test(msg)) return "The control did not take the click in time, so nothing was sent. Look again.";
+  return msg.split("\n")[0]?.slice(0, 200) ?? "The click failed.";
 }
 
 /** The name an action gives for a tab, step or entry: "value", else "key". */

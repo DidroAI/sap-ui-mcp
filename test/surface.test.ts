@@ -271,6 +271,10 @@ describe("error answers say what to do next", () => {
       expect(r.text).toContain("W: Check the date");
     }
     expect(withNextStep("No control ctxtX.")).toBe("No control ctxtX.");
+    // Web Dynpro: no status bar, no wnd[1]; a message that already says what to do next gets nothing more.
+    expect(withNextStep("field _cfg_element_2 is read-only: it cannot be typed into.", "webdynpro")).toBe("field _cfg_element_2 is read-only: it cannot be typed into.\nNext: read MESSAGES and any popup WINDOW in the screen below and answer the popup first. Otherwise the app does not offer it in this state.");
+    const greyed = 'button next_step_cp "Next" is greyed out: SAP does not offer it on this screen now, so nothing was sent. Look at the screen for what is offered, or what has to be filled in first.';
+    expect(withNextStep(greyed, "webdynpro")).toBe(greyed);
   });
   test("a failed replay says how to go on (from, repair); the schema no longer does", async () => {
     const text = goOnText(4);

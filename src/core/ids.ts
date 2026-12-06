@@ -188,9 +188,10 @@ export function distance(a: string, b: string): number {
  * type prefix), as the compact view names them: for the refusal of an id
  * that names nothing. Labels are left out (an action never means one).
  */
-export function closestIds(ids: Iterable<string>, want: string, n = 3): string[] {
+export function closestIds(ids: Iterable<string>, want: string, n = 3, whole = false): string[] {
   const all = [...new Set(ids)].filter((id) => !/^lbl/.test(lastOf(id)));
-  const shown = shortIds(all);
+  // `whole`: the ids are already the view's handles (Web Dynpro's "popup1/btn[0]"), not SAP GUI paths to shorten.
+  const shown = whole ? new Map<string, string>() : shortIds(all);
   const w = wantedName(lastOf(want.trim()));
   return all
     .map((id) => {

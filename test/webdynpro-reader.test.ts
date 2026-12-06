@@ -29,7 +29,7 @@ describe.skipIf(!exe)("the Web Dynpro reader in a real Chrome", () => {
     await page.setContent(html);
     const facts = await page.evaluate(extractWdaFacts);
     const p = await page.evaluate(extractWda, { rows: 120 });
-    return { view: wdaView(facts, p, options), page: p };
+    return { view: wdaView(facts, p, options), page: p, facts };
   }
 
   test("an object page: toolbar with hotkeys and a menu, tabs, a form with labels, a unit and a field with none, required and value help, dropdown, checkbox, footer", async () => {
@@ -77,6 +77,11 @@ describe.skipIf(!exe)("the Web Dynpro reader in a real Chrome", () => {
       "popup1/btn[1]  button  No  (reject)",
       "popup1/btn[2]  button  Cancel",
     ]);
+    // A confirmation popup is an alertdialog (live, S/4 WDR_TEST_POPUP_3_BUTTONS): read as a popup all the same, not
+    // as lines of the main window, and the main window's controls are behind it.
+    const alert = await read(WDA_CONFIRM.replace('ct="PW_standards" role="dialog"', 'ct="PW_standards" role="alertdialog"'));
+    expect(alert.view).toBe(view);
+    expect(alert.facts.popups).toEqual(["Save Changes"]);
     // The full view keeps the main window whole.
     const full = (await read(WDA_CONFIRM, { compact: false })).view;
     expect(full).toContain("ztest_order.main:v_main.btn_save  button  Save  (emphasized)");

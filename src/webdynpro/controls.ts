@@ -107,7 +107,7 @@ export function markWda(req: MarkRequest): Marked | string {
     return "the screen changed under it: look again";
   if (!shown(el)) return "it is not on show (a closed tab or panel, or scrolled away): look again";
   // A popup takes every input: a control behind the top popup cannot be used until the popup is closed.
-  const dialogs = Array.from(document.querySelectorAll("[role=dialog][ct^=PW]")).filter(shown);
+  const dialogs = Array.from(document.querySelectorAll("[ct^=PW]:is([role=dialog],[role=alertdialog])")).filter(shown);
   const top = dialogs[dialogs.length - 1];
   if (top && !top.contains(el)) {
     const t = norm(top.querySelector("[id$='-header-title-txt'], [id$='-title']")?.textContent) || norm(top.getAttribute("aria-label"));

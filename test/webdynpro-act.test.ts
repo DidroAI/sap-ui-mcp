@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, t
 import { chromium, type Browser, type Page } from "playwright-core";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
+import { clickFailed } from "../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../src/webdynpro/driver.js";
 import { WDA_CONFIRM, wdaActPage, FAKE_LS } from "./webdynpro-fixtures.js";
@@ -240,5 +241,15 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect((await assess({ do: "press", id: "popup1/btn[2]" })).resolved).toBeUndefined();
       expect(decide(off, normalizeAction({ do: "press", id: "popup1/btn[0]" }), await assess({ do: "press", id: "popup1/btn[0]" })).run).toBe(false);
     });
+  });
+});
+
+describe("a click Playwright cannot make", () => {
+  test("is said in one line, with what to do, not as Playwright's call log", () => {
+    // Live, S/4 2026-12-06: a press behind a modal popup timed out with the whole call log in the answer.
+    const covered = new Error('locator.click: Timeout 8000ms exceeded.\nCall log:\n  - <div id="urPopupWindowBlockLayer"></div> intercepts pointer events\n  - retrying click action');
+    expect(clickFailed(covered)).toBe("The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.");
+    expect(clickFailed(new Error("locator.click: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator"))).toBe("The control did not take the click in time, so nothing was sent. Look again.");
+    expect(clickFailed(new Error("Target page, context or browser has been closed\nmore"))).toBe("Target page, context or browser has been closed");
   });
 });

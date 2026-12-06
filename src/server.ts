@@ -165,10 +165,11 @@ class NotRun extends ActionError {
  * a status message or a popup the agent has not answered: SAP keeps the
  * fields closed until then.
  */
-export function withNextStep(message: string): string {
-  if (/\b(is read-only|greyed out|does not scroll)\b/.test(message) && !/status bar|popup/i.test(message))
-    return `${message}\nNext: read the status bar and any popup (WINDOW wnd[1]) in the screen below and answer them first: SAP keeps fields closed until a warning is accepted with Enter or a popup is answered. A field that stays closed cannot be changed on this screen.`;
-  return message;
+export function withNextStep(message: string, surface?: string): string {
+  if (!/\b(is read-only|greyed out|does not scroll)\b/.test(message) || /status bar|popup|Look at the screen/i.test(message)) return message;
+  // Web Dynpro has no status bar and no wnd[1]: its messages and popups are lines of its own view.
+  if (surface === "webdynpro") return `${message}\nNext: read MESSAGES and any popup WINDOW in the screen below and answer the popup first. Otherwise the app does not offer it in this state.`;
+  return `${message}\nNext: read the status bar and any popup (WINDOW wnd[1]) in the screen below and answer them first: SAP keeps fields closed until a warning is accepted with Enter or a popup is answered. A field that stays closed cannot be changed on this screen.`;
 }
 
 /**
@@ -1093,9 +1094,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * here, and the agent gets the screen it is really on in the same answer.
    */
   async function failedOn(ref: string | undefined, e: unknown): Promise<CallToolResult> {
-    const message = withLogon(withNextStep((e as Error).message));
+    let message = withLogon(withNextStep((e as Error).message));
     try {
       const { driver, info } = await attach(ref);
+      if (info.surface === "webdynpro") message = withLogon(withNextStep((e as Error).message, info.surface));
       const now = await driver.look({ compact: true });
       const last = views.last(info.id);
       // Compared as the driver reads it: the view given last may say its menu or columns as listed before.

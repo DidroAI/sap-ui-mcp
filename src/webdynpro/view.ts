@@ -235,7 +235,7 @@ export function wdaFind(page: WdaPage, ident: string): { c: WdaControl; id: stri
   );
   if ("none" in r) {
     if (DOM_ID.test(want)) throw new ActionError(`"${want}" is Web Dynpro's id of one rendering: it changes with every round trip. Use an id from sap_look.`);
-    throw new ActionError(`No control "${want}" on this screen${closestText(closestIds([...ids.values()], want))}. Use an id from sap_look (the screen may have changed).`);
+    throw new ActionError(`No control "${want}" on this screen${closestText(closestIds([...ids.values()], want, 3, true))}. Use an id from sap_look (the screen may have changed).`);
   }
   const handles = wdaHandles(all.map((c) => c.sid));
   if ("several" in r) throw new ActionError(`"${want}" names ${r.several.length} controls on this screen: ${r.several.slice(0, 8).map((s) => handles.get(s) ?? s).join(", ")}. Use one of these ids.`);

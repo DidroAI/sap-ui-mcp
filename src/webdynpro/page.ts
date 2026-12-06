@@ -240,13 +240,13 @@ export function extractWda(limits: WdaLimits): WdaPage {
   }
 
   // ---- windows: the main window, and each popup on show, the top one last
-  const dialogs = Array.from(document.querySelectorAll("[role=dialog][ct^=PW]")).filter(shown);
+  const dialogs = Array.from(document.querySelectorAll("[ct^=PW]:is([role=dialog],[role=alertdialog])")).filter(shown);
   const windows: WdaWindow[] = [{ name: "main", title: "", controls: [] }];
   dialogs.forEach((d, i) => {
     windows.push({ name: `popup${i + 1}`, title: norm(d.querySelector("[id$='-header-title-txt'], [id$='-title']")?.textContent) || norm(d.getAttribute("aria-label")), controls: [] });
   });
   const windowOf = (e: Element): WdaWindow => {
-    const d = e.closest("[role=dialog][ct^=PW]");
+    const d = e.closest("[ct^=PW]:is([role=dialog],[role=alertdialog])");
     const i = d ? dialogs.indexOf(d) : -1;
     return (i >= 0 ? windows[i + 1] : windows[0]) as WdaWindow;
   };

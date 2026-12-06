@@ -132,6 +132,8 @@ describe("the view", () => {
     expect(wdaFind(page, "POPUP1/btn[0]")).toEqual({ c: yes, id: "popup1/btn[0]", window: "popup1" });
     expect(() => wdaFind(page, "WD0736")).toThrow("\"WD0736\" is Web Dynpro's id of one rendering: it changes with every round trip. Use an id from sap_look.");
     expect(() => wdaFind(page, "popup2/btn[0]")).toThrow('No control "popup2/btn[0]" on this screen');
+    // A place id without its window: the closest ids are given whole, never as the id refused (live, 2026-12-06).
+    expect(() => wdaFind(page, "btn[0]")).toThrow('No control "btn[0]" on this screen (closest: popup1/btn[0],');
   });
   test("compact() of the server leaves the lines as they are", () => {
     const page: WdaPage = { ms: 1, windows: [{ name: "main", title: "", controls: [button("v.btn", "Go"), table("v.orders", 3)] }, { name: "popup1", title: "Q", controls: [button("", "Yes")] }] };
