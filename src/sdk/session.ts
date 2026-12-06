@@ -134,7 +134,7 @@ export interface Done {
   step?: string;
 }
 
-const SURFACES: SurfaceName[] = ["sapgui", "webgui", "fiori"];
+const SURFACES: SurfaceName[] = ["sapgui", "webgui", "webdynpro", "fiori"];
 
 /** Is system entry `e` ("DEV" or "DEV/100") inside what `limit` allows? An empty limit allows all. */
 function systemWithin(limit: string[], e: string): boolean {

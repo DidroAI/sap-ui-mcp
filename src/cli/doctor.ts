@@ -15,6 +15,7 @@ import { diagNotStarted, type SessionProbe } from "../sapgui-diag/remote-session
 
 const AREAS: Record<string, string> = {
   webgui: "Browser: Web GUI and Fiori",
+  webdynpro: "Browser: Web GUI and Fiori",
   fiori: "Browser: Web GUI and Fiori",
   sapgui: "SAP GUI for Windows",
   "sapgui (diag)": "SAP GUI for Windows: network reader (DIAG)",

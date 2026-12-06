@@ -277,7 +277,7 @@ export function tidyAnswer(test: SapTest): string {
 // Receipts hold only completion metadata. Screens, inputs, outputs and error messages
 // stay out of library search results. A later failed run retains the previous pass.
 // "confirm": a write mode removed since; receipts saved under it still read.
-const receiptContext = z.object({ at: z.string().datetime(), surface: z.enum(["sapgui", "webgui", "fiori"]), write: z.enum(["off", "confirm", "on"]) });
+const receiptContext = z.object({ at: z.string().datetime(), surface: z.enum(["sapgui", "webgui", "webdynpro", "fiori"]), write: z.enum(["off", "confirm", "on"]) });
 const attemptStatus = z.enum(["passed", "failed", "drift", "incomplete", "timeout"]);
 const receiptSchema = z.object({
   latest: receiptContext.extend({ status: attemptStatus }),

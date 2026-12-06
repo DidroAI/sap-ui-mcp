@@ -7,6 +7,8 @@ import { normalizeAction } from "../src/core/action.js";
 import { FioriDriver, focusIn } from "../src/fiori/driver.js";
 import { assessAction } from "../src/fiori/risk.js";
 import { ui5Control, ui5Idle, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
+import { extractWdaFacts, type WdaFacts } from "../src/webdynpro/facts.js";
+import { decide, policyFromEnv } from "../src/core/guard.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
 
 afterAll(removePage);
@@ -182,7 +184,7 @@ describe("a Web Dynpro app in the launchpad: one honest line, and keys into it a
     const web = new FakeControl({ type: "sap.ushell.appIntegration.IframeApplicationContainer", id: "__container2", props: { applicationType: "TR", currentAppUrl: "/sap/bc/gui/sap/its/webgui?~transaction=SU3" } });
     installPage([box, web]);
     const lines = ui5Look({ compact: true }).split("\n");
-    expect(lines).toContain("FRAME Web Dynpro app Z_WDA_DEMO: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.");
+    expect(lines).toContain("FRAME Web Dynpro app Z_WDA_DEMO: see WEBDYNPRO FRAME below");
     expect(lines.filter((l) => l.startsWith("FRAME"))).toHaveLength(1);
     expect(ui5Look({ compact: false })).toContain("FRAME Web Dynpro app Z_WDA_DEMO");
   });
@@ -219,24 +221,39 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
       url: () => url,
       evaluate: async (fn: (...a: unknown[]) => unknown) => {
         if (fn === (ui5Logon as unknown)) return false;
+        if (fn === (extractWdaFacts as unknown)) return kind === "ui5" ? { ...WDA_FACTS, wda: false, app: "" } : WDA_FACTS;
         if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
         return kind;
       },
       frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused : true) }),
       waitForLoadState: async () => {},
+      page: () => ({ context: () => ({ cookies: async () => [{ name: "SAP_SESSIONID_ZTS_001", value: "x" }] }) }),
     });
     const frames = [frame("https://host/sap/bc/ui2/flp", "ui5", false), frame("https://host/sap/bc/webdynpro/sap/Z_INBOX?sap-client=001", "webgui", focusInWda)];
-    const page = { frames: () => frames, mainFrame: () => frames[0], url: () => "https://host/sap/bc/ui2/flp#Inbox-show", waitForTimeout: async () => {}, waitForLoadState: async () => {} };
+    const page = { frames: () => frames, mainFrame: () => frames[0], url: () => "https://host/sap/bc/ui2/flp#Inbox-show", title: async () => "Inbox", waitForTimeout: async () => {}, waitForLoadState: async () => {} };
     return { id: "T1", title: "Inbox", url: page.url(), page } as never;
   };
   const drive = (focused: boolean) => new FioriDriver(tab(focused), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
   test("Enter with the focus in it is judged commit; Tab is a read; with the focus elsewhere Enter is a key", async () => {
     const enter = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
     expect(enter.risk).toBe("commit");
-    expect(enter.reason).toContain("a frame this server does not read");
+    expect(enter.reason).toContain("in a Web Dynpro app, whose screen this server does not read yet, so what it does is unknown");
     expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
     for (const key of ["Escape", "ArrowDown", "Space"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "commit"]);
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
+  });
+  test("every key but a focus move, with the focus in it, is refused under writes off (SAP-61 stage 1)", async () => {
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    for (const key of ["Enter", "Space", "Escape", "F4", "Delete", "Backspace", "PageDown", "Control+S", 0, 3, 11, 12]) {
+      const action = normalizeAction({ do: "key", key });
+      const a = await drive(true).assess(action);
+      expect([key, a.risk, decide(off, action, a).run]).toEqual([key, "commit", false]);
+    }
+    for (const key of ["Tab", "Shift+Tab", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "read"]);
+  });
+  test("the look reads the Web Dynpro frame below the launchpad's lines", async () => {
+    const view = await drive(false).look({ compact: true });
+    expect(view).toContain("WEBDYNPRO FRAME (a Web Dynpro app inside the launchpad)\nWEBDYNPRO Z_INBOX  SYSTEM ZTS (001)\nWINDOW main  \"Inbox\"\nNOTE Web Dynpro screens are not read yet");
   });
 });
 
@@ -294,3 +311,5 @@ describe("the driver: a key goes to the first Web GUI frame wherever the focus i
     });
   }
 });
+
+const WDA_FACTS: WdaFacts = { wda: true, app: "Z_INBOX", config: "", title: "Inbox", language: "EN", client: "001", logon: false, popups: [] };

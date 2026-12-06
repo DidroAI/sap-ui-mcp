@@ -1,10 +1,14 @@
 /**
- * Which surface owns a browser tab: Web GUI, Fiori, or none. One answer per
- * tab, used by both surfaces, so a tab is never listed twice and never by
- * the wrong one.
+ * Which surface owns a browser tab: Web GUI, Web Dynpro, Fiori, or none. One
+ * answer per tab, used by every browser surface, so a tab is never listed
+ * twice and never by the wrong one.
  *
  * - Web GUI wins: the main frame holds Web GUI's own content, or the URL
  *   path contains /sap/bc/gui/sap/its/webgui (any case).
+ * - Web Dynpro next: the URL path contains /sap/bc/webdynpro/ (any case), or
+ *   the main frame holds Lightspeed controls (`lsdata`) with Web Dynpro's own
+ *   hidden fields (#fesrAppName, #sap-wd-secure-id) and none of Web GUI's.
+ *   A Web Dynpro app inside a launchpad iframe stays the launchpad's.
  * - Fiori needs SAPUI5 in the main frame, plus a sign that it is SAP's: a
  *   launchpad URL under /sap/, or `sap.ushell` in the page (the launchpad's
  *   shell, also on SAP BTP where the URL says nothing). A page that merely
@@ -16,9 +20,10 @@
 import type { Page } from "playwright-core";
 import { within } from "./tab.js";
 
-export type TabOwner = "webgui" | "fiori" | null;
+export type TabOwner = "webgui" | "webdynpro" | "fiori" | null;
 
 export const WEBGUI_PATH = "/sap/bc/gui/sap/its/webgui";
+export const WEBDYNPRO_PATH = "/sap/bc/webdynpro/";
 
 /** The launchpad's two addresses on an ABAP system. Matched on the path only, from its start. */
 const LAUNCHPAD_PATH = /^\/sap\/bc\/(ui2\/flp(\/|$)|ui5_ui5\/ui2\/ushell\/shells\/abap\/fiorilaunchpad\.html$)/;
@@ -34,6 +39,8 @@ function pathOf(url: string): string | undefined {
 
 /** Is this the address of a Web GUI page (http or https, the Web GUI path, any case)? */
 export const isWebguiUrl = (url: string): boolean => pathOf(url)?.includes(WEBGUI_PATH) === true;
+/** Is this the address of a Web Dynpro ABAP app (http or https, /sap/bc/webdynpro/ in the path, any case)? */
+export const isWebdynproUrl = (url: string): boolean => pathOf(url)?.includes(WEBDYNPRO_PATH) === true;
 /** Is this the address of a Fiori launchpad on an ABAP system? */
 export const isLaunchpadUrl = (url: string): boolean => LAUNCHPAD_PATH.test(pathOf(url) ?? "");
 
@@ -41,27 +48,33 @@ export const isLaunchpadUrl = (url: string): boolean => LAUNCHPAD_PATH.test(path
 export interface TabSigns {
   /** Web GUI's controls (`lsdata`) with its system information items or its command field. */
   webgui: boolean;
+  /** Lightspeed controls (`lsdata`) with Web Dynpro's hidden fields (#fesrAppName, #sap-wd-secure-id), and no Web GUI sign. */
+  webdynpro: boolean;
   /** SAPUI5 runs (`sap.ui.getCore`). */
   ui5: boolean;
   /** The launchpad's shell is loaded (`sap.ushell`). */
   ushell: boolean;
 }
 
-export const NO_SIGNS: TabSigns = { webgui: false, ui5: false, ushell: false };
+export const NO_SIGNS: TabSigns = { webgui: false, webdynpro: false, ui5: false, ushell: false };
 
 /** The owner of a tab, from its URL and what its main frame says. Pure. */
 export function classify(url: string, signs: TabSigns): TabOwner {
   if (pathOf(url) === undefined) return null;
   if (signs.webgui || isWebguiUrl(url)) return "webgui";
+  if (signs.webdynpro || isWebdynproUrl(url)) return "webdynpro";
   if (signs.ui5 && (signs.ushell || isLaunchpadUrl(url))) return "fiori";
   return null;
 }
 
-/** Runs in the page. Reads three facts, changes nothing. */
-export function readSigns(): { webgui: boolean; ui5: boolean; ushell: boolean } {
+/** Runs in the page. Reads four facts, changes nothing. */
+export function readSigns(): TabSigns {
   const sap = (window as unknown as { sap?: { ui?: { getCore?: unknown }; ushell?: unknown } }).sap;
+  const ls = !!document.querySelector("[lsdata]");
+  const gui = !!document.querySelector("[id^='sysInfoAreaMenuItemSAPITS_']") || !!document.getElementById("ToolbarOkCode");
   return {
-    webgui: !!document.querySelector("[lsdata]") && (!!document.querySelector("[id^='sysInfoAreaMenuItemSAPITS_']") || !!document.getElementById("ToolbarOkCode")),
+    webgui: ls && gui,
+    webdynpro: ls && !gui && (!!document.getElementById("fesrAppName") || !!document.getElementById("sap-wd-secure-id")),
     ui5: typeof sap?.ui?.getCore === "function",
     ushell: !!sap?.ushell,
   };

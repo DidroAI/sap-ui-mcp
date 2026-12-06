@@ -11,6 +11,8 @@ describe("SAP_SURFACES and SAP_GUI_METHOD (review, 2026-11-24)", () => {
   });
   test("an unknown surface or method is an error", () => {
     expect(() => surfacesFromEnv({ SAP_SURFACES: "webgui,gui" })).toThrow('Unknown surface "gui"');
+    expect(() => surfacesFromEnv({ SAP_SURFACES: "wda" })).toThrow("(sapgui, webgui, webdynpro, fiori)");
+    expect(surfacesFromEnv({ SAP_SURFACES: "WebDynpro" }).map((s) => s.name)).toEqual(["webdynpro"]);
     expect(() => surfacesFromEnv({ SAP_SURFACES: "webgui", SAP_GUI_METHOD: "dial" })).toThrow("SAP_GUI_METHOD must be auto, scripting or diag");
     expect(surfacesFromEnv({ SAP_SURFACES: "webgui", SAP_GUI_METHOD: "DIAG" }).map((s) => s.name)).toEqual(["webgui"]);
   });
@@ -33,7 +35,7 @@ describe("SAP GUI for Windows: the agent works with the method that sees its ses
     expect(methods({ SAP_GUI_METHOD: "diag" })).toEqual(["diag"]);
   });
   test("not on Windows: no SAP GUI surface unless named", () => {
-    expect(surfacesFromEnv({}, "darwin").map((s) => s.name)).toEqual(["webgui", "fiori"]);
+    expect(surfacesFromEnv({}, "darwin").map((s) => s.name)).toEqual(["webgui", "webdynpro", "fiori"]);
   });
 });
 
@@ -111,10 +113,10 @@ describe("the network reader on a machine several people log on to (G3)", () => 
     expect(await methods({ SESSIONNAME: "RDP-Tcp#3", SAP_GUI_METHOD: "diag" }, rdp)).toEqual(["diag"]);
   });
 
-  test("the default surfaces there: scripting, Web GUI and Fiori", async () => {
+  test("the default surfaces there: scripting, Web GUI, Web Dynpro and Fiori", async () => {
     const all = surfacesFromEnv({ SESSIONNAME: "RDP-Tcp#3" }, "win32");
     await Promise.all(all.map((s) => s.close?.()));
-    expect(all.map((s) => (s.method ? `${s.name} (${s.method})` : s.name))).toEqual(["sapgui", "webgui", "fiori"]);
+    expect(all.map((s) => (s.method ? `${s.name} (${s.method})` : s.name))).toEqual(["sapgui", "webgui", "webdynpro", "fiori"]);
   });
 
   test("doctor decides as the server does, for the same session", async () => {

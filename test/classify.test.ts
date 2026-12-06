@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { allowedOrigins, classify, isLaunchpadUrl, isWebguiUrl, NO_SIGNS, originAllowed, tabSigns, tabWhere, type TabSigns } from "../src/browser/classify.js";
+import { allowedOrigins, classify, isLaunchpadUrl, isWebdynproUrl, isWebguiUrl, NO_SIGNS, originAllowed, tabSigns, tabWhere, type TabSigns } from "../src/browser/classify.js";
 
 const signs = (s: Partial<TabSigns>): TabSigns => ({ ...NO_SIGNS, ...s });
 const H = "https://host:44300";
@@ -47,8 +47,8 @@ describe("one owner per tab", () => {
 
 describe("tab signs", () => {
   test("a page that answers", async () => {
-    const page = { mainFrame: () => ({ evaluate: async () => ({ webgui: false, ui5: true, ushell: true }) }) };
-    expect(await tabSigns(page as never)).toEqual({ webgui: false, ui5: true, ushell: true });
+    const page = { mainFrame: () => ({ evaluate: async () => ({ webgui: false, webdynpro: false, ui5: true, ushell: true }) }) };
+    expect(await tabSigns(page as never)).toEqual({ webgui: false, webdynpro: false, ui5: true, ushell: true });
   });
   test("a page that fails or never answers has no signs", async () => {
     const failing = { mainFrame: () => ({ evaluate: async () => Promise.reject(new Error("Execution context was destroyed")) }) };
@@ -96,5 +96,27 @@ describe("where a tab lives", () => {
     expect(tabWhere("x".repeat(100))).toHaveLength("browser tab ''".length + 60);
     expect(tabWhere("", "https://host:44300/sap/bc/ui2/flp")).toBe("browser tab at https://host:44300");
     expect(tabWhere(undefined)).toBe("browser tab");
+  });
+});
+
+describe("Web Dynpro tabs (SAP-61)", () => {
+  test("by the Web Dynpro path, in any case", () => {
+    expect(classify(`${H}/sap/bc/webdynpro/ztest/order?sap-client=100`, NO_SIGNS)).toBe("webdynpro");
+    expect(classify(`${H}/SAP/BC/WEBDYNPRO/SAP/ZTEST_ORDER`, signs({ ui5: true }))).toBe("webdynpro");
+    expect(isWebdynproUrl(`${H}/sap/bc/webdynpro/sap/ztest_order`)).toBe(true);
+    // In the query or the fragment only: not a Web Dynpro address.
+    expect(isWebdynproUrl("https://example.com/?next=/sap/bc/webdynpro/sap/x")).toBe(false);
+    expect(isWebdynproUrl(`${H}/sap/bc/ui2/flp#Shell-startWDA?sap-ui2-wd-app-id=ZTEST`)).toBe(false);
+  });
+  test("by its signs where the address says nothing (an alias, a portal)", () => {
+    expect(classify("https://portal.example/irj/ztest", signs({ webdynpro: true }))).toBe("webdynpro");
+  });
+  test("Web GUI stays Web GUI, the launchpad stays Fiori (a Web Dynpro app in it is the launchpad's)", () => {
+    expect(classify(`${H}/sap/bc/gui/sap/its/webgui`, signs({ webdynpro: true }))).toBe("webgui");
+    expect(classify(`${H}/some/alias`, signs({ webgui: true, webdynpro: true }))).toBe("webgui");
+    expect(classify(`${H}/sap/bc/ui2/flp#Shell-startWDA`, signs({ ui5: true, ushell: true }))).toBe("fiori");
+  });
+  test("not a web page: nobody's", () => {
+    expect(classify("file:///sap/bc/webdynpro/sap/x", signs({ webdynpro: true }))).toBeNull();
   });
 });

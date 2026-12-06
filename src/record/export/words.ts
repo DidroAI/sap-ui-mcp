@@ -116,4 +116,4 @@ export const oneLine = (text: string): string => text.replace(/\r\n|[\x00-\x1f\x
 export const human = (text: string) => text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "<$1>");
 
 export const systemOf = (t: SapTest) => `${t.recorded.system ?? "the SAP system"}${t.recorded.client ? `, client ${t.recorded.client}` : ""}`;
-export const surfaceName = (t: SapTest) => (t.recorded.surface === "sapgui" ? "SAP GUI for Windows" : t.recorded.surface === "webgui" ? "SAP GUI for HTML (Web GUI)" : "SAP Fiori");
+export const surfaceName = (t: SapTest) => (t.recorded.surface === "sapgui" ? "SAP GUI for Windows" : t.recorded.surface === "webgui" ? "SAP GUI for HTML (Web GUI)" : t.recorded.surface === "webdynpro" ? "Web Dynpro" : "SAP Fiori");

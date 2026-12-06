@@ -100,15 +100,15 @@ function originOf(s: SessionInfo): string | undefined {
  */
 export const userSees = (s: SessionInfo, headless: boolean): "window" | "tab" | undefined => (s.surface === "sapgui" ? "window" : headless ? undefined : "tab");
 
-/** A session that is SAP's logon page as far as the list can tell: Web GUI with no system shown yet, or a Fiori tab that asks for a password. */
-const onLogonPage = (s: SessionInfo): boolean => (s.surface === "webgui" && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
+/** A session that is SAP's logon page as far as the list can tell: a Web GUI or Web Dynpro tab with no system shown yet, or a Fiori tab that asks for a password. */
+const onLogonPage = (s: SessionInfo): boolean => ((s.surface === "webgui" || s.surface === "webdynpro") && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
 
 export function sessionLine(s: SessionInfo, i: number, active: boolean): string {
   const sys = [s.system && `${s.system}${s.client ? ` (${s.client})` : ""}`, s.user].filter(Boolean).join(" ");
   const origin = originOf(s);
   // A tab whose system SAP does not show yet (loading, a popup, not logged on) is not one to work in yet.
   // Fiori: some launchpads never name their system, so only Web GUI, whose status bar always does.
-  const unverified = !s.system && s.surface === "webgui" ? "  (not verified: SAP shows no system yet; call sap_sessions again before using it)" : "";
+  const unverified = !s.system && (s.surface === "webgui" || s.surface === "webdynpro") ? "  (not verified: SAP shows no system yet; call sap_sessions again before using it)" : "";
   return `${i + 1}. ${active ? "* " : "  "}${s.surface.padEnd(6)} ${sys.padEnd(22)} ${(s.transaction ?? "").padEnd(8)} "${s.title ?? ""}"  [${s.where}]${origin ? `  origin=${origin}` : ""}  id=${s.id}${unverified}`;
 }
 
@@ -633,7 +633,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           for (let i = 0; i < 20; i++) {
             const { sessions } = await registry.discover();
             info = sessions.find((s) => s.id === id);
-            if (info && (info.system || info.surface !== "webgui")) break;
+            if (info && (info.system || (info.surface !== "webgui" && info.surface !== "webdynpro"))) break;
             await new Promise((res) => setTimeout(res, pollMs ?? 500));
           }
           if (!info) {
@@ -645,7 +645,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           const shows = [info.system && `${info.system}${info.client ? ` (${info.client})` : ""}`, info.user].filter(Boolean).join(" ");
           const differs = (r.client && info.client && info.client !== r.client) || (r.user && info.user && info.user.toUpperCase() !== r.user.toUpperCase());
           const verified = !info.system
-            ? info.surface === "webgui"
+            ? info.surface === "webgui" || info.surface === "webdynpro"
               ? "not verified yet: SAP shows no system, client or user in the tab (still loading, or a popup): call sap_sessions before using it"
               : "the launchpad names no system (some do not): sap_look shows where it is"
             : differs
@@ -921,6 +921,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   async function openRequestedSession(ref: string | undefined, transaction: string): Promise<CallToolResult> {
     const source = await registry.target(ref);
     if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
+    if (source.surface === "webdynpro") return fail("A Web Dynpro tab runs one app and has no transactions: for a transaction, use a Web GUI or SAP GUI session (sap_sessions lists them).");
     if (source.surface === "webgui") {
       const tab = await queue.run(source.id, "open Web GUI tab", async () => {
         const { driver, info } = await attach(source.id);
