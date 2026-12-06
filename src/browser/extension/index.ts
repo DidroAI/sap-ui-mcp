@@ -104,16 +104,25 @@ function missingStep(info: ExtensionInfo, waitedS: number, chromeUp?: boolean): 
   return `No SAP UI MCP extension connected within ${waitedS} s${chromeUp ? " although the browser is running" : ""}: it is not installed, switched off in chrome://extensions (edge://extensions in Edge), or in another browser profile. ${INSTALL} Then: ${PAIR}`;
 }
 
-/** How to tell whether Chrome, Edge, Brave or Chromium runs: a command, its arguments, and the test of its output. */
-export function runningProbe(platform: NodeJS.Platform): readonly [string, readonly string[], (out: string) => boolean] {
-  if (platform === "win32") return ["tasklist", ["/NH", "/FO", "CSV"], (out) => /^"(chrome|msedge|brave)\.exe"/im.test(out)];
-  if (platform === "darwin") return ["pgrep", ["-x", "Google Chrome|Microsoft Edge|Brave Browser|Chromium"], (out) => out.trim() !== ""];
-  return ["pgrep", ["-f", "(google-chrome|chromium|chrome-linux|/chrome|msedge|microsoft-edge[a-z-]*|brave|brave-browser)( |$)"], (out) => out.trim() !== ""];
+/**
+ * How to tell whether Chrome, Edge, Brave or Chromium runs: a command, its arguments, and the test of its output.
+ * `start`: the brand that would be started. Edge then counts only when it is that brand: Windows keeps
+ * msedge.exe running in the background (startup boost), so a closed Chrome would look open.
+ */
+export function runningProbe(platform: NodeJS.Platform, start?: Brand): readonly [string, readonly string[], (out: string) => boolean] {
+  const edge = start === undefined || start === "edge";
+  if (platform === "win32") {
+    const names = edge ? "chrome|msedge|brave" : "chrome|brave";
+    return ["tasklist", ["/NH", "/FO", "CSV"], (out) => new RegExp(`^"(${names})\\.exe"`, "im").test(out)];
+  }
+  if (platform === "darwin") return ["pgrep", ["-x", edge ? "Google Chrome|Microsoft Edge|Brave Browser|Chromium" : "Google Chrome|Brave Browser|Chromium"], (out) => out.trim() !== ""];
+  const names = edge ? "google-chrome|chromium|chrome-linux|/chrome|msedge|microsoft-edge[a-z-]*|brave|brave-browser" : "google-chrome|chromium|chrome-linux|/chrome|brave|brave-browser";
+  return ["pgrep", ["-f", `(${names})( |$)`], (out) => out.trim() !== ""];
 }
 
-/** Is a Chromium browser the extension may live in running (Chrome, Edge, Brave, Chromium)? undefined when this cannot be told. */
-export function chromeRunning(platform: NodeJS.Platform = process.platform): Promise<boolean | undefined> {
-  const [cmd, args, test] = runningProbe(platform);
+/** Is a Chromium browser the extension may live in running (Chrome, Edge, Brave, Chromium)? undefined when this cannot be told. `start` as in runningProbe. */
+export function chromeRunning(platform: NodeJS.Platform = process.platform, start?: Brand): Promise<boolean | undefined> {
+  const [cmd, args, test] = runningProbe(platform, start);
   return new Promise((resolve) => {
     execFile(cmd, [...args], { timeout: 3000, windowsHide: true }, (err, out) => {
       if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return resolve(undefined);
@@ -184,8 +193,8 @@ export function mayStartChrome(env: Env, platform: NodeJS.Platform = process.pla
   return platform === "darwin" || platform === "win32";
 }
 
-function startChrome(env: Env, platform: NodeJS.Platform = process.platform): boolean {
-  const [cmd, args] = startCommand(browserToStart(platform, env, homedir()), platform);
+function startChrome(brand: Brand, platform: NodeJS.Platform = process.platform): boolean {
+  const [cmd, args] = startCommand(brand, platform);
   try {
     const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
     child.on("error", () => {});
@@ -223,10 +232,11 @@ async function connectedRelay(env: Env, start = false): Promise<ExtensionRelay> 
   const waitMs = defaultWaitMs(env);
   // A worker that is awake connects within a second or two; one asleep wakes with its 30 s alarm.
   if (await connected(r, Math.min(3000, waitMs))) return r;
-  let up = r.extensionInfo().attempts > 0 ? true : await chromeRunning();
-  if (up === false && start && mayStartChrome(env) && startChrome(env)) {
+  const brand = browserToStart(process.platform, env, homedir());
+  let up = r.extensionInfo().attempts > 0 ? true : await chromeRunning(process.platform, brand);
+  if (up === false && start && mayStartChrome(env) && startChrome(brand)) {
     if (await connected(r, Math.max(waitMs, 20000))) return r;
-    up = await chromeRunning();
+    up = await chromeRunning(process.platform, brand);
   }
   const left = Math.max(MIN_WAIT_MS, startedAt + waitMs - Date.now());
   if (up !== false && (await connected(r, Math.min(waitMs, left)))) return r;

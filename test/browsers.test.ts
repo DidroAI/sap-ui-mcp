@@ -30,6 +30,20 @@ describe("which browser", () => {
     expect(brandOfPath("C:\\Users\\u\\AppData\\Local\\Chromium\\Application\\chrome.exe")).toBe("chromium");
     expect(brandOfPath("/opt/google/chrome/chrome")).toBe("chrome");
     expect(brandOfPath("/usr/local/bin/my-browser")).toBeUndefined();
+    expect(brandOfPath("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")).toBe("edge");
+    expect(brandOfPath("/Applications/Chromium.app/Contents/MacOS/Chromium")).toBe("chromium");
+    expect(brandOfPath("/usr/bin/google-chrome-stable")).toBe("chrome");
+  });
+  test("from the program file: the user's folder name does not count", () => {
+    // A user named Sedgwick, Hedge or Brave, or a folder named Chromium, with Chrome installed for them only.
+    expect(brandOfPath("C:\\Users\\Sedgwick\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe")).toBe("chrome");
+    expect(brandOfPath("C:\\Users\\Hedge\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe")).toBe("chrome");
+    expect(brandOfPath("C:\\Users\\Chromium\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe")).toBe("chrome");
+    expect(brandOfPath("/Users/brave/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")).toBe("chrome");
+    expect(brandOfPath("/home/knowledge/chromium/edge/my-browser")).toBeUndefined();
+    expect(browserOfPath("C:\\Users\\Sedgwick\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe")).toBe("Google Chrome");
+    const env = { LOCALAPPDATA: "C:\\Users\\Sedgwick\\AppData\\Local" };
+    expect(browserToStart("win32", env, "C:\\Users\\Sedgwick", (p) => p.startsWith(env.LOCALAPPDATA) && p.endsWith("chrome.exe"), undefined)).toBe("chrome");
     expect(browserOfPath("/usr/bin/microsoft-edge-stable")).toBe("Microsoft Edge");
     expect(browserOfPath("/usr/local/bin/my-browser")).toBe("The browser");
   });
@@ -82,6 +96,19 @@ describe("extension mode: the browser that runs, the one to start", () => {
     expect(test('"brave.exe","1234","Console","1","120,000 K"\r\n')).toBe(true);
     expect(test('"System","4","Services","0","100 K"\r\n"chrome.exe","88","Console","1","9 K"\r\n')).toBe(true);
     expect(test('"msedgewebview2.exe","1234","Console","1","120,000 K"\r\n"explorer.exe","1","Console","1","1 K"\r\n')).toBe(false);
+  });
+  test("running: Edge in the background does not count when Chrome is the one to start", () => {
+    const edgeOnly = '"msedge.exe","1234","Console","1","120,000 K"\r\n';
+    expect(runningProbe("win32", "chrome")[2](edgeOnly)).toBe(false);
+    expect(runningProbe("win32", "chrome")[2]('"chrome.exe","88","Console","1","9 K"\r\n')).toBe(true);
+    expect(runningProbe("win32", "brave")[2](edgeOnly)).toBe(false);
+    expect(runningProbe("win32", "edge")[2](edgeOnly)).toBe(true);
+    expect(runningProbe("darwin", "chrome")[1]).toEqual(["-x", "Google Chrome|Brave Browser|Chromium"]);
+    expect(runningProbe("darwin", "edge")[1]).toEqual(["-x", "Google Chrome|Microsoft Edge|Brave Browser|Chromium"]);
+    const linux = new RegExp(runningProbe("linux", "chrome")[1][1]!);
+    expect(linux.test("/opt/microsoft/msedge/msedge --no-startup-window")).toBe(false);
+    expect(linux.test("/opt/google/chrome/chrome --type=x")).toBe(true);
+    expect(new RegExp(runningProbe("linux", "edge")[1][1]!).test("/opt/microsoft/msedge/msedge")).toBe(true);
   });
   test("running: macOS names each app; Linux matches msedge and brave too", () => {
     const [cmd, args] = runningProbe("darwin");

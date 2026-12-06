@@ -31,7 +31,7 @@ const PORT_FIRST = 47823;
 const PORT_LAST = 47830;
 const EXT_VERSION = chrome.runtime.getManifest().version;
 
-const OPEN_TIMEOUT_MS = 3000; // TCP + WebSocket upgrade
+const OPEN_TIMEOUT_MS = 10000; // TCP + WebSocket upgrade; a refused port fails at once, but a slow VM took 3.6 s to open
 const HELLO_TIMEOUT_MS = 4000; // relay speaks first
 const WELCOME_TIMEOUT_MS = 6000;
 const PING_MS = 20000;
