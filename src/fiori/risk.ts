@@ -210,6 +210,8 @@ const handlerWords = (handler: string) => {
   while (words[0] === "on" || words[0] === "handle" || words[0] === "fn") words.shift();
   return words;
 };
+/** A handler named for a write: HANDLER_COMMIT ("onApprove"), or a commit word in its name read as words ("onCancelInvoice"). */
+const handlerWrites = (h: string) => HANDLER_COMMIT.test(h) || !!commitWord(handlerWords(h).join(" "));
 /** A listener the page gives no name (an XML handler with arguments, ".onPay($event)"; an arrow function): the reader's mark for it. */
 export const ANONYMOUS = "(anonymous)";
 /** A link's press that names nothing else: "onLinkPress", "handleLinkPress", "onLinkPressed", "pressLink"; or no name at all. */
@@ -410,6 +412,9 @@ export const RULES: Rule[] = [
   { name: "launchpad entry that only opens something (id)", risk: "navigate", when: (f) => ID_SHELL.test(f.id) && !endsLogon(f.text) },
   // A link or a tile whose address SAP reads as a function to run ("#Shell-startGUI?sap-ui2-tcode=*VA02%20DYNP_OKCODE=SICH").
   { name: "address carries a function code or does not decode", risk: "commit", when: (f) => !!address(f) && !!runsFunction(address(f) ?? "") },
+  // A row or a tile whose press handler, or its list's or table's, is named for a write ("onApproveItem",
+  // "onReleaseOrder"): a press or a select runs it.
+  { name: "row or tile whose press handler writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && (f.handlers ?? []).some(handlerWrites) },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
   { name: "field", risk: "navigate", when: (f) => isField(f) },
   { name: "button that only opens its menu", risk: "navigate", when: (f) => f.menuOnly === true },

@@ -1100,6 +1100,17 @@ export function ui5Control(a: ControlRequest): ControlResult {
       read(c, ["press", "tap", "itemPress", "defaultAction", "titlePress"]);
       // The main part of a split menu button runs the menu button's default action.
       if (split && f.menuOnly === false && c !== menuButton) read(menuButton, ["defaultAction"]);
+      // A press on a row, or on the table itself, runs what the list or table listens to: an item's press fires the
+      // list's itemPress and selectionChange (its own were read above), a row's the table's cellClick and
+      // rowSelectionChange. The table's row actions are judged with it.
+      const lists = (x: C) => isA(x, "sap.m.ListBase") || isA(x, "sap.ui.table.Table");
+      let owner: C = lists(c) ? c : isA(c, "sap.m.ListItemBase") || isA(c, "sap.ui.table.Row") ? (c.getParent?.() ?? null) : null;
+      for (let i = 0; owner && i < 3 && !lists(owner); i++) owner = owner.getParent?.() ?? null;
+      if (isA(owner, "sap.m.ListBase")) read(owner, [...(owner === c ? [] : ["itemPress"]), "selectionChange", "select"]);
+      if (isA(owner, "sap.ui.table.Table")) {
+        read(owner, ["cellClick", "rowSelectionChange"]);
+        for (const ra of new Set([owner.getRowActionTemplate?.(), c.getRowAction?.() ?? c.getAggregation?.("_rowAction")])) for (const it of ra?.getItems?.() ?? []) read(it, ["press"]);
+      }
     } catch {
       /* handlers are optional */
     }

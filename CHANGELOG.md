@@ -128,6 +128,13 @@ change the tools or the view format.
 
 ### Fixed
 
+- Fiori: a press, select or click on a table or list row is judged with
+  what its list or table runs: the list's `itemPress` and
+  `selectionChange`, the grid table's `cellClick`, `rowSelectionChange`
+  and row actions, and the row's own press handler. Before, a row of a
+  table whose `itemPress` is `onApproveItem` (or a row whose own press
+  writes) ran under `SAP_WRITE=off` as a navigation. A row whose list
+  only navigates (`onNavToDetail`) or listens to nothing still runs.
 - Extension: a Web GUI post that sets a password field
   (`{"post":"value/wnd[1]/usr/pwdRSYST-BCODE","content":"..."}`, a field
   whose id has a part starting with `pwd`) is now forwarded without its
