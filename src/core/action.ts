@@ -59,6 +59,11 @@ export function isCommandField(id: unknown): boolean {
 /** A command that leaves for a transaction or a session: "/nFB50", "/oVA03", "/*SE38", "/n". */
 const COMMAND = /^\/[nNoO*]/;
 
+/** Okcodes that were a set on the command field (normalizeAction). */
+const FROM_SET = new WeakSet<object>();
+/** What the answer adds to the line of an okcode that was sent as a set on the command field: it submitted already. */
+export const setAsOkcode = (a: Action): string => (FROM_SET.has(a) ? " (set on the command field ran as okcode: it submitted, no Enter needed)" : "");
+
 /** An action after `normalizeAction`. */
 export interface NormalizedAction extends Action {
   do: Verb;
@@ -196,8 +201,11 @@ export function normalizeAction(input: unknown): NormalizedAction {
   // "set" on the command field with a command (/nFB50, /oVA03, /*SE38) means that command: it is the okcode the
   // guard judges (transaction lists, function codes), never typed text (bench FIN-01, FIN-02: refused, 1 turn each).
   // A batch's Enter right after it does not run (batch.ts): the okcode submits.
-  if (verb === "set" && isCommandField(out.id) && typeof out.value === "string" && !/\n/.test(out.value) && COMMAND.test(out.value.trim()))
-    return Object.freeze({ do: "okcode", value: out.value.trim() }) as NormalizedAction;
+  if (verb === "set" && isCommandField(out.id) && typeof out.value === "string" && !/\n/.test(out.value) && COMMAND.test(out.value.trim())) {
+    const okcode = Object.freeze({ do: "okcode", value: out.value.trim() }) as NormalizedAction;
+    FROM_SET.add(okcode);
+    return okcode;
+  }
 
   if (verb === "scroll" && out.to !== undefined && out.to !== null) {
     // A row counted from 0, or a direction.

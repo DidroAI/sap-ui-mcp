@@ -139,7 +139,8 @@ export function namesF8(words: string, elsewhere = false): boolean {
 /**
  * The names SAP gives Enter's function that are not safe words themselves: "Copy (Enter)" (a hit list, S/4's
  * Change Layout), "Adopt (Enter)" (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on other
- * releases). Bare words, as namesF8 takes them.
+ * releases). Bare words, as namesF8 takes them. They are only Enter where the popup is a list's view dialog or a
+ * value help's hit list (each surface's enterNamesHold): in SE38's "Copy Program" popup Enter copies the program.
  */
 const ENTER_NAMES = new Set(["copy", "adopt", "übernehmen", "copier", "reprendre", "copiar", "aceptar"]);
 export const namesEnter = (words: string): boolean => ENTER_NAMES.has(words);
@@ -148,6 +149,14 @@ export const onlyEnterNames = (...texts: (string | undefined)[]): boolean => {
   const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
   return words.length > 0 && words.every(namesEnter);
 };
+
+/** "Execute", "Ausführen", "Exécuter", "Ejecutar", "Start", "Run": what F8 does on a selection screen (it runs the report). */
+const EXECUTE_RE = /(?<![\p{L}\p{N}])(?:execute|exec\.?|run|start|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/giu;
+/**
+ * The word that acts in the texts of a safe key's button or key, Execute aside (F8 runs the selection): "Print" in
+ * "Print (Enter)", "Copy" in "Copy (F2)". The scripting and DIAG surfaces hold such a key back.
+ */
+export const keyActs = (...texts: (string | undefined)[]): string | undefined => actsIn(texts.map(withoutShortcut).join(" ").replace(EXECUTE_RE, " "));
 
 /** Bare words that are F2's own name: F8's, or "choose", "selection options", "item detail", "analyze session". */
 export function namesF2(words: string, elsewhere = false): boolean {

@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
+import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
@@ -1009,7 +1009,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return actAsJudged(d, action, judged);
     };
     const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
-    const done = youWrote(shortNote(note), action.id, wrote);
+    const done = `${youWrote(shortNote(note), action.id, wrote)}${setAsOkcode(action)}`;
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote))}` : "";
@@ -1416,7 +1416,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         tell(j.info, acting, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : ""}`);
+        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
         codes.push(codeOf(asWritten(acting, s.action.id)));
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);

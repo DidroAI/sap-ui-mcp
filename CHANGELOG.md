@@ -225,9 +225,9 @@ change the tools or the view format.
   which SAP does not take while a popup is open. A write the user can see is
   still left for them on the screen.
 - `set` on the command field with a command (`/nFB50`, `/oVA03`, `/*SE38`)
-  runs it as `{"do":"okcode"}`, judged by the guard as one. Anything else
-  typed there is still refused, and the refusal's example is the agent's own
-  command.
+  runs it as `{"do":"okcode"}`, judged by the guard as one, and the answer's
+  line says so (no Enter needed). Anything else typed there is still
+  refused, and the refusal's example is the agent's own command.
 - DIAG (network reader), compact view: the lines of SAP GUI scripting and
   Web GUI, one control per line, `ctxtVBAK-VBELN  field  Order = "5000"
   (read-only)  (f4)`, in place of a line per screen row. Ids as scripting
@@ -361,6 +361,11 @@ change the tools or the view format.
   names was read as a question), ALV's Add Up Values on ALV's own list, and
   MB51's Material Document and Accounting Document. Saving a layout or a
   variant, and a popup that asks to save, are still writes.
+- Guard, with `SAP_WRITE=off`: Enter named Copy or Adopt counts as plain
+  Enter only in a list's view dialog (Change Layout, Filter, Sort) or a value
+  help's hit list. Elsewhere, such as SE38's "Copy Program" popup, it does
+  the copy and is a write, on SAP GUI, Web GUI and DIAG. DIAG also holds back
+  an Enter whose words act ("Print (Enter)"), as SAP GUI does.
 - DIAG: a checkbox or radio button with a function code shows its whole
   text: "Database table", not "Datab" (SE11, PA20, SE09). Its text was cut
   by the code's length. The compact view shortens the main window behind a

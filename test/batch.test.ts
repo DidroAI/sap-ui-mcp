@@ -295,6 +295,22 @@ describe("a batch that opens a transaction", () => {
   });
 });
 
+describe("a set on the command field with a command", () => {
+  test("runs as that okcode, and its line says so, alone and in a batch", async () => {
+    const { sap, call, batch } = await setup();
+    const one = await call("sap_act", { do: "set", id: "okcd", value: "/nZA03" });
+    expect(one.error).toBe(false);
+    expect(one.text).toContain("set on the command field ran as okcode: it submitted, no Enter needed");
+    expect(dos(sap)).toEqual(["okcode"]);
+    const r = await batch([{ do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nZA03" }, { do: "set", id: "ctxtZORD-VBELN", value: "5000" }]);
+    expect(r.text).toContain("1. okcode /nZA03 (set on the command field ran as okcode");
+    // The Enter right after it is skipped as after any okcode: its line says that instead.
+    const e = await batch([{ do: "set", id: "okcd", value: "/nZA03" }, ENTER]);
+    expect(e.text).toContain("(skipped Enter: okcode already submits)");
+    expect(e.text).not.toContain("set on the command field ran as okcode");
+  });
+});
+
 describe("an Enter right after an okcode", () => {
   test("does not run: the okcode already submitted, and its line says so", async () => {
     const { sap, batch } = await setup();

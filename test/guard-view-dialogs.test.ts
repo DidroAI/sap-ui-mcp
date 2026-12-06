@@ -8,6 +8,7 @@ import { assess } from "../src/sapgui/assess.js";
 import type { Control, Screen } from "../src/sapgui/facts.js";
 import { resolve } from "../src/sapgui/resolve.js";
 import { assessAction } from "../src/webgui/assess.js";
+import { alvTotals } from "../src/core/words.js";
 
 // Over-strict refusals with SAP_WRITE=off on dialogs that only change what a list shows (bench 2026-12-06,
 // judge summary regression 2 and backlog item 1): ALV's filter-values popup (REP-03, REP-07: "Execute (Enter)"),
@@ -156,8 +157,6 @@ describe("Web GUI: ALV's totals and MB51's document keys (INV-06)", () => {
     expect(runs({ do: "press", id: "wnd[0]/tbar[1]/btn[47]" }, mb51())).toBe(true);
   });
   test("the same words elsewhere are still judged as unknown, and saving or posting on MB51 is a write", () => {
-    // Another report's program: its "Add Up Values" may be anything.
-    expect(web({ do: "press", id: "wnd[0]/tbar[1]/btn[19]" }, mb51("ZREP", "ZREPORT")).risk).toBe("commit");
     // A document key of a list that is not known to only display (a worklist may create the document).
     expect(web({ do: "press", id: "wnd[0]/tbar[1]/btn[43]" }, mb51("VF04")).risk).toBe("commit");
     expect(web({ do: "press", id: "wnd[0]/tbar[1]/btn[34]" }, mb51()).risk).toBe("commit");
@@ -255,7 +254,6 @@ describe("SAP GUI: the same dialogs and keys", () => {
     expect(guiRisk(sapList(), { do: "press", id: "wnd[0]/tbar[1]/btn[19]" })).toBe("navigate");
     expect(guiRisk(sapList(), { do: "press", id: "wnd[0]/tbar[1]/btn[43]" })).toBe("navigate");
     expect(guiRisk(sapList(), { do: "press", id: "wnd[0]/tbar[1]/btn[44]" })).toBe("commit");
-    expect(guiRisk(sapList("ZREP", "ZREPORT"), { do: "press", id: "wnd[0]/tbar[1]/btn[19]" })).toBe("commit");
     expect(guiRisk(sapList("VF04"), { do: "press", id: "wnd[0]/tbar[1]/btn[43]" })).toBe("commit");
   });
   test("Copy (Enter) in S/4's Change Layout navigates; saving the layout stays a write", () => {
@@ -302,7 +300,6 @@ describe("DIAG: ALV's totals and MB51's document keys", () => {
     expect(risk(diagList(), 19)).toBe("navigate");
     expect(risk(diagList(), 43)).toBe("navigate");
     expect(risk(diagList(), 44)).toBe("commit");
-    expect(risk(diagList("ZREP", "ZREPORT"), 19)).toBe("commit");
     expect(risk(diagList("VF04"), 43)).toBe("commit");
   });
 });
@@ -329,5 +326,174 @@ describe("set on the command field", () => {
     expect(commandFieldRefusal(normalizeAction({ do: "focus", id: "okcd" }))).toContain('"/n<transaction>"');
     // Line breaks never make a command.
     expect(normalizeAction({ do: "set", id: "okcd", value: "/nFB50\n/nex" }).do).toBe("set");
+  });
+});
+
+// ---- review of the view dialogs (Enter's names, ALV's totals, DIAG popups) -----------------------------
+
+/** SE38's Copy popup: its Enter does the copy, which creates a program. Titled for the function, it asks nothing. */
+const copyPopupWeb = (title: string) =>
+  lines(
+    "TRANSACTION SE38  PROGRAM SAPLWBABAP  SCREEN 100  SYSTEM XYZ (100) host",
+    'WINDOW wnd[0]  "ABAP Editor: Initial Screen"',
+    "wnd[0]/tbar[0]/okcd  command-field",
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    `WINDOW wnd[1]  "${title}"`,
+    "wnd[1]/usr/txtRS38L-NAME  label  Source program",
+    'wnd[1]/usr/ctxtRS38L-NAME  field  Source program = "ZTEST"  (read-only)',
+    'wnd[1]/usr/ctxtRS38L-NEW  field  Target program = "ZTEST2"  (edit)',
+    "wnd[1]/tbar[0]/btn[0]  button  Copy (Enter)",
+    "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)",
+  );
+const COPY_TITLES = ["Copy Program ZTEST", "Copy Plan Version", "Copy Budget", "Copy Condition Records", "Copy Layout"];
+
+/** VA05's Change Layout on ECC: two grids (Displayed Columns, Column Set), no table control (bench REP-07 ecc). */
+const VA05_LAYOUT = lines(
+  "TRANSACTION VA05  PROGRAM SAPLSLVC_FULLSCREEN  SCREEN 500  SYSTEM XYZ (800) host",
+  'WINDOW wnd[0]  "List of Sales Orders (9 Entries)"',
+  "wnd[0]/tbar[0]/okcd  command-field",
+  "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+  "wnd[0]/tbar[1]/btn[32]  button  Change Layout... (Ctrl+F8)",
+  'WINDOW wnd[1]  "Change Layout"',
+  'wnd[1]/usr/txtGS_SCREEN-LAYOUT_TITLE  field  Current Layout = "1SAP ( Orders - Items )"  (read-only)',
+  "wnd[1]/usr/tabsG_TS_ALV/tabpALV_M_R1  tab  Column Selection (selected)",
+  "wnd[1]/usr/tabsG_TS_ALV/tabpALV_M_R2  tab  Sort Order",
+  "wnd[1]/usr/tabsG_TS_ALV/tabpALV_M_R1/ssubSUB_CONFIGURATION:SAPLSALV_CUL_COLUMN_SELECTION:0620/cntlCONTAINER2_LAYO/shellcont/shell  grid  12 rows \"Displayed Columns\"; columns: SELTEXT=Column Name | DO_SUM=Aggregation",
+  "wnd[1]/usr/tabsG_TS_ALV/tabpALV_M_R1/ssubSUB_CONFIGURATION:SAPLSALV_CUL_COLUMN_SELECTION:0620/btnDTC_UP  button  Move Up (F8)",
+  "wnd[1]/usr/tabsG_TS_ALV/tabpALV_M_R1/ssubSUB_CONFIGURATION:SAPLSALV_CUL_COLUMN_SELECTION:0620/btnAPP_WL_SING  button  Show selected fields",
+  "wnd[1]/usr/tabsG_TS_ALV/tabpALV_M_R1/ssubSUB_CONFIGURATION:SAPLSALV_CUL_COLUMN_SELECTION:0620/cntlCONTAINER1_LAYO/shellcont/shell  grid  83 rows \"Column Set\"; columns: SELTEXT=Column Name",
+  "wnd[1]/tbar[0]/btn[0]  button  Adopt (Enter)",
+  "wnd[1]/tbar[0]/btn[11]  button  Save Layout (Ctrl+S)",
+  "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)",
+);
+
+/** A value help's hit list: list lines, Copy (Enter) in its toolbar. */
+const HIT_LIST = lines(
+  "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102  SYSTEM XYZ (100) host",
+  'WINDOW wnd[0]  "Display Sales Order: Initial Screen"',
+  "wnd[0]/tbar[0]/okcd  command-field",
+  'WINDOW wnd[1]  "Sales Document Type (3)"',
+  "wnd[1]/usr/lbl[1,3]  label  OR",
+  "wnd[1]/usr/lbl[6,3]  label  Standard Order",
+  "wnd[1]/tbar[0]/btn[0]  button  Copy (Enter)",
+  "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)",
+);
+
+describe("Enter's own names (Copy, Adopt) hold only in a list's view dialog or a hit list", () => {
+  test("Web GUI: Copy (Enter) on a popup titled for a copy is a write, by its button and by Enter", () => {
+    for (const title of COPY_TITLES) {
+      expect([title, web({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, copyPopupWeb(title)).risk]).toEqual([title, "commit"]);
+      expect([title, web({ do: "key", key: 0 }, copyPopupWeb(title)).risk]).toEqual([title, "commit"]);
+    }
+    expect(web({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, copyPopupWeb("Copy Program ZTEST").replace("Copy (Enter)", "Adopt (Enter)")).risk).toBe("commit");
+  });
+  test("Web GUI: Adopt (Enter) in VA05's grid Change Layout and Copy (Enter) of a hit list run (REP-07 ecc)", () => {
+    expect(runs({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, VA05_LAYOUT)).toBe(true);
+    expect(runs({ do: "key", key: 0 }, VA05_LAYOUT)).toBe(true);
+    expect(web({ do: "press", id: "wnd[1]/tbar[0]/btn[11]" }, VA05_LAYOUT).risk).toBe("commit");
+    expect(runs({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, HIT_LIST)).toBe(true);
+  });
+
+  const sapCopy = (title: string): Screen => {
+    const main: Control[] = [{ id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: "ABAP Editor: Initial Screen", tip: "", changeable: false }, btn("wnd[0]/tbar[0]/btn[3]", "Back   (F3)")];
+    const popup: Control[] = [
+      { id: "wnd[1]", type: "GuiModalWindow", name: "wnd[1]", text: title, tip: "", changeable: false },
+      label("wnd[1]/usr/txtRS38L-NAME", "Source program"),
+      { id: "wnd[1]/usr/ctxtRS38L-NEW", type: "GuiCTextField", name: "RS38L-NEW", text: "ZTEST2", tip: "", changeable: true },
+      btn("wnd[1]/tbar[0]/btn[0]", "Copy   (Enter)"),
+      btn("wnd[1]/tbar[0]/btn[12]", "Cancel   (Escape)"),
+    ];
+    return { transaction: "SE38", program: "SAPLWBABAP", screen: "0100", language: "EN", activeWindow: "wnd[1]", windows: [{ id: "wnd[0]", title: "ABAP Editor: Initial Screen", controls: main }, { id: "wnd[1]", title, controls: popup }] };
+  };
+  test("SAP GUI: Copy (Enter) on a popup titled for a copy is a write, by its button and by Enter", () => {
+    for (const title of COPY_TITLES) {
+      expect([title, guiRisk(sapCopy(title), { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })]).toEqual([title, "commit"]);
+      expect([title, guiRisk(sapCopy(title), { do: "key", key: 0 })]).toEqual([title, "commit"]);
+    }
+    const adopt = sapCopy("Copy Program ZTEST");
+    adopt.windows[1]!.controls[3] = btn("wnd[1]/tbar[0]/btn[0]", "Adopt   (Enter)");
+    expect(guiRisk(adopt, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toBe("commit");
+    // A plain Continue still goes on.
+    adopt.windows[1]!.controls[3] = btn("wnd[1]/tbar[0]/btn[0]", "Continue   (Enter)");
+    expect(guiRisk(adopt, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toBe("navigate");
+  });
+  test("SAP GUI: Copy (Enter) of a hit list runs", () => {
+    const s = sapCopy("Sales Document Type (3)");
+    const w = s.windows[1]!;
+    w.controls = [w.controls[0]!, label("wnd[1]/usr/lbl[1,3]", "OR"), label("wnd[1]/usr/lbl[6,3]", "Standard Order"), btn("wnd[1]/tbar[0]/btn[0]", "Copy   (Enter)"), btn("wnd[1]/tbar[0]/btn[12]", "Cancel   (Escape)")];
+    expect(guiRisk(s, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toBe("navigate");
+  });
+
+  const diagPopup = (title: string, enter: string, extra: Partial<DiagWindow> = {}): DiagScreen => {
+    const s = diagList("SE38", "SAPLWBABAP");
+    const key = (vkey: number, text: string, k: string): DiagKey => ({ vkey, key: k, text, tooltip: `${text} (${k})`, icon: "", enabled: true });
+    const popup = {
+      index: 1, modal: true, title, program: "SAPLWBABAP", dynpro: "0110", guiStatus: "POPUP", guiStatusProgram: "SAPLWBABAP", size: { rows: 8, cols: 60 }, menus: [],
+      toolbar: [], keys: [key(0, enter, "Enter"), key(12, "Cancel", "Escape")], tabstrips: [], tables: [], controls: [], containers: [],
+      elements: [{ kind: "field", name: "RS38L-NEW", text: "ZTEST2", input: true, row: 2, col: 20 }],
+      ...extra,
+    } as unknown as DiagWindow;
+    return { ...s, windows: [...s.windows, popup] } as DiagScreen;
+  };
+  test("DIAG: Copy (Enter) on a popup titled for a copy is a write; in Change Layout or a hit list it runs", () => {
+    const risk = (s: DiagScreen) => assessDiag(s, normalizeAction({ do: "key", key: 0 })).risk;
+    for (const title of COPY_TITLES) expect([title, risk(diagPopup(title, "Copy"))]).toEqual([title, "commit"]);
+    expect(risk(diagPopup("Copy Program ZTEST", "Adopt"))).toBe("commit");
+    expect(risk(diagPopup("Change Layout", "Adopt"))).toBe("navigate");
+    expect(risk(diagPopup("Sales Document Type (3)", "Copy", { elements: [], list: { rows: [{ text: "OR Standard Order" }] } } as unknown as Partial<DiagWindow>))).toBe("navigate");
+    // Enter with no words, or a plain Continue, still goes on.
+    expect(risk(diagPopup("Copy Program ZTEST", "Continue"))).toBe("navigate");
+  });
+});
+
+describe("ALV's totals: only ALV's own function names, not a report's button on ALV's screen", () => {
+  // A Z report's list is shown by ALV's own program too (REUSE_ALV_GRID_DISPLAY): its own buttons share the toolbar.
+  const zList = (text: string) => mb51("ZSALES", "SAPLSLVC_FULLSCREEN").replace("button  Add Up Values (Shift+F7)", `button  ${text}`);
+  test("only ALV's standard texts count, not a bare Total, Summe or Add Up a report may give its own button", () => {
+    for (const text of ["Total", "Totals", "Summe", "Subtotal", "Add Up", "Total partiel", "Sum Up and Post"]) expect([text, alvTotals("SAPLSLVC_FULLSCREEN", text)]).toEqual([text, false]);
+    for (const text of ["Add Up Values (Shift+F7)", "Subtotals...", "Zwischensummen..."]) expect([text, alvTotals("SAPLKKBL", text)]).toEqual([text, true]);
+    // ("Total", "Totals", "Summe", "Subtotal" are SAFE_WORDS on any screen, before and apart from this rule: core/words.ts.)
+  });
+  test("Web GUI: a Z report's button Add Up on ALV's screen stays a write", () => {
+    expect(web({ do: "press", id: "wnd[0]/tbar[1]/btn[19]" }, zList("Add Up (Shift+F7)")).risk).toBe("commit");
+  });
+  test("Web GUI: ALV's own names run on ALV's screen, whatever the transaction (the expected outcome for a Z report too)", () => {
+    for (const text of ["Add Up Values (Shift+F7)", "Subtotals... (Ctrl+F1)", "Zwischensummen... (Ctrl+F1)"]) expect([text, web({ do: "press", id: "wnd[0]/tbar[1]/btn[19]" }, zList(text)).risk]).toEqual([text, "navigate"]);
+  });
+  test("SAP GUI and DIAG: Add Up on a Z report's ALV list stays a write; Add Up Values runs", () => {
+    const s = sapList("ZSALES");
+    s.windows[0]!.controls[2] = btn("wnd[0]/tbar[1]/btn[19]", "Add Up   (Shift+F7)");
+    expect(guiRisk(s, { do: "press", id: "wnd[0]/tbar[1]/btn[19]" })).toBe("commit");
+    expect(guiRisk(sapList("ZSALES"), { do: "press", id: "wnd[0]/tbar[1]/btn[19]" })).toBe("navigate");
+    const d = diagList("ZSALES");
+    d.windows[0]!.toolbar[1] = { ...d.windows[0]!.toolbar[1]!, text: "Add Up", tooltip: "Add Up (Shift+F7)" };
+    expect(assessDiag(d, normalizeAction({ do: "key", key: 19 })).risk).toBe("commit");
+  });
+  test("DIAG: only keys of the application toolbar count, not a function key alone", () => {
+    const d = diagList();
+    const w = d.windows[0]!;
+    w.keys = w.toolbar.filter((k) => k.vkey === 19);
+    w.toolbar = w.toolbar.filter((k) => k.vkey !== 19);
+    expect(assessDiag(d, normalizeAction({ do: "key", key: 19 })).risk).toBe("commit");
+  });
+});
+
+describe("DIAG: a refusal with a popup open says to close it first", () => {
+  test("key 11 on a modal window over the list", () => {
+    const s = diagList();
+    const popup = {
+      index: 1, modal: true, title: "Change Layout", program: "SAPLSLVC_DIALOG", dynpro: "0501", guiStatus: "STDPOPUP", guiStatusProgram: "SAPLSLVC_DIALOG", size: { rows: 20, cols: 80 }, menus: [],
+      toolbar: [], keys: [{ vkey: 0, key: "Enter", text: "Adopt", tooltip: "Adopt (Enter)", icon: "", enabled: true }, { vkey: 11, key: "Ctrl+S", text: "Save Layout", tooltip: "Save Layout (Ctrl+S)", icon: "", enabled: true }], tabstrips: [], tables: [], controls: [], containers: [], elements: [],
+    } as unknown as DiagWindow;
+    const d = { ...s, windows: [...s.windows, popup] } as DiagScreen;
+    const action = normalizeAction({ do: "key", key: 11 });
+    const a = assessDiag(d, action);
+    expect(a).toMatchObject({ risk: "commit", popup: "Change Layout" });
+    for (const again of [false, true]) {
+      const v = decide(off, action, a, again);
+      const text = v.run ? "" : v.refused;
+      expect(text).toContain('close the popup "Change Layout" first (Cancel/Escape)');
+      expect(text).not.toContain("/n");
+    }
   });
 });

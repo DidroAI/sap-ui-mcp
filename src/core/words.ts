@@ -897,17 +897,22 @@ export function viewDialog(language: string | undefined | null, title: string | 
 }
 
 /**
- * SAP's own ALV list programs: the full-screen grid (SAPLSLVC_FULLSCREEN) and the classic list (SAPLKKBL). Their
- * application toolbar holds ALV's standard functions, which change only what the list shows, and the calling
- * report's own buttons, which are judged as any button.
+ * SAP's own ALV list programs: the full-screen grid (SAPLSLVC_FULLSCREEN) and the classic list (SAPLKKBL). Every
+ * report that shows its list through ALV (REUSE_ALV_GRID_DISPLAY...) is on them, a Z report too, and its own buttons
+ * share the application toolbar with ALV's standard functions. So the program says only that ALV's functions may be
+ * there; the words must be ALV's own names for them (ALV_TOTALS_RE), never a word a report may give its own button.
  */
 const ALV_PROGRAMS: ReadonlySet<string> = new Set(["SAPLSLVC_FULLSCREEN", "SAPLKKBL"]);
-/** ALV's standard totals functions by their name (&UMC, &SUM): they add up a column of the list on the screen. */
-const ALV_TOTALS_RE = /^(?:add up values|add up|total|totals|subtotals?|summieren|summe|zwischensummen?|totaliser|total partiel|sous-totaux?|totalizar|subtotales?)$/iu;
 /**
- * A function of ALV's own toolbar that totals the list, on a screen of ALV's own program (the screen's kind, not
- * the words alone: a report's button called "Total" elsewhere may do anything). Bench INV-06 (MB51): "Add Up
- * Values (Shift+F7)" was refused with writes off.
+ * ALV's standard texts for its totals functions (&UMC "Add Up Values", &SUM "Subtotals..."), and their translations.
+ * Not a bare "Total", "Totals" or "Summe": a report's own button may carry those and do anything. Where a surface
+ * shows the function code (&UMC, &SUM in a grid's toolbar), the code decides (SAFE_CODES), not these words.
+ */
+const ALV_TOTALS_RE = /^(?:add up values|subtotals|summieren|zwischensummen|totaliser|sous-totaux|totalizar|subtotales)$/iu;
+/**
+ * A function of the application toolbar of an ALV list that is ALV's own totals function, by its standard text on a
+ * screen of ALV's own program. Bench INV-06 (MB51): "Add Up Values (Shift+F7)" was refused with writes off. The
+ * leftover: a report's own button given exactly ALV's text ("Add Up Values") is taken for ALV's.
  */
 export function alvTotals(program: string | undefined, text: string | undefined): boolean {
   if (!ALV_PROGRAMS.has((program ?? "").trim().toUpperCase())) return false;

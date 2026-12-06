@@ -329,13 +329,18 @@ const INPUT_KINDS = new Set(["field", "dropdown", "checkbox", "radio", "table", 
 /** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
 const TABLE_CELL = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/;
 
+/** A value help's hit list in a popup: list lines or a grid, and no button of its own in its body. */
+function hitList(w: ViewWindow): boolean {
+  const usrButton = w.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"));
+  return !usrButton && w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || c.kind === "grid");
+}
+
 function commitQuestion(windows: ViewWindow[], language?: string): string | undefined {
   const top = topOf(windows);
   if (!top || top.number === 0) return undefined;
   // A value-help hit list (list lines or a grid, no button of its own) is not a question, whatever its entries say.
+  if (hitList(top)) return undefined;
   const usrButton = top.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"));
-  const hitList = top.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || c.kind === "grid");
-  if (hitList && !usrButton) return undefined;
   const choices = new Set(top.controls.filter((c) => c.kind === "checkbox" || c.kind === "radio").map((c) => c.text));
   // A popup titled like the main window ("Customer Create: Initial Screen" over XD01) carries the transaction's
   // name, not a question: its title then asks nothing.
@@ -583,11 +588,14 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
 }
 
 /**
- * The names SAP gives the function of a safe key that are not safe words themselves: Enter's ("Copy (Enter)",
- * "Adopt (Enter)": core/safe-text.ts namesEnter). F8's own names ("Execute", "Execute Report") are shared by every
- * surface (namesF8).
+ * Where Enter's own names ("Copy (Enter)", "Adopt (Enter)": core/safe-text.ts namesEnter) are only Enter: a popup that
+ * is a list's view dialog (Change Layout, Filter, Sort: viewDialog) or a value help's hit list. Anywhere else Enter
+ * does what its words say: in SE38's "Copy Program" popup, "Copy (Enter)" copies the program.
  */
-const KEY_NAMES: Record<string, (words: string) => boolean> = { ENTER: namesEnter };
+function enterNamesHold(win: ViewWindow | undefined, ctx: AssessContext): boolean {
+  if (!win || win.number === 0) return false;
+  return viewDialog(ctx.language, win.title) || isValueHelp(win) || hitList(win);
+}
 /** The words of an Enter button that only goes on: none, Enter's own names ("Copy", "Adopt"), or F8's ("Execute"). */
 function enterNamed(text: string): boolean {
   const words = bareText(text);
@@ -615,12 +623,12 @@ const LEAVE_KEYS = new Set(["F3", "F12", "SHIFT_F3"]);
  * (`standard`: btn[3], btn[12], btn[15] of tbar[0], or a menu entry's key) are decided by their key. F8 with no
  * words decides only on a selection screen (`selection`: selectionMarked).
  */
-function keyDecides(key: string, text: string, safe: string | undefined, ctx: AssessContext, standard: boolean, selection: boolean): boolean {
+function keyDecides(key: string, text: string, safe: string | undefined, ctx: AssessContext, standard: boolean, selection: boolean, enterNames = false): boolean {
   if (!SAFE_KEYS.has(key) || safe) return false;
   const words = bareText(text);
   // F8 with no words (an icon alone) is Execute only on a selection screen (core/safe-text.ts ownKeyDecides).
   if (!/[\p{L}\p{N}]/u.test(words)) return key !== "F8" || selection;
-  if (KEY_NAMES[key]?.(words)) return true;
+  if (key === "ENTER" && enterNames && namesEnter(words)) return true;
   if (key === "F8" && namesF8(words)) return true;
   if (key === "F2" && namesF2(words)) return true;
   return !languageCovered(ctx.language) && standard && LEAVE_KEYS.has(key) && !actsIn(text);
@@ -687,7 +695,8 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   const byId = key !== undefined && SAFE_VKEYS.has(key) ? keyNameOf(key) : undefined;
   const systemBar = !!control && /^wnd\[\d+\]\/tbar\[0\]\//.test(control.id);
   const selection = !!control && selectionMarked(scene, win);
-  if ((byId && keyDecides(byId, text, safe, ctx, systemBar, selection)) || (sc && keyDecides(sc, text, safe, ctx, false, selection))) return NAVIGATE;
+  const names = enterNamesHold(win, ctx);
+  if ((byId && keyDecides(byId, text, safe, ctx, systemBar, selection, names)) || (sc && keyDecides(sc, text, safe, ctx, false, selection, names))) return NAVIGATE;
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS:
   // VA0x's schedule lines and item conditions, ME2xN's item selection), in any mode.
   if (control && bodyButton(control) && itemViewButton(scene.program, sapName(control.id), text)) return navigate(`${named} moves to another view of the document`);
