@@ -58,12 +58,11 @@ async function markPart(frame: Frame, t: WdaTarget, part: MarkPart, extra: { nam
 const marked = (frame: Frame): Locator => frame.locator(`[${ACT_ATTR}]`).first();
 
 /** Clicks the marked element and waits for the round trip. */
-async function click(frame: Frame, how: "click" | "dblclick" = "click"): Promise<string> {
+async function click(frame: Frame): Promise<string> {
   const mark = wdaMark(frame);
   const loc = marked(frame);
   try {
-    if (how === "dblclick") await loc.dblclick(CLICK);
-    else await loc.click(CLICK);
+    await loc.click(CLICK);
   } catch (e) {
     throw new ActionError(clickFailed(e as Error));
   }
@@ -87,6 +86,19 @@ export function clickFailed(e: Error): string {
   if (/intercepts pointer events/.test(msg)) return "The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.";
   if (/Timeout \d+ms exceeded/.test(msg)) return "The control did not take the click in time, so nothing was sent. Look again.";
   return msg.split("\n")[0]?.slice(0, 200) ?? "The click failed.";
+}
+
+/**
+ * The second step of an action that has sent its first (a menu or list opened): its failure says what was sent, not
+ * "nothing was sent".
+ */
+export async function afterFirst<T>(done: string, step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (e) {
+    if (!(e instanceof ActionError)) throw e;
+    throw new ActionError(`${done}, but then: ${e.message.replace(/,? so nothing was sent/, "")}`);
+  }
 }
 
 /** The name an action gives for a tab, step or entry: "value", else "key". */
@@ -118,8 +130,9 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       if (c.kind === "button" || c.kind === "link") {
         if (verb === "select") break;
         if (action.button) return pressMenu(frame, t, action.button);
+        // One click, also for dblclick: the judge rated one press (a second could go a step further).
         await markPart(frame, t, "self");
-        return `${verb} ${quote(c.label)}; ${await click(frame, verb === "dblclick" ? "dblclick" : "click")}`;
+        return `press ${quote(c.label)}; ${await click(frame)}`;
       }
       if (c.kind === "tabs" || c.kind === "roadmap") {
         const name = nameOf(action);
@@ -234,12 +247,14 @@ async function combo(frame: Frame, t: WdaTarget, wanted: string): Promise<string
     await frame.page().keyboard.press("Escape");
     throw new ActionError(`No entry ${quote(wanted)} in dropdown ${t.id}. Entries: ${(m.names ?? options).join(" | ")}.`);
   }
-  return `combo ${quote(t.c.label)} = ${quote(m.text)}; ${await click(frame)}`;
+  const text = m.text;
+  return afterFirst(`The list of dropdown ${t.id} was opened`, async () => `combo ${quote(t.c.label)} = ${quote(text)}; ${await click(frame)}`);
 }
 
 async function pressMenu(frame: Frame, t: WdaTarget, entry: string): Promise<string> {
   if (!t.c.states.includes("menu")) throw new ActionError(`button ${t.id} has no menu: press it without "button".`);
-  await markPart(frame, t, "self");
+  // A split button's main part runs its own action: its menu opens on its other part.
+  await markPart(frame, t, t.c.states.includes("split") ? "opener" : "self");
   const opened = await click(frame);
   const m = await markPart(frame, t, "menu", { name: entry }).catch(async (e: Error) => {
     await frame.page().keyboard.press("Escape");
@@ -249,7 +264,8 @@ async function pressMenu(frame: Frame, t: WdaTarget, entry: string): Promise<str
     await frame.page().keyboard.press("Escape");
     throw new ActionError(`No entry ${quote(entry)} in the menu of ${t.id}. Entries: ${(m.names ?? []).join(" | ") || "(none)"}.`);
   }
-  return `press ${quote(t.c.label)} > ${quote(m.text)}; ${opened === "idle" ? await click(frame) : opened}`;
+  const text = m.text;
+  return afterFirst(`The menu of ${t.id} was opened`, async () => `press ${quote(t.c.label)} > ${quote(text)}; ${opened === "idle" ? await click(frame) : opened}`);
 }
 
 /**

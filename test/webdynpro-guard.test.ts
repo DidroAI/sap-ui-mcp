@@ -374,15 +374,19 @@ describe("Web Dynpro guard: keys", () => {
     expect(key("Space", [save.dom]).risk).toBe("commit");
     expect(key("Enter", [logOff.dom]).closes).toBe(true);
   });
-  test("Enter in a field runs the app's action for it: unknown, but in a search area it searches", () => {
+  test("Enter in a field runs the app's action for it: unknown, but in a search area with its own Go it searches", () => {
     const a = key("Enter", [order.dom]);
     expect([a.risk, unknownEffect(a)]).toEqual(["commit", true]);
     const sel = ctl("field", "wd_select_options_20.ztest_order:v_select_options.inp_order", "Order", ["edit"]);
-    expect(key("Enter", [sel.dom], pageOf(win("main", "", sel))).risk).toBe("read");
+    const go = btn("wd_select_options_20.ztest_order:v_select_options.fiori_go", "Go");
+    expect(key("Enter", [sel.dom], pageOf(win("main", "", sel, go))).risk).toBe("read");
+    // Without a search button of its own, or with another area's: Enter runs the screen's action.
+    expect(key("Enter", [sel.dom], pageOf(win("main", "", sel))).risk).toBe("commit");
+    expect(key("Enter", [sel.dom], pageOf(win("main", "", sel, treeSearch))).risk).toBe("commit");
     expect(key(0, [order.dom]).risk).toBe("commit");
     // Live, S/4 TM cockpit 2026-12-06: "Save Search As" sits in the search area; Enter there may save the search.
     const saveAs = ctl("field", "wd_select_options_20.ztest_order:v_select_options.inp_save_search.1", "Save Search As", ["edit"]);
-    expect(key("Enter", [saveAs.dom], pageOf(win("main", "", sel, saveAs)))).toMatchObject({ risk: "commit", reason: 'key Enter in field "Save Search As": its label says it writes' });
+    expect(key("Enter", [saveAs.dom], pageOf(win("main", "", sel, go, saveAs)))).toMatchObject({ risk: "commit", reason: 'key Enter in field "Save Search As": its label says it writes' });
   });
   test("Space ticks or selects; Delete and Backspace edit a field and nothing else", () => {
     expect(key("Space", [hazard.dom]).risk).toBe("navigate");
@@ -411,6 +415,116 @@ describe("Web Dynpro guard: keys", () => {
       undefined,
       undefined,
     ]);
+  });
+});
+
+describe("Web Dynpro guard: review of the judge (keys, split buttons, wizards, popups)", () => {
+  const ctxOf = (title: string, focus: string[] = [], more: Partial<WdaJudgeContext> = {}): WdaJudgeContext => ({ language: "EN", title, focus, ...more });
+  const runs = (p: WdaPage, raw: Record<string, unknown>, ctx: WdaJudgeContext) => decide(off, normalizeAction(raw), assessWda(normalizeAction(raw), p, ctx)).run;
+
+  test("Space or Enter on a button or link the screen does not read is unknown, whatever control holds it", () => {
+    const list = ctl("table", `${TREE}.worklist`, "Worklist", [], { table: { cols: ["Task"], rows: [{ index: 0, cells: ["Approve"] }], total: 1, first: 0, visible: 5, tree: false } });
+    const p = pageOf(win("main", "", tabs, list, tree));
+    // A row-action button in a cell (not read: a cell's control is read with its row), a split button's root.
+    for (const [focus, c] of [
+      [["WD-cellbtn", "WD-td", list.dom], list],
+      [["WD-cellbtn", "WD-td", tree.dom], tree],
+      [["WD02E2-r", "WD-toolbar", tabs.dom], tabs],
+    ] as const)
+      for (const k of ["Space", "Enter"]) {
+        const raw = { do: "key", key: k };
+        const a = judge(p, raw, ctxOf("Display Test Order", [...focus], { focusPress: true }));
+        expect([c.kind, k, a.risk, runs(p, raw, ctxOf("Display Test Order", [...focus], { focusPress: true }))]).toEqual([c.kind, k, "commit", false]);
+        // Unknown whether it is a button: the same.
+        expect([c.kind, k, judge(p, raw, ctxOf("Display Test Order", [...focus])).risk]).toEqual([c.kind, k, "commit"]);
+      }
+    // A cell that is no button (its text, its row selector): Space selects the row.
+    expect(judge(p, { do: "key", key: "Space" }, ctxOf("Display Test Order", ["WD-td", list.dom], { focusPress: false })).risk).toBe("navigate");
+    expect(judge(p, { do: "key", key: "Space" }, ctxOf("Display Test Order", [list.dom])).risk).toBe("navigate");
+  });
+
+  test("a value help's row picked on an initial screen not for display: tree select, Space and the moving keys commit too", () => {
+    const num = ctl("field", `${FORM}.fgl2_init_order.1`, "Order", ["edit", "required", "f4"]);
+    const cont = btn(`${FOOT}.fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_1`, "Continue", "emphasized");
+    const list = ctl("table", "wdr_f4_elementary.wdr_f4_elementary_/ztest/sh_order:v_value_list.c_table", "", [], { table: { cols: ["Order"], rows: [{ index: 0, cells: ["4711"] }], total: 1, first: 0, visible: 5, tree: false } });
+    const p = pageOf(win("main", "", num, cont), win("popup1", "Select: Order", list, btn("", "Cancel")));
+    const change = ctxOf("Change Test Order", [list.dom], { focusPress: false });
+    expect(judge(p, { do: "tree", id: "c_table", row: 0, how: "select" }, change).risk).toBe("commit");
+    expect(runs(p, { do: "tree", id: "c_table", row: 0, how: "select" }, change)).toBe(false);
+    expect(judge(p, { do: "tree", id: "c_table", row: 0, how: "expand" }, change).risk).toBe("read");
+    for (const k of ["Space", "ArrowDown", "ArrowUp", "PageDown", "Home", "End"]) expect([k, runs(p, { do: "key", key: k }, change)]).toEqual([k, false]);
+    expect(runs(p, { do: "key", key: "Tab" }, change)).toBe(true);
+    // On a display screen, the same keys only move.
+    const display = ctxOf("Display Test Order", [list.dom], { focusPress: false });
+    expect(judge(p, { do: "tree", id: "c_table", row: 0, how: "select" }, display).risk).toBe("navigate");
+    expect(judge(p, { do: "key", key: "Space" }, display).risk).toBe("navigate");
+    expect(judge(p, { do: "key", key: "ArrowDown" }, display).risk).toBe("read");
+  });
+
+  test("a Next without FPM's stable id, by a roadmap: into the last step it commits, like selecting that step", () => {
+    const rm = (selected: number) => ctl("roadmap", "", "", [], { options: ["Select", "Details", "Review", "Confirmation"], selected });
+    const next = btn("", "Next");
+    const at = (n: number) => pageOf(win("main", "", rm(n), btn("", "Previous"), next));
+    expect(judge(at(2), { do: "press", id: "main/btn[1]" }).risk).toBe("commit");
+    expect(judge(at(2), { do: "key", key: "Enter" }, ctxOf("Create", [next.dom])).risk).toBe("commit");
+    expect(judge(at(2), { do: "select", id: "main/rm[0]", value: "Confirmation" }).risk).toBe("commit");
+    expect(judge(at(0), { do: "press", id: "main/btn[1]" }).risk).toBe("navigate");
+    // Previous goes back: never into the last step.
+    expect(judge(at(2), { do: "press", id: "main/btn[0]" }).risk).toBe("navigate");
+    // Without a roadmap, a Next (of a list's pages) only moves.
+    expect(judge(pageOf(win("main", "", btn("", "Next"))), { do: "press", id: "main/btn[0]" }).risk).toBe("navigate");
+  });
+
+  test("a wizard in a popup is judged by its own roadmap, not the page's", () => {
+    const GAF = "fpm_gaf_component.ztest_wizard:cnr_view";
+    const main = ctl("roadmap", `${GAF}.roadmap`, "", [], { options: ["A", "B", "C", "D", "E"], selected: 0 });
+    const inner = ctl("roadmap", "", "", [], { options: ["One", "Two", "Three"], selected: 1 });
+    const next = btn(`fpm_gaf_component.ztest_dialog:cnr_view.next_step_cp`, "Next");
+    const p = pageOf(win("main", "", main, btn(`${GAF}.next_step_cp`, "Next")), win("popup1", "Wizard", inner, next));
+    expect(judge(p, { do: "press", id: next.sid }).risk).toBe("commit");
+    expect(judge(p, { do: "press", id: `${GAF}.next_step_cp` }).risk).toBe("navigate");
+    // Several roadmaps, none in Next's window: unknown, so it finishes.
+    const two = pageOf(win("main", "", main, inner), win("popup1", "Wizard", next));
+    expect(judge(two, { do: "press", id: next.sid }).risk).toBe("commit");
+  });
+
+  test("the TM cockpit's selection: no Go, so Enter in a field does what Continue does: commit", () => {
+    // From the S/4 TM cockpit's selection screen: fields in a search area, no search button, the footer's Continue.
+    const SEL = "wd_select_options_20./scmtms/pln.fpm_search_uibb_/scmtms/wdcc_pln_sel:v_select_options";
+    const low = ctl("field", `${SEL}.inp_low_gr1_1`, "Freight Order", ["edit"]);
+    const cont = btn(`${FOOT}.fpm_ca_footer_toolbar_initialscreen_aid_start_planning`, "Continue", "emphasized", "Ctrl+F8");
+    const p = pageOf(win("main", "", low, cont));
+    const ctx = ctxOf("Transportation Cockpit", [low.dom], { focusPress: false });
+    expect(judge(p, { do: "key", key: "Enter" }, ctx).risk).toBe("commit");
+    expect(runs(p, { do: "key", key: "Enter" }, ctx)).toBe(false);
+    expect(judge(p, { do: "press", id: cont.sid }, ctx).risk).toBe("commit");
+    expect(judge(p, { do: "set", id: low.sid, value: "6100000050" }, ctx).risk).toBe("read");
+  });
+
+  test("a split button's press runs its main part: judged by its text, not as a menu that only opens", () => {
+    const split = btn(`${HEAD}.fpm_ca_toolbar_element_id_32`, "Follow Up", "menu", "split");
+    const p = pageOf(win("main", "", split, followUp));
+    expect(judge(p, { do: "press", id: split.sid }).risk).toBe("commit");
+    expect(runs(p, { do: "press", id: split.sid }, EN)).toBe(false);
+    // Its menu's entries are judged as any menu's: the act opens it on its other part.
+    expect(judge(p, { do: "press", id: split.sid, button: "Display Freight Unit" }).risk).toBe("navigate");
+    expect(judge(p, { do: "press", id: followUp.sid }).risk).toBe("navigate");
+  });
+
+  test("the only OK of a popup with input submits it: commit", () => {
+    const reason = ctl("field", "", "Reason", ["edit"]);
+    const p = pageOf(win("main", "", order), win("popup1", "Reject", reason, btn("", "OK")));
+    expect(judge(p, { do: "press", id: "popup1/btn[0]" })).toMatchObject({ risk: "commit", reason: expect.stringContaining("agrees") });
+    const shownOnly = pageOf(win("main", "", order), win("popup1", "Info", ctl("field", "", "Reason", ["read-only"]), btn("", "OK")));
+    expect(judge(shownOnly, { do: "press", id: "popup1/btn[0]" }).risk).toBe("navigate");
+  });
+
+  test("a hotkey bound to several buttons: the worst of them", () => {
+    const a1 = btn("ztest.a:v_one.btn_refresh", "Refresh", "Ctrl+X");
+    const a2 = btn("ztest.b:v_two.btn_purge", "Purge", "Ctrl+X");
+    const p = pageOf(win("main", "", a1, a2));
+    expect(judge(p, { do: "key", key: "Ctrl+X" })).toMatchObject({ risk: "commit", reason: expect.stringContaining("bound to 2 buttons") });
+    expect(judge(pageOf(win("main", "", a1)), { do: "key", key: "Ctrl+X" }).risk).toBe("navigate");
   });
 });
 

@@ -228,7 +228,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
         if (typeof fn === "string" && fn.includes("extractWdaFacts")) return kind === "ui5" ? { facts: { ...WDA_FACTS, wda: false, app: "" } } : { facts: WDA_FACTS, page: WDA_PAGE };
         if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
         // Where the focus is in the Web Dynpro frame: on Approve when asked.
-        if (typeof fn === "function" && fn.name === "focusChain") return kind === "ui5" ? [] : focusOn;
+        if (typeof fn === "function" && fn.name === "focusChain") return kind === "ui5" ? { ids: [], press: false } : { ids: focusOn, press: false };
         return kind;
       },
       frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused : true) }),

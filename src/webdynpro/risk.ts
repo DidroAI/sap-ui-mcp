@@ -19,15 +19,17 @@
  * - the page footer's main toolbar (Save) and an app's activation functions:
  *   commit, but for a button that declines (Cancel, Close);
  * - in a popup: No, Cancel, Close decline it (navigate); in a value help
- *   everything else reads; the only button of a popup that informs agrees to
- *   nothing; Yes, OK, Continue and an emphasized button agree to what the
+ *   everything else reads; the only button of a popup that informs (no input
+ *   in it) agrees to nothing; Yes, OK, Continue and an emphasized button agree to what the
  *   popup asks: commit;
  * - FPM's own functions by their stable id: Go and search, expand and
- *   collapse all, help, settings, export, the wizard's Previous; its Next and
- *   the initial screen's Continue only where they do not finish or edit;
+ *   collapse all, help, settings, export, the wizard's Previous; its Next (also
+ *   a "Next" by text by a roadmap) and the initial screen's Continue only where
+ *   they do not finish or edit;
  * - an emphasized, accept or reject button: commit;
  * - a link that shows a value ("6100000050") opens it; a button that opens
- *   its menu only opens it (its entries are judged when pressed);
+ *   its menu only opens it (its entries are judged when pressed), but not a
+ *   split button: its main part runs its own action;
  * - a safe word (Display, Search, Refresh, Back, Help...) in a language the
  *   word table covers: navigate.
  */
@@ -91,6 +93,10 @@ const NAVIGATE_IDS = /^(?:fpm_perso|fiori_hide|fiori_max_nr_results|fiori_lnk_sa
 /** The wizard's Next (GAF), and the initial screen's Continue (OVP, OIF): judged with the page. */
 const NEXT_STEP = /^next_step_cp$/;
 const LEAVE_INITIAL = /^fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_\d+$/;
+/** Any button of an initial screen's footer (the TM cockpit's Continue, `..._initialscreen_aid_start_planning`): the page is an initial screen. */
+const INITIAL_FOOTER = /^fpm_ca_footer_toolbar_init(?:ialscreen)?_/;
+/** FPM's search buttons: a search area with one of its own searches on Enter. */
+export const SEARCH_BUTTON = /^(?:fiori_go|btn_fpm_search|tb_header_fpm_search_\w*_exposed_btn_fpm_search_[0-9a-f]+)$/;
 
 const words = (list: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${list})(?![\\p{L}\\p{N}])`, "iu");
 /**
@@ -134,18 +140,27 @@ const design = (p: WdaPress) => (p.entry ? undefined : p.c.states.find((s) => s 
 const tail = (p: WdaPress) => sidTail(p.c.sid);
 /** The buttons of the press's window (its popup's own: Yes, No, Cancel). */
 const buttonsOf = (w: WdaWindow) => w.controls.filter((c) => c.kind === "button");
-/** The wizard's roadmap of the page: its steps and the step on show. */
-const roadmapOf = (page: WdaPage) => page.windows.flatMap((w) => w.controls).find((c) => c.kind === "roadmap");
-/** Does Next lead into the wizard's last step? FPM saves on the way in (its confirmation step). Unknown without a roadmap: yes. */
+const roadmapsOf = (page: WdaPage) => page.windows.flatMap((w) => w.controls).filter((c) => c.kind === "roadmap");
+/**
+ * Does Next lead into the wizard's last step? FPM saves on the way in (its confirmation step). Judged with the roadmap
+ * of Next's window, else the page's only one; unknown (no roadmap, or several elsewhere): yes.
+ */
 const finishes = (p: WdaPress) => {
-  const rm = roadmapOf(p.page);
+  const all = roadmapsOf(p.page);
+  const rm = p.win.controls.find((c) => c.kind === "roadmap") ?? (all.length === 1 ? all[0] : undefined);
   const n = rm?.options?.length ?? 0;
   if (!rm || rm.selected === undefined || n < 2) return true;
   return rm.selected >= n - 2;
 };
+/** A "Next" by its text on a page with a wizard's roadmap: an app's own wizard button, or FPM's without a stable id. */
+const PREVIOUS = /previous|vorig|vorherig|précédent|anterior/i;
+const nextByText = (p: WdaPress) => meaning(p) === "next or previous" && !PREVIOUS.test(plain(p.text)) && roadmapsOf(p.page).length > 0;
+/** Input a popup holds that its OK may submit: a field, a dropdown, a box, a list not read-only. */
+const INPUT_KINDS = new Set(["field", "dropdown", "checkbox", "radio", "table", "tree"]);
+const holdsInput = (w: WdaWindow) => w.controls.some((c) => INPUT_KINDS.has(c.kind) && !c.states.includes("read-only"));
 
 /** The main window is an initial screen (OVP, OIF): it has the button that leaves it, Continue. */
-const onInitialScreen = (page: WdaPage) => !!page.windows[0]?.controls.some((c) => c.kind === "button" && LEAVE_INITIAL.test(sidTail(c.sid)));
+const onInitialScreen = (page: WdaPage) => !!page.windows[0]?.controls.some((c) => c.kind === "button" && (LEAVE_INITIAL.test(sidTail(c.sid)) || INITIAL_FOOTER.test(sidTail(c.sid))));
 
 /**
  * An initial screen that is not for display ("Change Freight Order", no title): what leaves it may open the object
@@ -172,18 +187,18 @@ export const RULES: WdaRule[] = [
   { name: "value help", risk: "read", when: (p) => isValueHelp(p.win) },
   { name: "FPM function that only reads (id)", risk: "read", when: (p) => READ_IDS.test(tail(p)) },
   { name: "FPM function that only moves or shows (id)", risk: "navigate", when: (p) => NAVIGATE_IDS.test(tail(p)) },
-  { name: "the wizard's step into its last step, where FPM saves", risk: "commit", when: (p) => !p.entry && NEXT_STEP.test(tail(p)) && finishes(p) },
+  { name: "the wizard's step into its last step, where FPM saves", risk: "commit", when: (p) => !p.entry && (NEXT_STEP.test(tail(p)) || nextByText(p)) && finishes(p) },
   { name: "the wizard's next step (id)", risk: "navigate", when: (p) => !p.entry && NEXT_STEP.test(tail(p)) },
   {
     name: "opens the object from the initial screen, for display (id)",
     risk: "navigate",
     when: (p) => !p.entry && LEAVE_INITIAL.test(tail(p)) && displayTitle(p.ctx.language, p.ctx.title),
   },
-  { name: "the only button of a popup that informs", risk: "navigate", when: (p) => popup(p) && !p.entry && buttonsOf(p.win).length === 1 && (agrees(p) || safeText(p)) && !design(p) },
+  { name: "the only button of a popup that informs", risk: "navigate", when: (p) => popup(p) && !p.entry && buttonsOf(p.win).length === 1 && (agrees(p) || safeText(p)) && !design(p) && !holdsInput(p.win) },
   { name: "agrees to what the popup asks", risk: "commit", hint: DIALOG_HINT, when: (p) => popup(p) && (agrees(p) || !!design(p)) },
   { name: "emphasized, accept or reject button", risk: "commit", when: (p) => !!design(p) },
   { name: "link that shows a value opens it", risk: "navigate", when: (p) => p.c.kind === "link" && !p.entry && VALUE_TEXT.test(plain(p.text)) },
-  { name: "button that opens its menu", risk: "navigate", when: (p) => !p.entry && p.c.kind === "button" && p.c.states.includes("menu") },
+  { name: "button that opens its menu", risk: "navigate", when: (p) => !p.entry && p.c.kind === "button" && p.c.states.includes("menu") && !p.c.states.includes("split") },
   { name: "text says it does not write", risk: "navigate", when: (p) => safeText(p) },
   { name: "button of a popup that is not known to be safe", risk: "commit", hint: DIALOG_HINT, when: (p) => popup(p) },
 ];

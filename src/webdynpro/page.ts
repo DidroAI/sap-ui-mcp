@@ -60,7 +60,7 @@ export interface WdaControl {
   label: string;
   /** A field's value, a text's or message's text. */
   value?: string;
-  /** What else the line says, in Web GUI's words: "read-only" or "edit", "required", "f4", "greyed out", "emphasized", "menu", "Ctrl+E", "x" (checked). */
+  /** What else the line says, in Web GUI's words: "read-only" or "edit", "required", "f4", "greyed out", "emphasized", "menu", "split", "Ctrl+E", "x" (checked). */
   states: string[];
   /** A dropdown's entries, the names of tabs or roadmap steps. */
   options?: string[];
@@ -445,6 +445,8 @@ export function extractWda(limits: WdaLimits): WdaPage {
         const design = lstr(e, "2");
         if (/^(EMPHASIZED|ACCEPT|REJECT)$/.test(design)) states.push(design.toLowerCase());
         if (d["13"] === true) states.push("menu");
+        // A split button: this part runs the button's own action; its menu opens on `<id>-sec`.
+        if (d["15"] === true || document.getElementById(`${e.id}-sec`) || e.parentElement?.getAttribute("aria-roledescription") === "Split Button") states.push("split");
         const key = lstr(e, "18") ? hotkeyName(lstr(e, "18")) : hotkeys.get(e.id);
         if (key) states.push(key);
         if (d["5"] === false || greyed(e)) states.push("greyed out");

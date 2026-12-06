@@ -262,7 +262,7 @@ const roundTrip = () => {
   window.__posts++;
   fetch("/wd-post", { method: "POST", body: "event" }).then(() => { window.__answered++; if (l) l.style.display = "none"; });
 };
-const who = (e) => { const c = e.closest("[ct], [role=tab], [role=option], td[lsmatrixrowindex]") || e; return { dom: c.id, sid: sidOf(c), text: (c.getAttribute("data-sap-ls-panel-title") || c.textContent || "").trim().slice(0, 30), row: e.closest("td[lsmatrixrowindex]")?.getAttribute("lsmatrixrowindex") ?? null }; };
+const who = (e) => { const c = e.closest("[id$='-sec'], [ct], [role=tab], [role=option], td[lsmatrixrowindex]") || e; return { dom: c.id, sid: sidOf(c), text: (c.getAttribute("data-sap-ls-panel-title") || c.textContent || "").trim().slice(0, 30), row: e.closest("td[lsmatrixrowindex]")?.getAttribute("lsmatrixrowindex") ?? null }; };
 document.addEventListener("click", (ev) => {
   const e = ev.target;
   window.__events.push({ type: "click", ...who(e) });
@@ -270,8 +270,10 @@ document.addEventListener("click", (ev) => {
   if (cb) { const box = document.getElementById(ls(cb)["3"]); if (box) box.style.display = "block"; return; }
   const item = e.closest("[ct=LIB_I]");
   if (item) { const box = item.closest("[ct=LIB_P]"); const input = document.querySelector('[ct=CB][lsdata*="' + box.id + '"]'); input.value = item.getAttribute("data-itemvalue1"); box.style.display = "none"; roundTrip(); return; }
+  const sec = e.closest("[id$='-sec']");
+  if (sec) { const m = document.getElementById(ls(document.getElementById(sec.id.slice(0, -4)))["14"]); if (m) { m.style.display = "block"; return; } }
   const btn = e.closest("[ct=B]");
-  if (btn && ls(btn)["13"]) { const m = document.getElementById(ls(btn)["14"]); if (m) { m.style.display = "block"; return; } }
+  if (btn && ls(btn)["13"] && !ls(btn)["15"]) { const m = document.getElementById(ls(btn)["14"]); if (m) { m.style.display = "block"; return; } }
   const mi = e.closest("[ct=POMNI]");
   if (mi) mi.closest("[ct=POMN]").style.display = "none";
   const box = e.closest("[role=checkbox]");
@@ -331,4 +333,30 @@ ${stopsTable()}`;
     // A greyed-out entry, as TM's Check > Document in display: aria-disabled, lsdata 5 false.
     .replace('role="menuitem">Consistency</div>', 'role="menuitem">Consistency</div><div ct="POMNI" id="WD42" lsdata=\'{"1":"Capacity","5":false}\' role="menuitem" aria-disabled="true" class="urMnuRowDsblOn">Capacity</div>')
     .replace("</body>", `${more}\n${FAKE_LS}\n</body>`);
+}
+
+const KEYS_TABLE = "fpm_list_uibb./ztest/order.fpm_list_uibb_/ztest/wdcc_tasks_00_:v_list";
+
+/**
+ * Keys and split buttons (S/4HANA shape, the fake Lightspeed): a tab strip holding a split button "Follow Up" (its
+ * main part WD72 has its own action; its menu opens on WD72-sec, as Lightspeed draws it), and a list whose row has a
+ * button in a cell (not read: a control in a cell is read with its row) and a cell text that takes the focus.
+ */
+export function wdaKeysPage(): string {
+  return `<!doctype html><html lang="en"><head><title>Display Test Order 4711</title></head><body>
+<div id="WD70" ct="PST" ${sidAttr("fpm_ovp_component./ztest/order:page_content.panel_stack_9")} lsdata='{"11":"General Data"}' role="presentation">
+  <div role="tablist"><div role="tab" data-sap-ls-panel-title="General Data" aria-selected="true">General Data</div></div>
+  <div id="WD72-r" role="button" aria-roledescription="Split Button" tabindex="0" style="display:inline-flex">
+    <div id="WD72" ct="B" ${sidAttr(`${HEAD}.fpm_ca_toolbar_element_id_31`)} lsdata='{"4":"Follow Up","13":true,"14":"WD73","15":true}' style="display:inline-block;width:80px;height:20px">Follow Up</div>
+    <div id="WD72-sec" style="display:inline-block;width:20px;height:20px">v</div>
+  </div>
+</div>
+<div id="WD73" ct="POMN" role="menu" style="display:none;position:absolute;top:0;right:0;background:#fff"><div ct="POMNI" id="WD74" lsdata='{"0":"Display Freight Unit"}' role="menuitem">Display Freight Unit</div></div>
+<table id="WD75" ct="STCS" lsdata='{}' ${sidAttr(`${KEYS_TABLE}.tasks`)} crc="1" vcrc="5" fvcri="0" mtxhrc="1"><tbody>
+<tr><th lsmatrixrowindex="0" lsmatrixcolindex="0" subct="HC" lsdata='{"7":"Task"}'>Task</th><th lsmatrixrowindex="0" lsmatrixcolindex="1" subct="HC" lsdata='{"7":"Action"}'>Action</th></tr>
+<tr><td lsmatrixrowindex="1" lsmatrixcolindex="0" subct="STC"><span id="WD76" ct="TV" tabindex="0" lsdata='{"0":"Check stop"}'>Check stop</span></td><td lsmatrixrowindex="1" lsmatrixcolindex="1" subct="STC"><div id="WD77" ct="B" role="button" tabindex="0" lsdata='{"0":"Approve"}'>Approve</div></td></tr>
+</tbody></table>
+<div id="ur-loading" ct="LA" style="display:none"></div>
+${FAKE_LS}
+</body></html>`;
 }

@@ -10,10 +10,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, t
 import { chromium, type Browser, type Page } from "playwright-core";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
-import { clickFailed } from "../src/webdynpro/act.js";
+import { ActionError } from "../src/core/types.js";
+import { afterFirst, clickFailed } from "../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../src/webdynpro/driver.js";
-import { WDA_CONFIRM, wdaActPage, FAKE_LS } from "./webdynpro-fixtures.js";
+import { WDA_CONFIRM, wdaActPage, wdaKeysPage, FAKE_LS } from "./webdynpro-fixtures.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 // Each action waits for its round trip (150 ms here) and a quiet moment after it.
@@ -38,6 +39,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
   let base = "";
   const pages: Record<string, string> = {
     "/sap/bc/webdynpro/ztest/act": wdaActPage(),
+    "/sap/bc/webdynpro/ztest/keys": wdaKeysPage(),
     "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM.replace("</body>", `<div id="ur-loading" ct="LA" style="display:none"></div>${FAKE_LS}</body>`),
   };
 
@@ -203,6 +205,11 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await events()).toEqual([{ type: "hotkey", key: "Ctrl+C" } as Ev]);
     });
 
+    test("dblclick on a button is one click: the judge rated one press", async () => {
+      expect(await act({ do: "dblclick", id: "lnk_carrier" })).toBe('press "Carrier Details"; idle');
+      expect((await events()).map((e) => e.type)).toEqual(["click"]);
+    });
+
     test("a link", async () => {
       expect(await act({ do: "press", id: "lnk_carrier" })).toBe('press "Carrier Details"; idle');
       expect((await events())[0]?.dom).toBe("WD83");
@@ -240,6 +247,34 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
   });
 
+  describe("split buttons and keys", () => {
+    beforeEach(async () => {
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/keys");
+    });
+
+    test("a split button's main part runs its own action: judged by its text; its menu opens on its other part", async () => {
+      // Live capture, S/4 TM cockpit: ct=B with lsdata 13 and 15, its menu on <id>-sec.
+      const a = await assess({ do: "press", id: "fpm_ca_toolbar_element_id_31" });
+      expect([a.risk, decide(off, normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_31" }), a).run]).toEqual(["commit", false]);
+      expect(await webdynproLookInFrame(page.mainFrame())).toContain("Follow Up  (menu, split)");
+      expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_31", button: "Display Freight Unit" })).toBe('press "Follow Up" > "Display Freight Unit"; idle');
+      // The main part was never clicked.
+      expect((await events()).map((e) => e.dom)).toEqual(["WD72-sec", "WD74"]);
+    });
+
+    test("Space on a button the screen does not read (in a cell, a split button's root) is unknown, not the list's or the tabs'", async () => {
+      const space = { do: "key", key: "Space" };
+      await page.focus("#WD77");
+      expect(await assess(space)).toMatchObject({ risk: "commit", reason: expect.stringContaining("does not read") });
+      await page.focus("#WD72-r");
+      expect((await assess(space)).risk).toBe("commit");
+      // A cell's text: Space selects the row.
+      await page.focus("#WD76");
+      expect(await assess(space)).toMatchObject({ risk: "navigate", reason: 'key Space in table ""' });
+    });
+  });
+
   describe("a popup", () => {
     beforeEach(async () => {
       await page?.close();
@@ -264,5 +299,9 @@ describe("a click Playwright cannot make", () => {
     expect(clickFailed(covered)).toBe("The click did not reach the control: a popup or a menu covers it, so nothing was sent. Look again, and close what is on top first.");
     expect(clickFailed(new Error("locator.click: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator"))).toBe("The control did not take the click in time, so nothing was sent. Look again.");
     expect(clickFailed(new Error("Target page, context or browser has been closed\nmore"))).toBe("Target page, context or browser has been closed");
+  });
+  test("after a first click was sent (a menu opened), a failure says so, not that nothing was sent", async () => {
+    const fail = () => Promise.reject(new ActionError(clickFailed(new Error("locator.click: Timeout 8000ms exceeded."))));
+    await expect(afterFirst("The menu of btn_x was opened", fail)).rejects.toThrow("The menu of btn_x was opened, but then: The control did not take the click in time. Look again.");
   });
 });

@@ -10,27 +10,36 @@
  *   set, check, combo   unsaved input (navigate); in a value help or search, read
  *   select              a tab, a radio button, a row: navigate; a wizard's last step, a value help's row on an
  *                       initial screen not for display (SAP TM opens what it picks): commit
- *   tree, scroll, f4    read; a tree's select, navigate
+ *   tree, scroll, f4    read; a tree's select is a select
  *
  * Keys: a key a button is bound to (its hotkey, "Ctrl+E") is a press of that
  * button. Tab, the arrows, the page keys and F4 read; Escape closes a popup
  * or a list (navigate); Ctrl+S saves. Enter and Space land on the focused
  * control: a press of a button or link, Enter in a field runs the app's
- * action for it (read only in a value help or a search), Space ticks or
- * selects. Delete and Backspace edit a field and nothing else. A key with no
- * known place to land is a commit, "so what it does is unknown".
+ * action for it (read only in a value help, or a search area with its own
+ * Go), Space ticks or selects. Delete and Backspace edit a field and nothing else. A key with no
+ * known place to land is a commit, "so what it does is unknown": so is Enter
+ * or Space on a button or link the screen does not read (in a table's cell,
+ * a split button's part), whatever control holds it. In a value help's list
+ * on an initial screen not for display, Space and the moving keys may pick a
+ * row: commit.
  */
 import { WDA_NAME } from "../core/action.js";
 import { type Action, ActionError, type Assessment } from "../core/types.js";
 import { commitWord } from "../core/words.js";
 import { keyOf } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
-import { assessPress, initialScreenForDisplay, initialScreenNotForDisplay, isValueHelp, SEARCH_SID, type WdaContext } from "./risk.js";
+import { assessPress, initialScreenForDisplay, initialScreenNotForDisplay, isValueHelp, SEARCH_BUTTON, SEARCH_SID, sidTail, type WdaContext } from "./risk.js";
 import { wdaFind } from "./view.js";
 
 export interface WdaJudgeContext extends WdaContext {
   /** The DOM ids of the focused element and the elements around it, the innermost first: where a key lands. */
   focus?: string[] | undefined;
+  /**
+   * The focused element itself is a button, a link or a menu entry (driver.ts `focusChain`): Enter and Space press it.
+   * Unknown (undefined) counts as one, when the focus is not on a read control's own element.
+   */
+  focusPress?: boolean | undefined;
 }
 
 /** Actions of other surfaces: they do not run here (the act says what does), so nothing is sent. */
@@ -91,27 +100,52 @@ function focused(page: WdaPage | undefined, focus: string[] | undefined): { c: W
   return undefined;
 }
 
-/** The control a hotkey is bound to ("Ctrl+E" on Edit), on the top window first. */
-function boundTo(page: WdaPage | undefined, press: string): { c: WdaControl; win: WdaWindow } | undefined {
-  if (!page) return undefined;
+/** The controls a hotkey is bound to ("Ctrl+E" on Edit), in the top window that has any. */
+function boundTo(page: WdaPage | undefined, press: string): { c: WdaControl; win: WdaWindow }[] {
+  if (!page) return [];
   const want = press.toLowerCase();
-  for (const w of [...page.windows].reverse())
-    for (const c of w.controls) if ((c.kind === "button" || c.kind === "link") && c.states.some((s) => hotkeyPress(s)?.toLowerCase() === want)) return { c, win: w };
-  return undefined;
+  for (const w of [...page.windows].reverse()) {
+    const cs = w.controls.filter((c) => (c.kind === "button" || c.kind === "link") && c.states.some((s) => hotkeyPress(s)?.toLowerCase() === want));
+    if (cs.length) return cs.map((c) => ({ c, win: w }));
+  }
+  return [];
 }
+
+const RANK = { read: 0, navigate: 1, commit: 2 } as const;
+
+/** The search area a field's stable id is in ("wd_select_options_20"); "" when none. */
+const areaOf = (sid: string) => sid.split(/[.:]/).find((x) => SEARCH_SID.test(x)) ?? "";
+/**
+ * Enter in this field searches: in a value help, or in a search area with a search button of its own (Go). A search
+ * area without one (the TM cockpit's selection) runs the screen's action on Enter: what its Continue does.
+ */
+function searches(c: WdaControl, win: WdaWindow): boolean {
+  if (isValueHelp(win)) return true;
+  const area = areaOf(c.sid);
+  return !!area && win.controls.some((b) => b.kind === "button" && !greyed(b) && SEARCH_BUTTON.test(sidTail(b.sid)) && b.sid.split(/[.:]/).includes(area));
+}
+
+/** Keys that move in a list: in a value help's list they may move its lead selection, which picks the row. */
+const MOVES = new Set(["space", "arrowdown", "arrowup", "pageup", "pagedown", "home", "end"]);
 
 function assessKey(action: Action, page: WdaPage | undefined, ctx: WdaJudgeContext): Assessment {
   const raw = action.key ?? action.value;
   const k = keyOf(action);
   const hot = hotkeyPress(raw);
   const name = k?.press ?? hot ?? JSON.stringify(raw ?? "");
-  // A key a button is bound to presses it, wherever the focus is.
-  const bound = boundTo(page, hot ?? k?.press ?? "");
-  if (bound) {
-    const a = assessPress(bound.c, bound.win, page as WdaPage, ctx);
-    return { risk: a.risk, reason: `key ${name} presses ${a.reason}`, ...(a.closes ? { closes: true } : {}) };
+  // A key a button is bound to presses it, wherever the focus is. Bound to several: which one Web Dynpro presses is
+  // not known, so the worst of them.
+  const bound = boundTo(page, hot ?? k?.press ?? "")
+    .map((b) => assessPress(b.c, b.win, page as WdaPage, ctx))
+    .sort((a, b) => RANK[b.risk] - RANK[a.risk]);
+  if (bound[0]) {
+    const a = bound[0];
+    return { risk: a.risk, reason: `key ${name} presses ${a.reason}${bound.length > 1 ? ` (bound to ${bound.length} buttons)` : ""}`, ...(a.closes ? { closes: true } : {}) };
   }
   if (!k) return unknown(`key ${name} has no button on this screen`);
+  const at = focused(page, ctx.focus);
+  if (at && MOVES.has(k.name) && (at.c.kind === "table" || at.c.kind === "tree") && isValueHelp(at.win) && initialScreenNotForDisplay(page as WdaPage, ctx))
+    return { risk: "commit", reason: `key ${k.press} in the value help's list of an initial screen that is not for display: it may pick a row, which may open the object for editing` };
   switch (k.name) {
     case "control+s":
       return { risk: "commit", reason: `key ${k.press} saves` };
@@ -136,21 +170,22 @@ function assessKey(action: Action, page: WdaPage | undefined, ctx: WdaJudgeConte
     case "back":
       return { risk: "read", reason: `key ${k.press} does not work in a Web Dynpro app` };
   }
-  const at = focused(page, ctx.focus);
   if (!at) return unknown(`key ${k.press}: the focus is on no control this server reads`);
   const { c, win } = at;
   const on = `${c.kind} "${c.label}"`;
-  const searches = isValueHelp(win) || SEARCH_SID.test(c.sid);
   if (k.name === "enter" || k.name === "space") {
     if (c.kind === "button" || c.kind === "link") {
       const a = assessPress(c, win, page as WdaPage, ctx);
       return { risk: a.risk, reason: `key ${k.press} presses ${a.reason}`, ...(a.closes ? { closes: true } : {}) };
     }
+    // The focus is on an element inside the control that is a button or link of its own (a cell's, a split button's):
+    // the key presses that, which was never read.
+    if (ctx.focus?.[0] !== c.dom && ctx.focusPress !== false) return unknown(`key ${k.press} on a button or link in ${on} this server does not read`);
     if (k.name === "space" && ["checkbox", "radio", "tabs", "table", "tree", "field", "dropdown"].includes(c.kind)) return { risk: "navigate", reason: `key ${k.press} in ${on}` };
     if (k.name === "enter" && (c.kind === "field" || c.kind === "dropdown")) {
       // "Save Search As" of a search area: Enter there may save, whatever area it is in.
       if (commitWord(c.label)) return { risk: "commit", reason: `key ${k.press} in ${on}: its label says it writes` };
-      if (searches) return { risk: "read", reason: `key ${k.press} in ${on}: searches` };
+      if (searches(c, win)) return { risk: "read", reason: `key ${k.press} in ${on}: searches` };
       if (win.name === "main" && initialScreenForDisplay(page as WdaPage, ctx)) return { risk: "navigate", reason: `key ${k.press} in ${on}: opens the object from the initial screen, for display` };
       return unknown(`key ${k.press} in ${on} runs the app's action for the field`);
     }
@@ -223,8 +258,9 @@ export function assessWda(action: Action, page: WdaPage | undefined, ctx: WdaJud
     case "table":
     case "tree":
       if (d === "scroll") return done({ risk: "read", reason: `scroll ${on}` });
-      if (d === "tree") return done(String(action.how ?? "expand").toLowerCase() === "select" ? { risk: "navigate", reason: `select a row of ${on}` } : { risk: "read", reason: `open or close a node of ${on}` });
-      if (d === "select" || d === "press") {
+      if (d === "tree" && String(action.how ?? "expand").toLowerCase() !== "select") return done({ risk: "read", reason: `open or close a node of ${on}` });
+      // A tree's select clicks the same row selector as select.
+      if (d === "select" || d === "press" || d === "tree") {
         if (isValueHelp(win) && initialScreenNotForDisplay(page, ctx)) return done({ risk: "commit", reason: `a row of ${on}: picked in a value help of an initial screen that is not for display, it may open the object for editing` });
         return done({ risk: "navigate", reason: `select a row of ${on}` });
       }

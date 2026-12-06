@@ -53,11 +53,16 @@ export function wdaFacts(frame: Frame): Promise<WdaFacts | undefined> {
   );
 }
 
-/** Runs in the page: the DOM ids of the focused element and the elements around it, the innermost first. */
-function focusChain(): string[] {
-  const out: string[] = [];
-  for (let e: Element | null = document.activeElement; e && out.length < 40; e = e.parentElement) if (e.id) out.push(e.id);
-  return out;
+/**
+ * Runs in the page: the DOM ids of the focused element and the elements around it, the innermost first; and whether
+ * the focused element is a button, a link or a menu entry (Enter and Space press it).
+ */
+export function focusChain(): { ids: string[]; press: boolean } {
+  const ids: string[] = [];
+  const a = document.activeElement;
+  for (let e: Element | null = a; e && ids.length < 40; e = e.parentElement) if (e.id) ids.push(e.id);
+  const press = !!a && a.matches("a, button, [role=button], [role=link], [role^=menuitem], [ct=B], [ct=LN], [ct=LNC]");
+  return { ids, press };
 }
 
 /** "S4H (300)" from SAP's session cookie of the frame's address; "" when it does not tell. */
@@ -159,12 +164,13 @@ export async function webdynproAssessInFrame(frame: Frame, action: Action): Prom
   if (f?.logon) throw new ActionError(LOGON_REFUSAL);
   const ctx = { language: f?.language, app: f?.app, title: f?.title };
   if (action.do === "key") {
-    const focus = await within(
+    const f = await within<{ ids?: unknown; press?: unknown } | undefined>(
       Promise.resolve().then(() => frame.evaluate(focusChain)),
       FACTS_TIMEOUT_MS,
-      [] as string[],
-    ).catch(() => [] as string[]);
-    return assessWda(action, page, { ...ctx, focus: Array.isArray(focus) ? focus.filter((x) => typeof x === "string") : [] });
+      undefined,
+    ).catch(() => undefined);
+    const focus = Array.isArray(f?.ids) ? f.ids.filter((x): x is string => typeof x === "string") : [];
+    return assessWda(action, page, { ...ctx, focus, focusPress: f?.press === false ? false : undefined });
   }
   if (action.id && !page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
   return assessWda(action, page, ctx);

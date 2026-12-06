@@ -19,6 +19,8 @@ export const ACT_ATTR = "data-sap-wda-act";
 export type MarkPart =
   /** The control itself (a button, a link, a checkbox, a radio button). */
   | "self"
+  /** The part of a split button that opens its menu (`<id>-sec`), never its main part. */
+  | "opener"
   /** The input of a field or dropdown. */
   | "input"
   /** A tab of a tab strip, by `name`. */
@@ -185,6 +187,12 @@ export function markWda(req: MarkRequest): Marked | string {
       mark(el);
       const role = el.getAttribute("role");
       return role === "checkbox" || role === "radio" ? { checked: el.getAttribute("aria-checked") === "true" } : {};
+    }
+    case "opener": {
+      const sec = document.getElementById(`${req.dom}-sec`);
+      if (!sec || !shown(sec)) return "the part of the split button that opens its menu is not on show, so nothing was sent: look again";
+      mark(sec);
+      return {};
     }
     case "input": {
       const input = inputOf(el);
