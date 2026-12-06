@@ -12,7 +12,7 @@
  * It stops at the first failure with exit code 1.
  */
 import type { Capture, Check, SapTest, Step } from "../format.js";
-import { doing, human, oneLine } from "./words.js";
+import { doing, human, oneLine, refuseUnmapped } from "./words.js";
 
 const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
@@ -183,6 +183,7 @@ End Function
 `;
 
 export function exportVbs(test: SapTest): string {
+  refuseUnmapped(test);
   if (test.recorded.surface === "fiori") throw new Error("a Fiori recording has no SAP GUI scripting ids: it cannot become a SAP GUI script");
   if (test.recorded.method === "diag") throw new Error("a recording made through the DIAG method names controls by SAP field name, not by SAP GUI scripting id: it cannot become a SAP GUI script");
   const out: string[] = [
@@ -195,7 +196,14 @@ export function exportVbs(test: SapTest): string {
     HEADER,
   ];
   const vars = Object.entries(test.variables);
-  if (vars.length) out.push("' Test data: the defaults are the recorded values.", ...vars.map(([k, v]) => `v_${k} = Var(${vbsText(k)}, ${vbsString(v.value)})${v.description ? `  ' ${oneLine(v.description)}` : ""}`), "");
+  if (vars.length)
+    out.push(
+      "' Test data: the defaults are the recorded values.",
+      ...vars.map(([k, v]) => `v_${k} = Var(${vbsText(k)}, ${vbsString(v.value)})${v.description ? `  ' ${oneLine(v.description)}` : ""}`),
+      // A secret is never in the recording: without it, the script would type "".
+      ...vars.filter(([, v]) => v.secret).map(([k]) => `If v_${k} = "" Then Err.Raise vbObjectError + 1, , ${vbsText(`Give /${k}:<value>: the recording never keeps a secret.`)}`),
+      "",
+    );
   const first = test.steps[0]?.action;
   const t = test.start.transaction;
   if (!(first?.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && t && !["SESSION_MANAGER", "SMEN", "S000"].includes(t.toUpperCase()))

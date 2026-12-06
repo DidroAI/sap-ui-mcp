@@ -10,7 +10,7 @@
  * One activity per screen the test works on, in order; one step per action.
  */
 import type { SapTest, Step } from "../format.js";
-import { doing, expected, human, surfaceName, systemOf } from "./words.js";
+import { doing, expected, human, refuseUnmapped, SECRET_VALUE, surfaceName, systemOf } from "./words.js";
 
 export interface CalmStep {
   title: string;
@@ -34,6 +34,7 @@ const screenKey = (s: Step) => `${screenOf(s)?.transaction ?? ""}|${screenOf(s)?
 const screenTitle = (s: Step) => [screenOf(s)?.transaction, screenOf(s)?.title].filter(Boolean).join(": ") || "Screen";
 
 export function toCalm(test: SapTest): CalmTestCase {
+  refuseUnmapped(test);
   const activities: CalmTestCase["activities"] = [];
   const vars = Object.entries(test.variables);
   activities.push({
@@ -41,7 +42,7 @@ export function toCalm(test: SapTest): CalmTestCase {
     steps: [
       {
         title: `Log on to ${systemOf(test)}`,
-        description: `Log on to ${systemOf(test)} with ${surfaceName(test)}.${vars.length ? `\nTest data:\n${vars.map(([k, v]) => `- <${k}> = ${v.value}${v.description ? ` (${v.description})` : ""}`).join("\n")}` : ""}`,
+        description: `Log on to ${systemOf(test)} with ${surfaceName(test)}.${vars.length ? `\nTest data:\n${vars.map(([k, v]) => `- <${k}> = ${v.secret ? SECRET_VALUE : v.value}${v.description ? ` (${v.description})` : ""}`).join("\n")}` : ""}`,
         expected: "You are logged on and see the SAP start screen.",
       },
     ],

@@ -18,8 +18,8 @@ import { codeOf, draftTest, literal } from "../../sdk/code.js";
 import { bareLabel } from "../../sdk/locators.js";
 import { type Capture, inputsOf, type SapTest, type Step } from "../format.js";
 import { acknowledgesWarning, confirmsInfo, isSave, optionalScreen, tidy, type TidyResult } from "../tidy.js";
-import { checkLine, comment, groups, HOME, reading, type Refs, regex, str, TAKEN, withRefs } from "./sap-ts.js";
-import { oneLine } from "./words.js";
+import { checkLine, comment, groups, HOME, reading, type Refs, regex, secretChecks, str, TAKEN, varValue, withRefs } from "./sap-ts.js";
+import { oneLine, refuseUnmapped } from "./words.js";
 
 const q = literal;
 
@@ -45,6 +45,7 @@ export interface TidyExport extends TidyResult {
 }
 
 export function exportTidy(original: SapTest, options: { from?: string } = {}): TidyExport {
+  refuseUnmapped(original);
   const tidied = tidy(original);
   const test = tidied.test;
   const steps = test.steps;
@@ -58,7 +59,7 @@ export function exportTidy(original: SapTest, options: { from?: string } = {}): 
   for (const [k] of kept) refs.set(k, `vars.${k}`);
 
   const lines: string[] = [];
-  if (kept.length) lines.push("const vars = {", ...kept.map(([k, v]) => `  ${k}: ${q(v.value)},`), "};");
+  if (kept.length) lines.push("const vars = {", ...kept.map(([k, v]) => `  ${k}: ${varValue(k, v)},`), "};", ...secretChecks(kept));
   const first = steps[0];
   const t = test.start.transaction;
   if (!(first && opens(first)) && t && !HOME.has(t.toUpperCase()) && test.recorded.surface !== "fiori") lines.push(`await sap.okcode(${q(`/n${t}`)}); // the recording started in ${oneLine(t)}`);
