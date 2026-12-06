@@ -113,7 +113,7 @@ or `sap_replay {"name": "VA03 by hand"}`. Add checks with
 file: a person recording has none of its own.
 
 Checked live on 2026-12-06, in a browser the server attached to
-(`SAP_CHROME_CDP`), on SAP ECC 6.0 and S/4HANA Web GUI: VA03 done by
+(`SAP_CHROME_CDP`), on SAP ECC and S/4HANA Web GUI: VA03 done by
 keyboard and mouse (the order typed, or left as SAP filled it in), a tab,
 Back; F4 and Escape; a checkbox; replayed with `SAP_WRITE=off`, all steps
 passed.
