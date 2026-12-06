@@ -26,7 +26,7 @@ export class SessionQueue {
 
   /**
    * Runs `f` once every call queued before it on `key` has ended (answered or failed). `reads`: the call
-   * only reads the session (a look, a screenshot) and sends SAP nothing.
+   * only reads the session (a look at the whole screen, a screenshot) and sends SAP nothing.
    */
   async run<T>(key: string, label: string, f: (turn: Turn) => Promise<T>, options: { reads?: boolean } = {}): Promise<T> {
     const before = this.tails.get(key);

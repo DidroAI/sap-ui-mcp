@@ -329,7 +329,12 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     result.passed = !aborted && result.steps.length === test.steps.length - (from - 1) && result.steps.every((s) => s.outcome === "pass");
     result.ms = Date.now() - t0;
     // A secret given to the run (a password) is never in what it answers: not in the steps, the variables or a report.
-    return hideSecrets(result, Object.entries(vars).filter(([k]) => test.variables[k]?.secret === true || SECRET_NAME.test(k)).map(([, v]) => v));
+    const secret = (k: string) => test.variables[k]?.secret === true || SECRET_NAME.test(k);
+    const shown = hideSecrets(result, Object.entries(vars).filter(([k]) => secret(k)).map(([, v]) => v));
+    shown.variables = Object.fromEntries(Object.entries(shown.variables).map(([k, v]) => [k, secret(k) && v !== "" ? "***" : v]));
+    // The real values, for the next file of a replayAll: only what is answered is masked.
+    realVariables.set(shown, { ...vars });
+    return shown;
   };
   const unknown = Object.keys(options.variables ?? {}).filter((k) => !(k in test.variables));
   if (unknown.length) return finish(`the test has no variable ${unknown.map((k) => `\${${k}}`).join(", ")} (it has: ${Object.keys(test.variables).join(", ") || "none"})`);
@@ -588,7 +593,7 @@ export async function replayAll(driver: Driver, policy: Policy, tests: SapTest[]
     const r = await replay(driver, policy, t, { ...options, variables: mine });
     out.push(r);
     if (!r.passed) break;
-    carried = { ...carried, ...r.variables };
+    carried = { ...carried, ...(realVariables.get(r) ?? r.variables) };
   }
   return out;
 }
@@ -604,9 +609,15 @@ export function slowerNote(actMs: number | undefined, recordedMs: number | undef
   return `the action took ${duration(actMs)}, ${(actMs / Math.max(recordedMs, 1)).toFixed(1)}x the ${duration(recordedMs)} recorded`;
 }
 
-/** A copy of `x` with each of `secrets` in its strings replaced by ***. */
+/** The variables of a replay's answer before its secrets were masked (`replay` finish): what `replayAll` carries on. */
+const realVariables = new WeakMap<ReplayResult, Record<string, string>>();
+
+/**
+ * A copy of `x` with each of `secrets` in its strings replaced by ***. As the ledger's mask: a secret shorter than
+ * 3 characters is not looked for, or every "80" in the answer would go.
+ */
 export function hideSecrets<T>(x: T, secrets: string[]): T {
-  const values = [...new Set(secrets.filter((v) => v !== ""))].sort((a, b) => b.length - a.length);
+  const values = [...new Set(secrets.filter((v) => v.length >= 3))].sort((a, b) => b.length - a.length);
   if (!values.length) return x;
   const walk = (v: unknown): unknown => {
     if (typeof v === "string") return values.reduce((s, secret) => s.split(secret).join("***"), v);

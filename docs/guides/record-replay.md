@@ -263,6 +263,11 @@ recordings you trust, and read the script before you run it. `sap-ts`
 code and `replay` go through the guard.
 :::
 
+A secret variable (a password, never in the file) is read from
+`SAP_VAR_<NAME>` by the exports that run (`/name:` for VBS), which stop
+when it is not given. A [person recording](record-a-person.md) with an
+`unmapped` step is refused: the export would skip that step.
+
 ### Tidy code from a recording
 
 The `sap-ts` export is the recording step for step, with the agent's

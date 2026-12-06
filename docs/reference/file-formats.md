@@ -107,7 +107,7 @@ a longer word or number).
 | --- | --- | --- | --- |
 | `value` | string | yes | the value in the recording, and the default at replay |
 | `description` | string | no | what the value is; a capture writes `read from the field Customer after step 3` |
-| `secret` | boolean | no | `true` for a value typed into a password field or a field whose name looks secret. Its `value` is `""`: the value is never written. Replay needs it given (`--var password=...`) |
+| `secret` | boolean | no | `true` for a value typed into a password field or a field whose name looks secret. Its `value` is `""`: the value is never written, and where SAP repeats it (a status bar, a trace screen) the file has `***`. Replay needs it given (`--var password=...`); an export reads it from `SAP_VAR_<NAME>` |
 
 Replay fills `${name}` in an action's `value`, `key` and `node`, in check
 values, and in the status texts and titles it compares; a name with no value
@@ -135,7 +135,7 @@ is refused.
 | `observed` | boolean | no | `true` when a person did the step. It had already happened, so the guard did not decide it, and `risk` is advice. Replay decides every step live, as for any step |
 | `wrote` | `"observed"` | no | the step left evidence of a write: it was rated `commit` and SAP answered with a success message |
 | `prefilled` | boolean | no | a `set` of a value SAP had filled in on a transaction's first screen and the person left as it was. Replay sets it, so it does not depend on what SAP remembers |
-| `unmapped` | string | no | what Web GUI sent for this step when it maps to no action yet (`action/12/wnd[0]/usr/cntlGRID/shell`, never the content). Replay stops at this step and says so |
+| `unmapped` | string | no | what Web GUI sent for this step when it maps to no action yet (`action/12/wnd[0]/usr/cntlGRID/shell`, never the content). Replay stops at this step and says so, and an export refuses the recording |
 
 ### `target`
 

@@ -139,6 +139,8 @@ export class Recorder {
   last: { before?: ParsedScreen | undefined; after?: ParsedScreen | undefined } | undefined;
   /** The secret variable each secret field's value went to, per recording. */
   private readonly secretIds = new WeakMap<SapTest, Map<string, string>>();
+  /** The secret values typed in each recording, kept in memory only: masked wherever SAP repeats them (a status bar, a screen). */
+  private readonly secretValues = new WeakMap<SapTest, string[]>();
   /** The watch of a person recording (`watch`), while one is on. */
   private watcher: PersonWatcher | undefined;
   /** A watch still starting: `stop` and `close` wait for it, so none is left running. */
@@ -260,7 +262,7 @@ export class Recorder {
       // Into the recording the action started in, even if it was stopped meanwhile.
       const step = this.buildStep(test, action, before, after, risk, started, ms);
       test.steps.push(step);
-      if (this.options.trace?.screens) await this.traceStep(driver, step, test.steps.length, path).catch(() => {});
+      if (this.options.trace?.screens) await this.traceStep(driver, test, step, test.steps.length, path).catch(() => {});
       await this.save(test, path).catch(() => {});
       return note;
     })();
@@ -300,14 +302,29 @@ export class Recorder {
         if (detour(before)?.kind === "pass") step.on.message = true;
       }
     }
-    if (after) step.after = { ...refOf(after), ...(after.status ? { status: after.status } : {}) };
     const secret = secretField(action, found?.control, password);
     if (secret && step.action) {
       const name = this.secretVariable(test, String(action.id), secret);
+      // As the ledger's mask: shorter than 3 characters, not looked for in other text.
+      if (typeof action.value === "string" && action.value.length >= 3) {
+        const known = this.secretValues.get(test) ?? [];
+        if (!known.includes(action.value)) this.secretValues.set(test, [...known, action.value]);
+      }
       step.action.value = `\${${name}}`;
     }
+    if (after) step.after = this.afterOf(test, after);
     for (const [name, v] of Object.entries(test.variables)) if (!v.secret) parametriseStep(step, name, v.value);
     return step;
+  }
+
+  /** A text with every secret typed in this recording as ***: SAP's status bar often repeats a value ("Token ... is not valid"). */
+  private hide(test: SapTest, text: string): string {
+    return (this.secretValues.get(test) ?? []).reduce((t, v) => t.replaceAll(v, "***"), text);
+  }
+
+  /** The screen after a step as the file keeps it: where, and the status bar with no secret in it. */
+  private afterOf(test: SapTest, after: ParsedScreen): NonNullable<Step["after"]> {
+    return { ...refOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
   }
 
   /** The variable a secret field's value goes to: one per field, "password" (or "secret") first. */
@@ -338,7 +355,7 @@ export class Recorder {
       step = { at: o.at.toISOString(), ...(o.ms !== undefined ? { ms: o.ms } : {}), unmapped: o.unmapped ?? "?", note: `Web GUI sent ${o.unmapped ?? "a step"}, which this version cannot replay yet` };
       if (o.risk) step.risk = o.risk;
       if (before) step.on = refOf(before);
-      if (after) step.after = { ...refOf(after), ...(after.status ? { status: after.status } : {}) };
+      if (after) step.after = this.afterOf(test, after);
     }
     step.observed = true;
     if (o.prefilled) step.prefilled = true;
@@ -410,10 +427,13 @@ export class Recorder {
   }
 
   /** Adds what a trace keeps to a step: the SDK line, the compact screen, a screenshot. */
-  private async traceStep(driver: Driver, step: Step, n: number, path = this.path): Promise<void> {
+  private async traceStep(driver: Driver, test: SapTest, step: Step, n: number, path = this.path): Promise<void> {
     if (step.action) step.code = codeOf(step.action as NormalizedAction);
-    step.screen = await driver.look({ compact: true });
-    if (!this.options.trace?.screenshots || !path) return;
+    const screen = await driver.look({ compact: true });
+    step.screen = this.hide(test, screen);
+    // A picture cannot be masked: none of a screen that shows a secret, or of the step that typed one.
+    const secret = step.screen !== screen || (typeof step.action?.value === "string" && /^\$\{[^}]+\}$/.test(step.action.value) && test.variables[step.action.value.slice(2, -1)]?.secret === true);
+    if (!this.options.trace?.screenshots || !path || secret) return;
     const png = await driver.screenshot().catch(() => undefined);
     if (!png) return;
     const dir = `${path.replace(/\.saptest\.json$/, "")}.trace`;
