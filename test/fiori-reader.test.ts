@@ -279,3 +279,20 @@ describe("ui5Control facts: review round 3, verifier", () => {
     expect(ui5Control({ handle: "app--sd-item1", op: "facts" }).facts?.dialog?.kind).toBe("sap.m.SelectDialog");
   });
 });
+
+describe("ui5Look: a Web Dynpro app in the launchpad is said in one line", () => {
+  afterAll(removePage);
+  test("the view says the frame is there and is not read", () => {
+    const box = new FakeControl({
+      type: "sap.ushell.appIntegration.IframeApplicationContainer",
+      id: "__container1",
+      props: { applicationType: "WDA", currentAppUrl: "/sap/bc/webdynpro/sap/Z_WDA_DEMO?sap-client=001" },
+    });
+    const web = new FakeControl({ type: "sap.ushell.appIntegration.IframeApplicationContainer", id: "__container2", props: { applicationType: "TR", currentAppUrl: "/sap/bc/gui/sap/its/webgui?~transaction=SU3" } });
+    installPage([box, web]);
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines).toContain("FRAME Web Dynpro app Z_WDA_DEMO: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.");
+    expect(lines.filter((l) => l.startsWith("FRAME"))).toHaveLength(1);
+    expect(ui5Look({ compact: false })).toContain("FRAME Web Dynpro app Z_WDA_DEMO");
+  });
+});

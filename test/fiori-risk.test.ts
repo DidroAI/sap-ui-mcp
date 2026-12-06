@@ -779,3 +779,21 @@ describe("review round 3, verifier: allow lists that fail closed", () => {
     expect(assessAction(normalizeAction({ do: "key", key: "Tab" }), undefined, { ...EN, unanswered: 1 }).risk).toBe("read");
   });
 });
+
+describe("Fiori: the focus in a Web Dynpro frame (a frame this server does not read)", () => {
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  test("every key but Tab and Shift+Tab is refused under writes off", () => {
+    // Live 2026-12-06 (a freight order in the launchpad): Enter and F8 reached SAP, Escape fires a dialog's Close, the
+    // arrows choose in a dropdown or a radio group with a round trip.
+    for (const key of ["Enter", "Space", "Delete", "Backspace", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "Home", "End", "F4", 0, 12]) {
+      const a = assessAction({ do: "key", key }, undefined, { unreadFocus: true });
+      expect([key, a.risk]).toEqual([key, "commit"]);
+      expect(a.reason).toContain("a frame this server does not read");
+      expect([key, decide(off, normalizeAction({ do: "key", key }), a).run]).toEqual([key, false]);
+    }
+    for (const key of ["F8", "Alt+C", "Control+Enter"]) expect([key, assessAction({ do: "key", key }, undefined, { unreadFocus: true }).risk]).toEqual([key, "commit"]);
+    expect(assessAction({ do: "key", key: "Tab" }, undefined, { unreadFocus: true }).risk).toBe("read");
+    expect(assessAction({ do: "key", key: "Shift+Tab" }, undefined, { unreadFocus: true }).risk).toBe("read");
+    expect(assessAction({ do: "key", key: "Enter" }, undefined, {}).risk).toBe("navigate");
+  });
+});
