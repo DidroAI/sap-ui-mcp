@@ -1,0 +1,207 @@
+/**
+ * What pressing a button, a link or a menu entry of a Web Dynpro screen may
+ * do to the system: read, navigate or commit. Pure: no Chrome.
+ *
+ * The rule is a table (RULES): the first row that matches decides, and it
+ * fails closed: what no row says is safe is a commit, "not known to be safe".
+ * It reads what the page reader found (page.ts): the stable id (FPM gives
+ * its framework functions fixed names; an app's own toolbar ids,
+ * `fpm_ca_toolbar_element_id_2`, mean nothing and are never trusted), the
+ * text, the design (emphasized, accept, reject), the window (a popup, a value
+ * help), and the page's language for the safe words of core/words.ts.
+ *
+ * In order:
+ * - words that write (Save, Delete, Create...), Edit (it takes a lock other
+ *   users see, and some apps save a draft on it), the functions of transport
+ *   planning and charges (Carrier Selection, Optimizer, Schedule, Assign,
+ *   Calculate Charges...), and words that act (Copy, Print, Execute): commit,
+ *   wherever they are;
+ * - the page footer's main toolbar (Save) and an app's activation functions:
+ *   commit, but for a button that declines (Cancel, Close);
+ * - in a popup: No, Cancel, Close decline it (navigate); in a value help
+ *   everything else reads; the only button of a popup that informs agrees to
+ *   nothing; Yes, OK, Continue and an emphasized button agree to what the
+ *   popup asks: commit;
+ * - FPM's own functions by their stable id: Go and search, expand and
+ *   collapse all, help, settings, export, the wizard's Previous; its Next and
+ *   the initial screen's Continue only where they do not finish or edit;
+ * - an emphasized, accept or reject button: commit;
+ * - a link that shows a value ("6100000050") opens it; a button that opens
+ *   its menu only opens it (its entries are judged when pressed);
+ * - a safe word (Display, Search, Refresh, Back, Help...) in a language the
+ *   word table covers: navigate.
+ */
+import { actsIn, withoutShortcut } from "../core/safe-text.js";
+import type { Assessment, Risk } from "../core/types.js";
+import { commitWord, displayTitle, endsLogon, safeWord } from "../core/words.js";
+import { closesView } from "../fiori/risk.js";
+import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
+
+/** What the judge knows of the page beyond the control: the logon language ("EN"), the application, the main window's title. */
+export interface WdaContext {
+  language?: string | undefined;
+  app?: string | undefined;
+  title?: string | undefined;
+}
+
+/** One press: of a button or link, or of an entry of a button's menu (`entry`, its text). */
+export interface WdaPress {
+  c: WdaControl;
+  /** The window the control is in. */
+  win: WdaWindow;
+  page: WdaPage;
+  /** The text pressed: the control's label, or the menu entry's. */
+  text: string;
+  /** A menu entry of `c`. */
+  entry?: boolean;
+  ctx: WdaContext;
+}
+
+export interface WdaRule {
+  name: string;
+  risk: Risk;
+  hint?: string;
+  when: (p: WdaPress) => boolean;
+}
+
+/** The last segment of a stable id that is not a number: "fpm_ca_footer_toolbar_main_element_id_1", "fiori_go". */
+export function sidTail(sid: string): string {
+  const parts = sid.toLowerCase().split(/[.:]/).filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i--) if (!/^\d+$/.test(parts[i] as string)) return parts[i] as string;
+  return "";
+}
+
+/** A value help of Web Dynpro (elementary search help, OVS): known by the stable ids of its parts. */
+const VALUE_HELP_SID = /(?:^|[._:])wdr_f4_|(?:^|[._:])wdr_ovs|(?:^|[._:])salv_wd_f4/;
+/** Is this window a value help popup? */
+export const isValueHelp = (w: WdaWindow) => w.name !== "main" && w.controls.some((c) => VALUE_HELP_SID.test(c.sid));
+/** A search or selection area (FPM search, select options, a POWL query): Enter in its fields searches. */
+export const SEARCH_SID = /(?:^|[._:])(?:wd_select_options|fpm_search_uibb|powl|wdr_select_options)/;
+
+/** The page footer's main toolbar of an FPM page (Save, Cancel...), and an application's activation functions (Save of an OIF). */
+const FOOTER_MAIN = /^fpm_ca_footer_toolbar_main_/;
+const ACTIVATION = /^fpm_ca_toolbar_activation_|_cfg_activation_functions_\d+$/;
+
+/**
+ * FPM's own functions by the last segment of their stable id, the same in every app and language. Whole segments:
+ * "my_fiori_go" and "btn_fpm_search_x" are not.
+ */
+const READ_IDS = /^(?:fiori_go|btn_fpm_search|tb_header_fpm_search_\w*_exposed_btn_fpm_search_[0-9a-f]+|fpm_expand_all|fpm_collapse_all|bt_call_help|btnc_fpm_export_new|fpm_ca_header_toolbar_standard_function_help)$/;
+const NAVIGATE_IDS = /^(?:fpm_perso|fiori_hide|fiori_max_nr_results|fiori_lnk_saved_searches|page_header_expand_collapse|fpm_ca_header_toolbar_standard_function_personalize|previous_step_cp)$/;
+/** The wizard's Next (GAF), and the initial screen's Continue (OVP, OIF): judged with the page. */
+const NEXT_STEP = /^next_step_cp$/;
+const LEAVE_INITIAL = /^fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_\d+$/;
+
+const words = (list: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${list})(?![\\p{L}\\p{N}])`, "iu");
+/**
+ * Edit opens the object for changing: an enqueue lock other users see (a planner is blocked), and some apps save a
+ * draft on it. "Display/Change" toggles too.
+ */
+const EDIT = words("edit|change|bearbeiten|ändern|modifier|traiter|editar|modificar|cambiar");
+/**
+ * The functions of transport planning and of charges (SAP TM's cockpit and documents): they assign, schedule and
+ * calculate on the document, whatever safe word the text also holds ("Carrier Selection").
+ */
+const PLANNING = words(
+  [
+    "carrier selection|optimi[sz]\\p{L}*|schedul\\p{L}*|routing|tender\\p{L}*|plan|planning|vsr|fix|fixing|unfix\\p{L}*|un-?assign\\p{L}*|assign\\p{L}*|calculat\\p{L}*|subcontract\\p{L}*|settle\\p{L}*|split|merge|dispatch\\p{L}*",
+    "frachtführerauswahl|optimier\\p{L}*|terminier\\p{L}*|planung|planen|fixier\\p{L}*|\\p{L}*zuordn\\p{L}*|berechn\\p{L}*|ausschreib\\p{L}*|abrechn\\p{L}*|aufteilen|zusammenführen",
+  ].join("|"),
+);
+/** "Yes", in the languages of the word table: it agrees to what a popup asks. */
+const YES = /^(yes|ja|oui|sí|si)$/i;
+/** A text that is a value, not a word: a document number, a key ("6100000050", "4500001234/10"). */
+const VALUE_TEXT = /^\p{N}[\p{N}\p{P}\s]*$/u;
+
+const plain = (s: string) => withoutShortcut(s).replace(/\s+/g, " ").trim();
+const meaning = (p: WdaPress) => safeWord(p.ctx.language, plain(p.text));
+/** No, Cancel, Back, or a Close of a part of the screen: declines what a popup asks, or leaves without saving. */
+const declines = (p: WdaPress) => {
+  const m = meaning(p);
+  return m === "no" || m === "cancel" || m === "back" || (m === "exit" && closesView(plain(p.text)));
+};
+/** OK, Continue, Yes: agrees to what a popup says. */
+const agrees = (p: WdaPress) => /^ok$/i.test(plain(p.text)) || YES.test(plain(p.text)) || meaning(p) === "enter";
+/** Safe words that only move or show, not "Continue"/"OK" (they agree), "Select" (it may apply) or "New Entries". */
+const AGREEING = new Set(["enter", "choose or select", "new entries", "open an object"]);
+const safeText = (p: WdaPress) => {
+  const m = meaning(p);
+  if (!m || AGREEING.has(m)) return false;
+  return m !== "exit" || closesView(plain(p.text));
+};
+const popup = (p: WdaPress) => p.win.name !== "main";
+const design = (p: WdaPress) => (p.entry ? undefined : p.c.states.find((s) => s === "emphasized" || s === "accept" || s === "reject"));
+const tail = (p: WdaPress) => sidTail(p.c.sid);
+/** The buttons of the press's window (its popup's own: Yes, No, Cancel). */
+const buttonsOf = (w: WdaWindow) => w.controls.filter((c) => c.kind === "button");
+/** The wizard's roadmap of the page: its steps and the step on show. */
+const roadmapOf = (page: WdaPage) => page.windows.flatMap((w) => w.controls).find((c) => c.kind === "roadmap");
+/** Does Next lead into the wizard's last step? FPM saves on the way in (its confirmation step). Unknown without a roadmap: yes. */
+const finishes = (p: WdaPress) => {
+  const rm = roadmapOf(p.page);
+  const n = rm?.options?.length ?? 0;
+  if (!rm || rm.selected === undefined || n < 2) return true;
+  return rm.selected >= n - 2;
+};
+
+/** An initial screen of a display app (OVP, OIF): Continue, and Enter in its fields, open the object for display. */
+export const initialScreenForDisplay = (page: WdaPage, ctx: WdaContext) =>
+  !!page.windows[0]?.controls.some((c) => c.kind === "button" && LEAVE_INITIAL.test(sidTail(c.sid))) && page.windows.length === 1 && displayTitle(ctx.language, ctx.title);
+
+const DIALOG_HINT = "if you only want it gone, press its Cancel or No, or key Escape";
+
+/** The rules that say a text writes or acts: a menu's own text counts for its entries too. */
+const WORD_RULES = new Set(["text says it writes", "opens the object for editing", "function of transport planning or charges", "names a function that acts"]);
+
+export const RULES: WdaRule[] = [
+  { name: "text says it writes", risk: "commit", when: (p) => !!commitWord(plain(p.text)) },
+  { name: "opens the object for editing", risk: "commit", when: (p) => EDIT.test(plain(p.text)) },
+  { name: "function of transport planning or charges", risk: "commit", when: (p) => PLANNING.test(plain(p.text)) },
+  { name: "names a function that acts", risk: "commit", when: (p) => !!actsIn(plain(p.text)) },
+  { name: "finalising button of the page's footer", risk: "commit", when: (p) => !p.entry && FOOTER_MAIN.test(tail(p)) && !declines(p) },
+  { name: "activation function of the app", risk: "commit", when: (p) => !p.entry && ACTIVATION.test(tail(p)) },
+  { name: "declines the popup", risk: "navigate", when: (p) => popup(p) && declines(p) },
+  { name: "value help", risk: "read", when: (p) => isValueHelp(p.win) },
+  { name: "FPM function that only reads (id)", risk: "read", when: (p) => READ_IDS.test(tail(p)) },
+  { name: "FPM function that only moves or shows (id)", risk: "navigate", when: (p) => NAVIGATE_IDS.test(tail(p)) },
+  { name: "the wizard's step into its last step, where FPM saves", risk: "commit", when: (p) => !p.entry && NEXT_STEP.test(tail(p)) && finishes(p) },
+  { name: "the wizard's next step (id)", risk: "navigate", when: (p) => !p.entry && NEXT_STEP.test(tail(p)) },
+  {
+    name: "opens the object from the initial screen, for display (id)",
+    risk: "navigate",
+    when: (p) => !p.entry && LEAVE_INITIAL.test(tail(p)) && displayTitle(p.ctx.language, p.ctx.title),
+  },
+  { name: "the only button of a popup that informs", risk: "navigate", when: (p) => popup(p) && !p.entry && buttonsOf(p.win).length === 1 && (agrees(p) || safeText(p)) && !design(p) },
+  { name: "agrees to what the popup asks", risk: "commit", hint: DIALOG_HINT, when: (p) => popup(p) && (agrees(p) || !!design(p)) },
+  { name: "emphasized, accept or reject button", risk: "commit", when: (p) => !!design(p) },
+  { name: "link that shows a value opens it", risk: "navigate", when: (p) => p.c.kind === "link" && !p.entry && VALUE_TEXT.test(plain(p.text)) },
+  { name: "button that opens its menu", risk: "navigate", when: (p) => !p.entry && p.c.kind === "button" && p.c.states.includes("menu") },
+  { name: "text says it does not write", risk: "navigate", when: (p) => safeText(p) },
+  { name: "button of a popup that is not known to be safe", risk: "commit", hint: DIALOG_HINT, when: (p) => popup(p) },
+];
+
+const label = (p: WdaPress) => `${p.entry ? "menu entry" : p.c.kind} "${p.text}"`;
+
+function firstRule(p: WdaPress): { rule: string; risk: Risk; reason: string } {
+  for (const r of RULES) if (r.when(p)) return { rule: r.name, risk: r.risk, reason: `${label(p)}: ${r.name}${r.hint ? ` (${r.hint})` : ""}` };
+  return { rule: "default", risk: "commit", reason: `${label(p)} is not known to be safe` };
+}
+
+/**
+ * A press of a button or link, or (with `entry`) of an entry of its menu: the entry by its text, and the menu's own
+ * text when that writes or acts ("Schedule" > "Display Schedule"). Log Off ends the logon (its own rule in the guard).
+ */
+export function assessPress(c: WdaControl, win: WdaWindow, page: WdaPage, ctx: WdaContext, entry?: string): Assessment & { rule: string } {
+  const p: WdaPress = { c, win, page, text: entry ?? c.label, ctx, ...(entry !== undefined ? { entry: true } : {}) };
+  if (endsLogon(plain(p.text))) return { risk: "commit", reason: `${label(p)}: ends the logon`, closes: true, rule: "ends the logon" };
+  if (entry !== undefined) {
+    const parent = firstRule({ ...p, text: c.label, entry: false });
+    if (parent.risk === "commit" && WORD_RULES.has(parent.rule)) return { ...parent, reason: `${parent.reason} (the menu of "${entry}")` };
+    // An entry that names only its object ("Check" > "Capacity"): read with its menu's text, "Check Capacity".
+    const own = firstRule(p);
+    if (own.rule !== "default" || !c.label) return own;
+    const both = firstRule({ ...p, text: `${c.label} ${entry}` });
+    return both.risk === "commit" ? own : { ...both, reason: `menu entry "${c.label} > ${entry}": ${both.rule}` };
+  }
+  return firstRule(p);
+}

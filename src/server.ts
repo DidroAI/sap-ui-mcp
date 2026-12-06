@@ -1067,7 +1067,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       }
     }
     const assessment = await driver.assess(action);
-    const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori", userSees(info, headless));
+    const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
     // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
     if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
     return { driver, info, assessment, verdict, screen };

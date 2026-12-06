@@ -115,9 +115,10 @@ export function markWda(req: MarkRequest): Marked | string {
   }
 
   const inputOf = (e: Element): Element => (e.matches("input, textarea, [role=textbox], [role=combobox]") ? e : (e.querySelector("input, textarea, [role=textbox], [role=combobox]") ?? e));
-  const pick = (items: { e: Element; texts: string[] }[], want: string): Marked | string => {
+  // A menu entry by its whole text only: the judge rated the entry by the text the action gives.
+  const pick = (items: { e: Element; texts: string[] }[], want: string, exact = false): Marked | string => {
     const w = norm(want).toLowerCase();
-    const hit = items.find((i) => i.texts.some((t) => norm(t).toLowerCase() === w)) ?? items.filter((i) => i.texts.some((t) => norm(t).toLowerCase().startsWith(w)))[0];
+    const hit = items.find((i) => i.texts.some((t) => norm(t).toLowerCase() === w)) ?? (exact ? undefined : items.filter((i) => i.texts.some((t) => norm(t).toLowerCase().startsWith(w)))[0]);
     const names = items.map((i) => i.texts[0] ?? "").filter(Boolean);
     if (!w || !hit) return { names };
     mark(hit.e);
@@ -214,7 +215,7 @@ export function markWda(req: MarkRequest): Marked | string {
         .filter(shown)
         .map((e) => ({ e, texts: [String(lsv(e, "0") ?? "") || norm(e.textContent)] }));
       if (!items.length) return "its menu is not open";
-      return pick(items, req.name ?? "");
+      return pick(items, req.name ?? "", true);
     }
     case "row":
     case "expander": {

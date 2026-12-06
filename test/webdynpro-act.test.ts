@@ -26,6 +26,8 @@ interface Ev {
   text: string;
   row: string | null;
   value?: string;
+  /** A hotkey pressed: "Ctrl+C". */
+  key?: string;
 }
 
 describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
@@ -88,7 +90,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("the judge resolves a handle to the whole stable id; the action with it runs on that control", async () => {
       const a = await assess({ do: "press", id: "fpm_ca_toolbar_element_id_2" });
       expect(a.resolved).toBe("fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_2");
-      expect(a.reason).toBe('"press" on button "Edit" in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown');
+      expect(a.reason).toBe('button "Edit": opens the object for editing');
       expect(decide(off, normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_2" }), a).run).toBe(false);
       await act({ do: "press", id: a.resolved });
       expect((await events())[0]?.dom).toBe("WD03");
@@ -176,6 +178,18 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       const ev = await events();
       expect(ev.map((e) => e.dom)).toEqual(["WD05", "WD41"]);
       await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_36", button: "Once" })).rejects.toThrow("has no menu");
+    });
+
+    test("a menu entry is pressed only by its whole text: the judge rated that text", async () => {
+      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consist" })).rejects.toThrow('No entry "Consist" in the menu of fpm_ca_toolbar_element_id_23. Entries: Consistency.');
+      // The menu was opened and closed again: nothing in it was clicked.
+      expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
+    });
+
+    test("a hotkey goes to the page, and the judge took it for a press of its button", async () => {
+      expect(await assess({ do: "key", key: "Ctrl+C" })).toMatchObject({ risk: "commit", reason: 'key Control+c presses button "Copy": names a function that acts' });
+      expect(await act({ do: "key", key: "Ctrl+C" })).toBe("key Control+c; idle");
+      expect(await events()).toEqual([{ type: "hotkey", key: "Ctrl+C" } as Ev]);
     });
 
     test("a link", async () => {

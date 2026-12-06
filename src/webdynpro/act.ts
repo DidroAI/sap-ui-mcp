@@ -14,13 +14,14 @@
  *   f4       the value help of a field (F4 in it)
  *   tree     a tree's row by "row": "how" expand (default), collapse or select
  *   scroll   a table or tree, "to" a row (from 0), next, prev, first or last
- *   key      to the focused element
+ *   key      to the focused element; a hotkey ("Ctrl+E") to the page
  */
 import type { Frame, Locator } from "playwright-core";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
+import { hotkeyPress } from "./assess.js";
 import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
 import { wdaIdle, wdaMark } from "./idle.js";
 import type { WdaControl, WdaPage } from "./page.js";
@@ -268,10 +269,14 @@ export function wdaScrollTo(frame: Frame, t: WdaTarget, row: number): Promise<st
 /** A key, to the focused element of the frame's page. */
 export async function wdaKey(frame: Frame, action: Action): Promise<string> {
   const k = keyOf(action);
-  if (!k || k.name === "back")
-    throw new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")} for a Web Dynpro app. Keys: Enter, Space, Escape, Tab, Shift+Tab, F4, arrows, PageUp, PageDown, Home, End, Delete, Backspace.`);
+  // A hotkey ("Ctrl+F", "Shift+F3"): the judge took it as a press of the button it is bound to.
+  const press = k && k.name !== "back" ? k.press : hotkeyPress(action.key ?? action.value);
+  if (!press)
+    throw new ActionError(
+      `Unknown key ${JSON.stringify(action.key ?? action.value ?? "")} for a Web Dynpro app. Keys: Enter, Space, Escape, Tab, Shift+Tab, F4, arrows, PageUp, PageDown, Home, End, Delete, Backspace, and a button's hotkey (Ctrl+E).`,
+    );
   await keepFocused(frame.page());
   const mark = wdaMark(frame);
-  await frame.page().keyboard.press(k.press);
-  return `key ${k.press}; ${await wdaIdle(frame, mark)}`;
+  await frame.page().keyboard.press(press);
+  return `key ${press}; ${await wdaIdle(frame, mark)}`;
 }

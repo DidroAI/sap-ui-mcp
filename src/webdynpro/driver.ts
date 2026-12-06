@@ -5,12 +5,10 @@
  *
  * The view reads the screen's controls (page.ts, view.ts); actions find
  * their control by its id in the view and run as a person's clicks and keys
- * (act.ts), then wait for Web Dynpro's round trip (idle.ts). The judge does
- * not know the controls yet: only focus keys (Tab, Shift+Tab, arrows) are
- * reads; every other action is rated commit, "so what it does is unknown",
- * and with writes off nothing else runs. The judge resolves the action's id
- * to the control's whole stable id (`resolved`), so the action runs on the
- * control judged.
+ * (act.ts), then wait for Web Dynpro's round trip (idle.ts). The judge
+ * (assess.ts, risk.ts) rates each action on the screen read just before; it
+ * resolves the action's id to the control's whole stable id (`resolved`), so
+ * the action runs on the control judged.
  */
 import type { Frame, Page } from "playwright-core";
 import { stillOwned } from "../browser/chrome.js";
@@ -19,17 +17,14 @@ import { screenshotTab, within } from "../browser/tab.js";
 import { ROW_CAP } from "../core/reads.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { LOGON_REFUSAL } from "../core/words.js";
-import { keyOf } from "../fiori/risk.js";
 import { cookieIdentity } from "../webgui/screen.js";
 import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
+import { assessWda } from "./assess.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
 import { extractWda, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
 import { wdaControlView, wdaFind, wdaView } from "./view.js";
 
 type Env = Record<string, string | undefined>;
-
-/** Keys that only move the focus: reads wherever they land. */
-const FOCUS_KEYS = new Set(["tab", "shift+tab", "arrowdown", "arrowup", "arrowleft", "arrowright"]);
 
 /** A tab Chrome has frozen or discarded never answers: discovery must not wait for it. */
 const FACTS_TIMEOUT_MS = 3000;
@@ -56,19 +51,11 @@ export function wdaFacts(frame: Frame): Promise<WdaFacts | undefined> {
   );
 }
 
-/**
- * An action on a Web Dynpro screen, judged without knowing its controls: a key that only moves the focus is a read;
- * anything else may run any function of the app, so it is a commit. Pure.
- */
-export function assessWda(action: Action, control?: Pick<WdaControl, "kind" | "label">): Assessment {
-  if (action.do === "key") {
-    const k = keyOf(action);
-    if (k && FOCUS_KEYS.has(k.name)) return { risk: "read", reason: `key ${k.press}` };
-    const name = k?.press ?? JSON.stringify(action.key ?? action.value ?? "");
-    return { risk: "commit", reason: `key ${name} in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown` };
-  }
-  const on = control ? ` on ${control.kind}${control.label ? ` "${control.label}"` : ""}` : "";
-  return { risk: "commit", reason: `"${action.do}"${on} in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown` };
+/** Runs in the page: the DOM ids of the focused element and the elements around it, the innermost first. */
+function focusChain(): string[] {
+  const out: string[] = [];
+  for (let e: Element | null = document.activeElement; e && out.length < 40; e = e.parentElement) if (e.id) out.push(e.id);
+  return out;
 }
 
 /** "S4H (300)" from SAP's session cookie of the frame's address; "" when it does not tell. */
@@ -166,13 +153,19 @@ export async function webdynproHas(frame: Frame, id: string): Promise<boolean> {
  * place id, as `resolved`: the server acts with that id, on the control judged.
  */
 export async function webdynproAssessInFrame(frame: Frame, action: Action): Promise<Assessment> {
-  if (action.do === "key" || !action.id) {
-    if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
-    return assessWda(action);
+  const { facts: f, page } = await wdaRead(frame);
+  if (f?.logon) throw new ActionError(LOGON_REFUSAL);
+  const ctx = { language: f?.language, app: f?.app, title: f?.title };
+  if (action.do === "key") {
+    const focus = await within(
+      Promise.resolve().then(() => frame.evaluate(focusChain)),
+      FACTS_TIMEOUT_MS,
+      [] as string[],
+    ).catch(() => [] as string[]);
+    return assessWda(action, page, { ...ctx, focus: Array.isArray(focus) ? focus.filter((x) => typeof x === "string") : [] });
   }
-  const { c, id } = wdaFind(await readPage(frame), String(action.id));
-  const resolved = c.sid || id;
-  return { ...assessWda(action, c), ...(resolved !== action.id ? { resolved } : {}) };
+  if (action.id && !page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
+  return assessWda(action, page, ctx);
 }
 
 /** Runs an action on a Web Dynpro frame: a key to the focused element, or an action on the control its id names. */

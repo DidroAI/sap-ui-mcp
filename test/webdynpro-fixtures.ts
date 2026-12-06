@@ -285,7 +285,7 @@ document.addEventListener("click", (ev) => {
   roundTrip();
 }, true);
 document.addEventListener("change", (ev) => { window.__events.push({ type: "change", ...who(ev.target), value: ev.target.value }); roundTrip(); }, true);
-document.addEventListener("keydown", (ev) => { if (ev.key === "F4" || ev.key === "Enter") { window.__events.push({ type: ev.key, ...who(document.activeElement || document.body) }); roundTrip(); } }, true);
+document.addEventListener("keydown", (ev) => { if (ev.ctrlKey && ev.key.length === 1) { window.__events.push({ type: "hotkey", key: "Ctrl+" + ev.key.toUpperCase() }); roundTrip(); return; } if (ev.key === "F4" || ev.key === "Enter") { window.__events.push({ type: ev.key, ...who(document.activeElement || document.body) }); roundTrip(); } }, true);
 const drawRows = (t) => { const first = Number(t.dataset.first || 0); const n = Number(t.getAttribute("vcrc")); for (const tr of t.querySelectorAll("tr[data-row]")) tr.style.display = Number(tr.dataset.row) >= first && Number(tr.dataset.row) < first + n ? "" : "none"; };
 for (const t of document.querySelectorAll("[data-fake-scroll]")) {
   drawRows(t);

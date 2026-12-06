@@ -216,6 +216,7 @@ describe("a Web Dynpro app in the launchpad: one honest line, and keys into it a
 
 describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () => {
   // Web Dynpro draws with Lightspeed too: its frame has [lsdata], as a Web GUI frame has.
+  let focusOn: string[] = [];
   const tab = (focusInWda: boolean) => {
     const frame = (url: string, kind: string, focused: boolean) => ({
       isDetached: () => false,
@@ -226,6 +227,8 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
         // The Web Dynpro read: its facts and its screen, in one expression.
         if (typeof fn === "string" && fn.includes("extractWdaFacts")) return kind === "ui5" ? { facts: { ...WDA_FACTS, wda: false, app: "" } } : { facts: WDA_FACTS, page: WDA_PAGE };
         if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
+        // Where the focus is in the Web Dynpro frame: on Approve when asked.
+        if (typeof fn === "function" && fn.name === "focusChain") return kind === "ui5" ? [] : focusOn;
         return kind;
       },
       frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused : true) }),
@@ -240,27 +243,38 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
   test("Enter with the focus in it is judged commit; Tab is a read; with the focus elsewhere Enter is a key", async () => {
     const enter = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
     expect(enter.risk).toBe("commit");
-    expect(enter.reason).toContain("in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown");
+    expect(enter.reason).toBe("key Enter: the focus is on no control this server reads, so what it does is unknown");
     expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
     for (const key of ["Escape", "ArrowDown", "Space"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "commit"]);
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
   });
-  test("every key but a focus move, with the focus in it, is refused under writes off (SAP-61 stage 1)", async () => {
+  test("keys with the focus in it are judged by the Web Dynpro rules: under writes off only what they know to be safe runs (SAP-61 stage 4)", async () => {
     const off = policyFromEnv({ SAP_WRITE: "off" });
-    for (const key of ["Enter", "Space", "Escape", "F4", "Delete", "Backspace", "PageDown", "Control+S", 0, 3, 11, 12]) {
+    for (const key of ["Enter", "Space", "Delete", "Backspace", "Control+S", "Ctrl+X", 0, 11]) {
       const action = normalizeAction({ do: "key", key });
       const a = await drive(true).assess(action);
       expect([key, a.risk, decide(off, action, a).run]).toEqual([key, "commit", false]);
     }
-    for (const key of ["Tab", "Shift+Tab", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "read"]);
+    for (const [key, risk] of [["Escape", "navigate"], [12, "navigate"], ["F4", "read"], ["PageDown", "read"], ["Tab", "read"], ["Shift+Tab", "read"], ["ArrowDown", "read"], ["ArrowUp", "read"], ["ArrowLeft", "read"], ["ArrowRight", "read"]] as const) {
+      const action = normalizeAction({ do: "key", key });
+      const a = await drive(true).assess(action);
+      expect([key, a.risk, decide(off, action, a).run]).toEqual([key, risk, true]);
+    }
+    // The focus on Approve in the frame: Enter presses it.
+    focusOn = ["WD01-inner", "WD01"];
+    try {
+      const a = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
+      expect(a).toEqual({ risk: "commit", reason: 'key Enter presses button "Approve": text says it writes' });
+    } finally {
+      focusOn = [];
+    }
   });
   test("an id of the Web Dynpro frame's view is judged there, on its control, and refused under writes off (SAP-61 stage 3)", async () => {
     const off = policyFromEnv({ SAP_WRITE: "off" });
     for (const focused of [true, false]) {
       const action = normalizeAction({ do: "press", id: "btn_approve" });
       const a = await drive(focused).assess(action);
-      expect(a).toMatchObject({ risk: "commit", resolved: "z_inbox.main:v_main.btn_approve" });
-      expect(a.reason).toContain('"press" on button "Approve" in a Web Dynpro app');
+      expect(a).toEqual({ risk: "commit", reason: 'button "Approve": text says it writes', resolved: "z_inbox.main:v_main.btn_approve" });
       expect(decide(off, action, a).run).toBe(false);
     }
   });

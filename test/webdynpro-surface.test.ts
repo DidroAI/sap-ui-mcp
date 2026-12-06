@@ -126,18 +126,30 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     }
   });
 
-  test("with writes off, nothing but a focus key runs; ids that name no control are refused; with writes on, the action runs", async () => {
+  test("with writes off, Edit and what is unknown are refused; ids that name no control are refused; with writes on, the action runs", async () => {
     const p = await tab("/sap/bc/webdynpro/ztest/order");
     try {
       const found = (await listed("/ztest/order"))[0]!;
       const d = await surface.open(found);
       const off = policyFromEnv({ SAP_WRITE: "off" });
-      for (const raw of [{ do: "press", id: "main/btn[0]" }, { do: "key", key: "Enter" }, { do: "key", key: "Escape" }, { do: "okcode", value: "/nVA03" }, { do: "select", id: "main/btn[0]" }]) {
+      const rated: [Record<string, unknown>, string, boolean, string][] = [
+        [{ do: "press", id: "main/btn[0]" }, "commit", false, 'button "Edit": opens the object for editing'],
+        // The focus is on no control: what Enter lands on is not known.
+        [{ do: "key", key: "Enter" }, "commit", false, "so what it does is unknown"],
+        [{ do: "select", id: "main/btn[0]" }, "commit", false, "so what it does is unknown"],
+        [{ do: "key", key: "Escape" }, "navigate", true, "closes the popup or list on top"],
+        [{ do: "okcode", value: "/nVA03" }, "read", true, "does not work in a Web Dynpro app"],
+      ];
+      for (const [raw, risk, runs, why] of rated) {
         const action = normalizeAction(raw);
         const a = await d.assess(action);
-        expect([raw, a.risk, decide(off, action, a).run]).toEqual([raw, "commit", false]);
-        expect(a.reason).toContain("so what it does is unknown");
+        expect([raw, a.risk as string, decide(off, action, a).run]).toEqual([raw, risk, runs]);
+        expect(a.reason).toContain(why);
       }
+      await expect(d.act(normalizeAction({ do: "okcode", value: "/nVA03" }))).rejects.toThrow('"okcode" does not work in a Web Dynpro app');
+      // The focus on Edit: Enter presses it.
+      await p.focus("#WD02");
+      expect(await d.assess(normalizeAction({ do: "key", key: "Enter" }))).toMatchObject({ risk: "commit", reason: 'key Enter presses button "Edit": opens the object for editing' });
       await expect(d.assess(normalizeAction({ do: "set", id: "x", value: "1" }))).rejects.toThrow('No control "x" on this screen');
       await expect(d.assess(normalizeAction({ do: "press", id: "WD02" }))).rejects.toThrow("Web Dynpro's id of one rendering");
       const tabKey = normalizeAction({ do: "key", key: "Tab" });
@@ -150,7 +162,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     }
   });
 
-  test("the driver's look reads the screen; what it shows is still refused with writes off, and runs with writes on", async () => {
+  test("the driver's look reads the screen; the judge rates what it shows by the rules, and with writes on Edit runs", async () => {
     const p = await tab("/sap/bc/webdynpro/ztest/ovp");
     try {
       const found = (await listed("/ztest/ovp"))[0]!;
@@ -159,11 +171,23 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       expect(await d.look({ compact: true, id: "ddlb_priority" })).toBe('ddlb_priority  dropdown  Priority = "Normal"  (edit)  3 options: High, Normal, Low');
       await expect(d.look({ compact: true, id: "fpm_ca_toolbar_element_id_9" })).rejects.toThrow('No control "fpm_ca_toolbar_element_id_9" on this screen');
       const off = policyFromEnv({ SAP_WRITE: "off" });
-      for (const raw of [{ do: "press", id: "fpm_ca_footer_toolbar_main_element_id_1" }, { do: "press", id: "fpm_ca_toolbar_element_id_2" }, { do: "set", id: "fgl2_10184029.1", value: "ZT01" }, { do: "select", id: "panel_stack_1_col_1_row_1", value: "Items" }]) {
+      const rated: [Record<string, unknown>, string, boolean][] = [
+        [{ do: "press", id: "fpm_ca_toolbar_element_id_2" }, "commit", false],
+        [{ do: "press", id: "fpm_ca_toolbar_element_id_36" }, "commit", false],
+        [{ do: "key", key: "Ctrl+C" }, "commit", false],
+        [{ do: "press", id: "fpm_ca_toolbar_element_id_23" }, "navigate", true],
+        [{ do: "press", id: "fpm_ca_header_toolbar_standard_function_help" }, "read", true],
+        [{ do: "press", id: "fpm_ca_footer_toolbar_main_element_id_35" }, "navigate", true],
+        [{ do: "set", id: "fgl2_10184029.1", value: "ZT01" }, "navigate", true],
+        [{ do: "select", id: "panel_stack_1_col_1_row_1", value: "Items" }, "navigate", true],
+      ];
+      for (const [raw, risk, runs] of rated) {
         const action = normalizeAction(raw);
         const a = await d.assess(action);
-        expect([raw, a.risk, decide(off, action, a).run]).toEqual([raw, "commit", false]);
+        expect([raw, a.risk as string, decide(off, action, a).run]).toEqual([raw, risk, runs]);
       }
+      // Save is greyed out: refused before it is judged, nothing is sent.
+      await expect(d.assess(normalizeAction({ do: "press", id: "fpm_ca_footer_toolbar_main_element_id_1" }))).rejects.toThrow("is greyed out");
       expect(await d.act(normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_2" }))).toBe('press "Edit"; idle');
     } finally {
       await p.close();

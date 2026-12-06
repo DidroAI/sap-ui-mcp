@@ -289,10 +289,16 @@ export const LEAVE_UNSAVED_FIORI =
  * there for the user, who presses the button themselves. The lock is held until they save or leave (the
  * reason for LEAVE_UNSAVED), so the text says how to release it when the user will not save.
  */
-export function handoff(fiori: boolean, seenIn: "window" | "tab" = fiori ? "tab" : "window"): string {
-  const leave = fiori ? 'with "Discard Draft" for a draft you created, else Back' : 'by leaving without saving: {"do":"okcode","value":"/n"}';
-  return `It is left for the user: they can see this ${fiori ? "page" : "screen"}. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP ${seenIn}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock ${leave}.`;
+export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab"): string {
+  const fiori = surface === true || surface === "fiori";
+  const page = fiori || surface === "webdynpro";
+  const leave = fiori ? 'with "Discard Draft" for a draft you created, else Back' : surface === "webdynpro" ? "with the app's Cancel" : 'by leaving without saving: {"do":"okcode","value":"/n"}';
+  return `It is left for the user: they can see this ${page ? "page" : "screen"}. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP ${seenIn ?? (page ? "tab" : "window")}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock ${leave}.`;
 }
+
+/** LEAVE_UNSAVED for a Web Dynpro app: no command field there; the app's Cancel leaves its edit mode without saving. */
+export const LEAVE_UNSAVED_WEBDYNPRO =
+  "Preserve pre-existing edits. If you are unsure what leaving would discard, stay on the page and ask the user. Use the app's Cancel (it leaves edit mode without saving) or a popup's Cancel or No only if any input lost is your own and disposable.";
 
 export type Verdict = { run: true } | { run: false; refused: string };
 
@@ -309,11 +315,14 @@ export function unknownEffect(assessment: Assessment): boolean {
 const unclassified = (assessment: Assessment): boolean => /not known to be safe/.test(assessment.reason);
 
 /**
- * What the server does with an assessed action under the policy. `visible`: where the user sees this session
- * (their SAP GUI "window" or a Chrome "tab"), so a refused write is left on the screen for them (`handoff`);
- * otherwise (DIAG, a headless window, a replay or a script) the agent is told to leave as before.
+ * What the server does with an assessed action under the policy. `surface`: a Fiori or Web Dynpro app (true: Fiori,
+ * the older form of the flag). `visible`: where the user sees this session (their SAP GUI "window" or a browser "tab"),
+ * so a refused write is left on the screen for them (`handoff`); otherwise (DIAG, a headless window, a replay or a
+ * script) the agent is told to leave as before.
  */
-export function decide(policy: Policy, action: Action, assessment: Assessment, again = false, fiori = false, visible?: "window" | "tab"): Verdict {
+export function decide(policy: Policy, action: Action, assessment: Assessment, again = false, surface: boolean | "fiori" | "webdynpro" = false, visible?: "window" | "tab"): Verdict {
+  const fiori = surface === true || surface === "fiori";
+  const wda = surface === "webdynpro";
   const field = commandFieldRefusal(action);
   if (field) return { run: false, refused: field };
   const refusal = listRefusal(policy, action);
@@ -343,23 +352,23 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   if (visible && again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off: left for the user. Stay on this ${fiori ? "page" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${fiori ? '"Discard Draft" for your own draft, else Back' : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off: left for the user. Stay on this ${fiori || wda ? "page" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
     };
   if (visible)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${handoff(fiori, visible)} ${how}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${handoff(surface, visible)} ${how}`,
     };
   // The second refusal in a session says the rule in one line: the agent has read the whole text once
   // (600 characters on every refusal, live 2026-11-23).
   if (again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
     };
   return {
     run: false,
-    refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user ${unclassified(assessment) ? "which step was refused" : "what you would have saved"}; do not look for another way. ${fiori ? LEAVE_UNSAVED_FIORI : LEAVE_UNSAVED} ${how}`,
+    refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user ${unclassified(assessment) ? "which step was refused" : "what you would have saved"}; do not look for another way. ${fiori ? LEAVE_UNSAVED_FIORI : wda ? LEAVE_UNSAVED_WEBDYNPRO : LEAVE_UNSAVED} ${how}`,
   };
 }
 

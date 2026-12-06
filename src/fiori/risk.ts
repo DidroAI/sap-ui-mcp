@@ -161,7 +161,7 @@ const SHORTCUT_END = new RegExp(`\\(\\s*(?:(?:${MOD}\\s*\\+\\s*)*(?:F(?:[1-9]|1[
  * "Auftrag beenden" act on the object they name; so does what a parenthesis adds ("Close (Posting Period)"): only a
  * shortcut is left out ("Close (Esc)").
  */
-function closesView(text: string): boolean {
+export function closesView(text: string): boolean {
   const words = text
     .replace(SHORTCUT_END, "")
     .replace(EXIT, " ")
