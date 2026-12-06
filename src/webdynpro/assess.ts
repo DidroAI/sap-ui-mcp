@@ -19,6 +19,7 @@
  * selects. Delete and Backspace edit a field and nothing else. A key with no
  * known place to land is a commit, "so what it does is unknown".
  */
+import { WDA_NAME } from "../core/action.js";
 import { type Action, ActionError, type Assessment } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
@@ -31,7 +32,20 @@ export interface WdaJudgeContext extends WdaContext {
 }
 
 /** Actions of other surfaces: they do not run here (the act says what does), so nothing is sent. */
-const ELSEWHERE = new Set(["okcode", "open", "grid", "toolbar", "focus"]);
+const ELSEWHERE = new Set(["okcode", "grid", "toolbar", "focus"]);
+
+export const OPEN_HELP_WDA = 'open takes a Web Dynpro application by its name, e.g. {"do":"open","app":"/ZNS/ZAPP"}, and its configuration as "config"; never an address or parameters.';
+
+/**
+ * Opening an application in the tab, at its first screen (driver.ts `wdaOpen`): what the app had that is not saved is
+ * dropped, as /n drops it in SAP GUI. Only a name: the address is built from it, with no parameters of the agent's.
+ */
+function assessOpen(action: Action): Assessment {
+  const app = typeof action.app === "string" ? action.app.trim() : "";
+  if (!WDA_NAME.test(app)) throw new ActionError(OPEN_HELP_WDA);
+  if (action.config !== undefined && (typeof action.config !== "string" || !WDA_NAME.test(action.config.trim()))) throw new ActionError(OPEN_HELP_WDA);
+  return { risk: "navigate", reason: `open ${app.toUpperCase()} at its first screen` };
+}
 
 const MODIFIERS: Record<string, string> = { ctrl: "Control", control: "Control", strg: "Control", shift: "Shift", umsch: "Shift", umschalt: "Shift", alt: "Alt" };
 const NAMED: Record<string, string> = { enter: "Enter", return: "Enter", esc: "Escape", escape: "Escape", space: "Space", tab: "Tab", delete: "Delete", del: "Delete", entf: "Delete", backspace: "Backspace", insert: "Insert", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown" };
@@ -162,6 +176,7 @@ function pickOption(options: string[], name: string): number {
 export function assessWda(action: Action, page: WdaPage | undefined, ctx: WdaJudgeContext = {}): Assessment {
   if (action.do === "key") return assessKey(action, page, ctx);
   const d = action.do === "click" ? "press" : action.do === "fill" ? "set" : action.do === "double" ? "dblclick" : action.do;
+  if (d === "open") return assessOpen(action);
   if (ELSEWHERE.has(d)) return { risk: "read", reason: `"${d}" does not work in a Web Dynpro app` };
   if (!action.id || !page) return unknown(`"${d}" without a control read on the screen`);
   const { c, id, window } = wdaFind(page, String(action.id));

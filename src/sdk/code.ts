@@ -68,8 +68,12 @@ export function callOf(a: Action, on = "sap"): string {
     case "combo":
       if (!id || typeof a.key !== "string") return generic();
       return `${on}.combo(${q(id)}, ${q(a.key)}${opts(a, ["id", "key"])})`;
-    case "open":
-      return typeof a.app === "string" && Object.keys(rest(a, ["app"])).length === 0 ? `${on}.open(${q(a.app)})` : generic();
+    case "open": {
+      if (typeof a.app !== "string") return generic();
+      const r = rest(a, ["app"]);
+      if (!Object.keys(r).length) return `${on}.open(${q(a.app)})`;
+      return Object.keys(r).length === 1 && typeof r.config === "string" ? `${on}.open(${q(a.app)}, ${q({ config: r.config })})` : generic();
+    }
     case "scroll":
       if (!id || a.to === undefined) return generic();
       return `${on}.scroll(${q(id)}, ${q(a.to)}${opts(a, ["id", "to"])})`;

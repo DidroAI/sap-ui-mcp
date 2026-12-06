@@ -126,7 +126,7 @@ export function valueKnown(value: string, test: SapTest, vars: Record<string, st
   return hay.includes(v);
 }
 
-const isPopup = (window: string) => /^wnd\[[1-9]\d*\]/.test(window);
+const isPopup = (window: string) => /^(wnd\[[1-9]\d*\]|popup\d+(\/|$))/.test(window);
 /**
  * Cancel, No, Back, the x of a popup: answers that decline. They complete nothing. A label declines only when
  * it opens with such a word and the shared word table also reads it so: "Nein, trotzdem buchen" and

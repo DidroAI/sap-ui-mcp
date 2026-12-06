@@ -25,6 +25,12 @@
 import { type Action, ActionError } from "./types.js";
 
 /** Every `do` the server accepts. Each surface supports a subset and says so when it does not. */
+/**
+ * The name of a Web Dynpro application or configuration: "/SCMTMS/FRE_ORDER", "FPM_TEST_OVP". Letters, digits
+ * and "_", in an optional /namespace/: nothing that could add a path or a parameter to the address it opens.
+ */
+export const WDA_NAME = /^(?:\/[A-Za-z0-9_]{1,20}\/)?[A-Za-z0-9_]{1,40}$/;
+
 export const VERBS = ["set", "press", "click", "key", "select", "check", "combo", "okcode", "f4", "focus", "dblclick", "tree", "grid", "toolbar", "scroll", "open"] as const;
 export type Verb = (typeof VERBS)[number];
 
@@ -188,9 +194,13 @@ export function normalizeAction(input: unknown): NormalizedAction {
     delete out.value;
   }
   if (verb === "open") {
-    // A Fiori launchpad app by its intent; the Fiori surface checks its shape (never a URL).
-    if (typeof out.app !== "string" || !out.app.trim()) throw new ActionError('open needs "app": the intent of a Fiori launchpad app, e.g. {"do":"open","app":"#SalesOrder-manage"}.');
+    // A Fiori launchpad app by its intent, or a Web Dynpro application by its name; each surface checks its shape (never a URL).
+    if (typeof out.app !== "string" || !out.app.trim())
+      throw new ActionError('open needs "app": the intent of a Fiori launchpad app ({"do":"open","app":"#SalesOrder-manage"}) or, in a Web Dynpro tab, the application ({"do":"open","app":"/ZNS/ZAPP"}).');
     out.app = out.app.trim();
+    if (out.config !== undefined && (typeof out.config !== "string" || !WDA_NAME.test(out.config.trim())))
+      throw new ActionError('open\'s "config" is the name of a Web Dynpro application configuration, e.g. "/ZNS/ZAPP_CFG".');
+    if (typeof out.config === "string") out.config = out.config.trim();
   }
   if (verb === "okcode") {
     if (typeof out.value !== "string" || !out.value.trim()) throw new ActionError('okcode needs "value", a string, e.g. {"do":"okcode","value":"/nVA03"}.');

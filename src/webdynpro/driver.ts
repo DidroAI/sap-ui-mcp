@@ -19,7 +19,9 @@ import { type Action, ActionError, type Assessment, type Driver, type LookOption
 import { LOGON_REFUSAL } from "../core/words.js";
 import { cookieIdentity } from "../webgui/screen.js";
 import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
-import { assessWda } from "./assess.js";
+import { wdaIdle, wdaMark } from "./idle.js";
+import { WDA_NAME } from "../core/action.js";
+import { assessWda, OPEN_HELP_WDA } from "./assess.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
 import { extractWda, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
 import { wdaControlView, wdaFind, wdaView } from "./view.js";
@@ -168,13 +170,55 @@ export async function webdynproAssessInFrame(frame: Frame, action: Action): Prom
   return assessWda(action, page, ctx);
 }
 
+/** How long an app opened in the tab may take to show its first screen. */
+const OPEN_MS = 60_000;
+
+/**
+ * The address of a Web Dynpro application on the host of `at`: /sap/bc/webdynpro/<namespace>/<name> ("sap" for an
+ * application without a namespace), with the client and language of the tab and the configuration. Built from names
+ * only (WDA_NAME): the agent gives no path and no parameter of its own.
+ */
+export function wdaAppUrl(at: string, app: string, f: { client?: string | undefined; language?: string | undefined; config?: string | undefined }): string {
+  const name = app.trim();
+  if (!WDA_NAME.test(name) || (f.config !== undefined && !WDA_NAME.test(f.config))) throw new ActionError(OPEN_HELP_WDA);
+  const m = /^\/([^/]+)\/(.+)$/.exec(name);
+  const [ns, short] = m ? [m[1] as string, m[2] as string] : ["sap", name];
+  const u = new URL(`/sap/bc/webdynpro/${ns.toLowerCase()}/${short.toLowerCase()}`, new URL(at).origin);
+  if (f.client && /^\d{3}$/.test(f.client)) u.searchParams.set("sap-client", f.client);
+  if (f.language && /^[A-Za-z0-9]{1,2}$/.test(f.language)) u.searchParams.set("sap-language", f.language.toUpperCase());
+  if (f.config) u.searchParams.set("sap-wd-configid", f.config.toUpperCase());
+  return u.href;
+}
+
+/** Opens an application in the tab, on the host it is on, and waits until its first screen reads. */
+async function wdaOpen(page: Page, action: Action, client: string | undefined): Promise<string> {
+  const f = await wdaFacts(page.mainFrame());
+  const app = String(action.app ?? "").toUpperCase();
+  const url = wdaAppUrl(page.url(), app, { client: f?.client || client, language: f?.language, ...(typeof action.config === "string" ? { config: action.config } : {}) });
+  const frame = page.mainFrame();
+  const mark = wdaMark(frame);
+  await page.goto(url, { waitUntil: "load", timeout: OPEN_MS });
+  // The page comes as a frame of the app, which fetches its first screen in round trips of its own: done when the
+  // tab is quiet and a control reads.
+  const until = Date.now() + OPEN_MS;
+  for (;;) {
+    const idle = await wdaIdle(frame, mark, Math.max(1000, until - Date.now()));
+    const { facts, page: screen } = await wdaRead(frame);
+    if (facts?.logon) return `opened ${app}: SAP asks for a logon (${LOGON_REFUSAL})`;
+    if (facts?.wda && screen?.windows.some((w) => w.controls.length)) return `opened ${facts.app || app}${facts.title ? ` "${facts.title}"` : ""}`;
+    if (idle !== "idle" || Date.now() > until) return `opened ${url}; its first screen has not come yet: look again in a moment`;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
 /** Runs an action on a Web Dynpro frame: a key to the focused element, or an action on the control its id names. */
 export async function webdynproActInFrame(frame: Frame, action: Action): Promise<string> {
   if (action.do === "key") {
     if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
     return wdaKey(frame, action);
   }
-  if (["okcode", "open", "grid", "toolbar", "focus"].includes(action.do))
+  if (action.do === "open") throw new ActionError("In a launchpad, open apps with the launchpad's intents; open works on a Web Dynpro tab of its own.");
+  if (["okcode", "grid", "toolbar", "focus"].includes(action.do))
     throw new ActionError(`"${action.do}" does not work in a Web Dynpro app. Use press, set, select, check, combo, f4, tree, scroll or key, with ids from sap_look.`);
   if (!action.id) throw new ActionError(`"${action.do}" needs the id of a control from sap_look.`);
   return wdaActOn(frame, await readPage(frame), action);
@@ -233,6 +277,8 @@ export class WebDynproDriver implements Driver {
   }
 
   act(action: Action): Promise<string> {
+    // Opening an application is this tab's: in a launchpad frame, the launchpad opens apps.
+    if (action.do === "open") return wdaOpen(this.page, action, this.info.client);
     return webdynproActInFrame(this.frame, action);
   }
 

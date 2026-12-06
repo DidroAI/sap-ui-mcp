@@ -10,11 +10,16 @@
  *   wnd[0]/usr/ctxtVBAK-VBELN  field  Standard Order = "19097"  (read-only)
  *   wnd[0]/sbar  status  S: Order 19097 saved
  * (the compact view's header ends with `  USER <user>` too).
+ * Web Dynpro writes its controls in the same lines under its own header
+ * (`WEBDYNPRO <app>  CONFIG <configuration>  SYSTEM ...`): the app is read as
+ * the transaction, its configuration as the program, the `MESSAGES` line as
+ * the status bar, and the windows are `main` and `popup1`, `popup2`...
  * Fiori has its own (a `FIORI <intent>` header, indented control lines,
  * `TOAST "..."`): only the header, the toasts and the text are read from it.
  * The DIAG method (SAP_GUI_METHOD=diag) has its own too, read in diag-screen.ts.
  */
 
+import { resolveWda } from "../webdynpro/ids.js";
 import { isDiagView, parseDiagView } from "./diag-screen.js";
 
 export interface ScreenRef {
@@ -60,6 +65,28 @@ export interface ParsedScreen extends ScreenRef {
   method?: "diag";
   /** DIAG method: bytes were lost on the connection, so parts of this screen may be missing or old. */
   damaged?: boolean;
+  /** "webdynpro" when the view is a Web Dynpro screen's (its ids are stable ids and their handles). */
+  surface?: "webdynpro";
+}
+
+/** A window of the view: SAP GUI and Web GUI number them (wnd[0], wnd[1]), Web Dynpro names them (main, popup1). */
+export const isWindowId = (id: string): boolean => /^(wnd\[\d+\]|main|popup\d+)$/.test(id);
+/** A popup: any window but the main one. */
+export const isPopupId = (id: string): boolean => /^(wnd\[[1-9]\d*\]|popup\d+)$/.test(id);
+
+/**
+ * The status of a Web Dynpro screen from its `MESSAGES` line ("E: Enter a carrier; W: Late"): the first error,
+ * else the first warning, else the first message.
+ */
+function wdaStatus(line: string): StatusMessage | undefined {
+  const parts = line
+    .slice("MESSAGES".length)
+    .trim()
+    .split(/; (?=[EWSIA]: )/)
+    .map((p) => /^([EWSIA]): (.*)$/s.exec(p))
+    .filter((m): m is RegExpExecArray => !!m);
+  const pick = parts.find((m) => m[1] === "E" || m[1] === "A") ?? parts.find((m) => m[1] === "W") ?? parts[0];
+  return pick ? { type: pick[1] as string, text: pick[2] ?? "" } : undefined;
 }
 
 const unquote = (s: string) => s.replace(/\\(.)/g, "$1");
@@ -97,6 +124,13 @@ function control(id: string, type: string, rest: string, window: string): Contro
     label = "";
   } else if (type === "button") {
     label = rest.split("  (")[0] ?? rest;
+  } else if ((type === "table" || type === "tree") && rest.startsWith('"')) {
+    // Web Dynpro: 'table  "Results"  rows 2 ...', the title first.
+    label = unquote(/^"((?:[^"\\]|\\.)*)"/.exec(rest)?.[1] ?? "");
+  } else if (type === "tabs" || type === "roadmap") {
+    // Web Dynpro: "General | [Items] | Notes", the one on show in brackets.
+    value = /(?:^| [|>] )\[([^\]]*)\](?= [|>] |$)/.exec(rest)?.[1] ?? "";
+    label = "";
   }
   return { id, type, rest, label, value, window };
 }
@@ -145,10 +179,27 @@ export function parseScreen(text: string): ParsedScreen {
     put("screen", h[3]);
     put("system", h[4]);
   }
+  const wd = /^WEBDYNPRO (\S+)(?:  CONFIG (\S+))?(?:  SYSTEM (.*))?$/.exec(head);
+  if (wd) {
+    out.surface = "webdynpro";
+    put("transaction", wd[1] === "?" ? "" : wd[1]);
+    put("program", wd[2]);
+    put("system", wd[3]);
+  }
   let window = "";
   const columns = new Map<string, string[]>();
   for (const l of lines.slice(1)) {
-    if (l.startsWith("NOTE this is the SAP logon screen")) out.logon = true;
+    if (l.startsWith("NOTE this is the SAP logon screen") || (wd && l.startsWith("NOTE this is the SAP logon page"))) out.logon = true;
+    if (wd && l.startsWith("MESSAGES  ")) {
+      const st = out.status ?? wdaStatus(l);
+      if (st) out.status = st;
+      continue;
+    }
+    // A text of a Web Dynpro screen without an id: "text  Do you want to leave?".
+    if (wd && l.startsWith("text  ")) {
+      out.controls.push({ id: "", type: "text", rest: l.slice(6), label: "", value: l.slice(6), window });
+      continue;
+    }
     const w = /^WINDOW (\S+)(?:  "(.*)")?/.exec(l);
     if (w) {
       window = w[1] ?? "";
@@ -179,7 +230,7 @@ export function parseScreen(text: string): ParsedScreen {
     }
   }
   // The top window is the one the user works in: the last popup, else the main window.
-  const top = out.windows.filter((x) => /^wnd\[\d+\]$/.test(x.id)).at(-1) ?? out.windows.at(-1);
+  const top = out.windows.filter((x) => isWindowId(x.id)).at(-1) ?? out.windows.at(-1);
   if (top?.title) out.title = top.title;
   return out;
 }
@@ -244,6 +295,7 @@ export interface Located {
  */
 export function locate(screen: ParsedScreen, id: string): Located | undefined {
   const cs = screen.controls;
+  if (screen.surface === "webdynpro") return locateWda(screen, id);
   // The same id in two windows (a DIAG field name under a popup and on it): the top window's is the one an action reaches.
   const top = screen.windows.at(-1)?.id;
   const exacts = cs.filter((c) => c.id === id);
@@ -266,4 +318,25 @@ export function locate(screen: ParsedScreen, id: string): Located | undefined {
     if (named.length === 1 && named[0]) return { control: named[0], by: "name" };
   }
   return undefined;
+}
+
+/**
+ * A control of a Web Dynpro screen: by its id as the view writes it (a stable id whole, a handle, a place id such
+ * as popup1/btn[0]), else by a handle of its stable id (webdynpro/ids.ts), as the driver resolves it. Several: none.
+ */
+function locateWda(screen: ParsedScreen, id: string): Located | undefined {
+  const want = id.trim();
+  if (!want) return undefined;
+  const cs = screen.controls.filter((c) => c.id);
+  const exact = cs.filter((c) => c.id === want || c.id.toLowerCase() === want.toLowerCase());
+  if (exact.length) return { control: exact.at(-1) as Control, by: "exact" };
+  // A place id names its control only as written: popup1/btn[0] is not the btn[0] of another window.
+  if (/\[\d+\]$/.test(want) && want.includes("/")) return undefined;
+  const r = resolveWda(
+    cs.filter((c) => !/\[\d+\]$/.test(c.id)).map((c) => c.id),
+    want,
+  );
+  if (!("sid" in r)) return undefined;
+  const c = cs.filter((x) => x.id.toLowerCase() === r.sid.toLowerCase()).at(-1);
+  return c ? { control: c, by: "exact" } : undefined;
 }

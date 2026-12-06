@@ -146,6 +146,23 @@ function captureLines(c: Capture, refs: Refs, local: Set<string>): string[] {
   return [`${target} = ${regex(c.pattern, refs)}.exec(${reading(c)})?.[${g}] ?? "";`, `expect(${name}).toBeTruthy();`];
 }
 
+/**
+ * The line that starts the test clean, as a replay does when the recording does not begin with an okcode (SAP GUI,
+ * Web GUI: /n and the start transaction) or an open (Web Dynpro: the start application); none on Fiori.
+ */
+export function startLine(test: SapTest): string | undefined {
+  const first = test.steps[0]?.action;
+  const t = test.start.transaction;
+  if (!t || test.recorded.surface === "fiori") return undefined;
+  if (test.recorded.surface === "webdynpro") {
+    if (first?.do === "open") return undefined;
+    const cfg = test.start.program;
+    return `await sap.open(${q(t)}${cfg ? `, ${q({ config: cfg })}` : ""}); // the recording started in ${oneLine(t)}`;
+  }
+  if ((first?.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) || HOME.has(t.toUpperCase())) return undefined;
+  return `await sap.okcode(${q(`/n${t}`)}); // the recording started in ${oneLine(t)}`;
+}
+
 /** The SDK line(s) of a step's action, guarded when it confirms a popup SAP may not show again. */
 function actionLines(s: Step, refs: Refs): string[] {
   if (!s.action) return [];
@@ -191,8 +208,8 @@ export function exportSapTs(test: SapTest, options: SapTsOptions = {}): string {
   // A replay opens the start transaction fresh when the recording does not begin with an okcode: so does the test.
   const first = test.steps[0]?.action;
   const t = test.start.transaction;
-  if (!(first?.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && t && !HOME.has(t.toUpperCase()) && test.recorded.surface !== "fiori")
-    lines.push(`await sap.okcode(${q(`/n${t}`)}); // the recording started in ${oneLine(t)}`);
+  const start = startLine(test);
+  if (start) lines.push(start);
   for (const s of test.steps) {
     if (s.note) lines.push(...comment(s.note));
     lines.push(...actionLines(s, refs));

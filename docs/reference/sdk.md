@@ -104,7 +104,7 @@ the action, as `sap_act` takes them ([Actions reference](actions.md)).
 | `dblclick(id, more?)` | double-clicks a list entry or a label |
 | `focus(id, more?)` | puts the cursor on a control |
 | `scroll(id, to, more?)` | scrolls a grid, table control, tree or list to a row, or to `"next"`, `"prev"`, `"first"`, `"last"` |
-| `open(app)` | Fiori: opens a launchpad app by its intent (`"#SalesOrder-manage"`). Elsewhere it throws `ActionError`: use `okcode("/n<transaction>")` |
+| `open(app, { config }?)` | Fiori: opens a launchpad app by its intent (`"#SalesOrder-manage"`). Web Dynpro: opens an application by its name (`"/SCMTMS/FRE_ORDER"`) at its first screen, with `config` its configuration. Elsewhere it throws `ActionError`: use `okcode("/n<transaction>")` |
 | `save(options?)` | presses key 11 and returns the status bar (`StatusState`). With `acceptWarnings: true`, while the status bar shows a warning (W) it presses Enter, at most `max` times (default 3); a warning still there after that throws an `Error` |
 | `dismissInfo()` | confirms the popup in front when it only informs (text and Continue, no question, no input), by the rule a replay uses. `true` when it confirmed one; `false`, pressing nothing, when there is no popup or it asks something |
 

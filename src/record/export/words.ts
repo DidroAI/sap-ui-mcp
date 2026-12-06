@@ -14,6 +14,11 @@ export function keyName(k: unknown): string {
 }
 
 const lastSegment = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+/** The SAP name in a control's id ("VBAK-VBELN"); none in a Web Dynpro stable id ("page_header.btn_save"). */
+const techOf = (id: string) => {
+  const last = lastSegment(id);
+  return /[.:]/.test(last) ? "" : last.replace(/^[a-z]+(?=[A-Z])/, "");
+};
 
 /**
  * Refuses a recording with a step a person did that maps to no action (`unmapped`): an export would skip it
@@ -34,11 +39,11 @@ export const SECRET_VALUE = "(secret: never recorded, give it when you run the t
 /** `"Standard Order" (VBAK-VBELN)`: the label a tester sees, and the field name a consultant looks for. */
 export function controlName(s: Step): string {
   const id = String(s.target?.id ?? s.action?.id ?? "");
-  const tech = lastSegment(id).replace(/^[a-z]+(?=[A-Z])/, "");
+  const tech = techOf(id);
   const label = s.target?.label;
   // The field name helps a consultant find a field; a tab or a button has none worth showing.
   const named = ["field", "checkbox", "radio", "dropdown"].includes(s.target?.type ?? "") && /[A-Z]/.test(tech);
-  return label ? `"${label}"${named ? ` (${tech})` : ""}` : tech || id;
+  return label ? `"${label}"${named ? ` (${tech})` : ""}` : tech || s.target?.handle || id;
 }
 
 /** What the tester does at this step, as one sentence without a full stop. */
@@ -52,6 +57,8 @@ export function doing(s: Step): string {
       const t = /^\/[nN](\S+)$/.exec(v)?.[1];
       return t ? `Start transaction ${t.toUpperCase()} (enter ${v} in the command field)` : `Enter ${v} in the command field`;
     }
+    case "open":
+      return `Open the application ${String(a.app ?? "")}${typeof a.config === "string" ? ` (configuration ${a.config})` : ""}`;
     case "set":
       return `Enter "${v}" in the field ${what}`;
     case "key":
@@ -60,7 +67,8 @@ export function doing(s: Step): string {
     case "click":
       return `Press the button ${what}`;
     case "select":
-      return s.target?.type === "tab" ? `Open the tab ${what}` : `Select ${what}`;
+      if (s.target?.type === "tabs" && typeof a.value === "string") return `Open the tab "${a.value}"`;
+      return s.target?.type === "tab" ? `Open the tab ${what}` : `Select ${a.row !== undefined ? `row ${Number(a.row) + 1} of ` : ""}${what}`;
     case "check":
       return `${a.value === false || a.value === "false" ? "Clear" : "Tick"} the checkbox ${what}`;
     case "combo":
@@ -90,7 +98,7 @@ export function checkText(c: Check): string {
   if (c.check === "title") return `The window title ${verb} "${c.value}"`;
   if (c.check === "transaction") return `The transaction ${verb} ${c.value}`;
   if (c.check === "text") return `The screen ${c.op === "matches" ? "matches" : "shows"} "${c.value}"`;
-  const tech = lastSegment(c.id ?? "").replace(/^[a-z]+(?=[A-Z])/, "");
+  const tech = techOf(c.id ?? "");
   return `The ${c.type === "checkbox" ? "checkbox" : "field"} ${c.label ? `"${c.label}"${tech ? ` (${tech})` : ""}` : tech || (c.id ?? "")} ${c.type === "checkbox" && c.op === "equals" ? (c.value === "true" ? "is ticked" : "is not ticked") : `${verb} "${c.value}"`}`;
 }
 

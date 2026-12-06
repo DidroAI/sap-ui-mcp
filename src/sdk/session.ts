@@ -438,7 +438,7 @@ export class Sap {
       refusedOn(driver, action, why);
       throw new Refused(why);
     }
-    if (action.do === "open" && info.surface !== "fiori") throw new ActionError('open works in a Fiori launchpad tab only; elsewhere use okcode("/n<transaction>").');
+    if (action.do === "open" && info.surface !== "fiori" && info.surface !== "webdynpro") throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     const assessment = rated ?? (await driver.assess(action));
     const verdict = decide(this.policy, action, assessment);
@@ -538,7 +538,7 @@ export class Sap {
     const p = popupOf(s);
     if (!p) return undefined;
     const text = s.controls
-      .filter((c) => c.window === p.id && (c.type === "label" || (c.type === "field" && /\(read-only\)/.test(c.rest))))
+      .filter((c) => c.window === p.id && (c.type === "label" || c.type === "text" || (c.type === "field" && /\(read-only\)/.test(c.rest))))
       .map((c) => (c.type === "field" ? c.value : c.label || c.rest))
       .filter(Boolean)
       .join(" ")
@@ -635,9 +635,9 @@ export class Sap {
   scroll(id: string, to: number | string, more: Partial<Action> = {}): Promise<string> {
     return this.act({ ...more, do: "scroll", id, to });
   }
-  /** Fiori: opens a launchpad app by its intent, e.g. "#SalesOrder-manage". */
-  open(app: string): Promise<string> {
-    return this.act({ do: "open", app });
+  /** Fiori: opens a launchpad app by its intent, e.g. "#SalesOrder-manage". Web Dynpro: an application by its name, "/ZNS/ZAPP", with `{ config }` its configuration. */
+  open(app: string, more: { config?: string } = {}): Promise<string> {
+    return this.act({ ...more, do: "open", app });
   }
 
   /** Waits until `f` holds on the parsed screen, re-reading it, up to `timeout` ms. */

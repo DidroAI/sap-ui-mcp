@@ -29,6 +29,8 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
   let surface: Surface;
   let base = "";
   let cdp = "";
+  /** Every address the pages asked the server for. */
+  const requested: string[] = [];
   const pages: Record<string, string> = {
     "/sap/bc/webdynpro/ztest/order": WDA_MIN,
     "/sap/bc/webdynpro/ztest/popup": WDA_POPUP,
@@ -44,6 +46,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       port: 0,
       hostname: "127.0.0.1",
       fetch: (req) => {
+        requested.push(req.url);
         const path = new URL(req.url).pathname;
         const html = pages[path] ?? "<!doctype html><title>Not SAP</title>";
         // SAP's session cookie names the system and client (webgui/screen.ts cookieIdentity); a logon page sets none.
@@ -233,6 +236,30 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       const d = await surface.open(found);
       expect(await d.look({ compact: true })).toContain("NOTE this is the SAP logon page.");
       await expect(d.act(normalizeAction({ do: "key", key: "Enter" }))).rejects.toThrow(LOGON_REFUSAL);
+    } finally {
+      await p.close();
+    }
+  });
+
+  test("open: an application at its first screen, on the tab's host, with its client and language; it runs with writes off", async () => {
+    const p = await tab("/sap/bc/webdynpro/ztest/order");
+    try {
+      const found = (await listed("/ztest/order"))[0]!;
+      const d = await surface.open(found);
+      const a = normalizeAction({ do: "open", app: "/ztest/ovp", config: "/ZTEST/OVP_CFG" });
+      const r = await d.assess(a);
+      expect(r.risk).toBe("navigate");
+      expect(decide(policyFromEnv({ SAP_WRITE: "off" }), a, r).run).toBe(true);
+      requested.length = 0;
+      expect(await d.act(a)).toBe('opened /ZTEST/ORDER "Display Test Order 4711"');
+      expect(requested[0]).toBe(`${base}/sap/bc/webdynpro/ztest/ovp?sap-client=100&sap-language=EN&sap-wd-configid=%2FZTEST%2FOVP_CFG`);
+      expect(new URL(p.url()).pathname).toBe("/sap/bc/webdynpro/ztest/ovp");
+      expect((await d.refresh()).url).toBe(`${base}/sap/bc/webdynpro/ztest/ovp`);
+      // Never an address: refused before anything is sent.
+      requested.length = 0;
+      await expect(d.assess(normalizeAction({ do: "open", app: "http://evil.example/x" }))).rejects.toThrow("open takes a Web Dynpro application by its name");
+      await expect(d.act(normalizeAction({ do: "open", app: "/ZTEST/OVP?x=1" }))).rejects.toThrow("open takes a Web Dynpro application by its name");
+      expect(requested).toEqual([]);
     } finally {
       await p.close();
     }

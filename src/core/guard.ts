@@ -6,6 +6,7 @@
  * - what happens to actions that may write to the database (SAP_WRITE);
  * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
  */
+import { WDA_NAME } from "./action.js";
 import type { Action, Assessment, SessionInfo } from "./types.js";
 import { okcodeKind as entryKind, okcodeStart, safeCode } from "./words.js";
 
@@ -118,7 +119,12 @@ export function okcodeKind(value: unknown): Okcode {
 /** The transaction an okcode would open (okcodeKind), or the Fiori app an open action names, if any. */
 export function tcodeOf(action: Action): string | undefined {
   // Fiori: the app an open action names, as the lists spell an intent ("#SalesOrder-manage?..." -> "SALESORDER-MANAGE").
-  if (action.do === "open") return typeof action.app === "string" ? /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(action.app.trim())?.[1]?.toUpperCase() : undefined;
+  if (action.do === "open") {
+    if (typeof action.app !== "string") return undefined;
+    // A Web Dynpro application by its name ("/SCMTMS/FRE_ORDER"): the lists judge it as a transaction, as the session's.
+    if (WDA_NAME.test(action.app.trim())) return action.app.trim().toUpperCase();
+    return /^#?([A-Za-z0-9_]+-[A-Za-z0-9_]+)/.exec(action.app.trim())?.[1]?.toUpperCase();
+  }
   if (action.do !== "okcode") return undefined;
   const k = okcodeKind(action.value);
   return k.kind === "transaction" ? k.tcode : undefined;

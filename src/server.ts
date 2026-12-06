@@ -35,6 +35,7 @@ import { registerRecordTools } from "./record/tools.js";
 import { panelRecorder } from "./record/panel.js";
 import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
+import { namesSid } from "./webdynpro/ids.js";
 import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
 
 export const SERVER_NAME = "sap-ui-automation";
@@ -187,7 +188,7 @@ const actionFields = {
   node: z.string().optional().describe("Tree node key."),
   button: z.string().optional().describe("Toolbar button ID."),
   to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row, next, prev, first, last, left or right. An ABAP editor scrolls to its line number from 1."),
-  app: z.string().optional().describe("Fiori launchpad intent for open, such as #SalesOrder-manage."),
+  app: z.string().optional().describe("open: a Fiori intent such as #SalesOrder-manage, or a Web Dynpro app such as /SCMTMS/FRE_ORDER."),
   timeout: z.number().optional().describe("Action timeout in seconds (default 180)."),
 };
 /**
@@ -962,9 +963,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
   }
 
+  /**
+   * A Web Dynpro handle the agent wrote for the stable id the act ran with (the judge gives the id whole): what the
+   * agent wrote is right, and it is what the code line and the note keep.
+   */
+  const handleOfActed = (acted: unknown, wrote: unknown): boolean => typeof acted === "string" && typeof wrote === "string" && acted !== wrote && !acted.startsWith("wnd[") && namesSid(acted, wrote);
+  /** The action as the agent's code repeats it: with the Web Dynpro handle it wrote, not the stable id whole. */
+  const asWritten = (acted: NormalizedAction, wrote: unknown): NormalizedAction => (handleOfActed(acted.id, wrote) ? ({ ...acted, id: wrote as string } as NormalizedAction) : acted);
   /** The note of an act on an id written nearly right says what it was read as: "set txtX (you wrote ctxtX)". */
   const youWrote = (note: string, acted: unknown, wrote: unknown): string => {
-    if (wrote === undefined || acted === wrote) return note;
+    if (wrote === undefined || acted === wrote || handleOfActed(acted, wrote)) return note;
     const nl = note.indexOf("\n");
     const line = ` (you wrote ${String(wrote)})`;
     return nl < 0 ? `${note}${line}` : `${note.slice(0, nl)}${line}${note.slice(nl)}`;
@@ -997,7 +1005,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const done = youWrote(shortNote(note), action.id, wrote);
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
-    const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
+    const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote))}` : "";
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
     const after = await d.refresh().catch(() => undefined);
     if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) {
@@ -1046,8 +1054,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (here && !leavesTransaction(policy, action))
         return `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
       // Opening an app by its intent is the Fiori launchpad's: said here, as the refusal of an action that cannot run.
-      if (action.do === "open" && facts.surface !== "fiori")
-        throw new ActionError('open works in a Fiori launchpad tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
+      if (action.do === "open" && facts.surface !== "fiori" && facts.surface !== "webdynpro")
+        throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
       return undefined;
     };
     let refused = refusal(info);
@@ -1399,7 +1407,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
         lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : ""}`);
-        codes.push(codeOf(acting));
+        codes.push(codeOf(asWritten(acting, s.action.id)));
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);
         const landed = info && sessionRefusal(policy, info);

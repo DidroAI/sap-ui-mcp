@@ -195,6 +195,7 @@ End Function
 export function exportVbs(test: SapTest): string {
   refuseUnmapped(test);
   if (test.recorded.surface === "fiori") throw new Error("a Fiori recording has no SAP GUI scripting ids: it cannot become a SAP GUI script");
+  if (test.recorded.surface === "webdynpro") throw new Error("a Web Dynpro recording has no SAP GUI scripting ids: it cannot become a SAP GUI script. Export it as sap-ts");
   if (test.recorded.method === "diag") throw new Error("a recording made through the DIAG method names controls by SAP field name, not by SAP GUI scripting id: it cannot become a SAP GUI script");
   const out: string[] = [
     `' ${oneLine(test.name)}`,
