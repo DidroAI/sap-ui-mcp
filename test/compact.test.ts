@@ -452,7 +452,7 @@ describe("compact: the columns a table control's reader says are on screen (Web 
     ["TRANSACTION ZT  PROGRAM ZT  SCREEN 1", 'WINDOW wnd[0]  "T"', `${T}  table  rows 2 (visible 2); columns on screen: ${range}; columns: Status | Account | Text | Amount | Segment | Cost object`, ...cells].join("\n");
   test("a column on screen with no value in its cells is listed, not called scrolled out", () => {
     const out = compact(view("0-3", [`${T}/btnZ-STATE[0,0]  button  Status`, `${T}/ctxtZ-ACCT[1,0]  field  Account = "400"  (edit)`, `${T}/txtZ-AMT[3,0]  field  Amount = "10"  (edit)`]));
-    expect(out).toContain('  columns: 0 Status=btnZ-STATE, 1 Account=ctxtZ-ACCT, 2 Text, 3 Amount=txtZ-AMT; 2 more to the right (scroll "to":"right"): Segment, Cost object');
+    expect(out).toContain('  columns: 0 Status=btnZ-STATE, 1 Account=ctxtZ-ACCT, 2 Text, 3 Amount=txtZ-AMT; 2 more to the right (set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"): Segment, Cost object');
     expect(out).toContain("tblZT  table  rows 2 (visible 2)  (cell id:");
     expect(out).not.toContain("columns on screen");
   });
@@ -461,6 +461,6 @@ describe("compact: the columns a table control's reader says are on screen (Web 
     expect(out).toContain('  columns: 0 Status=btnZ-STATE, 4 Segment, 5 Cost object=ctxtZ-COST; 3 more to the left (scroll "to":"left"): Account, Text, Amount');
   });
   test("no cell drawn: the columns on screen still say which are scrolled out", () => {
-    expect(compact(view("0-1", []))).toContain('  columns: 0 Status, 1 Account; 4 more to the right (scroll "to":"right"): Text, Amount, Segment, Cost object');
+    expect(compact(view("0-1", []))).toContain('  columns: 0 Status, 1 Account; 4 more to the right (set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"): Text, Amount, Segment, Cost object');
   });
 });

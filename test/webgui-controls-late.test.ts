@@ -25,7 +25,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, Page } from "playwright-core";
 import { webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
-import { act as actRaw } from "../src/webgui/reader.js";
+import { act as actRaw, view } from "../src/webgui/reader.js";
 import { WebGuiSession } from "../src/webgui/session.js";
 import { fastWebGuiSession, sharedChrome } from "./shared-chrome.js";
 
@@ -212,9 +212,9 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect(await inPage<number[]>("window.scrolls")).toEqual([400, 1001, 601, 0]);
   });
 
-  test("set on a cell of a column scrolled out sideways scrolls to it and types there; no row gets selected (ME21N Plnt, live 2026-11-23)", async () => {
-    await open();
-    await page.evaluate(() => {
+  /** A second column, Plnt, scrolled out: the bar draws its cells once the table has moved right. */
+  const plantColumn = async () => {
+      await page.evaluate(() => {
       const t = document.getElementById("tbl1") as HTMLElement;
       t.setAttribute("lsdata", (t.getAttribute("lsdata") ?? "").replace("ColumnIds:['ZV-POSNR']", "ColumnIds:['ZV-POSNR','ZV-WERKS']"));
       const th = document.createElement("th");
@@ -246,9 +246,22 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
         });
       };
     });
+  };
+
+  test("set on a cell of a column scrolled out sideways scrolls to it and types there; no row gets selected (ME21N Plnt, live 2026-11-23)", async () => {
+    await open();
+    await plantColumn();
     expect(await act({ do: "set", id: "tblZTC_ITEMS", row: 0, col: "Plnt", value: "1000" })).toBe("set wnd[0]/usr/tblZTC_ITEMS/ctxtZV-WERKS[1,0] (row 0, column Plnt of wnd[0]/usr/tblZTC_ITEMS) (scrolled sideways to the column)");
     expect(await page.locator("#PLANT0").inputValue()).toBe("1000");
     expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).not.toContain("selected rows");
+  });
+
+  test('a read with "cols" naming a column scrolled out sideways scrolls to it first (FB50 Cost center, bench 2026-12-05)', async () => {
+    await open();
+    await plantColumn();
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
+    expect(got).toContain("Plnt");
+    expect(await page.locator("#PLANT0").count()).toBe(1);
   });
 
   test("the rows of a dropdown button's menu are named by their scripting id, judged and pressed", async () => {

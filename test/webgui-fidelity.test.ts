@@ -140,7 +140,7 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
     expect(v).toContain(`${T}/btnZI-STATE[0,0]  button  (icon only; column "Status")`);
     expect(v.some((l) => l.startsWith(`${T}/btnZI-EOBJ[4,0]`) || l.startsWith(`${T}/ctxtZI-KSTRG[5,0]`))).toBe(false);
     const c = await compactView();
-    expect(c).toContain('  columns: 0 Status=btnZI-STATE, 1 G/L acct=ctxtZI-HKONT, 2 Short Text, 3 Amount=txtZI-WRBTR; 2 more to the right (scroll "to":"right"): Profit.segment, Cost object');
+    expect(c).toContain('  columns: 0 Status=btnZI-STATE, 1 G/L acct=ctxtZI-HKONT, 2 Short Text, 3 Amount=txtZI-WRBTR; 2 more to the right (set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"): Profit.segment, Cost object');
     expect(c.find((l) => l.startsWith("tblZITEMS  table"))).not.toContain("columns on screen");
   });
 

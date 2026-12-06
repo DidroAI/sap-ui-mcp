@@ -32,7 +32,7 @@ import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLin
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { chooseEntry, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
+import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
@@ -243,6 +243,8 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     if (!before) throw noControlLook(options.id);
     // A text editor holds all its lines in the page: they are read from the view, numbered from 1.
     if (kindIn(full, sid) === "text-editor") return editorLines(before, full, options.rows.from, options.rows.to);
+    // Columns asked for by name that are scrolled out sideways: brought into view first (they stay there).
+    if (options.cols?.length && kindIn(full, sid) === "table") await columnsIntoView(session, full, sid, options.cols);
     return readRows(
       {
         scrollTo: async (row) => {

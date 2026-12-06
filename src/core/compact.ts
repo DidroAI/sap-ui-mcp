@@ -372,7 +372,10 @@ function legend(t: Table): string {
   const names = (cs: { x: string; i: number }[]) => `${cs.slice(0, 12).map((c) => c.x || "?").join(", ")}${cs.length > 12 ? ", ..." : ""}`;
   const out = [`  columns: ${parts.join(", ")}`];
   if (left.length) out.push(`; ${left.length} more to the left (scroll "to":"left"): ${names(left)}`);
-  if (right.length) out.push(`; ${right.length} more to the right (scroll "to":"right"): ${names(right)}`);
+  // Web GUI draws only the columns in view: "set" with "row" and "col" (a title) scrolls to its column, and so does a read with "cols"
+  // (bench 2026-12-05: a scroll and a look cost a turn before FB50's Cost center could be set).
+  const reach = t.onScreen?.size ? `set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"` : `scroll "to":"right"`;
+  if (right.length) out.push(`; ${right.length} more to the right (${reach}): ${names(right)}`);
   if (t.off.size) {
     // Off screen, with their cells read (SAP GUI): one call reads them, no scroll (VA03's items: 88 of 103 columns).
     const off = [...t.off].sort((a, b) => a - b);
