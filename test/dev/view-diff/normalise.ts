@@ -84,9 +84,13 @@ export function parseClassic(text: string, method: Method): ViewModel {
   const addBlock = (b: Omit<Block, "keys" | "window">, id: string) => {
     const n = ordinals.get(b.kind) ?? 0;
     ordinals.set(b.kind, n + 1);
-    block = { ...b, keys: blockKeys(b.kind, id, n), window: win };
-    m.blocks.push(block);
+    const made: Block = { ...b, keys: blockKeys(b.kind, id, n), window: win };
+    block = made;
+    m.blocks.push(made);
+    return made;
   };
+  const diag = method === "diag";
+  let inList: Block | undefined;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     if (line.startsWith("TRANSACTION")) {
@@ -97,9 +101,37 @@ export function parseClassic(text: string, method: Method): ViewModel {
     const w = /^WINDOW wnd\[(\d+)\]\s+"(.*)"/.exec(line);
     if (w) {
       win = Number(w[1]);
-      m.windows.push({ index: win, title: w[2] as string, popup: win > 0 });
-      block = undefined;
+      // DIAG escapes a quote in a title (\"); the other readers do not.
+      m.windows.push({ index: win, title: diag ? (w[2] as string).replace(/\\"/g, '"') : (w[2] as string), popup: win > 0 });
+      block = inList = undefined;
       continue;
+    }
+    // DIAG's compact view (src/diag/view.ts since 2026-12-06): the shared grammar, with DIAG's own control blocks.
+    if (diag) {
+      if (/^(cursor:|note |\(blocked by the popup)/.test(line)) continue;
+      if (line.startsWith("keys  keys  ")) {
+        diagKeyItems(m, line.slice(12).replace(/ {2}\(\d+ more: .*\)$/, ""), win, line);
+        continue;
+      }
+      if (line.startsWith("  ")) {
+        const t = line.trim();
+        if (block && (/^row \d+/.test(t) || (block.kind === "tree" && !/^\.\.\.|^\(\d+ more nodes/.test(t)))) block.shown++;
+        continue;
+      }
+      if (inList && /^r\d+  /.test(line)) {
+        inList.shown++;
+        continue;
+      }
+      const list = /^list  (\d+) rows(?:, (\d+) on show)?/.exec(line);
+      if (list) {
+        inList = addBlock({ kind: "list", name: "list", total: Number(list[1]), shown: 0, columns: [], line }, "list");
+        continue;
+      }
+      const r = /^(?:r\d+(?: \(scrolled out of view\))?  )?((?:table|grid|tree|text-editor|html|toolbar|control) .*)$/.exec(line);
+      if (r && !/^\S+  (?:toolbar|table|grid|tree)  /.test(line)) {
+        block = undefined;
+        if (parseDiagControl(r[1] as string, line, addBlock, m, win)) continue;
+      }
     }
     if (line.startsWith("  ")) {
       const t = line.trim();
@@ -124,7 +156,10 @@ export function parseClassic(text: string, method: Method): ViewModel {
         m.okcd = true;
         break;
       case "menubar":
-        m.menus = [...rest.matchAll(/([^,{]+?) \{menu\[\d+\]\}/g)].map((x) => (x[1] as string).trim());
+        // DIAG has no menu ids: `Sales document, Edit (greyed out), ...  (every entry: ...)`.
+        m.menus = rest.includes("{menu[")
+          ? [...rest.matchAll(/([^,{]+?) \{menu\[\d+\]\}/g)].map((x) => (x[1] as string).trim())
+          : rest.replace(/ {2}\(every entry.*$/, "").split(", ").map((x) => x.replace(/ \(greyed out\)$/, "").trim());
         break;
       case "status": {
         const s = /^(?:([A-Z]): )?(.*?)(?:  \([A-Z0-9/_]+ \d+\))?$/.exec(rest);
@@ -249,7 +284,8 @@ function pushClassicButton(m: ViewModel, id: string, rest: string, win: number, 
   const key = KEY_AT_END.exec(body)?.[1];
   // Text: up to two blanks before a parenthesis (the tooltip), or the key in parentheses; `Hold: Hold Document`
   // (compact.ts since 2026-12-06, as DIAG writes it): the text before the tooltip.
-  const text = shownPart(body.replace(KEY_AT_END, "").replace(/\s{2,}\(.*$/, "").replace(/\s+$/, "").replace(/\s+\($/, ""));
+  // DIAG writes a screen button's function code after its text: `Display header details {HEAD}`.
+  const text = shownPart(body.replace(/\s{2,}\(.*$/, "").replace(KEY_AT_END, "").replace(/\s+$/, "").replace(/\s+\($/, "").replace(/ \{[^{}]+\}$/, ""));
   const multi = /^(.*)\{([^}]+)\}(.*)$/.exec(id);
   if (multi && /Multiple selection/i.test(text)) {
     // SAP GUI folds the multiple selection buttons of a selection screen: one per name in braces.
@@ -457,6 +493,17 @@ function parseDiagRow(body: string, line: string, m: ViewModel, win: number) {
   }
 }
 
+/** DIAG's `keys  keys  Item (F2), Orders: List of sales orders (F7)`: function keys without a button. */
+function diagKeyItems(m: ViewModel, s: string, win: number, line: string) {
+  for (const it of s.split(/, (?=[^,]*\()/)) {
+    const k = new RegExp(String.raw`^(.*?) \((${KEY})\)(.*)$`, "i").exec(it.trim());
+    const textPart = shownPart((k?.[1] ?? it).trim());
+    const key = canonKey(k?.[2]);
+    m.buttons.push({ keys: [...(key ? [`key:${key}`] : []), `fk:${norm(textPart)}`], window: win, where: "fkey", text: textPart, key, states: isStates(k?.[3] ?? it), line });
+  }
+}
+
+/** DIAG's compact view is in the shared grammar since 2026-12-06 (`WINDOW wnd[0]`); its full view and older views in its row grammar. */
 export function parseView(text: string, method: Method): ViewModel {
-  return method === "diag" ? parseDiag(text) : parseClassic(text, method);
+  return method === "diag" && !/^WINDOW wnd\[\d+\]/m.test(text) ? parseDiag(text) : parseClassic(text, method);
 }

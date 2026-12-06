@@ -279,13 +279,16 @@ export function agentName(client: { name?: string | undefined; title?: string | 
 export function labelOn(view: string | undefined, id: unknown): string {
   if (!view || typeof id !== "string" || !id.trim()) return "";
   const want = id.trim().replace(/\[\d+,\d+\]$/, "");
-  for (const l of view.split("\n")) {
-    const parts = l.trim().split("  ");
-    const got = (parts[0] ?? "").replace(/\[\d+,\d+\]$/, "");
-    if (got !== want && !got.endsWith(`/${want}`)) continue;
-    const label = (parts[2] ?? "").replace(/\s*=.*$/, "").replace(/^"|"$/g, "").trim();
-    return label.slice(0, 80);
-  }
+  // A SAP name without its scripting type (DIAG's VBAK-VBELN for the view's ctxtVBAK-VBELN), after the id as written.
+  const typeless = (x: string) => x.replace(/^(?:ctxt|txt|lbl|chk|rad|cmb|btn|pwd)(?=[A-Z%*/<_])/, "");
+  for (const loose of [false, true])
+    for (const l of view.split("\n")) {
+      const parts = l.trim().split("  ");
+      const got = (parts[0] ?? "").replace(/\[\d+,\d+\]$/, "");
+      if (got !== want && !got.endsWith(`/${want}`) && !(loose && /^[a-z]+[A-Z%*/<_]/.test(got) && typeless(got) === want)) continue;
+      const label = (parts[2] ?? "").replace(/\s*=.*$/, "").replace(/^"|"$/g, "").trim();
+      return label.slice(0, 80);
+    }
   // A button or tab of a line that holds several (the standard toolbar, a tab strip, a control's toolbar): `Text {id}`.
   // The id in braces is a handle, the line's own id (`tbar[0]`) that of the toolbar or strip that holds it: an
   // action that names the control by its whole id names both, in the window of the line's WINDOW block.

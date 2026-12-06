@@ -192,6 +192,21 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- DIAG (network reader), compact view: the lines of SAP GUI scripting and
+  Web GUI, one control per line, `ctxtVBAK-VBELN  field  Order = "5000"
+  (read-only)  (f4)`, in place of a line per screen row. Ids as scripting
+  names them (`btnBT_HEAD`, `chkVBAK-AUTLF`, `tabpT\01`), `@row,col` for an
+  element with no name of its own; the ids written before (`VBAK-VBELN`,
+  `{HEAD}`, `{T\01}`) still name the same element, so recorded workflows run
+  as before. `WINDOW wnd[N]`; the menu bar as `mbar  menubar`; the standard
+  toolbar on one line; application toolbar keys as `btn[N]  button` lines;
+  the keys with no button on one `keys` line; a read-only text right before
+  a field is its label; a dropdown shows its key, never its list's internal
+  id; an icon is `icon "<quick info>"`. The header no longer says MODE, and
+  the `fields` line is gone. The full view is unchanged.
+- Every surface: a window's menu bar, standard toolbar and keys line say
+  `as listed before` in an action's answer when given unchanged on the same
+  visit to a screen.
 - SAP GUI scripting and Web GUI, compact view: the header names the system,
   client and user as on DIAG; the standard toolbar (the buttons SAP offers),
   each tab strip and each control's toolbar are one line, `Text {id}`; an

@@ -77,7 +77,7 @@ describe("a set whose text cursor never came", () => {
     expect(f.typed.get(0)).toHaveLength(1);
     expect(f.typed.get(0)?.[0]).toMatchObject({ name: "ZHDR-REF", value: "OK-1" });
     const view = await f.d.look({ compact: true });
-    expect(view).toContain("ZHDR-REF@20=[OK-1] (typed, sent with the next Enter)");
+    expect(view).toContain('txtZHDR-REF  field   = "OK-1"  (edit)  (typed, sent with the next Enter)');
     expect(view).not.toContain("BAD");
   });
 

@@ -19,7 +19,7 @@ describe("the command field", () => {
   test("the main window has an okcd line, in the compact and the full view", () => {
     for (const compact of [true, false]) {
       const lines = diagView(screen(win({})), { compact }).split("\n");
-      expect(lines[1]).toBe('WINDOW 0  "T"  area 20x100');
+      expect(lines[1]).toBe(compact ? 'WINDOW wnd[0]  "T"' : 'WINDOW 0  "T"  area 20x100');
       expect(lines[2]).toBe("okcd  command-field");
     }
   });
@@ -38,11 +38,15 @@ describe("the command field", () => {
 describe("value help and the fields line", () => {
   const s = screen(win({ elements: [field({ name: "ZF-A", valueHelp: true }), field({ name: "ZF-B", col: 40, text: "B1", input: false, valueHelp: true }), field({ name: "ZF-C", col: 60, required: true, valueHelp: true }), field({ name: "ZF-D", col: 80 })] }));
   test("a field with a value help is marked (f4), input or read-only; one without is not", () => {
-    expect(diagView(s, { compact: true })).toContain('r1  ZF-A@20=[] (f4)  ZF-B@40="B1" (f4)  ZF-C@60=[] (f4) (required)  ZF-D@80=[]');
+    expect(diagView(s, { compact: true })).toContain(['ctxtZF-A  field   = ""  (edit)  (f4)', 'ctxtZF-B  field   = "B1"  (read-only)  (f4)', 'ctxtZF-C  field   = ""  (edit)  required  (f4)', 'txtZF-D  field   = ""  (edit)'].join("\n"));
+    expect(diagView(s)).toContain('r1  ZF-A@20=[] (f4)  ZF-B@40="B1" (f4)  ZF-C@60=[] (f4) (required)  ZF-D@80=[]');
   });
   test("one line under the header says how fields read, and names (f4) only when a field has it", () => {
     expect(diagView(s).split("\n")[1]).toBe('fields  =[v] takes input, ="v" read-only, (f4) value help');
     expect(diagView(screen(win({ elements: [field({})] }))).split("\n")[1]).toBe('fields  =[v] takes input, ="v" read-only');
+  });
+  test("not in the compact view: its fields read as on the other surfaces", () => {
+    expect(diagView(s, { compact: true })).not.toContain("fields  ");
   });
   test("no fields line on a screen without fields, nor without the chrome", () => {
     expect(diagView(screen(win({ elements: [{ ...field({}), kind: "label", name: "", text: "Hello" }] })))).not.toContain("fields  ");
@@ -55,7 +59,7 @@ describe("a window behind a popup", () => {
   const help = win({ index: 1, modal: true, title: "Thing Type (2 Entries)", program: "ZHELP", dynpro: "0100", position: { row: 3, col: 20 }, size: { rows: 6, cols: 30 }, list: { rows: [{ row: 1, cells: [{ col: 1, text: "AA", width: 2 }] }, { row: 2, cells: [{ col: 1, text: "AB", width: 2 }] }] } });
   test("compact: its WINDOW line and that it is blocked, nothing of its fields, menus or keys", () => {
     const lines = diagView(screen(main, help), { compact: true }).split("\n");
-    expect(lines.slice(1, 4)).toEqual(['WINDOW 0  "Change Thing"  area 20x100', "(blocked by the popup: 4 lines not shown; sap_look full=true shows them)", 'WINDOW 1 popup  "Thing Type (2 Entries)"  ZHELP 0100  at r3 c20  area 6x30']);
+    expect(lines.slice(1, 4)).toEqual(['WINDOW wnd[0]  "Change Thing"', "(blocked by the popup: 2 lines not shown; sap_look full=true shows them)", 'WINDOW wnd[1]  "Thing Type (2 Entries)"']);
     expect(lines.join("\n")).not.toContain("ZF-A");
     expect(lines).toContain("r1  AA@1");
   });
@@ -73,12 +77,15 @@ describe("compact folds: keys, greyed out keys, multiple selection buttons", () 
   const key = (vkey: number, k: string, text: string, enabled = true) => ({ vkey, key: k, text, tooltip: "", icon: "", enabled });
   const many = Array.from({ length: 15 }, (_, i) => key(13 + i, `Shift+F${i + 1}`, `Thing ${i + 1}`));
   const s = screen(win({ keys: [key(3, "F3", "Back"), ...many, key(11, "Ctrl+S", "Save", false)] }));
-  test("the first 12 keys, then how many more and where they are", () => {
+  test("the first 12 keys (the standard toolbar's counted), then how many more and where they are", () => {
     const lines = diagView(s, { compact: true }).split("\n");
-    const keys = lines.find((l) => l.startsWith("keys: ")) ?? "";
-    expect(keys.split(" | ")).toHaveLength(12);
-    expect(keys).toStartWith("keys: Back (F3) | Thing 1 (Shift+F1)");
-    expect(lines).toContain("(4 more keys: sap_look full=true lists them)");
+    // Back and Shift+F3 (Exit) are on the standard toolbar, as SAP GUI shows them; the keys without a button on one line.
+    expect(lines).toContain("tbar[0]  toolbar  Back {btn[3]} (F3), Thing 3 {btn[15]} (Shift+F3)");
+    const keys = lines.find((l) => l.startsWith("keys  keys  ")) ?? "";
+    // Twelve keys in all, those of the standard toolbar counted.
+    expect(keys.replace(/ {2}\(.*$/, "").split(", ")).toHaveLength(10);
+    expect(keys).toStartWith("keys  keys  Thing 1 (Shift+F1), Thing 2 (Shift+F2), Thing 4 (Shift+F4)");
+    expect(keys).toEndWith("  (4 more: sap_look full=true lists them)");
   });
   test("the full view lists every key, and what SAP greys out; the compact view leaves greyed out keys to the refusal", () => {
     const full = diagView(s);
@@ -88,9 +95,14 @@ describe("compact folds: keys, greyed out keys, multiple selection buttons", () 
   });
   test("a multiple selection button by its place in the compact view, with its function code in the full view", () => {
     const b = { kind: "button", name: "%_ZS_%_APP_%-VALU_PUSH", text: "", tooltip: "Multiple selection", row: 1, col: 78, width: 3, input: true, hidden: false, path: [], etype: 0, fcode: "%00212000001154945" } as DiagElement;
-    expect(diagView(screen(win({ elements: [b] })), { compact: true })).toContain("r1  <Multiple selection>@78");
+    expect(diagView(screen(win({ elements: [b] })), { compact: true })).toContain("\nbtn%_ZS_%_APP_%-VALU_PUSH  button  Multiple selection");
+    expect(diagView(screen(win({ elements: [b] })), { compact: true })).not.toContain("%00212000001154945");
     expect(diagView(screen(win({ elements: [b] })))).toContain("r1  <Multiple selection>{%00212000001154945}@78");
     // Another button keeps its function code.
-    expect(diagView(screen(win({ elements: [{ ...b, name: "ZB", tooltip: "", text: "Go", fcode: "ZGO" }] })), { compact: true })).toContain("<Go>{ZGO}@78");
+    expect(diagView(screen(win({ elements: [{ ...b, name: "ZB", tooltip: "", text: "Go", fcode: "ZGO" }] })), { compact: true })).toContain("\nbtnZB  button  Go {ZGO}");
+  });
+  test("the multiple selection buttons of several fields: one line, their names in braces", () => {
+    const b = (n: string, row: number) => ({ kind: "button", name: `%_${n}_%_APP_%-VALU_PUSH`, text: "", tooltip: "Multiple selection", row, col: 78, width: 3, input: true, hidden: false, path: [], etype: 0, fcode: `%00${row}` }) as DiagElement;
+    expect(diagView(screen(win({ elements: [b("ZS", 1), b("ZT", 2)] })), { compact: true })).toContain("\nbtn%_Z{S,T}_%_APP_%-VALU_PUSH  button  Multiple selection  (2 buttons: one id per name in braces)");
   });
 });

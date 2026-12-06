@@ -79,17 +79,28 @@ export function lineIds(view: string): string[] {
   return [...out];
 }
 
-/** The ids a DIAG view writes: names (NAME@col), {FCODE} and tree keys, cells NAME[n], @row,col, btn[N], tables. */
+/**
+ * The ids a DIAG view writes: names (NAME@col), {FCODE} and tree keys, cells NAME[n], @row,col, btn[N], tables;
+ * in the compact view (the shared grammar since 2026-12-06) each line's id too (`ctxtVBAK-VBELN`, `@3,25`), a
+ * folded one (`btn%_I{1,2}_%_APP_%-VALU_PUSH`) as each of its ids.
+ */
 export function diagViewIds(view: string): string[] {
   const out = new Set<string>();
   for (const line of view.split("\n")) {
     if (/^(TRANSACTION|WINDOW) /.test(line)) continue;
-    for (const m of line.matchAll(/\{[^{}]+\}/g)) out.add(m[0]);
-    for (const m of line.matchAll(/@\d+,\d+/g)) out.add(m[0]);
-    for (const m of line.matchAll(/btn\[\d+\]/g)) out.add(m[0]);
-    for (const m of line.matchAll(/(?<![\w%<*/-])([A-Za-z%<*_][\w%<*/-]*)@\d+(?![,\d])/g)) if (m[1]) out.add(m[1]);
-    for (const m of line.matchAll(/(?<![\w%<*/-])([A-Z%<*_][\w%<*/-]*\[\d+\])/g)) if (m[1]) out.add(m[1]);
-    for (const m of line.matchAll(/\b(?:table|grid|tree) (\S+)/g)) if (m[1] && !/^\d/.test(m[1])) out.add(m[1].replace(/[":,]+$/, ""));
+    const head = /^(\S+) {2}(?:field|dropdown|checkbox|radio|button|label|group|other|tabs|toolbar) {2}/.exec(line)?.[1];
+    if (head) {
+      const fold = /^(.*)\{([^{}]+)\}(.*)$/.exec(head);
+      if (fold?.[2]?.includes(",")) for (const part of fold[2].split(",")) out.add(`${fold[1]}${part}${fold[3]}`);
+      else out.add(head);
+    }
+    const rest = head ? line.slice(head.length) : line;
+    for (const m of rest.matchAll(/\{[^{}]+\}/g)) out.add(m[0]);
+    for (const m of rest.matchAll(/@\d+,\d+/g)) out.add(m[0]);
+    for (const m of rest.matchAll(/btn\[\d+\]/g)) out.add(m[0]);
+    for (const m of rest.matchAll(/(?<![\w%<*/-])([A-Za-z%<*_][\w%<*/-]*)@\d+(?![,\d])/g)) if (m[1]) out.add(m[1]);
+    for (const m of rest.matchAll(/(?<![\w%<*/-])([A-Z%<*_][\w%<*/-]*\[\d+\])/g)) if (m[1]) out.add(m[1]);
+    for (const m of rest.matchAll(/\b(?:table|grid|tree) (\S+)/g)) if (m[1] && !/^\d/.test(m[1])) out.add(m[1].replace(/[":,]+$/, ""));
   }
   return [...out];
 }

@@ -33,7 +33,7 @@ import { distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { ownKeyDecides, SELECTION_SCREEN_ID, safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, visible } from "../core/words.js";
-import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
+import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
 import type { Transport } from "../sapgui/facts.js";
@@ -707,6 +707,15 @@ export function findTarget(s: DiagScreen, action: Action): Found {
     if ("several" in from) return from;
     if ("target" in from && from.target.kind === "element" && from.target.element.kind !== "button" && from.target.element.kind !== "label") return from;
   }
+  // A scripting id of a name with slashes in it (`ctxt/BEV1/FIELD`, as the compact view writes it): the name.
+  const slashed = /^(?:ctxt|txt|lbl|chk|rad|cmb|btn|pwd|box)(?=\/)/.exec(raw);
+  if (slashed) {
+    const hit = unique(lookup(w, raw.slice(slashed[0].length), action, true));
+    if (hit) return hit;
+  }
+  // An id of a line that holds several (`Sales {tabpT\01}`, `Back {btn[3]}`) copied with its braces: the id in them.
+  const inner = /^\{([a-z]+[A-Z%*\[].*)\}$/.exec(raw)?.[1];
+  if (inner) return findTarget(s, { ...action, id: inner });
   return { none: true };
 }
 
@@ -722,6 +731,9 @@ export function nearId(s: DiagScreen, action: Action, target: Target | undefined
   const w = active(s);
   const raw = action.id.trim();
   if (!("none" in lookup(w, raw, action, false))) return undefined;
+  // The id the compact view writes for it (`ctxtVBAK-VBELN`, `tabpT\01`): written right, acted on as written.
+  if (target.kind === "element" && same(elementId(w, target.element), raw, false)) return undefined;
+  if (target.kind === "tab" && w.tabstrips.some((ts) => ts.tabs.some((t) => t.row === target.row && t.col === target.col && same(tabId(t), raw, false)))) return undefined;
   let id: string | undefined;
   if (target.kind === "element" && target.element.name) id = target.element.name;
   else if (target.kind === "tab") {

@@ -107,20 +107,23 @@ describe("keys in the compact view", () => {
   const keys = [key(0, "Enter", "Enter"), key(1, "F1", "Help"), key(3, "F3", "Back"), key(4, "F4", "Possible Entries"), key(11, "F11", "Post"), key(71, "Ctrl+F", "Find"), key(84, "Ctrl+G", "Find Next"), key(86, "Ctrl+P", "Print"), key(74, "Ctrl+N", "New GUI Window"), key(82, "PageDown", "Next Page"), key(30, "Ctrl+F6", "Delete acct assg.template")];
   test("the keys every screen has are left out", () => {
     const lines = diagView(screenOf({ keys }), { compact: true }).split("\n");
-    expect(lines.find((l) => l.startsWith("keys:"))).toBe("keys: Enter (Enter) | Back (F3) | Post (F11) | Delete acct assg.template (Ctrl+F6)");
+    // Save (Post here), Back, Exit and Cancel on the standard toolbar's line, as SAP GUI shows them; the others without
+    // Enter, Help, F4, Find, Print, New GUI Window and the page keys.
+    expect(lines).toContain("tbar[0]  toolbar  Post {btn[11]} (F11), Back {btn[3]} (F3)");
+    expect(lines.find((l) => l.startsWith("keys  "))).toBe("keys  keys  Delete acct assg.template (Ctrl+F6)");
     expect(diagView(screenOf({ keys })).split("\n").find((l) => l.startsWith("keys:"))).toContain("Possible Entries (F4)");
   });
   test("SAP Easy Access: no keys and no toolbar", () => {
     const lines = diagView(screenOf({ program: "SAPLSMTR_NAVIGATION", keys, toolbar: [key(35, "Ctrl+F11", "SAP menu")] }), { compact: true }).split("\n");
-    expect(lines.some((l) => l.startsWith("keys:") || l.startsWith("toolbar:"))).toBe(false);
+    expect(lines.some((l) => /^(keys|tbar\[0\]|btn\[)/.test(l))).toBe(false);
   });
 });
 
 describe("a selection screen's texts", () => {
   const el = (e: Partial<DiagElement>): DiagElement => ({ kind: "field", name: "", text: "", row: 2, col: 2, width: 10, input: false, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
-  test("are plain text in the compact view", () => {
+  test("are the labels of the fields after them in the compact view", () => {
     const elements = [el({ name: "%_SAUART_%_APP_%-TEXT", text: "Order Type", col: 2 }), el({ name: "SAUART-LOW", text: "", input: true, col: 34, width: 4 }), el({ name: "%_SAUART_%_APP_%-TO_TEXT", text: "to", col: 53, width: 2 }), el({ name: "SAUART-HIGH", input: true, col: 59, width: 4 })];
-    expect(diagView(screenOf({ elements }), { compact: true }).split("\n")).toContain('r2  Order Type  SAUART-LOW@34=[]  to  SAUART-HIGH@59=[]');
+    expect(diagView(screenOf({ elements }), { compact: true }).split("\n").slice(-2)).toEqual(['txtSAUART-LOW  field  Order Type = ""  (edit)', 'txtSAUART-HIGH  field  to = ""  (edit)']);
     expect(diagView(screenOf({ elements })).split("\n")).toContain('r2  %_SAUART_%_APP_%-TEXT@2="Order Type"  SAUART-LOW@34=[]  %_SAUART_%_APP_%-TO_TEXT@53="to"  SAUART-HIGH@59=[]');
   });
 });

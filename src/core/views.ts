@@ -236,12 +236,18 @@ export interface HintMemory {
 }
 
 /**
- * A DIAG window's menu bar, keys, toolbar or greyed-out keys line
- * (src/diag/view.ts windowLines): its kind, "menu", "keys", "toolbar" or
- * "greyed out".
+ * A window's menu bar, standard toolbar or function keys line: the compact
+ * view's `mbar  menubar  `, `tbar[0]  toolbar  `, `keys  keys  ` (every
+ * surface), or the DIAG full view's `menu: `, `keys: `, `toolbar: `,
+ * `greyed out (SAP does not offer...): ` (src/diag/view.ts windowLines).
+ * `kind` keys it; `head` is what the line keeps when its rest is "as listed
+ * before".
  */
-function chromeOf(line: string): string | undefined {
-  return /^(menu|keys|toolbar|greyed out)(?=: | \(SAP does not offer)/.exec(line)?.[1];
+function chromeOf(line: string): { kind: string; head: string } | undefined {
+  const compact = /^(?:wnd\[\d+\]\/)?(mbar {2}menubar|tbar\[0\] {2}toolbar|keys {2}keys) {2}/.exec(line);
+  if (compact) return { kind: compact[1] as string, head: compact[0] };
+  const kind = /^(menu|keys|toolbar|greyed out)(?=: | \(SAP does not offer)/.exec(line)?.[1];
+  return kind ? { kind, head: `${kind}: ` } : undefined;
 }
 
 /**
@@ -300,13 +306,13 @@ export function hintsOnce(text: string, memory: HintMemory, brief = true): strin
   const out = lines
     .map((line) => {
       window = /^WINDOW (\S+)/.exec(line)?.[1] ?? window;
-      // DIAG: a window's menu bar, keys and toolbar, as the agent was given them last on this visit (chromeOf).
+      // A window's menu bar, standard toolbar and keys, as the agent was given them last on this visit (chromeOf).
       const chrome = chromeOf(line);
       if (chrome && memory.chrome) {
-        const key = `${window} ${chrome}`;
+        const key = `${window} ${chrome.kind}`;
         const same = memory.chrome.get(key) === line;
         memory.chrome.set(key, line);
-        return brief && same && line.length > 80 ? `${chrome}: ${LISTED}` : line;
+        return brief && same && line.length > 80 ? `${chrome.head}${LISTED}` : line;
       }
       if (/^\S+ {2}(?:table|grid) {2}/.test(line)) table = line.split("  ")[0] ?? "";
       // A table control's columns on a line of their own, under its line (ME21N: 700 characters).

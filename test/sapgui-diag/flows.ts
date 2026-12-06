@@ -199,7 +199,7 @@ export const FLOWS: Flow[] = [
       [2, "E: Sales document 98765432 is not in the database"],
       [2, "VBAK-VBELN"],
       [3, "Display Standard Order 4711: Overview"],
-      [3, 'KUAGV-KUNNR@17="CUST-01"'],
+      [3, 'txtKUAGV-KUNNR  field  Sold-To Party = "CUST-01"'],
       [3, "4.596.000,00"],
       [3, "EUR"],
       [3, "S: Consider the subsequent documents"],

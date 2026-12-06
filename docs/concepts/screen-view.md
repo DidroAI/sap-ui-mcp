@@ -40,17 +40,25 @@ An ABAP editor is an `abap-editor` line, then its visible source as
 `line N:` with N from 1 (a Web GUI text editor of several lines too). A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
 explained in [Ids and handles](ids.md).
 
+The network reader (DIAG) writes its compact view in the same lines, with
+ids as SAP GUI scripting names them (`ctxtVBAK-VBELN`, `btnBT_HEAD {HEAD}`,
+`tabpT\01`), or `@row,col` for an element without a name of its own; a
+read-only text right before a field is that field's label. Function keys
+without a button are one `keys  keys` line. Its full view keeps one line per
+screen row (`r3  label  NAME@col="value"`). The ids of both views, and SAP
+names alone (`VBAK-VBELN`, `{HEAD}`), name the same element.
+
 ### States
 
-| State | SAP GUI scripting, Web GUI | Network reader | Fiori |
+| State | SAP GUI scripting, Web GUI, network reader (compact) | Network reader, full view | Fiori |
 | --- | --- | --- | --- |
 | takes input | `(edit)` | `NAME@col=[value]` | no mark |
 | read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
 | must be filled | `required` | `(required)` | `(required)` |
 | has a value help (`{"do":"f4"}`) | `(f4)`, not on table or list cells | `(f4)` | `(f4)` |
-| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)`; in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)` |
+| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)` (network reader: `(greyed out)`); in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)` |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
-| an icon (a field that shows one too) | `label  icon "<tooltip>"` | compact: its quick info as text | |
+| an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
 | table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI) | compact: `right of the edge, open: <titles>` | |
 | dropdown entries | `N options: K:Text, ...` | `sap_look` with its id | |
 
@@ -112,10 +120,11 @@ compact view leaves out.
   longer than 60% of the whole view, or longer than the view it would
   replace, is not used).
 - An action's answer does not give again what the agent was given on a
-  visit to a screen while it stays the same. On the network reader (DIAG), a
-  table's or a grid's columns and a window's menu, keys and toolbar say
-  `as listed before` (`columns as before` in a diff) when they are the ones
-  given last; another screen, or other ones in between, and they come whole.
+  visit to a screen while it stays the same. A window's menu bar, standard
+  toolbar and `keys` line, and on the network reader (DIAG) a table's or a
+  grid's columns, say `as listed before` (`columns as before` in a diff) when
+  they are the ones given last; another screen, or other ones in between, and
+  they come whole.
   On Web GUI and SAP GUI scripting, a table's or grid's columns and a list's
   row hint are said once per visit. `sap_look`, `"full": true` and
   `SAP_VIEW=full` give the network reader's screen whole, and the CLI's
@@ -160,6 +169,7 @@ Nothing the screen shows is left out without a way to get it:
 | Behind a popup, the main window keeps values, checked boxes, the selected tab and the status bar | `full: true`; buttons and menus there cannot be used until the popup closes |
 | A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |
 | The menu bar is one line with the menus' names | Web GUI (and the `diag` method): `sap_look` with `id: "mbar"` lists every entry with its id |
+| Network reader: the function keys without a button, the first 12, on one `keys` line | `full: true` lists every key |
 
 ## Long lists
 
