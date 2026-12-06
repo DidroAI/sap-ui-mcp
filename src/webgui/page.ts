@@ -419,9 +419,14 @@ export function extractLook(limits: {
           !ro &&
           (el.getAttribute("aria-required") === "true" ||
             /--required\b|Required\b|urEdf2Req/.test(`${el.closest(".lsField")?.className ?? ""} ${el.className} ${lbl?.className ?? ""} ${lbl?.firstElementChild?.className ?? ""}`));
+        // A value help: Web GUI binds F4 to the field itself (lsevents FieldHelpPress sends vkey/4; ECC and S/4HANA 2025,
+        // read-only fields too). Its help icon only shows on hover or focus. A table control's cells are left unmarked.
+        const ev = el.getAttribute("lsevents") ?? "";
+        const help = ev.indexOf("FieldHelpPress");
+        const f4 = !inTable && help >= 0 && /^[^\]]*vkey\/4/.test(ev.slice(help));
         out(
           modal,
-          `${sid}  field  ${lab || tip || norm(el.getAttribute("aria-label")) || norm(el.getAttribute("placeholder"))} = "${val}"${described && !secret ? ` ${described}` : ""}  (${ro ? "read-only" : "edit"})${required ? "  required" : ""}${cursorTold && document.activeElement === el ? "  (cursor here)" : ""}`,
+          `${sid}  field  ${lab || tip || norm(el.getAttribute("aria-label")) || norm(el.getAttribute("placeholder"))} = "${val}"${described && !secret ? ` ${described}` : ""}  (${ro ? "read-only" : "edit"})${required ? "  required" : ""}${f4 ? "  (f4)" : ""}${cursorTold && document.activeElement === el ? "  (cursor here)" : ""}`,
         );
         break;
       }

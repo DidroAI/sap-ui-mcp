@@ -139,6 +139,12 @@ describe("fields that a message closed", () => {
     expect(d.changed).toBe(5);
   });
 
+  test('fields with a value help ("(f4)") fold as the others', () => {
+    const f4 = (v: string) => v.replace(/^(\S*ctxt\S*  field  .*)$/gm, "$1  (f4)");
+    const d = diffViews(f4(view({ type: "AB" })), ro(f4(view({ type: "AB", status: "W: The date lies in the future" }))));
+    expect(d.text).toContain("~ 4 fields closed for input (read-only now), values as before: ctxtZHDR-TYPE, ctxtZHDR-ORG, ctxtZHDR-CHAN, ...");
+  });
+
   test("the fields open again in one line when the message is answered", () => {
     const d = diffViews(ro(view({ type: "AB", status: "W: The date lies in the future" })), view({ type: "AB" }));
     expect(d.text).toContain("~ 4 fields open for input again (edit), values as before: ctxtZHDR-TYPE, ctxtZHDR-ORG, ctxtZHDR-CHAN, ...");

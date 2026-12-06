@@ -16,11 +16,11 @@ WINDOW wnd[0]  "Create Sales Order: Initial Screen"
 okcd  command-field
 btn[3]  button  Back (F3)
 btn[8]  button  Create with Reference (F8)
-ctxtVBAK-AUART  field  Order Type = "OR"  (edit)
+ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  (f4)
 boxTEXT  group  Organizational Data
-ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)
-ctxtVBAK-VTWEG  field  Distribution Channel = ""  (edit)
-ctxtVBAK-SPART  field  Division = ""  (edit)
+ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)  (f4)
+ctxtVBAK-VTWEG  field  Distribution Channel = ""  (edit)  (f4)
+ctxtVBAK-SPART  field  Division = ""  (edit)  (f4)
 mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, ...
 ```
 
@@ -39,12 +39,15 @@ explained in [Ids and handles](ids.md).
 | takes input | `(edit)` | `NAME@col=[value]` | no mark |
 | read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
 | must be filled | `required` | `(required)` | `(required)` |
-| has a value help (`{"do":"f4"}`) | not marked | `(f4)` | `(f4)` |
+| has a value help (`{"do":"f4"}`) | `(f4)`, not on table cells | `(f4)` | `(f4)` |
 | greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)` | `(greyed out)` | `(disabled)` |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon | `label  icon "<tooltip>"` | compact: its quick info as text | |
 | table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI) | compact: `right of the edge, open: <titles>` | |
 | dropdown entries | `N options: K:Text, ...` | `sap_look` with its id | |
+
+The network reader marks fewer fields: only those SAP's screen data flags
+for a value help. A field without `(f4)` there can still have one.
 
 ## Asking for a view
 
@@ -79,7 +82,7 @@ than the screen, the answer holds the changes only:
 set wnd[0]/usr/ctxtVBAK-VKORG
 
 CHANGED 1 of 18 lines (same screen; every other line is unchanged):
-~ ctxtVBAK-VKORG  field  Sales Organization = "1000"  (edit)
+~ ctxtVBAK-VKORG  field  Sales Organization = "1000"  (edit)  (f4)
 ```
 
 | Mark | Line |

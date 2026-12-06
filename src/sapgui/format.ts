@@ -34,6 +34,9 @@ const SKIP = new Set([
 /** A button SAP shows greyed out: the Web GUI reader's words (webgui/page.ts), so that both views say it alike. */
 export const GREYED_BUTTON = "(greyed out: SAP does not offer it now)";
 
+/** What marks a field with a value help (F4): {"do":"f4"} opens it. The DIAG, Web GUI and Fiori views write the same. */
+export const F4 = "(f4)";
+
 /** An HTML viewer's line: what it shows is not in the view. */
 export const HTML_UNREAD = "(its content cannot be read through SAP GUI scripting)";
 
@@ -132,7 +135,10 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
   if (SKIP.has(t)) return [];
   if (t === "GuiTextField" || t === "GuiCTextField" || t === "GuiPasswordField") {
     const value = t === "GuiPasswordField" ? "" : text;
-    return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}`];
+    // SAP GUI draws a field with a value help as a GuiCTextField (its F4 button): "(f4)", as the DIAG and Fiori views
+    // say it. A table control's cells are left unmarked: the compact view folds them into rows.
+    const f4 = t === "GuiCTextField" && !CELL.test(id) ? `  ${F4}` : "";
+    return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}${f4}`];
   }
   // A value shown as text, named by the label before it (forAgent gives it that label).
   if (t === "GuiLabel") {

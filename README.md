@@ -40,8 +40,8 @@ changed on the same screen.
 TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)
 WINDOW wnd[0]  "Create Sales Order: Initial Screen"
 btn[8]  button  Create with Reference (F8)
-ctxtVBAK-AUART  field  Order Type = "OR"  (edit)
-ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)
+ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  (f4)
+ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)  (f4)
 ```
 
 Use MCP for interactive work in coding agents. Across 104 matched Web GUI runs per

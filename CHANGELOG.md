@@ -192,6 +192,8 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- SAP GUI scripting and Web GUI: a field with a value help ends in `(f4)`,
+  as on DIAG and Fiori (`{"do":"f4"}` opens it); not on table cells.
 - `sap_act` with `actions`: a warning (W) that an Enter raised on its own
   screen is accepted with Enter, up to 3 in a row, each judged by the
   guard as a typed Enter and named in the Enter's line. Not a warning that

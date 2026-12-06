@@ -153,7 +153,7 @@ mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, Environ
 okcd  command-field
 btn[3]  button  Back   (F3)
 …
-ctxtVBAK-VBELN  field  Order = ""  (edit)
+ctxtVBAK-VBELN  field  Order = ""  (edit)  (f4)
 boxRV45S-SUCH  group  Search Criteria
 …
 screen: .sap-gui/screens/1-act.txt
@@ -170,7 +170,7 @@ npx sap-ui-automation act set ctxtVBAK-VBELN 12345
 set ctxtVBAK-VBELN = "12345"
 
 CHANGED 1 of 22 lines on VA03 · "Display Sales Order: Initial Screen" (same screen; every other line is unchanged):
-~ ctxtVBAK-VBELN  field  Order = "12345"  (edit)
+~ ctxtVBAK-VBELN  field  Order = "12345"  (edit)  (f4)
 screen: .sap-gui/screens/2-act.txt
 ```
 
@@ -189,12 +189,12 @@ TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001
 NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)
 WINDOW wnd[0]  "Display Standard Order 12345: Overview"
 …
-ctxtVBAK-VBELN  field  Standard Order = "12345"  (read-only)
+ctxtVBAK-VBELN  field  Standard Order = "12345"  (read-only)  (f4)
 txtVBAK-NETWR  field  Net value = "1,250.00"  (read-only)
-ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)
+ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)  (f4)
 txtVBKD-BSTKD  field  Purch. Order No. = "PO-4471"  (read-only)
 …
-ctxtKUAGV-KUNNR  field  Sold-To Party = "100001"  (read-only)
+ctxtKUAGV-KUNNR  field  Sold-To Party = "100001"  (read-only)  (f4)
 txtKUAGV-TXTPA  field  Sold-To Party = "Customer A / Street 1 / 00000 City"  (read-only)
 …
 screen: .sap-gui/screens/3-act.txt
@@ -276,12 +276,12 @@ TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001
 NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)
 WINDOW wnd[0]  "Display Standard Order 12345: Overview"
 …
-ctxtVBAK-VBELN  field  Standard Order = "12345"  (read-only)
+ctxtVBAK-VBELN  field  Standard Order = "12345"  (read-only)  (f4)
 txtVBAK-NETWR  field  Net value = "1,250.00"  (read-only)
-ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)
+ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)  (f4)
 txtVBKD-BSTKD  field  Purch. Order No. = "PO-4471"  (read-only)
 …
-ctxtKUAGV-KUNNR  field  Sold-To Party = "100001"  (read-only)
+ctxtKUAGV-KUNNR  field  Sold-To Party = "100001"  (read-only)  (f4)
 txtKUAGV-TXTPA  field  Sold-To Party = "Customer A / Street 1 / 00000 City"  (read-only)
 …
 screen: .sap-gui/screens/6-act.txt
@@ -395,12 +395,12 @@ TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001
 NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)
 WINDOW wnd[0]  "Display Standard Order 12346: Overview"
 …
-ctxtVBAK-VBELN  field  Standard Order = "12346"  (read-only)
+ctxtVBAK-VBELN  field  Standard Order = "12346"  (read-only)  (f4)
 txtVBAK-NETWR  field  Net value = "480.00"  (read-only)
-ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)
+ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)  (f4)
 txtVBKD-BSTKD  field  Purch. Order No. = "PO-4502"  (read-only)
 …
-ctxtKUAGV-KUNNR  field  Sold-To Party = "100002"  (read-only)
+ctxtKUAGV-KUNNR  field  Sold-To Party = "100002"  (read-only)  (f4)
 txtKUAGV-TXTPA  field  Sold-To Party = "Customer B / Street 2 / 00000 City"  (read-only)
 …
 ```
@@ -443,7 +443,7 @@ Screen at the failure:
 TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102
 WINDOW wnd[0]  "Display Sales Order: Initial Screen"
 …
-ctxtVBAK-VBELN  field  Order = "99999999"  (edit)
+ctxtVBAK-VBELN  field  Order = "99999999"  (edit)  (f4)
 …
 sbar  status  E: SD document 99999999 is not in the database or has been archived
 …

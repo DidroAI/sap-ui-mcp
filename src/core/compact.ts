@@ -197,9 +197,12 @@ function foldSideViewers(lines: string[]): string[] {
 /** The read-only values behind a popup that its view keeps. */
 const READ_ONLY_BEHIND = 5;
 
+/** A field's line without its value-help note at the end ("  (f4)"), so that its state ends it again. */
+const withoutF4 = (s: string): string => (s.endsWith("  (f4)") ? s.slice(0, -6) : s);
+
 /** Is this line a non-cell read-only field or dropdown line? Linear-time replacement for regex backtracking. */
 function isReadOnlyFieldOrDropdown(line: string): boolean {
-  const trimmed = line.trimEnd();
+  const trimmed = withoutF4(line.trimEnd());
   return trimmed.endsWith("(read-only)") && (trimmed.includes("  field  ") || trimmed.includes("  dropdown  "));
 }
 
@@ -785,10 +788,11 @@ export function compact(full: string, options: CompactOptions = {}): string {
       let text = rest.replace(/^label {2}/, "");
       if (rest.startsWith("checkbox  ")) text = rest.slice(10).trimEnd();
       else if (rest.startsWith("field  ")) {
-        const q0 = rest.indexOf('= "');
-        const suffix = rest.endsWith('"  (edit)') ? 9 : rest.endsWith('"  (read-only)') ? 14 : 0;
-        const end = rest.length - suffix + 1;
-        text = q0 >= 0 && suffix > 0 && end >= q0 + 4 ? rest.slice(q0 + 2, end) : rest;
+        const f = withoutF4(rest);
+        const q0 = f.indexOf('= "');
+        const suffix = f.endsWith('"  (edit)') ? 9 : f.endsWith('"  (read-only)') ? 14 : 0;
+        const end = f.length - suffix + 1;
+        text = q0 >= 0 && suffix > 0 && end >= q0 + 4 ? f.slice(q0 + 2, end) : rest;
       }
       line.push({ c: Number(cell.c), text });
       continue;
