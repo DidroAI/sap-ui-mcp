@@ -982,9 +982,9 @@ The first public version.
 
 ### SAP GUI without scripting (DIAG method, experimental)
 
-- **Reading.** The decoder is our own (MIT), its item types, ids and sizes
-  established from captured traffic. On the ECC screens captured while it
-  was built, the view held nearly all the texts and values that SAP GUI
+- **Reading.** The decoder is our own (MIT), written from the traffic
+  between SAP GUI and SAP as SAP GUI sends and receives it. On the ECC
+  screens it was built on, the view held nearly all the texts and values that SAP GUI
   scripting reads of the same screens, including ALV cells, tree nodes,
   table-control columns and popup entries. Controls of an ended
   transaction no longer show on the next one.

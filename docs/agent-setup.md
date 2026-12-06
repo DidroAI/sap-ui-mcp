@@ -72,7 +72,7 @@ once a route has read an SAP screen, so the user has to be logged on.
 | `✗ SAP systems: none registered in the extension` | Ask the user to open their SAP system in Chrome, click the extension's icon and "Add This SAP Page". |
 | `✗ SAP GUI is running: no` | Ask the user to start SAP Logon and log on to a system. |
 | `✗ Scripting is on in SAP GUI: no, it is off` | Ask the user to open SAP Logon > Options > Accessibility & Scripting > Scripting, tick "Enable scripting", and restart SAP Logon. |
-| `✗ Scripting is allowed on the SAP system` | The system has profile parameter `sapgui/user_scripting` off. Only the SAP Basis team can set it to `TRUE` (transaction RZ11). Tell the user so, and go on: Web GUI and Fiori, or the network reader, may work without it. |
+| `✗ Scripting is allowed on the SAP system` | The system has profile parameter `sapgui/user_scripting` off. Only the SAP Basis team can set it to `TRUE` (transaction RZ11). Tell the user so, and go on with Web GUI or Fiori, which need no scripting. Offer the network reader only if the user says their SAP Basis team agrees to it. |
 | `✗ Notice "a script is attaching" is off` (or "opens a connection") | Ask the user to untick "Notify when a script attaches to SAP GUI" and "Notify when a script opens a connection" in the same Scripting options. |
 | `✗ PowerShell may run the host` | A Windows policy restricts PowerShell. Only the user's IT team can allow it. Tell the user so, and suggest Web GUI or Fiori in Chrome, which need no PowerShell. |
 | `– not checked: it runs only on Windows` | Not an error. SAP GUI for Windows needs Windows; on macOS and Linux use Web GUI or Fiori. |

@@ -1,6 +1,6 @@
 ---
 title: "SAP GUI for Windows without scripting: the network reader (DIAG)"
-description: "Experimental: read SAP GUI for Windows from its network traffic (DIAG) when SAP GUI scripting is off, through a local SAProuter."
+description: "Experimental: read SAP GUI for Windows from its network traffic (DIAG) where SAP GUI scripting is not available, through a local SAProuter."
 ---
 
 # Network reader (no scripting)
@@ -12,13 +12,20 @@ end by an agent), at one screen size and theme. See [Limits](#limits).
 :::
 
 The network reader lets the server read and drive SAP GUI for Windows
-when SAP GUI scripting is off, on your PC or on the SAP system. It reads
+where SAP GUI scripting is not available, on your PC or on the SAP system. It reads
 the traffic between SAP GUI and the SAP system (SAP's DIAG protocol), and
 acts with the keyboard and, where SAP GUI has no key, the mouse. On Windows
 it runs next to scripting by default (`SAP_GUI_METHOD` unset, `auto`); you
 only route a connection entry through it. On a Remote Desktop, Citrix or SSH
 session it starts only with `SAP_DIAG_PORT` or `SAP_GUI_METHOD=diag` (see
 [Limits](#limits)).
+
+::: tip Agree it first
+Scripting is often off on purpose. Before you route a connection through
+the network reader, check with your SAP Basis and security teams: it relays
+your SAP GUI connection through a router on your PC, which reads it. It
+does not read connections encrypted with SNC.
+:::
 
 ## How it works
 

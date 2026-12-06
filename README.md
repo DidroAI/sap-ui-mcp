@@ -113,9 +113,10 @@ client and Windows notes: [Install in your client](docs/getting-started/installa
 
 Run `npx -y sap-ui-automation setup`, then turn scripting on in SAP GUI
 (Options → Accessibility & Scripting → Scripting). The SAP system must
-allow it (`sapgui/user_scripting = TRUE`). Where it does not, the
-experimental [network reader](docs/guides/network-reader.md) reads SAP
-GUI's traffic through a local SAProuter.
+allow it (`sapgui/user_scripting = TRUE`). Where it does not, use Web GUI
+in Chrome, or, with your SAP Basis team's agreement, the experimental
+[network reader](docs/guides/network-reader.md), which reads SAP GUI's
+traffic through a local SAProuter.
 [Guide](docs/guides/sap-gui-windows.md).
 
 </details>
@@ -178,7 +179,7 @@ harness and raw results are not public yet.
 | --- | --- | --- | --- | --- |
 | Web GUI | ✓ | ✓ | ✓ | Chrome, through the extension or a window the server opens |
 | Fiori | ✓ | ✓ | ✓ | Chrome, the same ways |
-| SAP GUI for Windows | ✓ | – | – | SAP GUI scripting; the network reader (experimental) where scripting is not allowed |
+| SAP GUI for Windows | ✓ | – | – | SAP GUI scripting; the network reader (experimental) where scripting is not available |
 | SAP GUI for Java | – | – | – | not supported |
 
 Web GUI and Fiori also run in [Docker](docs/guides/docker.md), with a
