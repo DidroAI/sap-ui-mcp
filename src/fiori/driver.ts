@@ -474,10 +474,23 @@ export class FioriDriver implements Driver {
     return miss;
   }
 
-  /** Does this action belong to the Web GUI frame? Keys and id-less actions do when it is the app on screen and no UI5 popup covers it. */
-  private async toWebgui(action: Action, ui5: Frame[], wf: Frame[]): Promise<Frame | undefined> {
-    const frame = wf[0];
-    if (!frame) return undefined;
+  /**
+   * Does this action belong to the Web GUI frame? Keys and id-less actions do when it is the app on screen and no UI5 popup
+   * covers it. A key goes where the focus is: with the focus in a frame this server does not read (a Web Dynpro app shown
+   * beside Web GUI), it lands there, not in Web GUI, and is judged so; with several Web GUI frames, in the focused one.
+   */
+  private async toWebgui(action: Action, ui5: Frame[], wf: Frame[], unread: Frame[]): Promise<Frame | undefined> {
+    if (!wf.length) return undefined;
+    if (action.do === "key" && (await focusIn(unread))) return undefined;
+    let frame = wf[0] as Frame;
+    if (action.do === "key" && wf.length > 1) {
+      for (const f of wf) {
+        if (await focusIn([f])) {
+          frame = f;
+          break;
+        }
+      }
+    }
     if (WEBGUI_ONLY.has(action.do)) return frame;
     if (action.id) return (await this.control({ handle: action.id, op: "facts" }, ui5)) ? undefined : frame;
     if (action.do === "scroll") return undefined;
@@ -516,7 +529,7 @@ export class FioriDriver implements Driver {
       return assessAction(action, undefined);
     }
     const { ui5, webgui: wf, unread } = await this.frames();
-    const frame = await this.toWebgui(action, ui5, wf);
+    const frame = await this.toWebgui(action, ui5, wf, unread);
     if (frame) return webguiAssessInFrame(frame, action);
     // A key the surface does not have fails here, before the guard judges it.
     if (action.do === "key" && ui5.length && !keyOf(action)) throw unknownKey(action);
@@ -596,8 +609,8 @@ export class FioriDriver implements Driver {
 
   private async act1(action: Action): Promise<string> {
     if (action.do === "open") return this.open(action);
-    const { ui5, webgui: wf } = await this.frames();
-    const frame = await this.toWebgui(action, ui5, wf);
+    const { ui5, webgui: wf, unread } = await this.frames();
+    const frame = await this.toWebgui(action, ui5, wf, unread);
     if (frame) {
       const note = await webguiActInFrame(frame, action);
       await this.idle();

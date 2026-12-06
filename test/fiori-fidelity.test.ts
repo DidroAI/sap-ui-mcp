@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
 import { FioriDriver, focusIn } from "../src/fiori/driver.js";
 import { assessAction } from "../src/fiori/risk.js";
-import { ui5Control, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
+import { ui5Control, ui5Idle, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
 
 afterAll(removePage);
@@ -237,5 +237,61 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
     expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
     for (const key of ["Escape", "ArrowDown", "Space"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "commit"]);
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
+  });
+});
+
+describe("the driver: a key goes to the frame that has the focus (SAP-10)", () => {
+  // A Web Dynpro app and a Web GUI app shown at once (the launchpad keeps both drawn): with the focus in the Web
+  // Dynpro frame the key lands there, so it is judged there, not on the Web GUI screen beside it.
+  const tab = (focusInWda: boolean, pressed: string[]) => {
+    const frame = (url: string, kind: string, focused: boolean) => ({
+      isDetached: () => false,
+      url: () => url,
+      evaluate: async (fn: (...a: unknown[]) => unknown) => {
+        if (fn === (ui5Logon as unknown)) return false;
+        if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
+        if (fn === (ui5Idle as unknown)) return kind === "ui5" ? "idle" : "no UI5";
+        if (kind === "webgui" && !String(fn).includes("lsdata")) throw new Error("the Web GUI frame was read");
+        // No UI5 dialog covers the page.
+        if (String(fn).includes("sapMDialog")) return false;
+        return kind;
+      },
+      frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused : true) }),
+      waitForLoadState: async () => {},
+      page: () => {
+        throw new Error("the Web GUI frame was read");
+      },
+    });
+    const frames = [
+      frame("https://host/sap/bc/ui2/flp", "ui5", false),
+      frame("https://host/sap/bc/gui/sap/its/webgui?sap-client=001", "webgui", !focusInWda),
+      frame("https://host/sap/bc/webdynpro/sap/Z_INBOX?sap-client=001", "webgui", focusInWda),
+    ];
+    const page = {
+      frames: () => frames,
+      mainFrame: () => frames[0],
+      url: () => "https://host/sap/bc/ui2/flp#Inbox-show",
+      waitForTimeout: async () => {},
+      waitForLoadState: async () => {},
+      keyboard: { press: async (k: string) => void pressed.push(k) },
+    };
+    return { id: "T1", title: "Inbox", url: page.url(), page } as never;
+  };
+  const drive = (focused: boolean, pressed: string[] = []) => new FioriDriver(tab(focused, pressed), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+  test("with the focus in the Web Dynpro frame a key is judged there: refused under writes off, Tab a read", async () => {
+    for (const key of ["Enter", "Escape", "F4", "Space"]) {
+      const a = await drive(true).assess(normalizeAction({ do: "key", key }));
+      expect([key, a.risk]).toEqual([key, "commit"]);
+      expect(a.reason).toContain("a frame this server does not read");
+    }
+    expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
+  });
+  test("and acted on there: the key is pressed where the focus is, not sent to the Web GUI screen", async () => {
+    const pressed: string[] = [];
+    await drive(true, pressed).act(normalizeAction({ do: "key", key: "Tab" }));
+    expect(pressed).toEqual(["Tab"]);
+  });
+  test("with the focus in the Web GUI frame the key is Web GUI's", async () => {
+    await expect(drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).rejects.toThrow("the Web GUI frame was read");
   });
 });

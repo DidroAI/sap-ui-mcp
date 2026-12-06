@@ -282,6 +282,9 @@ change the tools or the view format.
   Processing, SM59's Create). DIAG: an F8 the screen does not have runs nothing.
 - Guard: fullwidth and compatibility letters ("Ｓａｖｅ", "ﬁ") are folded
   before words are matched, on every surface; "Ｐｏｓｔ" was no commit word.
+- Fiori: with a Web Dynpro and a Web GUI app shown at once, a key goes to
+  the frame that has the focus. With the focus in the Web Dynpro frame it
+  was judged on the Web GUI screen.
 - Network reader: a `set` whose text cursor never came to the field typed
   nothing, yet the view showed the value as `(typed, …)` and agents sent
   Enter for it. A value is now kept as typed only once every input of its
