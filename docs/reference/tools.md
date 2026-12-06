@@ -75,7 +75,7 @@ system, not the open web.
 
 - **`session`** (optional on most tools): which session to work in. A number
   from `sap_sessions`, a session id, a system id, a transaction, or a
-  surface name (`sapgui`, `webgui`, `fiori`). Omit it to use the active session. For targeted work use the exact id on each call. If that id is unavailable, list sessions again and verify the intended target before retrying.
+  surface name (`sapgui`, `webgui`, `webdynpro`, `fiori`). Omit it to use the active session. For targeted work use the exact id on each call. If that id is unavailable, list sessions again and verify the intended target before retrying.
 - **One call at a time per session.** A second call on the same session
   waits until the first has ended. When it waited, the first line of its
   answer says how long.
@@ -122,7 +122,7 @@ Every other tool also takes `session` for a single call.
 
 | Parameter | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `session` | string | yes | number, id, system or transaction from `sap_sessions`, or a surface name: `sapgui`, `webgui`, `fiori` |
+| `session` | string | yes | number, id, system or transaction from `sap_sessions`, or a surface name: `sapgui`, `webgui`, `webdynpro`, `fiori` |
 
 Returns: the whole screen of that session, in the compact view.
 
@@ -176,9 +176,9 @@ The action's fields go at the top level of the call:
 | `col` | string | a grid column, a tree item |
 | `how` | string | `grid`, `tree` |
 | `node` | string | `tree` |
-| `button` | string | `toolbar` |
+| `button` | string | `toolbar`; on Web Dynpro, `press` of a menu entry |
 | `to` | number or string | `scroll` |
-| `app` | string | `open` (Fiori) |
+| `app` | string | `open` (Fiori, Web Dynpro) |
 | `timeout` | number | seconds the step may take, up to 600 (SAP GUI and Web GUI; default 180, and 60 with the network reader) |
 | `newSession` | transaction code | open another SAP GUI or Web GUI session of the source logon, e.g. `VA03`. Send separately from other actions. |
 | `actions` | list of actions, at most 20 | several actions in one call, in place of `do` and its fields ([below](#several-actions-in-one-call)) |

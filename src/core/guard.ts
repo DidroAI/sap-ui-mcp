@@ -247,16 +247,17 @@ export function currentTcode(s: Pick<SessionInfo, "transaction">): string | unde
 /**
  * Why the transaction a session is in is refused, or undefined. Menus, favourites and tree nodes open transactions without an okcode.
  * A launchpad tab is checked twice: its app (`transaction`, "Shell-startGUI") and the transaction its Web GUI app runs (`gui`,
- * "SE38"), so a list that names either one catches the tab however it got there (a tile, a link, a menu inside Web GUI).
+ * "SE38") or its Web Dynpro app (`wda`, "/SCMTMS/FRE_ORDER"), so a list that names either one catches the tab however it
+ * got there (a tile, a link, a menu inside Web GUI).
  */
-export function sessionRefusal(policy: Policy, s: Pick<SessionInfo, "transaction" | "gui">): string | undefined {
+export function sessionRefusal(policy: Policy, s: Pick<SessionInfo, "transaction" | "gui" | "wda">): string | undefined {
   const check = (t: string | undefined, where = "") => {
     if (!t) return undefined;
     if (policy.blockTcodes.includes(t)) return `transaction ${t}${where} is blocked (SAP_BLOCK_TCODES)`;
     if (policy.allowTcodes.length && !policy.allowTcodes.includes(t) && !HOME.has(t)) return `transaction ${t}${where} is not in SAP_ALLOW_TCODES`;
     return undefined;
   };
-  return check(currentTcode(s)) ?? check(listed(s.gui), " (run by the Web GUI app in this launchpad tab)");
+  return check(currentTcode(s)) ?? check(listed(s.gui), " (run by the Web GUI app in this launchpad tab)") ?? check(listed(s.wda), " (the Web Dynpro app in this launchpad tab)");
 }
 
 /** Does this action leave the current transaction ("/n", a session close, or opening a transaction the lists allow)? */

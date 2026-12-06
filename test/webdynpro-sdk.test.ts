@@ -340,3 +340,18 @@ describe("recording and replaying a Web Dynpro flow", () => {
     bunExpect(r.passed).toBe(true);
   });
 });
+
+describe("a Web Dynpro tab in an app the lists refuse (SAP-61 stage 6)", () => {
+  test("sap_act is refused with the way out a Web Dynpro tab has: open an allowed app, not /n", async () => {
+    const s = await setup({ SAP_BLOCK_TCODES: APP });
+    const r = await s.call("sap_act", { do: "set", id: "inp_order", value: "4711" });
+    bunExpect(r.error).toBe(true);
+    bunExpect(r.text).toContain(`this tab runs an app the agent may not work in: transaction ${APP} is blocked (SAP_BLOCK_TCODES). Open an app the lists allow with {"do":"open","app":"/NS/APP"}`);
+    bunExpect(r.text).not.toContain("okcode");
+    bunExpect(s.fake.acts).toEqual([]);
+    // Opening an app the lists allow is the way out: it is judged, not refused for the app on screen.
+    const out = await s.call("sap_act", { do: "open", app: "/ZTEST/OTHER" });
+    bunExpect(out.text).not.toContain("may not work in");
+    bunExpect(s.fake.acts.map((a) => a.do)).toEqual(["open"]);
+  });
+});

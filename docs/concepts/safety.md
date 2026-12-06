@@ -91,6 +91,12 @@ launchpad is checked too, however it was reached (a tile, a link, a menu
 inside it): by the transaction its frame shows or, while the frame loads,
 the one its address starts. A list may name either one.
 
+On Web Dynpro the "transaction" is the application (such as
+`/SCMTMS/FRE_ORDER`), in a tab of its own and inside the launchpad, where
+the launchpad's intent is checked as well. A Web Dynpro tab has no `/n`:
+from an application the lists refuse, the agent opens one they allow by
+its name (`{"do":"open","app":"/NS/APP"}`).
+
 ## The command field
 
 The command field (`okcd`) takes commands through `{"do":"okcode"}` only.
@@ -248,6 +254,34 @@ write. It fails closed there too:
   `#Shell-logoff`, also written with `\`, `..` or tabs) logs off;
 - when a frame does not answer which control has the focus, Enter, Space,
   Delete and Backspace are writes.
+
+### Web Dynpro
+
+On Web Dynpro (SAP TM, MDG, SRM and other FPM apps) the same rule reads
+a control's stable id, its text, its design and the window it is in. It
+fails closed there too:
+
+- Edit and Change are writes: they lock the object for other users, and
+  some apps save a draft. So are SAP TM's planning and charges functions
+  (Carrier Selection, Optimizer, Schedule, Assign, Fixing, Calculate,
+  Subcontracting...), whatever safe word their text also holds;
+- the page footer's main toolbar (Save) and an app's activation functions
+  are writes, except their Cancel and Close; so is an emphasized, accept
+  or reject button, and Yes, OK or Continue on a popup that asks;
+- only FPM's own framework ids count as safe by id (Go, search, expand
+  and collapse all, help, settings, export, the wizard's Previous), matched
+  whole; an app's own toolbar ids (`fpm_ca_toolbar_element_id_2`) mean
+  nothing. The wizard's Next into its last step, where FPM saves, is a
+  write;
+- the initial screen's Continue, and Enter in its fields, are navigation
+  only when the title says the app displays;
+- No, Cancel and Close decline a popup; a value help only reads;
+- a hotkey counts as pressing its button (Ctrl+E is Edit); Enter in a form
+  field outside a search or a value help, Ctrl+S, and a key on a control
+  the server does not read are writes;
+- a menu entry is a write when the menu's own text writes or acts.
+
+The whole table is in [Web Dynpro](../guides/web-dynpro.md#what-the-guard-allows).
 
 ## A write goes only to the screen the agent saw
 

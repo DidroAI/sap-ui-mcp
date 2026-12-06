@@ -29,6 +29,11 @@ import { wdaFind } from "./view.js";
 
 /** How long a click or typing may wait for its element. */
 const CLICK_MS = 8000;
+/**
+ * Clicks do not wait for a navigation Playwright thinks they scheduled: the round trip is waited for by idle.ts,
+ * which counts a navigation's request too (a click waited the whole CLICK_MS there under load in tests, and failed).
+ */
+const CLICK = { timeout: CLICK_MS, noWaitAfter: true } as const;
 /** The most rounds of wheel turns one scroll takes to reach its row. */
 const SCROLL_TURNS = 40;
 /** After wheel turns: the table moves in the page at once; a request for more rows leaves within this time. */
@@ -56,8 +61,8 @@ const marked = (frame: Frame): Locator => frame.locator(`[${ACT_ATTR}]`).first()
 async function click(frame: Frame, how: "click" | "dblclick" = "click"): Promise<string> {
   const mark = wdaMark(frame);
   const loc = marked(frame);
-  if (how === "dblclick") await loc.dblclick({ timeout: CLICK_MS });
-  else await loc.click({ timeout: CLICK_MS });
+  if (how === "dblclick") await loc.dblclick(CLICK);
+  else await loc.click(CLICK);
   return wdaIdle(frame, mark);
 }
 
@@ -122,7 +127,7 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       const text = lines ? raw : single.text;
       const mark = wdaMark(frame);
       const loc = marked(frame);
-      await loc.click({ timeout: CLICK_MS });
+      await loc.click(CLICK);
       await loc.fill(text, { timeout: CLICK_MS });
       // Tab leaves the field: that is when Web Dynpro takes the value. Enter would also run the field's action.
       await loc.press("Tab", { timeout: CLICK_MS }).catch(async () => frame.page().keyboard.press("Tab"));
@@ -140,7 +145,7 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       if (!c.states.includes("f4")) throw new ActionError(`${what} has no value help.`);
       await markPart(frame, t, "input");
       const mark = wdaMark(frame);
-      await marked(frame).click({ timeout: CLICK_MS });
+      await marked(frame).click(CLICK);
       await frame.page().keyboard.press("F4");
       return `f4 on ${quote(c.label)}; ${await wdaIdle(frame, mark)}`;
     }
@@ -192,7 +197,7 @@ async function combo(frame: Frame, t: WdaTarget, wanted: string): Promise<string
   if (t.c.states.includes("read-only")) throw new ActionError(`dropdown ${t.id} is read-only.`);
   await markPart(frame, t, "input");
   const mark = wdaMark(frame);
-  await marked(frame).click({ timeout: CLICK_MS });
+  await marked(frame).click(CLICK);
   await wdaIdle(frame, mark);
   const m = await markPart(frame, t, "entry", { name: wanted }).catch(async (e: Error) => {
     await frame.page().keyboard.press("Escape");

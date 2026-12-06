@@ -1,12 +1,12 @@
 ---
-title: "Surfaces: SAP GUI for Windows, Web GUI and Fiori"
-description: "The three kinds of SAP screen the server reads and drives, how it reaches each one, and where each runs."
+title: "Surfaces: SAP GUI for Windows, Web GUI, Fiori and Web Dynpro"
+description: "The four kinds of SAP screen the server reads and drives, how it reaches each one, and where each runs."
 ---
 
 # Surfaces
 
 A surface is one kind of SAP screen the server can read and drive. There are
-three, and the agent works with all of them through the same tools, the same
+four, and the agent works with all of them through the same tools, the same
 view format and the same actions.
 
 | Surface | Name in `sap_sessions` | How the server reaches it | Runs on |
@@ -14,6 +14,7 @@ view format and the same actions.
 | SAP GUI for Windows | `sapgui` | SAP GUI scripting, through Windows PowerShell, and, experimental, SAP GUI's network traffic (the network reader); both by default, `SAP_GUI_METHOD` keeps to one | Windows |
 | SAP GUI for HTML (Web GUI) | `webgui` | Chrome, through the DevTools protocol: a Chrome window the server starts, your Chrome with remote debugging, or your Chrome through the extension (`SAP_BROWSER`) | Windows, macOS, Linux |
 | SAP Fiori | `fiori` | the same Chrome, through SAPUI5 in the page | Windows, macOS, Linux |
+| Web Dynpro ABAP and FPM apps (SAP TM, MDG, SRM) | `webdynpro` | the same Chrome, through the page Web Dynpro draws | Windows, macOS, Linux |
 
 SAP GUI for Java (macOS, Linux) has no scripting and is not supported: on a
 Mac, use Web GUI or Fiori.
@@ -21,8 +22,8 @@ Mac, use Web GUI or Fiori.
 ## Which surfaces are looked for
 
 `SAP_SURFACES` lists the kinds of session to look for, separated by commas.
-The default is `sapgui,webgui,fiori` on Windows and `webgui,fiori`
-elsewhere. An unknown name is an error at start.
+The default is `sapgui,webgui,webdynpro,fiori` on Windows and
+`webgui,webdynpro,fiori` elsewhere. An unknown name is an error at start.
 
 SAP GUI for Windows can be read two ways: SAP GUI scripting, or the
 network reader (`diag`),
@@ -50,11 +51,13 @@ there is nothing to register.
   each tab one owner: a tab whose
   address contains `/sap/bc/gui/sap/its/webgui`, or that holds Web GUI's
   own controls, is Web GUI; a tab that runs SAPUI5 and is a launchpad is
-  Fiori; any other tab is left alone. See [Chrome and Edge: Web GUI and
-  Fiori](../guides/chrome.md).
+  Fiori; a tab whose address contains `/sap/bc/webdynpro/`, or that
+  holds Web Dynpro's own fields, is Web Dynpro; any other tab is left
+  alone. See [Chrome and Edge: Web GUI and Fiori](../guides/chrome.md) and
+  [Web Dynpro](../guides/web-dynpro.md).
 
-A Web GUI app opened inside the Fiori launchpad is driven as part of the
-Fiori tab. A Web GUI tab that moves to the launchpad belongs to the Fiori
+A Web GUI or Web Dynpro app opened inside the Fiori launchpad is driven
+as part of the Fiori tab. A Web GUI tab that moves to the launchpad belongs to the Fiori
 surface from then on, and the reverse.
 
 With `SAP_ALLOW_SYSTEMS` set, sessions of other systems are hidden, and
@@ -66,17 +69,22 @@ The view and the actions are the same; a few things belong to one surface:
 
 - `okcode`, `tree`, `grid` and `toolbar` need an SAP GUI screen: SAP GUI,
   Web GUI, or a Web GUI app opened inside the Fiori launchpad. On a plain
-  Fiori app they are refused with the actions that work there.
-- `open` opens a launchpad app by its intent, on Fiori only. `click` works
+  Fiori app they are refused with the actions that work there. A Web
+  Dynpro app takes `tree` by row, and refuses the other three.
+- `open` opens a launchpad app by its intent on Fiori, and an application
+  by its name on Web Dynpro (`/SCMTMS/FRE_ORDER`). `click` works
   on Fiori (and SAP GUI) as another name for `press`.
 - The menu bar lists every entry with `sap_look` and `id: "mbar"` on Web GUI
   and with the `diag` method.
 - `/oVA03` opens a new session on SAP GUI and Web GUI, and the server
   follows it there.
 - Fiori reports messages as toasts and popovers, SAP GUI and Web GUI in the
-  status bar line.
+  status bar line, Web Dynpro in a `MESSAGES` line.
+- On Web Dynpro, the session's transaction is the application, and the
+  transaction lists judge it.
 
 Each guide lists what does not work yet on its surface:
 [SAP GUI for Windows](../guides/sap-gui-windows.md#limits),
 [Network reader](../guides/network-reader.md#limits),
-[Chrome and Edge: Web GUI and Fiori](../guides/chrome.md#limits).
+[Chrome and Edge: Web GUI and Fiori](../guides/chrome.md#limits),
+[Web Dynpro](../guides/web-dynpro.md#limits).

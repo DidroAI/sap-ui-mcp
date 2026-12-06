@@ -1,6 +1,6 @@
 /**
  * `doctor`: what the server can reach on this machine, as a short report a person or an agent can
- * act on. One block per area (Chrome serves Web GUI and Fiori, so its checks appear once), one line
+ * act on. One block per area (Chrome serves Web GUI, Fiori and Web Dynpro, so its checks appear once), one line
  * per check (✓ passed, ✗ failed, – not checked), and under a failed one its fix after a →. Then the
  * routes (src/cli/route.ts): how far each is from a first verified read of the SAP screen, with its
  * one next action after a → (the fix of the check that holds it is said there, not twice), and the
@@ -14,9 +14,9 @@ import { probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMod
 import { diagNotStarted, type SessionProbe } from "../sapgui-diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
-  webgui: "Browser: Web GUI and Fiori",
-  webdynpro: "Browser: Web GUI and Fiori",
-  fiori: "Browser: Web GUI and Fiori",
+  webgui: "Browser: Web GUI, Fiori, Web Dynpro",
+  webdynpro: "Browser: Web GUI, Fiori, Web Dynpro",
+  fiori: "Browser: Web GUI, Fiori, Web Dynpro",
   sapgui: "SAP GUI for Windows",
   "sapgui (diag)": "SAP GUI for Windows: network reader (DIAG)",
 };

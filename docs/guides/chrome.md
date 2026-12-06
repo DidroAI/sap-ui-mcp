@@ -213,6 +213,10 @@ Each tab has one owner, decided in one place:
 - **Fiori:** SAPUI5 runs in the page, and it is a launchpad: an address
   under `/sap/` (`/sap/bc/ui2/flp`), or the launchpad shell (`sap.ushell`)
   in the page, as on SAP BTP where the address says nothing;
+- **Web Dynpro:** the address path contains `/sap/bc/webdynpro/`, or the
+  page holds Web Dynpro's own fields and none of Web GUI's. A Web Dynpro
+  app inside the launchpad stays part of the Fiori tab. See
+  [Web Dynpro](web-dynpro.md);
 - any other tab is left alone. Only `http` and `https` pages are looked
   at, never `chrome://` pages or extensions.
 
@@ -323,7 +327,8 @@ busy indicators only, which is faster.
 - the origins `SAP_ALLOW_ORIGINS` allows, when set;
 - how many web page tabs are open;
 - the Web GUI tabs, with system, client and transaction;
-- the Fiori tabs, with SAPUI5 version, system, client and user.
+- the Fiori tabs, with SAPUI5 version, system, client and user;
+- the Web Dynpro tabs, with system, client and application.
 
 When no Chrome or Edge is found, it says the one step to take. Each failure and
 its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-fiori).

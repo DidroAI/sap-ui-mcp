@@ -23,7 +23,7 @@ that fits `surface` and `system`.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `signal` | `AbortSignal` | none | once it aborts, no new action is sent: the next one throws the abort reason. SAP may still finish an action already sent |
-| `surface` | `"sapgui"`, `"webgui"`, `"fiori"`, or a list of them | `SAP_SURFACES`, else every surface this machine can serve | where to look for sessions |
+| `surface` | `"sapgui"`, `"webgui"`, `"webdynpro"`, `"fiori"`, or a list of them | `SAP_SURFACES`, else every surface this machine can serve | where to look for sessions |
 | `system` | string | any | `"DEV"` or `"DEV/100"`: the first session of that system, and client |
 | `session` | string | the first that fits | any reference `sap_sessions` accepts: a list number, an id, a transaction, part of a title. It must also fit `surface` and `system` |
 | `write` | `"on"` or `"off"` | `SAP_WRITE`, else `"on"` | actions that may write: run (`on`) or throw `Refused` (`off`). Under `SAP_WRITE=off` in the process environment they are refused whatever `write` or `env` says |

@@ -1,6 +1,6 @@
 ---
 name: sap-ui-automation
-description: Uses SAP MCP tools to look up, check, create or change documents on live SAP screens, including VA03 order lookups, ALV lists and Fiori apps. Use for interactive SAP work or running an existing workflow with new inputs.
+description: Uses SAP MCP tools to look up, check, create or change documents on live SAP screens, including VA03 order lookups, ALV lists, Fiori and Web Dynpro apps. Use for interactive SAP work or running an existing workflow with new inputs.
 ---
 
 # Work in SAP through MCP

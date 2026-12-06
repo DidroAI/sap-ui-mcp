@@ -234,7 +234,7 @@ the same `Route` block, looked at without waiting (its next step is under
 | Chrome, `extension` | the extension connected (it waits up to 35 s), paired; then the tabs it shares |
 | SAP GUI for Windows, scripting (unless `SAP_GUI_METHOD=diag`) | PowerShell may run the host; SAP GUI is running; scripting is on in SAP GUI; scripting is allowed on the SAP system; the two "notify" options are off |
 | SAP GUI for Windows, network reader (unless `SAP_GUI_METHOD=scripting`) | the local router listens; connections go through it; decoding (bytes lost, what was not read, SNC); the router's messages |
-| Chrome, `attach` or `SAP_CHROME_CDP` | the browser reachable (Chrome or Edge), its version, `SAP_ALLOW_ORIGINS`, open tabs; the Web GUI and Fiori tabs found |
+| Chrome, `attach` or `SAP_CHROME_CDP` | the browser reachable (Chrome or Edge), its version, `SAP_ALLOW_ORIGINS`, open tabs; the Web GUI, Fiori and Web Dynpro tabs found |
 
 With `SAP_GUI_METHOD` unset (`auto`), both ways of reading SAP GUI are
 checked, and either one that works is enough. On a machine other than

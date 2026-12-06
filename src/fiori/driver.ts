@@ -21,7 +21,7 @@ import { type Action, ActionError, type Assessment, type Driver, type LookOption
 import { startGuiTcodes } from "../core/guard.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiTransactionInFrame } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
-import { webdynproActInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
+import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { assessAction, intentOf, keyOf } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open } from "./ui5.js";
 
@@ -206,7 +206,7 @@ export async function pageInfo(page: Page): Promise<Ui5Info> {
  * The session line of a tab, from what the page says and its URL. `gui`: the transaction the shown Web GUI frame
  * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
  */
-export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string): SessionInfo {
+export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string): SessionInfo {
   const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `browser tab ${n}`, title: i.title || tab.title };
   let client = i.client;
   try {
@@ -224,6 +224,7 @@ export function sessionOf(tab: { id: string; title: string; url: string }, n: nu
   const hash = tab.url.indexOf("#");
   const started = gui ?? (/^shell-startgui$/i.test(i.intent ?? "") && hash >= 0 ? startGuiTcodes(tab.url.slice(hash))?.[0] : undefined);
   if (started) s.gui = started;
+  if (wda) s.wda = wda;
   return s;
 }
 
@@ -304,8 +305,21 @@ export class FioriDriver implements Driver {
 
   async refresh(): Promise<SessionInfo> {
     const i = await pageInfo(this.page);
-    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction());
+    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication());
     return this.info;
+  }
+
+  /** The application the Web Dynpro app on screen runs (sessionOf's `wda`): the first shown Web Dynpro frame that names one. Never throws. */
+  private async wdaApplication(): Promise<string | undefined> {
+    try {
+      for (const f of (await this.frames()).webdynpro) {
+        const a = await webdynproAppInFrame(f);
+        if (a) return a;
+      }
+    } catch {
+      /* the frames changed while read */
+    }
+    return undefined;
   }
 
   /**

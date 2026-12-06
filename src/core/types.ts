@@ -23,6 +23,8 @@ export interface SessionInfo {
   transaction?: string;
   /** Fiori: the transaction a Web GUI app inside the launchpad runs ("SE38" under #Shell-startGUI); the lists check it too. */
   gui?: string;
+  /** Fiori: the application a Web Dynpro app inside the launchpad runs ("/SCMTMS/FRE_ORDER" under #Shell-startWDA); the lists check it too. */
+  wda?: string;
   /** Window or tab title; Web Dynpro: the page header's title. */
   title?: string;
   /** SAP GUI: how the server reads it, when not by SAP GUI scripting ("diag": the DIAG method). */

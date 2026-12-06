@@ -1,6 +1,6 @@
 ---
 title: "Ids and handles: how the agent names SAP controls"
-description: "How the agent names SAP controls: SAP GUI scripting ids and their short handles, the same ids on Web GUI, SAPUI5 ids on Fiori, and field names in the network reader."
+description: "How the agent names SAP controls: SAP GUI scripting ids and their short handles, the same ids on Web GUI, SAPUI5 ids on Fiori, stable ids on Web Dynpro, and field names in the network reader."
 ---
 
 # Ids and handles
@@ -72,6 +72,26 @@ Fiori controls are named by their SAPUI5 ids. The compact view shortens an
 id to its shortest tail, cut at `--` or `::`, that no other control's id
 ends with; `full: true` prints the whole id. A launchpad app is opened by
 its intent (`#SalesOrder-manage`), not by an id; see [Chrome and Edge: Web GUI and Fiori](../guides/chrome.md#opening-a-fiori-app).
+
+## Web Dynpro
+
+Web Dynpro controls are named by their stable ids, a path of the component,
+its views and the element
+(`fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_2`).
+The view shows the shortest end of that path, cut at `.` or `:`, that no
+other control's id ends with (`fpm_ca_toolbar_element_id_2`). A generated
+name that ends with a GUID is cut to 8 or more of its characters
+(`fgl2_10184029`). `full: true` prints the whole id; actions take either.
+
+- A control with no stable id, such as Yes, No and Cancel on Web Dynpro's
+  own popups, is named by its window and place: `popup1/btn[0]`.
+- Web Dynpro's ids of one rendering (`WD0736`) change with every round
+  trip and are refused.
+- A handle that names several controls is refused with the list of them.
+- A recording keeps the handle the agent wrote and the whole stable id of
+  the control acted on.
+
+See [Web Dynpro](../guides/web-dynpro.md#ids).
 
 ## The network reader
 

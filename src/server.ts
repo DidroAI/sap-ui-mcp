@@ -59,11 +59,14 @@ export function writeRule(policy: Policy): string {
  * user's words, and where to start. Routing between the tools follows.
  */
 function instructions(policy: Policy, systems = false, logon?: string): string {
-  return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI and Fiori in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
+  return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI, Fiori and Web Dynpro in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
 When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it); otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks (more table rows or columns, a menu, an id not listed). Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
 Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
+
+/** How to leave a Web Dynpro app the transaction lists refuse: it has no command field. */
+const WDA_WAY_OUT = 'Open an app the lists allow with {"do":"open","app":"/NS/APP"}, or ask the user to close the tab.';
 
 /**
  * The first line of sap_look's answer when the screen is the one the last
@@ -186,7 +189,7 @@ const actionFields = {
   col: z.string().optional().describe("Column ID for a table or grid cell."),
   how: z.string().optional().describe("grid: double, select or cell. tree: double, select, expand or collapse."),
   node: z.string().optional().describe("Tree node key."),
-  button: z.string().optional().describe("Toolbar button ID."),
+  button: z.string().optional().describe("Toolbar button ID; Web Dynpro: a menu entry's text."),
   to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row, next, prev, first, last, left or right. An ABAP editor scrolls to its line number from 1."),
   app: z.string().optional().describe("open: a Fiori intent such as #SalesOrder-manage, or a Web Dynpro app such as /SCMTMS/FRE_ORDER."),
   timeout: z.number().optional().describe("Action timeout in seconds (default 180)."),
@@ -364,7 +367,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       name: SERVER_NAME,
       version: SERVER_VERSION,
       title: "SAP UI MCP",
-      description: "See and drive the SAP screens open on this machine (SAP GUI for Windows, Web GUI, Fiori), with guardrails on writes",
+      description: "See and drive the SAP screens open on this machine (SAP GUI for Windows, Web GUI, Fiori, Web Dynpro), with guardrails on writes",
       websiteUrl: "https://github.com/DidroAI/sap-ui-mcp",
     },
     { instructions: instructions(policy, !!systems, logon) });
@@ -664,7 +667,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     {
       title: "Switch the active SAP session",
       description: 'Use to switch the default SAP session for subsequent calls. Returns the newly selected screen.',
-      inputSchema: { session: z.string().describe("number, id, system, transaction or sapgui|webgui|fiori") },
+      inputSchema: { session: z.string().describe("number, id, system, transaction or sapgui|webgui|webdynpro|fiori") },
       // Read-only for SAP: it changes only which session this server's other tools use by default, then reads that session's screen.
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -811,8 +814,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return `${note}\n(timing: ${total} ms in the server: ${phases.map(([k, v]) => `${k} ${v}`).join(", ")}${driver ? `; the action ${driver}` : ""})`;
   }
 
-  /** Leaves a transaction the agent may not work in, and says how that went. */
-  async function leave(d: Driver): Promise<string> {
+  /** Leaves a transaction the agent may not work in, and says how that went. A Web Dynpro tab has no /n: the agent opens another app. */
+  async function leave(d: Driver, surface?: string): Promise<string> {
+    if (surface === "webdynpro") return `A Web Dynpro tab has no /n: ${WDA_WAY_OUT}`;
     try {
       await d.act(normalizeAction({ do: "okcode", value: "/n" }));
       return "The server left it with /n; input that was not saved there is gone.";
@@ -1014,7 +1018,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     const landed = after && sessionRefusal(policy, after);
     if (landed) {
-      const left = await leave(d);
+      const left = await leave(d, after.surface);
       entry.outcome = { error: `${landed}. ${left}` };
       const screen = await d
         .look({ compact: true })
@@ -1052,7 +1056,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // The transaction the session is in counts too, however it was opened.
       const here = sessionRefusal(policy, facts);
       if (here && !leavesTransaction(policy, action))
-        return `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
+        return facts.surface === "webdynpro"
+          ? `this tab runs an app the agent may not work in: ${here}. ${WDA_WAY_OUT}`
+          : `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
       // Opening an app by its intent is the Fiori launchpad's: said here, as the refusal of an action that cannot run.
       if (action.do === "open" && facts.surface !== "fiori" && facts.surface !== "webdynpro")
         throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
@@ -1412,7 +1418,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const info = await driver.refresh().catch(() => undefined);
         const landed = info && sessionRefusal(policy, info);
         if (landed) {
-          recorded.entry.outcome = { error: `${landed}. ${await leave(driver)}` };
+          recorded.entry.outcome = { error: `${landed}. ${await leave(driver, info.surface)}` };
           end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in: ${recorded.entry.outcome.error}`, error: true, next: n + 1 };
           view = undefined;
           break;

@@ -6,6 +6,29 @@ change the tools or the view format.
 
 ## Unreleased
 
+### Added
+
+- Web Dynpro ABAP and FPM apps (SAP TM, MDG, SRM): read and act, guarded.
+  A Chrome tab at a `/sap/bc/webdynpro/` address is a session of its own
+  (`webdynpro`, on by default in `SAP_SURFACES` and in the Docker image),
+  its transaction the application (`/SCMTMS/FRE_ORDER`). The view prints
+  its buttons with hotkeys and menus, fields, tabs, tables and trees,
+  popups and messages in the usual line format, with handles of Web
+  Dynpro's stable ids (`popup1/btn[0]` for a popup button that has none;
+  ids of one rendering, `WD0736`, are refused). `press` (with `button` for
+  a menu entry), `set`, `select`, `check`, `combo`, `f4`, `tree`, `scroll`,
+  `key` and `open` (an application by its name) run on it and wait for its
+  round trip. The guard fails closed: Edit, Save, SAP TM's planning and
+  charges functions, the page footer's Save, Yes and OK on a popup that
+  asks, emphasized buttons, Enter in a form field and anything unknown are
+  writes; FPM's own search, help and export functions, value helps,
+  Cancel and No are not. A Web Dynpro app inside the launchpad is read and
+  judged by the same rules, and the transaction lists check its
+  application too. Recording, replay, the SDK (`sap.open(app)`) and the
+  `sap-ts` export cover it; see [Web Dynpro](docs/guides/web-dynpro.md).
+- `doctor`: the Chrome block is headed `Chrome: Web GUI, Fiori, Web Dynpro`
+  and names the Web Dynpro tabs it finds.
+
 ### Changed
 
 - DIAG: the menu line ends `(every entry: sap_look with id "mbar")`.

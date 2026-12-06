@@ -202,7 +202,7 @@ function callOf(cmd: string, p: Parsed): Call {
     case "use": {
       only(p, ["print"], cmd);
       const ref = p.positional[0];
-      if (!ref || p.positional.length > 1) throw new Usage("use takes one session: a number, id, system, transaction, or sapgui, webgui, fiori (sap-ui-automation sessions lists them).");
+      if (!ref || p.positional.length > 1) throw new Usage("use takes one session: a number, id, system, transaction, or sapgui, webgui, webdynpro, fiori (sap-ui-automation sessions lists them).");
       return { tool: "sap_use", args: { session: ref }, kind: "screen", print, tag: cmd };
     }
     case "look": {
@@ -224,7 +224,7 @@ function callOf(cmd: string, p: Parsed): Call {
     // `okcode /nVA03` and `open #SalesOrder-manage`: agents write them as commands of their own.
     case "okcode":
     case "open":
-      if (p.positional.length !== 1) throw new Usage(cmd === "okcode" ? "okcode takes one command, e.g. okcode /nVA03." : "open takes one app intent, e.g. open '#SalesOrder-manage'.");
+      if (p.positional.length !== 1) throw new Usage(cmd === "okcode" ? "okcode takes one command, e.g. okcode /nVA03." : "open takes one app: a Fiori intent, e.g. open '#SalesOrder-manage', or a Web Dynpro app's name, e.g. open /SCMTMS/FRE_ORDER.");
       return callOf("act", { ...p, positional: [cmd, ...p.positional] });
     case "screenshot":
       only(p, ["session"], cmd);

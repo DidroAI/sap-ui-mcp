@@ -9,7 +9,7 @@ import { assessAction } from "../src/fiori/risk.js";
 import { ui5Control, ui5Idle, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
 import { extractWdaFacts, type WdaFacts } from "../src/webdynpro/facts.js";
 import type { WdaPage } from "../src/webdynpro/page.js";
-import { decide, policyFromEnv } from "../src/core/guard.js";
+import { decide, policyFromEnv, sessionRefusal } from "../src/core/guard.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
 
 afterAll(removePage);
@@ -277,6 +277,13 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
       expect(a).toEqual({ risk: "commit", reason: 'button "Approve": text says it writes', resolved: "z_inbox.main:v_main.btn_approve" });
       expect(decide(off, action, a).run).toBe(false);
     }
+  });
+  test("the session names the frame's app, so SAP_BLOCK_TCODES and SAP_ALLOW_TCODES judge it (SAP-61 stage 6)", async () => {
+    const info = await drive(false).refresh();
+    expect(info.wda).toBe("Z_INBOX");
+    expect(sessionRefusal(policyFromEnv({ SAP_BLOCK_TCODES: "Z_INBOX" }), info)).toBe("transaction Z_INBOX (the Web Dynpro app in this launchpad tab) is blocked (SAP_BLOCK_TCODES)");
+    expect(sessionRefusal(policyFromEnv({ SAP_ALLOW_TCODES: `${info.transaction ?? ""},Z_OTHER` }), info)).toBe("transaction Z_INBOX (the Web Dynpro app in this launchpad tab) is not in SAP_ALLOW_TCODES");
+    expect(sessionRefusal(policyFromEnv({ SAP_ALLOW_TCODES: `${info.transaction ?? ""},Z_INBOX` }), info)).toBeUndefined();
   });
   test("the look reads the Web Dynpro frame below the launchpad's lines", async () => {
     const view = await drive(false).look({ compact: true });

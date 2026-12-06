@@ -107,6 +107,7 @@ export default defineConfig({
         text: "Guides",
         items: [
           { text: "Chrome and Edge: Web GUI and Fiori", link: "/guides/chrome" },
+          { text: "Web Dynpro (SAP TM, MDG, FPM apps)", link: "/guides/web-dynpro" },
           { text: "Docker: Web GUI and Fiori", link: "/guides/docker" },
           { text: "SAP GUI for Windows (scripting)", link: "/guides/sap-gui-windows" },
           { text: "SAP GUI for Windows: network reader (experimental)", link: "/guides/network-reader" },
