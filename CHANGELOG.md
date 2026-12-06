@@ -160,6 +160,24 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- `sap_act` with `actions`: a warning (W) that an Enter raised on its own
+  screen is accepted with Enter, up to 3 in a row, each judged by the
+  guard as a typed Enter and named in the Enter's line. Not a warning that
+  was there before the Enter (Save may have raised it), nor one SAP shows
+  again. An action that may write does not run after such warnings in the
+  same batch.
+- Web GUI: `click` on a button presses it, on a tab or a radio button
+  selects it, and on a read-only cell of a table control selects its row.
+- Web GUI: a read with `cols` scrolls a table control sideways to the
+  columns it names; the table's legend says that `set` and `sap_look` reach
+  columns out of view by title. A column asked for with no value in a row
+  is said empty (`Cost center=""`).
+- Web GUI: a long read of a grid waits for the rows it scrolled to (it ended
+  short); a classic list's line names the one read of all its rows, and a
+  read to the list's end says which row is its last line with anything in it.
+- A read of `wnd[N]` answers with the screen, of `sbar` with the status line.
+- Instructions: when the task names the transaction, start with its okcode,
+  not with `sap_look`.
 
 ### Fixed
 
