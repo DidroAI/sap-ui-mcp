@@ -22,7 +22,7 @@ import { startGuiTcodes } from "../core/guard.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
-import { assessAction, intentOf, keyOf } from "./risk.js";
+import { assessAction, closestFioriIds, intentOf, keyOf, noControl, viewHandles } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
@@ -141,6 +141,16 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
     });
     const vis = hits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
     c = (vis.length ? vis : hits)[0];
+  }
+  if (!c) {
+    // A tail cut at "-", ":" or ".", a leading ":" left out, that names one control: ui5Control's rule.
+    const t = h.replace(/^:+/, "");
+    const tailHits = t.length < 4 ? [] : all.filter((x) => {
+      const id = String(x.getId?.() ?? "");
+      return id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1)));
+    });
+    const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
+    c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
   }
   if (!c) return null;
   // A smart or an mdc table wraps the table that holds the rows.
@@ -480,7 +490,7 @@ export class FioriDriver implements Driver {
         throw miss;
       }
       // One control: its lines only, also the part of it below the fold.
-      if (parts.length === 1) throw new ActionError(`No control "${options.id}" on this Fiori screen. Take the id from sap_look: the text after # in the compact view.`);
+      if (parts.length === 1) throw await this.noControl(options.id, ui5);
       return parts.join("\n");
     }
     if (!ui5.length) {
@@ -613,7 +623,18 @@ export class FioriDriver implements Driver {
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
     const mine = hit?.result.dialogDefault;
     const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
+    if (!hit?.result.facts && typeof action.id === "string" && action.id.trim() && action.do !== "scroll" && action.do !== "f4") throw await this.noControl(action.id, ui5);
     return assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language });
+  }
+
+  /**
+   * The refusal of an id no frame has, with the ids of the screen closest to it (bench 2026-12-07: "No control" in 23
+   * of 90 Fiori runs, mostly a part of a row's id: "__clone19" for ":ColumnListItem-__clone19").
+   */
+  private async noControl(id: string, ui5: Frame[]): Promise<ActionError> {
+    const handles: { id: string; type: string }[] = [];
+    for (const f of ui5) handles.push(...viewHandles(await within(f.evaluate(ui5Look, { compact: true }).catch(() => ""), 8000, "")));
+    return noControl(id, closestFioriIds(handles, id));
   }
 
   /**
@@ -716,7 +737,7 @@ export class FioriDriver implements Driver {
     const how = action.how ?? (op === "scroll" && typeof action.to === "string" ? TO[action.to] : undefined);
     const req: ControlRequest = { handle: id, op, ...(value !== undefined ? { value } : {}), ...(how ? { how } : {}) };
     const hit = await this.control(req, ui5);
-    if (!hit) throw new ActionError(`No control "${id}" on this screen. Take the id from sap_look (the text after # in the compact view).`);
+    if (!hit) throw await this.noControl(id, ui5);
     const { frame: f, result: r } = hit;
     let said = "";
     const target = f.locator(`[${TARGET_ATTR}]`).first();

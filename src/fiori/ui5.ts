@@ -288,6 +288,23 @@ export function ui5Look(opts: Ui5LookOptions): string {
       });
       root = hits.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? hits[0];
     }
+    if (!root) {
+      // A tail of an id cut at "-", ":" or "." ("LineItem-__clone904"), a leading ":" left out, that names one control
+      // (one of those on screen). The same rule as ui5Control's and ui5RowOf's.
+      const t = h.replace(/^:+/, "");
+      const tailHits = t.length < 4 ? [] : allControls.filter((x) => {
+        const id = String(x.getId?.() ?? "");
+        return id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1)));
+      });
+      const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
+      root = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
+    }
+    // An object-page section by its title, as the SECTIONS line names it ("Messages"): the section is read whole.
+    if (!root) {
+      const want = norm(h).replace(/\s*\(selected\)$/, "");
+      const secs = allControls.filter((x) => isA(x, "sap.uxap.ObjectPageSection") && x.getVisible?.() !== false && norm(x.getTitle?.()) === want);
+      root = secs.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? secs[0] ?? null;
+    }
     const rd: Element | null = root?.getDomRef?.() ?? null;
     if (!rd) return "";
     doms = [rd, ...Array.from(rd.querySelectorAll("[data-sap-ui]"))];
@@ -1384,6 +1401,18 @@ export function ui5Control(a: ControlRequest): ControlResult {
       });
       const vis = hits.filter(shownNow);
       c = (vis.length ? vis : hits)[0];
+    }
+    if (!c) {
+      // A tail of an id cut at "-", ":" or "." ("LineItem-__clone904" for "...UI.v1.LineItem-__clone904"), a leading ":"
+      // left out, that names one control (one of those on screen): the same rule as ui5Look's and ui5RowOf's, so the
+      // control judged is the control acted on. A tail several controls end with ("__clone19") names none.
+      const t = h.replace(/^:+/, "");
+      const tailHits = t.length < 4 ? [] : all.filter((x) => {
+        const id = String(x.getId?.() ?? "");
+        return id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1)));
+      });
+      const tailShown = tailHits.filter(shownNow);
+      c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
     }
     if (!c && (a.op === "facts" || a.op === "select" || a.op === "click")) c = sectionByTitle(h);
   }
