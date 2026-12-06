@@ -50,3 +50,22 @@ describe("keyboard host", () => {
     expect(lib).toContain("elseif ($op -eq 'maximize') { $res = Op-Maximize $req }");
   });
 });
+
+describe("keyboard host: the wheel and the dropdown", () => {
+  test("a wheel with lines checks Windows' wheel setting (SPI_GETWHEELSCROLLLINES) before any notch", () => {
+    expect(lib).toContain("SystemParametersInfo(0x68, 0, ref v, 0)");
+    const wheel = lib.slice(lib.indexOf("elseif ($do -eq 'wheel')"), lib.indexOf("elseif ($do -eq 'combo')"));
+    expect(wheel).toContain("if ($null -ne $a['lines'])");
+    expect(wheel).toContain("throw ('WHEEL_LINES:");
+    expect(wheel.indexOf("throw ('WHEEL_LINES:")).toBeLessThan(wheel.indexOf("[SapScreen]::Wheel("));
+  });
+  test("a combo whose click did not bring the caret into the dropdown sends no key", () => {
+    const combo = lib.slice(lib.indexOf("elseif ($do -eq 'combo')"), lib.indexOf("else { throw \"UNKNOWN_ACTION"));
+    const check = combo.indexOf("throw ('NOT_DROPDOWN:");
+    expect(check).toBeGreaterThan(combo.indexOf("[SapScreen]::Click("));
+    expect(combo).toContain("[SapScreen]::CaretIn($top, [int]$a['left'], [int]$a['right'], $p[1], 16)");
+    // Before every key and the typed text.
+    expect(check).toBeLessThan(combo.indexOf("[SapScreen]::Key("));
+    expect(check).toBeLessThan(combo.indexOf("[SapScreen]::Type("));
+  });
+});

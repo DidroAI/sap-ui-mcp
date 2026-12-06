@@ -173,6 +173,9 @@ public static class SapScreen {
     }
     System.Threading.Thread.Sleep(40);
   }
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, ref uint value, uint ini);
+  /** Lines a notch of the mouse wheel scrolls (SPI_GETWHEELSCROLLLINES); 0xFFFFFFFF: a page. */
+  public static uint WheelLines() { uint v = 0; if (!SystemParametersInfo(0x68, 0, ref v, 0)) return 0; return v; }
   /** The mouse wheel at a point, n notches (negative: down). */
   public static void Wheel(int x, int y, int n) {
     SetCursorPos(x, y); System.Threading.Thread.Sleep(50);
@@ -574,13 +577,26 @@ function Op-Act($req) {
     [SapScreen]::Type([string]$a['value'])
   }
   elseif ($do -eq 'type') { [SapScreen]::Type([string]$a['value']) }
-  elseif ($do -eq 'wheel') { $p = Point $a; [SapScreen]::Wheel($p[0], $p[1], [int]$a['notches']) }
+  elseif ($do -eq 'wheel') {
+    $p = Point $a
+    # "lines": the rows a notch must scroll for the plan's rows to hold (a subscreen that scrolls on its own). Checked before any notch.
+    if ($null -ne $a['lines']) {
+      $l = [SapScreen]::WheelLines()
+      if ($l -ne [uint32][int]$a['lines']) { throw ('WHEEL_LINES: the mouse wheel of this Windows scrolls ' + $(if ($l -eq [uint32]::MaxValue) { 'a page' } else { "$l lines" }) + ' per notch, not ' + [int]$a['lines'] + ': where a field of this part of the screen would come is not known, so nothing was done. Set the wheel to ' + [int]$a['lines'] + ' lines (Windows mouse settings), or ask the user to fill it in SAP GUI') }
+    }
+    [SapScreen]::Wheel($p[0], $p[1], [int]$a['notches'])
+  }
   elseif ($do -eq 'combo') {
     # A dropdown in one go, with no other window brought forward between its keys (that closes an open list):
     # the click opens the list, then the entry by its text (type) or by its place (arrows: Home, Down n), Enter.
     $p = Point $a
     [SapScreen]::Click($p[0], $p[1], $false)
     Start-Sleep -Milliseconds 350
+    # "left", "right": the dropdown's edges. A dropdown that has the focus has a caret; none there, the click hit something
+    # else (a field: the text, Delete or Enter would go to it): no key is sent.
+    if ($null -ne $a['left'] -and $null -ne $a['right'] -and -not [SapScreen]::CaretIn($top, [int]$a['left'], [int]$a['right'], $p[1], 16)) {
+      throw ('NOT_DROPDOWN: the click did not put the cursor into the dropdown: nothing was chosen or typed (caret at ' + [SapScreen]::CaretPos($top) + '). Look at the screen (sap_look), then choose again')
+    }
     if ($a['how'] -eq 'clear') {
       # The blank entry: the dropdown's text selected and deleted.
       [SapScreen]::Key(0x24, $false, $false, $false)

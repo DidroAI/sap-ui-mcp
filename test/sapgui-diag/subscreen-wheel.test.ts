@@ -259,3 +259,43 @@ describe("a set at a row that is not sure: only where a click a row off changes 
     expect(planScreenScroll(w, "next", geo).steps.map((x) => x.do)).toEqual(["wheel"]);
   });
 });
+
+describe("the wheel's own checks", () => {
+  const colOf = (p: { steps: { do: string }[] }) => Math.floor(((p.steps[0] as unknown as { x: number }).x - AREA[0] - CELLS.x0) / CELLS.cw);
+  test("its notches carry the rows each must scroll (Windows' setting is checked by the host); a screen scroll's do not", () => {
+    const p = plan(0, { do: "set", id: "ADDR1_DATA-COUNTRY", value: "DE" });
+    for (const s of p.steps.filter((x) => x.do === "wheel")) expect(s).toMatchObject({ lines: WHEEL_ROWS });
+    expect(planScreenScroll(win(0), "next", geo).steps[0]).not.toHaveProperty("lines");
+  });
+  test("an element of another container in the same scroll area is not wheeled over (a nested subscreen's dropdown)", () => {
+    const free = colOf(plan(0, { do: "set", id: "ADDR1_DATA-CITY1", value: "X" }));
+    const nested = { ...el(0, { kind: "dropdown", name: "NESTED-DD", key: "", u: 30, col: free - 4, width: 8 }), path: [...PATH, "NESTED:SAPLX:0001"] } as DiagElement;
+    const w = { ...win(0), elements: [...win(0).elements, nested] } as DiagWindow;
+    const s = { ...scr(0), windows: [w] } as DiagScreen;
+    const a = { do: "set", id: "ADDR1_DATA-CITY1", value: "X" };
+    const col = colOf(planPlain(s, a, resolveTarget(s, a), geo));
+    expect(col < nested.col - 1 || col > nested.col + nested.width + 1).toBe(true);
+  });
+  test("nor an element drawn in its rows without its scroll area (a sibling subscreen)", () => {
+    const free = colOf(plan(0, { do: "set", id: "ADDR1_DATA-CITY1", value: "X" }));
+    const sib = { kind: "dropdown", name: "SIB-DD", text: "", key: "", row: 8, col: free - 2, width: 6, input: true, hidden: false, path: ["SIB:SAPLY:0002"], etype: 130 } as DiagElement;
+    const w = { ...win(0), elements: [...win(0).elements, sib] } as DiagWindow;
+    const s = { ...scr(0), windows: [w] } as DiagScreen;
+    const a = { do: "set", id: "ADDR1_DATA-CITY1", value: "X" };
+    const col = colOf(planPlain(s, a, resolveTarget(s, a), geo));
+    expect(col < sib.col - 1 || col > sib.col + sib.width + 1).toBe(true);
+  });
+  test("an area whose width is not known: no wheel", () => {
+    const w = { ...win(0), elements: win(0).elements.map((e) => (e.scroll ? { ...e, scroll: { ...e.scroll, right: e.scroll.left } } : e)) } as DiagWindow;
+    const city = w.elements.find((e) => e.name === "ADDR1_DATA-CITY1") as DiagElement;
+    expect(scrollerPlace(w, city, geo)).toBeUndefined();
+  });
+  test("a combo's step carries the dropdown's edges: the host sends no key unless the caret came there", () => {
+    const p = planCombo(scr(0), { do: "combo", id: "ADDR1_DATA-LANGU", key: "DE" }, geo);
+    const c = p.steps[2] as { x: number; left: number; right: number };
+    expect(c.left).toBeLessThan(c.x);
+    expect(c.right).toBeGreaterThan(c.x);
+    const blank = planCombo(scr(0), { do: "combo", id: "ADDR1_DATA-LANGU", key: "" }, geo);
+    expect(blank.steps.at(-1)).toHaveProperty("left");
+  });
+});

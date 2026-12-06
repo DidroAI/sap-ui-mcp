@@ -55,10 +55,17 @@ export type Step = (
    * button or a box) and, with `y`, is on that row (screen pixels). Else NOT_INPUT. Before typing at the end of a Tab chain.
    */
   | { do: "caret"; y?: number }
-  /** The mouse wheel over a point, `notches` times (negative: down): SAP GUI scrolls a screen taller than its window. */
-  | { do: "wheel"; x: number; y: number; notches: number }
-  /** A dropdown in one input: click (opens its list), type the entry's text, Enter. `index`: its place in the list. */
-  | { do: "combo"; x: number; y: number; value: string; index?: number; fcode?: boolean; how?: "arrows" | "clear" }
+  /**
+   * The mouse wheel over a point, `notches` times (negative: down): SAP GUI scrolls a screen taller than its window.
+   * `lines`: the rows a notch must scroll (Windows' wheel setting) for the plan's rows to hold: else WHEEL_LINES, nothing turned.
+   */
+  | { do: "wheel"; x: number; y: number; notches: number; lines?: number }
+  /**
+   * A dropdown in one input: click (opens its list), type the entry's text, Enter. `index`: its place in the list.
+   * `left`, `right`: the dropdown's edges in pixels: after the click the caret must be there (a dropdown that has the
+   * focus has one), else NOT_DROPDOWN and no key is sent (the text and Enter would go to the field the click hit).
+   */
+  | { do: "combo"; x: number; y: number; value: string; index?: number; fcode?: boolean; how?: "arrows" | "clear"; left?: number; right?: number }
   /** A Windows button by its accessible name or description, inside `within` (screen pixels): BM_CLICK, no mouse. */
   | { do: "press"; name: string; within?: Rect }
 ) & { settle?: number };
@@ -504,6 +511,10 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
   if (shownRow > lastClickRow(n.window) || shownRow < 0)
     throw new ActionError(`${n.id} is ${shownRow < 0 ? "above what SAP GUI's window shows of the screen" : "at the bottom edge of SAP GUI's window, under its scroll bars"}, where a click lands elsewhere: nothing was done.${edgeRemedy(n.window, shownRow, n.cell ? { table: n.cell.table, index: n.cell.row } : undefined, "choose")}`);
   const asked = clean(String(wanted));
+  // The dropdown's edges in pixels, a cell and a half of slack each side: the caret must come there after the click.
+  const half = Math.floor(g.cells.cw / 2);
+  const slack = Math.round(g.cells.cw * 1.5);
+  const edges = { left: g.at(n.window, at, e.col, 1)[0] - half - slack, right: g.at(n.window, at, e.col + Math.max(1, e.width) - 1, 1)[0] + half + slack };
   if (!asked) {
     if (!now) return { steps: [], note: `${n.id} is already blank`, answer: "no" };
     const [bx, by] = g.at(n.window, at, e.col, e.width);
@@ -514,7 +525,7 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
     };
     const fc = !!e.fcode;
     return {
-      steps: [...before, { do: "combo", x: bx, y: by, value: "", how: "clear", ...(fc ? { fcode: true } : {}), settle: 300 }],
+      steps: [...before, { do: "combo", x: bx, y: by, value: "", how: "clear", ...(fc ? { fcode: true } : {}), ...edges, settle: 300 }],
       note: `chose the blank entry in ${n.id}${fc ? "" : "; sent with the next Enter"}`,
       answer: fc ? "yes" : "maybe",
       ...(fc ? { confirm: (after: DiagScreen | undefined) => (after ? blank(after) : undefined) } : { later: blank }),
@@ -542,7 +553,7 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
   const sends = !!e.fcode;
   const index = entry && known ? known.indexOf(entry) : -1;
   return {
-    steps: [...before, { do: "combo", x, y, value: text, ...(index >= 0 ? { index: index + pick.offset } : {}), ...(pick.how === "arrows" && index >= 0 ? { how: "arrows" } : {}), ...(sends ? { fcode: true } : {}), settle: 300 }],
+    steps: [...before, { do: "combo", x, y, value: text, ...(index >= 0 ? { index: index + pick.offset } : {}), ...(pick.how === "arrows" && index >= 0 ? { how: "arrows" } : {}), ...(sends ? { fcode: true } : {}), ...edges, settle: 300 }],
     note: `chose ${entry ? entryText(entry) : `"${text}"`} in ${n.id}${sends ? "" : "; sent with the next Enter"}`,
     // Without a function code SAP gets the choice with the next step; a request now means the list did not open and the
     // Enter meant for it went to SAP with the screen (what was typed before went too).
@@ -950,7 +961,8 @@ export function scrollerPlace(w: DiagWindow, e: Placed, g: Geometry): { steps: S
   const sc = e.scroll;
   if (!sc) return undefined;
   const h = sc.bottom - sc.top;
-  if (h <= 0 || sc.rows <= h) return undefined;
+  // Its width not known: where the wheel turns is not known to be inside it.
+  if (h <= 0 || sc.rows <= h || sc.right <= sc.left) return undefined;
   // Its row with nothing scrolled, and the rows the wheel can scroll at most.
   const u = e.row + sc.by;
   if (u < sc.top || u >= sc.top + sc.rows) return undefined;
@@ -959,14 +971,15 @@ export function scrollerPlace(w: DiagWindow, e: Placed, g: Geometry): { steps: S
   const row = u - Math.min(down * WHEEL_ROWS, most);
   if (row < sc.top || row >= sc.bottom) return undefined;
   // The wheel over a column of the subscreen where none of its elements is, on any row: whatever SAP GUI shows there
-  // now, the wheel goes to the subscreen, never into a dropdown or a table of it.
-  const key = e.path.join(">");
-  const mine = w.elements.filter((o) => o.path.join(">") === key);
+  // now, the wheel goes to the subscreen, never into a dropdown or a table of it. Its elements are those of its scroll
+  // area, whatever their container (nested and sibling subscreens in it), and whatever else is drawn in its rows.
+  const inRows = (row: number, height = 1) => row < sc.bottom && row + Math.max(1, height) > sc.top;
+  const mine = w.elements.filter((o) => sameArea(o.scroll, sc) || (!o.hidden && inRows(o.row, o.height)));
   // A table there takes the wheel for its own rows: never over one.
-  const tables = w.tables.filter((t) => t.path.join(">") === key || t.scroll);
+  const tables = w.tables.filter((t) => sameArea(t.scroll, sc) || !!t.scroll || inRows(t.row, t.height));
   const busy = (c: number) => mine.some((o) => c >= o.col - 1 && c <= o.col + Math.max(1, o.width) + 1) || tables.some((t) => c >= t.col - 1 && c <= t.col + t.width + 1);
   let col = -1;
-  for (let c = (sc.right > sc.left ? sc.right : w.size.cols) - 3; c > sc.left; c--)
+  for (let c = sc.right - 3; c > sc.left; c--)
     if (!busy(c)) {
       col = c;
       break;
@@ -975,7 +988,7 @@ export function scrollerPlace(w: DiagWindow, e: Placed, g: Geometry): { steps: S
   const [x, y] = g.at(w, sc.top, col, 1);
   const up = Math.ceil(most / WHEEL_ROWS) + 1;
   const sure = !down || down * WHEEL_ROWS <= most - 2;
-  return { steps: [{ do: "wheel", x, y, notches: up, settle: 150 }, ...(down ? [{ do: "wheel" as const, x, y, notches: -down, settle: 200 }] : [])], row, down, sure };
+  return { steps: [{ do: "wheel", x, y, notches: up, lines: WHEEL_ROWS, settle: 150 }, ...(down ? [{ do: "wheel" as const, x, y, notches: -down, lines: WHEEL_ROWS, settle: 200 }] : [])], row, down, sure };
 }
 
 /**
