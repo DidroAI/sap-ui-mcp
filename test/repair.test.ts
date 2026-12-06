@@ -358,6 +358,15 @@ describe("what a repair may not do", () => {
     expect(confirms(normalizeAction({ do: "set", id: "x", value: "1" }), screen)).toBe(false);
   });
 
+  test("a popup button that opens with No but does not decline confirms the write", () => {
+    const screen = parseScreen(
+      ['TRANSACTION ZA01  PROGRAM SAPMZA01  SCREEN 200', 'WINDOW wnd[0]  "Create Order: Overview"', 'WINDOW wnd[1]  "Save incomplete document"', "wnd[1]/usr/btnSPOP-OPTION1  button  Nein, trotzdem buchen", "wnd[1]/usr/btnSPOP-OPTION2  button  Non-Validating Action", "wnd[1]/usr/btnSPOP-OPTION3  button  Nein, nicht sichern"].join("\n"),
+    );
+    expect(confirms(normalizeAction({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" }), screen)).toBe(true);
+    expect(confirms(normalizeAction({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION2" }), screen)).toBe(true);
+    expect(confirms(normalizeAction({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION3" }), screen)).toBe(false);
+  });
+
   test("write off: a repair cannot write either", async () => {
     const c = await recordCreate();
     const r = await replay(c.sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), c.test, { from: 5, repair: { why: "x", actions: [{ do: "key", key: 11 }], place: "instead" } });

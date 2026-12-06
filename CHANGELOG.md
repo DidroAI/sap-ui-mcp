@@ -134,10 +134,12 @@ change the tools or the view format.
   body, like a logon form. Before, it passed whole, so the server could
   read a password typed into Web GUI.
 - `SAP_WRITE=off`: "No" (and "Nein", "Non") counts as a safe answer only as
-  a popup button's whole label. In a longer text it is a prefix or a
-  number ("Non-Validating Action", "No Stock Transfer", "Doc. No. Ranges"),
-  and such a button could run with writes off on every surface. It is now
-  judged by its other words.
+  a popup button's whole label, with its key, or with a tail that only
+  declines ("No to All", "Nein, nicht sichern"). In a longer text it is a
+  prefix or a number ("Non-Validating Action", "Apply (Non-Validating)",
+  "Doc. No. Ranges"), and such a button could run with writes off on every
+  surface. It is now judged by its other words. A test repair reads popup
+  buttons the same way.
 - The test runner no longer retries a run that may have written. A test
   that sent an action that may write (Save, Post) and then failed, or that
   timed out while SAP was still working on an action, ran again with

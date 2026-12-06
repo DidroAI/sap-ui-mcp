@@ -184,7 +184,14 @@ describe("words: round 2 of the review of v0.6.1 (CW1)", () => {
 describe("words: safe", () => {
   test("No answers a popup only as the whole label: inside a text it is a prefix or a number", () => {
     for (const t of ["No", "Nein", "Non", "no.", "No (F8)", "N&o"]) expect([t, safeWord("EN", t)]).toEqual([t, "no"]);
-    for (const t of ["Non-Validating Action", "Apply (Non-Validating)", "No Stock Transfer", "Doc. No. Ranges", "Nein, trotzdem buchen", "No (Create Order)"]) expect([t, safeWord("EN", t)]).toEqual([t, undefined]);
+    // Each of these read "no" before the fix.
+    for (const t of ["Non-Validating Action", "Apply (Non-Validating)", "Doc. No. Ranges", "No. of Items", "Non-Stock Items", "No, thanks"]) expect([t, safeWord("EN", t)]).toEqual([t, undefined]);
+    // A commit or act word outweighs "No" either way; these guard a later change.
+    for (const t of ["No Stock Transfer", "Nein, trotzdem buchen", "No (Create Order)", "No, save"]) expect([t, safeWord("EN", t)]).toEqual([t, undefined]);
+  });
+  test("No that also says it discards, or carries a key with Ctrl, still declines", () => {
+    for (const t of ["Nein, nicht sichern", "No, do not save", "No guardar", "No grabar", "Non, ne pas enregistrer", "No to All", "No (Ctrl+F8)", "No (Shift+F2)", "No?", "No:", "Nein - nicht speichern"])
+      expect([t, safeWord("EN", t)]).toEqual([t, "no"]);
   });
   test("what moves around or only shows, in four languages", () => {
     const cases: [string, string, string][] = [

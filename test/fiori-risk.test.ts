@@ -46,6 +46,7 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["Remove", button("Remove"), "commit", "text says it writes"],
   ["Assign", button("Assign"), "commit", "button that is not known to be safe"],
   ["Cancel Order", button("Cancel Order"), "commit", "text says it writes"],
+  ["No inside a label (S/4 FPM_TEST_OVP)", button("Non-Validating Action"), "commit", "button that is not known to be safe"],
   ["Edit by its text only", button("Edit"), "commit", "button that is not known to be safe"],
   ["Sign Out", { type: "sap.m.StandardListItem", id: "__item7", text: "Sign Out", ...dialog("", "", "sap.m.Popover") }, "commit", "text says it writes"],
   ["Yes of a question that names no write", button("Yes", { ...dialog("Warning", "Do you want to continue?", "sap.m.MessageBox") }), "commit", "agrees to a dialog that is not known to be safe"],
@@ -54,6 +55,7 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["an icon whose handler deletes", { type: "sap.ui.core.Icon", id: "__icon5", text: "", icon: "sys-cancel", handlers: ["onDeleteRow"] }, "commit", "press handler that writes"],
   // known safe: the words of the shared table, and what only opens or moves
   ["Back", button("Back"), "navigate", "text says it does not write"],
+  ["No of a save question", button("No, do not save", { ...dialog("Save changes?", "", "sap.m.MessageBox") }), "navigate", "text says it does not write"],
   ["Close", button("Close", { buttonType: "Emphasized", ...dialog("Details") }), "navigate", "text says it does not write"],
   ["Refresh", button("Refresh"), "navigate", "text says it does not write"],
   ["Next", button("Next"), "navigate", "text says it does not write"],

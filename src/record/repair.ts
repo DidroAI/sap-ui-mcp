@@ -30,6 +30,7 @@
 import { z } from "zod";
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { okcodeKind } from "../core/guard.js";
+import { safeWord } from "../core/words.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { captureValue } from "./checks.js";
 import { type Capture, fill, parametriseStep, type SapTest, type Step } from "./format.js";
@@ -126,8 +127,15 @@ export function valueKnown(value: string, test: SapTest, vars: Record<string, st
 }
 
 const isPopup = (window: string) => /^wnd\[[1-9]\d*\]/.test(window);
-/** Cancel, No, Back, the x of a popup: answers that decline. They complete nothing. */
-const declines = (id: string, label: string) => /\/btn\[(12|3|15)\]$|\/close$|CANCEL|OPTION_CAN/i.test(id) || /^(cancel|no|back|exit|abbrechen|nein|zur(ü|ue)ck|beenden)\b/i.test(label.trim());
+/**
+ * Cancel, No, Back, the x of a popup: answers that decline. They complete nothing. A label declines only when
+ * it opens with such a word and the shared word table also reads it so: "Nein, trotzdem buchen" and
+ * "Non-Validating Action" open with "no" but confirm.
+ */
+const DECLINES = ["no", "cancel", "back", "exit"];
+const declines = (id: string, label: string) =>
+  /\/btn\[(12|3|15)\]$|\/close$|CANCEL|OPTION_CAN/i.test(id) ||
+  (/^(cancel|no|back|exit|abbrechen|nein|zur(ü|ue)ck|beenden)\b/i.test(label.trim()) && DECLINES.includes(safeWord("EN", label) ?? ""));
 
 /**
  * The write SAP is in the middle of, if any: right after a step that writes
