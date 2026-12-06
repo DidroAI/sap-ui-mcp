@@ -243,6 +243,29 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     expect(r.ms).toBeLessThan(1500);
   });
 
+  test("a key whose request this session does not count as Web GUI's is never answered with \"Nothing was sent\" (a Web Dynpro frame, live 2026-12-06)", async () => {
+    // A Web Dynpro app in the launchpad draws with Lightspeed too ([lsdata]): taken for Web GUI, its frame's round
+    // trips are not Web GUI's, and the answer said nothing was sent while Enter had reached SAP.
+    await page?.context().close();
+    page = await (await browser.newContext()).newPage();
+    await page.route("**/*", async (r) => {
+      if (r.request().method() === "POST") return r.fulfill({ contentType: "text/plain", body: "ok" });
+      if (r.request().url().includes("/webdynpro/")) return r.fulfill({ contentType: "text/html", body: PAGE });
+      return r.fulfill({ contentType: "text/html", body: '<!doctype html><html><body><iframe src="/sap/bc/webdynpro/sap/zsynthetic"></iframe></body></html>' });
+    });
+    await page.goto("http://sap.test/sap/bc/ui2/flp");
+    const wda = page.frames().find((f) => f.url().includes("/webdynpro/")) as Frame;
+    await wda.waitForSelector("#cuaheader");
+    await wda.evaluate(() =>
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "F2") void fetch("/sap/bc/webdynpro/sap/zsynthetic", { method: "POST", body: "event" });
+      }),
+    );
+    const r = await act(new WebGuiSession(wda), { do: "key", key: 2 });
+    expect(r).not.toContain("Nothing was sent");
+    expect(r).not.toContain("The screen is as it was");
+  }, 20_000);
+
   test("a key whose request leaves a moment later is waited for, with SAP's part measured", async () => {
     await open();
     const r = await timed(() => act(session, { do: "key", key: 0 }));

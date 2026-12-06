@@ -613,6 +613,8 @@ export interface KeyContext extends RuleContext {
   alsoDefaults?: ControlFacts[] | undefined;
   /** UI5 frames of the page that did not answer: what a key lands on there is not known. */
   unanswered?: number | undefined;
+  /** The focus is in a frame this server does not read (a Web Dynpro app in the launchpad): only Tab and Shift+Tab are known to stay in the page. */
+  unreadFocus?: boolean | undefined;
 }
 
 const SEARCH_VERBS = new Set(["search", "filter", "find", "query", "lookup", "suggest"]);
@@ -685,6 +687,11 @@ export function assessAction(action: Action, facts: ControlFacts | undefined, ct
     const focused = [ctx.focused, ...(ctx.alsoFocused ?? [])];
     if ((k.name === "enter" || k.name === "space" || k.name === "delete" || k.name === "backspace") && ctx.unanswered)
       return { risk: "commit", reason: `key ${k.press}: a frame of the page did not answer, so what the key lands on is not known (try again when the page is idle)` };
+    // In a frame this server does not read (a Web Dynpro app), every key but Tab and Shift+Tab may reach SAP: Enter and
+    // Space press what has the focus, F-keys and Escape run the app's functions (Escape its dialog's Close), the arrows
+    // choose in a dropdown or a radio group with a round trip (live 2026-12-06: Enter and F8 in a freight order did).
+    if (ctx.unreadFocus && k.name !== "tab" && k.name !== "shift+tab")
+      return { risk: "commit", reason: `key ${k.press}: the focus is in a frame this server does not read (a Web Dynpro app), so what the key lands on is not known` };
     if (k.name === "delete" || k.name === "backspace") {
       const f = ctx.focused;
       if (f && focused.every((x) => !!x && fieldType(x) && !isButton(x))) return { risk: "navigate", reason: `key ${k.press} in ${label(f)}` };

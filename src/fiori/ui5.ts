@@ -525,6 +525,27 @@ export function ui5Look(opts: Ui5LookOptions): string {
           lines.push(`${opts.compact ? "ShellBarButton #" : "sap.ushell.ShellBarButton id="}shellbar:${/-stable-dom-ref$/.test(name) ? tip.toLowerCase().replace(/[^a-z0-9]+/g, "-") : name}${opts.compact ? ` "${tip}"` : ` text="${tip}"`}`);
         }
       }
+      // A Web Dynpro app in the launchpad runs in an iframe without UI5: nothing in it is read or acted on. Said
+      // in one line, so the screen is not taken for an empty one (audit 2026-12-04: the MDG inbox showed nothing).
+      if (/IframeApplicationContainer$/.test(t)) {
+        let url = "";
+        try {
+          url = String(c.getProperty?.("currentAppUrl") ?? c.getProperty?.("url") ?? el.querySelector("iframe")?.getAttribute("sap-orig-src") ?? el.querySelector("iframe")?.getAttribute("src") ?? "");
+        } catch {
+          url = "";
+        }
+        let kind = "";
+        try {
+          kind = String(c.getProperty?.("applicationType") ?? "");
+        } catch {
+          kind = "";
+        }
+        if (kind === "WDA" || /\/sap\/bc\/webdynpro\//i.test(url)) {
+          const app = /\/webdynpro\/(?:[^/?]+\/)?([^/?]+)/i.exec(url)?.[1] ?? "";
+          lines.push(`FRAME Web Dynpro app${app ? ` ${app}` : ""}: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.`);
+          return;
+        }
+      }
       // depth: the nearest emitted ancestor
       let depth = 0;
       for (let p = el.parentElement; p; p = p.parentElement) {
