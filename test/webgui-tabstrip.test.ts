@@ -63,6 +63,7 @@ const PAGE = `<!doctype html><html lang="en"><body>
 </div>
 <label id="LK" lsdata="{1:'FK',3:'Customer\\x20account',19:${sid("wnd[0]/usr/lblDD_KUNNR-LOW", "GuiLabel")}}">Customer account</label>
 <input id="FK" value="" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtDD_KUNNR-LOW", "GuiCTextField")}}">
+<span id="C1" class="lsCheckBox" lsdata="{4:'Open\\x20items',9:${sid("wnd[0]/usr/chkZSEL-OPEN", "GuiCheckBox")}}">Open items</span>
 <span id="R1" class="lsRadioButton" onclick="window.radio='R1'" lsdata="{4:'Detailed\\x20list',9:${sid("wnd[0]/usr/radZSEL-DETAIL", "GuiRadioButton")}}">Detailed list</span>
 <div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT01'}"></div>
 </body></html>`;
@@ -134,6 +135,7 @@ describe.skipIf(!exe)("a tab strip in the page", () => {
       );
     expect(await msg(webguiActInFrame(f, { do: "set", id: "tabpT\\02", value: "x" }))).toContain('Use {"do":"select","id":"tabpT\\02"}.');
     expect(await msg(webguiActInFrame(f, { do: "check", id: "btn[3]" }))).toContain('use {"do":"press","id":"btn[3]"}.');
+    expect(await msg(webguiActInFrame(f, { do: "click", id: "chkZSEL-OPEN" }))).toContain('use {"do":"check","id":"chkZSEL-OPEN","value":true}.');
   });
 
   test("set with true on a radio button chooses it, as check and select do (judged as either: it writes nothing)", async () => {

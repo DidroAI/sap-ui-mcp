@@ -886,7 +886,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         if (at) return `${await run(session, { do: "select", id: cell[1], row: at.first + Number(cell[2]) })} (the click on its cell ${c.sid})`;
       }
       // Web GUI takes "press" for a button (docs/reference/actions.md); "click" only on an HTML viewer's element.
-      throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: use "press" for a button, "select" for a tab, a radio button or a menu entry.` : `unknown action ${a.do}`);
+      throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, a radio button or a menu entry'}.` : `unknown action ${a.do}`);
   }
 }
 
