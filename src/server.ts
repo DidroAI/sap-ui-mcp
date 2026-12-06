@@ -989,7 +989,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const r = withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
     const child = openedFrom.get(source.id);
     openedFrom.delete(source.id);
-    return steps && child && !r.isError ? thenActions(source.id, child, transaction, r, steps, whole, call) : r;
+    if (!steps || r.isError) return r;
+    if (child) return thenActions(source.id, child, transaction, r, steps, whole, call);
+    // No new session was found to run them in: said, never dropped without a word.
+    return { ...r, content: [...r.content, { type: "text", text: "The actions did not run: the new session was not found. Run them with its id from sap_sessions." }] };
   }
 
   /**
@@ -1279,6 +1282,28 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /**
+   * What a batch is refused for without a screen: a step that does not parse (thrown), a command or list the
+   * policy refuses, a "/o". Checked before anything runs, also before newSession opens the session.
+   */
+  async function batchRefusal(ref: string | undefined, input: unknown): Promise<string | undefined> {
+    const steps = parseBatch(input);
+    const total = Array.isArray(input) ? input.length : steps.length;
+    for (const [i, s] of steps.entries()) {
+      // A read step is no action: nothing to refuse, and it never reaches the guard.
+      if (s.read) continue;
+      const no =
+        commandFieldRefusal(s.action) ??
+        listRefusal(policy, s.action) ??
+        (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
+      if (no) {
+        await refusedBefore(ref, s.action, no);
+        return `Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`;
+      }
+    }
+    return undefined;
+  }
+
+  /**
    * Several actions in one call (batch.ts). Each is judged by the guard when
    * its turn comes, on the screen as it is then, and recorded as its own
    * step. The batch holds the session for all of them: no other call runs
@@ -1293,18 +1318,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const total = Array.isArray(input) ? input.length : steps.length;
     if (!steps.length) return current(ref, total ? "No action to run: this is the screen." : 'No actions sent ("actions" is empty): this is the screen.');
     // What can be refused without a screen is refused before anything runs.
-    for (const [i, s] of steps.entries()) {
-      // A read step is no action: nothing to refuse, and it never reaches the guard.
-      if (s.read) continue;
-      const no =
-        commandFieldRefusal(s.action) ??
-        listRefusal(policy, s.action) ??
-        (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
-      if (no) {
-        await refusedBefore(ref, s.action, no);
-        return fail(`Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`);
-      }
-    }
+    const no = await batchRefusal(ref, input);
+    if (no) return fail(no);
     const rest = (from: number) => (from > total ? "" : from === total ? ` Action ${total} did not run.` : ` Actions ${from} to ${total} did not run.`);
     const at = await laneOf(ref);
     return queue.run(at, `${total} actions`, async (turn): Promise<CallToolResult> => {
@@ -1552,6 +1567,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             return fail(`${others.length ? others.map((k) => `"${k}"`).join(", ") : '"actions"'} beside newSession: put the actions in "actions", e.g. {"newSession":"${input.newSession}","actions":[{"do":"set","id":"<field>","value":"..."},{"do":"key","key":"Enter"}]}; they run in the new session. Nothing ran.`);
           // A plain look adds nothing: the answer shows the new session's screen.
           const steps = Array.isArray(actions) ? actions.filter((x) => !(x && typeof x === "object" && Object.keys(x).every((k) => k === "do") && (x as { do?: unknown }).do === "look")) : [];
+          // The batch's refusals come before the session opens: refused, nothing ran and no session was opened.
+          const no = steps.length ? await batchRefusal(raw, steps) : undefined;
+          if (no) return fail(`${no.replace(/\nNothing ran\.$/, "")}\nNothing ran: no session was opened.`);
           return openRequestedSession(raw, input.newSession.toUpperCase(), steps.length ? steps : undefined, full === true, extra);
         }
         return act(raw, input, actions, action, full, extra);

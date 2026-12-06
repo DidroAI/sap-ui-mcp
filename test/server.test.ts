@@ -944,6 +944,45 @@ describe("parallel sessions", () => {
     }
   });
 
+  test("newSession with a step the batch refuses: refused before the session opens, nothing ran", async () => {
+    const { surface, call } = await setup();
+    let opened = 0;
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      opened++;
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (_, s) => { s.info.transaction = "VA03"; } });
+      return { id: "child", verified: true };
+    } });
+    const r = await call("sap_act", { session: "source", newSession: "VA03", actions: [{ do: "okcode", value: "/oVA02" }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain('Refused: action 1 of 1: "/oVA02" opens a new session');
+    expect(r.text).toContain("Nothing ran: no session was opened.");
+    const bad = await call("sap_act", { session: "source", newSession: "VA03", actions: [{ do: "set", id: "x", value: "1" }, { do: "fly" }] });
+    expect(bad.error).toBe(true);
+    expect(bad.text).toContain("Action 2 of 2:");
+    expect(opened).toBe(0);
+    expect(surface.acts()).toEqual([]);
+  });
+
+  test("newSession with actions on SAP GUI when no new mode is found: an error, the actions did not run", async () => {
+    const source = "sapgui:/app/con[0]/ses[0]";
+    const surface = new FakeSurface("sapgui");
+    surface.add({ id: source, transaction: "SMEN" }, { view: "menu" });
+    const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "off" }), structured: true, pollMs: 1 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = (await client.callTool({ name: "sap_act", arguments: { session: source, newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] } })) as { isError?: boolean; content: { text?: string }[] };
+      const all = result.content.map((c) => c.text ?? "").join("\n");
+      expect(result.isError).toBe(true);
+      expect(all).toContain("Could not verify a new session");
+      expect(surface.acts()).toEqual([{ do: "okcode", value: "/oMMBE" }]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   test("newSession with a plain look opens the session only; another key beside it gives the form to send", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {

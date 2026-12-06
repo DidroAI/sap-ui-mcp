@@ -374,7 +374,9 @@ change the tools or the view format.
   On an action, only ids that differ by at most half their name are named.
 - `sap_act` with `newSession` and `actions`: the actions run in the new
   session once it is open, guarded as any batch. The call was refused, and
-  the agent opened the session and acted in two calls.
+  the agent opened the session and acted in two calls. A step the batch
+  refuses (a `/o`, a command or list the policy refuses, a step that does
+  not parse) is refused before the session opens.
 - Web GUI: `select` on a tab strip (`tabsTABSPR1`) with a tab's id or title
   as `value` selects that tab, judged as that tab. Without one it is refused
   with the strip's tabs; it answered "selected" and nothing changed. `press`
