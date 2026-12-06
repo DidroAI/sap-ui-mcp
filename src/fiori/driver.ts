@@ -19,6 +19,7 @@ import { screenshotTab, within } from "../browser/tab.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { startGuiTcodes } from "../core/guard.js";
+import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
@@ -26,6 +27,8 @@ import { assessAction, closestFioriIds, intentOf, keyOf, noControl, viewHandles 
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
+/** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
+const GRID_SHORT = /^NOTE rows \d+-\d+: the table shows rows (\d+)-(-?\d+)(?: of (\d+))?;/m;
 export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
 /** Actions only SAP GUI screens have: they go to the Web GUI frame. */
 const WEBGUI_ONLY = new Set(["okcode", "tree", "grid", "toolbar"]);
@@ -164,8 +167,11 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
   if (typeof c.getRows === "function") {
     const first: number = c.getFirstVisibleRow?.() ?? 0;
     const rows: U[] = c.getRows();
-    const r = rows[a.row - first];
-    if (!r || !r.getBindingContext?.()) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first` };
+    // By the row's own index, as the view numbers it: a row fixed at the bottom (a total row) is drawn after the
+    // others with an index of its own.
+    const byIndex = rows.find((x: U) => !!x.getBindingContext?.() && typeof x.getIndex === "function" && x.getIndex() === a.row);
+    const r = byIndex ?? (rows.some((x: U) => typeof x.getIndex === "function") ? undefined : rows[a.row - first]);
+    if (!r || !r.getBindingContext?.()) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
     return { id: r.getId() };
   }
   return { why: `${h} is not a table or a list` };
@@ -464,9 +470,11 @@ export class FioriDriver implements Driver {
       .join("  ");
     const parts: string[] = [head];
     for (const f of ui5) {
-      const r = await f
+      let r = await f
         .evaluate(ui5Look, { compact: options.compact, ...(options.id ? { id: options.id } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) })
         .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`);
+      // Rows of a grid table it does not draw: scrolled to and read, as on the other surfaces.
+      if (options.id && options.rows && GRID_SHORT.test(r)) r = await this.gridRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
       if (r) parts.push(r);
     }
     // The home page while the address names an app that has not opened: the header names the page shown.
@@ -506,6 +514,68 @@ export class FioriDriver implements Driver {
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
     return parts.join("\n");
+  }
+
+  /**
+   * The rows of a grid table (sap.ui.table: it draws only the rows on screen) from `rows.from` to `rows.to`, ROW_CAP
+   * at most: the table is scrolled to each part, read, and scrolled back to where it was. `first`: the read of the rows
+   * on screen, with its NOTE that the others are not drawn.
+   */
+  private async gridRows(f: Frame, options: LookOptions & { id: string; rows: { from: number; to: number } }, first: string): Promise<string> {
+    const shows = GRID_SHORT.exec(first);
+    const was = Number(shows?.[1] ?? 0);
+    const total = shows?.[3] !== undefined ? Number(shows[3]) : undefined;
+    const from = options.rows.from;
+    const capped = Math.min(options.rows.to, from + ROW_CAP - 1);
+    const to = total !== undefined ? Math.min(capped, total - 1) : capped;
+    const rows = new Map<number, string>();
+    const extra: string[] = [];
+    let page = "";
+    let headLine = "";
+    const take = (text: string) => {
+      for (const l of text.split("\n")) {
+        const m = /^ {2}row (\d+) #/.exec(l);
+        if (m) rows.set(Number(m[1]), l);
+        else if (/^ {2}(total #|row \d+ \(fixed at the bottom\))/.test(l)) {
+          if (!extra.includes(l)) extra.push(l);
+        } else if (l.startsWith("PAGE ")) page ||= l;
+        else if (l && !l.startsWith(" ") && !l.startsWith("NOTE ")) headLine = l;
+      }
+    };
+    take(first);
+    const req = (how: number): ControlRequest => ({ handle: options.id, op: "scroll", how: String(how) });
+    let moved = false;
+    try {
+      for (let k = 0; k < 40; k++) {
+        let miss = -1;
+        for (let n = from; n <= to; n++)
+          if (!rows.has(n)) {
+            miss = n;
+            break;
+          }
+        if (miss < 0) break;
+        const r = await f.evaluate(ui5Control, req(miss)).catch((): null => null);
+        if (r?.status !== "DONE") break;
+        moved = true;
+        await this.idle(5000);
+        const before = rows.size;
+        take(await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: miss, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => ""));
+        if (rows.size === before) break;
+      }
+    } finally {
+      if (moved) {
+        await f.evaluate(ui5Control, req(was)).catch(() => null);
+        await this.idle(5000);
+      }
+    }
+    const got = [...rows.keys()].filter((n) => n >= from && n <= to).sort((a, b) => a - b);
+    if (!got.length) return first;
+    const lost = to - from + 1 - got.length;
+    const notes: string[] = [];
+    if (lost > 0) notes.push(`NOTE ${lost} of rows ${from}-${to} could not be read: the table did not draw them.`);
+    if (options.rows.to > to && to === capped) notes.push(`NOTE ${ROW_CAP} rows at most per read: {"id":"${options.id}","rows":"${to + 1}-${Math.min(options.rows.to, to + ROW_CAP)}"} reads on.`);
+    const headNow = headLine.replace(/, \d+ drawn/, "").replace(/; rows \d+-\d+ here\)$/, ")").replace(/\)$/, `; rows ${got[0]}-${got[got.length - 1]} here)`);
+    return [page, ...notes, headNow, ...got.map((n) => rows.get(n) as string), ...extra].filter(Boolean).join("\n");
   }
 
   /** The draft the page on screen is, if it is one (see ui5Draft); null when it is not or the page does not say. */
@@ -734,7 +804,8 @@ export class FioriDriver implements Driver {
     const value = op === "combo" || (op === "select" && action.value == null) ? (action.key ?? action.value) : action.value;
     // "to" is the shared word for where a scroll goes (SAP GUI, Web GUI); here it means the same as "how".
     const TO: Record<string, string> = { next: "down", prev: "up", first: "top", last: "bottom" };
-    const how = action.how ?? (op === "scroll" && typeof action.to === "string" ? TO[action.to] : undefined);
+    // A number: the row to scroll to (a table's), from 0.
+    const how = action.how ?? (op === "scroll" && typeof action.to === "string" ? (TO[action.to] ?? (/^\d+$/.test(action.to) ? action.to : undefined)) : op === "scroll" && typeof action.to === "number" ? String(action.to) : undefined);
     const req: ControlRequest = { handle: id, op, ...(value !== undefined ? { value } : {}), ...(how ? { how } : {}) };
     const hit = await this.control(req, ui5);
     if (!hit) throw await this.noControl(id, ui5);

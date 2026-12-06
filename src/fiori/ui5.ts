@@ -854,30 +854,54 @@ export function ui5Look(opts: Ui5LookOptions): string {
     // The rows the page holds: every loaded item of a list or responsive table; the rows a grid table draws.
     type R = { n: number; c: C };
     let held: R[] = [];
+    /** A grid table's rows fixed at its bottom (an analytical table's total row): they are not rows of the range. */
+    let bottom: R[] = [];
     if (typeof t.getItems === "function") held = (t.getItems() as C[]).filter((x) => !isA(x, "sap.m.GroupHeaderListItem")).map((c, n) => ({ n, c }));
-    else held = (t.getRows() as C[]).filter((r) => !!r.getBindingContext?.()).map((c) => ({ n: Number(c.getIndex?.() ?? 0), c }));
+    else {
+      const drawn = (t.getRows() as C[]).filter((r) => !!r.getBindingContext?.()).map((c) => ({ n: Number(c.getIndex?.() ?? 0), c }));
+      let fixed = 0;
+      try {
+        const mode = t.getRowMode?.();
+        fixed = Number((typeof mode === "object" && mode?.getFixedBottomRowCount?.()) || t.getFixedBottomRowCount?.() || 0);
+      } catch {
+        fixed = 0;
+      }
+      const isBottom = (r: R, i: number) => {
+        if (i >= drawn.length - fixed) return true;
+        if (r.c.isTotalSummary?.() === true) return true;
+        // Live 2026-12-06 (REP-06): an analytical table's total row is drawn last with the last index, after a gap.
+        const prev = drawn[i - 1];
+        return i === drawn.length - 1 && i > 0 && total != null && r.n === total - 1 && !!prev && r.n > prev.n + 1;
+      };
+      for (const [i, r] of drawn.entries()) (isBottom(r, i) ? bottom : held).push(r);
+    }
+    /** The total row of an analytical table is counted in its binding's length. */
+    const sums = grid && bottom.some((r) => isA(t, "sap.ui.table.AnalyticalTable") || r.c.isTotalSummary?.() === true || (total != null && r.n === total - 1 && held.every((x) => x.n < r.n - 1)));
+    const rowsTotal = total != null && sums ? total - bottom.length : total;
     const from = opts.rows?.from ?? 0;
     const to = opts.rows?.to ?? from + 49;
     const inRange = held.filter((r) => r.n >= from && r.n <= to);
     const first = held[0]?.n ?? 0;
     const last = held.length ? (held[held.length - 1]?.n ?? 0) : -1;
-    if (opts.rows && (to > last || from < first)) {
-      const more = total != null && total > last + 1;
-      if (grid) notes.push(`NOTE rows ${from}-${to}: the table shows rows ${first}-${last}${total != null ? ` of ${total}` : ""}; only the rows on screen can be read. Scroll the table there ({"do":"scroll","id":"${handleOf(t.getId())}","how":"down"}), then read again.`);
+    if (opts.rows && (to > last || from < first) && !(rowsTotal != null && from >= first && last >= Math.min(to, rowsTotal - 1))) {
+      const more = rowsTotal != null && rowsTotal > last + 1;
+      if (grid) notes.push(`NOTE rows ${from}-${to}: the table shows rows ${first}-${last}${rowsTotal != null ? ` of ${rowsTotal}` : ""}; only the rows on screen can be read. Scroll the table there ({"do":"scroll","id":"${handleOf(t.getId())}","to":${Math.min(from, Math.max(0, (rowsTotal ?? from + 1) - 1))}}), then read again.`);
       else
         notes.push(
-          `NOTE rows ${from}-${to}: the page has loaded rows 0-${last}${total != null ? ` of ${total}` : ""}${more ? `; to load more, scroll to the end of the list ({"do":"scroll","id":"${handleOf(t.getId())}","how":"bottom"}) or press its "More" button, then read again` : ""}.`,
+          `NOTE rows ${from}-${to}: the page has loaded rows 0-${last}${rowsTotal != null ? ` of ${rowsTotal}` : ""}${more ? `; to load more, scroll to the end of the list ({"do":"scroll","id":"${handleOf(t.getId())}","how":"bottom"}) or press its "More" button, then read again` : ""}.`,
         );
     }
-    const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${total != null ? `${total} rows, ` : ""}${held.length} loaded${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
+    const count = rowsTotal != null ? `${rowsTotal} rows${sums ? " and a total row" : ""}, ` : "";
+    const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${count}${held.length} ${grid ? "drawn" : "loaded"}${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
     const out = [...notes, head];
-    for (const r of inRange) {
+    const line = (r: R) => {
       const cells = rowCells(r.c);
       const dom: Element | null = r.c.getDomRef?.() ?? null;
-      const txt = cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
-      out.push(`  row ${r.n} #${handleOf(r.c.getId())}: ${txt}`);
-    }
+      return cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
+    };
+    for (const r of inRange) out.push(`  row ${r.n} #${handleOf(r.c.getId())}: ${line(r)}`);
     if (!inRange.length) out.push("  (no row of these is loaded)");
+    for (const r of bottom) out.push(sums ? `  total #${handleOf(r.c.getId())}: ${line(r)}` : `  row ${r.n} (fixed at the bottom) #${handleOf(r.c.getId())}: ${line(r)}`);
     const title = norm(document.title);
     return `PAGE ${title}\n${out.join("\n")}`;
   };
@@ -1448,6 +1472,25 @@ export function ui5Control(a: ControlRequest): ControlResult {
     let target: Element | null = null;
     if (h) {
       if (!c) return { status: "NOTFOUND", note: h };
+      // To a row, by its number (from 0): a grid table shows it first; a list or responsive table brings it into view.
+      if (/^\d+$/.test(how)) {
+        const n = Number(how);
+        let t: C = c;
+        for (let i = 0; i < 3 && t && !t.getItems && !t.getRows; i++) t = t.getTable?.() ?? t._oTable;
+        if (t && typeof t.setFirstVisibleRow === "function") {
+          const total = t.getBinding?.("rows")?.getLength?.();
+          t.setFirstVisibleRow(total != null ? Math.max(0, Math.min(n, total - 1)) : n);
+          const first = Number(t.getFirstVisibleRow?.() ?? n);
+          return { status: "DONE", note: `scrolled ${name(t)} ${t.getId()} to row ${n}: row ${first} is the first shown${total != null ? ` of ${total}` : ""}` };
+        }
+        if (t && typeof t.getItems === "function") {
+          const items: C[] = t.getItems().filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem"));
+          const it = items[n];
+          if (!it) return { status: "NOITEM", note: `${t.getId()} has ${items.length} rows loaded; row ${n} is not among them (scroll to the end of the list, "how":"bottom", to load more)` };
+          it.getDomRef?.()?.scrollIntoView?.({ block: "center" });
+          return { status: "DONE", note: `scrolled to row ${n} of ${t.getId()}` };
+        }
+      }
       const d: Element | null = c.getDomRef?.() ?? null;
       if (!d) return { status: "NODOM", note: `${name(c)} ${c.getId()} is not on screen` };
       if (how === "to" || how === "show") {

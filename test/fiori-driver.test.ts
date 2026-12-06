@@ -338,7 +338,7 @@ describe("fiori: what SAP GUI actions mean in a Fiori tab", () => {
     try {
       expect(ui5RowOf({ handle: "list", row: 1 })).toEqual({ id: "app--list-item1" });
       expect(ui5RowOf({ handle: "#grid", row: 11 })).toEqual({ id: "app--grid-rows-row1" });
-      expect(ui5RowOf({ handle: "grid", row: 3 })).toEqual({ why: "row 3 of grid is not on screen (rows 10 to 12 are): scroll to it first" });
+      expect(ui5RowOf({ handle: "grid", row: 3 })).toEqual({ why: 'row 3 of grid is not on screen (rows 10 to 12 are): scroll to it first ({"do":"scroll","id":"grid","to":3})' });
       expect(ui5RowOf({ handle: "smart", row: 0 })).toEqual({ id: "app--list-item0" });
       expect(ui5RowOf({ handle: "list", row: 5 })).toEqual({ why: "list has 2 rows loaded; row 5 is not among them" });
       expect(ui5RowOf({ handle: "text", row: 0 })).toEqual({ why: "text is not a table or a list" });

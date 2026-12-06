@@ -152,6 +152,9 @@ describe("SDK", () => {
     expect({ titles: loaded.titles, total: loaded.total, rows: loaded.rows.map((r) => r.cells) }).toEqual({ titles: ["Item", "Amount (EUR)"], total: undefined, rows: [["10", "5,00"], ["20", ""]] });
     const stale = parseGrid("Table #table columns: Item | Status (12 rows, 12 loaded) (STALE: the filters changed after these rows were read; press Go to read them again)", "table");
     expect({ titles: stale.titles, total: stale.total }).toEqual({ titles: ["Item", "Status"], total: 12 });
+    // A grid table with a total row (bench 2026-12-07): its count, then what it draws; the total row is no row.
+    const grid = parseGrid(["AnalyticalTable #items columns: Entry | Amount (30 rows and a total row, 12 drawn; rows 0-0 here)", "  row 0 #items-rows-row0: 94 | 1.00 USD", "  total #items-rows-row12:  | 9.00 USD"].join("\n"), "items");
+    expect({ titles: grid.titles, total: grid.total, rows: grid.rows.map((r) => r.cells) }).toEqual({ titles: ["Entry", "Amount"], total: 30, rows: [["94", "1.00 USD"]] });
   });
 
   test("REG-sdk-1: the SAP GUI and Web GUI formats read as before", () => {
