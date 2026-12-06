@@ -132,6 +132,16 @@ An export reads the value from `SAP_VAR_<NAME>` (`/password:` for VBS)
 and stops when it is not given. Cloud ALM and Gherkin write that it must
 be given.
 
+Through the [Chrome extension](chrome.md), a request that
+carries a password never reaches the server. The step that sent it is kept
+as one done by hand, `[not replayable: a step whose content was kept
+back]`: a replay stops there. Do that step yourself, then go on from the
+next one (`sap_replay` with `from`).
+
+A cell in a list (such as a function module's test screen) has no label:
+the texts left of it on its row name it, so a cell on a `PASSWORD` row is
+one too. A step done by hand is in the ledger as `by hand`.
+
 Other typed values are written as typed, as in any recording.
 
 ## The guard
@@ -162,3 +172,17 @@ Checked live on 2026-12-06, in a browser the server attached to
 keyboard and mouse (the order typed, or left as SAP filled it in), a tab,
 Back; F4 and Escape; a checkbox; replayed with `SAP_WRITE=off`, all steps
 passed.
+
+## See all your recordings
+
+```sh
+sap-ui-automation library --open
+```
+
+writes one page that lists every recording and workflow in
+`SAP_RECORD_DIR`: whether a person or an agent did the steps, when, on
+which system and transaction, its steps, whether it writes, and its last
+replay. Either one can start a recording. Each entry
+links to its trace page and gives its replay and export commands. The page
+is local and goes to your state folder, not into the recordings folder:
+[library](../reference/cli.md#library).

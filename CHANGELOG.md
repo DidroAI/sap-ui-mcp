@@ -21,6 +21,24 @@ change the tools or the view format.
 
 ### Added
 
+- `sap-ui-automation library [--open] [--dir <folder>]`: one local HTML
+  page that lists the recordings and workflows in `SAP_RECORD_DIR`. For
+  each: whether a person or an agent did the steps (unknown for older
+  files and for workflows), when, system, client and transactions, steps,
+  whether it writes (`wrote` when a person's step saved, `may write` when
+  a step is rated `commit` or the code calls a save; a workflow is never
+  `reads only`, only `writes: unknown`), and its last replay or
+  `sap_workflow_run`. Each entry links to its trace page and gives its
+  replay and export commands to copy; on Windows only when the path can be
+  quoted safely for both cmd and PowerShell. The page goes to your
+  local state folder, never into the recordings folder; it follows no
+  link, loads nothing from the network and shows every text from a file as
+  text.
+- `replay` and `sap_replay` save a small receipt per recording in the
+  local state folder: passed or failed, when, the system, the surface,
+  `SAP_WRITE`, and how many steps passed. A later failure keeps the time of
+  the last pass. Nothing else from the run is kept. A run asked to resume
+  (`from`) or to repair saves none, even when it stops before a step.
 - Record a person in Web GUI. `sap-ui-automation record start --person
   [name]`, or `sap_record {"op":"watch"}`, records what the user does by
   hand in the Web GUI tab until `record stop`: the same `.saptest.json` an
@@ -42,6 +60,13 @@ change the tools or the view format.
   marks the file `incomplete`. Agent recordings now say `actor: "agent"`.
   Checked live on ECC and S/4HANA Web GUI: VA03 by keyboard and mouse,
   replayed with `SAP_WRITE=off`. Fiori and SAP GUI for Windows: not yet.
+- `sap-ui-automation import <file.vbs>`: a script from SAP GUI's own
+  recorder becomes a recorded test (`recorded.actor: "person"`) that
+  `replay` runs through the guard. A line it cannot map stops the import
+  with its line number; loops and `If` blocks are left out and listed.
+  The VBS export now writes a toolbar menu entry
+  (`pressToolbarContextButton` + `selectContextMenuItem`) and a grid
+  `"cell"` step as the cursor only, so an export imports back the same.
 - Extension 0.4.7: a **Start recording** button in the side panel. In a
   Web GUI tab it starts the same person recording as `sap_record watch`,
   held by the agent's server; **Stop recording** saves it and says where.
@@ -103,6 +128,11 @@ change the tools or the view format.
 
 ### Fixed
 
+- Extension: a Web GUI post that sets a password field
+  (`{"post":"value/wnd[1]/usr/pwdRSYST-BCODE","content":"..."}`, a field
+  whose id has a part starting with `pwd`) is now forwarded without its
+  body, like a logon form. Before, it passed whole, so the server could
+  read a password typed into Web GUI.
 - The test runner no longer retries a run that may have written. A test
   that sent an action that may write (Save, Post) and then failed, or that
   timed out while SAP was still working on an action, ran again with

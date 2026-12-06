@@ -241,6 +241,8 @@ export interface ServerOptions {
   hints?: boolean;
   /** Poll pause for discovery and busy-screen waits, in ms (tests). Default: 500 ms / 250 ms. */
   pollMs?: number;
+  /** The state folder where sap_replay saves each recording's last result (record/receipts.ts); the entry points pass stateHome. Default: none. */
+  state?: string | undefined;
 }
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
@@ -335,7 +337,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state }: ServerOptions) {
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const views = new Views(view, hints);
   const recordOpts = record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`);
@@ -1379,7 +1381,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return history.get(id)?.slice() ?? [];
     }, READS);
   }
-  const recordControls = registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured, (id) => queue.acting(id));
+  const recordControls = registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured, (id) => queue.acting(id), state);
   registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions, structured);
   withoutSdkDefaults(server);
 

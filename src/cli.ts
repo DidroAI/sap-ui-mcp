@@ -26,12 +26,12 @@ import { useColor } from "./cli/style.js";
 import { installSkills, SKILL_TARGETS, type SkillTarget } from "./cli/skills.js";
 import { policyFromEnv } from "./core/guard.js";
 import { Registry } from "./core/registry.js";
-import { exportCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
+import { exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
 import { TEST_HELP, testCommand } from "./runner/cli.js";
 import { SERVER_VERSION, sessionLine } from "./server.js";
 import { serveStdio } from "./stdio.js";
 import { showTraceCommand, TRACE_HELP } from "./trace/cli.js";
-import { LEDGER_HELP, ledgerCommand, ledgerFromEnv } from "./ledger.js";
+import { LEDGER_HELP, ledgerCommand, ledgerFromEnv, stateHome } from "./ledger.js";
 import { surfacesFromEnv } from "./surfaces.js";
 
 /** Wraps a list for the help text, indented. */
@@ -120,7 +120,9 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "--help" || cmd === "-h" || cmd === "help") return console.log(HELP), 0;
   if (!cmd) return await serveStdio(), -1;
   if (cmd === "export") return exportCommand(argv.slice(1));
+  if (cmd === "import") return importCommand(argv.slice(1));
   if (cmd === "show-trace") return showTraceCommand(argv.slice(1));
+  if (cmd === "library") return (await import("./record/library.js")).libraryCommand(argv.slice(1));
   if (cmd === "ledger") return ledgerCommand(argv.slice(1));
   if (cmd === "init") return await initCommand(argv.slice(1));
   if (cmd === "install") return installCommand(argv.slice(1));
@@ -193,7 +195,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === "replay") {
     try {
-      return await replayCommand(argv.slice(1), surfacesOf(), policyFromEnv(), console.log, ledgerFromEnv("replay"));
+      return await replayCommand(argv.slice(1), surfacesOf(), policyFromEnv(), console.log, ledgerFromEnv("replay"), stateHome());
     } finally {
       await disconnectChrome().catch(() => {});
     }
