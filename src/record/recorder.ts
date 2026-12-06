@@ -69,7 +69,8 @@ const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
 
 /** The screen as it is, once the step before it is over: never one from before that step. */
 async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
-  return readSettled(() => driver.look({ compact: false }), 15_000, pollMs);
+  // Kept: the recorder's look must not use up what the agent's next look or action is to see (a lost DIAG answer).
+  return readSettled(() => driver.look({ compact: false, keep: true }), 15_000, pollMs);
 }
 
 /**
@@ -525,7 +526,7 @@ export class Recorder {
   /** Adds what a trace keeps to a step: the SDK line, the compact screen, a screenshot. */
   private async traceStep(driver: Driver, test: SapTest, step: Step, n: number, path = this.path): Promise<void> {
     if (step.action) step.code = codeOf(step.action as NormalizedAction);
-    const screen = await driver.look({ compact: true });
+    const screen = await driver.look({ compact: true, keep: true });
     step.screen = this.hide(test, screen);
     // A picture cannot be masked: none of a screen that shows a secret, or of the step that typed one.
     const secret = step.screen !== screen || (typeof step.action?.value === "string" && /^\$\{[^}]+\}$/.test(step.action.value) && test.variables[step.action.value.slice(2, -1)]?.secret === true);

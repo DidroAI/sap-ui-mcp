@@ -114,6 +114,11 @@ export interface LookOptions {
   rows?: { from: number; to: number };
   /** With `rows`, for a grid or a table control: only these columns (column ids or titles). */
   cols?: string[];
+  /**
+   * A look for the server's own bookkeeping (the recorder), not one the agent reads: it takes nothing as the state.
+   * On the DIAG method, a lost answer stays for the agent's next look or action to see (the guard stops on it).
+   */
+  keep?: boolean;
 }
 
 /** A live connection to one session. */

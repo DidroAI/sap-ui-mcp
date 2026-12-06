@@ -1123,7 +1123,9 @@ export class DiagDriver implements Driver {
 
   async look(options: LookOptions): Promise<string> {
     // SAP's answer to the last step was lost or unreadable: any look (whole, by id, the menus) takes the last screen read as the state.
-    const recovered = this.conn.traffic.recover(this.mode)
+    // Not a look kept for the server's bookkeeping (the recorder's): the agent's next look or action must still see it.
+    const lost = options.keep ? this.conn.traffic.troubled(this.mode) : this.conn.traffic.recover(this.mode);
+    const recovered = lost
       ? "\nNOTE SAP's answer to the last step was lost or could not be read on the connection: this is the last screen read whole, and actions now go on from it. The session state is not known for sure: if SAP GUI shows another screen, press Enter in SAP GUI once and look again."
       : "";
     if (options.id?.trim().toLowerCase() === "mbar") return menuView(this.screen()) + recovered;
