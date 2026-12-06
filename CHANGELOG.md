@@ -6,6 +6,19 @@ change the tools or the view format.
 
 ## Unreleased
 
+### Changed
+
+- `SAP_WRITE=off`: the agent prepares, you save. A write refused on a
+  screen you can see (your SAP GUI window, by scripting or the network
+  reader, a tab in your Chrome or in a SAP window that shows) is left for
+  you: the agent is told to stay on it, say
+  what it entered and which button to press, and not to leave or retry.
+  The document stays locked until you save or leave; if you will not save,
+  the agent leaves with `/n` or discards its own Fiori draft. The server's
+  instructions say the same. In a headless SAP window the answer is as
+  before: say what would have been saved, and leave. What runs is
+  unchanged.
+
 ### Added
 
 - The ledger: a local log of every action sent to SAP and every action the

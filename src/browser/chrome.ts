@@ -222,6 +222,22 @@ interface Connection {
 /** Is the SAP window used: launch mode, and no endpoint named in SAP_CHROME_CDP? */
 const usesSapWindow = (env: Env): boolean => !env.SAP_CHROME_CDP?.trim() && browserMode(env) === "launch";
 
+/**
+ * The SAP window this server starts has no screen (SAP_CHROME_HEADLESS=on, or --headless in SAP_CHROME_ARGS):
+ * nobody can see its tabs, so a write refused there cannot be left on the screen for the user. False for the
+ * user's own Chrome (extension), and for a Chrome reached with SAP_CHROME_CDP, whose window the server cannot
+ * tell (docs/concepts/safety.md).
+ */
+export function sapWindowHeadless(env: Env): boolean {
+  try {
+    // SAP_CHROME_ARGS comes after the server's own switches and wins (launch.ts chromeArgs).
+    return usesSapWindow(env) && (chromeHeadless(env) || /(^|\s)--headless(=\S*)?(\s|$)/.test(env.SAP_CHROME_ARGS ?? ""));
+  } catch {
+    // A wrong value is said by doctor and by the first answer that needs Chrome.
+    return false;
+  }
+}
+
 /** A call that must not start Chrome (doctor) says so. */
 interface OpenOptions {
   launch?: boolean;
