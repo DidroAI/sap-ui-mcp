@@ -185,6 +185,14 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
     },
   },
   {
+    // The repository and Customizing: recording an object in a transport request, or undoing a modification of SAP's code.
+    means: "change the repository",
+    words: {
+      en: ["include in request", "include in transport", "include in transport request", "reset modification", "reset modifications"],
+      de: ["in auftrag aufnehmen", "in transportauftrag aufnehmen", "modifikation zurücksetzen", "modifikationen zurücksetzen"],
+    },
+  },
+  {
     // Document management: checking an original in or out writes its status ("Check" alone only checks input).
     means: "check in or out",
     words: { en: ["check in", "check out", "check-in", "check-out"], de: ["einchecken", "auschecken"] },
@@ -584,19 +592,23 @@ function expanded(t: string): string | undefined {
 
 /**
  * Every way a text may be read, so that a check fails closed: an "&" may mark a mnemonic ("S&ave") or join
- * two words ("Save&Close"), and an abbreviation stands for its word ("Inv. Cancel": ABBREVIATIONS). The
+ * two words ("Save&Close"), camel case joins words ("ReleaseToAccounting": read apart for a commit word only),
+ * and an abbreviation stands for its word ("Inv. Cancel": ABBREVIATIONS). The
  * commit checks match each; a text is safe only when none holds a commit.
  */
-function readings(s: string | undefined): string[] {
+function readings(s: string | undefined, camel = false): string[] {
   const t = spaced(s);
   const base = !t.includes("&") ? (t ? [t] : []) : [plainText(t), spaced(t.replace(/&/g, " "))].filter(Boolean);
-  return [...base, ...base.map(expanded).filter((x): x is string => !!x && !base.includes(x))];
+  // For a commit word: words run together in camel case ("ReleaseToAccounting", a function name shown as its text) read apart too.
+  const apart = camel ? base.map((x) => x.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")) : [];
+  const all = [...base, ...apart.filter((x) => !base.includes(x))];
+  return [...all, ...all.map(expanded).filter((x): x is string => !!x && !all.includes(x))];
 }
 
 /** What a text means, if it means a commit: "save", "delete", "cancel a document"... */
 export function commitWord(...texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
-    for (const t of readings(text)) {
+    for (const t of readings(text, true)) {
       for (const { means, re } of COMMIT_RE) {
         re.lastIndex = 0;
         for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means)) return means;
@@ -635,7 +647,7 @@ export function languageCovered(raw: string | undefined | null): boolean {
 export function safeWord(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
   // A function that acts outweighs a safe word ("Show and Assign", "Exe. Check", "Print Overview"); a
   // preview's own words aside ("Print preview", "Header output preview").
-  if (texts.flatMap(readings).some((t) => actWord(withoutPreviews(t)))) return undefined;
+  if (texts.flatMap((t) => readings(t)).some((t) => actWord(withoutPreviews(t)))) return undefined;
   return safeMeaning(language, ...texts);
 }
 
@@ -647,7 +659,7 @@ export function safeWord(language: string | undefined | null, ...texts: (string 
 export function safeMeaning(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
   if (!languageCovered(language)) return undefined;
   if (commitWord(...texts)) return undefined;
-  const all = texts.flatMap(readings);
+  const all = texts.flatMap((t) => readings(t));
   for (const t of all) {
     for (const { means, re } of SAFE_RE) {
       if (re.test(t)) return means;
@@ -899,10 +911,10 @@ export function showsOnly(language: string | undefined | null, text: string | un
  * compounds ("Nachrichtenausgabe"); the others from the start of a word.
  */
 const ACT_WORDS: Record<SafeLanguage, string> = {
-  en: "print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|exe\\.?|runs?|start\\p{L}*|process\\p{L}*|repeat\\p{L}*|generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*|(?:re)?assigns?|distribute|distributes",
+  en: "print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|exe\\.?|runs?|(?:re)?start\\p{L}*|process\\p{L}*|repeat\\p{L}*|(?:re-?)?generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*|(?:re)?assigns?|distribute|distributes",
   de: "\\p{L}*(druck|ausgabe|ausgeben|ausführ(?!lich)|starten|verarbeit|wiederhol|generier|übertrag|umbuch|kopier|einplan|auslös|massen|hintergrund|batch-input|job|mail|fax|workflow|archivier|reorganis|abschluss|verschieben|umsetz|abonnier|zuordnen|zuweisen|verteilen)\\p{L}*|ausf\\.?",
-  fr: "imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|exéc\\.?|lancer|lancement|démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|générer|génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*|(?:ré)?affecter|(?:ré)?attribuer|distribuer|répartir",
-  es: "imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|ejec\\.?|iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|generar|generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre|(?:re)?asignar|distribuir|repartir",
+  fr: "imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|exéc\\.?|lancer|lancement|(?:re)?démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|(?:ré)?générer|(?:ré)?génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*|(?:ré)?affecter|(?:ré)?attribuer|distribuer|répartir",
+  es: "imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|ejec\\.?|(?:re)?iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|(?:re)?generar|(?:re)?generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre|(?:re)?asignar|distribuir|repartir",
 };
 const ACT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.values(ACT_WORDS).join("|")})(?![\\p{L}\\p{N}])`, "iu");
 
@@ -1017,7 +1029,7 @@ export function commitBesides(skip: readonly string[], ...texts: (string | undef
  * whatever SAP_WRITE says.
  */
 export function endsLogon(...texts: (string | undefined)[]): boolean {
-  return texts.flatMap(readings).some((c) => {
+  return texts.flatMap((t) => readings(t)).some((c) => {
     LOG_OFF_RE.lastIndex = 0;
     for (let m = LOG_OFF_RE.exec(c); m; m = LOG_OFF_RE.exec(c)) if (!negated(c.slice(0, m.index), "log off")) return true;
     return false;

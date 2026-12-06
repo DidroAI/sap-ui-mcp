@@ -670,12 +670,25 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   return safe ? outweighed(named, safe) : notSafe(named);
 }
 
+/** A submenu named for what each of its entries runs: issue output, run in the background, (re)generate, restart. */
+const SUBMENU_RUNS = /(?<![\p{L}\p{N}])(?:issue|background|hintergrund|arrière-plan|fondo|(?:re-?)?generat\p{L}*|(?:re)?generier\p{L}*|restart\p{L}*|neustart\p{L}*)(?![\p{L}\p{N}])/iu;
+
 function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, scene?: Scene): Assessment {
-  // An entry with entries below it only opens its submenu.
-  if (menus.some((m) => m.sid.startsWith(`${entry.sid}/`))) return NAVIGATE;
+  // A menu of the menu bar only opens.
+  if (/^wnd\[\d+\]\/mbar\/menu\[\d+\]$/.test(entry.sid)) return NAVIGATE;
   const key = entry.key ? keyName(entry.key) : "";
   if (key && SAVE_KEYS.has(key)) return commit(`menu entry ${quote(entry.text)}`);
   if (endsLogon(entry.text)) return closes(`menu entry ${quote(entry.text)}`);
+  // An entry with entries below it only opens its submenu, unless it is named for what each of its entries does: a
+  // write alone ("Delete", whose entries delete this or that), or SUBMENU_RUNS ("Issue Output To", "Background",
+  // "Generate Version", "Restart After Error"). It is then judged as they are. A submenu named for more than that
+  // ("Block/Delete", "Create (special)", "Assign contract", "Jobs") groups reads too.
+  if (menus.some((m) => m.sid.startsWith(`${entry.sid}/`))) {
+    const alone = /^\p{L}+$/u.test(entry.text.replace(/\.\.\.|…/g, "").trim()) && commitWord(entry.text);
+    if (alone) return commit(`menu entry ${quote(entry.text)}`);
+    const runs = SUBMENU_RUNS.exec(entry.text)?.[0];
+    return runs ? commit(`menu entry ${quote(entry.text)} opens functions that ${runs.toLowerCase()}, so it is treated as a write`) : NAVIGATE;
+  }
   if (commitWord(entry.text)) return commit(`menu entry ${quote(entry.text)}`);
   // Execute on the selection screen of a report that updates (updateRun).
   if (key === "F8" && scene) {
