@@ -332,7 +332,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   };
   const unknown = Object.keys(options.variables ?? {}).filter((k) => !(k in test.variables));
   if (unknown.length) return finish(`the test has no variable ${unknown.map((k) => `\${${k}}`).join(", ")} (it has: ${Object.keys(test.variables).join(", ") || "none"})`);
-  const missing = inputsOf(test).filter((k) => vars[k] === undefined);
+  // A secret (a password typed in a person recording) is never in the file: the run must give it.
+  const missing = inputsOf(test).filter((k) => vars[k] === undefined || (test.variables[k]?.secret === true && given[k] === undefined));
   if (missing.length) return finish(`no value for ${missing.map((k) => `\${${k}}`).join(", ")}`);
   if (!test.steps.length) return finish("the recording has no steps");
   if (options.repair && options.from === undefined) return finish('a repair needs "from", the step it is for');
@@ -421,6 +422,11 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         }
         r.repair.outcome = "failed";
         runs = repair.place === "before";
+      }
+      // A person did something here that this version cannot turn into an action: never skipped silently.
+      if (step.unmapped && !step.action) {
+        r.failures.push(`step ${i + 1} was recorded from what Web GUI sent (${step.unmapped}), which this version cannot replay. Do that part by hand and run the replay again from the next step ("from"), or record it again without it`);
+        throw undefined;
       }
       if (step.action) {
         let action = actionWith(step.action, vars);

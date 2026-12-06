@@ -140,6 +140,33 @@ export interface Driver {
   /** PNG of the session's window or tab. */
   screenshot(): Promise<Buffer>;
   close(): Promise<void>;
+  /**
+   * Web GUI only: watch what a person does in this session, one observed
+   * step at a time (record/recorder.ts `watch`). `busy` says when this
+   * server acts on the session itself: what is sent then is not the
+   * person's. Resolves once the watch runs; `stop` flushes and ends it.
+   */
+  watchPerson?(busy: () => boolean, on: (step: ObservedStep) => void | Promise<void>): Promise<{ stop(): Promise<void> }>;
+}
+
+/** One step a person did, as a surface saw it: it had already happened when it was seen. */
+export interface ObservedStep {
+  /** The action, as `sap_act` takes it; absent when what was sent maps to none (`unmapped`). */
+  action?: Action;
+  /** What was sent, when it maps to no action: its code and control, never its content. */
+  unmapped?: string;
+  /** The full view before the step, and after it. */
+  before?: string;
+  after?: string;
+  /** The surface's rating of the action on the screen before it: advice only, the guard did not decide it. */
+  risk?: Risk;
+  at: Date;
+  /** How long SAP took to answer the step; absent for a step that sent nothing of its own (a value typed before the key). */
+  ms?: number;
+  /** A value SAP had filled in that the person left as it was (`set` on a transaction's first screen). */
+  prefilled?: boolean;
+  /** The control is a password field: its value is never kept. */
+  password?: boolean;
 }
 
 /** One setup check: a short name, what was found, and (when not ok) the one thing to do. */

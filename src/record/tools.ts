@@ -38,7 +38,7 @@ async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult>
   }
 }
 
-const OPS = ["start", "stop", "status", "assert", "capture", "variable", "note", "undo", "history", "code", "list", "export", "help"] as const;
+const OPS = ["start", "watch", "stop", "status", "assert", "capture", "variable", "note", "undo", "history", "code", "list", "export", "help"] as const;
 const SHOWN_MAX = 6000;
 
 /** The answer to {"op":"help"}: every op with an example. The description keeps the order of a recording only. */
@@ -46,6 +46,7 @@ export function recordHelp(): string {
   return `sap_record ops, each with an example:
   {"op":"history","session":"<id>"}  recent actions and their observed outcomes, oldest first. Review the entries to identify the successful path.
   {"op":"start","name":"VA03 display order"}  from now on each sap_act that works is a step; begin with an okcode such as /nVA03. Also "description"; "replace":true records over a recording of the same name
+  {"op":"watch","name":"VA03 by hand"}  records what the user does by hand in the Web GUI session, until stop: use it when the user wants to show a flow
   {"op":"assert","check":"status","contains":"saved"}  checks the screen after the last step. check: status, field (with "id"), title, transaction, text (anywhere on the screen); with "equals", "contains" or "matches" (a regular expression), or none of them: the value it has now
   {"op":"variable","name":"order","value":"19097"}  a value that changes between runs: written \${order} wherever it was typed or expected; "description" says what it is
   {"op":"capture","name":"order","from":"status","pattern":"Order (\\\\d+)"}  a value SAP produced at the last step (a document number), for the steps after it. from: status, field (with "id"), title; the pattern's first group is the value
@@ -58,7 +59,7 @@ export function recordHelp(): string {
   {"op":"stop"}  ends the recording and writes <name>${FILE_SUFFIX} in the recordings directory
   {"op":"list"}  the recordings in that directory
   {"op":"export","name":"VA03 display order","to":"calm"}  to: ${TARGET_NAMES.map((t) => `${t} (${TARGETS[t].what})`).join("; ")}
-Pass "session" for start, assert, capture, or code from session history. A check or capture that does not hold on the screen now is refused. Typed values are written to the file as typed: do not record passwords or other secrets.`;
+Pass "session" for start, assert, capture, or code from session history. A check or capture that does not hold on the screen now is refused. Typed values are written to the file as typed, except in password fields and fields whose name looks secret: those become a variable with no value (\${password}) that a replay asks for.`;
 }
 
 /**
@@ -74,7 +75,7 @@ export function goOnText(n: number): string {
 export type Serial = (ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>) => Promise<CallToolResult>;
 const direct: Serial = (ref, _label, f) => f(ref);
 
-export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false): void {
+export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, busy: (session: string) => boolean = () => false): void {
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
   /** The name of the last recording stopped in this server, for export and replay without a name. */
@@ -108,7 +109,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
       title: "Record the SAP session as a test",
       description: `Use before performing a task to record a regression test for sap_replay, or to manage recorded tests. Recordings include typed values.`,
       inputSchema: {
-        op: z.enum(OPS).describe('Start before acting, assert the expected result, then stop to save. Use help for operation examples.'),
+        op: z.enum(OPS).describe('Start before acting, assert the expected result, then stop to save. watch: record what the user does by hand (Web GUI). Use help for operation examples.'),
         name: z.string().optional().describe("the recording's (start, export) or the variable's (variable, capture)"),
         description: z.string().optional().describe("Purpose of the recording or variable."),
         replace: z.boolean().optional().describe("start, export: write over a file of the same name"),
@@ -139,6 +140,14 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
               return serial(a.session, "sap_record start", async (at) => {
                 const { driver, info } = await registry.session(at);
                 return text(await recorder.start(driver, info, name, a.description, a.replace === true));
+              });
+            }
+            case "watch": {
+              const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 13);
+              const name = a.name ?? `person ${stamp}`;
+              return serial(a.session, "sap_record watch", async (at) => {
+                const { driver, info } = await registry.session(at);
+                return text(await recorder.watch(driver, info, name, { busy: () => busy(info.id), description: a.description, replace: a.replace === true }));
               });
             }
             case "stop": {

@@ -1,0 +1,443 @@
+/**
+ * Recording a person (Web GUI): the parser of Web GUI's requests, the watch
+ * that turns them into observed steps, the recorder's file, replay, the
+ * ledger and the controls (sap_record watch, record start --person).
+ * Every request body and screen here is synthetic: no capture of a system.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { type AgentContext, agentCommand } from "../src/cli/agent.js";
+import { type Daemon, startDaemon } from "../src/cli/daemon.js";
+import { policyFromEnv } from "../src/core/guard.js";
+import type { Action, Assessment, Driver, ObservedStep, SessionInfo, Surface } from "../src/core/types.js";
+import { Ledger, type LedgerEntry } from "../src/ledger.js";
+import { FORMAT, parseTest, type SapTest } from "../src/record/format.js";
+import { Recorder, recorderOptionsFromEnv } from "../src/record/recorder.js";
+import { replay } from "../src/record/replay.js";
+import { createServer } from "../src/server.js";
+import { filledFields, parseBatch, PersonWatch, type Post, postsOf } from "../src/webgui/observe.js";
+import { FakeSap } from "./record-fakes.js";
+
+const body = (...posts: Post[]) => JSON.stringify(posts);
+const enter: Post = { post: "vkey/0/ses[0]" };
+const screen: Post = { get: "state/ur" };
+const actions = (posts: Post[], checked?: (id: string) => boolean | undefined) => parseBatch(posts, checked).actions.map((x) => ("action" in x ? x.action : x));
+
+describe("Web GUI requests as actions", () => {
+  test("a command: its own Enter is part of it", () => {
+    const seen = parseBatch([{ content: "/nZA03", post: "okcode/ses[0]" }, { post: "focus/wnd[0]/usr/ctxtZORD-VBELN", logic: "ignore" }, enter, screen]);
+    expect(seen.actions).toEqual([{ action: { do: "okcode", value: "/nZA03" } }]);
+    expect(seen.okcode).toBe(true);
+  });
+  test("a value, then Enter", () => {
+    const posts: Post[] = [
+      { post: "action/304/wnd[0]/usr/ctxtZORD-VBELN", content: "position=4", logic: "ignore" },
+      { post: "focus/wnd[0]/usr/ctxtZORD-VBELN", logic: "ignore" },
+      { content: "4711", post: "value/wnd[0]/usr/ctxtZORD-VBELN" },
+      enter,
+      screen,
+    ];
+    expect(actions(posts)).toEqual([{ do: "set", id: "wnd[0]/usr/ctxtZORD-VBELN", value: "4711" }, { do: "key", key: 0 }]);
+    expect(parseBatch(posts).posted).toEqual(["wnd[0]/usr/ctxtZORD-VBELN"]);
+  });
+  test("a value sent twice (on leaving the field, then with the step) is one step with the last value", () => {
+    const posts: Post[] = [{ post: "value/wnd[0]/usr/ctxtZT-TAB", content: "ZT0", logic: "ignore" }, { content: "ZT01", post: "value/wnd[0]/usr/ctxtZT-TAB" }, enter, screen];
+    expect(actions(posts)).toEqual([{ do: "set", id: "wnd[0]/usr/ctxtZT-TAB", value: "ZT01" }, { do: "key", key: 0 }]);
+  });
+  test("buttons, tabs, radio buttons, keys", () => {
+    expect(actions([{ post: "action/3/wnd[0]/tbar[1]/btn[17]" }, screen])).toEqual([{ do: "press", id: "wnd[0]/tbar[1]/btn[17]" }]);
+    expect(actions([{ content: "firstvisibleindex=0", post: "action/4/wnd[0]/usr/tabsTS/tabpT\\02" }, screen])).toEqual([{ do: "select", id: "wnd[0]/usr/tabsTS/tabpT\\02" }]);
+    // A radio button is sent ahead, marked "ignore": still the person's choice.
+    expect(actions([{ post: "action/4/wnd[0]/usr/radZSEL-ALL", logic: "ignore" }])).toEqual([{ do: "select", id: "wnd[0]/usr/radZSEL-ALL" }]);
+    expect(actions([{ post: "vkey/3/wnd[0]" }, screen])).toEqual([{ do: "key", key: 3 }]);
+    expect(actions([{ post: "focus/wnd[1]", logic: "ignore" }, { post: "vkey/12/wnd[1]" }, screen])).toEqual([{ do: "key", key: 12 }]);
+  });
+  test("a checkbox: Web GUI sends only the click, the new state comes from the screen before", () => {
+    const click: Post = { post: "action/7/wnd[0]/usr/chkZSEL-NORM" };
+    expect(actions([click, enter, screen], () => true)).toEqual([{ do: "check", id: "wnd[0]/usr/chkZSEL-NORM", value: false }, { do: "key", key: 0 }]);
+    expect(actions([click, screen], () => false)).toEqual([{ do: "check", id: "wnd[0]/usr/chkZSEL-NORM", value: true }]);
+    // Clicked twice: back where it was.
+    expect(actions([click, click, screen], () => false).map((a) => (a as Action).value)).toEqual([true, false]);
+  });
+  test("a dropdown sends its key", () => {
+    expect(actions([{ content: "2", post: "value/wnd[0]/usr/tabsT/tabpD/ssubM:ZPROG:1105/cmbZDEF-DATFM" }, enter, screen])).toEqual([
+      { do: "combo", id: "wnd[0]/usr/tabsT/tabpD/ssubM:ZPROG:1105/cmbZDEF-DATFM", key: "2" },
+      { do: "key", key: 0 },
+    ]);
+  });
+  test("F4 on the field with the focus; Escape in the value help is Cancel", () => {
+    expect(actions([{ post: "focus/wnd[0]/usr/ctxtZORD-VBELN", logic: "ignore" }, { post: "vkey/4/wnd[0]" }, screen])).toEqual([{ do: "f4", id: "wnd[0]/usr/ctxtZORD-VBELN" }]);
+    expect(actions([{ post: "focus/wnd[1]/shell/critcol/crit1800", logic: "ignore" }, { post: "action/11/wnd[1]/shell" }, screen])).toEqual([{ do: "key", key: 12 }]);
+  });
+  test("tree nodes, a grid's toolbar, a table control's row", () => {
+    const tree = "wnd[0]/usr/cntlIMAGE/shellcont/shell/shellcont[0]/shell";
+    const select: Post = { post: `action/41/${tree}`, content: "type=node&node_key=0000000005" };
+    expect(actions([select, select, { post: `action/2/${tree}`, content: "type=OnNodeDoubleClick&node_key=0000000005" }, screen])).toEqual([
+      { do: "tree", id: tree, node: "0000000005", how: "select" },
+      { do: "tree", id: tree, node: "0000000005", how: "double" },
+    ]);
+    expect(actions([{ post: "focus/wnd[0]/usr/cntlGRID/shellcont/shell", logic: "ignore" }, { post: "action/3/wnd[0]/usr/cntlGRID/shellcont/shell/tbar/btn&SORT_ASC" }, screen])).toEqual([
+      { do: "toolbar", id: "wnd[0]/usr/cntlGRID/shellcont/shell", button: "&SORT_ASC" },
+    ]);
+    expect(actions([{ post: "action/47/wnd[0]/usr/tblZPROGTC", content: "rows=2" }, screen])).toEqual([{ do: "select", id: "wnd[0]/usr/tblZPROGTC", row: 2 }]);
+  });
+  test("noise is dropped; what maps to no action is said, without its content", () => {
+    const grid = "wnd[0]/usr/cntlGRID/shellcont/shell";
+    const posts: Post[] = [
+      { post: `action/53/${grid}`, content: "row_index=1&column_index=12" },
+      { post: `action/48/${grid}`, content: "cells=%3B" },
+      { post: `typeahead/${grid}` },
+      { post: `action/12/${grid}`, content: "" },
+      { get: `state/ur/${grid}/mnu`, logic: "inverse" },
+      screen,
+    ];
+    expect(actions(posts)).toEqual([{ unmapped: `action/12/${grid}` }]);
+  });
+  test("a password field is flagged", () => {
+    const seen = parseBatch([{ content: "not-a-real-one", post: "value/wnd[1]/usr/pwdZPW-NEW" }, enter, screen]);
+    expect(seen.actions[0]).toEqual({ action: { do: "set", id: "wnd[1]/usr/pwdZPW-NEW", value: "not-a-real-one" }, password: true });
+  });
+  test("bodies that are not Web GUI lists are not read", () => {
+    expect(postsOf("")).toBeUndefined();
+    expect(postsOf("sap-user=x")).toBeUndefined();
+    expect(postsOf('{"post":"okcode/ses[0]"}')).toBeUndefined();
+    expect(postsOf(body(enter))).toEqual([enter]);
+  });
+  test("the fields SAP may have filled in: editable, with a value, on the top window, never a password", () => {
+    const view = [
+      "TRANSACTION ZA03  PROGRAM SAPMZA03  SCREEN 100  SYSTEM ABA (800)",
+      'WINDOW wnd[0]  "Display Order: Initial Screen"',
+      'wnd[0]/usr/ctxtZORD-VBELN  field  Order = "5000"  (edit)',
+      'wnd[0]/usr/txtZORD-REF  field  Reference = ""  (edit)',
+      'wnd[0]/usr/txtZORD-NAME  field  Name = "Fixed"  (read-only)',
+      'wnd[0]/usr/pwdZORD-PIN  field  PIN = "***"  (edit)',
+    ].join("\n");
+    expect(filledFields(view)).toEqual([{ id: "wnd[0]/usr/ctxtZORD-VBELN", value: "5000" }]);
+    expect(filledFields(`${view}\nWINDOW wnd[1]  "Popup"\nwnd[1]/usr/txtZP-X  field  X = "1"  (edit)`)).toEqual([{ id: "wnd[1]/usr/txtZP-X", value: "1" }]);
+  });
+});
+
+/** A FakeSap a "person" works in: each request the page would send, and the change it makes in SAP. */
+function personSap() {
+  const sap = new FakeSap();
+  const base = sap.driver();
+  // SAP's own change, not through the driver a ledger may watch: the person's hands are not the server's.
+  const act = base.act.bind(base);
+  let send: ((body: string) => void) | undefined;
+  let busy: () => boolean = () => false;
+  const rate = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
+  const driver: Driver = Object.assign(base, {
+    async watchPerson(b: () => boolean, on: (s: ObservedStep) => void | Promise<void>) {
+      busy = b;
+      const w = new PersonWatch(
+        {
+          look: async () => sap.view(),
+          settle: async () => {},
+          requests: (cb) => {
+            send = cb;
+            return () => (send = undefined);
+          },
+          rate,
+          now: () => new Date("2026-01-02T03:04:05Z"),
+        },
+        b,
+        on,
+      );
+      await w.start();
+      return w;
+    },
+  });
+  /** The person does `effect` in SAP, and the page sends `posts`. */
+  const person = async (posts: Post[], ...effect: Action[]) => {
+    for (const a of effect) await act(a);
+    send?.(body(...posts));
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  sap.driver = () => driver;
+  return { sap, driver, person, isBusy: () => busy() };
+}
+
+async function recorderIn() {
+  const dir = await mkdtemp(join(tmpdir(), "saprec-person-"));
+  const recorder = new Recorder({ dir, auto: false, by: "test", now: () => new Date("2026-01-02T03:04:05Z"), pollMs: 5 });
+  const read = async (name: string) => readFile(join(dir, name), "utf8");
+  return { dir, recorder, read };
+}
+
+/** ZA03 by hand: the command, the order typed and Enter, a tab, Back. */
+async function displayByHand(person: ReturnType<typeof personSap>["person"]) {
+  await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+  await person([{ content: "5000", post: "value/wnd[0]/usr/ctxtZORD-VBELN" }, enter, screen], { do: "set", id: "ctxtZORD-VBELN", value: "5000" }, { do: "key", key: 0 });
+  await person([{ content: "firstvisibleindex=0", post: "action/4/wnd[0]/usr/tabsTS/tabpT\\02" }, screen], { do: "select", id: "wnd[0]/usr/tabsTS/tabpT\\02" });
+}
+
+describe("a person recording", () => {
+  test("each round trip becomes steps: the values sent, then what triggered it; the file says a person did them", async () => {
+    const { recorder, read } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    const said = await recorder.watch(driver, sap.info, "za03 by hand", { busy: () => false });
+    expect(said).toContain("Recording a person");
+    await displayByHand(person);
+    const { test: t } = await recorder.stop();
+    expect(t.recorded.actor).toBe("person");
+    expect(t.steps.map((s) => s.action)).toEqual([
+      { do: "okcode", value: "/nZA03" },
+      { do: "set", id: "wnd[0]/usr/ctxtZORD-VBELN", value: "5000" },
+      { do: "key", key: 0 },
+      { do: "select", id: "wnd[0]/usr/tabsTS/tabpT\\02" },
+    ]);
+    expect(t.steps.every((s) => s.observed === true)).toBe(true);
+    // The value typed before the key sent nothing of its own: no time, and it stays on its screen.
+    expect(t.steps[1]?.ms).toBeUndefined();
+    expect(t.steps[1]?.after?.screen).toBe("100");
+    expect(t.steps[2]?.after).toMatchObject({ transaction: "ZA03", screen: "300" });
+    expect(t.steps[3]?.target?.label).toBe("Items");
+    expect(parseTest(await read("za03-by-hand.saptest.json")).steps).toHaveLength(4);
+  });
+
+  test("a value SAP filled in on a transaction's first screen, left as it was, is set again at replay", async () => {
+    const { recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    await recorder.watch(driver, sap.info, "prefilled", { busy: () => false });
+    // SAP fills in the order from its memory (in the fake: a set that sends nothing).
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" }, { do: "set", id: "ctxtZORD-VBELN", value: "5000" });
+    await person([{ post: "focus/wnd[0]/usr/ctxtZORD-VBELN", logic: "ignore" }, enter, screen], { do: "key", key: 0 });
+    const { test: t } = await recorder.stop();
+    const pre = t.steps.filter((s) => s.prefilled);
+    expect(pre.map((s) => s.action)).toEqual([{ do: "set", id: "wnd[0]/usr/ctxtZORD-VBELN", value: "5000" }]);
+    // Right before the Enter it belongs to.
+    expect(t.steps.at(-1)?.action).toEqual({ do: "key", key: 0 });
+    expect(t.steps.at(-2)?.prefilled).toBe(true);
+  });
+
+  test("the server's own steps are not recorded as the person's", async () => {
+    const { recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    let busy = false;
+    await recorder.watch(driver, sap.info, "mixed", { busy: () => busy });
+    busy = true;
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    busy = false;
+    await new Promise((r) => setTimeout(r, 150));
+    await person([{ content: "5000", post: "value/wnd[0]/usr/ctxtZORD-VBELN" }, enter, screen], { do: "set", id: "ctxtZORD-VBELN", value: "5000" }, { do: "key", key: 0 });
+    const { test: t } = await recorder.stop();
+    expect(t.steps.map((s) => s.action?.do)).toEqual(["set", "key"]);
+    // Its screen before is the one the server's step led to.
+    expect(t.steps[0]?.on).toMatchObject({ transaction: "ZA03", screen: "100" });
+  });
+
+  test("a radio button sent ahead goes with the step it belongs to; one left at stop is kept", async () => {
+    const { recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    await recorder.watch(driver, sap.info, "radio", { busy: () => false });
+    await person([{ post: "action/4/wnd[0]/usr/radZSEL-ALL", logic: "ignore" }]);
+    await person([enter, screen]);
+    await person([{ post: "action/4/wnd[0]/usr/radZSEL-OPEN", logic: "ignore" }]);
+    const { test: t } = await recorder.stop();
+    expect(t.steps.map((s) => s.action)).toEqual([{ do: "select", id: "wnd[0]/usr/radZSEL-ALL" }, { do: "key", key: 0 }, { do: "select", id: "wnd[0]/usr/radZSEL-OPEN" }]);
+  });
+
+  test("a password is never written: the step types a variable with no value", async () => {
+    const { recorder, read } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    const secret = "Zq8-never-in-a-file";
+    await recorder.watch(driver, sap.info, "pw", { busy: () => false });
+    await person([{ content: secret, post: "value/wnd[0]/usr/pwdZPW-NEW" }, { content: "x", post: "value/wnd[0]/usr/txtZCFG-API_TOKEN" }, enter, screen]);
+    const { test: t } = await recorder.stop();
+    expect(t.steps.map((s) => s.action?.value)).toEqual(["${password}", "${secret}", undefined]);
+    expect(t.variables.password).toMatchObject({ value: "", secret: true });
+    expect(t.variables.secret).toMatchObject({ value: "", secret: true });
+    expect(await read("pw.saptest.json")).not.toContain(secret);
+  });
+
+  test("a step that may write and got a success message has left evidence; risk is advice", async () => {
+    const { recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    await recorder.watch(driver, sap.info, "save by hand", { busy: () => false });
+    await person([{ content: "/nZA01", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA01" });
+    await person([{ content: "2200", post: "value/wnd[0]/usr/ctxtZORD-KUNNR" }, enter, screen], { do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 });
+    await person([{ post: "vkey/11/wnd[0]" }, screen], { do: "key", key: 11 });
+    const { test: t } = await recorder.stop();
+    const save = t.steps.at(-1);
+    expect(save).toMatchObject({ action: { do: "key", key: 11 }, risk: "commit", wrote: "observed", observed: true });
+    expect(save?.after?.status?.type).toBe("S");
+    expect(t.steps.filter((s) => s.wrote)).toHaveLength(1);
+  });
+
+  test("what maps to no action is a step a replay stops at", async () => {
+    const { recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    await recorder.watch(driver, sap.info, "context menu", { busy: () => false });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    await person([{ post: "action/12/wnd[0]/usr/cntlGRID/shellcont/shell", content: "" }, screen]);
+    const { test: t, text } = await recorder.stop();
+    expect(t.steps[1]).toMatchObject({ unmapped: "action/12/wnd[0]/usr/cntlGRID/shellcont/shell", observed: true });
+    expect(t.steps[1]?.action).toBeUndefined();
+    expect(text).toContain("not replayable");
+    const r = await replay(new FakeSap().driver(), policyFromEnv({ SAP_WRITE: "off" }), parseTest(JSON.stringify(t)), { pollMs: 5 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[1]?.failures.join(" ")).toContain("cannot replay");
+  });
+
+  test("only on Web GUI for now", async () => {
+    const { recorder } = await recorderIn();
+    const sap = new FakeSap("fiori");
+    await expect(recorder.watch(sap.driver(), sap.info, "x", { busy: () => false })).rejects.toThrow("Web GUI only");
+    expect(recorder.recording).toBe(false);
+  });
+
+  test("a server that ends mid-recording closes the file marked incomplete, with every step so far", async () => {
+    const { recorder, read } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    await recorder.watch(driver, sap.info, "cut short", { busy: () => false });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    await recorder.close();
+    const t = parseTest(await read("cut-short.saptest.json"));
+    expect(t.recorded.incomplete).toBe(true);
+    expect(t.steps).toHaveLength(1);
+    expect(recorder.recording).toBe(false);
+  });
+
+  test("an agent's recording says so", async () => {
+    const { recorder } = await recorderIn();
+    const sap = new FakeSap();
+    await recorder.start(sap.driver(), sap.info, "agent");
+    expect(recorder.current?.recorded.actor).toBe("agent");
+  });
+});
+
+describe("replaying what a person did", () => {
+  async function recorded(): Promise<SapTest> {
+    const { recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    await recorder.watch(driver, sap.info, "za03", { busy: () => false });
+    await displayByHand(person);
+    return (await recorder.stop()).test;
+  }
+
+  test("passes with writes off on a fresh session", async () => {
+    const r = await replay(new FakeSap().driver(), policyFromEnv({ SAP_WRITE: "off" }), await recorded(), { pollMs: 5 });
+    expect(r.passed).toBe(true);
+  });
+
+  test("the guard decides every step live: a save a person did is refused with writes off", async () => {
+    const t: SapTest = {
+      format: FORMAT,
+      name: "save",
+      recorded: { at: "", surface: "webgui", actor: "person" },
+      start: {},
+      variables: {},
+      steps: [
+        { action: { do: "okcode", value: "/nZA01" }, observed: true },
+        { action: { do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, observed: true },
+        { action: { do: "key", key: 0 }, observed: true },
+        // Recorded as advice only: navigate. The replay asks the guard again.
+        { action: { do: "key", key: 11 }, observed: true, risk: "navigate" },
+      ],
+    };
+    const sap = new FakeSap();
+    const r = await replay(sap.driver(), policyFromEnv({ SAP_WRITE: "off" }), parseTest(JSON.stringify(t)), { pollMs: 5 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[3]?.phase).toBe("refused");
+    expect(sap.orders.size).toBe(1);
+  });
+
+  test("a secret is asked for: never taken from the file", async () => {
+    const t: SapTest = {
+      format: FORMAT,
+      name: "pw",
+      recorded: { at: "", surface: "webgui" },
+      start: {},
+      variables: { password: { value: "", secret: true } },
+      steps: [{ action: { do: "okcode", value: "/nZA03" } }, { action: { do: "set", id: "ctxtZORD-VBELN", value: "${password}" } }],
+    };
+    const r = await replay(new FakeSap().driver(), policyFromEnv({ SAP_WRITE: "off" }), t, { pollMs: 5 });
+    expect(r.aborted).toBe("no value for ${password}");
+    const given = await replay(new FakeSap().driver(), policyFromEnv({ SAP_WRITE: "off" }), t, { pollMs: 5, variables: { password: "5000" } });
+    expect(given.passed).toBe(true);
+  });
+
+  test("files without the new fields still load", () => {
+    const old = { format: FORMAT, name: "old", recorded: { at: "", surface: "webgui" }, start: {}, variables: { a: { value: "1" } }, steps: [{ action: { do: "key", key: 0 } }] };
+    expect(parseTest(JSON.stringify(old)).recorded.actor).toBeUndefined();
+  });
+});
+
+describe("the ledger and the controls", () => {
+  const cleanups: (() => Promise<void> | void)[] = [];
+  afterEach(async () => {
+    for (const c of cleanups.splice(0).reverse()) await c();
+  });
+
+  /** A surface whose one session a person works in. */
+  function personSurface(): { surface: Surface; person: ReturnType<typeof personSap>["person"]; info: SessionInfo } {
+    const p = personSap();
+    const surface: Surface = { name: "webgui", discover: async () => [{ ...p.sap.info }], open: async () => p.driver, doctor: async () => [] };
+    return { surface, person: p.person, info: p.sap.info };
+  }
+
+  test("sap_record watch records the person, in the ledger with via person and no agent; stop ends it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sapperson-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const ledger = new Ledger(join(dir, "ledger"), "mcp", () => new Date("2026-12-06T10:00:00Z"));
+    const { surface, person } = personSurface();
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), ledger, pollMs: 5 });
+    const client = new Client({ name: "Claude Code", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (args: Record<string, unknown>) => ((await client.callTool({ name: "sap_record", arguments: args })) as { content: { text: string }[] }).content[0]?.text ?? "";
+    expect(await call({ op: "watch", name: "by hand" })).toContain("Recording a person");
+    await displayByHand(person);
+    expect(await call({ op: "stop" })).toContain("Recorded");
+    const entries = (await readFile(ledger.file(), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as LedgerEntry);
+    expect(entries.map((e) => e.via)).toEqual(["person", "person", "person", "person"]);
+    expect(entries.every((e) => e.agent === undefined)).toBe(true);
+    // Where each step was done, not where the recording started.
+    expect(entries[2]?.transaction).toBe("ZA03");
+  });
+
+  test("record start --person through the CLI; the daemon does not exit on idle while it runs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sapcli-person-"));
+    const daemons: Daemon[] = [];
+    cleanups.push(async () => {
+      for (const d of daemons) await d.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    });
+    const { surface, person } = personSurface();
+    const run = async (argv: string[]) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const ctx: AgentContext = {
+        env: { SAP_CLI_STATE_DIR: join(dir, "state"), SAP_RECORD_DIR: join(dir, "tests"), SAP_WRITE: "off" },
+        cwd: dir,
+        out: (l) => out.push(l),
+        err: (l) => err.push(l),
+        start: async (address, c) => {
+          daemons.push(await startDaemon({ address, env: c.env, cwd: c.cwd, surfaces: [surface], idleMs: 150 }));
+        },
+        startTimeoutMs: 2000,
+      };
+      return { code: await agentCommand(argv, ctx), out: out.join("\n"), err: err.join("\n") };
+    };
+    expect((await run(["record", "stop", "--person"])).code).toBe(2);
+    const start = await run(["record", "start", "--person", "by hand", "--print"]);
+    expect(start.code).toBe(0);
+    expect(start.out).toContain("Recording a person");
+    let closed = false;
+    void daemons[0]!.closed.then(() => (closed = true));
+    await displayByHand(person);
+    await new Promise((r) => setTimeout(r, 450));
+    expect(closed).toBe(false);
+    const stop = await run(["record", "stop", "--print"]);
+    expect(stop.out).toContain('Recorded "by hand" (4 steps)');
+    // Without a recording the idle time applies again.
+    await daemons[0]!.closed;
+    const t = parseTest(await readFile(join(dir, "tests", "by-hand.saptest.json"), "utf8"));
+    expect(t.recorded.actor).toBe("person");
+  });
+});

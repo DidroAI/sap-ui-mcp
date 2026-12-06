@@ -1372,7 +1372,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return history.get(id)?.slice() ?? [];
     });
   }
-  registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured);
+  registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured, (id) => queue.busy(id));
   registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions, structured);
   withoutSdkDefaults(server);
 
