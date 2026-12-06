@@ -53,6 +53,15 @@ change the tools or the view format.
   They are now refused. `SAP_BLOCK_TCODES` is always blocked, and an
   `allowTcodes` or `allowSystems` outside `SAP_ALLOW_TCODES` or
   `SAP_ALLOW_SYSTEMS` stops with an error that names it.
+- Fiori: a Web Dynpro app opened from the launchpad (`#Shell-startWDA`,
+  the MDG inbox, a TM freight order) was taken for SAP GUI for HTML, as
+  both draw with Lightspeed, and keys into it were judged blind: with
+  `SAP_WRITE=off`, Enter and F8 with the focus in the app reached SAP, and
+  the answer said nothing was sent. Its frame is now one the server does
+  not read: the view says so in one line (`FRAME Web Dynpro app <name>:
+  not read ...`), nothing in it gets an id, and with the focus in it every
+  key but Tab and Shift+Tab is judged a write. Web GUI says "Nothing was
+  sent to SAP" only when no frame of the page sent a request.
 
 ## 0.6.2 (2026-12-04)
 

@@ -52,6 +52,11 @@ interface Traffic {
   inflight: number;
   /** POST requests started so far: each Web GUI round trip is one POST. */
   posts: number;
+  /**
+   * POST requests from the page's other frames (not Web GUI's): a frame taken for Web GUI that is not (a Web Dynpro
+   * app) or the launchpad around it. Any of them during an action and "nothing was sent to SAP" is not known.
+   */
+  others: number;
   lastChange: number;
   /** The last round trip that failed on the network (the connection to SAP dropped), and when. */
   failed: { at: number; error: string } | undefined;
@@ -130,10 +135,13 @@ function valueOnly(r: Request): boolean {
 function watch(page: Page): Traffic {
   let t = trafficOf.get(page);
   if (t) return t;
-  const traffic: Traffic = { inflight: 0, posts: 0, lastChange: Date.now(), failed: undefined, postAt: [], lastEnd: 0, maxGap: 0, opened: [], openedAt: 0 };
+  const traffic: Traffic = { inflight: 0, posts: 0, others: 0, lastChange: Date.now(), failed: undefined, postAt: [], lastEnd: 0, maxGap: 0, opened: [], openedAt: 0 };
   t = traffic;
   page.on("request", (r) => {
-    if (!fromWebGui(r)) return;
+    if (!fromWebGui(r)) {
+      if (r.method() === "POST") traffic.others++;
+      return;
+    }
     const now = Date.now();
     if (traffic.inflight === 0 && traffic.lastEnd) traffic.maxGap = Math.max(traffic.maxGap, now - traffic.lastEnd);
     traffic.inflight++;
@@ -583,6 +591,11 @@ export class WebGuiSession {
   /** Requests that carried a step so far: an action that ends with the same count sent nothing to SAP. */
   get posts(): number {
     return this.traffic.posts;
+  }
+
+  /** POST requests of every frame of the page so far, Web GUI's and the others': "nothing was sent" needs both unchanged. */
+  get allPosts(): number {
+    return this.traffic.posts + this.traffic.others;
   }
 
   /** Adds one wait to `timing`: `t0` when the wait began, `seen` when the request was seen (or the wait for it ended). */
