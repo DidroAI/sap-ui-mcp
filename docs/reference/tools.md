@@ -376,10 +376,10 @@ must check. Explicit recording begins with `start`. Recent history is available 
 
 | Parameter | Type | Used by | Meaning |
 | --- | --- | --- | --- |
-| `op` | `start`, `stop`, `status`, `assert`, `capture`, `variable`, `note`, `undo`, `history`, `code`, `list`, `export`, `help` | all (required) | the operation |
-| `name` | string | `start`, `export`, `variable`, `capture`, `code` with `tidy` | the recording's name (`start`, `export`, `code`), or the variable's name |
-| `description` | string | `start`, `variable` | a description of the test or the variable |
-| `replace` | boolean | `start`, `export` | `start`: record over a recording of the same name; `export`: write over a file of the same name (a saved workflow or an edited export) |
+| `op` | `start`, `watch`, `stop`, `status`, `assert`, `capture`, `variable`, `note`, `undo`, `history`, `code`, `list`, `export`, `help` | all (required) | the operation |
+| `name` | string | `start`, `watch`, `export`, `variable`, `capture`, `code` with `tidy` | the recording's name (`start`, `watch`, `export`, `code`), or the variable's name |
+| `description` | string | `start`, `watch`, `variable` | a description of the test or the variable |
+| `replace` | boolean | `start`, `watch`, `export` | `start`, `watch`: record over a recording of the same name; `export`: write over a file of the same name (a saved workflow or an edited export) |
 | `check` | `status`, `field`, `title`, `transaction`, `text` | `assert` | what to check |
 | `id` | string | `assert`, `capture` on a field | the control id from `sap_look` |
 | `equals`, `contains` | string | `assert` | the expected value |
@@ -391,13 +391,14 @@ must check. Explicit recording begins with `start`. Recent history is available 
 | `to` | `calm`, `vbs`, `playwright`, `playwright-sap`, `sap-ts`, `gherkin` | `export` | the format |
 | `lastSteps` | integer, 1–200 | `history`, `code` from session history | select the last N actions and return the source reference for `sap_workflow_save` |
 | `tidy` | boolean | `code` | the recording tidied: detours, corrections and error round trips dropped, checks from what SAP showed |
-| `session` | string | `start`, `assert`, `capture`; `history`, `code` from session history | the session; default the active one |
+| `session` | string | `start`, `watch`, `assert`, `capture`; `history`, `code` from session history | the session; default the active one |
 
 What each operation answers:
 
 | Operation | Answer |
 | --- | --- |
 | `start` | that recording started; it needs `name`, and says so with an example |
+| `watch` | that a person recording started on the Web GUI session: what the user does by hand there is recorded until `stop` ([Record a person](../guides/record-a-person.md)). Without `name`, `person <time>`. On Fiori and SAP GUI: not yet |
 | `assert` | the check as stored. Tried on the screen as it is now and refused if it does not hold. A field check without `equals`, `contains` or `matches` takes the field's value now |
 | `capture` | the value read; refused if `pattern` finds nothing. Needs `name` and `from` |
 | `variable` | the variable and how many recorded steps now use it. Needs `name` and `value` |
@@ -412,7 +413,9 @@ What each operation answers:
 | `help` | every op with an example of its fields |
 
 Recordings are named, never addressed by path: they are read and written in
-`SAP_RECORD_DIR` only. Recorded values are written to the file as typed.
+`SAP_RECORD_DIR` only. Recorded values are written to the file as typed,
+except in password fields and fields whose name looks secret: those become
+a variable with no value (`${password}`) that a replay asks for.
 
 ## sap_replay
 

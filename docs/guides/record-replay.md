@@ -20,6 +20,9 @@ agent run ──record──▶ <name>.saptest.json ──replay──▶ pass /
                                            Playwright spec · Gherkin feature
 ```
 
+To record what a person does by hand in Web GUI instead of an agent:
+[Record a person](record-a-person.md).
+
 Record and replay have been run against real systems on Web GUI and on
 SAP GUI for Windows, by scripting and by the [network
 reader](network-reader.md#record-and-replay). On Fiori they are

@@ -21,6 +21,21 @@ change the tools or the view format.
 
 ### Added
 
+- Record a person in Web GUI. `sap-ui-automation record start --person
+  [name]`, or `sap_record {"op":"watch"}`, records what the user does by
+  hand in the Web GUI tab until `record stop`: the same `.saptest.json` an
+  agent's recording gives, with `recorded.actor: "person"` and each step
+  `observed`. The server reads the requests the page sends SAP; it adds
+  nothing to the page. Values SAP filled in on a transaction's first screen
+  become `set` steps marked `prefilled`. A password, or a field whose name
+  looks secret, becomes a variable with no value that a replay asks for
+  (in an agent's recording too). A step the server cannot map yet is kept
+  as `unmapped`, and a replay stops there. The ledger lists the steps with
+  `via: "person"`. The CLI's daemon does
+  not stop on idle while a recording runs; a server that ends mid-recording
+  marks the file `incomplete`. Agent recordings now say `actor: "agent"`.
+  Checked live on ECC and S/4HANA Web GUI: VA03 by keyboard and mouse,
+  replayed with `SAP_WRITE=off`. Fiori and SAP GUI for Windows: not yet.
 - Microsoft Edge and other Chromium browsers. Edge works in every browser
   mode, checked live on Windows with Edge 158 (launch, attach and the
   extension, Web GUI); it is less tested than Chrome.

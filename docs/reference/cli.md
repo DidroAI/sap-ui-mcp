@@ -47,6 +47,7 @@ The following commands support project setup, testing, and interactive use:
 | `show-trace <file> [--out <file.html>] [--open]` | writes a recording or trace as one HTML page | [Trace viewer](../guides/trace-viewer.md) |
 | `ledger [--day YYYY-MM-DD] [--json] [--path]` | prints a day of the ledger: each action sent to SAP or refused, and SAP's status bar after it | [The ledger](../concepts/safety.md#the-ledger) |
 | `sessions`, `look`, `act`, `okcode`, `open`, `new-session`, `use`, `screenshot`, `record`, `daemon` | the agent CLI | [CLI for coding agents](../guides/cli-for-agents.md) |
+| `record start --person [name]`, `record stop` | records what you do by hand in the Web GUI tab, until `record stop`. The CLI's background process holds the recording and does not stop on idle while it runs | [Record a person](../guides/record-a-person.md) |
 
 ## The server
 
