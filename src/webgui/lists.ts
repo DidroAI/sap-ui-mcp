@@ -37,7 +37,7 @@ export async function scrollTo(session: WebGuiSession, sid: string, to: number |
   if (typeof to === "string" && /^(right|left|rightmost|leftmost)$/.test(to)) return done;
   // Where it is now: the end of the list stops a scroll short of the row asked for.
   const now = await evalLs(session, scrollControl, { sid, to: "here" }).catch(() => "");
-  return typeof now === "string" ? done : { ...done, first: now.from };
+  return typeof now === "string" ? done : { ...done, aimed: done.aimed ?? done.first, first: now.from };
 }
 
 /**

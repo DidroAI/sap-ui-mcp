@@ -2097,6 +2097,8 @@ export interface Scrolled {
   first: number;
   visible: number;
   total: number;
+  /** The first row the scroll aimed at, from 0, within the rows the control can start at. */
+  aimed?: number;
   /** False when this Web GUI gives no access to its scrollbar object: the caller then clicks the scrollbar. */
   moved: boolean;
   /** DOM id of the scrollbar, for the caller's fallback. */
@@ -2209,7 +2211,7 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
   else if (a.to === "here") want = pos;
   else return `scroll "to" is a row number, "next", "prev", "first" or "last"; sideways "right", "left", "leftmost" or "rightmost"`;
   want = Math.min(Math.max(1, want), Math.max(1, max));
-  const res: Scrolled = { sid: a.sid, from: pos - 1, first: want - 1, visible, total: Number.isNaN(total) ? max + visible - 1 : total, moved: true, bar: bar.id };
+  const res: Scrolled = { sid: a.sid, from: pos - 1, first: want - 1, aimed: want - 1, visible, total: Number.isNaN(total) ? max + visible - 1 : total, moved: true, bar: bar.id };
   if (want === pos) return res;
   if (!live?.scrollToPosition) return { ...res, first: pos - 1, moved: false };
   live.scrollToPosition(want);

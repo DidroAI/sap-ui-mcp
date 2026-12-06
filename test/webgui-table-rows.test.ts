@@ -86,7 +86,7 @@ describe.skipIf(!exe)("Web GUI table control: one row number for the view and th
   });
 
   test("scrolled to 10, the view numbers the rows 10 to 14 and prints no cell row", async () => {
-    expect(await act({ do: "scroll", id: "tblZVIEWS", to: 10 })).toBe(`scrolled ${T}: rows 10 to 14 of 30`);
+    expect(await act({ do: "scroll", id: "tblZVIEWS", to: 10 })).toBe(`moved ${T} to rows 10 to 14 of 30`);
     const c = await compactView();
     expect(c.find((l) => l.startsWith("tblZVIEWS  table"))).toBe(
       'tblZVIEWS  table  rows 30 (visible 5, first 10); rows can be selected  (rows numbered in the whole table: "row" in actions takes these numbers; a cell id counts rows on the screen: txtMSICHTAUSW-DYTXT[0,0] is row 10)',

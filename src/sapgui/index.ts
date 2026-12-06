@@ -20,6 +20,7 @@
  */
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, nearMiss, severalText } from "../core/ids.js";
+import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
@@ -314,7 +315,15 @@ class SapguiDriver implements Driver {
     if (r.first === undefined) return `scrolled ${id}`;
     const last = Math.min((r.first ?? 0) + (r.visible ?? 1), r.total ?? Number.MAX_SAFE_INTEGER) - 1;
     const unit = target.sub === "AbapEditor" ? "lines" : "rows";
-    return r.first === r.from ? `${id} is already there: ${unit} ${r.first} to ${last} of ${r.total}` : `scrolled ${id}: ${unit} ${r.first} to ${last} of ${r.total}`;
+    const from = r.from ?? r.first;
+    const aimed = unit === "rows" ? scrollAim(to, from, r.visible, r.total) : undefined;
+    // SAP kept the control short of the row asked for: an error or a warning in the status bar holds the screen.
+    let why = "";
+    if (r.first === from && aimed !== undefined && aimed !== r.first) {
+      const bar = (await this.screen().catch(() => undefined))?.windows.flatMap((w) => w.controls).find((c) => c.type === "GuiStatusbar" && (c.messageType === "E" || c.messageType === "W"));
+      if (bar) why = `SAP holds the screen while the status bar shows the ${bar.messageType === "E" ? "error" : "warning"} "${bar.text ?? ""}": ${bar.messageType === "E" ? "correct the field it is about, then Enter" : "Enter accepts it"}; then scroll`;
+    }
+    return scrollAnswer({ id, unit, from, first: r.first, last, total: r.total, aimed, why });
   }
 
   /** The control an action's id means: on the screen read, or asked from SAP GUI (menu entries are not in the read). */

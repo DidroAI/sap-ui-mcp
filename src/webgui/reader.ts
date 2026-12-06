@@ -23,7 +23,7 @@
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, menuSid, nearMiss, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
-import { lookCall } from "../core/reads.js";
+import { lookCall, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
@@ -293,7 +293,10 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
       // The control as the screen showed it: a table control goes back there, and rows the range skips are said.
       { block: before, screen: full },
     );
-    return unscrolled ? `${answer}\n${unscrolled}` : answer;
+    // SAP kept the table where it was: an error or a warning in the status bar holds the screen.
+    const held = / not read: SAP did not scroll the table there/.test(answer) ? closedByMessage(full) : undefined;
+    const why = held ? `  (why: ${held.replace(/SAP keeps fields closed/, "SAP holds the screen")})` : "";
+    return [answer, unscrolled, why].filter(Boolean).join("\n");
   }
   let block = controlBlock(full, sid);
   if (!block) throw noControlLook(options.id);
@@ -632,8 +635,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         return r.first === r.from ? `${r.sid} cannot move further ${to.replace(/most$/, "")}` : `scrolled ${r.sid} sideways: the view lists the columns on screen now`;
       // Rows the table shows below the bottom of the page are not read until the page shows them (shortTables).
       const paged = await tableIntoView(session, r.sid, typeof to === "number" ? to - r.first : 0);
-      if (r.first === r.from && paged) return `scrolled ${r.sid}: rows ${r.first} to ${last} of ${r.total} (the page, to show the table; its rows did not move)`;
-      return r.first === r.from ? `${r.sid} is already there: rows ${r.first} to ${last} of ${r.total}` : `scrolled ${r.sid}: rows ${r.first} to ${last} of ${r.total}`;
+      if (r.first === r.from && paged && (r.aimed === undefined || r.aimed === r.first)) return `moved the page to show ${r.sid}: rows ${r.first} to ${last} of ${r.total}; its rows did not move`;
+      // SAP kept the control short of the row asked for: an error or a warning in the status bar holds the screen.
+      const held = r.first === r.from && r.aimed !== undefined && r.aimed !== r.first ? statusMessage(await freshView(session).catch(() => "")) : undefined;
+      const why = held ? `SAP holds the screen while the status bar shows the ${held.type === "E" ? "error" : "warning"} "${held.text}": ${held.type === "E" ? "correct the field it is about, then Enter" : "Enter accepts it"}; then scroll` : "";
+      return scrollAnswer({ id: r.sid, from: r.from, first: r.first, last, total: r.total, aimed: r.aimed, why });
     }
     case "tree":
     case "grid": {

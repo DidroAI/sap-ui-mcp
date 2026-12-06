@@ -527,12 +527,15 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   let page: Page | undefined;
   let read: ReadPage | undefined;
   let next = from;
+  // The lowest row a page of a table control started at: rows above it were never on the screen.
+  let lowest = Number.MAX_SAFE_INTEGER;
   for (let n = 0; n < MAX_PAGES && next <= to; n++) {
     await source.scrollTo(next);
     const now = await source.block();
     if (!now) throw new ActionError(`No control "${id}" on this screen any more. Look at the screen again.`);
     read = pageOf(now.block, now.screen);
     page = read;
+    lowest = Math.min(lowest, read.first);
     if (read.kind === "other") throw new ActionError(`"${id}" has no rows to read: "rows" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     // A classic list has title rows above the lines that scroll: read apart, see readList.
     if (read.kind === "list") return readList(source, id, from, to, read, cols, skipped, prior?.kind === "list" ? prior : undefined);
@@ -603,10 +606,25 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
     const head = rows.length ? `${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};` : "";
     return [...page.frame, page.head, ...page.titles, ...(table ? foldEmpty(rows) : rows.map((r) => r.text)), `  (${`${head}${notShown}${where}${skipped}${said}`.trim()})`].join("\n");
   }
+  // A table control SAP did not scroll up to `from` (an error in the status bar holds the screen): its rows
+  // above are not read, which is not "they hold nothing" (bench MD-01, Web GUI ECC, 2026-12-06).
+  const span = (a: number, b: number) => (a === b ? `Row ${a} is` : `Rows ${a} to ${b} are`);
+  const above = table && from < lowest && lowest !== Number.MAX_SAFE_INTEGER ? ` ${span(from, Math.min(to, lowest - 1))} not read: SAP did not scroll the table there; it starts at row ${lowest}.` : "";
+  const readTo = rows.length ? (rows[rows.length - 1]?.n ?? -1) : -1;
+  const after = table && !blank && end !== undefined && rows.length && readTo < end ? ` ${span(readTo + 1, end)} not read: SAP did not scroll the table there.` : "";
+  const unreached = `${above}${after}`;
+  // Rows count from 0: the last row is said, so that no read is aimed past it (REP-02, ME2N: rows "43-60" of 43).
+  const lastRow = page.total === undefined ? undefined : page.total - (page.kind === "editor" ? 0 : 1);
+  const theEnd = lastRow !== undefined && rows.length && rows[rows.length - 1]?.n === lastRow ? " (the end)" : "";
+  const range = lastRow === undefined ? (page.total ?? "fewer") : page.kind === "editor" ? `lines 1 to ${lastRow}` : `rows 0 to ${lastRow}`;
   const note = rows.length
-    ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};${scrolledTo}${blank}${where}${skipped}${said})`
-    : table && page.total !== undefined && from < page.total
-      ? `  (rows ${from} to ${Math.min(to, page.total - 1)} hold nothing on the screen: SAP counts ${page.total} rows in this table, blank lines included. If you expect values here, look at the table with its id: it may be outside the part of the page that is drawn.${skipped})`
-      : `  (no ${unit} ${from} to ${to}: the control has ${page.total ?? "fewer"} ${unit}${skipped ? `.${skipped}` : ""})`;
+    ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total}${theEnd};${scrolledTo}${unreached}${blank}${where}${skipped}${said})`
+    : unreached
+      ? `  (${unreached.trim()}${skipped})`
+      : table && page.total !== undefined && from < page.total
+        ? `  (rows ${from} to ${Math.min(to, page.total - 1)} hold nothing on the screen: SAP counts ${page.total} rows in this table, blank lines included. If you expect values here, look at the table with its id: it may be outside the part of the page that is drawn.${skipped})`
+        : page.total !== undefined && from < page.total
+          ? `  (${unit} ${from} to ${Math.min(to, lastRow ?? to)} were not read: the control did not draw them; it has ${range}${skipped ? `.${skipped}` : ""})`
+          : `  (no ${unit} ${from} to ${to}: the control has ${typeof range === "string" ? range : `${range} ${unit}`}${skipped ? `.${skipped}` : ""})`;
   return [...page.frame, page.head, ...page.titles, ...(table ? foldEmpty(rows) : rows.map((r) => r.text)), note].join("\n");
 }

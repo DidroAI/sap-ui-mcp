@@ -102,17 +102,17 @@ describe("readRows: a range, read by scrolling", () => {
     const g = grid(93, 25);
     const out = (await readRows(g, "cntlG/shell", 80, 120)).split("\n");
     expect(out.filter((l) => l.startsWith("  row ")).length).toBe(13);
-    expect(out.at(-1)).toBe("  (rows 80 to 92 of 93; the control is now scrolled there.)");
+    expect(out.at(-1)).toBe("  (rows 80 to 92 of 93 (the end); the control is now scrolled there.)");
     expect(g.scrolls).toEqual([80]);
   });
   test("a range the list does not have says so", async () => {
-    expect((await readRows(grid(93, 25), "cntlG/shell", 200, 220)).split("\n").at(-1)).toBe("  (no rows 200 to 220: the control has 93 rows)");
+    expect((await readRows(grid(93, 25), "cntlG/shell", 200, 220)).split("\n").at(-1)).toBe("  (no rows 200 to 220: the control has rows 0 to 92)");
   });
   test("an editor range reaches the last line", async () => {
     const e = editor(100, 49);
     const out = await readRows(e, "cntlE/shell", 51, 100);
     expect(out).toContain("  line 100: L100");
-    expect(out).toContain("(lines 51 to 100 of 100;");
+    expect(out).toContain("(lines 51 to 100 of 100 (the end);");
   });
   test("a control that is gone, or one without rows, is an error for the agent", async () => {
     const gone: RowSource = { scrollTo: async () => {}, block: async () => undefined };
