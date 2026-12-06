@@ -1,11 +1,12 @@
 /**
- * The Web Dynpro judge while its screens are not read (SAP-61 stage 1): with SAP_WRITE=off nothing runs but a
- * key that only moves the focus. Pure: no Chrome.
+ * The Web Dynpro judge while it knows no control (SAP-61 stages 1 and 2): with SAP_WRITE=off nothing runs but a
+ * key that only moves the focus, also on the controls the reader now shows. Pure: no Chrome.
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv, unknownEffect } from "../src/core/guard.js";
-import { assessWda, wdaView } from "../src/webdynpro/driver.js";
+import { assessWda } from "../src/webdynpro/driver.js";
+import { WDA_OVP_VIEW } from "./webdynpro-fixtures.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const on = policyFromEnv({ SAP_WRITE: "on" });
@@ -59,18 +60,20 @@ describe("Web Dynpro, stage 1: every action but a focus move is unknown, so refu
   });
 });
 
-describe("the skeleton view", () => {
-  const facts = { wda: true, app: "/ZTEST/ORDER", config: "/ZTEST/ORDER", title: 'Order "4711"', language: "EN", client: "100", logon: false, popups: ["Confirm"] };
-  test("header, main window, popups, and what is not read", () => {
-    expect(wdaView(facts, "ZTS (100)").split("\n")).toEqual([
-      "WEBDYNPRO /ZTEST/ORDER  SYSTEM ZTS (100)",
-      "WINDOW main  \"Order '4711'\"",
-      'WINDOW popup1  "Confirm"',
-      "NOTE Web Dynpro screens are not read yet: only the app, its title and its popups. sap_screenshot shows the screen. Only keys can be sent (Tab, Shift+Tab and arrows move the focus; any other key may write).",
-    ]);
+describe("Web Dynpro, stage 2: the controls the reader shows are still unknown to the judge", () => {
+  // Every id of the object page's view (buttons, fields, the dropdown, the checkbox, the tabs), with every action.
+  const ids = WDA_OVP_VIEW.filter((l) => /^\S+ {2}(button|field|dropdown|checkbox|tabs) /.test(l)).map((l) => l.split("  ")[0] as string);
+  test("the view has ids to act on", () => {
+    expect(ids).toContain("fpm_ca_footer_toolbar_main_element_id_1");
+    expect(ids).toContain("fgl2_10184029.1");
+    expect(ids.length).toBeGreaterThan(10);
   });
-  test("an app it cannot name, the logon page", () => {
-    expect(wdaView({ ...facts, app: "", config: "", popups: [] })).toStartWith("WEBDYNPRO ?\n");
-    expect(wdaView({ ...facts, logon: true })).toContain("NOTE this is the SAP logon page.");
+  test("each of them, pressed, set, selected, checked, chosen, double-clicked: commit, refused under writes off", () => {
+    for (const id of [...ids, "popup1/btn[0]", "main/btn[3]"])
+      for (const raw of [{ do: "press", id }, { do: "set", id, value: "4711" }, { do: "select", id, value: "Items" }, { do: "check", id, value: true }, { do: "combo", id, key: "1" }, { do: "click", id, double: true }, { do: "f4", id }]) {
+        const action = normalizeAction(raw);
+        const a = assessWda(action);
+        expect([raw, a.risk, decide(off, action, a).run]).toEqual([raw, "commit", false]);
+      }
   });
 });

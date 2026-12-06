@@ -14,7 +14,7 @@ import { chromeAttached, chromeDoctor, chromeTabs, noSessionHint, sapTabs, still
 import type { DiscoverOptions, SessionInfo, Surface } from "../core/types.js";
 import { describeWda, WebDynproDriver, wdaFacts } from "./driver.js";
 
-export { assessWda, webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproLookInFrame, WebDynproDriver } from "./driver.js";
+export { assessWda, wdaRead, webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproLookInFrame, WebDynproDriver } from "./driver.js";
 
 type Env = Record<string, string | undefined>;
 

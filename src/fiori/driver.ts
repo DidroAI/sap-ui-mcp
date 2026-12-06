@@ -459,7 +459,7 @@ export class FioriDriver implements Driver {
       if (r) parts.push(`${WEBGUI_MARK} (SAP GUI for HTML inside the launchpad; its ids are SAP GUI scripting ids, its actions those of Web GUI)\n${r.replace(/\s+$/, "")}`);
     }
     for (const f of wd) {
-      const r = await webdynproLookInFrame(f).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`);
+      const r = await webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`);
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
     return parts.join("\n");
@@ -536,8 +536,8 @@ export class FioriDriver implements Driver {
     const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) return webguiAssessInFrame(frame, action);
-    // A key lands where the focus is: in a Web Dynpro frame, it is judged there (its screen is not read yet: what a
-    // key does there is not known, unless it only moves the focus). A frame that cannot say counts as focused.
+    // A key lands where the focus is: in a Web Dynpro frame, it is judged there (its controls are not judged yet: what
+    // a key does there is not known, unless it only moves the focus). A frame that cannot say counts as focused.
     if (action.do === "key")
       for (const f of wd) if (await focusIn([f])) return webdynproAssessInFrame(f, action);
     // A key the surface does not have fails here, before the guard judges it.

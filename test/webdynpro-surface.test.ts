@@ -1,6 +1,6 @@
 /**
  * The Web Dynpro surface (SAP-61 stage 1) in a real Chrome, against made-up Web Dynpro pages
- * (test/webdynpro-fixtures.ts): discovery, the session's facts, the skeleton view, and the judge.
+ * (test/webdynpro-fixtures.ts): discovery, the session's facts, the view, and the judge.
  *
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro-surface.test.ts
  */
@@ -18,7 +18,7 @@ import type { Surface } from "../src/core/types.js";
 import { LOGON_REFUSAL } from "../src/core/words.js";
 import { webdynproSurface } from "../src/webdynpro/index.js";
 import { webguiSurface } from "../src/webgui/index.js";
-import { WDA_ECC_MIN, WDA_LOGON, WDA_LOGON_QUERY, WDA_MIN, WDA_POPUP } from "./webdynpro-fixtures.js";
+import { WDA_CONFIRM, WDA_ECC_MIN, WDA_LOGON, WDA_LOGON_QUERY, WDA_MIN, WDA_OVP_VIEW, WDA_POPUP, wdaOvp } from "./webdynpro-fixtures.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 
@@ -35,6 +35,8 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     "/sap/bc/webdynpro/ztest/logon": WDA_LOGON,
     "/sap/bc/webdynpro/ztest/query": WDA_LOGON_QUERY,
     "/portal/alias/order": WDA_ECC_MIN,
+    "/sap/bc/webdynpro/ztest/ovp": wdaOvp("s4"),
+    "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM,
   };
 
   beforeAll(async () => {
@@ -91,7 +93,8 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       expect(await d.refresh()).toMatchObject({ transaction: "/ZTEST/ORDER", title: "Display Test Order 4711" });
       const view = await d.look({ compact: true });
       expect(view.split("\n").slice(0, 2)).toEqual(['WEBDYNPRO /ZTEST/ORDER  CONFIG /ZTEST/ORDER_CFG  SYSTEM ZTS (100)', 'WINDOW main  "Display Test Order 4711"']);
-      expect(view).toContain("NOTE Web Dynpro screens are not read yet");
+      // The screen is read: its button, by its DOM id's stand-in (it has no stable id).
+      expect(view).toContain("main/btn[0]  button  Edit");
       // Doctor reads it as a screen with its app and title.
       expect(readOf(view, found[0]!)).toEqual({ kind: "read", transaction: "/ZTEST/ORDER", title: "Display Test Order 4711" });
       // Web GUI does not list it.
@@ -117,7 +120,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     try {
       const found = (await listed("/ztest/popup"))[0]!;
       const view = await (await surface.open(found)).look({ compact: true });
-      expect(view).toContain('WINDOW main  "Display Test Order 4711"\nWINDOW popup1  "Search: Carrier"');
+      expect(view).toContain('WINDOW main  "Display Test Order 4711"\n  (1 more lines behind the popup: buttons, links, empty fields, tables; sap_look full=true shows them)\nWINDOW popup1  "Search: Carrier"');
     } finally {
       await p.close();
     }
@@ -139,6 +142,41 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       expect((await d.assess(tabKey)).risk).toBe("read");
       expect(await d.act(tabKey)).toStartWith("key Tab");
       await expect(d.act(normalizeAction({ do: "press", id: "WD02" }))).rejects.toThrow('"press" is not available in Web Dynpro apps yet');
+    } finally {
+      await p.close();
+    }
+  });
+
+  test("the driver's look reads the screen; what it shows is still refused with writes off, and only keys run", async () => {
+    const p = await tab("/sap/bc/webdynpro/ztest/ovp");
+    try {
+      const found = (await listed("/ztest/ovp"))[0]!;
+      const d = await surface.open(found);
+      expect((await d.look({ compact: true })).split("\n").slice(1)).toEqual(WDA_OVP_VIEW.slice(1));
+      expect(await d.look({ compact: true, id: "ddlb_priority" })).toBe('ddlb_priority  dropdown  Priority = "Normal"  (edit)  3 options: High, Normal, Low');
+      await expect(d.look({ compact: true, id: "fpm_ca_toolbar_element_id_9" })).rejects.toThrow('No control "fpm_ca_toolbar_element_id_9" on this screen');
+      const off = policyFromEnv({ SAP_WRITE: "off" });
+      for (const raw of [{ do: "press", id: "fpm_ca_footer_toolbar_main_element_id_1" }, { do: "press", id: "fpm_ca_toolbar_element_id_2" }, { do: "set", id: "fgl2_10184029.1", value: "ZT01" }, { do: "select", id: "panel_stack_1_col_1_row_1", value: "Items" }]) {
+        const action = normalizeAction(raw);
+        const a = await d.assess(action);
+        expect([raw, a.risk, decide(off, action, a).run]).toEqual([raw, "commit", false]);
+      }
+      await expect(d.act(normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_2" }))).rejects.toThrow('"press" is not available in Web Dynpro apps yet: only keys can be sent.');
+    } finally {
+      await p.close();
+    }
+  });
+
+  test("a popup's buttons without stable ids are named by their place, and pressing one is refused with writes off", async () => {
+    const p = await tab("/sap/bc/webdynpro/ztest/confirm");
+    try {
+      const found = (await listed("/ztest/confirm"))[0]!;
+      const d = await surface.open(found);
+      const view = await d.look({ compact: true });
+      expect(view).toContain('WINDOW popup1  "Save Changes"\ntext_view  text  Do you want to save your changes?\npopup1/btn[0]  button  Yes  (accept)');
+      const action = normalizeAction({ do: "press", id: "popup1/btn[0]" });
+      const a = await d.assess(action);
+      expect([a.risk, decide(policyFromEnv({ SAP_WRITE: "off" }), action, a).run]).toEqual(["commit", false]);
     } finally {
       await p.close();
     }

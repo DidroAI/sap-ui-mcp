@@ -34,3 +34,212 @@ export const WDA_LOGON_QUERY = `<!doctype html><html><head><title>Logon Status C
 <p>You are already logged on to the system in the following sessions:</p>
 <div id="SESSION_QUERY_CANCEL_BUTTON" ct="B" lsdata='{"0":"Cancel all existing logons"}' role="button">Cancel all existing logons</div>
 <div id="SESSION_QUERY_CONTINUE_BUTTON" ct="B" lsdata='{"0":"Continue","2":"EMPHASIZED"}' role="button">Continue</div></body></html>`;
+
+// ---- Screens for the reader (SAP-61 stage 2), in the shapes S/4HANA draws, and the same as older releases draw them.
+
+/** How a release writes a control: S/4HANA (JSON lsdata, the stable id in an attribute's name) or older (JavaScript lsdata, the stable id as the DOM id, upper case). */
+type Shape = "s4" | "ecc";
+
+/** An escaped stable id as the name of a data-cust-sid attribute ("/" and ":" as character references). */
+const sidAttr = (sid: string) => `data-cust-sid${sid.replace(/\//g, "&#x2f;").replace(/:/g, "&#x3a;")}=""`;
+
+/** lsdata in the release's notation. */
+function lsdata(shape: Shape, d: Record<string, string | number | boolean>): string {
+  if (shape === "s4") return `lsdata='${JSON.stringify(d).replace(/'/g, "&#39;")}'`;
+  const v = (x: string | number | boolean) => (typeof x === "string" ? `'${x.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/ /g, "\\x20")}'` : String(x));
+  return `lsdata="{${Object.entries(d)
+    .map(([k, x]) => `${k}:${v(x)}`)
+    .join(",")}}"`;
+}
+
+/** A control's opening attributes: its DOM id and stable id as the release writes them, its type and lsdata. */
+function at(shape: Shape, dom: string, sid: string, ct: string, d: Record<string, string | number | boolean> = {}): string {
+  const id = shape === "s4" || !sid ? dom : sid.toUpperCase();
+  return `id="${id}" ct="${ct}" ${lsdata(shape, d)}${shape === "s4" && sid ? ` ${sidAttr(sid)}` : ""}`;
+}
+/** The DOM id a control has in this shape (labels point at it). */
+const dom = (shape: Shape, d: string, sid: string) => (shape === "s4" || !sid ? d : sid.toUpperCase());
+
+const HEAD = "fpm_ovp_component./ztest/order:page_header";
+const FORM = "fpm_form_uibb_gl2./ztest/order.fpm_form_uibb_gl2_/ztest/wdcc_order_00_:v_form";
+const FOOT = "fpm_ovp_component./ztest/order:page_footer";
+
+/** An object page (FPM OVP): header toolbar with a hotkey and a menu, tabs, a form, a dropdown, a checkbox, the footer. */
+export function wdaOvp(shape: Shape): string {
+  const a = (d: string, sid: string, ct: string, l: Record<string, string | number | boolean> = {}) => at(shape, d, sid, ct, l);
+  const id = (d: string, sid: string) => dom(shape, d, sid);
+  const carrier = `${FORM}.fgl2_1c98ec17ac451ed8b28fd18b10184029`;
+  const weight = `${FORM}.fgl2_1c98ec17ac451ed8b28fd18b1017c029`;
+  return `<!doctype html><html lang="en"><head><title>Order</title></head><body>
+<input id="fesrAppName" ct="I" type="hidden" value="/ZTEST/ORDER~/ZTEST/ORDER">
+<input id="sap-wd-secure-id" ct="I" type="hidden" value="0123456789ABCDEF">
+<div id="WD01" ct="PHM" ${lsdata(shape, { 1: "Display Test Order 4711" })} role="banner">Display Test Order 4711</div>
+<div id="WD02" ct="T" role="toolbar">
+  <div ${a("WD03", `${HEAD}.fpm_ca_toolbar_element_id_2`, "B", { 0: "Edit", 17: "E", 18: "CTRL_E" })} role="button" tabindex="0">Edit</div>
+  <div ${a("WD04", `${HEAD}.fpm_ca_toolbar_element_id_36`, "B", { 0: "Copy", 4: "Copy Once" })} role="button">Copy</div>
+  <div ${a("WD05", `${HEAD}.fpm_ca_toolbar_element_id_23`, "B", { 0: "Check", 13: true, 14: "WD40" })} role="button">Check</div>
+  <div ${a("WD06", `${HEAD}.fpm_ca_toolbar_element_id_3`, "B", { 0: "Cancel Document", 5: false })} role="button" aria-disabled="true">Cancel Document</div>
+  <div ${a("WD07", `${HEAD}.fpm_ca_header_toolbar_standard_function_help`, "B", { 0: "Help", 4: "Help", 13: true })} role="button" style="width:20px;height:20px"><span class="icon"></span></div>
+  <span ct="TBARSEP" id="WD08" lsdata="{}"></span>
+</div>
+<div id="WD09" ct="HKC" style="display:none"><span ct="HK" id="WD0A" ${lsdata(shape, { 0: "CTRL_C", 1: id("WD04", `${HEAD}.fpm_ca_toolbar_element_id_36`) })}></span></div>
+<div id="WD40" ct="POMN" role="menu" style="display:none"><div ct="POMNI" id="WD41" ${lsdata(shape, { 0: "Consistency" })} role="menuitem">Consistency</div></div>
+<div ${a("WD10", "fpm_ovp_component./ztest/order:page_content.panel_stack_1_col_1_row_1", "PST", { 11: "General Data" })} role="presentation">
+  <div role="tablist">
+    <div role="tab" data-sap-ls-panel-title="General Data" aria-selected="true">General Data</div>
+    <div role="tab" data-sap-ls-panel-title="Items" aria-selected="false">Items</div>
+    <div role="tab" data-sap-ls-panel-title="Notes" aria-selected="false">Notes</div>
+  </div>
+  <div ${a("WD11", "fpm_ovp_component./ztest/order:page_content.panel_cfg_uibb_1", "P", { 8: "General Data" })}>
+    <h3 ${a("WD12", `${FORM}.fgl2_0e48e44e5c26ce2fe10000000a4289bc`, "SH", { 0: "Header" })} role="heading">Header</h3>
+    <label ${a("WD13", `${FORM}.fgl2_8b2be44e9f87c558e10000000a4289bc_label`, "L", { 1: id("WD14", `${FORM}.fgl2_8b2be44e9f87c558e10000000a4289bc`), 3: "Means of Transport" })} for="${id("WD14", `${FORM}.fgl2_8b2be44e9f87c558e10000000a4289bc`)}">Means of Transport</label>
+    <span class="lsField lsField--readonly"><input ${a("WD14", `${FORM}.fgl2_8b2be44e9f87c558e10000000a4289bc`, "I", { 0: "TRUCK", 7: true })} type="text" readonly value="TRUCK" role="textbox"></span>
+    <label ${a("WD15", `${weight}_label`, "L", { 1: id("WD16", weight), 3: "Weight" })} for="${id("WD16", weight)}">Weight</label>
+    <span class="lsField lsField--readonly"><input ${a("WD16", weight, "I", { 0: "1,200", 7: true })} type="text" readonly value="1,200" role="textbox"></span>
+    <span class="lsField lsField--readonly"><input ${a("WD17", `${FORM}.fgl2_1c98ec17ac451ed8b28fd18b1017e029`, "I", { 0: "KG", 7: true })} type="text" readonly value="KG" title="Weight Unit" role="textbox"></span>
+    <span class="lsField lsField--readonly"><input ${a("WD18", `${FORM}.fgl2_1c98ec17ac451ed8b29071a7544e4569`, "I", { 7: true })} type="text" readonly value="" role="textbox"></span>
+    <label ${a("WD19", `${carrier}_label`, "L", { 1: id("WD1A", `${carrier}.1`), 3: "Carrier", 4: true })} for="${id("WD1A", `${carrier}.1`)}" aria-label="Carrier Required">Carrier</label>
+    <table class="lsField lsField--f4 lsField--hashelp"><tbody><tr><td><input ${a("WD1A", `${carrier}.1`, "CBS", { 1: "FREETEXT", 7: true })} type="text" value="" role="textbox"></td><td><span id="WD1A-btn" class="lsField__help"></span></td></tr></tbody></table>
+    <label ${a("WD1B", `${FORM}.fgl2_9a2be44e9f87c558e10000000a4289bc_label`, "L", { 1: id("WD1C", `${FORM}.fgl2_9a2be44e9f87c558e10000000a4289bc`), 3: "Origin" })} for="${id("WD1C", `${FORM}.fgl2_9a2be44e9f87c558e10000000a4289bc`)}">Origin</label>
+    <span ${a("WD1C", `${FORM}.fgl2_9a2be44e9f87c558e10000000a4289bc`, "TV", { 0: "Manual Creation", 1: "Origin" })}>Manual Creation</span>
+    <label ${a("WD1D", `${FORM}.ddlb_priority_label`, "L", { 1: id("WD1E", `${FORM}.ddlb_priority`), 3: "Priority" })} for="${id("WD1E", `${FORM}.ddlb_priority`)}">Priority</label>
+    <span class="lsField"><input ${a("WD1E", `${FORM}.ddlb_priority`, "CB", { 3: "WD1F", 5: "Normal" })} type="text" readonly aria-readonly="false" value="Normal" role="combobox"></span>
+    <div ct="LIB_P" id="WD1F" role="listbox" style="display:none"><div ct="LIB_I" id="WD20" data-itemkey="1" data-itemvalue1="High" role="option">High</div><div ct="LIB_I" id="WD21" data-itemkey="2" data-itemvalue1="Normal" role="option">Normal</div><div ct="LIB_I" id="WD22" data-itemkey="3" data-itemvalue1="Low" role="option">Low</div></div>
+    <label ${a("WD23", `${FORM}.chk_hazard_label`, "L", { 1: id("WD24", `${FORM}.chk_hazard`), 3: "Dangerous Goods" })} for="${id("WD24", `${FORM}.chk_hazard`)}">Dangerous Goods</label>
+    <span ${a("WD24", `${FORM}.chk_hazard`, "C_standards", { 3: true })} role="checkbox" aria-checked="true" aria-readonly="true" style="display:inline-block;width:16px;height:16px"></span>
+  </div>
+  <div ${a("WD30", "fpm_ovp_component./ztest/order:page_content.panel_cfg_uibb_2", "P", { 8: "Items" })} style="display:none">
+    <div ${a("WD31", "fpm_list_uibb./ztest/order.items:v_list.btn_hidden", "B", { 0: "Hidden Button" })} role="button">Hidden Button</div>
+  </div>
+</div>
+<div id="WD50" ct="T" role="toolbar">
+  <div ${a("WD51", `${FOOT}.fpm_ca_footer_toolbar_main_element_id_1`, "B", { 0: "Save", 2: "EMPHASIZED", 5: false })} role="button" aria-disabled="true">Save</div>
+  <div ${a("WD52", `${FOOT}.fpm_ca_footer_toolbar_main_element_id_35`, "B", { 0: "Cancel" })} role="button">Cancel</div>
+</div>
+<div id="ur-loading" ct="LA" style="display:none"></div>
+</body></html>`;
+}
+
+/** What the reader reads of wdaOvp, in either shape. */
+export const WDA_OVP_VIEW = [
+  "WEBDYNPRO /ZTEST/ORDER  SYSTEM ZTS (100)",
+  'WINDOW main  "Display Test Order 4711"',
+  "fpm_ca_toolbar_element_id_2  button  Edit  (Ctrl+E)",
+  "fpm_ca_toolbar_element_id_36  button  Copy  (Ctrl+C)",
+  "fpm_ca_toolbar_element_id_23  button  Check  (menu)",
+  "fpm_ca_toolbar_element_id_3  button  Cancel Document  (greyed out)",
+  "fpm_ca_header_toolbar_standard_function_help  button  Help  (menu)",
+  "panel_stack_1_col_1_row_1  tabs  [General Data] | Items | Notes",
+  "SECTION Header",
+  'fgl2_8b2be44e  field  Means of Transport = "TRUCK"  (read-only)',
+  'fgl2_1017c029  field  Weight = "1,200"  (read-only)',
+  'fgl2_1017e029  field  Weight Unit = "KG"  (read-only)',
+  'fgl2_544e4569  field  Weight (2) = ""  (read-only)',
+  'fgl2_10184029.1  field  Carrier = ""  (edit, required, f4)',
+  'fgl2_9a2be44e  field  Origin = "Manual Creation"  (read-only)',
+  'ddlb_priority  dropdown  Priority = "Normal"  (edit)  3 options: High, Normal, Low',
+  "chk_hazard  checkbox  [x] Dangerous Goods  (read-only)",
+  "fpm_ca_footer_toolbar_main_element_id_1  button  Save  (emphasized, greyed out)",
+  "fpm_ca_footer_toolbar_main_element_id_35  button  Cancel",
+];
+
+const TREE = "fpm_tree_uibb./ztest/order.fpm_tree_uibb_/ztest/wdcc_items_00_:v_tree";
+
+/** A tree of items (FPM tree UIBB): a fixed half (selection, hierarchy) and a scrolling half that share row numbers; two levels. */
+export const WDA_TREE = `<!doctype html><html lang="en"><head><title>Items</title></head><body>
+<input id="fesrAppName" ct="I" type="hidden" value="/ZTEST/ORDER~/ZTEST/ORDER">
+<div id="WD01" ct="PHM" lsdata='{"1":"Display Test Order 4711"}'>Display Test Order 4711</div>
+<table id="WD60" ct="STCS" lsdata='{"10":"MULTI"}' ${sidAttr(`${TREE}.dynamic_table`)} crc="3" vcrc="5" fvcri="0" mtxhrc="1">
+ <tbody><tr><td><div id="WD61" ct="HAR" lsdata='{"1":"All Items","2":"All Items"}'>All Items</div></td></tr>
+ <tr><td><table><tbody>
+  <tr><th lsmatrixrowindex="0" lsmatrixcolindex="0" subct="HC" lsdata='{"2":"SELECTIONCOLUMN"}'><span class="lsSapTable--pseudoHidden">To select all, press the spacebar.</span></th>
+      <th lsmatrixrowindex="0" lsmatrixcolindex="1" subct="HC" lsdata='{"7":"Item Hierarchy"}' t="Item Hierarchy"><span ct="CP" id="WD62" lsdata='{"0":"Item Hierarchy","1":"Item Hierarchy"}'>Item Hierarchy</span></th></tr>
+  <tr><td lsmatrixrowindex="1" lsmatrixcolindex="0" subct="SC"><div class="urSTSCOuterDiv urSTRowUnSelIcon"><span class="lsSapTable--pseudoHidden">To select a row, press the spacebar.</span></div></td>
+      <td lsmatrixrowindex="1" lsmatrixcolindex="1" subct="HIC" lv="0" lsdata='{"5":"EXPANDED"}'><span class="lsSTStatusImg" title="Collapse Node"></span><span id="WD63-arialabel" style="display:none">Level 0 Expanded</span><a id="WD63" ct="LN" lsdata='{"1":"Vehicle 0001"}' role="link">Vehicle 0001</a></td></tr>
+  <tr><td lsmatrixrowindex="2" lsmatrixcolindex="0" subct="SC"><div class="urSTSCOuterDiv urSTRowSelIcon"></div></td>
+      <td lsmatrixrowindex="2" lsmatrixcolindex="1" subct="HIC" lv="1" lsdata='{"4":1,"5":"COLLAPSED"}'><a id="WD64" ct="LN" lsdata='{"1":"Freight Unit 4711"}' role="link">Freight Unit 4711</a></td></tr>
+  <tr><td lsmatrixrowindex="3" lsmatrixcolindex="0" subct="SC"><div class="urSTSCOuterDiv urSTRowUnSelIcon"></div></td>
+      <td lsmatrixrowindex="3" lsmatrixcolindex="1" subct="HIC" lv="1" lsdata='{"4":1,"5":"LEAF"}'><span id="WD65" ct="TV" lsdata='{"0":"Product 10"}'>Product 10</span></td></tr>
+ </tbody></table></td>
+ <td><table><tbody>
+  <tr><th lsmatrixrowindex="0" lsmatrixcolindex="2" subct="HC" lsdata='{}'><span ct="CP" id="WD66" lsdata='{"1":"Gross\\nWeight"}'>Gross Weight</span></th>
+      <th lsmatrixrowindex="0" lsmatrixcolindex="3" subct="HC" lsdata='{"7":"Unit"}'>Unit</th>
+      <th lsmatrixrowindex="0" lsmatrixcolindex="4" subct="HC" lsdata='{"7":"Package ID"}'>Package ID</th>
+      <th lsmatrixrowindex="0" lsmatrixcolindex="5" subct="HC" lsdata='{"7":"Hazardous"}'>Hazardous</th></tr>
+  <tr><td lsmatrixrowindex="1" lsmatrixcolindex="2" subct="STC"><span id="WD67" ct="I" lsdata='{"0":"3,672","7":true}' role="textbox" aria-readonly="true">3,672</span></td>
+      <td lsmatrixrowindex="1" lsmatrixcolindex="3" subct="STC"><span id="WD68" ct="I" lsdata='{"0":"KG","7":true}' role="textbox" aria-readonly="true">KG</span></td>
+      <td lsmatrixrowindex="1" lsmatrixcolindex="4" subct="STC"><div class="lsSTEmptyRow" role="text" aria-label="Empty">&nbsp;</div></td>
+      <td lsmatrixrowindex="1" lsmatrixcolindex="5" subct="STC"><span id="WD69" ct="C_standards" role="checkbox" aria-checked="false"></span></td></tr>
+  <tr><td lsmatrixrowindex="2" lsmatrixcolindex="2" subct="STC"><span id="WD6A" ct="I" lsdata='{"0":"1,890","7":true}' role="textbox">1,890</span></td>
+      <td lsmatrixrowindex="2" lsmatrixcolindex="3" subct="STC"><span id="WD6B" ct="CB" lsdata='{"5":"KG"}' role="textbox">KG</span></td>
+      <td lsmatrixrowindex="2" lsmatrixcolindex="4" subct="STC"><div class="lsSTEmptyRow" role="text" aria-label="Empty">&nbsp;</div></td>
+      <td lsmatrixrowindex="2" lsmatrixcolindex="5" subct="STC"><span id="WD6C" ct="C_standards" role="checkbox" aria-checked="true"></span></td></tr>
+  <tr><td lsmatrixrowindex="3" lsmatrixcolindex="2" subct="STC"><span id="WD6D" ct="I" lsdata='{"0":"1,890","7":true}' role="textbox">1,890</span></td>
+      <td lsmatrixrowindex="3" lsmatrixcolindex="3" subct="STC"><span id="WD6E" ct="I" lsdata='{"0":"KG","7":true}' role="textbox">KG</span></td>
+      <td lsmatrixrowindex="3" lsmatrixcolindex="4" subct="STC"><div class="lsSTEmptyRow" role="text" aria-label="Empty">&nbsp;</div></td>
+      <td lsmatrixrowindex="3" lsmatrixcolindex="5" subct="STC"><span id="WD6F" ct="C_standards" role="checkbox" aria-checked="false"></span></td></tr>
+ </tbody></table></td></tr></tbody></table>
+<div ${sidAttr(`${TREE}.fpm_expand_all`)} id="WD70" ct="B" lsdata='{"0":"Expand All"}' role="button">Expand All</div>
+</body></html>`;
+
+/** A question of Web Dynpro's own on top of a form: its buttons have no stable ids. */
+export const WDA_CONFIRM = `<!doctype html><html lang="en"><head><title>Order</title></head><body>
+<input id="fesrAppName" ct="I" type="hidden" value="/ZTEST/ORDER~/ZTEST/ORDER">
+<div id="WD01" ct="PHM" lsdata='{"1":"Change Test Order 4711"}'>Change Test Order 4711</div>
+<div ${sidAttr("ztest_order.main:v_main.btn_save")} id="WD02" ct="B" lsdata='{"0":"Save","2":"EMPHASIZED"}' role="button">Save</div>
+<label id="WD03" ct="L" lsdata='{"1":"WD04","3":"Description"}' for="WD04">Description</label>
+<input ${sidAttr("ztest_order.main:v_main.inp_descr")} id="WD04" ct="I" lsdata='{}' type="text" value="Rush order" role="textbox">
+<label id="WD05" ct="L" lsdata='{"1":"WD06","3":"Reference"}' for="WD06">Reference</label>
+<input ${sidAttr("ztest_order.main:v_main.inp_ref")} id="WD06" ct="I" lsdata='{}' type="text" value="" role="textbox">
+<div id="WDWL1" ct="PW_standards" role="dialog" aria-labelledby="WDWL1-header-title-txt" style="position:absolute;top:40px;left:40px;width:300px;height:150px;background:#fff">
+  <span id="WDWL1-header-title-txt">Save Changes</span>
+  <span ${sidAttr("wdr_popup_to_confirm.wdr_popup_to_confirm:v_popup.text_view")} id="WD10" ct="TV" lsdata='{"0":"Do you want to save your changes?"}'>Do you want to save your changes?</span>
+  <div id="WD11" ct="B" lsdata='{"0":"Yes","2":"ACCEPT"}' role="button">Yes</div>
+  <div id="WD12" ct="B" lsdata='{"0":"No","2":"REJECT"}' role="button">No</div>
+  <div id="WD13" ct="B" lsdata='{"0":"Cancel"}' role="button">Cancel</div>
+</div>
+</body></html>`;
+
+const VH = "wdr_f4_elementary.wdr_f4_elementary_/ztest/sh_carrier:v_select_options";
+
+/** A value help (search help in a popup): token search fields, Go, a result table, Cancel without a stable id. */
+export const WDA_VH = `<!doctype html><html lang="en"><head><title>Order</title></head><body>
+<input id="fesrAppName" ct="I" type="hidden" value="/ZTEST/ORDER~/ZTEST/ORDER">
+<div id="WD01" ct="PHM" lsdata='{"1":"Display Test Order"}'>Display Test Order</div>
+<label id="WD02" ct="L" lsdata='{"1":"WD03","3":"Order"}' for="WD03">Order</label>
+<input ${sidAttr("ztest_order.main:v_init.inp_order.1")} id="WD03" ct="CBS" lsdata='{}' type="text" value="" role="textbox">
+<div id="WDWL1" ct="PW_standards" role="dialog" style="position:absolute;top:20px;left:20px;width:600px;height:400px;background:#fff">
+  <span id="WDWL1-header-title-txt">Search: Carrier</span>
+  <div ${sidAttr(`${VH}.fiori_go`)} id="WD20" ct="B" lsdata='{"0":"Go","2":"EMPHASIZED"}' role="button">Go</div>
+  <label ${sidAttr(`${VH}.tk_lbl_attr_1`)} id="WD21" ct="L" lsdata='{"1":"WD22","3":"Carrier"}'>Carrier</label>
+  <span ${sidAttr(`${VH}.tk_attr_1`)} id="WD22" ct="TOKENIZER" lsdata='{"7":"F4LOOKUP"}'><span class="lsControl--pseudoHidden">May contain items</span><input id="WD22-input" ct="CBS" lsdata='{}' type="text" value="ZT*" role="textbox"></span>
+  <label ${sidAttr(`${VH}.tk_lbl_attr_2`)} id="WD23" ct="L" lsdata='{"1":"WD24","3":"City"}'>City</label>
+  <span ${sidAttr(`${VH}.tk_attr_2`)} id="WD24" ct="TOKENIZER" lsdata='{"7":"F4LOOKUP"}'><input id="WD24-input" ct="CBS" lsdata='{}' type="text" value="" role="textbox"></span>
+  <table id="WD30" ct="STCS" lsdata='{}' ${sidAttr("wdr_f4_elementary.wdr_f4_elementary_/ztest/sh_carrier:v_value_list.c_table")} crc="3" vcrc="7" fvcri="0" mtxhrc="1"><tbody>
+    <tr><td><div id="WD31" ct="HAR" lsdata='{"1":"Items (3)"}'>Items (3)</div></td></tr>
+    <tr><th lsmatrixrowindex="0" lsmatrixcolindex="0" subct="HC" lsdata='{"7":"Carrier"}'>Carrier</th><th lsmatrixrowindex="0" lsmatrixcolindex="1" subct="HC" lsdata='{"7":"Name"}'>Name</th></tr>
+    <tr><td lsmatrixrowindex="1" lsmatrixcolindex="0" subct="STC"><span id="WD32" ct="TV" lsdata='{"0":"ZT01"}'>ZT01</span></td><td lsmatrixrowindex="1" lsmatrixcolindex="1" subct="STC"><span id="WD33" ct="TV" lsdata='{"0":"Test Carrier One"}'>Test Carrier One</span></td></tr>
+    <tr><td lsmatrixrowindex="2" lsmatrixcolindex="0" subct="STC"><span id="WD34" ct="TV" lsdata='{"0":"ZT02"}'>ZT02</span></td><td lsmatrixrowindex="2" lsmatrixcolindex="1" subct="STC"><span id="WD35" ct="TV" lsdata='{"0":"Test Carrier Two"}'>Test Carrier Two</span></td></tr>
+    <tr><td lsmatrixrowindex="3" lsmatrixcolindex="0" subct="STC"><span id="WD36" ct="TV" lsdata='{"0":"ZT03"}'>ZT03</span></td><td lsmatrixrowindex="3" lsmatrixcolindex="1" subct="STC"><span id="WD37" ct="TV" lsdata='{"0":"Test Carrier Three"}'>Test Carrier Three</span></td></tr>
+    <tr><td lsmatrixrowindex="4" lsmatrixcolindex="0" subct="STC"><div class="lsSTEmptyRow">&nbsp;</div></td><td lsmatrixrowindex="4" lsmatrixcolindex="1" subct="STC"><div class="lsSTEmptyRow">&nbsp;</div></td></tr>
+  </tbody></table>
+  <div id="WD40" ct="B" lsdata='{"0":"Cancel"}' role="button">Cancel</div>
+</div>
+</body></html>`;
+
+/** A wizard (FPM GAF): its roadmap at step 2, Previous and Next, and the message area with an error and a warning. */
+export const WDA_GAF = `<!doctype html><html lang="en"><head><title>Create</title></head><body>
+<input id="fesrAppName" ct="I" type="hidden" value="ZTEST_WIZARD~ZTEST_WIZARD_CFG">
+<div id="WD01" ct="PHM" lsdata='{"1":"Create Test Booking: Step 2 (Details)"}'>Create Test Booking</div>
+<div id="WD02" ct="MA" lsdata='{"3":"Current Messages"}'>
+  <div id="WD03" ct="MSG" lsdata='{"0":"ERROR","1":"Enter a carrier"}' role="listitem">Error Enter a carrier</div>
+  <div id="WD04" ct="MSG" lsdata='{"0":"WARNING","1":"The date is in the past"}' role="listitem">Warning The date is in the past</div>
+</div>
+<table ${sidAttr("fpm_gaf_component.ztest_wizard:cnr_view.roadmap")} id="WD10" ct="RM" lsdata='{}'><tbody><tr>
+  <td><div ct="RMI" id="WD11" lsdata='{"1":"","3":"1 ","4":"Select"}' role="listitem">1 Select</div></td>
+  <td><div ct="RMI" id="WD12" lsdata='{"1":"SELECTED","3":"2 ","4":"Details"}' role="listitem" aria-current="step">2 Details</div></td>
+  <td><div ct="RMI" id="WD13" lsdata='{"1":"","3":"3 ","4":"Review"}' role="listitem">3 Review</div></td>
+</tr></tbody></table>
+<div ${sidAttr("fpm_gaf_component.ztest_wizard:cnr_view.previous_step_cp")} id="WD20" ct="B" lsdata='{"0":"Previous","2":"PREVIOUS"}' role="button">Previous</div>
+<div ${sidAttr("fpm_gaf_component.ztest_wizard:cnr_view.next_step_cp")} id="WD21" ct="B" lsdata='{"0":"Next","2":"NEXT"}' role="button">Next</div>
+</body></html>`;

@@ -8,6 +8,7 @@ import { FioriDriver, focusIn } from "../src/fiori/driver.js";
 import { assessAction } from "../src/fiori/risk.js";
 import { ui5Control, ui5Idle, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
 import { extractWdaFacts, type WdaFacts } from "../src/webdynpro/facts.js";
+import type { WdaPage } from "../src/webdynpro/page.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
 
@@ -219,9 +220,11 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
     const frame = (url: string, kind: string, focused: boolean) => ({
       isDetached: () => false,
       url: () => url,
-      evaluate: async (fn: (...a: unknown[]) => unknown) => {
+      evaluate: async (fn: ((...a: unknown[]) => unknown) | string) => {
         if (fn === (ui5Logon as unknown)) return false;
         if (fn === (extractWdaFacts as unknown)) return kind === "ui5" ? { ...WDA_FACTS, wda: false, app: "" } : WDA_FACTS;
+        // The Web Dynpro read: its facts and its screen, in one expression.
+        if (typeof fn === "string" && fn.includes("extractWdaFacts")) return kind === "ui5" ? { facts: { ...WDA_FACTS, wda: false, app: "" } } : { facts: WDA_FACTS, page: WDA_PAGE };
         if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
         return kind;
       },
@@ -237,7 +240,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
   test("Enter with the focus in it is judged commit; Tab is a read; with the focus elsewhere Enter is a key", async () => {
     const enter = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
     expect(enter.risk).toBe("commit");
-    expect(enter.reason).toContain("in a Web Dynpro app, whose screen this server does not read yet, so what it does is unknown");
+    expect(enter.reason).toContain("in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown");
     expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
     for (const key of ["Escape", "ArrowDown", "Space"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "commit"]);
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
@@ -253,7 +256,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
   });
   test("the look reads the Web Dynpro frame below the launchpad's lines", async () => {
     const view = await drive(false).look({ compact: true });
-    expect(view).toContain("WEBDYNPRO FRAME (a Web Dynpro app inside the launchpad)\nWEBDYNPRO Z_INBOX  SYSTEM ZTS (001)\nWINDOW main  \"Inbox\"\nNOTE Web Dynpro screens are not read yet");
+    expect(view).toContain('WEBDYNPRO FRAME (a Web Dynpro app inside the launchpad)\nWEBDYNPRO Z_INBOX  SYSTEM ZTS (001)\nWINDOW main  "Inbox"\nbtn_approve  button  Approve  (emphasized)');
   });
 });
 
@@ -312,4 +315,5 @@ describe("the driver: a key goes to the first Web GUI frame wherever the focus i
   }
 });
 
+const WDA_PAGE: WdaPage = { ms: 1, windows: [{ name: "main", title: "", controls: [{ sid: "z_inbox.main:v_main.btn_approve", dom: "WD01", kind: "button", label: "Approve", states: ["emphasized"] }] }] };
 const WDA_FACTS: WdaFacts = { wda: true, app: "Z_INBOX", config: "", title: "Inbox", language: "EN", client: "001", logon: false, popups: [] };

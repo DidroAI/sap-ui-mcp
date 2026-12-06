@@ -3,21 +3,24 @@
  * tab or a frame the Fiori driver hands in (a Web Dynpro app inside the
  * launchpad).
  *
- * This is the skeleton: the view names the application, its title and its
- * popups, and nothing on the screen is read yet, so the judge knows no
- * control. Only focus keys (Tab, Shift+Tab, arrows) are reads; every other
- * action is rated commit, "so what it does is unknown", and with writes off
- * nothing else runs. The only actions that can run (with writes on) are keys.
+ * The view reads the screen's controls (page.ts, view.ts). The judge does
+ * not know them yet: only focus keys (Tab, Shift+Tab, arrows) are reads;
+ * every other action is rated commit, "so what it does is unknown", and with
+ * writes off nothing else runs. The only actions that can run (with writes
+ * on) are keys.
  */
 import type { Frame, Page } from "playwright-core";
 import { stillOwned } from "../browser/chrome.js";
 import { isWebdynproUrl, tabWhere } from "../browser/classify.js";
 import { screenshotTab, within } from "../browser/tab.js";
+import { ROW_CAP } from "../core/reads.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { keyOf } from "../fiori/risk.js";
 import { cookieIdentity } from "../webgui/screen.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
+import { extractWda, type WdaPage } from "./page.js";
+import { wdaControlView, wdaView } from "./view.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -26,6 +29,19 @@ const FOCUS_KEYS = new Set(["tab", "shift+tab", "arrowdown", "arrowup", "arrowle
 
 /** A tab Chrome has frozen or discarded never answers: discovery must not wait for it. */
 const FACTS_TIMEOUT_MS = 3000;
+
+/** A screen of Web Dynpro reads in some 15 ms (a freight order); a page that does not answer in this time is not read. */
+const READ_TIMEOUT_MS = 10_000;
+
+/** What the frame says about itself and its screen, in one round trip; undefined parts when it does not answer in time. */
+export async function wdaRead(frame: Frame): Promise<{ facts?: WdaFacts; page?: WdaPage }> {
+  const expr = `(() => { const facts = (${extractWdaFacts})(); let page; try { page = facts.logon ? undefined : (${extractWda})(${JSON.stringify({ rows: ROW_CAP })}); } catch (e) { page = undefined; } return { facts, page }; })()`;
+  return within(
+    Promise.resolve().then(() => frame.evaluate(expr) as Promise<{ facts?: WdaFacts; page?: WdaPage }>),
+    READ_TIMEOUT_MS,
+    {},
+  ).catch(() => ({}));
+}
 
 /** What the frame says about itself; undefined when it does not answer in time. */
 export function wdaFacts(frame: Frame): Promise<WdaFacts | undefined> {
@@ -37,37 +53,17 @@ export function wdaFacts(frame: Frame): Promise<WdaFacts | undefined> {
 }
 
 /**
- * An action on a Web Dynpro screen, judged without reading it (nothing on it is read yet): a key that only moves
- * the focus is a read; anything else may run any function of the app, so it is a commit. Pure.
+ * An action on a Web Dynpro screen, judged without knowing its controls: a key that only moves the focus is a read;
+ * anything else may run any function of the app, so it is a commit. Pure.
  */
 export function assessWda(action: Action): Assessment {
   if (action.do === "key") {
     const k = keyOf(action);
     if (k && FOCUS_KEYS.has(k.name)) return { risk: "read", reason: `key ${k.press}` };
     const name = k?.press ?? JSON.stringify(action.key ?? action.value ?? "");
-    return { risk: "commit", reason: `key ${name} in a Web Dynpro app, whose screen this server does not read yet, so what it does is unknown` };
+    return { risk: "commit", reason: `key ${name} in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown` };
   }
-  return { risk: "commit", reason: `"${action.do}" in a Web Dynpro app, whose screen this server does not read yet, so what it does is unknown` };
-}
-
-/** The view's header: application, configuration, system. */
-function head(f: WdaFacts, system: string): string {
-  return [`WEBDYNPRO ${f.app || "?"}`, f.config && f.config !== f.app ? `CONFIG ${f.config}` : "", system ? `SYSTEM ${system}` : ""].filter(Boolean).join("  ");
-}
-
-const quote = (s: string) => `"${s.replace(/"/g, "'")}"`;
-
-/** The NOTE of every Web Dynpro view while the screen is not read. */
-export const WDA_NOT_READ =
-  "NOTE Web Dynpro screens are not read yet: only the app, its title and its popups. sap_screenshot shows the screen. Only keys can be sent (Tab, Shift+Tab and arrows move the focus; any other key may write).";
-
-/** The view of a Web Dynpro frame, from its facts. Pure. */
-export function wdaView(f: WdaFacts, system = ""): string {
-  if (f.logon) return [head(f, system), `WINDOW main  ${quote(f.title)}`, `NOTE this is the SAP logon page. ${LOGON_REFUSAL}.`].join("\n");
-  const out = [head(f, system), `WINDOW main  ${quote(f.title)}`];
-  f.popups.forEach((t, i) => out.push(`WINDOW popup${i + 1}  ${quote(t)}`));
-  out.push(WDA_NOT_READ);
-  return out.join("\n");
+  return { risk: "commit", reason: `"${action.do}" in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown` };
 }
 
 /** "S4H (300)" from SAP's session cookie of the frame's address; "" when it does not tell. */
@@ -80,12 +76,20 @@ async function systemOf(frame: Frame, f: WdaFacts | undefined): Promise<{ system
   return { ...c, ...(f?.client ? { client: f.client } : {}) };
 }
 
-/** The screen of a Web Dynpro frame as text; null if the frame is not Web Dynpro. */
-export async function webdynproLookInFrame(frame: Frame): Promise<string | null> {
-  const f = await wdaFacts(frame);
+/**
+ * The screen of a Web Dynpro frame as text (compact by default); null if the frame is not Web Dynpro. With
+ * `options.id`, that control alone, with all its rows and entries.
+ */
+export async function webdynproLookInFrame(frame: Frame, options: Partial<LookOptions> = {}): Promise<string | null> {
+  const { facts: f, page } = await wdaRead(frame);
   if (!f || (!f.wda && !f.logon && !isWebdynproUrl(frame.url()))) return null;
+  if (f.logon && options.id) throw new ActionError(LOGON_REFUSAL);
+  if (options.id) {
+    if (!page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
+    return wdaControlView(page, options.id, options.rows);
+  }
   const id = await systemOf(frame, f);
-  return wdaView(f, id.system ? `${id.system}${id.client ? ` (${id.client})` : ""}` : "");
+  return wdaView(f, page, { compact: options.compact ?? true, system: id.system ? `${id.system}${id.client ? ` (${id.client})` : ""}` : "" });
 }
 
 /** The application a Web Dynpro frame runs ("/SCMTMS/FRE_ORDER"); undefined when it does not say. */
@@ -103,7 +107,7 @@ export async function webdynproAssessInFrame(frame: Frame, action: Action): Prom
 export async function webdynproActInFrame(frame: Frame, action: Action): Promise<string> {
   if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
   if (action.do !== "key")
-    throw new ActionError(`"${action.do}" is not available in Web Dynpro apps yet: this server does not read their controls. Only keys can be sent; sap_screenshot shows the screen. Tell the user what you would have done.`);
+    throw new ActionError(`"${action.do}" is not available in Web Dynpro apps yet: only keys can be sent. sap_look shows the screen; tell the user what you would have done.`);
   const k = keyOf(action);
   if (!k || k.name === "back") throw new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")} for a Web Dynpro app. Keys: Enter, Space, Escape, Tab, Shift+Tab, F4, arrows, PageUp, PageDown, Home, End, Delete, Backspace.`);
   await frame.page().keyboard.press(k.press);
@@ -169,8 +173,8 @@ export class WebDynproDriver implements Driver {
     return this.info;
   }
 
-  async look(_options: LookOptions): Promise<string> {
-    const r = await webdynproLookInFrame(this.frame);
+  async look(options: LookOptions): Promise<string> {
+    const r = await webdynproLookInFrame(this.frame, options);
     if (r === null) throw new ActionError(`${this.info.where} does not answer as a Web Dynpro page (still loading?). Look again in a moment, or call sap_sessions.`);
     return r;
   }
