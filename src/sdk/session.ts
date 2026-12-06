@@ -236,6 +236,14 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
 export class Sap {
   /** Every action run so far, in order. */
   readonly history: Done[] = [];
+  /**
+   * The first action this session sent to SAP that may write (the guard rated it a commit and let it run), as
+   * text; undefined while none was sent. The test runner does not retry an attempt that may have written: a
+   * second run would save a second document (runner/run.ts).
+   */
+  mayHaveWritten: string | undefined;
+  /** The action sent to SAP and not answered yet, as text: a timeout cannot stop it, and SAP may still finish it. */
+  inFlight: string | undefined;
   readonly timeout: number;
   private recorder: Recorder | undefined;
   private driverInfo: SessionInfo | undefined;
@@ -449,7 +457,16 @@ export class Sap {
       if (moved === "screen") throw new ActionError(`The screen changed after ${what} was judged, so nothing was done: it is now ${where(parseScreen(now))}. Look at the screen (sap.look()) before going on.`);
       if (moved === "lost") throw new ActionError(`SAP's answer to the step before ${what} was lost on the connection after it was judged, so nothing was done: look at the screen (sap.look()) before going on.`);
       if (moved) throw new ActionError(`SAP began working again after ${what} was judged, so nothing was done: look at the screen again (sap.look()) in a moment before going on.`);
-      return driver.act(action);
+      // From here SAP has it: a write counts as sent even if the act then fails or the test times out.
+      // Said as the test wrote it: sap.key(11).
+      const call = codeOf(action).replace(/^await /, "").replace(/;$/, "");
+      if (assessment.risk === "commit") this.mayHaveWritten ??= call;
+      this.inFlight = call;
+      try {
+        return await driver.act(action);
+      } finally {
+        this.inFlight = undefined;
+      }
     };
     if (this.recorder) this.recorder.last = undefined;
     const note = this.recorder ? await this.recorder.act(driver, action, assessment.risk, run) : await run();

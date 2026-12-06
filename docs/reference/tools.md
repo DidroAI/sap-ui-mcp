@@ -217,10 +217,14 @@ with `SAP_VIEW=full`.
 Other answers:
 
 - **Refused:** `Refused: <reason>` (`isError`). The guard, the command-field
-  rule or the transaction lists said no. With writing off, the reason says
-  "Tell the user what you would have saved; do not look for another way",
-  and explains the document lock. Leaving with `/n` discards unsaved
-  edits. Preserve existing work unless the user authorizes discarding it.
+  rule or the transaction lists said no. With writing off, a write on a
+  screen the user can see is "left for the user": the agent stays there and
+  says what to press; the document stays locked until the user saves or
+  leaves ([The agent prepares, you save](../concepts/safety.md#the-agent-prepares-you-save)).
+  In a headless SAP window the reason says "Tell the user
+  what you would have saved; do not look for another way" and how to leave.
+  Leaving with `/n` discards unsaved edits: preserve existing work unless
+  the user authorizes discarding it.
 - **Not run, the screen moved:** `Not run: it may write, and SAP is not on
   the screen you last saw: it is now ...`, then the screen. A write runs
   only on the screen the server last showed the agent; sent again, it runs

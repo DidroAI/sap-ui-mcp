@@ -10,6 +10,7 @@ import { htmlReport, junitReport, listLine, stackPlace } from "../src/runner/rep
 import { workflowOf, workflowRevisionPath } from "../src/runner/workflow.js";
 import { runTests } from "../src/runner/run.js";
 import { FakeSap } from "./record-fakes.js";
+import type { Driver } from "../src/core/types.js";
 
 const RUNNER = JSON.stringify(resolve(import.meta.dir, "../src/runner/index.ts"));
 const head = `import { expect, test } from ${RUNNER};\n`;
@@ -195,6 +196,83 @@ test("sets its timeout", async () => { test.setTimeout(2000); await new Promise(
     expect(r.tests.map((t) => t.status)).toEqual(["failed", "passed", "passed"]);
     expect(r.tests[0]?.error?.message).toMatch(/Test timeout of 150 ms exceeded\. The SAP action in progress cannot be aborted/);
     expect(r.tests[0]?.ms).toBeLessThan(900);
+  });
+});
+
+describe("a run that may have written is not run again (SAP-41, 2026-12-06)", () => {
+  const SAVE = `await sap.okcode("/nZA01"); await sap.set("ctxtZORD-KUNNR", "2200"); await sap.key(0); await sap.key(11);`;
+
+  test("a test that saves and then fails is not retried, and says why", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test("saves then fails", async ({ sap }) => { ${SAVE} throw new Error("check after save failed"); });` });
+    const fake = new FakeSap();
+    const before = fake.orders.size;
+    const r = await runTests({ config: await configFor(dir), surfaces: [fake], retries: 2 });
+    const t = r.tests[0];
+    expect(t?.status).toBe("failed");
+    expect(t?.attempts.length).toBe(1);
+    // One order, not three.
+    expect(fake.orders.size).toBe(before + 1);
+    expect(t?.attempts[0]?.noRetry).toContain("sap.key(11)");
+    expect(t?.error?.message).toContain("check after save failed");
+    expect(t?.error?.message).toContain("Not retried: it sent sap.key(11), which may have written to SAP");
+    expect(t?.error?.message).toContain("a retry could save it twice");
+  });
+
+  test("a save in an afterEach hook counts too", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test.afterEach(async ({ sap }) => { ${SAVE} });\ntest("fails", async ({ sap }) => { await sap.okcode("/nZA03"); throw new Error("no"); });` });
+    const fake = new FakeSap();
+    const before = fake.orders.size;
+    const r = await runTests({ config: await configFor(dir), surfaces: [fake], retries: 2 });
+    expect(r.tests[0]?.attempts.length).toBe(1);
+    expect(fake.orders.size).toBe(before + 1);
+  });
+
+  test("a test that only reads and navigates is retried as before", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test("navigates then fails", async ({ sap }) => { await sap.okcode("/nZA03"); throw new Error("no"); });` });
+    const r = await run(dir, { retries: 2 });
+    expect(r.tests[0]?.attempts.length).toBe(3);
+    expect(r.tests[0]?.attempts.every((a) => a.noRetry === undefined)).toBe(true);
+    expect(r.tests[0]?.error?.message).not.toContain("Not retried");
+  });
+
+  test("a save the guard refused never reached SAP: the test is retried", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test("refused", { use: { write: "off" } }, async ({ sap }) => { ${SAVE} });` });
+    const fake = new FakeSap();
+    const before = fake.orders.size;
+    const r = await runTests({ config: await configFor(dir), surfaces: [fake], retries: 1 });
+    expect(r.tests[0]?.attempts.length).toBe(2);
+    expect(fake.orders.size).toBe(before);
+  });
+
+  test("without retries nothing changes: one run, no note", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test("saves then fails", async ({ sap }) => { ${SAVE} throw new Error("no"); });` });
+    const r = await run(dir);
+    expect(r.tests[0]?.attempts.length).toBe(1);
+    expect(r.tests[0]?.error?.message).toBe("no");
+  });
+
+  test("a test that timed out while SAP was working on an action is not retried", async () => {
+    class SlowSap extends FakeSap {
+      override async open(): Promise<Driver> {
+        const d = await super.open();
+        const act = d.act.bind(d);
+        d.act = async (a) => {
+          if (a.do === "okcode" && a.value === "/nZA03") await new Promise((r) => setTimeout(r, 600));
+          return act(a);
+        };
+        return d;
+      }
+    }
+    const dir = await project({
+      "sap.config.json": JSON.stringify({ timeout: 200 }),
+      "a.sap.ts": `${head}test("slow", async ({ sap }) => { await sap.okcode("/nZA03"); });`,
+    });
+    const r = await runTests({ config: await configFor(dir), surfaces: [new SlowSap()], retries: 2 });
+    const t = r.tests[0];
+    expect(t?.status).toBe("failed");
+    expect(t?.attempts.length).toBe(1);
+    expect(t?.error?.message).toContain("Test timeout of 200 ms exceeded");
+    expect(t?.error?.message).toContain('Not retried: it timed out while SAP was still working on sap.okcode("/nZA03"), which may still finish.');
   });
 });
 

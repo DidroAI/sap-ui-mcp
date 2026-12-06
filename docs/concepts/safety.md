@@ -271,14 +271,31 @@ writes of a batch follow the batch's own rule ([Several actions in one
 call](../reference/tools.md#several-actions-in-one-call)). Before any
 screen was shown there is nothing to compare, and the write runs.
 
-## After a write that did not run
+## The agent prepares, you save
 
-A write that did not run leaves the transaction as the agent left it,
-often with a document open for change, and SAP keeps that document locked
-for everyone else. Tell the user about the edits and the lock. Leaving with
-`/n` or choosing SAP's discard answer can lose earlier work on the same
-screen. Discard only disposable input you entered on a clean screen or
-edits the user authorized you to discard.
+With `SAP_WRITE=off`, the agent can do everything up to the step that
+writes, and you do that step. When it presses Save (or Post, or Execute
+where that writes), the guard refuses it and, on a screen you can see, the
+answer tells the agent to stay there: say what it entered and which button
+to press. You check the screen and press Save yourself. The agent can then
+look again and read SAP's answer ("Standard Order 12345 has been saved").
+
+A screen you can see is your SAP GUI window (by scripting or the network
+reader, which drives the same window), or a tab in your Chrome or in a SAP
+window the server started that shows. In a headless SAP window
+(`SAP_CHROME_HEADLESS=on`, or `--headless` in `SAP_CHROME_ARGS`) nobody
+sees the screen: the agent is told what it would have saved, and to leave
+without saving. A Chrome reached with `SAP_CHROME_CDP` counts as one you
+see: the server cannot tell whether it has a screen. Replays and SDK
+scripts also leave, since nobody waits at the screen.
+
+While the work waits for you, SAP keeps the document locked for everyone
+else. If you will not save it, tell the agent: it leaves with `/n` (Web GUI
+and SAP GUI) or discards its own Fiori draft, which releases the lock.
+Leaving can lose earlier work on the same screen, so the agent discards only
+input it entered itself or edits you allowed it to discard.
+
+The ledger keeps the refused write as a line: what was left for you.
 
 ## The ledger
 

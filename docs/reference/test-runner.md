@@ -150,7 +150,7 @@ export default defineConfig({
 | `testMatch` | `**/*.sap.{ts,js,mjs}` | which files are tests: a glob relative to `testDir` (`**`, `*`, `?`, `{a,b}`), a regular expression, or a list of them |
 | `timeout` | `60000` | per test, hooks included, in ms |
 | `expectTimeout` | `5000` | how long `expect` waits by default, in ms |
-| `retries` | `0` | how often a failing test runs again. A test that passes on a retry is flaky |
+| `retries` | `0` | how often a failing test runs again. A test that passes on a retry is flaky. A run that sent an action that may write (Save, Post), or that timed out while SAP was still working on an action, is not run again: a second run could save a second document. Its error says why |
 | `workers` | `1` | always 1: tests run one after the other, as one SAP session is one user on one screen. Another value is an error |
 | `reporter` | `"list"` | a reporter's name, or a list of names and `[name, { outputFile }]`. See [Reporters](#reporters) |
 | `outputDir` | `"sap-results"` | where traces and reports go. See [Output](#output) |
@@ -198,7 +198,7 @@ npx sap-ui-automation test [files or filters] [flags]
 | `--reporter <names>` | `list`, `junit`, `json`, `html`, comma-separated. Replaces the config's reporters, with their default files |
 | `--var <name=value>` | a value for `input(name)`; repeat for several. Values stay strings |
 | `--grep <re>` | keeps only tests whose title path, joined with spaces, matches this regular expression |
-| `--retries <n>` | how often a failing test runs again, instead of the config's `retries`. A whole number, 0 or more |
+| `--retries <n>` | how often a failing test runs again, instead of the config's `retries`. A whole number, 0 or more. A run that may have written is not run again |
 | `--list` | prints the tests that would run and connects to nothing. It imports every test file and the `sap.config.*` it finds, at or above the folder, as a run does: their top-level code runs |
 | `--update-locks` | lock mode `write` for every test: compare nothing, add this run's screens to the locks |
 

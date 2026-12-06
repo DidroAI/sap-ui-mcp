@@ -150,9 +150,12 @@ user's `SAP_WRITE` setting decides what happens:
 - **on** (default): the action runs, and the user's approval of your
   command is the check. Only perform a save the user requested. Afterwards
   say what you saved, with the document number.
-- **off** (read-only): the action is refused. Tell the user what you would
-  have saved and whether the document may be locked. Discard only your own
-  disposable input or edits the user authorized you to discard.
+- **off** (read-only): the action is refused. When the answer says it is
+  left for the user, stay on the screen and tell the user what you entered
+  and which button to press; the document stays locked until they save or
+  leave. Otherwise tell the user what you would have saved and whether the
+  document may be locked. Discard only your own disposable input or edits
+  the user authorized you to discard.
 
 Save with `sap-ui-automation act key 11` on every surface (in Web GUI the CLI presses
 the toolbar's Save button for it).

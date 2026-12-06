@@ -53,6 +53,8 @@ never moves to another one by itself. You do not construct it yourself.
 | Member | Type | Meaning |
 | --- | --- | --- |
 | `history` | `Done[]` | every action run so far, in order: `{ action, code, note, ms, step? }` |
+| `mayHaveWritten` | `string \| undefined` | the first action sent to SAP that may write (the guard rated it a commit and let it run), as code: `sap.key(11)`. The test runner does not retry a run that has one |
+| `inFlight` | `string \| undefined` | the action sent to SAP and not answered yet, as code. A timeout cannot stop it |
 | `timeout` | number | the default timeout of `expect` and `waitFor` (the `timeout` option) |
 | `sessionId` | string | the id of the session it works on |
 | `policy` | `Policy` | the guard's settings in force: `write`, `allowSystems`, `allowTcodes`, `blockTcodes`, `allowLogoff` |

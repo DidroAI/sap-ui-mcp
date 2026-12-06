@@ -25,7 +25,7 @@ import type { Surface } from "../core/types.js";
 import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
-import { extensionMode, headlessLogon, wantInspect } from "../browser/chrome.js";
+import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
 import type { Ledger } from "../ledger.js";
 import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock, userTag } from "./local.js";
 
@@ -216,6 +216,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     record: recorderOptionsFromEnv(o.env, `${SERVER_NAME} ${SERVER_VERSION} (cli)`, o.cwd),
     ...(systems ? { systems: systems(o.env) } : {}),
     logon: headlessLogon(o.env),
+    headless: sapWindowHeadless(o.env),
     ledger: o.ledger,
     // Each screen goes to a file the agent opens when it needs it: whole, never "as listed before".
     hints: false,

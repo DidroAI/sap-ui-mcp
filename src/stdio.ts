@@ -1,5 +1,5 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { disconnectChrome, extensionMode, headlessLogon, wantInspect } from "./browser/chrome.js";
+import { disconnectChrome, extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "./browser/chrome.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "./core/guard.js";
 import { viewModeFromEnv } from "./core/views.js";
 import { createServer, SERVER_NAME } from "./server.js";
@@ -27,6 +27,7 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
     view: viewModeFromEnv(env),
     ...(systems ? { systems: systems(env) } : {}),
     logon: headlessLogon(env),
+    headless: sapWindowHeadless(env),
     ledger: ledgerFromEnv("mcp", env),
   });
   // Runs once, and gives up after 3 s: a host that hangs never keeps the server alive.
