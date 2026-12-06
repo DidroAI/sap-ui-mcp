@@ -7,7 +7,7 @@ import type { Locator } from "playwright-core";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { ActionError } from "../core/types.js";
 import { vkey } from "./keys.js";
-import { type MarkedControl, markControl, menuRowOpen, normalizeLsdata, openOverlay } from "./page.js";
+import { focusListOwner, listOverMarked, type MarkedControl, markControl, menuRowOpen, normalizeLsdata, openOverlay } from "./page.js";
 import type { WebGuiSession } from "./session.js";
 
 /**
@@ -130,15 +130,17 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
       return;
     }
     // A field's list of earlier entries (S/4: input history) opens a moment after typing and covers the
-    // controls below it: the click waited 10 s and failed (live 2026-11-23, ME23N "Select Document"). Closed first.
-    await closeList(session);
+    // controls below it: the click waited 10 s and failed (live 2026-11-23, ME23N "Select Document"). Closed
+    // first, but only when it covers this control: an Escape SAP gets is Cancel (SE38 popup, GitHub #80).
+    if (await session.frame.evaluate(listOverMarked).catch(() => false)) await closeListOver(session);
     try {
       // The first try waits 3 s, not 10: a list that opens meanwhile covers the control for good.
       await session.roundtrip(() => marked(session).click(attempt === 0 ? { timeout: 3000 } : {}), sure ? SURE_START_MS : 1200);
     } catch (e) {
       if (attempt > 0) throw e;
-      // It opened after the look: closed, and the click made once more. Any other hold-up gets the full wait.
-      if (listCovers(e) && !(await closeList(session))) throw e;
+      // It opened after the look: closed, and the click made once more with the full wait, which also outlasts
+      // a list Web GUI hides late. Any other hold-up gets the full wait too.
+      if (listCovers(e)) await closeListOver(session);
       continue;
     }
     if (session.started || !session.slow) return;
@@ -159,6 +161,17 @@ export async function closeList(session: WebGuiSession): Promise<boolean> {
   await session.pressKey("Escape").catch(() => {});
   await session.page.waitForTimeout(session.uiWait(150));
   return (await session.frame.evaluate(openOverlay).catch(() => "")) !== "list";
+}
+
+/**
+ * Closes a list drawn over the marked control. A list whose field lost the
+ * focus takes no Escape (SAP would get it as Cancel, GitHub #80): its field
+ * gets the focus back first. Nothing is sent when no field owns the list.
+ */
+async function closeListOver(session: WebGuiSession): Promise<boolean> {
+  if (await closeList(session)) return true;
+  if (!(await session.frame.evaluate(focusListOwner).catch(() => false))) return false;
+  return closeList(session);
 }
 
 /** The window a control id is in: 0 for the main window, 1 and up for popups. */

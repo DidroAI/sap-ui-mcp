@@ -32,7 +32,7 @@ import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { chooseEntry, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableCellScrolled, tableScreenRow } from "./lists.js";
-import { behindPopup, closedByMessage, popupName, terminationIn, topPopup, transactionOf } from "./popups.js";
+import { behindPopup, cancelAsked, closedByMessage, popupName, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
@@ -253,7 +253,13 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     if (front) nothing = `Nothing was sent to SAP: the popup ${popupName(before, front)} is open and this key does nothing on it.`;
     // A file SAP wrote with this step (an export to a "local file") is copied out of the browser and named (files.ts).
     const files = await collectFiles(session).catch(() => [] as string[]);
-    let note = [done, ...(nothing ? [nothing] : []), ...files].join("\n");
+    // A press SAP answered with Cancel's question ("Cancel editing of properties?", GitHub #80): said instead of "pressed".
+    // Read again only when a window opened above the pressed button's.
+    const asked =
+      a.do === "press" && before && session.posts !== mark && (await session.frame.evaluate(topWindowOpen).catch(() => 0)) > (topPopup(before)?.n ?? 0)
+        ? cancelAsked(before, await look(session).catch(() => ""), String(resolved.id))
+        : undefined;
+    let note = [asked ?? done, ...(nothing ? [nothing] : []), ...files].join("\n");
     // SAP answered in another browser window (the Fiori launchpad, a document): the agent is told, this tab is the session still.
     if (session.windowsOpened > windows) {
       const address = session.openedAddress(session.windowsOpened - 1);
@@ -360,7 +366,7 @@ export function coveredBy(log: string): string {
   const tag = /<([^\n]*?)>(?:[^\n]*?<\/[a-z]+>)? (?:from <[^\n]*?> subtree )?intercepts pointer events/.exec(log)?.[1] ?? "";
   if (/urPopupWindowBlockLayer|sesTimeoutPopupWindow/.test(tag)) return "A popup window covers this control: look at the screen and answer the popup first.";
   if (/ct="POMN|lsMnu|urMnu|role="menu/.test(tag)) return 'An open menu covers this control: {"do":"key","key":"Escape"} closes the menu, then act again.';
-  if (/role="listbox"|lsListbox|ct="LIB/.test(tag)) return 'The open list of a dropdown or of a field\'s earlier entries covers this control: {"do":"key","key":"Escape"} closes the list, then act again.';
+  if (/role="listbox"|lsListbox|ct="LIB/.test(tag)) return 'The open list of a dropdown or of a field\'s earlier entries covers this control. Escape closes it only from its own field (from elsewhere it is SAP\'s Cancel): set that field again, then {"do":"key","key":"Escape"}, then act again.';
   const sid = /SID:'((?:[^'\\]|\\.)*)'/.exec(tag)?.[1]?.replace(/\\\\/g, "\\");
   if (sid) return `Another control of the screen is drawn over it (${sid}) and takes the click. Look at the screen: the control may be scrolled out of its table or area.`;
   return "Something is drawn over this control and takes the click (a popup, an open menu or list, or another part of the screen): look at the screen first.";

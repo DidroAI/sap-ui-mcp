@@ -1125,7 +1125,7 @@ export function submenuOpen(sid: string): boolean {
  * What is open above the screen and closes with Escape alone: "menubar" for
  * the menu bar's menu, "menu" for another popup menu (a context menu, a
  * dropdown button's menu, the ">>" menu of a toolbar), "list" for the list of a dropdown or of a
- * field's earlier entries; "" when nothing is. Web GUI keeps Escape for
+ * field's earlier entries that belongs to the control with the focus; "" when nothing is. Web GUI keeps Escape for
  * these and sends SAP nothing (measured on ECC: the menu or list closed, no
  * request). A closed menu stays in the page far above the window.
  */
@@ -1138,8 +1138,58 @@ export function openOverlay(): "menubar" | "menu" | "list" | "" {
   // The menu bar's menu (behind the Menu button) keeps its top level open when Escape closes a submenu.
   if (rows.some((tr) => /^wnd\[0\]\/mbar\/menu\[\d+\]$/.test(tr.id))) return "menubar";
   if (rows.length) return "menu";
-  if (Array.from(document.querySelectorAll("[role='listbox'],.lsListbox,[ct='LIB']")).some(open)) return "list";
+  // A list takes Escape only when it belongs to the control with the focus (a dropdown's list, a field's earlier
+  // entries) or holds the focus itself. A list still drawn after the focus moved on (Web GUI hides it late in a
+  // tab drawn once a second) takes nothing: the Escape went to SAP, and in a popup that is Cancel (SE38's
+  // Program Attributes asked "Cancel editing of properties?" after Save, live 2026-12-06, GitHub #80).
+  const f = document.activeElement;
+  const fid = f && f !== document.body ? f.id : "";
+  const owned = (l: Element): boolean => {
+    if (!fid || !l.id) return false;
+    if (l.contains(f)) return l.getAttribute("ls-layeredcontrol") !== null || /--popup\b/.test(l.className) || /^(absolute|fixed)$/.test(getComputedStyle(l).position);
+    if (l.id === `${fid}_TALB`) return true;
+    const refs = `${f?.getAttribute("aria-owns") ?? ""} ${f?.getAttribute("aria-controls") ?? ""}`.split(/\s+/);
+    if (refs.includes(l.id)) return true;
+    // Web GUI names a field's own list in its data: {3:'<field id>_TALB'} (S/4 2025, a text field's input history),
+    // ECC a dropdown's in key 2 with escapes ({2:'RMMG1\x2dMBRSHSAPLMGMM'}): read as lists.ts's chooseEntry does.
+    const ls = `${f?.getAttribute("data-ls") ?? ""}${f?.getAttribute("lsdata") ?? ""}`;
+    return ls.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1").includes(`'${l.id}'`);
+  };
+  if (Array.from(document.querySelectorAll("[role='listbox'],.lsListbox,[ct='LIB']")).some((l) => open(l) && owned(l))) return "list";
   return "";
+}
+
+/**
+ * A list drawn over the marked control whose field does not have the focus
+ * (Web GUI hides it late after the focus moved on): its field is given the
+ * focus again, so that an Escape goes to the list and not to SAP as Cancel
+ * (GitHub #80). True when that field has the focus now.
+ */
+export function focusListOwner(): boolean {
+  const c = document.querySelector("[data-sap-act]");
+  if (!c) return false;
+  const r = c.getBoundingClientRect();
+  const l = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[role='listbox'],.lsListbox,[ct^='LIB']");
+  if (!l?.id || c.contains(l)) return false;
+  const plain = (s: string): string => s.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1");
+  const owner =
+    (l.id.endsWith("_TALB") ? document.getElementById(l.id.slice(0, -5)) : null) ??
+    Array.from(document.querySelectorAll("[aria-owns],[aria-controls],[data-ls],[lsdata]")).find(
+      (e) =>
+        !l.contains(e) && `${e.getAttribute("aria-owns") ?? ""} ${e.getAttribute("aria-controls") ?? ""}`.split(/\s+/).includes(l.id) || plain(`${e.getAttribute("data-ls") ?? ""}${e.getAttribute("lsdata") ?? ""}`).includes(`'${l.id}'`),
+    );
+  if (!(owner instanceof HTMLElement)) return false;
+  owner.focus();
+  return document.activeElement === owner;
+}
+
+/** Is a list (a dropdown's, a field's earlier entries) drawn over the middle of the marked control? */
+export function listOverMarked(): boolean {
+  const c = document.querySelector("[data-sap-act]");
+  if (!c) return false;
+  const r = c.getBoundingClientRect();
+  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !!top && !c.contains(top) && !!top.closest("[role='listbox'],.lsListbox,[ct^='LIB']");
 }
 
 /**

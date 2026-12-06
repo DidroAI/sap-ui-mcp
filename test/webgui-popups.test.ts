@@ -11,7 +11,7 @@ import { resolveId } from "../src/core/ids.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiLookInFrame } from "../src/webgui/index.js";
 import { markControl, normalizeLsdata } from "../src/webgui/page.js";
-import { behindPopup, closedByMessage, popupName, statusMessage, terminationIn, topPopup } from "../src/webgui/popups.js";
+import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup } from "../src/webgui/popups.js";
 import { act } from "../src/webgui/reader.js";
 import { WebGuiSession } from "../src/webgui/session.js";
 import { fastWebGuiSession, openTestPage } from "./shared-chrome.js";
@@ -69,6 +69,45 @@ describe("the popup in front, from the view", () => {
     expect(resolveId(ids, "wnd[0]/usr/btn[12]")).toEqual({ id: "wnd[0]/tbar[0]/btn[12]" });
     // A handle without a window still means the control of the window in front.
     expect(resolveId([...ids, "wnd[1]/tbar[0]/btn[12]"], "btn[12]")).toEqual({ id: "wnd[1]/tbar[0]/btn[12]" });
+  });
+});
+
+describe("a press SAP answered with Cancel's question (SE38, GitHub #80)", () => {
+  const ATTRS = [
+    "TRANSACTION SE38  PROGRAM SAPLWBABAP  SCREEN 0100",
+    'WINDOW wnd[0]  "ABAP Editor: Initial Screen"',
+    'WINDOW wnd[1]  "ABAP: Program Attributes ZTMP Change"',
+    'wnd[1]/usr/txtRS38M-REPTI  field  Title = "Test"  (edit)',
+    "wnd[1]/tbar[0]/btn[0]  button  Save (Enter)",
+    "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)",
+  ].join("\n");
+  // As live 2026-12-06 (S/4 2025, Web GUI): the question is in an HTML viewer of the new popup.
+  const ASKED = `${ATTRS}\nWINDOW wnd[2]  "Exit Attribute Editing"\nwnd[2]/usr/cntlHTML_CONTROL_CON/shell  html-viewer\n  Cancel editing of properties?\nwnd[2]/usr/btnBUTTON_1  button  Yes\nwnd[2]/usr/btnBUTTON_2  button  No`;
+
+  test("Save followed by a new popup that asks to cancel: said, with the question and its buttons", () => {
+    const said = cancelAsked(ATTRS, ASKED, "wnd[1]/tbar[0]/btn[0]") ?? "";
+    expect(said).toStartWith('wnd[1]/tbar[0]/btn[0] "Save (Enter)" was clicked, and SAP answered with a question about cancelling: "Cancel editing of properties?" in wnd[2] "Exit Attribute Editing"');
+    expect(said).toContain('"No"');
+    // The question as a label of the popup (SPOP's text lines).
+    const label = ASKED.replace("wnd[2]/usr/cntlHTML_CONTROL_CON/shell  html-viewer\n  Cancel", "wnd[2]/usr/txtSPOP-TEXTLINE1  label  Cancel");
+    expect(cancelAsked(ATTRS, label, "wnd[1]/tbar[0]/btn[0]")).toContain('cancelling: "Cancel editing of properties?" in wnd[2]');
+  });
+
+  test("a popup that only its title names Exit (its question asks to save first): No is not advised", () => {
+    const exit = `${ATTRS}\nWINDOW wnd[2]  "Exit Editor"\nwnd[2]/usr/txtSPOP-TEXTLINE1  label  Program has been changed. Save first?\nwnd[2]/usr/btnSPOP-OPTION1  button  Yes\nwnd[2]/usr/btnSPOP-OPTION2  button  No`;
+    const said = cancelAsked(ATTRS, exit, "wnd[1]/tbar[0]/btn[0]") ?? "";
+    expect(said).toContain('wnd[2] "Exit Editor"');
+    expect(said).toContain("read its question before answering");
+    expect(said).not.toContain("Answer No");
+  });
+
+  test("not said for Cancel, Back or Exit, for a popup that was there before, or for another popup", () => {
+    expect(cancelAsked(ATTRS, ASKED, "wnd[1]/tbar[0]/btn[12]")).toBeUndefined();
+    expect(cancelAsked(ASKED, ASKED, "wnd[1]/tbar[0]/btn[0]")).toBeUndefined();
+    const other = `${ATTRS}\nWINDOW wnd[2]  "Create Object Directory Entry"\nwnd[2]/usr/ctxtKO007-L_DEVCLASS  field  Package = ""  (edit)\nwnd[2]/tbar[0]/btn[0]  button  Save (Enter)`;
+    expect(cancelAsked(ATTRS, other, "wnd[1]/tbar[0]/btn[0]")).toBeUndefined();
+    const back = ATTRS.replace("Save (Enter)", "Back (F3)");
+    expect(cancelAsked(back, ASKED, "wnd[1]/tbar[0]/btn[0]")).toBeUndefined();
   });
 });
 
