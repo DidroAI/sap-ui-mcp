@@ -5,7 +5,7 @@
  * panel's logic (extension/record.js). Every body and screen here is synthetic.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -148,7 +148,7 @@ describe("recordingDisabled", () => {
     expect(calls).toEqual([{ action: "stop" }]);
   });
 
-  test("in the schema, read from managed storage, and checked before the panel asks the server", () => {
+  test("in the schema, read from managed storage, and checked on Start before the panel asks the server", () => {
     const schema = JSON.parse(readFileSync(resolve(ext, "managed_schema.json"), "utf8"));
     expect(schema.properties.recordingDisabled.type).toBe("boolean");
     const bg = readFileSync(resolve(ext, "background.js"), "utf8");
@@ -156,6 +156,9 @@ describe("recordingDisabled", () => {
     const handler = bg.slice(bg.indexOf('case "record": {'), bg.indexOf("case \"clearActivity\":"));
     expect(handler.indexOf("throw new Error(RECORDING_OFF)")).toBeGreaterThan(0);
     expect(handler.indexOf("throw new Error(RECORDING_OFF)")).toBeLessThan(handler.indexOf("serverRequest("));
+    // Start only: Stop always reaches the server.
+    expect(handler).toContain('if (action === "start" && (await getConfig()).recordingDisabled) throw new Error(RECORDING_OFF);');
+    expect(handler.indexOf('const action = msg.action === "stop"')).toBeLessThan(handler.indexOf("RECORDING_OFF"));
     // The server hears of it on every connection and when the policy changes.
     expect(bg).toContain('send({ type: "settings", recordingDisabled: cfg.recordingDisabled });');
     expect(bg).toMatch(/area === "managed" && "recordingDisabled" in changes\) sendSettings\(\)/);
@@ -239,6 +242,19 @@ describe("Start and Stop on the server", () => {
     ]);
   });
 
+  test("Start without a name, twice in the same second: two recordings, no clash", async () => {
+    const { panelRecord, dir } = await serverWith();
+    const a = await panelRecord({ action: "start", session: "chrome:T5" });
+    await panelRecord({ action: "stop" });
+    const b = await panelRecord({ action: "start", session: "chrome:T5" });
+    await panelRecord({ action: "stop" });
+    expect(a.name).toMatch(/^person \d{8}T\d{6}$/);
+    expect(b.name).not.toBe(a.name);
+    expect(b.name.startsWith("person ")).toBe(true);
+    const files = (await readdir(dir)).filter((f) => f.endsWith(".saptest.json"));
+    expect(files.length).toBe(2);
+  });
+
   test("a Fiori tab: not yet", async () => {
     const { panelRecord, recorder } = await serverWith("fiori");
     await expect(panelRecord({ action: "start", session: "chrome:T5" })).rejects.toThrow("Not yet: recording works in Web GUI only. This tab is Fiori.");
@@ -270,6 +286,44 @@ describe("Start and Stop on the server", () => {
     expect(await readFile(join(dir, "by-hand.saptest.json"), "utf8").catch(() => "none")).toBe("none");
     // The agent's own recording (it records what the agent does) is not a person recording: not refused.
     expect((await call("sap_record", { op: "start", name: "agent" })).isError).toBeFalsy();
+  });
+
+  test("the policy that comes while sap_record watch starts: refused, nothing left running or saved", async () => {
+    const { panelRecord, recorder, call, dir, person } = await serverWith();
+    const relay = await startRelay();
+    recordThrough(relay, panelRecord, recorder);
+    await FakeExtension.connect(relay, [WEBGUI]);
+    // The settings frame lands right after the first check, before the recording says "on".
+    const check = recorder.refusePerson;
+    let first = true;
+    recorder.refusePerson = (info) => {
+      const r = check?.(info);
+      if (first) (relay as unknown as { onExtensionMessage(m: Msg): void }).onExtensionMessage({ type: "settings", recordingDisabled: true });
+      first = false;
+      return r;
+    };
+    const watched = await call("sap_record", { op: "watch", name: "by hand" });
+    expect(watched.isError).toBe(true);
+    expect(watched.content[0]?.text).toContain("turned recording off");
+    expect(recorder.recording).toBe(false);
+    expect(recorder.watching).toBe(false);
+    expect(await readFile(join(dir, "by-hand.saptest.json"), "utf8").catch(() => "none")).toBe("none");
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    expect(recorder.recording).toBe(false);
+  });
+
+  test("the policy that comes while the watch starts: the recording ends, the watch too", async () => {
+    const { panelRecord, recorder, call } = await serverWith();
+    let calls = 0;
+    // Allowed at the first two checks, refused at the last (the watch has started by then).
+    recorder.refusePerson = () => (++calls >= 3 ? "Your organization turned recording off in the SAP UI MCP extension (policy recordingDisabled). Nothing was recorded." : undefined);
+    const watched = await call("sap_record", { op: "watch", name: "by hand" });
+    expect(watched.isError).toBe(true);
+    expect(watched.content[0]?.text).toContain("turned recording off");
+    expect(calls).toBe(3);
+    expect(recorder.recording).toBe(false);
+    expect(recorder.watching).toBe(false);
+    await expect(panelRecord({ action: "stop" })).rejects.toThrow("No recording is on.");
   });
 
   test("the panel's notes reach the extension through the relay, with the tab", async () => {
@@ -329,6 +383,8 @@ describe("the side panel", () => {
     expect(elsewhere.detail).toContain("another tab");
     // Shown on any tab, also one that is not SAP.
     expect(record.recordView({ ...base, recording, currentTab: null }).hidden).toBe(false);
+    // Under the policy too: a recording still on can be stopped.
+    expect(record.recordView({ ...base, recording, recordingDisabled: true })).toMatchObject({ on: true, button: { action: "stop", disabled: false } });
   });
 
   test("the agent's own recording: shown, Stop left to the agent", () => {

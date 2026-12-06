@@ -118,7 +118,7 @@ describe.skipIf(!exe)("Start and Stop recording in Chromium", () => {
     expect(asked.length).toBe(before);
   });
 
-  test("recordingDisabled: the extension refuses Start, and tells the server", async () => {
+  test("recordingDisabled: the extension refuses Start, not Stop, and tells the server", async () => {
     const tabId = await appTab();
     await worker.evaluate(() => {
       (globalThis as unknown as { testPolicy: unknown }).testPolicy = { recordingDisabled: true };
@@ -131,5 +131,9 @@ describe.skipIf(!exe)("Start and Stop recording in Chromium", () => {
     expect(asked.length).toBe(before);
     const state = await worker.evaluate((id) => bridge.command({ cmd: "state", tabId: id }), tabId);
     expect(state.recordingDisabled).toBe(true);
+    // Stop is never refused: a recording still on can always be ended.
+    const stopped = await worker.evaluate(() => bridge.command({ cmd: "record", action: "stop" }));
+    expect(stopped).toMatchObject({ ok: true, state: "off" });
+    expect(asked.at(-1)).toEqual({ action: "stop" });
   }, 40_000);
 });

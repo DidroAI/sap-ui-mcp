@@ -45,10 +45,13 @@ The button needs your agent app running: its server holds the recording
 and writes the file. The panel says so when no agent is connected. A
 Fiori tab says "not yet". When the agent recorded on its own
 (`sap_record` `start`), the panel shows that and leaves Stop to the agent.
+An agent can also start a person recording (`watch`) without you asking:
+the panel and **REC** show it, and you can stop it from the panel.
 
 IT can turn recording off with the extension's managed policy
 `recordingDisabled`. The panel then says so, and the server refuses a
-person recording in the extension's tabs, also when an agent asks for one.
+person recording in the extension's tabs, also when an agent asks for one,
+and stops one that is on. Stop recording still works.
 
 Start with `/n<transaction>` in the command field, so the replay starts
 clean. Stop the recording before you replay: while it runs, it also

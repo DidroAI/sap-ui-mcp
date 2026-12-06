@@ -10,7 +10,7 @@
  *
  * The file is written after every change, so a recording survives a crash.
  */
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tailHandle } from "../core/ids.js";
 import { codeOf } from "../sdk/code.js";
@@ -396,6 +396,19 @@ export class Recorder {
     await this.start(driver, info, name, options.description, options.replace === true, { actor: "person" });
     const path = this.path;
     const test = this.test;
+    // The policy can come while the recording starts: checked again, so no recording runs against it.
+    const late = this.refusePerson?.(info);
+    if (late) {
+      if (test && this.test === test) {
+        const session = this.sessionId;
+        this.test = undefined;
+        this.sessionId = undefined;
+        // Nothing was recorded: no empty file is left under that name.
+        if (path) await rm(path, { force: true }).catch(() => {});
+        this.notify(test, "off", session);
+      }
+      throw new Error(late);
+    }
     const ledger = ledgerOf(driver);
     const starting = driver.watchPerson(options.busy, async (o) => {
       const step = await this.observe(info, o);
@@ -424,6 +437,12 @@ export class Recorder {
       throw new Error(`The recording "${name}" was stopped before the watch had started: nothing was recorded. Start it again.`);
     }
     this.watcher = watcher;
+    const lateWatch = this.refusePerson?.(info);
+    if (lateWatch) {
+      // The policy came while the watch started: what was seen is saved, and the recording ends.
+      await this.stop().catch(() => {});
+      throw new Error(lateWatch);
+    }
     return `Recording a person on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Do the transaction in the browser, starting with /n<transaction> in the command field: each step SAP gets is recorded. Stop with sap_record {"op":"stop"} (or: sap-ui-automation record stop).`;
   }
 

@@ -9,7 +9,7 @@
  * an agent cannot make the server read or write elsewhere, and a link in
  * that directory is never read or written through (files.ts).
  */
-import { mkdir, readdir } from "node:fs/promises";
+import { lstat, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -85,12 +85,20 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
   let last: string | undefined;
   const session = z.string().optional().describe("session from sap_sessions; default: the active one");
 
+  /** A name no recording has yet: the time to the second, then a counter (the panel's Start sends no name). */
+  async function freeName(): Promise<string> {
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? `person ${stamp}` : `person ${stamp} ${n}`;
+      if (n >= 100 || !(await lstat(recorder.pathOf(name)).then(() => true, () => false))) return name;
+    }
+  }
+
   /** A person recording on a session: sap_record watch, and the extension's Start button (record/panel.ts). */
   function watch(ref: string | undefined, name: string | undefined, description?: string, replace = false): Promise<CallToolResult> {
-    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 13);
-    const named = name ?? `person ${stamp}`;
     return serial(ref, "sap_record watch", async (at) => {
       const { driver, info } = await registry.session(at);
+      const named = name ?? (await freeName());
       return text(await recorder.watch(driver, info, named, { busy: () => acting(info.id), description, replace }));
     }, READS);
   }

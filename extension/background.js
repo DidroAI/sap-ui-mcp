@@ -2236,8 +2236,9 @@ async function handlePanel(msg) {
       return { ok: true };
     // Start or Stop recording what the user does in the tab in front; the server holds the recording.
     case "record": {
-      if ((await getConfig()).recordingDisabled) throw new Error(RECORDING_OFF);
       const action = msg.action === "stop" ? "stop" : "start";
+      // The policy refuses Start only: a recording still on can always be stopped.
+      if (action === "start" && (await getConfig()).recordingDisabled) throw new Error(RECORDING_OFF);
       if (action === "start" && !(Number.isInteger(msg.tabId) && (await computeAllowed()).allowed.has(msg.tabId))) throw new Error("This tab is not shared with the agent. Add its SAP system first.");
       const name = typeof msg.name === "string" ? msg.name.trim().slice(0, 80) : "";
       const r = await serverRequest("record", { action, ...(action === "start" ? { tabId: msg.tabId } : {}), ...(name ? { name } : {}) });
