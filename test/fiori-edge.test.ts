@@ -446,3 +446,117 @@ describe("FIORI-11: Back never leaves the launchpad", () => {
     expect(await ui5Back(ATTR)).toBe("ATHOME");
   });
 });
+
+describe("a row is judged with its list's or table's handlers", () => {
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  /** Whether `do` on the control with this handle runs with writes off, judged with the facts the page gives. */
+  const runs = (op: "press" | "select" | "click" | "check", handle: string) => {
+    const facts = ui5Control({ handle, op: "facts" }).facts;
+    const action = { do: op, id: handle };
+    return decide(off, action, assessAction(action, facts, EN)).run;
+  };
+  /** A sap.m.Table with its item press and selection handlers, and one row. */
+  const mList = (handlers: Record<string, string[]>) => {
+    const table = new FakeControl({ type: "sap.m.Table", id: "app--items", isA: ["sap.m.ListBase", "sap.m.Table"], handlers });
+    const row: FakeControl = new FakeControl({ type: "sap.m.ColumnListItem", id: "app--items-row0", isA: ["sap.m.ListItemBase"], props: { type: "Navigation" }, parent: table, methods: { getModeControl: () => sel } });
+    const sel = new FakeControl({ type: "sap.m.CheckBox", id: "app--items-row0-selectMulti", isA: ["sap.m.CheckBox"], parent: row, props: { selected: false }, handlers: { select: [""] } });
+    const cell = new FakeControl({ type: "sap.m.Text", id: "app--items-row0-cell0", parent: row, props: { text: "Order 4711" } });
+    const status = new FakeControl({ type: "sap.m.ObjectStatus", id: "app--items-row0-cell1", parent: row, props: { text: "Open" }, handlers: { press: ["onShowStatus"] } });
+    installPage([table, row, sel, cell, status]);
+  };
+  /** A sap.ui.table.Table with its handlers, a row action (items of type and press) and one row with one cell. */
+  const grid = (handlers: Record<string, string[]>, actionPress: string[] = [], items: [string, string[]][] = [["Navigation", actionPress]]) => {
+    const table = new FakeControl({ type: "sap.ui.table.Table", id: "app--grid", isA: ["sap.ui.table.Table"], handlers });
+    const its = items.map(([type, press], i) => new FakeControl({ type: "sap.ui.table.RowActionItem", id: `app--grid-act${i}`, handlers: { press }, methods: { getType: () => type } }));
+    const rowAction = new FakeControl({ type: "sap.ui.table.RowAction", id: "app--grid-rowAction", methods: { getItems: () => its } });
+    table.getRowActionTemplate = () => rowAction;
+    const row = new FakeControl({ type: "sap.ui.table.Row", id: "app--grid-rows-row0", isA: ["sap.ui.table.Row"], parent: table, methods: { getRowAction: () => rowAction } });
+    const cell = new FakeControl({ type: "sap.m.Text", id: "app--grid-rows-row0-cell0", parent: row, props: { text: "4711" } });
+    installPage([table, row, cell, rowAction, ...its]);
+  };
+
+  test("a row of a list whose item press writes is refused with writes off, pressed or selected", () => {
+    mList({ itemPress: ["onApproveItem"] });
+    expect(ui5Control({ handle: "items-row0", op: "facts" }).facts?.handlers).toEqual(["onApproveItem"]);
+    expect(runs("press", "items-row0")).toBe(false);
+    expect(runs("select", "items-row0")).toBe(false);
+    mList({ selectionChange: ["onReleaseSelected"] });
+    expect(runs("select", "items-row0")).toBe(false);
+    // A commit word HANDLER_COMMIT does not hold, read in the handler's name.
+    mList({ itemPress: ["onCancelInvoice"] });
+    expect(runs("press", "items-row0")).toBe(false);
+  });
+  test("a list or table itself is judged with its selection handlers", () => {
+    mList({ selectionChange: ["onDeleteSelected"] });
+    expect(runs("press", "items")).toBe(false);
+    mList({ selectionChange: ["onSelectionChange"] });
+    expect(runs("press", "items")).toBe(true);
+  });
+  test("a plain cell of a row is judged as its row: a click on it presses the row", () => {
+    mList({ itemPress: ["onApproveItem"] });
+    expect(runs("click", "items-row0-cell0")).toBe(false);
+    expect(runs("press", "items-row0-cell0")).toBe(false);
+    grid({ cellClick: ["onPostCell"] });
+    expect(runs("click", "grid-rows-row0-cell0")).toBe(false);
+    mList({ itemPress: ["onNavToDetail"] });
+    expect(runs("click", "items-row0-cell0")).toBe(true);
+    // A cell with its own press is judged by it.
+    mList({ itemPress: ["onApproveItem"] });
+    expect(ui5Control({ handle: "items-row0-cell1", op: "facts" }).facts?.handlers).toEqual(["onShowStatus"]);
+  });
+  test("an item's selection control is judged as its item", () => {
+    mList({ selectionChange: ["onApproveSelected"] });
+    expect(runs("check", "items-row0-selectMulti")).toBe(false);
+    expect(runs("press", "items-row0-selectMulti")).toBe(false);
+    mList({ selectionChange: ["onSelectionChange"] });
+    expect(runs("check", "items-row0-selectMulti")).toBe(true);
+    // In Delete mode the item's delete button runs the list's delete.
+    const table = new FakeControl({ type: "sap.m.List", id: "app--items", isA: ["sap.m.ListBase"], handlers: { delete: ["onRemoveItem"] } });
+    const row: FakeControl = new FakeControl({ type: "sap.m.StandardListItem", id: "app--items-row0", isA: ["sap.m.ListItemBase"], parent: table, methods: { getModeControl: () => del } });
+    const del = new FakeControl({ type: "sap.m.Button", id: "app--items-row0-imgDel", isA: ["sap.m.Button"], parent: row, handlers: { press: [""] } });
+    installPage([table, row, del]);
+    expect(ui5Control({ handle: "items-row0-imgDel", op: "facts" }).facts?.handlers).toEqual(["onRemoveItem"]);
+    expect(runs("press", "items-row0-imgDel")).toBe(false);
+  });
+  test("a grid row is judged with the row action item its press runs, the Navigation one", () => {
+    const items: [string, string[]][] = [
+      ["Navigation", ["onNavigate"]],
+      ["Delete", ["onDeleteRow"]],
+    ];
+    grid({}, [], items);
+    expect(ui5Control({ handle: "grid-rows-row0", op: "facts" }).facts?.handlers).toEqual(["onNavigate"]);
+    expect(runs("click", "grid-rows-row0")).toBe(true);
+    expect(runs("select", "grid-rows-row0")).toBe(true);
+    // The table itself, focused: Enter does not press its rows' actions.
+    const table = ui5Control({ handle: "grid", op: "facts" }).facts;
+    expect(table?.handlers).toBeUndefined();
+    expect(assessAction({ do: "key", key: "Enter" }, undefined, { ...EN, focused: table }).risk).not.toBe("commit");
+  });
+  test("a row of a grid table whose selection or row action writes is refused with writes off", () => {
+    grid({ rowSelectionChange: ["onApproveSelection"] });
+    expect(runs("select", "grid-rows-row0")).toBe(false);
+    grid({ cellClick: ["onPostCell"] });
+    expect(runs("click", "grid-rows-row0")).toBe(false);
+    grid({}, ["onReleaseOrder"]);
+    expect(runs("press", "grid-rows-row0")).toBe(false);
+  });
+  test("a row whose own press handler writes is refused too", () => {
+    const row = new FakeControl({ type: "sap.m.ColumnListItem", id: "app--solo-row0", isA: ["sap.m.ListItemBase"], handlers: { press: ["onApproveItem"] } });
+    installPage([row]);
+    expect(runs("press", "solo-row0")).toBe(false);
+  });
+  test("a row of a list that only navigates, or listens to nothing, still runs", () => {
+    mList({ itemPress: ["onNavToDetail"] });
+    expect(runs("press", "items-row0")).toBe(true);
+    expect(runs("select", "items-row0")).toBe(true);
+    mList({ itemPress: ["onItemPress"] });
+    expect(runs("press", "items-row0")).toBe(true);
+    mList({});
+    expect(runs("press", "items-row0")).toBe(true);
+    grid({ rowSelectionChange: ["onSelectionChange"] }, ["onNavigate"]);
+    expect(runs("press", "grid-rows-row0")).toBe(true);
+    expect(runs("select", "grid-rows-row0")).toBe(true);
+    grid({});
+    expect(runs("press", "grid-rows-row0")).toBe(true);
+  });
+});
