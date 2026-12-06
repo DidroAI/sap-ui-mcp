@@ -86,6 +86,53 @@ export function readRange(rows: string): { from: number; to: number; note?: stri
   return { from, to, ...(notes.length ? { note: `("rows" ${notes.join("; ")})` } : {}) };
 }
 
+/** The characters a full view of a Fiori page may have (bench 2026-12-07: 70-97k, past what the agent's tool result takes). */
+export const FULL_CAP = VIEW_BUDGET;
+
+/**
+ * A full view cut to `cap` characters at a line end, with what goes on: the control the cut falls in (its
+ * innermost container with an id) and the outermost controls after it, each read whole with sap_look "id". The
+ * view as it is when it fits.
+ */
+export function cutFull(view: string, cap = FULL_CAP): string {
+  if (view.length <= cap) return view;
+  const end = view.lastIndexOf("\n", cap);
+  const head = view.slice(0, end > 0 ? end : cap);
+  const before = head.split("\n");
+  const rest = view.slice(head.length).split("\n").filter((l) => l.trim());
+  const indent = (l: string) => /^ */.exec(l)?.[0].length ?? 0;
+  // An id on a line of a view: "id=<id>" (full), "#<id>" (compact), "<id>  <kind>" (SAP GUI, Web GUI).
+  const idOf = (l: string) => /(?:^|\s)(?:id=|#)(\S+)/.exec(l)?.[1] ?? /^(\S+) {2}\S/.exec(l)?.[1];
+  const what = (l: string) => {
+    const t = l.trim();
+    const type = t.split(/\s/, 1)[0] ?? "";
+    return `${type.replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} ${idOf(l)}`;
+  };
+  // The containers the cut falls in, innermost first: each line above it less indented than the one before. Named:
+  // the innermost table, list, section, panel, form or dialog among them, else the innermost.
+  const chain: string[] = [];
+  for (let k = before.length - 1, at = indent(rest[0] ?? ""); k >= 0 && at > 0; k--) {
+    const l = before[k] as string;
+    if (!l.trim() || indent(l) >= at) continue;
+    at = indent(l);
+    if (idOf(l)) chain.push(l);
+  }
+  const container = (l: string) => {
+    const [type = "", kind = ""] = l.trim().split(/\s+/, 2);
+    return /(Table|List|Tree|Section|Panel|Form|Dialog|Popover)$/.test(type.split(".").pop() ?? "") || /^(grid|table|tree|list)$/.test(kind);
+  };
+  const inside = chain.find(container) ?? chain[0];
+  // After it: the controls left out that are not inside it, the outermost first.
+  const out = rest.filter((l) => idOf(l) && (!inside || indent(l) <= indent(inside)));
+  const least = Math.min(...out.map(indent));
+  const ids = [...new Set(out.filter((l) => indent(l) === least).map((l) => idOf(l) as string))];
+  const parts = [
+    inside ? `the cut is inside ${what(inside)}: sap_look {"id":"${idOf(inside)}"} reads it whole (a table: add "rows")` : "",
+    ids.length ? `after it ${ids.length === 1 ? "comes" : `come ${ids.length} more`}, each read by its id: ${ids.slice(0, 10).join(", ")}${ids.length > 10 ? ", ..." : ""}` : "",
+  ].filter(Boolean);
+  return `${head}\nNOTE the full view has ${view.length.toLocaleString("en-US")} characters, cut after the first ${head.length.toLocaleString("en-US")}${parts.length ? `: ${parts.join("; ")}` : ""}.`;
+}
+
 /** "VBELN, 'NETWR'" or ["VBELN","NETWR"]: the column names, trimmed. */
 export function readCols(cols: string): string[] {
   return cols

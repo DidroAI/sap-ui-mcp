@@ -20,7 +20,7 @@ import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } fr
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
-import { cellReadBack, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
+import { cellReadBack, cutFull, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
 import { Registry } from "./core/registry.js";
 import { names } from "./core/ids.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
@@ -721,7 +721,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const acted = actShown.get(info.id);
     actShown.delete(info.id);
     if (full) {
-      const whole = await driver.look({ compact: false });
+      // A Fiori page's full view runs to 70-97k characters: cut, with the ids that read the rest.
+      const all = await driver.look({ compact: false });
+      const whole = info.surface === "fiori" ? cutFull(all) : all;
       // The full view holds everything the compact one does: later changes are counted from here, and the hints
       // start over (the agent holds the full view's columns, not the compact one's).
       const c = await driver.look({ compact: true });
@@ -745,7 +747,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     let id = a.id?.trim();
     if (!id) {
       if (a.full) {
-        const whole = await driver.look({ compact: false });
+        const all = await driver.look({ compact: false });
+        const whole = driver.info.surface === "fiori" ? cutFull(all) : all;
         return { text: await said(driver, session, whole, whole) };
       }
       const v = await driver.look({ compact: true });
