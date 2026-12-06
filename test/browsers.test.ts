@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { brandOfPath, brandOfUserAgent, browserName } from "../src/browser/brand.js";
 import { activePortEndpoints, otherUserDataDir } from "../src/browser/chrome.js";
 import { browserFile, browserToStart, rememberBrowser, rememberedBrowser, runningProbe, startCommand } from "../src/browser/extension/index.js";
@@ -79,7 +79,7 @@ describe("attach mode: Edge Beta, Chromium and Brave", () => {
       expect(found.map((e) => e.browser)).toEqual(["Microsoft Edge", "Chromium", "Brave"]);
       expect(found[2]?.from).toContain("Brave with remote debugging allowed");
       expect(tried.map((t) => t.split(": ")[0])).toEqual(
-        ["google-chrome", "google-chrome-beta", "microsoft-edge", "microsoft-edge-beta", "chromium", "BraveSoftware/Brave-Browser"].map((d) => join(config, d, "DevToolsActivePort")),
+        ["google-chrome", "google-chrome-beta", "microsoft-edge", "microsoft-edge-beta", "chromium", "BraveSoftware/Brave-Browser"].map((d) => posix.join(config, d, "DevToolsActivePort")),
       );
     } finally {
       server.close();
@@ -149,7 +149,7 @@ describe("extension mode: the browser that runs, the one to start", () => {
     const home = await mkdtemp(join(tmpdir(), "sap-browsers-"));
     try {
       const env = { XDG_CONFIG_HOME: join(home, "cfg") };
-      expect(browserFile("linux", env, home)).toBe(join(home, "cfg", "sap-ui-automation", "extension-browser"));
+      expect(browserFile("linux", env, home)).toBe(posix.join(env.XDG_CONFIG_HOME, "sap-ui-automation", "extension-browser"));
       expect(rememberedBrowser("linux", env, home)).toBeUndefined();
       rememberBrowser(EDGE_UA, env, "linux", home);
       expect(await readFile(browserFile("linux", env, home), "utf8")).toBe("edge\n");

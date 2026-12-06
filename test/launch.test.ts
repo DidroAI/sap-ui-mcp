@@ -540,7 +540,7 @@ describe.skipIf(!exe)("a real Chrome", () => {
     await chromeTabs(env);
     const version = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as Record<string, string>;
     expect(version["User-Agent"]).toContain("HeadlessChrome");
-    expect(noSessionHint(env)).toContain(`chrome://inspect in their own Chrome, add localhost:${port}`);
+    expect(noSessionHint(env)).toContain(`chrome://inspect in their own Chrome (edge://inspect in Edge), add localhost:${port}`);
     expect((await chromeDoctor(env)).find((c) => c.check === "SAP window logon")?.ok).toBe(true);
     // The relay closes with the connection: the window stays.
     await disconnectChrome();
