@@ -26,6 +26,7 @@ sap-ui-automation <command> [options]
 | [`diag-router`](#diag-router) | the network reader's router (SAP GUI without scripting): `status`, `start`, `stop`, `run` | 0; 1 when it cannot listen or answers an error; 2 for an unknown subcommand |
 | [`replay`](#replay) | runs recorded tests on an open session, with no model | 0 all passed, 1 otherwise |
 | [`export`](#export) | writes a recorded test in another format | 0 |
+| [`library`](#library) | writes one HTML page that lists your recordings and workflows | 0; 2 for an unknown option |
 | `--help`, `-h`, `help` | the usage and the main settings | 0 |
 | `--version`, `-v` | the version | 0 |
 
@@ -334,7 +335,8 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
 
-Under `SAP_WRITE=off` a step that may write is refused. Guide:
+Under `SAP_WRITE=off` a step that may write is refused. Each recording's
+result is saved for the [library](#library) page. Guide:
 [Recording and replay](../guides/record-replay.md).
 
 ## export
@@ -361,3 +363,41 @@ Writes one recording in another format.
 | `--force` | write over a file that is there (an earlier export, perhaps edited, or a workflow). Without it the export fails and the file is kept |
 
 It prints the path written.
+
+## library
+
+```sh
+sap-ui-automation library [--open] [--dir <folder>]
+```
+
+Writes one HTML page that lists the recordings (`.saptest.json`) and
+workflows (`.sap.ts`) in `SAP_RECORD_DIR` (default `./sap-tests`). For
+each one it shows:
+
+- who made it: a person, an agent, or unknown (a workflow, or a recording
+  made before files said);
+- when, and on which system, client and transactions;
+- the number of steps, and whether it writes: `wrote` when a person's step
+  saved, `may write` when a step is rated `commit` or the code may save;
+- the last replay (`replay`, `sap_replay`) or the last `sap_workflow_run`;
+- a link to its trace page, and its replay and export commands, with a
+  Copy button.
+
+| Option | Effect |
+| --- | --- |
+| `--dir <folder>` | the folder to list, in place of `SAP_RECORD_DIR`. Subfolders are not read |
+| `--open` | open the page in the default browser |
+
+The page and the trace pages go to your local state folder
+(`…/sap-ui-automation/library.html` and `library/`, next to the
+[ledger](../concepts/safety.md#the-ledger)), never into the recordings
+folder. It prints the page's path. Run it again to update the page.
+
+A link, a folder or a file that is not a valid recording is listed as
+"not read". No link is followed. The page loads nothing from the network,
+and every text from a file is shown as text.
+
+`replay` and `sap_replay` save the last result of each recording there
+(`replays/`): passed or failed, when, the system, the surface,
+`SAP_WRITE`, and how many steps passed. A later failure keeps the time of
+the last pass. Nothing else from the run is kept.

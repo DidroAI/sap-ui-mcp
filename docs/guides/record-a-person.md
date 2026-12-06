@@ -125,3 +125,16 @@ Checked live on 2026-12-06, in a browser the server attached to
 keyboard and mouse (the order typed, or left as SAP filled it in), a tab,
 Back; F4 and Escape; a checkbox; replayed with `SAP_WRITE=off`, all steps
 passed.
+
+## See all your recordings
+
+```sh
+sap-ui-automation library --open
+```
+
+writes one page that lists every recording and workflow in
+`SAP_RECORD_DIR`: made by a person or an agent, when, on which system and
+transaction, its steps, whether it writes, and its last replay. Each entry
+links to its trace page and gives its replay and export commands. The page
+is local and goes to your state folder, not into the recordings folder:
+[library](../reference/cli.md#library).
