@@ -738,7 +738,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const range = asked ?? (a.cols !== undefined ? COLS_ONLY_ROWS : undefined);
     const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
     const options: LookOptions = { compact: !a.full, id, ...(range ? { rows: { from: range.from, to: range.to } } : {}), ...(cols?.length ? { cols } : {}) };
-    const got = await driver.look(options);
+    const got = await driver.look(options).catch(async (e: unknown) => {
+      // A window or the status bar by its id: agents read them so (bench 2026-12-05: "wnd[1]", "wnd[0]", "sbar" failed
+      // as "no control", and the agent looked again). A window is the screen; the status bar, its line.
+      const window = /^wnd\[\d+\]$/.test(id);
+      const status = /^(?:wnd\[0\]\/)?sbar$/.test(id);
+      if (!(e instanceof ActionError) || range || (!window && !status)) throw e;
+      const v = await driver.look({ compact: !a.full });
+      if (window) return v;
+      return v.split("\n").find((l) => /^(?:wnd\[0\]\/)?sbar {2}status {2}/.test(l)) ?? "sbar  status  (empty: no message)";
+    });
     return { text: await said(driver, session, got, notes.length ? `${notes.join("\n")}\n${got}` : got) };
   }
 
