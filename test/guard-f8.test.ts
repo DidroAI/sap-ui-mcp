@@ -1,10 +1,11 @@
 /**
  * SAP-10: F8 decided for a button whose words are unknown. F8 is counted safe because on a selection screen
  * it is Execute and a report reads; but F8 is the program's own key, and a program may bind any function to
- * it. The rule, on every surface (core/safe-text.ts f8Decides): F8 decides only where the words say no more
- * than its own name (none, "Execute", "Execute Report", "Programm ausführen"); any other words decide by
- * themselves, and words that are not known to be safe are a write. SM35's "Process (F8)" ran under
- * SAP_WRITE=off on DIAG (SAP-9 guard inventory).
+ * it. The rule, on every surface (core/safe-text.ts ownKeyDecides): F8 decides only where the words say no more
+ * than its own name ("Execute", "Execute Report", "Programm ausführen"); any other words decide by themselves,
+ * and words that are not known to be safe are a write. SM35's "Process (F8)" ran under SAP_WRITE=off on DIAG
+ * (SAP-9 guard inventory). With no words (no button, an icon alone) F8 is trusted only on a selection screen:
+ * DIAG reads a function on F8 where SAP GUI scripting and Web GUI show no button (VA03, SE14, SM59).
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
@@ -20,44 +21,59 @@ const off = policyFromEnv({ SAP_WRITE: "off" });
 const F8 = normalizeAction({ do: "key", key: 8 });
 const btn = (id: string, text: string, tip = ""): Control => ({ id, type: "GuiButton", name: id.slice(id.lastIndexOf("/") + 1), text, tip, changeable: true });
 
-/** A report's selection screen in SAP GUI (scripting), with this button on F8 of the application toolbar (or none). */
-function com(f8?: { text: string; tip: string }): Screen {
+/** The label of a select-option: the mark of a generated selection screen ("%_S_KUNNR_%_APP_%-TEXT"). */
+const SELECT_OPTION = "%_S_KUNNR_%_APP_%-TEXT";
+
+/**
+ * A report's screen in SAP GUI (scripting), with this button on F8 (or `n`) of the application toolbar (or none);
+ * a selection screen (a select-option's label on it) when `selection`.
+ */
+function com(f8?: { text: string; tip: string }, selection = false, n = 8): Screen {
   const controls: Control[] = [{ id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: "Customer Line Items", tip: "", changeable: false }, btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")];
-  if (f8) controls.push(btn("wnd[0]/tbar[1]/btn[8]", f8.text, f8.tip));
+  if (f8) controls.push(btn(`wnd[0]/tbar[1]/btn[${n}]`, f8.text, f8.tip));
+  if (selection) controls.push({ id: `wnd[0]/usr/txt${SELECT_OPTION}`, type: "GuiTextField", name: SELECT_OPTION, text: "Customer", changeable: false });
   return { transaction: "ZPAY", program: "ZPAYRUN", screen: "1000", language: "EN", activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title: "Customer Line Items", controls }] };
 }
 
-/** The same screen as DIAG reads it: F8 among its keys (or not). */
-function diag(f8?: { text: string; tip: string }): DiagScreen {
+/** The same screen as DIAG reads it: F8 (or `n`) among its keys (or not), with the standard selection screen's status when `selection`. */
+function diag(f8?: { text: string; tip: string }, selection = false, n = 8): DiagScreen {
   const keys: DiagKey[] = [{ vkey: 3, key: "F3", text: "Back", tooltip: "Back (F3)", icon: "", enabled: true }];
-  if (f8) keys.push({ vkey: 8, key: "F8", text: f8.text, tooltip: f8.tip, icon: "", enabled: true });
+  if (f8) keys.push({ vkey: n, key: `F${n}`, text: f8.text, tooltip: f8.tip, icon: "", enabled: true });
   return {
     mode: 0,
     step: 1,
     session: { language: "E", tcode: "ZPAY" },
     windows: [
       {
-        index: 0, modal: false, title: "Customer Line Items", program: "ZPAYRUN", dynpro: "1000", guiStatus: "", guiStatusProgram: "", size: { rows: 17, cols: 124 }, menus: [], toolbar: keys, keys: [], tabstrips: [], tables: [], controls: [], containers: [], elements: [],
+        index: 0, modal: false, title: "Customer Line Items", program: "ZPAYRUN", dynpro: "1000", guiStatus: selection ? "%_00" : "", guiStatusProgram: selection ? "RSSYSTDB" : "", size: { rows: 17, cols: 124 }, menus: [], toolbar: keys, keys: [], tabstrips: [], tables: [], controls: [], containers: [], elements: [],
       } as unknown as DiagWindow,
     ],
   } as DiagScreen;
 }
 
-const WEB = (text: string) => ["TRANSACTION ZPAY  PROGRAM ZPAYRUN  SCREEN 1000  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Customer Line Items"', "wnd[0]/tbar[0]/okcd  command-field", `wnd[0]/tbar[1]/btn[8]  button  ${text}`].join("\n");
+const WEB = (text: string | undefined, selection = false, n = 8) =>
+  [
+    "TRANSACTION ZPAY  PROGRAM ZPAYRUN  SCREEN 1000  SYSTEM XYZ (100) host",
+    'WINDOW wnd[0]  "Customer Line Items"',
+    "wnd[0]/tbar[0]/okcd  command-field",
+    ...(text !== undefined ? [`wnd[0]/tbar[1]/btn[${n}]  button  ${text}`] : []),
+    ...(selection ? [`wnd[0]/usr/txt${SELECT_OPTION}  label  Customer`] : []),
+  ].join("\n");
 
-/** F8 pressed, and the F8 button pressed, as SAP GUI (scripting), DIAG and Web GUI rate them. */
-function ratings(text: string, tip: string): [string, Action, Assessment][] {
-  const s = com({ text, tip });
-  const d = diag({ text, tip });
-  const press = normalizeAction({ do: "press", id: "wnd[0]/tbar[1]/btn[8]" });
-  const dpress = normalizeAction({ do: "press", id: "btn[8]" });
+/** The key (F8, or `n`) pressed, and its button pressed, as SAP GUI (scripting), DIAG and Web GUI rate them. */
+function ratings(text: string, tip: string, selection = false, n = 8): [string, Action, Assessment][] {
+  const s = com({ text, tip }, selection, n);
+  const d = diag({ text, tip }, selection, n);
+  const key = normalizeAction({ do: "key", key: n });
+  const press = normalizeAction({ do: "press", id: `wnd[0]/tbar[1]/btn[${n}]` });
+  const dpress = normalizeAction({ do: "press", id: `btn[${n}]` });
   return [
-    ["com key", F8, assess(s, F8)],
-    ["com press", press, assess(s, press, s.windows[0]?.controls.find((c) => c.id === "wnd[0]/tbar[1]/btn[8]"))],
-    ["diag key", F8, assessDiag(d, F8)],
+    ["com key", key, assess(s, key)],
+    ["com press", press, assess(s, press, s.windows[0]?.controls.find((c) => c.id === `wnd[0]/tbar[1]/btn[${n}]`))],
+    ["diag key", key, assessDiag(d, key)],
     ["diag press", dpress, assessDiag(d, dpress, resolveTarget(d, dpress))],
-    ["web key", F8, webAssess(F8, WEB(tip || `${text}   (F8)`), [], { language: "EN" })],
-    ["web press", press, webAssess(press, WEB(tip || `${text}   (F8)`), [], { language: "EN" })],
+    ["web key", key, webAssess(key, WEB(tip || `${text}   (F${n})`, selection, n), [], { language: "EN" })],
+    ["web press", press, webAssess(press, WEB(tip || `${text}   (F${n})`, selection, n), [], { language: "EN" })],
   ];
 }
 
@@ -94,7 +110,33 @@ describe("F8 decides only where the words say no more than Execute", () => {
       ["Change Element", "Change Element"],
       ["Edit cost element", "Edit cost element"],
     ] as [string, string][])
-      for (const [surface, action, r] of ratings(text, tip)) expect([text, surface, r.risk, decide(off, action, r).run]).toEqual([text, surface, "navigate", true]);
+      for (const selection of [false, true]) {
+        if (!selection && !text && !tip) continue;
+        for (const [surface, action, r] of ratings(text, tip, selection)) expect([text, selection, surface, r.risk, decide(off, action, r).run]).toEqual([text, selection, surface, "navigate", true]);
+      }
+  });
+  test("F8 with no words, or with no button, is trusted only on a selection screen", () => {
+    // DIAG reads "Execute Search" on F8 of VA03's initial screen, "Mass Processing" in SE14, "Create" in SM59, where
+    // SAP GUI scripting and Web GUI show no button: an F8 they cannot read may be any function.
+    for (const [surface, action, r] of ratings("", "")) expect([surface, r.risk, decide(off, action, r).run]).toEqual([surface, "commit", false]);
+    const none: [string, Assessment][] = [
+      ["com", assess(com(), F8)],
+      ["web", webAssess(F8, WEB(undefined), [], { language: "EN" })],
+      // DIAG with no key read at all: a missing F8 proves nothing.
+      ["diag", assessDiag({ ...diag(), windows: [{ ...diag().windows[0], toolbar: [], keys: [] } as DiagWindow] }, F8)],
+    ];
+    for (const [surface, r] of none) expect([surface, r.risk, decide(off, F8, r).run]).toEqual([surface, "commit", false]);
+    // On a selection screen F8 with no button is still Execute.
+    for (const [surface, r] of [
+      ["com", assess(com(undefined, true), F8)],
+      ["web", webAssess(F8, WEB(undefined, true), [], { language: "EN" })],
+      ["diag", assessDiag(diag(undefined, true), F8)],
+    ] as [string, Assessment][])
+      expect([surface, r.risk]).toEqual([surface, "navigate"]);
+  });
+  test("DIAG: an F8 the screen's active keys do not list runs nothing", () => {
+    const r = assessDiag(diag(), F8);
+    expect([r.risk, r.reason]).toEqual(["navigate", "key 8: F8 is not active on this screen"]);
   });
   test("a safe word on F8 still decides by itself", () => {
     for (const [surface, action, r] of ratings("Display Material", "Display Material   (F8)")) expect([surface, decide(off, action, r).run]).toEqual([surface, true]);
@@ -123,5 +165,48 @@ describe("F8 decides only where the words say no more than Execute", () => {
   test("the system toolbar's keys still decide by the key (Back with no words)", () => {
     const s = com();
     expect(decide(off, normalizeAction({ do: "key", key: 3 }), assess(s, normalizeAction({ do: "key", key: 3 }))).run).toBe(true);
+  });
+});
+
+/**
+ * F2 is Choose: it opens what the cursor is on (a list's line, a table's row), and a double-click reaches SAP as
+ * F2. It is the program's own key as F8 is: it decides only for its own names (core/safe-text.ts namesF2), and a
+ * function bound to it under other words ("Process (F2)") is judged by them, for the key, its button and a
+ * double-click alike. With no words it stays Choose: a plain list's line opens.
+ */
+describe("F2 decides only where the words say no more than Choose", () => {
+  test("a function on F2 whose words are unknown is a write: refused under SAP_WRITE=off on every surface", () => {
+    for (const text of ["Process", "Process session", "Settle", "Run Payment", "Konto ausgleichen"])
+      for (const [surface, action, r] of ratings(text, `${text}   (F2)`, false, 2)) {
+        expect([text, surface, r.risk]).toEqual([text, surface, "commit"]);
+        expect([text, surface, decide(off, action, r).run]).toEqual([text, surface, false]);
+      }
+  });
+  test("F2's own names, and none, still run with writes off", () => {
+    for (const [text, tip] of [
+      ["Choose", "Choose   (F2)"],
+      ["", "Selection Options   (F2)"],
+      ["Item Detail", "Item Detail"],
+      ["", "Select Individual Object"],
+      ["Analysis", "Analyze session"],
+      ["Details", "Details   (F2)"],
+      ["Change", "Change   (F2)"],
+      ["", ""],
+    ] as [string, string][])
+      for (const [surface, action, r] of ratings(text, tip, false, 2)) expect([text, surface, r.risk, decide(off, action, r).run]).toEqual([text, surface, "navigate", true]);
+  });
+  test("a double-click on a list's line is judged by what F2 opens there", () => {
+    const line = (f2?: string) => {
+      const s = com(f2 === undefined ? undefined : { text: f2, tip: `${f2}   (F2)` }, false, 2);
+      const lbl: Control = { id: "wnd[0]/usr/lbl[1,3]", type: "GuiLabel", name: "lbl[1,3]", text: "0000012345", changeable: false };
+      s.windows[0]?.controls.push(lbl);
+      const dbl = normalizeAction({ do: "dblclick", id: lbl.id });
+      const view = `${WEB(f2 === undefined ? undefined : `${f2}   (F2)`, false, 2)}\nwnd[0]/usr/lbl[1,3]  label  0000012345`;
+      return [assess(s, dbl, lbl), webAssess(dbl, view, [], { language: "EN" })].map((r) => [r.risk, decide(off, dbl, r).run]);
+    };
+    expect(line("Process")).toEqual([["commit", false], ["commit", false]]);
+    expect(line("Settle")).toEqual([["commit", false], ["commit", false]]);
+    expect(line("Choose")).toEqual([["navigate", true], ["navigate", true]]);
+    expect(line(undefined)).toEqual([["navigate", true], ["navigate", true]]);
   });
 });

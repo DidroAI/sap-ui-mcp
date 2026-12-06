@@ -189,7 +189,9 @@ Under every setting:
 
 With `SAP_WRITE=off` the agent can still **read** everything the SAP user
 can display, and can start reports with Execute (F8). Some reports update
-the database when executed: block them with `SAP_BLOCK_TCODES`.
+the database when executed: block them with `SAP_BLOCK_TCODES`. F8 and F2
+count as Execute and Choose only where their button says so; F8 with no
+button only on a selection screen. Anywhere else the words decide.
 
 With `SAP_CODE_TOOLS=on` (off by default) the agent can also **save and
 run test code** on the user's machine: `sap_workflow_save` writes a `*.sap.ts`

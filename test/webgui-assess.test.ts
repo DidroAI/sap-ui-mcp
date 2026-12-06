@@ -561,8 +561,11 @@ describe("assess: a button's words decide before its key, and every word beside 
     expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Close Period (F8)"))).toBe('button "Close Period (F8)": "close period" names a function that acts beyond the screen, so it is treated as a write');
   });
   test("the key still decides for a button without words, or with the key's own name", () => {
-    for (const text of ["Execute (F8)", "Change (F8)", "Back (F3)", "Cancel (F12)", "Exit (Shift+F3)", "(F8)", "Ausführen (F8)"])
+    for (const text of ["Execute (F8)", "Change (F8)", "Back (F3)", "Cancel (F12)", "Exit (Shift+F3)", "(F3)", "Ausführen (F8)"])
       expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language: text.startsWith("Aus") ? "DE" : "EN" })]).toEqual([text, "navigate"]);
+    // F8 with no words is Execute only on a selection screen (SAP-10): on this change screen it may be anything.
+    expect(risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "(F8)"))).toBe("commit");
+    expect(risk({ do: "press", id: "btnBT_DETAIL" }, `${EDIT.replace("Display item details", "(F8)")}\nwnd[0]/usr/txt%_S_X_%_APP_%-TEXT  label  Order`)).toBe("navigate");
     expect(risk({ do: "press", id: "wnd[0]/tbar[1]/btn[8]" })).toBe("navigate"); // Execute (F8)
     expect(risk(pick, EDIT, menuOf("Execute", "F8"))).toBe("navigate");
     // F8 that names what it runs, a program or a report, in its text or its tooltip.

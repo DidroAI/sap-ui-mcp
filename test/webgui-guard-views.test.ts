@@ -243,9 +243,12 @@ describe("guard on saved live views: navigation is not a write (MD-03)", () => {
 
   test("F8 is safe as a key name too: SAFE_KEYS follows SAFE_VKEYS", () => {
     for (const k of ["F8", "ENTER", "F3", "ESCAPE", "SHIFT_F3", "CTRL_F", "PAGEDOWN"]) expect([k, SAFE_KEYS.has(k)]).toEqual([k, true]);
+    // With no button, F8 is Execute only on a selection screen (SAP-10): elsewhere what it runs is unknown.
     const bare = lines("TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Report"', "wnd[0]/tbar[0]/okcd  command-field");
-    expect(risk({ do: "key", key: 8 }, bare)).toBe("navigate");
-    expect(risk({ do: "key", key: "F8" }, bare)).toBe("navigate");
+    expect(risk({ do: "key", key: 8 }, bare)).toBe("commit");
+    const selection = `${bare}\nwnd[0]/usr/txt%_S_X_%_APP_%-TEXT  label  Order`;
+    expect(risk({ do: "key", key: 8 }, selection)).toBe("navigate");
+    expect(risk({ do: "key", key: "F8" }, selection)).toBe("navigate");
   });
 });
 

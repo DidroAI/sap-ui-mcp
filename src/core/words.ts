@@ -1089,9 +1089,9 @@ export const SAVE_VKEYS: ReadonlySet<number> = new Set([11]);
  * (VA05, ME2N, FBL1N...), which read. A report that updates the database
  * usually has a test-run flag and asks before posting, but not always:
  * the README says so, and SAP_BLOCK_TCODES is the tool for known update
- * programs. F8 is the program's own key, though: it decides only where the
- * words of its button say no more than Execute (core/safe-text.ts
- * f8Decides).
+ * programs. F8 and F2 are the program's own keys, though: they decide only
+ * where the words of their button say no more than their own names, and F8
+ * with no words only on a selection screen (core/safe-text.ts ownKeyDecides).
  */
 export const SAFE_VKEYS: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 8, 12, 15, 71, 80, 81, 82, 83, 84]);
 

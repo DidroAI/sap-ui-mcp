@@ -77,14 +77,20 @@ const withoutShownRecords = (text: string): string => {
 };
 
 /**
- * F8 is counted safe (core/words.ts SAFE_VKEYS) because on a selection screen it is Execute, and a report reads.
- * But F8 is the program's own key: a program may bind any function to it ("Settle (F8)", "Process (F8)" in SM35).
- * So F8 decides for the button or key bound to it only where the words say no more than F8's own name:
- * - none, or Execute and what it runs: "Execute", "Execute Report", "Execute Transaction" (SUIM), "Test/Execute" (SE37),
- *   "Online" (SE16N), "List" (SM12), "Test" (SE51);
- * - Change or Edit alone, or with an object known to switch to change mode (CHANGE_MODES): "Change (F8)" (XD03's
- *   initial popup), "Change Element" (MD04), "Edit cost element" (FS00); Save is a step of its own. Any other
- *   object decides by itself ("Change Price", "Change Password": a write).
+ * F8 and F2 are counted safe (core/words.ts SAFE_VKEYS): on a selection screen F8 is Execute, and a report reads;
+ * F2 is Choose, which opens what the cursor is on. But both are the program's own keys: a program may bind any
+ * function to them ("Settle (F8)", "Process (F8)" in SM35, "Process (F2)"). So the key decides for the button or
+ * key bound to it only where the words say no more than the key's own name (ownKeyDecides):
+ * - F8: Execute and what it runs: "Execute", "Execute Report", "Execute Transaction" (SUIM), "Test/Execute" (SE37),
+ *   "Online" (SE16N), "List" (SM12), "Test" (SE51); Change or Edit alone, or with an object known to switch to
+ *   change mode (CHANGE_MODES): "Change (F8)" (XD03's initial popup), "Change Element" (MD04), "Edit cost element"
+ *   (FS00); Save is a step of its own. Any other object decides by itself ("Change Price", "Change Password": a write).
+ * - F2: F8's names, or Choose, Select, Details, Navigate, Analysis or Item and what they name, with no word that
+ *   acts: "Choose", "Selection Options", "Item Detail", "Select Individual Object", "Analyze session".
+ * - No words at all: F2 opens what the cursor is on (a list's line, a table's row), and stays safe. F8 with no
+ *   words (no button, an icon alone) is trusted only on a selection screen (SELECTION_SCREEN_ID): anywhere else
+ *   it may be any function, and the screens of SAP's own dialogs bind one there without a button (DIAG reads
+ *   "Execute Search" on VA03's initial screen, "Mass Processing" in SE14, "Create" in SM59).
  * On SAP GUI and DIAG, Execute is also known in it, nl, ja and other languages SAP ships (EXECUTES_ELSEWHERE);
  * in a language none of these name, F8 with words decides by them, and words not known to be safe are a write.
  * Any other words decide by themselves (a safe word, or else a write), on every surface. A commit word is judged
@@ -94,13 +100,16 @@ const withoutShownRecords = (text: string): string => {
 const EXECUTES = new Set("execute|ausführen|exécuter|ejecutar|test|testen|tester|probar|online|list|liste|lista".split("|"));
 /**
  * Execute in logon languages the word tables do not cover. SAP GUI and DIAG ran F8 there before the rule
- * above, so they still do (f8Decides); Web GUI, which judges such a language by Back, Exit and Cancel only, does not.
+ * above, so they still do (ownKeyDecides); Web GUI, which judges such a language by Back, Exit and Cancel only, does not.
  */
 const EXECUTES_ELSEWHERE = new Set("esegui|eseguire|uitvoeren|wykonaj|spustit|provést|végrehajtás|suorita|utför|udfør|utfør|yürüt|выполнить|执行|執行|実行|실행".split("|"));
 const PROGRAM_WORDS = new Set(["program", "programm", "programme", "programa", "report", "bericht", "rapport", "informe", "environment", "transaction", "transaktion", "transacción"]);
 const CHANGES = new Set(["change", "edit", "ändern", "bearbeiten", "modifier", "modificar", "editar"]);
 /** What Change or Edit on F8 may name and still only switch to change mode: MD04's element, FS00's cost element. */
 const CHANGE_MODES = new Set(["", "element", "cost element", "kostenart"]);
+const PICKS = new Set(
+  "choose select selection pick detail details navigate analysis analyze analyse item auswählen auswahl wählen navigieren analysieren choisir sélectionner sélection détail détails naviguer analyser seleccionar selección elegir detalle detalles navegar analizar análisis".split(" "),
+);
 
 /** A label's words, bare: "Execute   (F8)" -> "execute", "Close  (Period close)" -> "close period close". */
 const bareWords = (text: string | undefined): string =>
@@ -122,12 +131,29 @@ export function namesF8(words: string, elsewhere = false): boolean {
   return false;
 }
 
-/** Does F8 decide for a control bound to it? Only when each of its texts is empty or F8's own name (namesF8). */
-export function f8Decides(...texts: (string | undefined)[]): boolean {
-  return texts.every((t) => {
-    const w = bareWords(t);
-    return !/[\p{L}\p{N}]/u.test(w) || namesF8(w, true);
-  });
+/** Bare words that are F2's own name: F8's, or "choose", "selection options", "item detail", "analyze session". */
+export function namesF2(words: string, elsewhere = false): boolean {
+  if (namesF8(words, elsewhere)) return true;
+  const w = words.split(/[\s/]+/).filter(Boolean);
+  return (PICKS.has(w[0] ?? "") || PICKS.has(w[w.length - 1] ?? "")) && !actsIn(words);
+}
+
+/**
+ * The id or name of a generated selection screen's element: the label of a parameter or a select-option,
+ * "%_S_KUNNR_%_APP_%-TEXT" (SAP GUI and Web GUI ids end with it, DIAG names are it).
+ */
+export const SELECTION_SCREEN_ID = /_%_APP_%-/;
+
+/**
+ * Does the key (2 or 8) decide for the control bound to it, or for itself where no control is? Only where each
+ * of its texts is empty or the key's own name (namesF8, namesF2, Execute known in more languages: SAP GUI and
+ * DIAG); with no words at all, F8 only on a selection screen (`selectionScreen`). Any other key: yes.
+ */
+export function ownKeyDecides(vkey: number, selectionScreen: boolean, ...texts: (string | undefined)[]): boolean {
+  if (vkey !== 2 && vkey !== 8) return true;
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (!words.length) return vkey === 2 || selectionScreen;
+  return words.every((w) => (vkey === 8 ? namesF8(w, true) : namesF2(w, true)));
 }
 
 /** Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. */

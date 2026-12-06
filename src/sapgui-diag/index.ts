@@ -31,7 +31,7 @@ import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { f8Decides, safeTexts } from "../core/safe-text.js";
+import { ownKeyDecides, SELECTION_SCREEN_ID, safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
@@ -271,6 +271,11 @@ function sentKey(s: DiagScreen, action: Action): number | undefined {
   }
 }
 
+/** A generated selection screen: its status is the standard one (RSSYSTDB) or it holds a parameter's or a select-option's label. */
+function selectionScreen(w: DiagWindow): boolean {
+  return w.guiStatusProgram.toUpperCase() === "RSSYSTDB" || w.elements.some((e) => SELECTION_SCREEN_ID.test(e.name ?? ""));
+}
+
 function keyOf(w: DiagWindow, n: number): DiagKey | undefined {
   return [...w.toolbar, ...w.keys].find((k) => k.vkey === n);
 }
@@ -339,10 +344,14 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     const outweighs = k ? safeTexts(lang, k.text, k.tooltip) : undefined;
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
     if (k && safeWord(lang, k.text, k.tooltip)) return { risk: "navigate", reason: named };
-    // F8 is the program's own key: it decides only where its words say no more than Execute (core/safe-text.ts
-    // f8Decides); "Process (F8)" is judged by its words.
-    if (SAFE_VKEYS.has(n) && (n !== 8 || f8Decides(k?.text, k?.tooltip))) return { risk: "navigate", reason: named };
+    // DIAG reads every key the screen's status has active: one not among them runs nothing (SAP says the function
+    // cannot be chosen). Only when the keys were read: without them, a missing key proves nothing.
+    if (!k && n === 8 && w.toolbar.length + w.keys.length > 0) return { risk: "navigate", reason: `${how}: F8 is not active on this screen` };
+    // F8 and F2 are the program's own keys: they decide only where the words say no more than their own names, and F8
+    // with no words only on a selection screen (core/safe-text.ts ownKeyDecides); "Process (F8)" is judged by its words.
+    if (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(w), k?.text, k?.tooltip)) return { risk: "navigate", reason: named };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
+    if (!clean(k?.text) && !clean(k?.tooltip)) return commit(`${named} has no words on this screen, so what it does is unknown`);
     return commit(`${named} is not known to be safe, so it is treated as a write`);
   };
   const assessButton = (e: DiagElement, how: string): Assessment => {

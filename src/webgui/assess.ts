@@ -27,7 +27,7 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
-import { namesF8 } from "../core/safe-text.js";
+import { namesF2, namesF8, SELECTION_SCREEN_ID } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -415,6 +415,11 @@ function isSelectionScreen(scene: Scene): boolean {
   return scene.dynpro === "1000" && main.controls.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]");
 }
 
+/** A generated selection screen, by its ids: the window holds a parameter's or a select-option's label (SELECTION_SCREEN_ID). */
+function selectionMarked(w: ViewWindow | undefined): boolean {
+  return !!w?.controls.some((c) => SELECTION_SCREEN_ID.test(c.id));
+}
+
 /**
  * Why Execute (F8) on this selection screen may write, or undefined when it
  * is a selection screen like any list's. Execute is counted safe because
@@ -580,13 +585,17 @@ const LEAVE_KEYS = new Set(["F3", "F12", "SHIFT_F3"]);
  * do not: it has none, or only the key's own name ("Execute (F8)", "Execute Report (F8)"). Otherwise its
  * words decide, and "Close Period (F8)" or "Print Overview" on btn[8] is judged by them. Words of a language
  * the tables do not cover cannot be read: there only Back, Exit and Cancel of the system toolbar or a menu
- * (`standard`: btn[3], btn[12], btn[15] of tbar[0], or a menu entry's key) are decided by their key.
+ * (`standard`: btn[3], btn[12], btn[15] of tbar[0], or a menu entry's key) are decided by their key. F8 with no
+ * words decides only on a selection screen (`selection`: selectionMarked).
  */
-function keyDecides(key: string, text: string, safe: string | undefined, ctx: AssessContext, standard: boolean): boolean {
+function keyDecides(key: string, text: string, safe: string | undefined, ctx: AssessContext, standard: boolean, selection: boolean): boolean {
   if (!SAFE_KEYS.has(key) || safe) return false;
   const words = bareText(text);
-  if (!/[\p{L}\p{N}]/u.test(words) || KEY_NAMES[key]?.includes(words)) return true;
+  // F8 with no words (an icon alone) is Execute only on a selection screen (core/safe-text.ts ownKeyDecides).
+  if (!/[\p{L}\p{N}]/u.test(words)) return key !== "F8" || selection;
+  if (KEY_NAMES[key]?.includes(words)) return true;
   if (key === "F8" && namesF8(words)) return true;
+  if (key === "F2" && namesF2(words)) return true;
   return !languageCovered(ctx.language) && standard && LEAVE_KEYS.has(key) && !actsIn(text);
 }
 const keyNameOf = (n: number): string | undefined => {
@@ -643,7 +652,8 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // The key the button is bound to, by its id (btn[8]) or its shortcut: it decides only where the words do not (keyDecides).
   const byId = key !== undefined && SAFE_VKEYS.has(key) ? keyNameOf(key) : undefined;
   const systemBar = !!control && /^wnd\[\d+\]\/tbar\[0\]\//.test(control.id);
-  if ((byId && keyDecides(byId, text, safe, ctx, systemBar)) || (sc && keyDecides(sc, text, safe, ctx, false))) return NAVIGATE;
+  const selection = !!control && selectionMarked(win);
+  if ((byId && keyDecides(byId, text, safe, ctx, systemBar, selection)) || (sc && keyDecides(sc, text, safe, ctx, false, selection))) return NAVIGATE;
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS:
   // VA0x's schedule lines and item conditions, ME2xN's item selection), in any mode.
   if (control && bodyButton(control) && itemViewButton(scene.program, sapName(control.id), text)) return navigate(`${named} moves to another view of the document`);
@@ -699,7 +709,7 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
   }
   const safe = safeText(ctx.language, entry.text);
   if (safe === true) return NAVIGATE;
-  if (key && keyDecides(key, entry.text, safe, ctx, true)) return NAVIGATE;
+  if (key && keyDecides(key, entry.text, safe, ctx, true, !!scene && selectionMarked(scene.windows.find((w) => w.number === 0)))) return NAVIGATE;
   // "Settings > Layout > Change...": an entry of a list's layout menu changes how the list looks (layoutMenu).
   const parents = menus.filter((m) => entry.sid.startsWith(`${m.sid}/`)).map((m) => m.text);
   if (layoutMenu(ctx.language, ...parents) && !actWord(entry.text)) return navigate(`menu entry ${quote(entry.text)} is in the layout menu`);
@@ -882,9 +892,11 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
     const a = assessMenu(entry, menus, ctx, scene);
     return a.risk === "commit" ? { ...a, reason: `${what} is the ${a.reason}` } : a;
   }
-  // F8 without a button or menu entry the view shows is still Execute on a selection screen (updateRun).
-  if (name === "F8" && top === 0) {
-    const writes = updateRun(scene, ctx);
+  // F8 without a button or menu entry the view shows is Execute only on a selection screen (selectionMarked), and a
+  // write there too where the report updates (updateRun). Elsewhere the program may bind anything to it unseen.
+  if (name === "F8") {
+    if (!selectionMarked(windows.find((w) => w.number === top))) return commit(`${what} has no button or menu entry on this screen, so what it does is unknown`);
+    const writes = top === 0 ? updateRun(scene, ctx) : undefined;
     if (writes) return commit(`${what}: ${writes}`);
   }
   if (SAFE_KEYS.has(name)) return NAVIGATE;
