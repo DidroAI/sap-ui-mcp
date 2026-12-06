@@ -14,6 +14,7 @@ import { exportSapTs, exportTest, TARGET_NAMES, toCalm } from "../src/record/exp
 import { tsString } from "../src/record/export/playwright.js";
 import { vbsString, vkeyNumber } from "../src/record/export/vbs.js";
 import { fill, FORMAT, inputsOf, parseTest, type SapTest, sameControl, serializeTest, slug, withVariable } from "../src/record/format.js";
+import { readReceipt } from "../src/record/receipts.js";
 import { hints, Recorder, recorderOptionsFromEnv, stepLine } from "../src/record/recorder.js";
 import { detour, junit, replay, replayAll, resultText, slowerNote, type StepResult } from "../src/record/replay.js";
 import { locate, parseScreen } from "../src/record/screen.js";
@@ -189,12 +190,12 @@ describe("a step's target", () => {
 
 // ---- recording through the MCP server ---------------------------------------
 
-async function setup(env: Record<string, string> = {}, sap = new FakeSap()) {
+async function setup(env: Record<string, string> = {}, sap = new FakeSap(), state?: string) {
   const dir = await mkdtemp(join(tmpdir(), "saprec-"));
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   record.now = () => new Date("2026-01-02T03:04:05Z");
   const policy = policyFromEnv({ SAP_WRITE: "off", ...env });
-  const { server } = createServer({ policy, surfaces: [sap], record, pollMs: 5 });
+  const { server } = createServer({ policy, surfaces: [sap], record, pollMs: 5, state });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -209,8 +210,8 @@ async function setup(env: Record<string, string> = {}, sap = new FakeSap()) {
 }
 
 /** Records "create an order, then display it" and returns the test. */
-async function recordCreateAndDisplay(env: Record<string, string> = { SAP_WRITE: "on" }) {
-  const s = await setup(env);
+async function recordCreateAndDisplay(env: Record<string, string> = { SAP_WRITE: "on" }, state?: string) {
+  const s = await setup(env, new FakeSap(), state);
   await s.rec("start", { name: "Create and display" });
   await s.act({ do: "okcode", value: "/nZA01" });
   await s.act({ do: "set", id: "ctxtZORD-KUNNR", value: "2200" });
@@ -1054,6 +1055,46 @@ describe("command line", () => {
       expect(lines.find((l) => l.action.id === "ctxtZORD-KUNNR")?.action.value).toBe("***");
       expect(text).not.toContain(typed);
     }
+  });
+
+  test("replay saves a receipt per recording in the state folder: a failure keeps the last pass; no state folder, no receipt", async () => {
+    const { test: t, sap, dir, policy } = await recordCreateAndDisplay();
+    const path = join(dir, "create-and-display.saptest.json");
+    const state = join(dir, "state");
+    expect(await replayCommand([path], [sap], policy, () => {})).toBe(0);
+    expect(await readdir(dir)).not.toContain("state");
+    expect(await replayCommand([path], [sap], policy, () => {}, undefined, state)).toBe(0);
+    const pass = await readReceipt(state, path);
+    expect(pass).toMatchObject({ name: "Create and display", latest: { status: "passed", system: "ABA/800", surface: "webgui", write: "on", steps: { passed: 9, total: 9 } } });
+    expect(pass?.lastPass?.at).toBe(pass?.latest.at as string);
+    // Only how the run ended: no typed value, no status bar text.
+    const [file] = await readdir(join(state, "replays"));
+    const raw = await readFile(join(state, "replays", file as string), "utf8");
+    expect(raw).not.toContain("2200");
+    expect(raw).not.toContain("saved");
+    if (process.platform !== "win32") expect((await lstat(join(state, "replays"))).mode & 0o077).toBe(0);
+    t.steps[7]!.expect![0]!.value = "nope";
+    await writeFile(path, JSON.stringify(t));
+    expect(await replayCommand([path], [sap], policy, () => {}, undefined, state)).toBe(1);
+    const fail = await readReceipt(state, path);
+    expect(fail).toMatchObject({ latest: { status: "failed", steps: { total: 9 } }, lastPass: pass?.lastPass });
+    expect(fail?.latest.steps.passed).toBeLessThan(9);
+  });
+
+  test("replay with writes off: the refused save is a failed receipt, with SAP_WRITE=off in it", async () => {
+    const { sap, dir } = await recordCreateAndDisplay();
+    const path = join(dir, "create-and-display.saptest.json");
+    const state = join(dir, "state");
+    expect(await replayCommand([path], [sap], policyFromEnv({ SAP_WRITE: "off" }), () => {}, undefined, state)).toBe(1);
+    expect(await readReceipt(state, path)).toMatchObject({ latest: { status: "failed", write: "off", steps: { passed: 4, total: 9 } } });
+    expect((await readReceipt(state, path))?.lastPass).toBeUndefined();
+  });
+
+  test("sap_replay saves the recording's receipt in the server's state folder", async () => {
+    const state = await mkdtemp(join(tmpdir(), "saprec-state-"));
+    const { call, dir } = await recordCreateAndDisplay({ SAP_WRITE: "on" }, state);
+    expect((await call("sap_replay", { name: "Create and display" })).error).toBe(false);
+    expect(await readReceipt(state, join(dir, "create-and-display.saptest.json"))).toMatchObject({ latest: { status: "passed", steps: { passed: 9, total: 9 } } });
   });
 
   test("export: writes the file next to the recording", async () => {

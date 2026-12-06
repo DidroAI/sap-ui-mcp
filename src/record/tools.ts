@@ -24,6 +24,7 @@ import { atomicWrite, exists, writeNew } from "./files.js";
 import { FILE_SUFFIX, inputsOf, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import { selectedHistory, type History } from "./history.js";
+import { receiptWriter } from "./receipts.js";
 import { repairSchema } from "./repair.js";
 import { replay, resultText } from "./replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "../structured.js";
@@ -78,7 +79,9 @@ const direct: Serial = (ref, _label, f) => f(ref);
 /** These ops only read the session. */
 const READS = { reads: true };
 
-export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false): void {
+/** `state`: the state folder where sap_replay writes each recording's receipt (receipts.ts); none: no receipts. */
+export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false, state?: string): void {
+  const receipt = receiptWriter(state, policy.write);
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
   /** The name of the last recording stopped in this server, for export and replay without a name. */
@@ -272,6 +275,7 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
           ledger?.hide(Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])));
           ledger?.hide(a.variables ?? {});
           const r = await replay(driver, policy, test, { ...(a.variables ? { variables: a.variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
+          await receipt(recorder.pathOf(name), r, test.steps.length);
           const needs = inputsOf(test);
           const failed = r.steps.find((s) => s.outcome === "fail");
           const said = `${resultText(r)}${r.aborted && needs.length ? `\nThe test takes: ${needs.join(", ")}.` : ""}${failed ? `\n\n${goOnText(failed.n)}` : ""}`;
