@@ -15,6 +15,9 @@ export const notOnScreen = (r: unknown): boolean => typeof r === "string" && / i
 /** "(scrolled to it: rows 40 to 59 of 300 are shown)" */
 export const scrolledNote = (sc: Scrolled): string => ` (scrolled to it: rows ${sc.first} to ${Math.min(sc.first + sc.visible, sc.total) - 1} of ${sc.total} are shown)`;
 
+/** This Web GUI gives no access to a control's scrollbar object: it moves only by its page areas ("next", "prev"). */
+export class NoScrollbar extends ActionError {}
+
 /** Moves a grid, table control, tree or list to a row and waits for the rows. */
 export async function scrollTo(session: WebGuiSession, sid: string, to: number | string): Promise<Scrolled | string> {
   let r: Scrolled | string = "";
@@ -22,7 +25,7 @@ export async function scrollTo(session: WebGuiSession, sid: string, to: number |
     r = await evalLs(session, scrollControl, { sid, to });
     if (typeof r !== "string" && !r.moved) {
       // No access to the scrollbar object in this Web GUI: its page areas still take a click.
-      if (to !== "next" && to !== "prev") throw new ActionError(`This Web GUI does not let the server move ${sid} to a row: scroll with "to":"next" or "prev".`);
+      if (to !== "next" && to !== "prev") throw new NoScrollbar(`This Web GUI does not let the server move ${sid} to a row: scroll with "to":"next" or "prev".`);
       await session.frame.locator(`[id="${r.bar}-${to === "next" ? "bar" : "spc"}"]`).click({ position: { x: 5, y: 5 }, timeout: 5000 });
     }
   }, 600);

@@ -302,6 +302,31 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect((await inPage<number[] | undefined>("window.scrolls")) ?? []).toEqual([]);
   });
 
+  test("a read under a warning in the status bar scrolls nothing, not even sideways for \"cols\": a scroll would confirm the warning", async () => {
+    await open();
+    await plantColumn();
+    await page.evaluate(() => {
+      const m = document.createElement("div");
+      m.id = "wnd[0]/sbar_msg";
+      m.setAttribute("lsdata", "{0:'Delivery\\x20date\\x20lies\\x20in\\x20the\\x20past',1:'WARNING'}");
+      m.textContent = "Delivery date lies in the past";
+      document.body.appendChild(m);
+    });
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
+    expect(got).toContain("not scrolled: the status bar shows a warning");
+    expect(await page.locator("#PLANT0").count()).toBe(0);
+    expect(await inPage<number[] | undefined>("window.scrolls")).toBeUndefined();
+  });
+
+  test("a read where the server cannot move the scrollbar answers with what is on show, and says how to scroll", async () => {
+    await open();
+    // A vertical bar with more rows than on show, and no scrollbar object to move.
+    await page.evaluate(() => document.getElementById("tbl1_vscroll")?.setAttribute("lsdata", "{0:1,1:5,3:2,6:'tbl1',10:6}"));
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 5 } });
+    expect(got).toContain("not scrolled: this Web GUI does not let the server move tblZTC_ITEMS to a row");
+    expect(got).toContain('"to":"next"');
+  });
+
   test("the rows of a dropdown button's menu are named by their scripting id, judged and pressed", async () => {
     await open();
     const mine = "wnd[0]/shellcont/shell/dbtnSELECT/mnu/menu5113NEW:POS_BY_USER_QUERY";
