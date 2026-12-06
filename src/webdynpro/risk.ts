@@ -23,7 +23,8 @@
  *   in it) agrees to nothing; Yes, OK, Continue and an emphasized button agree to what the
  *   popup asks: commit;
  * - FPM's own functions by their stable id: Go and search, expand and
- *   collapse all, help, settings, export, the wizard's Previous; its Next (also
+ *   collapse all, help, settings, export (their menus' entries by their text:
+ *   an export to a file reads), the wizard's Previous; its Next (also
  *   a "Next" by text by a roadmap) and the initial screen's Continue only where
  *   they do not finish or edit;
  * - an emphasized, accept or reject button: commit;
@@ -34,8 +35,8 @@
  *   word table covers: navigate.
  */
 import { actsIn, withoutShortcut } from "../core/safe-text.js";
-import type { Assessment, Risk } from "../core/types.js";
-import { commitWord, displayTitle, endsLogon, safeWord } from "../core/words.js";
+import { type Assessment, ActionError, type Risk } from "../core/types.js";
+import { commitBesides, commitWord, displayTitle, endsLogon, safeWord } from "../core/words.js";
 import { closesView } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
 
@@ -95,6 +96,8 @@ const NEXT_STEP = /^next_step_cp$/;
 const LEAVE_INITIAL = /^fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_\d+$/;
 /** Any button of an initial screen's footer (the TM cockpit's Continue, `..._initialscreen_aid_start_planning`): the page is an initial screen. */
 const INITIAL_FOOTER = /^fpm_ca_footer_toolbar_init(?:ialscreen)?_/;
+/** An app's own button of an initial screen's footer, not FPM's Continue: which of them Enter runs is not known. */
+const APP_INITIAL = /^fpm_ca_footer_toolbar_init(?:ialscreen)?_(?!fpm_leave_initial_screen_\d+$)/;
 /** FPM's search buttons: a search area with one of its own searches on Enter. */
 export const SEARCH_BUTTON = /^(?:fiori_go|btn_fpm_search|tb_header_fpm_search_\w*_exposed_btn_fpm_search_[0-9a-f]+)$/;
 
@@ -114,6 +117,9 @@ const PLANNING = words(
     "frachtführerauswahl|optimier\\p{L}*|terminier\\p{L}*|planung|planen|fixier\\p{L}*|\\p{L}*zuordn\\p{L}*|berechn\\p{L}*|ausschreib\\p{L}*|abrechn\\p{L}*|aufteilen|zusammenführen",
   ].join("|"),
 );
+/** FPM's export menu of a list, and its entries that export the list to a file: by their text, not by the menu's id. */
+const EXPORT_MENU = /^btnc_fpm_export_new$/;
+const EXPORT_ENTRY = words("export|exportieren|exporter|exportar|spreadsheet|excel|tabellenkalkulation|pdf|csv");
 /** "Yes", in the languages of the word table: it agrees to what a popup asks. */
 const YES = /^(yes|ja|oui|sí|si)$/i;
 /** A text that is a value, not a word: a document number, a key ("6100000050", "4500001234/10"). */
@@ -159,8 +165,10 @@ const nextByText = (p: WdaPress) => meaning(p) === "next or previous" && !PREVIO
 const INPUT_KINDS = new Set(["field", "dropdown", "checkbox", "radio", "table", "tree"]);
 const holdsInput = (w: WdaWindow) => w.controls.some((c) => INPUT_KINDS.has(c.kind) && !c.states.includes("read-only"));
 
-/** The main window is an initial screen (OVP, OIF): it has the button that leaves it, Continue. */
-const onInitialScreen = (page: WdaPage) => !!page.windows[0]?.controls.some((c) => c.kind === "button" && (LEAVE_INITIAL.test(sidTail(c.sid)) || INITIAL_FOOTER.test(sidTail(c.sid))));
+/** The main window has a button whose id's last segment matches. */
+const mainHas = (page: WdaPage, re: RegExp) => !!page.windows[0]?.controls.some((c) => c.kind === "button" && re.test(sidTail(c.sid)));
+/** The main window is an initial screen (OVP, OIF): it has the button that leaves it (Continue), or an app's own footer button of one. */
+const onInitialScreen = (page: WdaPage) => mainHas(page, LEAVE_INITIAL) || mainHas(page, INITIAL_FOOTER);
 
 /**
  * An initial screen that is not for display ("Change Freight Order", no title): what leaves it may open the object
@@ -168,8 +176,12 @@ const onInitialScreen = (page: WdaPage) => !!page.windows[0]?.controls.some((c) 
  */
 export const initialScreenNotForDisplay = (page: WdaPage, ctx: WdaContext) => onInitialScreen(page) && !displayTitle(ctx.language, ctx.title);
 
-/** An initial screen of a display app (OVP, OIF): Continue, and Enter in its fields, open the object for display. */
-export const initialScreenForDisplay = (page: WdaPage, ctx: WdaContext) => onInitialScreen(page) && page.windows.length === 1 && displayTitle(ctx.language, ctx.title);
+/**
+ * An initial screen of a display app (OVP, OIF): Continue, and Enter in its fields, open the object for display. Only
+ * with FPM's own Continue: an app's own initial-screen action (the TM cockpit's Start Planning) is what Enter runs.
+ */
+export const initialScreenForDisplay = (page: WdaPage, ctx: WdaContext) =>
+  mainHas(page, LEAVE_INITIAL) && !mainHas(page, APP_INITIAL) && page.windows.length === 1 && displayTitle(ctx.language, ctx.title);
 
 const DIALOG_HINT = "if you only want it gone, press its Cancel or No, or key Escape";
 
@@ -181,12 +193,14 @@ export const RULES: WdaRule[] = [
   { name: "opens the object for editing", risk: "commit", when: (p) => EDIT.test(plain(p.text)) },
   { name: "function of transport planning or charges", risk: "commit", when: (p) => PLANNING.test(plain(p.text)) },
   { name: "names a function that acts", risk: "commit", when: (p) => !!actsIn(plain(p.text)) },
+  { name: "exports the list to a file", risk: "read", when: (p) => !!p.entry && EXPORT_MENU.test(tail(p)) && EXPORT_ENTRY.test(plain(p.text)) },
   { name: "finalising button of the page's footer", risk: "commit", when: (p) => !p.entry && FOOTER_MAIN.test(tail(p)) && !declines(p) },
   { name: "activation function of the app", risk: "commit", when: (p) => !p.entry && ACTIVATION.test(tail(p)) },
   { name: "declines the popup", risk: "navigate", when: (p) => popup(p) && declines(p) },
   { name: "value help", risk: "read", when: (p) => isValueHelp(p.win) },
-  { name: "FPM function that only reads (id)", risk: "read", when: (p) => READ_IDS.test(tail(p)) },
-  { name: "FPM function that only moves or shows (id)", risk: "navigate", when: (p) => NAVIGATE_IDS.test(tail(p)) },
+  // The id says what opening its menu does, not what the menu's entries do: an entry is judged by its text.
+  { name: "FPM function that only reads (id)", risk: "read", when: (p) => !p.entry && READ_IDS.test(tail(p)) },
+  { name: "FPM function that only moves or shows (id)", risk: "navigate", when: (p) => !p.entry && NAVIGATE_IDS.test(tail(p)) },
   { name: "the wizard's step into its last step, where FPM saves", risk: "commit", when: (p) => !p.entry && (NEXT_STEP.test(tail(p)) || nextByText(p)) && finishes(p) },
   { name: "the wizard's next step (id)", risk: "navigate", when: (p) => !p.entry && NEXT_STEP.test(tail(p)) },
   {
@@ -212,17 +226,24 @@ function firstRule(p: WdaPress): { rule: string; risk: Risk; reason: string } {
 
 /**
  * A press of a button or link, or (with `entry`) of an entry of its menu: the entry by its text, and the menu's own
- * text when that writes or acts ("Schedule" > "Display Schedule"). Log Off ends the logon (its own rule in the guard).
+ * text when that writes or acts ("Schedule" > "Display Schedule"). Log Off ends the logon (its own rule in the guard); one that also writes ("Save and Log Off") is refused.
  */
 export function assessPress(c: WdaControl, win: WdaWindow, page: WdaPage, ctx: WdaContext, entry?: string): Assessment & { rule: string } {
   const p: WdaPress = { c, win, page, text: entry ?? c.label, ctx, ...(entry !== undefined ? { entry: true } : {}) };
-  if (endsLogon(plain(p.text))) return { risk: "commit", reason: `${label(p)}: ends the logon`, closes: true, rule: "ends the logon" };
+  if (endsLogon(plain(p.text))) {
+    // Log Off runs under its own rule (SAP_ALLOW_LOGOFF), whatever SAP_WRITE says: never one that also writes.
+    const writes = commitBesides(["log off"], plain(p.text), ...(entry !== undefined ? [plain(c.label)] : []));
+    if (writes)
+      throw new ActionError(`Nothing was done: ${label(p)} would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Save on its own first (if writes are allowed), then log off.`);
+    return { risk: "commit", reason: `${label(p)}: ends the logon`, closes: true, rule: "ends the logon" };
+  }
   if (entry !== undefined) {
     const parent = firstRule({ ...p, text: c.label, entry: false });
     if (parent.risk === "commit" && WORD_RULES.has(parent.rule)) return { ...parent, reason: `${parent.reason} (the menu of "${entry}")` };
-    // An entry that names only its object ("Check" > "Capacity"): read with its menu's text, "Check Capacity".
+    // An entry that names only its object ("Check" > "Capacity"): read with its menu's text, "Check Capacity". Not under
+    // FPM's own menus (Help, Settings, Export): their names are no verb for an entry's object.
     const own = firstRule(p);
-    if (own.rule !== "default" || !c.label) return own;
+    if (own.rule !== "default" || !c.label || READ_IDS.test(sidTail(c.sid)) || NAVIGATE_IDS.test(sidTail(c.sid))) return own;
     const both = firstRule({ ...p, text: `${c.label} ${entry}` });
     return both.risk === "commit" ? own : { ...both, reason: `menu entry "${c.label} > ${entry}": ${both.rule}` };
   }

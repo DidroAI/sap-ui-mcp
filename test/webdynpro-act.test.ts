@@ -10,6 +10,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, t
 import { chromium, type Browser, type Page } from "playwright-core";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
+import { sinceJudged } from "../src/batch.js";
+import { stillWorking } from "../src/record/screen.js";
 import { ActionError } from "../src/core/types.js";
 import { afterFirst, clickFailed } from "../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.js";
@@ -52,6 +54,11 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
         // A round trip: SAP answers after a while.
         if (path === "/wd-post") {
           await Bun.sleep(150);
+          return new Response("ok");
+        }
+        // A request that takes a while: Web Dynpro still working on a step.
+        if (path === "/wd-slow") {
+          await Bun.sleep(1500);
           return new Response("ok");
         }
         return new Response(pages[path] ?? "<!doctype html><title>Not SAP</title>", { headers: { "content-type": "text/html" } });
@@ -241,6 +248,19 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       await expect(act({ do: "select", id: "stops", row: 30 })).rejects.toThrow("stops: the table has 30 rows (0 to 29).");
     });
 
+    test("a click that fails after select scrolled the table says the table moved, not that nothing was sent", async () => {
+      // Something covers the table once it is at row 20: the click on the row cannot land.
+      await page.evaluate(() => {
+        const t = document.getElementById("WD90") as HTMLElement;
+        new MutationObserver(() => {
+          if (t.dataset.first === "20" && !document.getElementById("cover")) document.body.insertAdjacentHTML("beforeend", '<div id="cover" style="position:fixed;inset:0;z-index:9999"></div>');
+        }).observe(t, { attributes: true, attributeFilter: ["data-first"] });
+      });
+      // Awaited before expect: a long action under expect().rejects starves the event loop in bun.
+      const said = await act({ do: "select", id: "stops", row: 20 }).then(() => "", (e: Error) => e.message);
+      expect(said).toBe("stops was scrolled to row 20, but then: The click did not reach the control: a popup or a menu covers it. Look again, and close what is on top first.");
+    }, 60_000);
+
     test("sap_look with rows reads the rows asked for", async () => {
       const r = await webdynproLookInFrame(page.mainFrame(), { id: "stops", rows: { from: 27, to: 40 } });
       expect(r?.split("\n")).toEqual(['stops  table  "Stops"  rows 30 (visible 5); columns: Stop', "  row 27: Stop 27", "  row 28: Stop 28", "  row 29: Stop 29"]);
@@ -261,6 +281,14 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_31", button: "Display Freight Unit" })).toBe('press "Follow Up" > "Display Freight Unit"; idle');
       // The main part was never clicked.
       expect((await events()).map((e) => e.dom)).toEqual(["WD72-sec", "WD74"]);
+    });
+
+    test('an empty "button" is a plain press of the split button, judged and run as one', async () => {
+      const raw = { do: "press", id: "fpm_ca_toolbar_element_id_31", button: "" };
+      const a = await assess(raw);
+      expect([a.risk, decide(off, normalizeAction(raw), a).run]).toEqual(["commit", false]);
+      expect(await act(raw)).toBe('press "Follow Up"; idle');
+      expect((await events()).map((e) => e.dom)).toEqual(["WD72"]);
     });
 
     test("Space on a button the screen does not read (in a cell, a split button's root) is unknown, not the list's or the tabs'", async () => {
@@ -288,6 +316,42 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       // The judge's resolved id for a place id is the place id itself.
       expect((await assess({ do: "press", id: "popup1/btn[2]" })).resolved).toBeUndefined();
       expect(decide(off, normalizeAction({ do: "press", id: "popup1/btn[0]" }), await assess({ do: "press", id: "popup1/btn[0]" })).run).toBe(false);
+    });
+
+    test("a place id judged as one control is not acted on when another has come to its place", async () => {
+      expect((await assess({ do: "press", id: "popup1/btn[2]" })).risk).toBe("navigate");
+      // The popup is drawn again before the act: its third button is now a Yes.
+      await page.evaluate(() => {
+        const b = document.getElementById("WD13") as HTMLElement;
+        b.setAttribute("lsdata", '{"0":"Yes","2":"ACCEPT"}');
+        b.textContent = "Yes";
+      });
+      await expect(act({ do: "press", id: "popup1/btn[2]" })).rejects.toThrow('popup1/btn[2]: the screen changed under it (it was button "Cancel" when judged and is button "Yes" now), so nothing was done. Look again.');
+      expect(await events()).toEqual([]);
+      // Judged again, it is what it is now.
+      expect((await assess({ do: "press", id: "popup1/btn[2]" })).risk).toBe("commit");
+    });
+
+    test("while Web Dynpro works on a step, the view says so: nothing is judged or run on it", async () => {
+      const look = async () => (await webdynproLookInFrame(page.mainFrame())) ?? "";
+      const idle = await look();
+      expect(stillWorking(idle)).toBe(false);
+      // Its busy indicator on show.
+      await page.evaluate(() => {
+        (document.getElementById("ur-loading") as HTMLElement).style.display = "block";
+      });
+      const busy = await look();
+      expect(busy.split("\n").at(-1)).toBe("NOTE SAP is still working on a step: this screen is from before it and will change. Look again in a moment, and act when the step has ended.");
+      expect(stillWorking(busy)).toBe(true);
+      expect(sinceJudged(idle, busy)?.why).toBe("busy");
+      // A request of the frame in flight, without the indicator.
+      await page.evaluate(() => {
+        (document.getElementById("ur-loading") as HTMLElement).style.display = "none";
+        void fetch("/wd-slow");
+      });
+      expect(stillWorking(await look())).toBe(true);
+      await Bun.sleep(1800);
+      expect(stillWorking(await look())).toBe(false);
     });
   });
 });

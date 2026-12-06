@@ -199,7 +199,7 @@ describe("Web Dynpro guard: menus", () => {
     expect(judge(ovp, { do: "press", id: followUp.sid, button: "Create Service Order" }).risk).toBe("commit");
     expect(judge(ovp, { do: "press", id: followUp.sid, button: "Consistency" }).risk).toBe("commit");
     expect(judge(ovp, { do: "press", id: schedule.sid, button: "Display Schedule" })).toMatchObject({ risk: "commit", reason: expect.stringContaining('the menu of "Display Schedule"') });
-    expect(judge(ovp, { do: "press", id: help.sid, button: "Technical Help" }).risk).toBe("read");
+    expect(judge(ovp, { do: "press", id: help.sid, button: "Technical Help" }).risk).toBe("navigate");
     // An entry that names only its object is read with its menu's text: "Check Capacity".
     expect(judge(ovp, { do: "press", id: check.sid, button: "Capacity" })).toMatchObject({ risk: "navigate", reason: 'menu entry "Check > Capacity": text says it does not write' });
     expect(judge(ovp, { do: "press", id: followUp.sid, button: "House Bill of Lading" }).risk).toBe("commit");
@@ -557,5 +557,83 @@ describe("Web Dynpro guard: under writes off nothing that may write runs", () =>
       if (run) ran.push(c.label);
     }
     expect(ran.sort()).toEqual(["6100000050", "Cancel", "Check", "Export", "Expand All", "Find", "Follow Up", "Help", "Refresh", "Search", "Settings"].sort());
+  });
+});
+
+describe("Web Dynpro guard: review of the judge (empty entries, Save and Log Off, search areas, menus of FPM ids)", () => {
+  const offLogoff = policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_LOGOFF: "on" });
+  const ctxOf = (title: string, focus: string[] = []): WdaJudgeContext => ({ language: "EN", title, focus, focusPress: false });
+
+  test('an empty "button" names no entry: the press is judged as the plain press the act runs', () => {
+    for (const b of ["", "  "]) expect("button" in normalizeAction({ do: "press", id: "x", button: b })).toBe(false);
+    expect(normalizeAction({ do: "press", id: "x", button: "Display" }).button).toBe("Display");
+    // A split button that is emphasized, and one in the page's footer: their main part runs their own action.
+    const split = btn(`${HEAD}.fpm_ca_toolbar_element_id_31`, "Display", "menu", "split", "emphasized");
+    const preview = btn(`${FOOT}.fpm_ca_footer_toolbar_main_element_id_9`, "Show Preview", "menu", "split");
+    const p = pageOf(win("main", "", split, preview));
+    for (const c of [split, preview])
+      for (const b of ["", " "]) {
+        const raw = { do: "press", id: c.sid, button: b };
+        expect([c.label, judge(p, raw).risk, runsOff(p, raw)]).toEqual([c.label, "commit", false]);
+      }
+  });
+
+  test("Save and Log Off is refused, also with log off allowed: writing and logging off run as separate steps", () => {
+    const both = ctl("link", "ztest_order.main:v_main.lnk_save_logoff", "Save and Log Off");
+    const p = pageOf(win("main", "", both, logOff));
+    expect(() => judge(p, { do: "press", id: both.sid })).toThrow(/would save and log off at once/);
+    const de = ctl("button", "ztest_order.main:v_main.btn_sichern_abmelden", "Sichern und Abmelden", ["Ctrl+Q"]);
+    const pd = pageOf(win("main", "", de));
+    expect(() => assessWda(normalizeAction({ do: "press", id: de.sid }), pd, { language: "DE" })).toThrow(ActionError);
+    // Its hotkey, and Enter on it, too.
+    expect(() => assessWda(normalizeAction({ do: "key", key: "Ctrl+Q" }), pd, { language: "DE" })).toThrow(ActionError);
+    expect(() => judge(p, { do: "key", key: "Enter" }, { ...EN, focus: [both.dom], focusPress: true })).toThrow(ActionError);
+    // A menu entry Log Off under a menu that saves.
+    const menu = btn(`${HEAD}.fpm_ca_toolbar_element_id_50`, "Save", "menu");
+    expect(() => judge(pageOf(win("main", "", menu)), { do: "press", id: menu.sid, button: "Log Off" })).toThrow(ActionError);
+    // Log Off alone still ends the logon, on its own rule.
+    const a = judge(p, { do: "press", id: logOff.sid });
+    expect(decide(offLogoff, normalizeAction({ do: "press", id: logOff.sid }), a).run).toBe(true);
+  });
+
+  test("a search area is its view: another area's Go does not make Enter here a search", () => {
+    // The TM cockpit's selection (no Go) with a second select-options area that has one: the same component name.
+    const SEL = "wd_select_options_20./scmtms/pln.fpm_search_uibb_/scmtms/wdcc_pln_sel_criteria_si_00_.sel_opts:v_select_options";
+    const OTHER = "wd_select_options_20./ztm/pln.fpm_search_uibb_/ztm/wdcc_other_search_00_.sel_opts:v_select_options";
+    const low = ctl("field", `${SEL}.inp_low_gr1_1.1`, "Source Location", ["edit"]);
+    const start = btn(`${FOOT}.fpm_ca_footer_toolbar_initialscreen_aid_start_planning`, "Continue", "emphasized");
+    const otherField = ctl("field", `${OTHER}.inp_low_gr1_1.1`, "Order", ["edit"]);
+    const otherGo = btn(`${OTHER}.fiori_go`, "Go");
+    const p = pageOf(win("main", "", low, start, otherField, otherGo));
+    expect(judge(p, { do: "key", key: "Enter" }, ctxOf("Transportation Cockpit", [low.dom])).risk).toBe("commit");
+    expect(runsOff(p, { do: "key", key: "Enter" }, ctxOf("Transportation Cockpit", [low.dom]))).toBe(false);
+    // In the area with its own Go, Enter searches.
+    expect(judge(p, { do: "key", key: "Enter" }, ctxOf("Transportation Cockpit", [otherField.dom])).risk).toBe("read");
+  });
+
+  test("an entry of FPM's Help or Settings menu is judged by its text: unknown commits", () => {
+    for (const [c, entry] of [
+      [help, "Frobnicate"],
+      [perso, "Adapt Configuration"],
+    ] as const) {
+      const raw = { do: "press", id: c.sid, button: entry };
+      expect([entry, judge(ovp, raw).risk, runsOff(ovp, raw)]).toEqual([entry, "commit", false]);
+    }
+    // Opening the menu itself only reads or moves.
+    expect(runsOff(ovp, { do: "press", id: help.sid })).toBe(true);
+    expect(runsOff(ovp, { do: "press", id: perso.sid })).toBe(true);
+  });
+
+  test("Enter on a display-titled initial screen opens for display only with FPM's Continue, not an app's own action", () => {
+    const num = ctl("field", `${FORM}.fgl2_init_order.1`, "Order", ["edit"]);
+    const start = btn(`${FOOT}.fpm_ca_footer_toolbar_initialscreen_aid_start_planning`, "Start", "emphasized");
+    const cont = btn(`${FOOT}.fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_1`, "Continue");
+    const ctx = ctxOf("Display Planning Workbench", [num.dom]);
+    expect(judge(pageOf(win("main", "", num, start)), { do: "press", id: start.sid }, ctx).risk).toBe("commit");
+    expect(judge(pageOf(win("main", "", num, start)), { do: "key", key: "Enter" }, ctx).risk).toBe("commit");
+    expect(runsOff(pageOf(win("main", "", num, start)), { do: "key", key: "Enter" }, ctx)).toBe(false);
+    // With both, which one Enter runs is not known.
+    expect(judge(pageOf(win("main", "", num, cont, start)), { do: "key", key: "Enter" }, ctx).risk).toBe("commit");
+    expect(judge(pageOf(win("main", "", num, cont)), { do: "key", key: "Enter" }, ctx).risk).toBe("navigate");
   });
 });

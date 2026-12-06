@@ -167,7 +167,8 @@ export function normalizeAction(input: unknown): NormalizedAction {
     else throw new ActionError(`"${k}" must be a string, a number or a boolean.`);
   }
   for (const k of ["id", "node", "how", "col", "button"]) {
-    if (out[k] === null) delete out[k];
+    // An empty "button" names no entry: dropped, so every surface reads the action as the plain press its act runs.
+    if (out[k] === null || (k === "button" && typeof out[k] === "string" && !out[k].trim())) delete out[k];
     else if (out[k] !== undefined && typeof out[k] !== "string") {
       // A tree node key or a column may arrive as a number: SAP's are text.
       if (typeof out[k] === "number" && (k === "node" || k === "col" || k === "button")) out[k] = String(out[k]);

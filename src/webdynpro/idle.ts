@@ -79,16 +79,27 @@ function inflight(t: Traffic, frame: Frame): number {
   return n;
 }
 
+/** Has the frame (or a frame inside it) a request in flight? Counted from the page's first use (watchWda). */
+export function wdaInFlight(frame: Frame): boolean {
+  try {
+    return inflight(watchWda(frame.page()), frame) > 0;
+  } catch {
+    // A frame without a page that reports its requests: its busy indicator alone tells.
+    return false;
+  }
+}
+
+/** Runs in the page: is Web Dynpro's busy indicator (`#ur-loading`) on show? */
+export function loadingShown(): boolean {
+  const e = document.getElementById("ur-loading");
+  if (!e) return false;
+  const s = getComputedStyle(e);
+  return s.display !== "none" && s.visibility !== "hidden";
+}
+
 /** Is Web Dynpro's busy indicator on show? False when the frame does not answer (it is being replaced). */
 async function busy(frame: Frame): Promise<boolean> {
-  return frame
-    .evaluate(() => {
-      const e = document.getElementById("ur-loading");
-      if (!e) return false;
-      const s = getComputedStyle(e);
-      return s.display !== "none" && s.visibility !== "hidden";
-    })
-    .catch(() => false);
+  return frame.evaluate(loadingShown).catch(() => false);
 }
 
 /** A mark to wait from: what the frame had started before the action. */

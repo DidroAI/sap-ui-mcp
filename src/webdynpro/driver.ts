@@ -19,7 +19,7 @@ import { type Action, ActionError, type Assessment, type Driver, type LookOption
 import { LOGON_REFUSAL } from "../core/words.js";
 import { cookieIdentity } from "../webgui/screen.js";
 import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
-import { wdaIdle, wdaMark } from "./idle.js";
+import { loadingShown, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
 import { WDA_NAME } from "../core/action.js";
 import { assessWda, OPEN_HELP_WDA } from "./assess.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
@@ -35,10 +35,10 @@ const FACTS_TIMEOUT_MS = 3000;
 const READ_TIMEOUT_MS = 10_000;
 
 /** What the frame says about itself and its screen, in one round trip; undefined parts when it does not answer in time. */
-export async function wdaRead(frame: Frame): Promise<{ facts?: WdaFacts; page?: WdaPage }> {
-  const expr = `(() => { const facts = (${extractWdaFacts})(); let page; try { page = facts.logon ? undefined : (${extractWda})(${JSON.stringify({ rows: ROW_CAP })}); } catch (e) { page = undefined; } return { facts, page }; })()`;
+export async function wdaRead(frame: Frame): Promise<{ facts?: WdaFacts; page?: WdaPage; loading?: boolean }> {
+  const expr = `(() => { const facts = (${extractWdaFacts})(); let page; try { page = facts.logon ? undefined : (${extractWda})(${JSON.stringify({ rows: ROW_CAP })}); } catch (e) { page = undefined; } let loading = false; try { loading = (${loadingShown})(); } catch (e) {} return { facts, page, loading }; })()`;
   return within(
-    Promise.resolve().then(() => frame.evaluate(expr) as Promise<{ facts?: WdaFacts; page?: WdaPage }>),
+    Promise.resolve().then(() => frame.evaluate(expr) as Promise<{ facts?: WdaFacts; page?: WdaPage; loading?: boolean }>),
     READ_TIMEOUT_MS,
     {},
   ).catch(() => ({}));
@@ -88,7 +88,7 @@ async function readPage(frame: Frame): Promise<WdaPage> {
  * `options.id`, that control alone, with all its rows and entries; with `rows` too, those rows, scrolled to.
  */
 export async function webdynproLookInFrame(frame: Frame, options: Partial<LookOptions> = {}): Promise<string | null> {
-  const { facts: f, page } = await wdaRead(frame);
+  const { facts: f, page, loading } = await wdaRead(frame);
   if (!f || (!f.wda && !f.logon && !isWebdynproUrl(frame.url()))) return null;
   if (f.logon && options.id) throw new ActionError(LOGON_REFUSAL);
   if (options.id) {
@@ -97,7 +97,9 @@ export async function webdynproLookInFrame(frame: Frame, options: Partial<LookOp
     return wdaControlView(page, options.id);
   }
   const id = await systemOf(frame, f);
-  return wdaView(f, page, { compact: options.compact ?? true, system: id.system ? `${id.system}${id.client ? ` (${id.client})` : ""}` : "" });
+  // While Web Dynpro works on a step the screen is from before it: the view says so, and the guard waits or refuses.
+  const busy = !f.logon && (!!loading || wdaInFlight(frame));
+  return wdaView(f, page, { compact: options.compact ?? true, system: id.system ? `${id.system}${id.client ? ` (${id.client})` : ""}` : "", busy });
 }
 
 /** The most scrolls one read of rows makes. */
@@ -154,6 +156,35 @@ export async function webdynproHas(frame: Frame, id: string): Promise<boolean> {
   }
 }
 
+/** What the judge read under a place id ("popup1/btn[0]"): a control without a stable id is found again by its place only. */
+export interface JudgedPlace {
+  kind: string;
+  label: string;
+  window: string;
+}
+/** The place ids judged last on each frame, with what they named: the act checks it acts on that control. */
+const judgedPlaces = new WeakMap<Frame, Map<string, JudgedPlace>>();
+
+/** Why the control a place id names now is not the one judged under it; undefined when it is. Pure. */
+export function placeChanged(judged: JudgedPlace, now: JudgedPlace): string | undefined {
+  if (judged.kind === now.kind && judged.label === now.label && judged.window === now.window) return undefined;
+  return `it was ${judged.kind} "${judged.label}" when judged and is ${now.kind} "${now.label}" now`;
+}
+
+/** Remembers what a place id named when judged (a control with a stable id is found by it, and needs nothing). */
+function rememberPlace(frame: Frame, page: WdaPage | undefined, action: Action): void {
+  const known = judgedPlaces.get(frame) ?? new Map<string, JudgedPlace>();
+  judgedPlaces.set(frame, known);
+  if (!page || typeof action.id !== "string") return;
+  try {
+    const { c, id, window } = wdaFind(page, action.id);
+    if (c.sid) known.delete(id);
+    else known.set(id.toLowerCase(), { kind: c.kind, label: c.label, window });
+  } catch {
+    // The judge said why already.
+  }
+}
+
 /**
  * Classifies an action on a Web Dynpro frame: read, navigate or commit. Refuses on a logon page. An action on a
  * control finds it first (an ActionError when the id names none or several) and gives its whole stable id, or its
@@ -173,7 +204,9 @@ export async function webdynproAssessInFrame(frame: Frame, action: Action): Prom
     return assessWda(action, page, { ...ctx, focus, focusPress: f?.press === false ? false : undefined });
   }
   if (action.id && !page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
-  return assessWda(action, page, ctx);
+  const a = assessWda(action, page, ctx);
+  rememberPlace(frame, page, action);
+  return a;
 }
 
 /** How long an app opened in the tab may take to show its first screen. */
@@ -227,7 +260,15 @@ export async function webdynproActInFrame(frame: Frame, action: Action): Promise
   if (["okcode", "grid", "toolbar", "focus"].includes(action.do))
     throw new ActionError(`"${action.do}" does not work in a Web Dynpro app. Use press, set, select, check, combo, f4, tree, scroll or key, with ids from sap_look.`);
   if (!action.id) throw new ActionError(`"${action.do}" needs the id of a control from sap_look.`);
-  return wdaActOn(frame, await readPage(frame), action);
+  const page = await readPage(frame);
+  // A place id names whatever is at that place now: the act runs only if that is still the control judged.
+  const judged = judgedPlaces.get(frame)?.get(String(action.id).trim().toLowerCase());
+  if (judged) {
+    const { c, id, window } = wdaFind(page, String(action.id));
+    const changed = placeChanged(judged, { kind: c.kind, label: c.label, window });
+    if (changed) throw new ActionError(`${id}: the screen changed under it (${changed}), so nothing was done. Look again.`);
+  }
+  return wdaActOn(frame, page, action);
 }
 
 /** The session line of a Web Dynpro tab. */

@@ -21,7 +21,7 @@ import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
-import { hotkeyPress } from "./assess.js";
+import { hotkeyPress, menuEntry } from "./assess.js";
 import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
 import { wdaIdle, wdaMark } from "./idle.js";
 import type { WdaControl, WdaPage } from "./page.js";
@@ -129,7 +129,8 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
     case "dblclick": {
       if (c.kind === "button" || c.kind === "link") {
         if (verb === "select") break;
-        if (action.button) return pressMenu(frame, t, action.button);
+        const entry = menuEntry(action);
+        if (entry !== undefined) return pressMenu(frame, t, entry);
         // One click, also for dblclick: the judge rated one press (a second could go a step further).
         await markPart(frame, t, "self");
         return `press ${quote(c.label)}; ${await click(frame)}`;
@@ -198,7 +199,7 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       const m = await markRow(frame, t, "expander", row);
       if (m.open === null) return `tree ${id} row ${row}: a leaf, nothing to ${how}`;
       if (m.open === (how === "expand")) return `tree ${id} row ${row}: already ${how === "expand" ? "open" : "closed"}`;
-      return `tree ${how} ${id} row ${row}; ${await click(frame)}`;
+      return `tree ${how} ${id} row ${row}; ${await clickRow(frame, m)}`;
     }
     case "scroll":
       if (isTable) return scroll(frame, t, action.to ?? (row !== undefined ? row : "next"));
@@ -272,20 +273,26 @@ async function pressMenu(frame: Frame, t: WdaTarget, entry: string): Promise<str
  * Marks a row's part, scrolled to first when the table holds it but does not show it (the agent read it further down,
  * or the table moved): a scroll only reads, and the row is the one the action names.
  */
-async function markRow(frame: Frame, t: WdaTarget, part: "row" | "expander", row: number): Promise<Marked> {
+async function markRow(frame: Frame, t: WdaTarget, part: "row" | "expander", row: number): Promise<Marked & { scrolled?: string }> {
   try {
     return await markPart(frame, t, part, { row });
   } catch (e) {
     if (!(e instanceof ActionError) || !/ is not on show \(rows /.test(e.message)) throw e;
     await scroll(frame, t, row);
-    return markPart(frame, t, part, { row });
+    // The wheel turns sent round trips and moved the table: a failure after them does not say "nothing was sent".
+    return { ...(await afterFirst(scrolledTo(t, row), () => markPart(frame, t, part, { row }))), scrolled: scrolledTo(t, row) };
   }
 }
+
+const scrolledTo = (t: WdaTarget, row: number) => `${t.id} was scrolled to row ${row}`;
+
+/** The click on a row's part, after markRow: said with its scroll when there was one. */
+const clickRow = (frame: Frame, m: { scrolled?: string }): Promise<string> => (m.scrolled ? afterFirst(m.scrolled, () => click(frame)) : click(frame));
 
 async function selectRow(frame: Frame, t: WdaTarget, row: number): Promise<string> {
   const m = await markRow(frame, t, "row", row);
   if (m.selected) return `select ${t.id} row ${row}: already selected`;
-  return `select ${t.id} row ${row}; ${await click(frame)}`;
+  return `select ${t.id} row ${row}; ${await clickRow(frame, m)}`;
 }
 
 /**

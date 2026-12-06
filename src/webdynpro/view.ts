@@ -42,7 +42,15 @@ export interface WdaViewOptions {
   maxChars?: number;
   /** "S4H (300)". */
   system?: string;
+  /** Web Dynpro is still working on a step (its busy indicator, or a request of the frame in flight). */
+  busy?: boolean;
 }
+
+/**
+ * The last line of a view read while Web Dynpro is still working on a step: the screen will change. The guard reads
+ * it (record/screen.ts `stillWorking`): nothing is judged or run on such a screen.
+ */
+export const WDA_BUSY = "NOTE SAP is still working on a step: this screen is from before it and will change. Look again in a moment, and act when the step has ended.";
 
 const quote = (s: string) => `"${s.replace(/"/g, "'")}"`;
 
@@ -185,7 +193,8 @@ export function wdaView(f: WdaFacts, page: WdaPage | undefined, options: WdaView
   const compact = options.compact ?? true;
   const head = wdaHead(f, options.system ?? "");
   if (f.logon) return [head, `WINDOW main  ${quote(f.title)}`, `NOTE this is the SAP logon page. ${LOGON_REFUSAL}.`].join("\n");
-  if (!page) return [head, `WINDOW main  ${quote(f.title)}`, "NOTE the screen could not be read (still loading?): look again in a moment. sap_screenshot shows it."].join("\n");
+  const busy = options.busy ? [WDA_BUSY] : [];
+  if (!page) return [head, `WINDOW main  ${quote(f.title)}`, "NOTE the screen could not be read (still loading?): look again in a moment. sap_screenshot shows it.", ...busy].join("\n");
   const ids = wdaIds(page, compact);
   const idOf = (c: WdaControl) => ids.get(c) ?? "";
   const render = (cut: Set<WdaControl>) => {
@@ -212,7 +221,7 @@ export function wdaView(f: WdaFacts, page: WdaPage | undefined, options: WdaView
       if (text.length <= max) break;
     }
   }
-  return text;
+  return [text, ...busy].join("\n");
 }
 
 /** A DOM id of one rendering ("WD0736"): it changes with every round trip, so it names nothing. */

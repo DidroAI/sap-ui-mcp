@@ -85,6 +85,9 @@ export function hotkeyPress(raw: unknown): string | undefined {
   return [...["Control", "Alt", "Shift"].filter((m) => mods.has(m)), key].join("+");
 }
 
+/** The menu entry a press names ("button"); undefined for a plain press. The act opens a menu on the same test. */
+export const menuEntry = (action: Action): string | undefined => (typeof action.button === "string" && action.button.trim() ? action.button : undefined);
+
 const windowOf = (page: WdaPage, c: WdaControl): WdaWindow => page.windows.find((w) => w.controls.includes(c)) ?? (page.windows[0] as WdaWindow);
 const unknown = (what: string): Assessment => ({ risk: "commit", reason: `${what}, so what it does is unknown` });
 const greyed = (c: WdaControl) => c.states.includes("greyed out");
@@ -113,16 +116,25 @@ function boundTo(page: WdaPage | undefined, press: string): { c: WdaControl; win
 
 const RANK = { read: 0, navigate: 1, commit: 2 } as const;
 
-/** The search area a field's stable id is in ("wd_select_options_20"); "" when none. */
-const areaOf = (sid: string) => sid.split(/[.:]/).find((x) => SEARCH_SID.test(x)) ?? "";
 /**
- * Enter in this field searches: in a value help, or in a search area with a search button of its own (Go). A search
- * area without one (the TM cockpit's selection) runs the screen's action on Enter: what its Continue does.
+ * The search area a field's stable id is in: its view's path, up to the view ("wd_select_options_20./scmtms/pln.
+ * fpm_search_uibb_..sel_opts:v_select_options"), not the component's name, which every select-options area shares.
+ * "" when the field is in no search area.
+ */
+export function areaOf(sid: string): string {
+  if (!SEARCH_SID.test(sid)) return "";
+  const view = sid.lastIndexOf(":");
+  const end = view < 0 ? -1 : sid.indexOf(".", view);
+  return end < 0 ? "" : sid.slice(0, end);
+}
+/**
+ * Enter in this field searches: in a value help, or in a search area with a search button of its own (Go, in the same
+ * view). A search area without one (the TM cockpit's selection) runs the screen's action on Enter: what its Continue does.
  */
 function searches(c: WdaControl, win: WdaWindow): boolean {
   if (isValueHelp(win)) return true;
   const area = areaOf(c.sid);
-  return !!area && win.controls.some((b) => b.kind === "button" && !greyed(b) && SEARCH_BUTTON.test(sidTail(b.sid)) && b.sid.split(/[.:]/).includes(area));
+  return !!area && win.controls.some((b) => b.kind === "button" && !greyed(b) && SEARCH_BUTTON.test(sidTail(b.sid)) && b.sid.startsWith(`${area}.`));
 }
 
 /** Keys that move in a list: in a value help's list they may move its lead selection, which picks the row. */
@@ -228,7 +240,7 @@ export function assessWda(action: Action, page: WdaPage | undefined, ctx: WdaJud
   switch (c.kind) {
     case "button":
     case "link":
-      if (d === "press" || d === "dblclick") return done(assessPress(c, win, page, ctx, typeof action.button === "string" ? action.button : undefined));
+      if (d === "press" || d === "dblclick") return done(assessPress(c, win, page, ctx, menuEntry(action)));
       break;
     case "field":
       if (d === "set") return done({ risk: input, reason: `unsaved input in ${on}` });
