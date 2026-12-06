@@ -38,6 +38,13 @@ change the tools or the view format.
 
 ### Fixed
 
+- Web GUI: Save in a popup is pressed, not cancelled. In SE38's Program
+  Attributes popup, Save could end in "Cancel editing of properties?"
+  while the answer said "pressed" (#80): before a click, an Escape meant
+  for a list that Web GUI had not hidden yet went to SAP as Cancel. A list
+  is now closed only when it belongs to the focused field, and before a
+  click only when it covers the button. A press that SAP answers with a
+  question to cancel or exit says so, with the question and its buttons.
 - The test runner no longer retries a run that may have written. A test
   that sent an action that may write (Save, Post) and then failed, or that
   timed out while SAP was still working on an action, ran again with
