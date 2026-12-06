@@ -26,7 +26,14 @@
  *   its name: the text before it is something else, such as the name of the
  *   value of the field above (CS03: plant 1200, then its name "Dresden", then
  *   BOM Usage). That text keeps its line.
+ * - A label SAP ties to its field by name (`lblNAME`, S/4HANA's `lbl*NAME`)
+ *   whose text the field already carries goes, wherever it stands.
+ * - On a popup, a label that asks ("Do you want to post the document?") or
+ *   holds a commit word keeps its line: the guard reads a popup's question
+ *   from its labels.
  */
+
+import { commitWord } from "../core/words.js";
 
 const LABEL = /^(\S+) {2}label {2}(.+)$/;
 const FIELD = /^(\S+) {2}(field|dropdown) {2}(.*?)( ?= ".*)$/;
@@ -37,6 +44,10 @@ const parent = (id: string) => id.slice(0, id.lastIndexOf("/") + 1);
 const last = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 /** A field's name without its type prefix: ctxtSAUART-LOW -> SAUART-LOW. */
 const nameOf = (id: string) => last(id).replace(/^(ctxt|txt|cmb|pwd)/, "");
+/** A label's SAP name without its prefix: lbl*ZOBJ-LANG -> ZOBJ-LANG. */
+const labelName = (id: string) => /^lbl\*?(.+)$/.exec(last(id))?.[1];
+/** A popup's label that asks or holds a commit word: the guard reads the popup's question from it. */
+const asks = (id: string, text: string) => /^wnd\[[1-9]\d*\]\//.test(id) && (/\?\s*$/.test(text) || !!commitWord(text));
 /** A table cell (…[col,row]) is not a field a label stands in front of. */
 const isCell = (id: string) => /\[\d+,\d+\]$/.test(id);
 
@@ -76,7 +87,7 @@ export function mergeLabels(lines: string[], named: ReadonlySet<string> = new Se
     const id = l[1] ?? "";
     const text = (l[2] ?? "").trim();
     const sel = SELECTION_TEXT.exec(last(id));
-    if (!sel) continue;
+    if (!sel || asks(id, text)) continue;
     const names = sel[2] === "TO_TEXT" ? [`${sel[1]}-HIGH`] : [`${sel[1]}-LOW`, sel[1]];
     for (const name of names) {
       const at = out.findIndex((x, j) => {
@@ -95,7 +106,7 @@ export function mergeLabels(lines: string[], named: ReadonlySet<string> = new Se
     if (!l || SELECTION_TEXT.test(last(l[1] ?? ""))) continue;
     const text = (l[2] ?? "").trim();
     // An icon drawn as a label ("icon \"Select: Not equal to\"") is not a field's name.
-    if (!text || text.startsWith("icon ")) continue;
+    if (!text || text.startsWith("icon ") || asks(l[1] ?? "", text)) continue;
     const f = fieldAt(i + 1);
     if (!f || parent(f[1] ?? "") !== parent(l[1] ?? "")) continue;
     const own = (f[3] ?? "").trim();
@@ -109,6 +120,20 @@ export function mergeLabels(lines: string[], named: ReadonlySet<string> = new Se
     const shared = !!next && parent(next[1] ?? "") === parent(l[1] ?? "");
     if (!(shared && own && alike(own, text))) out[i + 1] = relabel(out[i + 1] ?? "", text);
     gone.add(i);
+  }
+  // A label named for its field (lbl*ZOBJ-LANG before txtZOBJ-LANG_TEXT, then ctxtZOBJ-LANG): gone where the field says it.
+  for (let i = 0; i < out.length; i++) {
+    if (gone.has(i)) continue;
+    const l = LABEL.exec(out[i] ?? "");
+    const id = l?.[1] ?? "";
+    const name = labelName(id);
+    const text = (l?.[2] ?? "").trim();
+    if (!name || !text || asks(id, text)) continue;
+    const said = out.some((_, j) => {
+      const f = fieldAt(j);
+      return !!f && !gone.has(j) && parent(f[1] ?? "") === parent(id) && nameOf(f[1] ?? "") === name && (f[3] ?? "").trim().toLowerCase() === text.toLowerCase();
+    });
+    if (said) gone.add(i);
   }
   return out.filter((_, i) => !gone.has(i));
 }

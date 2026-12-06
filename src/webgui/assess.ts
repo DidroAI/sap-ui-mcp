@@ -337,7 +337,9 @@ function commitQuestion(windows: ViewWindow[]): string | undefined {
   // A popup titled like the main window ("Customer Create: Initial Screen" over XD01) carries the transaction's
   // name, not a question: its title then asks nothing.
   const own = top.title.trim() !== (windows.find((w) => w.number === 0)?.title ?? "").trim();
-  const whole = [own ? top.title : "", ...top.controls.filter((c) => c.kind === "label" && !choices.has(c.text)).map((c) => c.text)].join(" ");
+  // A question the reader merged into the name of a field below it (field-labels.ts keeps such labels; any other reader may not).
+  const asking = top.controls.filter((c) => c.kind === "field").map((c) => c.text.split(' = "')[0]?.trim() ?? "").filter((t) => t.endsWith("?"));
+  const whole = [own ? top.title : "", ...top.controls.filter((c) => c.kind === "label" && !choices.has(c.text)).map((c) => c.text), ...asking].join(" ");
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
   // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
   // label such as MM03's "Create views selected" asks nothing.

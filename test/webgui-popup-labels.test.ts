@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { Action } from "../src/core/types.js";
 import { assessAction, parseView } from "../src/webgui/assess.js";
+import { mergeLabels } from "../src/webgui/field-labels.js";
 import { webguiLookInFrame } from "../src/webgui/index.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
@@ -68,6 +69,8 @@ describe.skipIf(!exe)("a popup's labels, in a browser", () => {
     // Named by its label (lbl*NAME) with no tooltip: the text before it is its value's description.
     expect(at("ctxtZOBJ-LANG")).toBe('wnd[1]/usr/ctxtZOBJ-LANG  field  Language = "EN"  (edit)');
     expect(at("txtZOBJ-LANG_TEXT")).toBe("wnd[1]/usr/txtZOBJ-LANG_TEXT  label  English");
+    // Its label goes too: the field's line says it.
+    expect(at("lbl*ZOBJ-LANG")).toBeUndefined();
     // The label went into its field's line; no text of wnd[0] is in wnd[1].
     expect(v.some((l) => /^wnd\[1\]\/usr\/lbl\*ZOBJ-(DEVCLASS|AUTHOR) /.test(l))).toBe(false);
     const popup = parseView(v.join("\n")).find((w) => w.number === 1);
@@ -131,3 +134,22 @@ describe("the guard on the directory entry popup, before and after the labels fi
     });
 });
 
+// A question over a field with no name of its own: the reader keeps it a label (field-labels.ts), and the guard
+// also reads it from a field's name, where another reader may have put it.
+describe("a popup's question over a field with no name of its own", () => {
+  const head = ["TRANSACTION ZX  PROGRAM ZPROG  SCREEN 0100  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Synthetic"', "wnd[0]/tbar[0]/okcd  command-field", 'WINDOW wnd[1]  "Question"'];
+  const tail = ["wnd[1]/usr/btnZYES  button  Yes", "wnd[1]/usr/btnZNO  button  No"];
+  const raw = [...head, "wnd[1]/usr/txtZQ-TEXT  label  Do you want to post the document?", 'wnd[1]/usr/ctxtZQ-F  field   = ""  (edit)', ...tail];
+  const merged = [...head, 'wnd[1]/usr/ctxtZQ-F  field  Do you want to post the document? = ""  (edit)', ...tail].join("\n");
+  test("the reader keeps the question on its own line", () => {
+    expect(mergeLabels(raw.slice(4, 6))).toEqual(raw.slice(4, 6));
+  });
+  for (const [name, action] of [
+    ["Enter", { do: "key", key: "Enter" }],
+    ["Yes", { do: "press", id: "wnd[1]/usr/btnZYES" }],
+  ] as [string, Action][])
+    test(`${name} is a commit, the question a label or a field's name`, () => {
+      expect(assessAction(action, raw.join("\n"), [], { language: "EN" }).risk).toBe("commit");
+      expect(assessAction(action, merged, [], { language: "EN" }).risk).toBe("commit");
+    });
+});
