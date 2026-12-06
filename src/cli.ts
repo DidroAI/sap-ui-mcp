@@ -26,7 +26,7 @@ import { useColor } from "./cli/style.js";
 import { installSkills, SKILL_TARGETS, type SkillTarget } from "./cli/skills.js";
 import { policyFromEnv } from "./core/guard.js";
 import { Registry } from "./core/registry.js";
-import { exportCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
+import { exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
 import { TEST_HELP, testCommand } from "./runner/cli.js";
 import { SERVER_VERSION, sessionLine } from "./server.js";
 import { serveStdio } from "./stdio.js";
@@ -120,6 +120,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "--help" || cmd === "-h" || cmd === "help") return console.log(HELP), 0;
   if (!cmd) return await serveStdio(), -1;
   if (cmd === "export") return exportCommand(argv.slice(1));
+  if (cmd === "import") return importCommand(argv.slice(1));
   if (cmd === "show-trace") return showTraceCommand(argv.slice(1));
   if (cmd === "ledger") return ledgerCommand(argv.slice(1));
   if (cmd === "init") return await initCommand(argv.slice(1));

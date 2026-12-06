@@ -108,6 +108,8 @@ export const testSchema = z.object({
     method: z.string().optional(),
     system: z.string().optional(),
     client: z.string().optional(),
+    /** Who did the steps: a person (SAP GUI's own recorder, imported) or an agent. Absent in older files. */
+    actor: z.enum(["person", "agent"]).optional(),
   }),
   /** The screen the recording started on. */
   start: screenRef,

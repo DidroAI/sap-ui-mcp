@@ -21,6 +21,13 @@ change the tools or the view format.
 
 ### Added
 
+- `sap-ui-automation import <file.vbs>`: a script from SAP GUI's own
+  recorder becomes a recorded test (`recorded.actor: "person"`) that
+  `replay` runs through the guard. A line it cannot map stops the import
+  with its line number; loops and `If` blocks are left out and listed.
+  The VBS export now writes a toolbar menu entry
+  (`pressToolbarContextButton` + `selectContextMenuItem`) and a grid
+  `"cell"` step as the cursor only, so an export imports back the same.
 - Microsoft Edge and other Chromium browsers. Edge works in every browser
   mode, checked live on Windows with Edge 158 (launch, attach and the
   extension, Web GUI); it is less tested than Chrome.

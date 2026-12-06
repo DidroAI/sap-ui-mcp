@@ -260,6 +260,39 @@ recordings you trust, and read the script before you run it. `sap-ts`
 code and `replay` go through the guard.
 :::
 
+## Import a SAP GUI recording
+
+SAP GUI's own recorder (Customize Local Layout → Script Recording and
+Playback) saves what a person does as a `.vbs` file. Turn it into a
+recorded test:
+
+```sh
+sap-ui-automation import Script1.vbs --name "VA03 display order"
+```
+
+It writes `Script1.saptest.json`, with `recorded.actor` `"person"`.
+Replay it as any other test: through the guard, so under `SAP_WRITE=off`
+a step that may write is refused.
+
+| Script line | Action |
+| --- | --- |
+| `okcd` `.text = "..."`, then `sendVKey 0` | `okcode` |
+| `.text = "..."` | `set` |
+| `.press`, `.select` | `press`, `select` |
+| `sendVKey n` | `key`; after `.setFocus`, 4 is `f4` and 2 is `dblclick` |
+| `.selected = True`, `.key = "..."` | `check`, `combo` |
+| `setCurrentCell` with `doubleClickCurrentCell` or `selectedRows` | `grid` |
+| `getAbsoluteRow(n).selected`, `verticalScrollbar.position`, `firstVisibleRow` | `select` a row, `scroll` |
+| `pressToolbarButton`, `pressToolbarContextButton` + `selectContextMenuItem` | `toolbar` (with the menu entry as `value`) |
+| `expandNode`, `collapseNode`, `selectNode`, `selectedNode`, `doubleClickNode`, `doubleClickItem` | `tree` |
+
+The recorder's header, `caretPosition`, `setFocus`, `maximize` and
+`resizeWorkingPane` are dropped. A line it cannot map stops the import
+with its line number: remove it, import again, and add the step by hand.
+A loop or an `If` block is left out; the command prints its lines and the
+test's description names them. A script from [our own export](#sap-gui-scripting-vbs)
+imports back with its variables, checks and captures.
+
 ### Tidy code from a recording
 
 The `sap-ts` export is the recording step for step, with the agent's
@@ -403,7 +436,7 @@ running session, then `session.findById("<id>")` calls.
 | `key` | `session.ActiveWindow.sendVKey <n>` (key names become their number) |
 | `check`, `combo` | `.selected = True`, `.key = "..."` |
 | `f4`, `dblclick` | `.setFocus`, then `sendVKey 4` or `2` |
-| `tree`, `grid`, `toolbar` | `doubleClickNode`, `setCurrentCell` + `doubleClickCurrentCell`, `pressToolbarButton` |
+| `tree`, `grid`, `toolbar` | `doubleClickNode`, `setCurrentCell` + `doubleClickCurrentCell`, `pressToolbarButton` (a menu entry: `pressToolbarContextButton` + `selectContextMenuItem`) |
 
 These are the calls the server's own SAP GUI driver makes. Beyond the
 recorder's style, the script keeps what makes it a test: variables as named
