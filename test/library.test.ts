@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/format.js";
 import { commandsOf, libraryCommand, scanLibrary, shellArg } from "../src/record/library.js";
-import { writeReceipt } from "../src/record/receipts.js";
+import { fullPath, writeReceipt } from "../src/record/receipts.js";
+import { esc } from "../src/trace/html.js";
 import type { ReplayResult } from "../src/record/replay.js";
 
 /** A synthetic recording: no real system, values made up. */
@@ -128,7 +129,8 @@ describe("library", () => {
     const html = await readFile(page, "utf8");
     expect(html).toContain("made by a person");
     expect(html).toContain("Last replay: none yet");
-    expect(html).toContain(`sap-ui-automation replay ${shellArg(join(dir, "display.saptest.json"))}`);
+    // The path with links resolved (macOS /private/var, Windows short names).
+    expect(html).toContain(`sap-ui-automation replay ${esc(shellArg(await fullPath(join(dir, "display.saptest.json"))))}`);
     expect(html).toContain("--to vbs");
     const traces = await readdir(join(state, "library"));
     expect(traces.length).toBe(2);
@@ -146,15 +148,17 @@ describe("library", () => {
     const { dir, state } = await folder();
     const evil = `<script>alert("x")</script><img src=x onerror=alert(1)>`;
     await writeFile(join(dir, "evil.saptest.json"), serializeTest({ ...recording(evil, { system: `"><script>1</script>` }), description: "</style><script>2</script>" }));
-    await writeFile(join(dir, "it's <b>.saptest.json"), serializeTest(recording("quote")));
+    // Windows refuses < and > in a file name.
+    const odd = process.platform === "win32" ? "it's & $x.saptest.json" : "it's <b>.saptest.json";
+    await writeFile(join(dir, odd), serializeTest(recording("quote")));
     expect(await libraryCommand(["--dir", dir], { state, out: () => {}, err: () => {}, env: {} })).toBe(0);
     const html = await readFile(join(state, "library.html"), "utf8");
     expect(html).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;");
     expect(html).not.toContain("<img");
-    expect(html.match(/<script>/g)?.length).toBe(1); // the page's own
+    expect(html.match(/<script[\s>]/gi)?.length).toBe(1); // the page's own
     expect(html).not.toContain("</style><script>");
     // The path with a quote and <: escaped in the page, quoted for the shell.
-    expect(html).toContain("it&#39;s &lt;b&gt;.saptest.json");
+    expect(html).toContain(process.platform === "win32" ? "it&#39;s &amp; $x.saptest.json" : "it&#39;s &lt;b&gt;.saptest.json");
   });
 
   test("a link, a broken file and a folder are listed as not read; the link's target is never read", async () => {
