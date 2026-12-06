@@ -54,6 +54,21 @@
  *   reads them: an agent pays some 20k tokens for each call, and a few
  *   thousand characters of rows cost less than the call that would read
  *   them (bench 2026-12-04).
+ *
+ * The same screen read on Web GUI, SAP GUI scripting and DIAG gives the same
+ * layout (view-diff, 2026-12-06):
+ * - **Header.** `TRANSACTION t  PROGRAM p  SCREEN n  SYSTEM SID (client)  USER u`,
+ *   from the full view's header and what the surface knows of the session.
+ * - **System toolbar.** The main window's standard toolbar is one line with
+ *   the buttons SAP offers, each `Text {id} (key)`; greyed-out ones are left out.
+ * - **Tab strips.** One line per strip, each tab `Text {id}`, the open one `(selected)`.
+ * - **Control toolbars** (an ALV grid's, a tree's, Services for Object): one
+ *   line each, `Text {id}`, as SAP GUI writes them.
+ * - **Empty read-only text fields** (`txt...`) that only describe another
+ *   field (no label of their own, or the label of the field they describe)
+ *   are left out: they show nothing. A blank field of its own stays.
+ * - **Table controls.** The column legend names the columns that hold a value
+ *   in the rows shown, take input or hold buttons; the others are counted.
  */
 import { shortIds } from "./ids.js";
 import { decimalOf, numbersLine } from "./notation.js";
@@ -101,6 +116,13 @@ export interface CompactOptions {
    * it is on, so that its handle is the one the screen's view shows.
    */
   screen?: string;
+  /**
+   * The header in the shape of every surface, the main window's standard toolbar, each tab strip and each
+   * control toolbar on one line, empty read-only text fields left out (default true).
+   */
+  chrome?: boolean;
+  /** Who and where the session is, for the header when the full view does not say it (SAP GUI: no system line). */
+  identity?: { system?: string; client?: string; user?: string };
 }
 
 export const DEFAULT_MAX_CHARS = VIEW_BUDGET;
@@ -352,7 +374,7 @@ interface Table {
   /** Rows (in the whole table) its line says are selected. */
   selected: Set<number>;
   /** Columns that have cells on screen: their cell id (ctxtVBAK-MATNR) and in which rows they are read-only or editable. */
-  columns: Map<number, { id: string; ro: Set<number>; edit: Set<number> }>;
+  columns: Map<number, { id: string; ro: Set<number>; edit: Set<number>; held?: boolean }>;
   /** Row 0 here is this row of the table. */
   first: number;
   /** Columns the reader says are off screen (SAP GUI gives their cells too): left out of the view, and named. */
@@ -370,12 +392,21 @@ const some = (xs: number[], n = 5) => `${xs.slice(0, n).join(",")}${xs.length > 
 const OFF_NAMED = 40;
 
 /** The column legend of a table: the id of each column on screen, and which columns are scrolled out. */
-function legend(t: Table): string {
+function legend(t: Table, foldEmpty = false): string {
   // On the screen: the columns whose cells were read, and those the reader says are in view (a column of
   // blank texts or of icon buttons has no cell with a value, yet it is there).
   const drawn = [...new Set([...t.columns.keys(), ...(t.onScreen ?? [])])].filter((c) => t.columns.has(c) || c < t.titles.length).sort((a, b) => a - b);
   if (!drawn.length) return t.titles.length ? `  columns: ${t.titles.map((x, i) => `${i} ${x || "?"}`).join(", ")}` : "";
-  const parts = drawn.map((c) => {
+  // The columns that hold a value in the rows shown, take input or hold buttons are named; the others, whose
+  // cells were all read empty and read-only, counted. A column on screen with no cell read (Web GUI draws no
+  // cell for a blank text or an icon) is named: what it holds is not known.
+  const holds = (c: number) => {
+    const col = t.columns.get(c);
+    return !col || col.held === true || col.edit.size > 0;
+  };
+  const named = foldEmpty && drawn.some((c) => t.columns.get(c) && holds(c)) ? drawn.filter(holds) : drawn;
+  const empty = drawn.length - named.length;
+  const parts = named.map((c) => {
     const col = t.columns.get(c);
     if (!col) return `${c} ${t.titles[c] || "?"}`;
     const ro = [...col.ro].sort((a, b) => a - b);
@@ -390,7 +421,7 @@ function legend(t: Table): string {
   const left = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i < lo && !shown.has(c.i) && !t.off.has(c.i));
   const right = t.titles.map((x, i) => ({ x, i })).filter((c) => c.i > hi && !shown.has(c.i) && !t.off.has(c.i));
   const names = (cs: { x: string; i: number }[]) => `${cs.slice(0, 12).map((c) => c.x || "?").join(", ")}${cs.length > 12 ? ", ..." : ""}`;
-  const out = [`  columns: ${parts.join(", ")}`];
+  const out = [`  columns: ${parts.join(", ")}${empty ? `; ${empty} more empty and read-only in these rows` : ""}`];
   if (left.length) out.push(`; ${left.length} more to the left (scroll "to":"left"): ${names(left)}`);
   // Web GUI draws only the columns in view: "set" with "row" and "col" (a title) scrolls to its column, and so does a read with "cols"
   // (bench 2026-12-05: a scroll and a look cost a turn before FB50's Cost center could be set).
@@ -641,13 +672,130 @@ function fit(given: string[], maxChars: number): string[] {
   return lines.flatMap((l, i) => (drop.has(i) ? [] : notes.has(i) ? [l, notes.get(i) as string] : [l]));
 }
 
+/**
+ * The header in the one shape of every surface: `TRANSACTION t  PROGRAM p  SCREEN n  SYSTEM SID (client)  USER u`.
+ * Web GUI's system line ("ABA (800) vhcalabaci", the server last) keeps the system and client; SAP GUI's view
+ * has none, and the session's identity fills it in. Any other first line is left as it is.
+ */
+export function headerLine(line: string, identity: CompactOptions["identity"] = {}): string {
+  const h = /^TRANSACTION (.*?) {2}PROGRAM (.*?) {2}SCREEN (\S*)(?: {2}SYSTEM (.*?))?(?: {2}USER (\S*))?$/.exec(line);
+  if (!h) return line;
+  const said = /^(\S+?) ?\((\d{3})\)/.exec(h[4] ?? "");
+  const sid = identity.system || said?.[1] || (h[4] ?? "").split(" ")[0] || "";
+  const client = identity.client || said?.[2] || "";
+  const user = identity.user || h[5] || "";
+  const system = sid ? `  SYSTEM ${sid}${client ? ` (${client})` : ""}` : "";
+  return `TRANSACTION ${h[1]}  PROGRAM ${h[2]}  SCREEN ${(h[3] ?? "").replace(/^0+(?=\d)/, "")}${system}${user ? `  USER ${user}` : ""}`;
+}
+
+const parentOf = (id: string): string => id.slice(0, id.lastIndexOf("/"));
+/** A key as SAP GUI and the network reader name it: Web GUI says Escape for F12. */
+const keyText = (s: string): string => s.replace(/\(Escape\)$/, "(F12)");
+
+/**
+ * The main window's standard toolbar, tab strips and control toolbars of a whole view, one line each (see the
+ * head of this file); empty read-only text fields left out. `lines` are full-view lines (ids whole); the lines
+ * made here carry handles already, and are listed in `made`.
+ */
+function foldChrome(lines: string[], short: (id: string) => string, handleOf: (id: string) => string, made: Set<string>): string[] {
+  interface Group {
+    head: string;
+    items: string[];
+  }
+  const groups = new Map<string, Group>();
+  const at = new Map<number, Group>();
+  const drop = new Set<number>();
+  const add = (i: number, key: string, head: string, item: string) => {
+    let g = groups.get(key);
+    if (!g) {
+      g = { head, items: [] };
+      groups.set(key, g);
+      at.set(i, g);
+    } else drop.add(i);
+    g.items.push(item);
+  };
+  // The labels of the fields of each window, and how many fields carry each.
+  const labels = new Map<string, number>();
+  let window = "";
+  for (const l of lines) {
+    if (l.startsWith("WINDOW ")) window = l;
+    const f = l.startsWith("wnd[") ? /^\S+ {2}(?:field|dropdown) {2}(.*?) ?= "/.exec(l) : null;
+    const label = f?.[1]?.trim();
+    if (label) labels.set(`${window}|${label}`, (labels.get(`${window}|${label}`) ?? 0) + 1);
+  }
+  window = "";
+  lines.forEach((l, i) => {
+    if (l.startsWith("WINDOW ")) window = l;
+    if (!l.startsWith("wnd[")) return;
+    const id = idOf(l);
+    const rest = l.slice(id.length + 2);
+    const kind = rest.split("  ", 1)[0];
+    const text = rest.slice((kind?.length ?? 0) + 2);
+    const last = lastSegment(id);
+    const parent = parentOf(id);
+    if (kind === "button") {
+      const greyed = text.includes(GREYED);
+      const name = text.replace(GREYED, "").replace(/\s+/g, " ").trim();
+      // The standard toolbar of the main window: the buttons SAP offers (a greyed-out one takes no click).
+      if (/^wnd\[0\]\/tbar\[0\]\/btn\[\d+\]$/.test(id)) {
+        if (greyed) drop.add(i);
+        else add(i, `${window}|${parent}`, `${handleOf(parent)}  toolbar  `, keyText(name).replace(/ (\([^()]*\))$/, ` {${short(id)}} $1`).replace(/^([^{]*)$/, `$1 {${short(id)}}`));
+        return;
+      }
+      // A control's toolbar (Web GUI: .../shell/btnX, .../shell/tbar/btn&X): one line, as SAP GUI writes it.
+      const owner = /\/tbar$/.test(parent) && /\/shell$/.test(parentOf(parent)) ? parentOf(parent) : /\/shell$/.test(parent) ? parent : "";
+      if (owner && /^d?btn[^[]/.test(last)) {
+        add(i, `${window}|${owner}`, `${handleOf(owner)}  toolbar  `, `${name.replace(/ {2}\(/, " (")} {${short(id)}}${greyed ? " (greyed out)" : ""}`);
+        return;
+      }
+    }
+    // A tab strip: one line, the open tab marked.
+    if (kind === "tab" && /^tabs/.test(lastSegment(parent))) {
+      const [name = "", ...notes] = text.split("  ");
+      const selected = /\s*\(selected\)$/.test(name);
+      add(i, `${window}|${parent}`, `${handleOf(parent)}  tabs  `, `${name.replace(/\s*\(selected\)$/, "")} {${short(id)}}${selected ? " (selected)" : ""}${notes.length ? ` ${notes.join(" ")}` : ""}`);
+      return;
+    }
+    // An empty read-only text field that only describes another (the name next to a key, with no label of its
+    // own or the key's) shows nothing; a field of its own (a blank reference) stays. Not a cell of a table or list.
+    const empty = kind === "field" && /^txt[^[]*$/.test(last) ? /^(.*?) ?= ""\s+\(read-only\)$/.exec(text) : null;
+    if (empty) {
+      const label = (empty[1] ?? "").trim();
+      if (!label || label === "/" || (labels.get(`${window}|${label}`) ?? 0) > 1) drop.add(i);
+    }
+  });
+  if (!groups.size && !drop.size) return lines;
+  return lines.flatMap((l, i) => {
+    const g = at.get(i);
+    if (g) {
+      const line = `${g.head}${g.items.join(", ")}`;
+      made.add(line);
+      return [line];
+    }
+    return drop.has(i) ? [] : [l];
+  });
+}
+
+/** How a button the screen shows greyed out says so (src/sapgui/format.ts, the Web GUI reader). */
+const GREYED = "  (greyed out: SAP does not offer it now)";
+
 export function compact(full: string, options: CompactOptions = {}): string {
-  const opt: CompactOptions = { handles: true, repeatedButtons: true, dropdowns: true, lists: true, listColumns: true, emptyColumns: true, shortRows: true, emptyRuns: true, maxChars: DEFAULT_MAX_CHARS, ...options };
+  const opt: CompactOptions = { handles: true, chrome: true, repeatedButtons: true, dropdowns: true, lists: true, listColumns: true, emptyColumns: true, shortRows: true, emptyRuns: true, maxChars: DEFAULT_MAX_CHARS, ...options };
   // The view of one control (`screen` given) keeps a viewer whole.
-  const lines = trimBehindPopups(opt.screen === undefined ? foldSideViewers(full.split("\n")) : full.split("\n"));
-  const ids = (opt.screen === undefined ? lines : opt.screen.split("\n")).filter((l) => l.startsWith("wnd[")).map(idOf);
+  const trimmed = trimBehindPopups(opt.screen === undefined ? foldSideViewers(full.split("\n")) : full.split("\n"));
+  const ids = (opt.screen === undefined ? trimmed : opt.screen.split("\n")).filter((l) => l.startsWith("wnd[")).map(idOf);
   const handles = opt.handles ? shortIds(ids) : plainHandles(ids);
   const short = (id: string) => handles.get(id) ?? id;
+  if (trimmed.length && opt.chrome) trimmed[0] = headerLine(trimmed[0] ?? "", opt.identity);
+  // A toolbar's or a tab strip's own id has no line in the full view: its handle among the screen's ids.
+  let owners: Map<string, string> | undefined;
+  const handleOf = (id: string) => {
+    owners ??= (opt.handles ? shortIds : plainHandles)([...ids, ...new Set(ids.map(parentOf).flatMap((p) => [p, parentOf(p)]))]);
+    return handles.get(id) ?? owners.get(id) ?? id;
+  };
+  const made = new Set<string>();
+  // The screen's chrome folded, on a whole view only: the view of one control keeps its lines as they are.
+  const lines = opt.screen === undefined && opt.chrome ? foldChrome(trimmed, short, handleOf, made) : trimmed;
 
   const tables = new Map<string, Table>();
   const tableRows = new Map<string, Cell[]>();
@@ -663,7 +811,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
     buttonTexts.get(key)?.add(g.rest.slice(8));
   }
   for (const l of lines) {
-    if (!l.startsWith("wnd[")) {
+    if (!l.startsWith("wnd[") || made.has(l)) {
       out.push(l);
       continue;
     }
@@ -718,6 +866,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
         }
         if (/\(read-only\)/.test(cellRest)) info.ro.add(r);
         else if (/\(edit\)/.test(cellRest)) info.edit.add(r);
+        if (button || (cell !== null && !cell.endsWith(" [ ]"))) info.held = true;
       }
       const key = `${tbl}|${r}`;
       let cells = tableRows.get(key);
@@ -824,7 +973,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
     if (typeof x === "string") return [x];
     if ("table" in x && !("cells" in x)) {
       const t = x.table;
-      const l = legend(t);
+      const l = legend(t, opt.emptyColumns === true && opt.screen === undefined);
       const firstCol = [...t.columns.entries()].sort((a, b) => a[0] - b[0])[0];
       const example = firstCol ? `${firstCol[1].id}[${firstCol[0]},0]` : `${short(t.id)}/<id>[0,0]`;
       // Scrolled, its rows are numbered in the whole table, as actions and "rows" take them; its cell ids count on the screen.

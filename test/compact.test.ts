@@ -36,7 +36,8 @@ describe("compact", () => {
   const out = compact(MAIN).split("\n");
 
   test("keeps the header, window and row lines as they are", () => {
-    expect(out[0]).toBe("TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100) host");
+    // The header in the shape of every surface: the system and client, not Web GUI's server name.
+    expect(out[0]).toBe("TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)");
     expect(out).toContain('WINDOW wnd[0]  "Synthetic Order: Overview"');
     expect(out).toContain("  row 1: c | d");
   });
@@ -55,13 +56,34 @@ describe("compact", () => {
     expect(out).toContain('subB:ZPROG:0120/txtZHDR-NOTE  field  Note 2 = "x"  (read-only)');
   });
 
+  test("leaves out an empty read-only text field that describes another, not a blank field of its own nor an empty cell", () => {
+    // A blank field of its own: the agent reads it as blank.
+    expect(out).toContain('subA:ZPROG:0110/txtZHDR-NOTE  field  Note = ""  (read-only)');
+    // The name of a key, with the key's label (SAP GUI gives it the key's) or none: it shows nothing.
+    const described = compact(
+      [
+        ...MAIN.split("\n").slice(0, 2),
+        'wnd[0]/usr/ctxtZHDR-PLANT  field  Plant = "1000"  (read-only)  (f4)',
+        'wnd[0]/usr/txtZPLANT-NAME  field  Plant = ""  (read-only)',
+        'wnd[0]/usr/txtZHDR-ICON  field   = ""  (read-only)',
+        'wnd[0]/usr/txtZHDR-REF  field  Reference = ""  (read-only)',
+      ].join("\n"),
+    );
+    expect(described).toContain('ctxtZHDR-PLANT  field  Plant = "1000"');
+    expect(described).not.toContain("txtZPLANT-NAME");
+    expect(described).not.toContain("txtZHDR-ICON");
+    expect(described).toContain('txtZHDR-REF  field  Reference = ""  (read-only)');
+    // The cells of a table keep their columns: "Qty" is named with its id.
+    expect(out.find((l) => l.startsWith("  columns: "))).toContain("2 Qty=txtZITM-QTY");
+  });
+
   test("a shell keeps the container that names it", () => {
     expect(out).toContain("cntlGRID/shell  grid  2 rows; columns: A=Col A | B=Col B");
   });
 
-  test("toolbar buttons keep a line each, their whole name and key, and a short id", () => {
-    // The same button number in two toolbars: the id says which.
-    expect(out).toContain("tbar[0]/btn[3]  button  Back (F3)");
+  test("application toolbar buttons keep a line each, their whole name and key, and a short id", () => {
+    // The same button number in two toolbars: the id says which. The standard toolbar is one line.
+    expect(out).toContain("tbar[0]  toolbar  Back {tbar[0]/btn[3]} (F3)");
     expect(out).toContain("tbar[1]/btn[3]  button  Other (Shift+F3)");
     // A popup's button, by its own short id: the screen behind is not in the way.
     expect(compact(FULL).split("\n")).toContain("btn[0]  button  Continue (Enter)");
@@ -173,7 +195,7 @@ describe("compact", () => {
   });
 
   test("with every rule off, the view is the one of before: full ids for buttons and shells, the table id on each row", () => {
-    const plain = compact(MAIN, { handles: false, repeatedButtons: false, dropdowns: false, lists: false, emptyColumns: false, shortRows: false, emptyRuns: false, maxChars: 0 }).split("\n");
+    const plain = compact(MAIN, { chrome: false, handles: false, repeatedButtons: false, dropdowns: false, lists: false, emptyColumns: false, shortRows: false, emptyRuns: false, maxChars: 0 }).split("\n");
     expect(plain).toContain("wnd[0]/tbar[0]/btn[3]  button  Back (F3)");
     expect(plain).toContain("cntlGRID/shellcont/shell  grid  2 rows; columns: A=Col A | B=Col B");
     expect(plain).toContain("  tblZPROGTC_ITEMS row 0: Item=10; Material=WIDGET-1; Done [x]");
@@ -357,7 +379,7 @@ describe("compact: the screen behind a popup", () => {
   });
   test("leaves a screen without popup alone", () => {
     const one = full.split("\n").slice(0, 6).join("\n");
-    expect(compact(one)).toContain("btn[3]  button  Back (F3)");
+    expect(compact(one)).toContain("tbar[0]  toolbar  Back {btn[3]} (F3)");
   });
 });
 
@@ -482,5 +504,73 @@ describe('compact: a field\'s "(f4)" note', () => {
     const c = compact(["TRANSACTION ZT  PROGRAM ZP  SCREEN 1", 'WINDOW wnd[0]  "Synthetic list"', "wnd[0]/usr/lbl[0,0]  label  Entries", 'wnd[0]/usr/ctxt[20,0]  field   = "3"  (edit)  (f4)'].join("\n"));
     expect(c).toContain('row 0: Entries {0} | "3" {20}');
     expect(c).not.toContain("(f4)");
+  });
+});
+
+describe("compact: one layout on Web GUI and SAP GUI scripting (view-diff 2026-12-06)", () => {
+  // Synthetic screen: no SAP data.
+  const G = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+  const full = [
+    "TRANSACTION ZT03  PROGRAM ZPROG  SCREEN 0200  SYSTEM XYZ (100) apphost",
+    'WINDOW wnd[0]  "Synthetic Display"',
+    "wnd[0]/tbar[0]/okcd  command-field",
+    "wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)  (greyed out: SAP does not offer it now)",
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    "wnd[0]/tbar[0]/btn[12]  button  Cancel (Escape)",
+    "wnd[0]/tbar[1]/btn[5]  button  Details (F5)",
+    "wnd[0]/titl/shellcont/shell/dbtn%GOS_TOOLBOX  button  Services for Object",
+    "wnd[0]/usr/tabsHEAD/tabpT1  tab  Sales (selected)",
+    "wnd[0]/usr/tabsHEAD/tabpT2  tab  Shipping, Billing",
+    `${G}  grid  2 rows; columns: A=Col A | B=Col B`,
+    "  row 0: a | b",
+    "  row 1: c | d",
+    `${G}/tbar/btn&SORT_ASC  button  Sort in Ascending Order`,
+    `${G}/tbar/btn&FIND_MORE  button  Find Next  (greyed out: SAP does not offer it now)`,
+    `${G}/tbar/dbtn&MB_EXPORT  button  Export`,
+    'wnd[0]/usr/tblZPROGTC  table  rows 4 (visible 2); columns: Item | Batch | Note | Qty',
+    'wnd[0]/usr/tblZPROGTC/txtZITM-POSNR[0,0]  field  Item = "10"  (read-only)',
+    'wnd[0]/usr/tblZPROGTC/txtZITM-CHARG[1,0]  field  Batch = ""  (read-only)',
+    'wnd[0]/usr/tblZPROGTC/txtZITM-NOTE[2,0]  field  Note = ""  (read-only)',
+    'wnd[0]/usr/tblZPROGTC/txtZITM-QTY[3,0]  field  Qty = ""  (edit)',
+    "wnd[0]/mbar  menubar  Order {menu[0]}",
+  ].join("\n");
+  const out = compact(full).split("\n");
+
+  test("the header has the system and client, and the user the surface knows", () => {
+    expect(out[0]).toBe("TRANSACTION ZT03  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100)");
+    // SAP GUI's full view names no system: the session does.
+    const sapgui = full.replace("  SYSTEM XYZ (100) apphost", "");
+    expect(compact(sapgui, { identity: { system: "XYZ", client: "100", user: "JDOE" } }).split("\n")[0]).toBe("TRANSACTION ZT03  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100)  USER JDOE");
+    expect(compact(sapgui).split("\n")[0]).toBe("TRANSACTION ZT03  PROGRAM ZPROG  SCREEN 200");
+  });
+
+  test("the standard toolbar is one line of the buttons SAP offers, F12 for Escape", () => {
+    expect(out).toContain("tbar[0]  toolbar  Back {btn[3]} (F3), Cancel {btn[12]} (F12)");
+    expect(out.some((l) => l.includes("Save"))).toBe(false);
+    // The application toolbar keeps a line per button.
+    expect(out).toContain("btn[5]  button  Details (F5)");
+  });
+
+  test("a tab strip is one line, each tab with its id, the open one marked", () => {
+    expect(out).toContain("tabsHEAD  tabs  Sales {tabpT1} (selected), Shipping, Billing {tabpT2}");
+  });
+
+  test("a control's toolbar is one line, each button with its id, as SAP GUI writes it", () => {
+    expect(out).toContain("cntlGRID1/shell  toolbar  Sort in Ascending Order {btn&SORT_ASC}, Find Next {btn&FIND_MORE} (greyed out), Export {dbtn&MB_EXPORT}");
+    expect(out).toContain("titl/shell  toolbar  Services for Object {dbtn%GOS_TOOLBOX}");
+    // Every button is still named by the id that presses it.
+    for (const id of ["btn[3]", "btn[12]", "tabpT1", "tabpT2", "btn&SORT_ASC", "dbtn%GOS_TOOLBOX"]) expect(out.join("\n")).toContain(`{${id}}`);
+  });
+
+  test("a table's legend names the columns that hold a value or take input, and counts the others", () => {
+    expect(out).toContain("  columns: 0 Item=txtZITM-POSNR (read-only), 3 Qty=txtZITM-QTY; 2 more empty and read-only in these rows");
+    // The view of the table alone names them all.
+    const one = compact(controlBlock(full, "wnd[0]/usr/tblZPROGTC") ?? "", { dropdowns: false, maxChars: 0, screen: full });
+    expect(one).toContain("1 Batch=txtZITM-CHARG (read-only), 2 Note=txtZITM-NOTE (read-only)");
+  });
+
+  test("the view of one control keeps its lines as they are", () => {
+    const one = compact(controlBlock(full, "wnd[0]/usr/tabsHEAD/tabpT2") ?? "", { dropdowns: false, maxChars: 0, screen: full });
+    expect(one).toContain("tabpT2  tab  Shipping, Billing");
   });
 });

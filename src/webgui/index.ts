@@ -54,8 +54,9 @@ export async function webguiTransactionInFrame(frame: Frame): Promise<string | u
 /** The screen of a Web GUI frame as text, compact or full; null if the frame is not Web GUI. */
 export async function webguiLookInFrame(frame: Frame, compactView: boolean): Promise<string | null> {
   if (!(await isWebGui(frame))) return null;
-  const full = await look(sessionOf(frame));
-  return compactView ? compact(full) : full;
+  const session = sessionOf(frame);
+  const full = await look(session);
+  return compactView ? compact(full, { identity: session.identity }) : full;
 }
 
 /** Runs one action in a Web GUI frame and waits for the new screen. Returns a one-line note. */
@@ -121,7 +122,7 @@ export async function webguiView(session: WebGuiSession, options: LookOptions): 
     // The whole screen: the end of the session, the screen and the lock come from one read of the page.
     const r = await lookRead(session, true);
     if (r.ended) return endedView(r.ended);
-    const text = options.compact ? compact(r.text) : r.text;
+    const text = options.compact ? compact(r.text, { identity: session.identity }) : r.text;
     return r.locked === true ? `${text}\n${STILL_WORKING}${runningSince(session)}` : text;
   }
   const gone = await session.ended();

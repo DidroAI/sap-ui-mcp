@@ -9,6 +9,7 @@
  *   WINDOW wnd[0]  "Display Standard Order 19097: Overview"
  *   wnd[0]/usr/ctxtVBAK-VBELN  field  Standard Order = "19097"  (read-only)
  *   wnd[0]/sbar  status  S: Order 19097 saved
+ * (the compact view's header ends with `  USER <user>` too).
  * Fiori has its own (a `FIORI <intent>` header, indented control lines,
  * `TOAST "..."`): only the header, the toasts and the text are read from it.
  * The DIAG method (SAP_GUI_METHOD=diag) has its own too, read in diag-screen.ts.
@@ -100,6 +101,12 @@ function control(id: string, type: string, rest: string, window: string): Contro
   return { id, type, rest, label, value, window };
 }
 
+/** The compact view's header ends with `  USER <user>`: not part of the system. */
+function withoutUser(system: string): string {
+  const u = system.lastIndexOf("  USER ");
+  return u >= 0 && !system.includes(" ", u + 7) ? system.slice(0, u) : system;
+}
+
 /** `TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 0102  SYSTEM S4H`, split without a regular expression that could backtrack. */
 function headParts(head: string): [string, string, string, string, string | undefined] | undefined {
   if (!head.startsWith("TRANSACTION ")) return undefined;
@@ -108,7 +115,8 @@ function headParts(head: string): [string, string, string, string, string | unde
   for (let s = head.indexOf("  SCREEN ", p + 10); s >= 0; s = head.indexOf("  SCREEN ", s + 1)) {
     const sp = head.indexOf(" ", s + 9);
     if (sp < 0) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9), undefined];
-    if (head.startsWith("  SYSTEM ", sp)) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9, sp), head.slice(sp + 9)];
+    if (head.startsWith("  SYSTEM ", sp)) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9, sp), withoutUser(head.slice(sp + 9))];
+    if (head.startsWith("  USER ", sp) && !head.includes(" ", sp + 7)) return [head, head.slice(12, p), head.slice(p + 10, s), head.slice(s + 9, sp), undefined];
   }
   return undefined;
 }

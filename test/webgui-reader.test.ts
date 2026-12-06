@@ -139,8 +139,10 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     const lines = (await webguiLookInFrame(page.mainFrame(), true))?.split("\n") ?? [];
     expect(lines).toContain('ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
     // A popup is open: behind it the view keeps what the screen shows (the selected tab), not what cannot be used (the other tabs).
-    expect(lines).toContain("tabpT\\01  tab  Sales (selected)");
-    expect(lines).not.toContain("tabpT\\02  tab  Shipping");
+    expect(lines).toContain("tabsTS  tabs  Sales {tabpT\\01} (selected)");
+    expect(lines.some((l) => l.includes("Shipping"))).toBe(false);
+    // The header in the shape of every surface: the page's system, client and user.
+    expect(lines[0]).toBe("TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100)  USER TESTER");
     // Buttons of the screen behind cannot be pressed while the popup is open: the full view has them.
     expect(lines.some((l) => l.includes("Save"))).toBe(false);
     expect(lines).toContain("  (10 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)");

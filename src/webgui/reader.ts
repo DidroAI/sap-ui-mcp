@@ -238,7 +238,7 @@ async function rowDrawn(session: WebGuiSession, sid: string, row: number): Promi
 export async function view(session: WebGuiSession, options: LookOptions): Promise<string> {
   if (!options.id) {
     const full = await withTablesInView(session, await look(session));
-    return options.compact ? compact(full) : full;
+    return options.compact ? compact(full, { identity: session.identity }) : full;
   }
   if (/^(wnd\[0\]\/)?mbar$/.test(options.id.trim())) return menuLines(session);
   // One menu of the menu bar, and every entry below it: "menu[2]", "mbar/menu[1]/menu[0]".

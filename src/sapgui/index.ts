@@ -70,6 +70,13 @@ export interface SapguiOptions {
   transport?: Transport;
 }
 
+/** The header's system, client and user: the screen read names the system and client, the session the user. */
+export function sapguiIdentity(screen: Screen, info: SessionInfo): { system?: string; client?: string; user?: string } {
+  const system = screen.system || info.system;
+  const client = screen.client || info.client;
+  return { ...(system ? { system } : {}), ...(client ? { client } : {}), ...(info.user ? { user: info.user } : {}) };
+}
+
 function sessionInfo(s: SessionFacts, where: string): SessionInfo {
   const info: SessionInfo = { id: PREFIX + s.id, surface: "sapgui", where };
   if (s.system) info.system = s.system;
@@ -190,7 +197,7 @@ class SapguiDriver implements Driver {
     const screen = await this.screen(this.last?.typed === true);
     const full = fullView(screen);
     // The compact view leaves out what SAP GUI adds around the transaction (forAgent); the full view keeps all.
-    if (!options.id) return options.compact ? compact(fullView(forAgent(screen))) : full;
+    if (!options.id) return options.compact ? compact(fullView(forAgent(screen)), { identity: sapguiIdentity(screen, this.info) }) : full;
     const target = this.strict(screen, options.id);
     const missing = () => new ActionError(`No control "${options.id}" on this screen. Use an id from sap_look (the screen may have changed).`);
     if (!target) throw missing();

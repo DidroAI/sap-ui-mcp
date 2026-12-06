@@ -58,10 +58,10 @@ control, with SAP's own ids, the label next to each field, its value and
 whether it can be edited:
 
 ```
-TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)
+TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "Create Sales Order: Initial Screen"
 okcd  command-field
-btn[3]  button  Back (F3)
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 btn[8]  button  Create with Reference (F8)
 ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  (f4)
 boxTEXT  group  Organizational Data

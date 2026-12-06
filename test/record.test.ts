@@ -73,6 +73,10 @@ describe("reading a screen from its text view", () => {
     // A table cell takes its column's title.
     expect(of("ctxtRV45A-MABNR[1,0]")).toEqual(["field", "Material, row 1", "M-08"]);
   });
+  test("a compact view's header: the system without the user", () => {
+    const c = parseScreen('TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  USER JDOE\nWINDOW wnd[0]  "Display"');
+    expect([c.transaction, c.program, c.screen, c.system]).toEqual(["VA03", "SAPMV45A", "4001", "ABA (800)"]);
+  });
   test("the title is the popup's while one is open", () => {
     const p = parseScreen(`${SCREEN}\nWINDOW wnd[1]  "Information"\nwnd[1]/usr/txtMESSTXT1  label  No data`);
     expect(p.title).toBe("Information");

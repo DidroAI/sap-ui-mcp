@@ -23,6 +23,7 @@ import { compact } from "../../../src/core/compact.js";
 import { diagView } from "../../../src/diag/index.js";
 import type { DiagScreen } from "../../../src/diag/screen.js";
 import { forAgent, fullView, listsOnly } from "../../../src/sapgui/format.js";
+import { sapguiIdentity } from "../../../src/sapgui/index.js";
 import type { Screen } from "../../../src/sapgui/facts.js";
 
 export interface Views {
@@ -33,7 +34,8 @@ export interface Views {
 /** The SAP GUI views of a capture's raw.json `hostScreen`, as the driver renders them. */
 export function sapguiViews(hostScreen: Screen): Views {
   const screen = listsOnly(structuredClone(hostScreen));
-  return { full: fullView(screen), compact: compact(fullView(forAgent(screen))) };
+  // As the driver gives it: the session's user is not in the capture, so the header has none.
+  return { full: fullView(screen), compact: compact(fullView(forAgent(screen)), { identity: sapguiIdentity(screen, { id: "", surface: "sapgui", where: "" }) }) };
 }
 
 /** The DIAG views of a capture's decoded screen. */

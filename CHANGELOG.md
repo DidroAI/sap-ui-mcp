@@ -192,6 +192,12 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- SAP GUI scripting and Web GUI, compact view: the header names the system,
+  client and user as on DIAG; the standard toolbar (the buttons SAP offers),
+  each tab strip and each control's toolbar are one line, `Text {id}`; an
+  empty read-only text field that only names another field's value is left
+  out; a table's legend counts the columns that are empty and read-only in
+  the rows shown. The full view is unchanged.
 - SAP GUI scripting and Web GUI: a field with a value help ends in `(f4)`,
   as on DIAG and Fiori (`{"do":"f4"}` opens it); not on table or list cells.
 - `sap_act` with `actions`: a warning (W) that an Enter raised on its own

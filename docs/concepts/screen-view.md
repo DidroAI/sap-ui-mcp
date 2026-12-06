@@ -11,10 +11,10 @@ line per control, with SAP's own id, its type, the label next to it, its
 value and its state.
 
 ```
-TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)
+TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "Create Sales Order: Initial Screen"
 okcd  command-field
-btn[3]  button  Back (F3)
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 btn[8]  button  Create with Reference (F8)
 ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  (f4)
 boxTEXT  group  Organizational Data
@@ -26,8 +26,10 @@ mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, ...
 
 (Web GUI, transaction VA01.) SAP's messages appear as a `sbar  status`
 line. Checkbox states, tree nodes, ALV grid cells, table controls and
-popups, with what is behind them, are all part of the view. An ALV grid's
-own toolbar buttons are on the next line of that grid, each as text `{id}`.
+popups, with what is behind them, are all part of the view. The standard
+toolbar (the buttons SAP offers), each tab strip and each control's own
+toolbar (an ALV grid's, Services for Object) are one line, each item as
+`Text {id}`: the id in braces is the one to press or select.
 An ABAP editor is an `abap-editor` line, then its visible source as
 `line N:` with N from 1 (a Web GUI text editor of several lines too). A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
 explained in [Ids and handles](ids.md).
@@ -40,7 +42,7 @@ explained in [Ids and handles](ids.md).
 | read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
 | must be filled | `required` | `(required)` | `(required)` |
 | has a value help (`{"do":"f4"}`) | `(f4)`, not on table or list cells | `(f4)` | `(f4)` |
-| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)` | `(greyed out)` | `(disabled)` |
+| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)`; in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)` |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon | `label  icon "<tooltip>"` | compact: its quick info as text | |
 | table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI) | compact: `right of the edge, open: <titles>` | |
@@ -142,6 +144,9 @@ Nothing the screen shows is left out without a way to get it:
 | In the compact view | To get the rest |
 | --- | --- |
 | Buttons that differ only by their field (`Multiple selection` on a selection screen) share a line: `btn%_S{VBELN,AUART}_%_APP_%-VALU_PUSH` | one id per name in braces: `btn%_SVBELN_%_APP_%-VALU_PUSH` |
+| The standard toolbar, a tab strip, a control's toolbar: one line each, `Text {id}`; a greyed-out button of the standard toolbar is left out | `full: true` gives a line per button or tab |
+| An empty read-only text field that only names what another field holds (no label of its own, or that field's) is left out | `full: true` |
+| A table control's legend names the columns that hold a value in the rows shown, take input or hold buttons; the others are counted | `sap_look` with the table's `id`, or `full: true` |
 | A dropdown shows its current entry and, with up to 12 entries, the entries; a longer one their number: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
 | A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |

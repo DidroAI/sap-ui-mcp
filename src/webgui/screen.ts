@@ -249,6 +249,7 @@ export async function lookRead(session: WebGuiSession, ended = false): Promise<S
   }
   if (!r.ended) {
     session.view = { at: Date.now(), text: r.text };
+    if (r.facts) session.identity = identityOf(r.facts);
     session.unsaved.seen(r.text);
     // The user's date format, for an ISO date typed later (reader.ts "set").
     const date = dateFormatOf(r.text);
@@ -298,6 +299,11 @@ export async function menuLines(session: WebGuiSession, under?: string): Promise
     out.push(line(m, depth - 1, n ? `  (${n} entries: sap_look id "${m.id}")` : ""));
   }
   return out.join("\n");
+}
+
+/** The system, client and user a Web GUI page names, for the compact view's header. */
+export function identityOf(f: PageFacts): { system?: string; client?: string; user?: string } {
+  return { ...(f.system ? { system: f.system } : {}), ...(f.client ? { client: f.client } : {}), ...(f.user ? { user: f.user } : {}) };
 }
 
 export interface ScreenRead {

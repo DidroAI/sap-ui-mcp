@@ -756,6 +756,11 @@ describe("the extension's side panel", () => {
     expect(labelOn(view, "wnd[0]/tbar[0]/btn[11]")).toBe("Save (Ctrl+S)");
     expect(labelOn(view, "btn[3]")).toBe("");
     expect(labelOn(undefined, "x")).toBe("");
+    // A button or a tab of a line that holds several: its text before its id.
+    const folded = "tbar[0]  toolbar  Back {btn[3]} (F3), Cancel {btn[12]} (F12)\ntabsHEAD  tabs  Sales {tabpT\\01} (selected), Shipping, Billing {tabpT\\02}";
+    expect(labelOn(folded, "btn[12]")).toBe("Cancel");
+    expect(labelOn(folded, "wnd[0]/tbar[0]/btn[3]")).toBe("Back");
+    expect(labelOn(folded, "tabpT\\02")).toBe("Shipping, Billing");
   });
 
   test("the panel hears the agent's name and policy, then each step: ran or refused", async () => {

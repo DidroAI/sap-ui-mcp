@@ -117,7 +117,8 @@ describe("tabs", () => {
         "wnd[0]/usr/btnAFTER  button  Check",
       ].join("\n"),
     );
-    expect(compact(fullView(forAgent(screen())))).toContain("tabpB  tab  Address (selected)\ntabpC  tab  Overview\ntabpD  tab  Roles\nctxtZADR-CITY");
+    // The compact view: the strip on one line, the open tab marked, its body after it.
+    expect(compact(fullView(forAgent(screen())))).toContain("tabsSTRIP  tabs  Header {tabpA}, Address {tabpB} (selected), Overview {tabpC}, Roles {tabpD}\nctxtZADR-CITY");
   });
 
   test("the open tab the host names wins; a name that is no tab of the strip is not used", () => {

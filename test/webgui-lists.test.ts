@@ -97,7 +97,8 @@ describe.skipIf(!exe)("Web GUI reader: lists, dropdowns and handles, in a browse
 
   test("the compact view writes it as one line per row of the list, and shortens the button ids", async () => {
     const c = await compactView();
-    expect(c).toContain("btn[3]  button  Back (F3)");
+    // The standard toolbar on one line; an application toolbar button keeps its own.
+    expect(c).toContain("tbar[0]  toolbar  Back {btn[3]} (F3)");
     expect(c).toContain("btn[2]  button  Choose (F2)");
     const at = c.findIndex((l) => l.startsWith("usr  list  "));
     expect(c.slice(at, at + 5)).toEqual([

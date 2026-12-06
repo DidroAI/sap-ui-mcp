@@ -163,11 +163,21 @@ export function parseClassic(text: string, method: Method): ViewModel {
         pushClassicButton(m, id, rest, win, line);
         break;
       case "toolbar":
-        for (const b of rest.split(/, (?=[^,]*\{)/)) {
-          const t = /^(.*?) \{([^}]*)\}(.*)$/.exec(b.trim());
-          if (!t) continue;
+        for (const t of braced(rest)) {
+          // The main window's standard toolbar (compact.ts since 2026-12-06): its function keys, `Back {btn[3]} (F3)`.
+          if (/(^|\/)tbar\[0\]$/.test(id)) {
+            pushClassicButton(m, t.id, `${t.text}${t.notes ? ` ${t.notes}` : ""}`, win, line);
+            continue;
+          }
           // Web GUI writes such a button as btn<FCODE> (btnLEFT for `Back {LEFT}`).
-          m.buttons.push({ keys: [`ctl:${norm(t[1])}`, `btn:${t[2]}`], window: win, where: "control", text: (t[1] as string).trim(), states: isStates(t[3] ?? ""), line });
+          m.buttons.push({ keys: [`ctl:${norm(t.text)}`, `btn:${t.id}`], window: win, where: "control", text: t.text, states: isStates(t.notes), line });
+        }
+        break;
+      case "tabs":
+        // A tab strip on one line (compact.ts since 2026-12-06): `Sales {tabpT\01} (selected), Shipping {tabpT\02}`.
+        for (const t of braced(rest)) {
+          const selected = /\(selected\)/.test(t.notes);
+          m.tabs.push({ keys: [`tab:${sapName(t.id)}`, `tabtext:${norm(t.text)}`], window: win, text: t.text, selected, line });
         }
         break;
       case "table": {
@@ -207,6 +217,11 @@ export function parseClassic(text: string, method: Method): ViewModel {
     }
   }
   return finish(m, text);
+}
+
+/** The items of a line `Text {id} (notes), Text {id}`: a text may hold commas and parentheses, the braces end it. */
+function braced(s: string): { text: string; id: string; notes: string }[] {
+  return [...s.matchAll(/(?:^|, )(.*?) \{([^{}]+)\}((?: \((?:[^()]|\([^()]*\))*\))*)(?=, |$)/g)].map((x) => ({ text: (x[1] ?? "").trim(), id: x[2] ?? "", notes: (x[3] ?? "").trim() }));
 }
 
 function splitColumns(s: string): string[] {

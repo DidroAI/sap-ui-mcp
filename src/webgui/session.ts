@@ -433,6 +433,8 @@ export class WebGuiSession {
   dateFormat: string | undefined;
   /** The last full view read, for the step that follows it (assess, then act). */
   view: { at: number; text: string } | undefined;
+  /** The system, client and user the page names (its session facts), for the compact view's header. */
+  identity: { system?: string; client?: string; user?: string } = {};
   /** What the agent typed into the transaction since its last success message (see unsaved.ts). */
   readonly unsaved = new Unsaved();
   /** Where the time of the current (or last) action went. */

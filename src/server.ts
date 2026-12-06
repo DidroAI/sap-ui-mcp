@@ -285,6 +285,16 @@ export function labelOn(view: string | undefined, id: unknown): string {
     const label = (parts[2] ?? "").replace(/\s*=.*$/, "").replace(/^"|"$/g, "").trim();
     return label.slice(0, 80);
   }
+  // A button or tab of a line that holds several (the standard toolbar, a tab strip, a control's toolbar): `Text {id}`.
+  for (const l of view.split("\n")) {
+    const items = /^\S+ {2}(?:toolbar|tabs|menubar) {2}(.*)$/.exec(l.trim())?.[1];
+    if (!items) continue;
+    for (const m of items.matchAll(/(?:^|, )([^{]*?) \{([^{}]+)\}/g)) {
+      const got = m[2] ?? "";
+      // The id in braces is a handle: an action may name the control by its whole id.
+      if (got === want || want.endsWith(`/${got}`)) return (m[1] ?? "").trim().slice(0, 80);
+    }
+  }
   return "";
 }
 

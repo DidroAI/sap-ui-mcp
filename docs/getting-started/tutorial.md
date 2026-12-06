@@ -101,13 +101,11 @@ npx sap-ui-automation look --print
 ```
 
 ```text
-TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101
+TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "SAP Easy Access"
 mbar  menubar  Menu {menu[0]}, Edit {menu[1]}, Favorites {menu[2]}, Extras {menu[3]}, System {menu[4]}, Help {menu[5]}
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 okcd  command-field
-btn[3]  button  Back   (F3)
-btn[15]  button  Exit   (Shift+F3)
-btn[12]  button  Cancel   (F12)
 btn[16]  button  User menu   (Shift+F10)
 btn[17]  button  SAP menu   (Ctrl+F10)
 cntlIMAGE_CONTAINER/shell  tree  9 nodes shown
@@ -123,10 +121,11 @@ cntlIMAGE_CONTAINER/shell  tree  9 nodes shown
 ```
 
 This is the view an agent reads ([The screen view](../concepts/screen-view.md)):
-a header with the transaction, program and screen number, the window and
-its title, then one line per control. Each line starts with the
-control's id, which actions name: `okcd` is the command field, `btn[3]` is
-Back (F3). Without `--print`, `look` writes the screen to a file and prints
+a header with the transaction, program, screen number, system and user,
+the window and its title, then one line per control. Each line starts
+with the control's id, which actions name: `okcd` is the command field.
+The standard toolbar is one line, each button with its id in braces:
+`btn[3]` is Back (F3). Without `--print`, `look` writes the screen to a file and prints
 only the header and the file's path: that keeps whole screens out of an
 agent's context until it needs them.
 
@@ -147,11 +146,11 @@ npx sap-ui-automation okcode /nVA03
 okcode /nVA03
 
 This is the whole screen.
-TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102
+TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "Display Sales Order: Initial Screen"
 mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, Environment {menu[3]}, System {menu[4]}, Help {menu[5]}
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 okcd  command-field
-btn[3]  button  Back   (F3)
 …
 ctxtVBAK-VBELN  field  Order = ""  (edit)  (f4)
 boxRV45S-SUCH  group  Search Criteria
