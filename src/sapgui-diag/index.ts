@@ -994,7 +994,7 @@ const sameValue = (a: string, b: string) => {
  * when it is still the screen they were typed on (a field SAP changed or
  * did not take). One line each.
  */
-export function typedMisses(typed: Typed[], after: DiagScreen, sentCells: readonly SentCell[] = []): string[] {
+export function typedMisses(typed: Typed[], after: DiagScreen, sentCells: readonly SentCell[] = [], sentRead = false): string[] {
   const out: string[] = [];
   for (const t of typed) {
     // A table cell SAP GUI's request did not carry as typed: the input never reached the cell (FB50's D/C after a
@@ -1020,6 +1020,13 @@ export function typedMisses(typed: Typed[], after: DiagScreen, sentCells: readon
     const now = target?.text;
     // SAP may put a text after the key typed (ME21N's supplier "1000" shows "1000 EXAMPLE SUPPLIES"): taken.
     if (now === undefined || sameValue(now, t.value) || sameValue(clean(now).split(" ")[0] ?? "", t.value)) continue;
+    // A cell of a table SAP GUI's request carried nothing of (XD01's tax classification, MD-01 2026-12-06: lost each
+    // time, then called "SAP did not take it"): the typing never reached the table. Not said when the request had
+    // cells of a table not known, nor when nothing of the request was read (a test, an older decoder).
+    if (t.table && sentRead && !sentCells.some((c) => c.table === t.table?.name || c.table === "")) {
+      out.push(`${t.name}[${t.table.index}]: SAP GUI sent nothing of table ${t.table.name} with this step, so the "${t.value}" typed there never reached SAP (the click may have landed beside the cell). Type it again; if it is lost again, ask the user to fill it in SAP GUI.`);
+      continue;
+    }
     out.push(`${t.name}${t.table ? `[${t.table.index}]` : ""} shows "${clean(now)}" after this step, not the typed "${t.value}": SAP changed it or did not take it.`);
   }
   return out;
@@ -1752,7 +1759,7 @@ export class DiagDriver implements Driver {
     const moved = (this.conn.steps.get(this.mode) ?? 0) !== before;
     // The status bar is the view's (sbar line): the server puts an error, a warning or a termination first.
     const lines = [note];
-    if (after && moved && sent.length) lines.push(...typedMisses(sent, after, this.conn.decoder.sentCells?.(this.mode) ?? []));
+    if (after && moved && sent.length) lines.push(...typedMisses(sent, after, this.conn.decoder.sentCells?.(this.mode) ?? [], !!this.conn.decoder.sentCells));
     if (after && moved) lines.push(...passedMessages(this.conn.messages?.get(this.mode) ?? [], before, after.message ? statusLine(after.message) : undefined));
     const said = successNote(moved, after);
     if (said) lines[0] += `; ${said}`;

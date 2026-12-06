@@ -422,7 +422,20 @@ export class ClassicState {
     const out: SentCell[] = [];
     if (!this.take(w.tables.length, "cells SAP GUI sent")) return out;
     const table = w.tables.find((t) => t.row === o.row && t.col === o.col) ?? (w.tables.length === 1 ? w.tables[0] : undefined);
-    if (!table || !this.take(table.rows.length, "cells SAP GUI sent")) return out;
+    if (!table) {
+      // Cells of a table not known here: kept with no table name, so that nobody says the request carried none.
+      for (let i = 0; i + 5 <= v.length && this.take(1, "cells SAP GUI sent"); ) {
+        const line = v.readUInt16BE(i);
+        const column = v.readUInt16BE(i + 2) - 1;
+        let j = i + 5;
+        while (j < v.length && v[j] !== 0) j++;
+        const text = keep(clean(this.text(v.subarray(i + 5, j))).trim());
+        i = j + 1;
+        if (line >= 1 && column >= 0) out.push({ table: "", index: line - 1, column, text });
+      }
+      return out;
+    }
+    if (!this.take(table.rows.length, "cells SAP GUI sent")) return out;
     const first = table.rows[0]?.index ?? 0;
     const rows = new Map<number, DiagTableRow>();
     for (const r of table.rows) if (!rows.has(r.index)) rows.set(r.index, r);

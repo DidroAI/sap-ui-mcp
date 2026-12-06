@@ -37,4 +37,32 @@ describe("table cells in SAP GUI's request", () => {
       { table: "TABLE", index: 1, column: 0, text: "113100" },
     ]);
   });
+  test("cells of a table not known at the request's place are kept, with no table name", () => {
+    const d = new DiagDecoder();
+    d.push(1, screen());
+    d.push(0, message([RESET, areaLevel(9, 40, 1, 90, 6), cells([1, 2, "1"])], { info: 0 }));
+    // One table on the window: it is that one, wherever the request says.
+    expect(d.sentCells(0)).toEqual([{ table: "TABLE", index: 0, column: 1, text: "1" }]);
+    // Two tables, neither at the request's place: the cells are kept, of no table known.
+    const two = new DiagDecoder();
+    const cols = [{ name: "X-A", title: "A", width: 4 }];
+    two.push(
+      1,
+      message([
+        ...screenHead({ tcode: "ZT", program: "ZPROG", dynpro: "0100" }),
+        RESET,
+        areaLevel(5, 2, 1, 40, 4),
+        areaName("T1", "ZPROG", "0100"),
+        ...tableControl({ program: "ZPROG", name: "T1", title: "", columns: cols, rows: [{ values: [""] }], first: 0 }),
+        RESET,
+        areaLevel(5, 8, 1, 40, 4),
+        areaName("T2", "ZPROG", "0100"),
+        ...tableControl({ program: "ZPROG", name: "T2", title: "", columns: cols, rows: [{ values: [""] }], first: 0 }),
+        END,
+      ]),
+    );
+    expect(two.screen()?.windows[0]?.tables.length).toBe(2);
+    two.push(0, message([RESET, areaLevel(5, 15, 1, 90, 6), cells([1, 1, "1"])], { info: 0 }));
+    expect(two.sentCells(0)).toEqual([{ table: "", index: 0, column: 0, text: "1" }]);
+  });
 });
