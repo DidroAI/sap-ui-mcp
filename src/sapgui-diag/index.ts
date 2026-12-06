@@ -33,13 +33,13 @@ import { distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
-import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
+import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
 import type { Transport } from "../sapgui/facts.js";
 import { tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
-import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
+import { type ComboEntry, type ComboHow, type Geometry, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { Hop, Tap } from "./router.js";
@@ -1424,6 +1424,11 @@ export class DiagDriver implements Driver {
     for (let page = 0; page < 60; page++) {
       const plan = planPage(n, target, this.geometry(s, wins));
       if (!plan) break;
+      // Its first page key starts with a click into the table: not into a scroll area the wheel moved in this step.
+      const step0 = this.conn.steps.get(this.mode) ?? 0;
+      const moved = this.wheeled && this.wheeled.step === step0 && this.wheeled.mode === this.mode ? this.wheeled.areas : [];
+      const refusal = n.kind === "table" ? movedAreaRefusal(moved, spotOf(undefined, n), plan, n.id) : undefined;
+      if (refusal) throw new ActionError(refusal);
       const before = position(n)?.first;
       const said = await this.run(s, plan, wins, o, t0);
       s = this.screen();
@@ -1685,6 +1690,21 @@ export class DiagDriver implements Driver {
         if (action.do === "check" && plan.answer === "no" && plan.steps.length && (target?.kind === "element" || target?.kind === "cell")) this.keepTicked(target, s);
       }
     }
+    // A scroll area the wheel moved earlier in this step: a click there not after the wheel to its top lands rows off.
+    // A plan that turns the wheel there moves it: recorded before it runs (a step after the wheel may fail).
+    {
+      let t: Target | undefined;
+      try {
+        t = resolveTarget(s, action);
+      } catch {
+        t = undefined;
+      }
+      const spot = spotOf(t?.kind === "element" || t?.kind === "cell" || t?.kind === "tab" || t?.kind === "list" || t?.kind === "node" || t?.kind === "gridrow" ? t : undefined, named);
+      const moved = this.wheeled && this.wheeled.step === step0 && this.wheeled.mode === this.mode ? this.wheeled.areas : [];
+      const refusal = movedAreaRefusal(moved, spot, plan, t?.what ?? String(action.id ?? "it"));
+      if (refusal) throw new ActionError(refusal);
+      if (spot?.scroll && plan.steps.some((x) => x.do === "wheel")) this.wheeled = { step: step0, mode: this.mode, areas: [...moved, spot.scroll] };
+    }
     const before = this.conn.steps.get(this.mode) ?? 0;
     if (plan.sideways || plan.tabbed) {
       if (plan.sideways) this.sideways = { table: plan.sideways, step: before, mode: this.mode };
@@ -1728,6 +1748,9 @@ export class DiagDriver implements Driver {
   private inputSince(step: number): boolean {
     return !!this.lastInput && this.lastInput.mode === this.mode && this.lastInput.step === step;
   }
+
+  /** The scroll areas the wheel moved in this step (set, combo, click in a subscreen that scrolls on its own): known again with SAP's next screen. */
+  private wheeled: { step: number; mode: number; areas: DiagElementScroll[] } | undefined;
 
   /** The step at which SAP GUI's screen was scrolled with the wheel: its fields' places are known again with the next screen. */
   private screenMoved: { step: number; mode: number; why: "wheel" | "tab" } | undefined;

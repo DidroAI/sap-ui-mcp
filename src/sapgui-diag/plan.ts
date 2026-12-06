@@ -941,6 +941,41 @@ export function unsureRowClear(w: DiagWindow, e: Placed, self?: DiagElement): bo
   );
 }
 
+/** Where an action lands: the scroll area of a subscreen that scrolls on its own it lies in (if any), and its row and column as SAP laid it out. */
+export interface AreaSpot {
+  scroll?: DiagElementScroll | undefined;
+  row: number;
+  col: number;
+}
+
+/** The spot of a target: an element, a table cell or a table (its scroll area), a dropdown by id. */
+export function spotOf(t: PlainTarget | undefined, named?: Named): AreaSpot | undefined {
+  if (named?.kind === "dropdown") return named.cell ? { scroll: named.cell.table.scroll, row: named.element.row, col: named.element.col } : { scroll: named.element.scroll, row: named.element.row, col: named.element.col };
+  if (named?.kind === "table") return { scroll: named.table.scroll, row: named.table.row, col: named.table.col };
+  if (t?.kind === "element") return { scroll: t.element.scroll, row: t.element.row, col: t.element.col };
+  if (t?.kind === "cell") return { scroll: t.window.tables.find((tb) => tb.name === t.table)?.scroll, row: t.row, col: t.col };
+  if (t && t.kind !== "key") return { row: t.row, col: t.col };
+  return undefined;
+}
+
+/** Does the plan put the mouse on the screen (a click, a set's click, a dropdown's)? */
+const pointing = (p: Plan) => p.steps.some((x) => x.do === "click" || x.do === "dblclick" || x.do === "f4" || x.do === "set" || x.do === "combo");
+/** Does the plan first turn the wheel to its area's top (scrollerPlace), where its rows are SAP's again? */
+const resetsArea = (p: Plan) => p.steps[0]?.do === "wheel" && p.steps[0].lines !== undefined;
+
+/**
+ * The refusal for a click into a scroll area the wheel moved earlier in this step (`moved`): SAP GUI shows it
+ * scrolled to where that wheel left it, unknown to SAP, so a point computed from SAP's rows lands rows off. Only a
+ * plan that first turns the wheel to the area's top (scrollerPlace) knows its rows again. Undefined: nothing in the way.
+ */
+export function movedAreaRefusal(moved: readonly DiagElementScroll[], spot: AreaSpot | undefined, plan: Plan, what: string): string | undefined {
+  if (!spot || !moved.length || !pointing(plan)) return undefined;
+  const inside = (m: DiagElementScroll) => spot.row >= m.top && spot.row < m.bottom && spot.col >= m.left && (m.right <= m.left || spot.col < m.right);
+  const hit = moved.find((m) => sameArea(m, spot.scroll) || inside(m));
+  if (!hit || (resetsArea(plan) && sameArea(hit, spot.scroll))) return undefined;
+  return `${what} is in a part of the screen that the mouse wheel scrolled in this step, so where it is on the screen is not known until SAP's next screen: nothing was done. Send Enter ({"do":"key","key":0}) first, then act on it.`;
+}
+
 /** Rows a subscreen scrolls per notch of the mouse wheel (Windows' default; live: four notches, twelve rows of XD01's address tab). */
 export const WHEEL_ROWS = 3;
 
@@ -1455,8 +1490,15 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       if (x.kind === "key") return { steps: [keyStep(x.key.vkey)], note: `pressed ${x.what}`, answer: "yes" };
       const off = x.kind === "cell" ? offScreenCell(x.window.tables.find((tb) => tb.name === x.table), x.column, x.what) : undefined;
       if (off) throw new ActionError(off);
-      // A click is not checked as a set's caret is: only where the wheel brings the element for sure.
-      const place = x.kind === "element" ? onShow(x, g, true) : undefined;
+      // A click is not checked as a set's caret is: only where the wheel brings the element for sure. A cell of a
+      // table in such a subscreen likewise (XD01's taxes).
+      const cellTable = x.kind === "cell" ? x.window.tables.find((tb) => tb.name === x.table) : undefined;
+      const place =
+        x.kind === "element"
+          ? onShow(x, g, true)
+          : x.kind === "cell" && cellTable?.scroll
+            ? onShow({ window: x.window, element: { row: x.row, col: x.col, width: x.width, path: cellTable.path, scroll: cellTable.scroll } }, g, true)
+            : undefined;
       const low = place ? undefined : belowWindow(x);
       if (low) throw new ActionError(low);
       if (action.do === "check") {

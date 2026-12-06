@@ -12,7 +12,7 @@ import type { Action } from "../../src/core/types.js";
 import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { cellMetrics, cellPoint } from "../../src/sapgui-diag/geometry.js";
 import { resolveTarget } from "../../src/sapgui-diag/index.js";
-import { type Geometry, planCombo, planPlain, planScreenScroll, scrollerPlace, WHEEL_ROWS } from "../../src/sapgui-diag/plan.js";
+import { type Geometry, movedAreaRefusal, planCombo, planPlain, planScreenScroll, scrollerPlace, WHEEL_ROWS } from "../../src/sapgui-diag/plan.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { fakeDriver, sent } from "./fake-driver.js";
 
@@ -297,5 +297,87 @@ describe("the wheel's own checks", () => {
     expect(c.right).toBeGreaterThan(c.x);
     const blank = planCombo(scr(0), { do: "combo", id: "ADDR1_DATA-LANGU", key: "" }, geo);
     expect(blank.steps.at(-1)).toHaveProperty("left");
+  });
+});
+
+describe("after the wheel moved a scroll area in this step, a click there goes only after the wheel to its top", () => {
+  // The wheel scrolls the subscreen unknown to SAP: until SAP's next screen it shows where the last wheel left it.
+  const sc = { top: 7, bottom: 19, left: 0, right: 148, by: 0, rows: 26 };
+  const BILL = ["SUBTAB", "BILLING:SAPMF02D:7350"];
+  const table = {
+    name: "TCTRL_STEUERN",
+    program: "SAPMF02D",
+    title: "",
+    row: 9,
+    col: 1,
+    width: 80,
+    height: 8,
+    scroll: sc,
+    columns: [
+      { index: 0, position: 0, name: "KNVI-ALAND", title: "Country", width: 3, col: 2, visible: true },
+      { index: 1, position: 1, name: "KNVI-TAXKD", title: "Tax classification", width: 1, col: 60, visible: true },
+      { index: 2, position: 2, name: "KNVI-KIND", title: "Kind", width: 6, col: 70, visible: true },
+    ],
+    rows: ["AR", "CN"].map((c, i) => ({
+      index: i,
+      row: 10 + i,
+      empty: false,
+      cells: [
+        { column: 0, text: c, kind: "field", input: false, hidden: false },
+        { column: 1, text: "", kind: "field", input: true, hidden: false },
+        { column: 2, text: "A", key: "A", valueList: "K", kind: "dropdown", input: true, hidden: false },
+      ],
+    })),
+    totalRows: 2,
+    visibleRows: 2,
+    path: BILL,
+  };
+  const w = {
+    ...win(0),
+    elements: [
+      { kind: "field", name: "KNVV-KTGRD", text: "", row: 30, col: 21, width: 2, input: true, hidden: false, path: BILL, etype: 130, scroll: sc, scrolledOut: true },
+      { kind: "checkbox", name: "KNVV-FLAG", text: "", row: 8, col: 100, width: 1, input: true, hidden: false, path: BILL, etype: 130, scroll: sc },
+    ],
+    tables: [table],
+  } as unknown as DiagWindow;
+  const s = { ...scr(0), windows: [w] } as DiagScreen;
+  test("a dropdown cell there (chosen with no wheel) is refused after a set the wheel brought", async () => {
+    const f = fakeDriver(s);
+    await f.d.act({ do: "set", id: "KNVV-KTGRD", value: "01" });
+    expect(sent(f)).toContain("wheel");
+    const n = sent(f).length;
+    const r = await f.d.act({ do: "combo", id: "KNVI-KIND[1]", key: "B" }).then(String, (e: Error) => e.message);
+    expect(r).toContain("the mouse wheel scrolled in this step");
+    expect(sent(f).length).toBe(n);
+  });
+  test("with no wheel before, the same choice goes", async () => {
+    const f = fakeDriver(s);
+    const r = await f.d.act({ do: "combo", id: "KNVI-KIND[1]", key: "B" }).then(String, (e: Error) => e.message);
+    expect(r).not.toContain("the mouse wheel scrolled");
+    expect(sent(f)).toContain("combo");
+  });
+  test("a box there goes: its click comes after the wheel to the area's top", async () => {
+    const f = fakeDriver(s);
+    await f.d.act({ do: "set", id: "KNVV-KTGRD", value: "01" });
+    await f.d.act({ do: "check", id: "KNVV-FLAG" });
+    expect(sent(f).slice(-2)).toEqual(["wheel", "click"]);
+  });
+  test("a cell click in such a table turns the wheel to the top first", () => {
+    const a = { do: "click", id: "KNVI-TAXKD[1]" };
+    expect(planPlain(s, a, resolveTarget(s, a), geo).steps.map((x) => x.do)[0]).toBe("wheel");
+  });
+  test("the rule: a click into a moved area, or inside its rows and columns, without the reset", () => {
+    const click = { steps: [{ do: "click" as const, x: 1, y: 1 }], note: "", answer: "no" as const };
+    const reset = { steps: [{ do: "wheel" as const, x: 1, y: 1, notches: 9, lines: 3 }, { do: "click" as const, x: 1, y: 1 }], note: "", answer: "no" as const };
+    const keys = { steps: [{ do: "vk" as const, vk: 9 }], note: "", answer: "no" as const };
+    expect(movedAreaRefusal([sc], { scroll: sc, row: 30, col: 21 }, click, "X")).toContain("nothing was done");
+    expect(movedAreaRefusal([sc], { scroll: sc, row: 30, col: 21 }, reset, "X")).toBeUndefined();
+    expect(movedAreaRefusal([sc], { scroll: sc, row: 30, col: 21 }, keys, "X")).toBeUndefined();
+    // A nested area inside it, or anything drawn in its rows: refused even after its own reset.
+    expect(movedAreaRefusal([sc], { scroll: { ...sc, top: 9, left: 5 }, row: 10, col: 30 }, reset, "X")).toContain("nothing was done");
+    expect(movedAreaRefusal([sc], { row: 10, col: 30 }, click, "X")).toContain("nothing was done");
+    // Outside it: untouched.
+    expect(movedAreaRefusal([sc], { row: 2, col: 30 }, click, "X")).toBeUndefined();
+    expect(movedAreaRefusal([], { scroll: sc, row: 30, col: 21 }, click, "X")).toBeUndefined();
   });
 });
