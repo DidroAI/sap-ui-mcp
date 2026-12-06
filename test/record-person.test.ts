@@ -271,6 +271,27 @@ describe("a person recording", () => {
     expect(await read("token.saptest.json")).not.toContain(token);
   });
 
+  test("a check or capture that would hold a typed secret is refused; one without it is kept", async () => {
+    const { dir, read } = await recorderIn();
+    const recorder = new Recorder({ dir, auto: false, by: "test", now: () => new Date("2026-01-02T03:04:05Z"), pollMs: 5 });
+    const sap = new FakeSap("webgui");
+    const driver = sap.driver();
+    const token = "abc123zz";
+    await recorder.start(driver, sap.info, "check token");
+    await recorder.act(driver, normalizeAction({ do: "set", id: "wnd[0]/usr/txtZCFG-API_TOKEN", value: token }), "navigate", async () => {
+      sap.status = `E: Token ${token} is not valid`;
+      return "set";
+    });
+    await expect(recorder.assert(driver, { check: "status" })).rejects.toThrow("holds a secret");
+    await expect(recorder.assert(driver, { check: "status", contains: token })).rejects.toThrow("holds a secret");
+    await expect(recorder.capture(driver, { name: "msg", from: "status" })).rejects.toThrow("holds a secret");
+    expect(await recorder.assert(driver, { check: "status", contains: "is not valid" })).toContain("Check added");
+    const { test: t } = await recorder.stop();
+    expect(t.steps[0]?.expect).toEqual([expect.objectContaining({ check: "status", op: "contains", value: "is not valid" })]);
+    expect(t.variables.msg).toBeUndefined();
+    expect(await read("check-token.saptest.json")).not.toContain(token);
+  });
+
   test("an agent's step into a secret field: the trace screen has the secret as *** and no screenshot is kept", async () => {
     const { dir, read } = await recorderIn();
     const recorder = new Recorder({ dir, auto: false, by: "test", now: () => new Date("2026-01-02T03:04:05Z"), pollMs: 5, trace: { screens: true, screenshots: true } });

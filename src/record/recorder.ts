@@ -322,6 +322,11 @@ export class Recorder {
     return (this.secretValues.get(test) ?? []).reduce((t, v) => t.replaceAll(v, "***"), text);
   }
 
+  /** True when a text holds a secret typed in this recording: such a check or capture would write it to the file. */
+  private holdsSecret(test: SapTest, text: string): boolean {
+    return (this.secretValues.get(test) ?? []).some((v) => text.includes(v));
+  }
+
   /** The screen after a step as the file keeps it: where, and the status bar with no secret in it. */
   private afterOf(test: SapTest, after: ParsedScreen): NonNullable<Step["after"]> {
     return { ...refOf(after), ...(after.status ? { status: { ...after.status, text: this.hide(test, after.status.text) } } : {}) };
@@ -475,6 +480,7 @@ export class Recorder {
       if (!c.value) throw new Error(`There is no ${input.check} on this screen to check.`);
     }
     if (c.op !== "matches") for (const [name, v] of Object.entries(test.variables)) c.value = withVariable(c.value, name, v.value);
+    if (this.holdsSecret(test, c.value)) throw new Error('Not recorded: this check holds a secret typed in this recording, and a recording never keeps one. Check a part without it, with "contains" or "matches".');
     const v = evaluate(screen, c, this.vars());
     if (!v.ok) throw new Error(`Not recorded: this check does not hold on the screen now: ${v.text}.`);
     const { step, index } = this.lastStep(screen);
@@ -499,6 +505,7 @@ export class Recorder {
     }
     const got = captureValue(screen, c);
     if ("error" in got) throw new Error(`Not recorded: ${got.error}.`);
+    if (this.holdsSecret(test, got.value)) throw new Error("Not recorded: the value holds a secret typed in this recording, and a recording never keeps one. Capture a field or text without it.");
     const { step, index } = this.lastStep(screen);
     (step.capture ??= []).push(c);
     test.variables[input.name] = { value: got.value, description: `read from the ${input.from === "field" ? `field ${c.label ?? c.id}` : input.from === "status" ? "status bar" : "window title"} after step ${index + 1}` };
