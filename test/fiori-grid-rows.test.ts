@@ -60,7 +60,7 @@ describe("a grid table's rows by range", () => {
     const out = await o.driver.look({ compact: true, id: ID, rows: { from: 0, to: 5 } });
     const lines = out.split("\n");
     expect(lines.find((l) => l.startsWith("AnalyticalTable"))).toContain("(30 rows and a total row, 12 drawn; rows 0-5 here)");
-    expect(lines.filter((l) => /^ {2}row \d+ #/.test(l)).length).toBe(6);
+    expect(lines.filter((l) => /^ {2}row \d+[: ]/.test(l)).length).toBe(6);
     expect(lines.some((l) => /^ {2}total #.*999\.00 USD/.test(l))).toBe(true);
     expect(out).not.toContain("row 30");
     expect(out).not.toContain("NOTE");
@@ -69,12 +69,13 @@ describe("a grid table's rows by range", () => {
   test("rows past the drawn ones are scrolled to and read, every one once, and the table goes back", async () => {
     const { o, g } = await open();
     const out = await o.driver.look({ compact: true, id: ID, rows: { from: 0, to: 29 } });
-    const rows = out.split("\n").filter((l) => /^ {2}row \d+ #/.test(l));
+    const rows = out.split("\n").filter((l) => /^ {2}row \d+[: ]/.test(l));
     expect(rows.map((l) => Number(/row (\d+)/.exec(l)?.[1]))).toEqual(Array.from({ length: 30 }, (_, i) => i));
-    expect(out).toContain("row 29 #");
-    expect(out).toContain("9400000029 | 30.00 USD");
+    // Rows on screen keep their ids; rows read after a scroll have none (their slot holds another row now).
+    expect(out).toContain(`row 11 #${ID}-rows-row11: `);
+    expect(out).toContain("  row 29: 9400000029 | 30.00 USD");
     expect(out).toContain("; rows 0-29 here)");
-    expect(out).not.toContain("NOTE");
+    expect(out).toContain(`NOTE rows without an id are not on screen: act on one as {"id":"${ID}","row":n}.`);
     expect(out.split("\n").filter((l) => l.startsWith("  total #")).length).toBe(1);
     expect(g.first()).toBe(0);
   });
@@ -82,10 +83,10 @@ describe("a grid table's rows by range", () => {
   test("a range past the end reads to the last row; more than 120 rows say how to read on", async () => {
     const { o } = await open(200, 15);
     const out = await o.driver.look({ compact: true, id: ID, rows: { from: 0, to: 199 } });
-    expect(out.split("\n").filter((l) => /^ {2}row \d+ #/.test(l)).length).toBe(120);
+    expect(out.split("\n").filter((l) => /^ {2}row \d+[: ]/.test(l)).length).toBe(120);
     expect(out).toContain(`NOTE 120 rows at most per read: {"id":"${ID}","rows":"120-199"} reads on.`);
     const end = await (await open(30, 12)).o.driver.look({ compact: true, id: ID, rows: { from: 25, to: 60 } });
-    expect(end.split("\n").filter((l) => /^ {2}row \d+ #/.test(l)).map((l) => Number(/row (\d+)/.exec(l)?.[1]))).toEqual([25, 26, 27, 28, 29]);
+    expect(end.split("\n").filter((l) => /^ {2}row \d+[: ]/.test(l)).map((l) => Number(/row (\d+)/.exec(l)?.[1]))).toEqual([25, 26, 27, 28, 29]);
   });
 
   test('a scroll "to" a row number shows that row first, and is a read under SAP_WRITE=off', async () => {

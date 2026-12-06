@@ -532,10 +532,15 @@ export class FioriDriver implements Driver {
     const extra: string[] = [];
     let page = "";
     let headLine = "";
+    // Rows read after a scroll lose their id: a grid table's row ids are the slots it draws in ("rows-row0"), which
+    // hold other rows once it is scrolled back. Such a row is acted on as {"id":<table>,"row":n}.
+    let scrolled = false;
     const take = (text: string) => {
       for (const l of text.split("\n")) {
         const m = /^ {2}row (\d+) #/.exec(l);
-        if (m) rows.set(Number(m[1]), l);
+        if (m) {
+          if (!rows.has(Number(m[1]))) rows.set(Number(m[1]), scrolled ? l.replace(/^( {2}row \d+) #\S+:/, "$1:") : l);
+        }
         else if (/^ {2}(total #|row \d+ \(fixed at the bottom\))/.test(l)) {
           if (!extra.includes(l)) extra.push(l);
         } else if (l.startsWith("PAGE ")) page ||= l;
@@ -556,7 +561,7 @@ export class FioriDriver implements Driver {
         if (miss < 0) break;
         const r = await f.evaluate(ui5Control, req(miss)).catch((): null => null);
         if (r?.status !== "DONE") break;
-        moved = true;
+        moved = scrolled = true;
         await this.idle(5000);
         const before = rows.size;
         take(await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: miss, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => ""));
@@ -573,6 +578,7 @@ export class FioriDriver implements Driver {
     const lost = to - from + 1 - got.length;
     const notes: string[] = [];
     if (lost > 0) notes.push(`NOTE ${lost} of rows ${from}-${to} could not be read: the table did not draw them.`);
+    if (scrolled) notes.push(`NOTE rows without an id are not on screen: act on one as {"id":"${options.id}","row":n}.`);
     if (options.rows.to > to && to === capped) notes.push(`NOTE ${ROW_CAP} rows at most per read: {"id":"${options.id}","rows":"${to + 1}-${Math.min(options.rows.to, to + ROW_CAP)}"} reads on.`);
     const headNow = headLine.replace(/, \d+ drawn/, "").replace(/; rows \d+-\d+ here\)$/, ")").replace(/\)$/, `; rows ${got[0]}-${got[got.length - 1]} here)`);
     return [page, ...notes, headNow, ...got.map((n) => rows.get(n) as string), ...extra].filter(Boolean).join("\n");
