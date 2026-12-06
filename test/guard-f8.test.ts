@@ -145,6 +145,9 @@ describe("F8 decides only where the words say no more than Execute", () => {
     for (const [text, tip] of [
       ["Change and Print", "Change and Print   (F8)"],
       ["Change Status", "Change Status   (F8)"],
+      // A verb on no list beside Change or Edit: every word must be F8's name or what it names.
+      ["Edit and Settle", "Edit and Settle   (F8)"],
+      ["Change and Pay", "Change and Pay   (F8)"],
     ] as [string, string][])
       for (const [surface, action, r] of ratings(text, tip)) expect([text, surface, decide(off, action, r).run]).toEqual([text, surface, false]);
   });
@@ -176,7 +179,8 @@ describe("F8 decides only where the words say no more than Execute", () => {
  */
 describe("F2 decides only where the words say no more than Choose", () => {
   test("a function on F2 whose words are unknown is a write: refused under SAP_WRITE=off on every surface", () => {
-    for (const text of ["Process", "Process session", "Settle", "Run Payment", "Konto ausgleichen"])
+    // "Item" is one of F2's names, but a verb beside it that is on no list is still a write ("Settle Item").
+    for (const text of ["Process", "Process session", "Settle", "Run Payment", "Konto ausgleichen", "Settle Item", "Clear Item", "Pay Item", "Item Billing", "Dispatch Item", "Edit and Settle"])
       for (const [surface, action, r] of ratings(text, `${text}   (F2)`, false, 2)) {
         expect([text, surface, r.risk]).toEqual([text, surface, "commit"]);
         expect([text, surface, decide(off, action, r).run]).toEqual([text, surface, false]);
@@ -191,6 +195,11 @@ describe("F2 decides only where the words say no more than Choose", () => {
       ["Analysis", "Analyze session"],
       ["Details", "Details   (F2)"],
       ["Change", "Change   (F2)"],
+      ["Item", "Item   (F2)"],
+      ["", "Details of element   (F2)"],
+      ["", "Condition detail   (F2)"],
+      ["Navigate", "Navigate   (F2)"],
+      ["", "Selection List   (F2)"],
       ["", ""],
     ] as [string, string][])
       for (const [surface, action, r] of ratings(text, tip, false, 2)) expect([text, surface, r.risk, decide(off, action, r).run]).toEqual([text, surface, "navigate", true]);

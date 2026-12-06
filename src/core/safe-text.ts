@@ -85,8 +85,9 @@ const withoutShownRecords = (text: string): string => {
  *   "Online" (SE16N), "List" (SM12), "Test" (SE51); Change or Edit alone, or with an object known to switch to
  *   change mode (CHANGE_MODES): "Change (F8)" (XD03's initial popup), "Change Element" (MD04), "Edit cost element"
  *   (FS00); Save is a step of its own. Any other object decides by itself ("Change Price", "Change Password": a write).
- * - F2: F8's names, or Choose, Select, Details, Navigate, Analysis or Item and what they name, with no word that
- *   acts: "Choose", "Selection Options", "Item Detail", "Select Individual Object", "Analyze session".
+ * - F2: F8's names, or Choose, Select, Details, Navigate, Analysis or Item and the objects they name (NAMED), no
+ *   other word: "Choose", "Selection Options", "Item Detail", "Select Individual Object", "Analyze session".
+ *   "Settle Item (F2)" is not: "settle" is on neither list.
  * - No words at all: F2 opens what the cursor is on (a list's line, a table's row), and stays safe. F8 with no
  *   words (no button, an icon alone) is trusted only on a selection screen (SELECTION_SCREEN_ID): anywhere else
  *   it may be any function, and the screens of SAP's own dialogs bind one there without a button (DIAG reads
@@ -109,6 +110,10 @@ const CHANGES = new Set(["change", "edit", "ändern", "bearbeiten", "modifier", 
 const CHANGE_MODES = new Set(["", "element", "cost element", "kostenart"]);
 const PICKS = new Set(
   "choose select selection pick detail details navigate analysis analyze analyse item auswählen auswahl wählen navigieren analysieren choisir sélectionner sélection détail détails naviguer analyser seleccionar selección elegir detalle detalles navegar analizar análisis".split(" "),
+);
+/** What Change, Edit and F2's names may name besides themselves: objects and the words between, never a verb. */
+const NAMED = new Set(
+  "options individual object session element of condition document item line entry list cost selected messages the a optionen objekt einzelobjekt element position positionen zeile eintrag beleg der die das des von options objet élément poste ligne entrée de du des la le les opciones objeto elemento posición línea entrada documento del el los las".split(" "),
 );
 
 /** A label's words, bare: "Execute   (F8)" -> "execute", "Close  (Period close)" -> "close period close". */
@@ -135,7 +140,7 @@ export function namesF8(words: string, elsewhere = false): boolean {
 export function namesF2(words: string, elsewhere = false): boolean {
   if (namesF8(words, elsewhere)) return true;
   const w = words.split(/[\s/]+/).filter(Boolean);
-  return (PICKS.has(w[0] ?? "") || PICKS.has(w[w.length - 1] ?? "")) && !actsIn(words);
+  return w.some((x) => PICKS.has(x)) && w.every((x) => PICKS.has(x) || NAMED.has(x)) && !actsIn(words);
 }
 
 /**
