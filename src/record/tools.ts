@@ -78,12 +78,28 @@ const direct: Serial = (ref, _label, f) => f(ref);
 /** These ops only read the session. */
 const READS = { reads: true };
 
-export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false): void {
+export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false): RecordControls {
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
   /** The name of the last recording stopped in this server, for export and replay without a name. */
   let last: string | undefined;
   const session = z.string().optional().describe("session from sap_sessions; default: the active one");
+
+  /** A person recording on a session: sap_record watch, and the extension's Start button (record/panel.ts). */
+  function watch(ref: string | undefined, name: string | undefined, description?: string, replace = false): Promise<CallToolResult> {
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 13);
+    const named = name ?? `person ${stamp}`;
+    return serial(ref, "sap_record watch", async (at) => {
+      const { driver, info } = await registry.session(at);
+      return text(await recorder.watch(driver, info, named, { busy: () => acting(info.id), description, replace }));
+    }, READS);
+  }
+
+  async function stop(): Promise<CallToolResult> {
+    const r = await recorder.stop();
+    last = r.test.name;
+    return text(r.text);
+  }
 
   async function readHistory(ref?: string, count?: number, includeSdk = false) {
     const id = (await registry.target(ref)).id;
@@ -145,19 +161,10 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
                 return text(await recorder.start(driver, info, name, a.description, a.replace === true));
               }, READS);
             }
-            case "watch": {
-              const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 13);
-              const name = a.name ?? `person ${stamp}`;
-              return serial(a.session, "sap_record watch", async (at) => {
-                const { driver, info } = await registry.session(at);
-                return text(await recorder.watch(driver, info, name, { busy: () => acting(info.id), description: a.description, replace: a.replace === true }));
-              }, READS);
-            }
-            case "stop": {
-              const r = await recorder.stop();
-              last = r.test.name;
-              return text(r.text);
-            }
+            case "watch":
+              return watch(a.session, a.name, a.description, a.replace === true);
+            case "stop":
+              return stop();
             case "status":
               return text(recorder.status());
             case "help":
@@ -280,4 +287,11 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
         });
       }),
   );
+  return { watch, stop };
+}
+
+/** What other controls than sap_record use to start and stop a person recording: the same code. */
+export interface RecordControls {
+  watch(ref: string | undefined, name: string | undefined): Promise<CallToolResult>;
+  stop(): Promise<CallToolResult>;
 }

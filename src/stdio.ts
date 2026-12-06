@@ -21,7 +21,7 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
   const surfaces = surfacesFromEnv(env);
   // SAP_CHROME_INSPECT: while the server runs, the user can log on in a headless SAP window through chrome://inspect.
   wantInspect();
-  const { server, registry, recorder } = createServer({
+  const { server, registry, recorder, panelRecord } = createServer({
     policy: policyFromEnv(env),
     surfaces,
     view: viewModeFromEnv(env),
@@ -51,6 +51,13 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
   const note = confirmRemovedLogNote(env);
   if (note) process.stderr.write(`${note}\n`);
   // SAP_BROWSER=extension: the relay listens from the start, so the extension has paired before the first tool call.
-  if (extensionMode(env)) void import("./browser/extension/index.js").then((m) => m.extensionRelay(env)).catch((e) => process.stderr.write(`${SERVER_NAME}: ${(e as Error).message}\n`));
+  // The side panel's Start/Stop recording button records a person in this process.
+  if (extensionMode(env))
+    void import("./browser/extension/index.js")
+      .then((m) => {
+        m.panelRecording(panelRecord, recorder);
+        return m.extensionRelay(env);
+      })
+      .catch((e) => process.stderr.write(`${SERVER_NAME}: ${(e as Error).message}\n`));
   await server.connect(new StdioServerTransport());
 }
