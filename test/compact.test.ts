@@ -262,7 +262,7 @@ describe("compact: classic lists", () => {
       "wnd[0]/usr/lbl[3,4]  label  CC",
     ].join("\n");
     expect(compact(webgui).split("\n").slice(2)).toEqual([
-      'usr  list  201 rows (visible 34, first 34, below 2 title rows; the others: sap_look {"id":"usr","rows":"0-33"} or sap_look {"id":"usr","rows":"68-200"})  (rows numbered in the whole list below its 2 title rows: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N-32] now, col in braces; rows without braces have their cells in columns 1,3; a checkbox is chk[col,...])',
+      'usr  list  201 rows (visible 34, first 34, below 2 title rows; all of them in one read: sap_look {"id":"usr","rows":"0-199"})  (rows numbered in the whole list below its 2 title rows: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N-32] now, col in braces; rows without braces have their cells in columns 1,3; a checkbox is chk[col,...])',
       '  title 0: Entries {0} | "3" {20}',
       "  row 34: [ ] | AA",
       "  row 35: [x] | BB",

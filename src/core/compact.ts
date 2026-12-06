@@ -134,16 +134,17 @@ function exactStub(line: string, id: string): string {
 
 /**
  * A list's line from its reader ("54 rows (visible 25, below 5 title rows; scroll for the others)") with the
- * exact call that reads the rows it does not show in place of "scroll": agents scrolled a page and looked,
- * twice, where one read does it (ME2L, bench 2026-12-05). Only where the rows are numbered in the whole list.
+ * exact call that reads its rows in place of "scroll": agents scrolled a page and looked, twice, where one
+ * read does it (ME2L, bench 2026-12-05). The call reads them all, from row 0: given only the rest, Haiku took
+ * the largest item of the rest for the largest of the list (FBL5N, bench 2026-12-06). Only where the rows are
+ * numbered in the whole list.
  */
 function listRest(text: string, id: string, fixed: number | undefined, first: number): string {
   const total = Number(/^(\d+) rows \(visible (\d+)/.exec(text)?.[1] ?? NaN);
   const visible = Number(/^\d+ rows \(visible (\d+)/.exec(text)?.[1] ?? NaN);
   if (fixed === undefined || Number.isNaN(total) || Number.isNaN(visible) || !text.includes("; scroll for the others)")) return text;
-  const last = Math.min(total, first + visible) - 1;
-  const calls = [...(first > 0 ? [lookCall(id, 0, first - 1)] : []), ...(last < total - 1 ? [lookCall(id, last + 1, total - 1)] : [])];
-  return calls.length ? text.replace("; scroll for the others)", `; the others: ${calls.join(" or ")})`) : text;
+  if (first === 0 && visible >= total) return text;
+  return text.replace("; scroll for the others)", `; all of them in one read: ${lookCall(id, 0, total - 1)})`);
 }
 
 /** Is this line of the screen behind a popup worth keeping? */
