@@ -260,43 +260,6 @@ recordings you trust, and read the script before you run it. `sap-ts`
 code and `replay` go through the guard.
 :::
 
-## Import a SAP GUI recording
-
-SAP GUI's own recorder (Customize Local Layout → Script Recording and
-Playback) saves what a person does as a `.vbs` file. Turn it into a
-recorded test:
-
-```sh
-sap-ui-automation import Script1.vbs --name "VA03 display order"
-```
-
-It writes `Script1.saptest.json`, with `recorded.actor` `"person"`.
-Replay it as any other test: through the guard, so under `SAP_WRITE=off`
-a step that may write is refused.
-
-| Script line | Action |
-| --- | --- |
-| `okcd` `.text = "..."`, then `sendVKey 0` | `okcode` |
-| `.text = "..."` | `set` |
-| `.press`, `.select` | `press`, `select` |
-| `sendVKey n` | `key`; right after `.setFocus` or `caretPosition` on a field, 4 is `f4` and 2 is `dblclick` (on a grid cell they stay keys) |
-| `.selected = True`, `.key = "..."` | `check`, `combo` |
-| `setCurrentCell` with `selectedRows`, `doubleClickCurrentCell` or both | `grid` (both: a double-click) |
-| `getAbsoluteRow(n).selected`, `verticalScrollbar.position`, `firstVisibleRow` | `select` a row, `scroll` |
-| `pressToolbarButton`, `pressToolbarContextButton` + `selectContextMenuItem` or `selectContextMenuItemByText` | `toolbar` (with the menu entry as `value`) |
-| `expandNode`, `collapseNode`, `selectNode`, `selectedNode`, `doubleClickNode`, `doubleClickItem` | `tree` |
-
-The recorder's header, `caretPosition`, `setSelectionIndexes`, `setFocus`,
-`maximize` and `resizeWorkingPane` are dropped. A line it cannot map stops
-the import with its line number: remove it, import again, and add the step
-by hand. So do a password typed into a `pwd` field (type it yourself when
-the replay reaches it), a command not sent with Enter, and a menu entry
-named by a text in capitals, such as `"PDF"`, which a replay reads as a
-function code (name the entry by its code).
-A loop or an `If` block is left out; the command prints its lines (on
-stderr with `--out -`) and the test's description names them. A script from [our own export](#sap-gui-scripting-vbs)
-imports back with its variables, checks and captures.
-
 ### Tidy code from a recording
 
 The `sap-ts` export is the recording step for step, with the agent's
@@ -364,6 +327,43 @@ action that ran ends its note with the same line, e.g.
 `code: await sap.set("VBAK-VBELN", "4711");` (about ten tokens).
 `SAP_CODE=on` adds it without a recording too; `SAP_CODE=off` leaves it out
 even while recording.
+
+## Import a SAP GUI recording
+
+SAP GUI's own recorder (Customize Local Layout → Script Recording and
+Playback) saves what a person does as a `.vbs` file. Turn it into a
+recorded test:
+
+```sh
+sap-ui-automation import Script1.vbs --name "VA03 display order"
+```
+
+It writes `Script1.saptest.json`, with `recorded.actor` `"person"`.
+Replay it as any other test: through the guard, so under `SAP_WRITE=off`
+a step that may write is refused.
+
+| Script line | Action |
+| --- | --- |
+| `okcd` `.text = "..."`, then `sendVKey 0` | `okcode` |
+| `.text = "..."` | `set` |
+| `.press`, `.select` | `press`, `select` |
+| `sendVKey n` | `key`; right after `.setFocus` or `caretPosition` on a field, 4 is `f4` and 2 is `dblclick` (on a grid cell they stay keys) |
+| `.selected = True`, `.key = "..."` | `check`, `combo` |
+| `setCurrentCell` with `selectedRows`, `doubleClickCurrentCell` or both | `grid` (both: a double-click) |
+| `getAbsoluteRow(n).selected`, `verticalScrollbar.position`, `firstVisibleRow` | `select` a row, `scroll` |
+| `pressToolbarButton`, `pressToolbarContextButton` + `selectContextMenuItem` or `selectContextMenuItemByText` | `toolbar` (with the menu entry as `value`) |
+| `expandNode`, `collapseNode`, `selectNode`, `selectedNode`, `doubleClickNode`, `doubleClickItem` | `tree` |
+
+The recorder's header, `caretPosition`, `setSelectionIndexes`, `setFocus`,
+`maximize` and `resizeWorkingPane` are dropped. A line it cannot map stops
+the import with its line number: remove it, import again, and add the step
+by hand. So do a password typed into a `pwd` field (type it yourself when
+the replay reaches it), a command not sent with Enter, and a menu entry
+named by a text in capitals, such as `"PDF"`, which a replay reads as a
+function code (name the entry by its code).
+A loop or an `If` block is left out; the command prints its lines (on
+stderr with `--out -`) and the test's description names them. A script from [our own export](#sap-gui-scripting-vbs)
+imports back with its variables, checks and captures.
 
 ## Export targets
 
