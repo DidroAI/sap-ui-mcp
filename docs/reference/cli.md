@@ -27,6 +27,7 @@ sap-ui-automation <command> [options]
 | [`replay`](#replay) | runs recorded tests on an open session, with no model | 0 all passed, 1 otherwise |
 | [`export`](#export) | writes a recorded test in another format | 0 |
 | [`import`](#import) | turns a SAP GUI recorder script (`.vbs`) into a recorded test | 0; 1 for a line it cannot map |
+| [`library`](#library) | writes one HTML page that lists your recordings and workflows | 0; 2 for an unknown option |
 | `--help`, `-h`, `help` | the usage and the main settings | 0 |
 | `--version`, `-v` | the version | 0 |
 
@@ -335,7 +336,8 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
 
-Under `SAP_WRITE=off` a step that may write is refused. Guide:
+Under `SAP_WRITE=off` a step that may write is refused. Each recording's
+result is saved for the [library](#library) page. Guide:
 [Recording and replay](../guides/record-replay.md).
 
 ## export
@@ -384,3 +386,50 @@ A line it cannot map stops the import with its line number. A loop or an
 `If` block is left out, and the command prints its lines (on stderr with
 `--out -`). It prints the path written and the number of steps. A
 password is never imported.
+
+## library
+
+```sh
+sap-ui-automation library [--open] [--dir <folder>]
+```
+
+Writes one HTML page that lists the recordings (`.saptest.json`) and
+workflows (`.sap.ts`) in `SAP_RECORD_DIR` (default `./sap-tests`). For
+each one it shows:
+
+- who did its steps: a person or an agent (you or the agent can start
+  either kind of recording), or unknown (a workflow, or a recording made
+  before files said);
+- when, and on which system, client and transactions;
+- the number of steps, and whether it writes: `wrote` when a person's step
+  saved, `may write` when a step is rated `commit` or the code calls a save.
+  A workflow is never `reads only`: its code can save in ways a read of it
+  does not see (a popup's Yes), so with no save call found it says
+  `writes: unknown`;
+- the last replay (`replay`, `sap_replay`) or the last `sap_workflow_run`;
+- a link to its trace page, and its replay and export commands, with a
+  Copy button. On Windows a command must be safe in both cmd and
+  PowerShell: a path with a `%`, or with one of `& | < > ^` and a `$` or
+  backtick, gets no command, and the page says why.
+
+| Option | Effect |
+| --- | --- |
+| `--dir <folder>` | the folder to list, in place of `SAP_RECORD_DIR`. Subfolders are not read |
+| `--open` | open the page in the default browser |
+
+The page and the trace pages go to your local state folder
+(`…/sap-ui-automation/library.html` and `library/`, next to the
+[ledger](../concepts/safety.md#the-ledger)), never into the recordings
+folder. It prints the page's path. Run it again to update the page.
+
+A link, a folder or a file that is not a valid recording is listed as
+"not read". No link is followed. The page loads nothing from the network,
+and every text from a file is shown as text.
+
+`replay` and `sap_replay` save the last result of each recording there
+(`replays/`): passed or failed, when, the system, the surface,
+`SAP_WRITE`, and how many steps passed. A later failure keeps the time of
+the last pass. Nothing else from the run is kept. A result is for the file
+as it was: once the recording is recorded again or edited, it has no last
+replay until it is replayed. A run asked to resume (`from`) or to repair
+saves no result, even one that stops before its first step.

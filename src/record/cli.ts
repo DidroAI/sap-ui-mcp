@@ -15,17 +15,23 @@ import { Registry } from "../core/registry.js";
 import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { atomicWrite, exists, MAX_RECORDING, readRegularBytes, writeNew } from "./files.js";
-import { FILE_SUFFIX, parseTest, serializeTest } from "./format.js";
+import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js";
 import { importVbs } from "./import-vbs.js";
 import type { Ledger } from "../ledger.js";
+import { receiptWriter } from "./receipts.js";
 import { junit, replayAll, resultText } from "./replay.js";
 
-export const RECORD_HELP = `  sap-ui-automation replay <file>... [--var name=value] [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
+export const LIBRARY_HELP = `  sap-ui-automation library [--open] [--dir <folder>]
+                                write one HTML page listing the recordings and workflows in SAP_RECORD_DIR (or --dir):
+                                who made each, when, where, steps, writes, last replay; --open shows it`;
+
+export const RECORD_HELP =`  sap-ui-automation replay <file>... [--var name=value] [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>]
                                 run recorded tests (${FILE_SUFFIX}) on an open session, with no model; exit code 1 on a failure
   sap-ui-automation export <file> --to ${TARGET_NAMES.join("|")} [--out <file>] [--force]
                                 write a recorded test in another format; --force writes over a file there
   sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]
-                                turn a script of SAP GUI's recorder into a recorded test (${FILE_SUFFIX})`;
+                                turn a script of SAP GUI's recorder into a recorded test (${FILE_SUFFIX})
+${LIBRARY_HELP}`;
 
 interface Args {
   files: string[];
@@ -60,7 +66,8 @@ async function load(path: string) {
   }
 }
 
-export async function replayCommand(argv: string[], surfaces: Surface[], policy: Policy, out: (s: string) => void = console.log, ledger?: Ledger): Promise<number> {
+/** `state`: the state folder where each recording's replay receipt goes (receipts.ts); none: no receipts. */
+export async function replayCommand(argv: string[], surfaces: Surface[], policy: Policy, out: (s: string) => void = console.log, ledger?: Ledger, state?: string): Promise<number> {
   const { files, flags } = parseArgs(argv);
   if (!files.length) throw new Error("replay needs at least one recorded test file");
   const variables: Record<string, string> = {};
@@ -86,6 +93,8 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
       ...(flags.has("--continue") ? { choices: "continue" as const } : {}),
       leaveOnFailure: !flags.has("--stay"),
     });
+    const receipt = receiptWriter(state, policy.write);
+    for (const [i, r] of results.entries()) await receipt(files[i] as string, tests[i] as SapTest, r);
     if (json) out(JSON.stringify(results, null, 2));
     else out(results.map(resultText).join("\n\n"));
     const notRun = tests.length - results.length;

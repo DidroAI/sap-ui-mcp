@@ -143,11 +143,16 @@ export function mask<E extends Pick<LedgerEntry, "action" | "note" | "status">>(
   };
 }
 
+/** This package's local state folder, per platform: the ledger, replay receipts and the library page go there. */
+export function stateHome(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
+  if (platform === "win32") return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "sap-ui-automation");
+  if (platform === "darwin") return join(home, "Library", "Logs", "sap-ui-automation");
+  return join(env.XDG_STATE_HOME || join(home, ".local", "state"), "sap-ui-automation");
+}
+
 /** Where the ledger goes by default: the user's local state, per platform. */
 export function defaultLedgerDir(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
-  if (platform === "win32") return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "sap-ui-automation", "ledger");
-  if (platform === "darwin") return join(home, "Library", "Logs", "sap-ui-automation", "ledger");
-  return join(env.XDG_STATE_HOME || join(home, ".local", "state"), "sap-ui-automation", "ledger");
+  return join(stateHome(env, platform, home), "ledger");
 }
 
 const WATCHED = Symbol("ledger");
