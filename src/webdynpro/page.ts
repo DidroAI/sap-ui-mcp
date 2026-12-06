@@ -471,6 +471,8 @@ export function extractWda(limits: WdaLimits): WdaPage {
         const lab = labelOf(e, input);
         let value = ct === "PRI" ? norm(e.getAttribute("aria-valuetext")) || lstr(e, "2") : valueOf(input);
         if (ct === "TOKENIZER") {
+          // A token field without an input of its own: its lsdata 0 is its DOM id, not a value. Its value is its tokens.
+          if (input === e) value = "";
           const tokens = Array.from(e.querySelectorAll("[ct=TOKEN], .lsTokenizer__token, [role=listitem]")).map((x) => textOf(x)).filter(Boolean);
           value = [...tokens, value].filter(Boolean).join("; ");
         }

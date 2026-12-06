@@ -138,10 +138,13 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await events()).toEqual([]);
     });
 
-    test("set: types the value and leaves the field with Tab, which is when Web Dynpro takes it", async () => {
+    test("set: types the value and leaves the field with Tab, which is when Web Dynpro takes it; then the focus is back in it", async () => {
       expect(await act({ do: "set", id: "fgl2_10184029.1", value: "ZT01" })).toBe('set "Carrier" = "ZT01"; idle');
       expect(await page.locator("#WD1A").inputValue()).toBe("ZT01");
-      expect(await page.evaluate(() => document.activeElement?.id)).not.toBe("WD1A");
+      // Live, S/4 2026-12-06: after Tab, Enter landed on the control after the field (a link, a dropdown). Back in
+      // the field, a key after the set is judged, and lands, in the field the agent set.
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("WD1A");
+      expect((await assess({ do: "key", key: "Enter" })).reason).toContain('in field "Carrier"');
       const ev = await events();
       expect(ev.find((e) => e.type === "change")).toMatchObject({ dom: "WD1A", value: "ZT01" });
       expect(ev.some((e) => e.type === "Enter")).toBe(false);

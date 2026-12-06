@@ -70,6 +70,17 @@ async function click(frame: Frame, how: "click" | "dblclick" = "click"): Promise
   return wdaIdle(frame, mark);
 }
 
+/** Runs in the page: focuses the field just set again, if it is still there and no popup is on top of it. */
+export function refocus(req: { attr: string; dom: string }): boolean {
+  const e = document.querySelector(`[${req.attr}]`) as HTMLElement | null;
+  if (!e || !e.isConnected || !document.getElementById(req.dom)?.contains(e)) return false;
+  const popups = Array.from(document.querySelectorAll("[ct^=PW]:is([role=dialog],[role=alertdialog])")).filter((d) => (d as HTMLElement).offsetParent !== null || getComputedStyle(d).position === "fixed");
+  const top = popups[popups.length - 1];
+  if (top && !top.contains(e)) return false;
+  e.focus();
+  return document.activeElement === e;
+}
+
 /** A click Playwright could not make, in one line: not Playwright's call log. */
 export function clickFailed(e: Error): string {
   const msg = e.message ?? "";
@@ -144,7 +155,11 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       // Tab leaves the field: that is when Web Dynpro takes the value. Enter would also run the field's action.
       await loc.press("Tab", { timeout: CLICK_MS }).catch(async () => frame.page().keyboard.press("Tab"));
       const note = !lines && single.had ? ` (${ONE_LINE_NOTE})` : "";
-      return `set ${quote(c.label)} = ${quote(text)}${note}; ${await wdaIdle(frame, mark)}`;
+      const idle = await wdaIdle(frame, mark);
+      // Back into the field: a key after the set ("set", then Enter) lands in it, not on the control after it. Focus
+      // sends nothing; not when the field is gone or a popup came up.
+      await frame.evaluate(refocus, { attr: ACT_ATTR, dom: t.c.dom }).catch(() => undefined);
+      return `set ${quote(c.label)} = ${quote(text)}${note}; ${idle}`;
     }
     case "check":
       if (c.kind === "checkbox") return check(frame, t, action.value);

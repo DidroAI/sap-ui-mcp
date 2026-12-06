@@ -11,7 +11,7 @@ import { extractWdaFacts } from "../src/webdynpro/facts.js";
 import { extractWda } from "../src/webdynpro/page.js";
 import { wdaControlView, wdaView } from "../src/webdynpro/view.js";
 import { openTestPage } from "./shared-chrome.js";
-import { WDA_CONFIRM, WDA_GAF, WDA_OVP_VIEW, WDA_TREE, WDA_VH, wdaOvp } from "./webdynpro-fixtures.js";
+import { WDA_CONFIRM, WDA_GAF, WDA_MIN, WDA_OVP_VIEW, WDA_TREE, WDA_VH, wdaOvp } from "./webdynpro-fixtures.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 
@@ -86,6 +86,17 @@ describe.skipIf(!exe)("the Web Dynpro reader in a real Chrome", () => {
     const full = (await read(WDA_CONFIRM, { compact: false })).view;
     expect(full).toContain("ztest_order.main:v_main.btn_save  button  Save  (emphasized)");
     expect(full).toContain('ztest_order.main:v_main.inp_ref  field  Reference = ""  (edit)');
+  });
+
+  test("a token field without an input of its own: its tokens, never its lsdata 0 (its DOM id)", async () => {
+    // Live, S/4 S_EPM_FPM_PO 2026-12-06: the conditions popup's token list read as = "WD015C".
+    const tk = (id: string, sid: string, tokens: string) =>
+      `<label id="${id}-l" ct="L" lsdata='{"1":"${id}","3":"Included"}' for="${id}">Included</label><div id="${id}" ct="TOKENIZER" data-cust-sidztest.main&#x3a;v.${sid}="" lsdata='{"0":"${id}","1":"N"}' role="list" class="c2Tokenizer--noInput" style="display:inline-block;width:200px;height:20px">${tokens}</div>`;
+    const html = WDA_MIN.replace("</body>", `${tk("WD15C", "tkn_none", "")}${tk("WD16C", "tkn_one", '<div ct="TOKEN" role="listitem">=4711</div>')}</body>`);
+    const { view } = await read(html);
+    expect(view).toContain('tkn_none  field  Included = ""  (edit)');
+    expect(view).toContain('tkn_one  field  Included = "=4711"  (edit)');
+    expect(view).not.toContain("WD15C");
   });
 
   test("a value help: token search fields with value help, Go, the result table without its blank rows, Cancel by its place", async () => {
