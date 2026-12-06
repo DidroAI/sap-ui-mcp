@@ -66,6 +66,11 @@ change the tools or the view format.
 
 ### Fixed
 
+- Extension: a Web GUI post that sets a password field
+  (`{"post":"value/wnd[1]/usr/pwdRSYST-BCODE","content":"..."}`, a field
+  whose id has a part starting with `pwd`) is now forwarded without its
+  body, like a logon form. Before, it passed whole, so the server could
+  read a password typed into Web GUI.
 - The test runner no longer retries a run that may have written. A test
   that sent an action that may write (Save, Post) and then failed, or that
   timed out while SAP was still working on an action, ran again with
