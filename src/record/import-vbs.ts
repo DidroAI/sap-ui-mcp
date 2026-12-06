@@ -209,7 +209,7 @@ class Parser {
 function text(v: Value | undefined): string {
   if (v?.t === "text") return v.v;
   if (v?.t === "num") return String(v.v);
-  throw new Error("expected a text");
+  throw new Error("expected a text in quotes");
 }
 
 // ---- the recording -------------------------------------------------------------
@@ -393,7 +393,12 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         if (e instanceof VbsImportError) throw e;
         return fail(line, code, `not a line SAP GUI's recorder writes (${(e as Error).message})`);
       }
-      statement(st, code, comment);
+      try {
+        statement(st, code, comment);
+      } catch (e) {
+        if (e instanceof VbsImportError) throw e;
+        return fail(line, code, `not a line SAP GUI's recorder writes (${(e as Error).message})`);
+      }
     }
   }
   flush();
@@ -464,6 +469,8 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       if (member === "setfocus" || member === "caretposition") p.focus = id;
       if (member === "currentcellrow" || member === "currentcellcolumn") {
         const v = st.assign;
+        // The cursor is now on the cell: F2 and F4 after it are not for the field focused before.
+        p.focus = undefined;
         if (p.cell?.id !== id) {
           flush();
           p.cell = { id, line };
@@ -479,7 +486,10 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         flush();
         // This server never types a password, and a test file is shared: the value is not written anywhere.
         if (PASSWORD_ID.test(id)) fail(line, code, "a password is not imported: this server never types one", "Remove the line and import again; type the password yourself when the replay reaches it.");
-        if (OKCODE_FIELD.test(id)) p.okcode = { id, value: text(st.assign), line };
+        if (OKCODE_FIELD.test(id)) {
+          p.okcode = { id, value: text(st.assign), line };
+          p.focus = undefined;
+        }
         else push({ do: "set", id, value: text(st.assign) });
         return;
       case "press":
@@ -512,6 +522,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         const row = num(args[0], line, code);
         if (row < 0) fail(line, code, "a click on a column header has no action in a recorded test");
         p.cell = { id, row, col: text(args[1]), line };
+        p.focus = undefined;
         return;
       }
       case "selectedrows": {
@@ -549,6 +560,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       case "presscontextbutton":
         flush();
         p.menu = { id, button: text(one()), line };
+        p.focus = undefined;
         return;
       case "selectcontextmenuitem":
       case "selectcontextmenuitembytext": {

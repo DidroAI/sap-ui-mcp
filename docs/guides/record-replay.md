@@ -279,7 +279,7 @@ a step that may write is refused.
 | `okcd` `.text = "..."`, then `sendVKey 0` | `okcode` |
 | `.text = "..."` | `set` |
 | `.press`, `.select` | `press`, `select` |
-| `sendVKey n` | `key`; after `.setFocus`, 4 is `f4` and 2 is `dblclick` |
+| `sendVKey n` | `key`; right after `.setFocus` or `caretPosition` on a field, 4 is `f4` and 2 is `dblclick` (on a grid cell they stay keys) |
 | `.selected = True`, `.key = "..."` | `check`, `combo` |
 | `setCurrentCell` with `selectedRows`, `doubleClickCurrentCell` or both | `grid` (both: a double-click) |
 | `getAbsoluteRow(n).selected`, `verticalScrollbar.position`, `firstVisibleRow` | `select` a row, `scroll` |

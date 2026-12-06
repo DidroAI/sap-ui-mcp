@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { importCommand } from "../src/record/cli.js";
 import { exportVbs } from "../src/record/export/vbs.js";
 import { FORMAT, parseTest, type SapTest } from "../src/record/format.js";
-import { importVbs } from "../src/record/import-vbs.js";
+import { importVbs, VbsImportError } from "../src/record/import-vbs.js";
 
 // Synthetic ids and values only: program ZPROG, transaction ZA01, no real system.
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
@@ -178,6 +178,41 @@ describe("import a SAP GUI recording (.vbs)", () => {
     expect(() => importVbs(apart.join("\n"), { name: "x", at: "" })).toThrow("line 4: ");
     // A row selected with no column known, then a double-click: no cell to name.
     expect(() => importVbs([byCell[1], byCell[2]].join("\n"), { name: "x", at: "" })).toThrow("line 2: ");
+  });
+
+  test("F4 and F2 after the cursor moved to a grid cell are not sent to the field focused before", () => {
+    const steps = (lines: string[]) => importVbs(lines.join("\n"), { name: "x", at: "" }).test.steps.map((s) => s.action);
+    const byRowColumn = ['session.findById("wnd[0]/usr/txtA").setFocus', `session.findById("${GRID}").currentCellRow = 3`, `session.findById("${GRID}").currentCellColumn = "ZCOL"`, 'session.findById("wnd[0]").sendVKey 2'];
+    expect(steps(byRowColumn)).toEqual([
+      { do: "grid", id: GRID, row: 3, col: "ZCOL", how: "cell" },
+      { do: "key", key: 2 },
+    ]);
+    const bySetCurrentCell = ['session.findById("wnd[0]/usr/txtB").caretPosition = 2', `session.findById("${GRID}").setCurrentCell 1,"ZCOL"`, 'session.findById("wnd[0]").sendVKey 4'];
+    expect(steps(bySetCurrentCell)).toEqual([
+      { do: "grid", id: GRID, row: 1, col: "ZCOL", how: "cell" },
+      { do: "key", key: 4 },
+    ]);
+    // An empty command field, then F4: not value help on the field focused before.
+    expect(steps(['session.findById("wnd[0]/usr/txtA").setFocus', 'session.findById("wnd[0]/tbar[0]/okcd").text = ""', 'session.findById("wnd[0]").sendVKey 4'])).toEqual([{ do: "key", key: 4 }]);
+    // The focus set after the cell is the one F4 is for.
+    expect(steps([`session.findById("${GRID}").setCurrentCell 1,"ZCOL"`, 'session.findById("wnd[0]/usr/txtA").setFocus', 'session.findById("wnd[0]").sendVKey 4'])).toEqual([
+      { do: "grid", id: GRID, row: 1, col: "ZCOL", how: "cell" },
+      { do: "f4", id: "wnd[0]/usr/txtA" },
+    ]);
+  });
+
+  test("a value that is not a text in quotes stops the import with its line number and what to do", () => {
+    const first = 'session.findById("wnd[0]/usr/txtA").text = "1"';
+    for (const bad of ['session.findById("wnd[0]/usr/txtA").text = x', 'session.findById("wnd[0]/usr/txtA").text = session.findById("wnd[0]/usr/txtB").text', `session.findById("${GRID}").pressToolbarButton btn`]) {
+      let said = "";
+      try {
+        importVbs(`${first}\n${bad}`, { name: "x", at: "" });
+      } catch (e) {
+        said = (e as Error).message;
+        expect(e).toBeInstanceOf(VbsImportError);
+      }
+      expect(said).toStartWith(`line 2: ${bad}: not a line SAP GUI's recorder writes (expected a text in quotes). Remove the line`);
+    }
   });
 
   test("a password is never imported, and the error does not show it", () => {
