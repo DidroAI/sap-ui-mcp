@@ -3,11 +3,14 @@
  * tab or a frame the Fiori driver hands in (a Web Dynpro app inside the
  * launchpad).
  *
- * The view reads the screen's controls (page.ts, view.ts). The judge does
- * not know them yet: only focus keys (Tab, Shift+Tab, arrows) are reads;
- * every other action is rated commit, "so what it does is unknown", and with
- * writes off nothing else runs. The only actions that can run (with writes
- * on) are keys.
+ * The view reads the screen's controls (page.ts, view.ts); actions find
+ * their control by its id in the view and run as a person's clicks and keys
+ * (act.ts), then wait for Web Dynpro's round trip (idle.ts). The judge does
+ * not know the controls yet: only focus keys (Tab, Shift+Tab, arrows) are
+ * reads; every other action is rated commit, "so what it does is unknown",
+ * and with writes off nothing else runs. The judge resolves the action's id
+ * to the control's whole stable id (`resolved`), so the action runs on the
+ * control judged.
  */
 import type { Frame, Page } from "playwright-core";
 import { stillOwned } from "../browser/chrome.js";
@@ -18,9 +21,10 @@ import { type Action, ActionError, type Assessment, type Driver, type LookOption
 import { LOGON_REFUSAL } from "../core/words.js";
 import { keyOf } from "../fiori/risk.js";
 import { cookieIdentity } from "../webgui/screen.js";
+import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
-import { extractWda, type WdaPage } from "./page.js";
-import { wdaControlView, wdaView } from "./view.js";
+import { extractWda, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
+import { wdaControlView, wdaFind, wdaView } from "./view.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -56,14 +60,15 @@ export function wdaFacts(frame: Frame): Promise<WdaFacts | undefined> {
  * An action on a Web Dynpro screen, judged without knowing its controls: a key that only moves the focus is a read;
  * anything else may run any function of the app, so it is a commit. Pure.
  */
-export function assessWda(action: Action): Assessment {
+export function assessWda(action: Action, control?: Pick<WdaControl, "kind" | "label">): Assessment {
   if (action.do === "key") {
     const k = keyOf(action);
     if (k && FOCUS_KEYS.has(k.name)) return { risk: "read", reason: `key ${k.press}` };
     const name = k?.press ?? JSON.stringify(action.key ?? action.value ?? "");
     return { risk: "commit", reason: `key ${name} in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown` };
   }
-  return { risk: "commit", reason: `"${action.do}" in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown` };
+  const on = control ? ` on ${control.kind}${control.label ? ` "${control.label}"` : ""}` : "";
+  return { risk: "commit", reason: `"${action.do}"${on} in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown` };
 }
 
 /** "S4H (300)" from SAP's session cookie of the frame's address; "" when it does not tell. */
@@ -76,9 +81,17 @@ async function systemOf(frame: Frame, f: WdaFacts | undefined): Promise<{ system
   return { ...c, ...(f?.client ? { client: f.client } : {}) };
 }
 
+/** The screen of a frame just read, or an ActionError that says why there is none. */
+async function readPage(frame: Frame): Promise<WdaPage> {
+  const { facts: f, page } = await wdaRead(frame);
+  if (f?.logon) throw new ActionError(LOGON_REFUSAL);
+  if (!page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
+  return page;
+}
+
 /**
  * The screen of a Web Dynpro frame as text (compact by default); null if the frame is not Web Dynpro. With
- * `options.id`, that control alone, with all its rows and entries.
+ * `options.id`, that control alone, with all its rows and entries; with `rows` too, those rows, scrolled to.
  */
 export async function webdynproLookInFrame(frame: Frame, options: Partial<LookOptions> = {}): Promise<string | null> {
   const { facts: f, page } = await wdaRead(frame);
@@ -86,10 +99,48 @@ export async function webdynproLookInFrame(frame: Frame, options: Partial<LookOp
   if (f.logon && options.id) throw new ActionError(LOGON_REFUSAL);
   if (options.id) {
     if (!page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
-    return wdaControlView(page, options.id, options.rows);
+    if (options.rows) return lookRows(frame, page, options.id, options.rows);
+    return wdaControlView(page, options.id);
   }
   const id = await systemOf(frame, f);
   return wdaView(f, page, { compact: options.compact ?? true, system: id.system ? `${id.system}${id.client ? ` (${id.client})` : ""}` : "" });
+}
+
+/** The most scrolls one read of rows makes. */
+const ROW_PAGES = 60;
+
+/**
+ * Rows `from` to `to` of a table or tree: those the page holds, and for the others the table is scrolled to them
+ * (Web Dynpro holds only some rows in the page and fetches the others as the table scrolls).
+ */
+async function lookRows(frame: Frame, page: WdaPage, ident: string, rows: { from: number; to: number }): Promise<string> {
+  let t = wdaFind(page, ident);
+  if (!t.c.table) return wdaControlView(page, ident, rows);
+  const got = new Map<number, WdaRow>();
+  const take = (c: WdaControl) => {
+    for (const r of c.table?.rows ?? []) if (r.index >= rows.from && r.index <= rows.to) got.set(r.index, r);
+  };
+  take(t.c);
+  const end = Math.min(rows.to, t.c.table.total - 1);
+  let scrolled = "";
+  for (let n = 0; n < ROW_PAGES; n++) {
+    let missing: number | undefined;
+    for (let i = rows.from; i <= end; i++)
+      if (!got.has(i)) {
+        missing = i;
+        break;
+      }
+    if (missing === undefined) break;
+    const before = [...got.keys()].length;
+    scrolled = await wdaScrollTo(frame, t, missing);
+    t = wdaFind(await readPage(frame), t.c.sid || t.id);
+    take(t.c);
+    if (got.size === before) break;
+  }
+  const table = t.c.table ?? { cols: [], rows: [], total: 0, first: 0, visible: 0, tree: false };
+  const all: WdaControl = { ...t.c, table: { ...table, rows: [...got.values()].sort((a, b) => a.index - b.index) } };
+  const view = wdaControlView({ windows: [{ name: "main", title: "", controls: [all] }], ms: 0 }, all.sid || t.id, rows);
+  return scrolled ? `${view}\n  (${scrolled.replace(/^scroll \S+: /, "the table is scrolled now: ")})` : view;
 }
 
 /** The application a Web Dynpro frame runs ("/SCMTMS/FRE_ORDER"); undefined when it does not say. */
@@ -97,38 +148,43 @@ export async function webdynproAppInFrame(frame: Frame): Promise<string | undefi
   return (await wdaFacts(frame))?.app || undefined;
 }
 
-/** Classifies an action on a Web Dynpro frame: read, navigate or commit. Refuses on a logon page. */
+/** Does the id name a control of this frame's screen (one or several)? False when the frame does not read. */
+export async function webdynproHas(frame: Frame, id: string): Promise<boolean> {
+  const { page } = await wdaRead(frame);
+  if (!page) return false;
+  try {
+    wdaFind(page, id);
+    return true;
+  } catch (e) {
+    return /names \d+ controls/.test((e as Error).message);
+  }
+}
+
+/**
+ * Classifies an action on a Web Dynpro frame: read, navigate or commit. Refuses on a logon page. An action on a
+ * control finds it first (an ActionError when the id names none or several) and gives its whole stable id, or its
+ * place id, as `resolved`: the server acts with that id, on the control judged.
+ */
 export async function webdynproAssessInFrame(frame: Frame, action: Action): Promise<Assessment> {
-  if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
-  return assessWda(action);
+  if (action.do === "key" || !action.id) {
+    if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
+    return assessWda(action);
+  }
+  const { c, id } = wdaFind(await readPage(frame), String(action.id));
+  const resolved = c.sid || id;
+  return { ...assessWda(action, c), ...(resolved !== action.id ? { resolved } : {}) };
 }
 
-/** What the driver can run: keys, to the focused element of the frame's page. */
+/** Runs an action on a Web Dynpro frame: a key to the focused element, or an action on the control its id names. */
 export async function webdynproActInFrame(frame: Frame, action: Action): Promise<string> {
-  if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
-  if (action.do !== "key")
-    throw new ActionError(`"${action.do}" is not available in Web Dynpro apps yet: only keys can be sent. sap_look shows the screen; tell the user what you would have done.`);
-  const k = keyOf(action);
-  if (!k || k.name === "back") throw new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")} for a Web Dynpro app. Keys: Enter, Space, Escape, Tab, Shift+Tab, F4, arrows, PageUp, PageDown, Home, End, Delete, Backspace.`);
-  await frame.page().keyboard.press(k.press);
-  return `key ${k.press}; ${await idle(frame)}`;
-}
-
-/** Waits until Web Dynpro's busy indicator (#ur-loading) is gone, at most `ms`. */
-async function idle(frame: Frame, ms = 15_000): Promise<string> {
-  const t0 = Date.now();
-  await frame.waitForTimeout(150);
-  const busy = () =>
-    frame
-      .evaluate(() => {
-        const e = document.getElementById("ur-loading");
-        if (!e) return false;
-        const s = getComputedStyle(e);
-        return s.display !== "none" && s.visibility !== "hidden";
-      })
-      .catch(() => false);
-  while (Date.now() - t0 < ms && (await busy())) await frame.waitForTimeout(100);
-  return Date.now() - t0 >= ms ? `Web Dynpro still busy after ${Math.round(ms / 1000)} s: look again in a moment` : "idle";
+  if (action.do === "key") {
+    if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
+    return wdaKey(frame, action);
+  }
+  if (["okcode", "open", "grid", "toolbar", "focus"].includes(action.do))
+    throw new ActionError(`"${action.do}" does not work in a Web Dynpro app. Use press, set, select, check, combo, f4, tree, scroll or key, with ids from sap_look.`);
+  if (!action.id) throw new ActionError(`"${action.do}" needs the id of a control from sap_look.`);
+  return wdaActOn(frame, await readPage(frame), action);
 }
 
 /** The session line of a Web Dynpro tab. */

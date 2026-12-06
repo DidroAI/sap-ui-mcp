@@ -8,7 +8,7 @@ import { STUB_ROWS, VIEW_BUDGET } from "../src/core/reads.js";
 import type { WdaFacts } from "../src/webdynpro/facts.js";
 import { namesSid, resolveWda, wdaHandles } from "../src/webdynpro/ids.js";
 import type { WdaControl, WdaPage } from "../src/webdynpro/page.js";
-import { wdaControlView, wdaIds, wdaView } from "../src/webdynpro/view.js";
+import { wdaControlView, wdaFind, wdaIds, wdaView } from "../src/webdynpro/view.js";
 
 const P = "fpm_ovp_component./ztest/order";
 
@@ -122,6 +122,16 @@ describe("the view", () => {
     expect(wdaControlView(page, "main/btn[0]")).toBe("main/btn[0]  button  Z");
     expect(() => wdaControlView(page, "btn_x")).toThrow('"btn_x" names 2 controls on this screen: a.btn_x, b.btn_x. Use one of these ids.');
     expect(() => wdaControlView(page, "btn_y")).toThrow('No control "btn_y" on this screen (closest:');
+  });
+  test("wdaFind: the control an action names, its id and window; a DOM id of one rendering is refused with the reason", () => {
+    const yes = button("", "Yes");
+    const x = button(`${P}:a.btn_x`, "X");
+    const page: WdaPage = { ms: 1, windows: [{ name: "main", title: "", controls: [x, button(`${P}:b.btn_y`, "Y")] }, { name: "popup1", title: "Q", controls: [yes] }] };
+    expect(wdaFind(page, "btn_x")).toEqual({ c: x, id: "btn_x", window: "main" });
+    expect(wdaFind(page, `${P}:A.BTN_X`)).toEqual({ c: x, id: "btn_x", window: "main" });
+    expect(wdaFind(page, "POPUP1/btn[0]")).toEqual({ c: yes, id: "popup1/btn[0]", window: "popup1" });
+    expect(() => wdaFind(page, "WD0736")).toThrow("\"WD0736\" is Web Dynpro's id of one rendering: it changes with every round trip. Use an id from sap_look.");
+    expect(() => wdaFind(page, "popup2/btn[0]")).toThrow('No control "popup2/btn[0]" on this screen');
   });
   test("compact() of the server leaves the lines as they are", () => {
     const page: WdaPage = { ms: 1, windows: [{ name: "main", title: "", controls: [button("v.btn", "Go"), table("v.orders", 3)] }, { name: "popup1", title: "Q", controls: [button("", "Yes")] }] };

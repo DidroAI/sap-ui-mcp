@@ -243,3 +243,90 @@ export const WDA_GAF = `<!doctype html><html lang="en"><head><title>Create</titl
 <div ${sidAttr("fpm_gaf_component.ztest_wizard:cnr_view.previous_step_cp")} id="WD20" ct="B" lsdata='{"0":"Previous","2":"PREVIOUS"}' role="button">Previous</div>
 <div ${sidAttr("fpm_gaf_component.ztest_wizard:cnr_view.next_step_cp")} id="WD21" ct="B" lsdata='{"0":"Next","2":"NEXT"}' role="button">Next</div>
 </body></html>`;
+
+// ---- Screens for the actions (SAP-61 stage 3), with a tiny fake of Lightspeed.
+
+/**
+ * A fake of Lightspeed, enough to act on: every click, change and F4 is written to `window.__events` (with the DOM
+ * id and stable id of the element), and each sends a POST to /wd-post (answered after a delay) while #ur-loading
+ * shows, as a round trip does. Dropdown lists and button menus open on a click, checkboxes and tabs change, a tree
+ * node opens or closes, and a table marked data-fake-scroll shows `vcrc` of its rows and scrolls a row per wheel turn.
+ */
+export const FAKE_LS = `<script>
+window.__events = []; window.__posts = 0; window.__answered = 0;
+const sidOf = (e) => { for (const a of e.getAttributeNames()) if (a.startsWith("data-cust-sid")) { const t = document.createElement("textarea"); t.innerHTML = a.slice(13); return t.value.toLowerCase(); } return ""; };
+const ls = (e) => { try { return JSON.parse(e.getAttribute("lsdata") || "{}"); } catch { return {}; } };
+const roundTrip = () => {
+  const l = document.getElementById("ur-loading");
+  if (l) l.style.display = "block";
+  window.__posts++;
+  fetch("/wd-post", { method: "POST", body: "event" }).then(() => { window.__answered++; if (l) l.style.display = "none"; });
+};
+const who = (e) => { const c = e.closest("[ct], [role=tab], [role=option], td[lsmatrixrowindex]") || e; return { dom: c.id, sid: sidOf(c), text: (c.getAttribute("data-sap-ls-panel-title") || c.textContent || "").trim().slice(0, 30), row: e.closest("td[lsmatrixrowindex]")?.getAttribute("lsmatrixrowindex") ?? null }; };
+document.addEventListener("click", (ev) => {
+  const e = ev.target;
+  window.__events.push({ type: "click", ...who(e) });
+  const cb = e.closest("[ct=CB]");
+  if (cb) { const box = document.getElementById(ls(cb)["3"]); if (box) box.style.display = "block"; return; }
+  const item = e.closest("[ct=LIB_I]");
+  if (item) { const box = item.closest("[ct=LIB_P]"); const input = document.querySelector('[ct=CB][lsdata*="' + box.id + '"]'); input.value = item.getAttribute("data-itemvalue1"); box.style.display = "none"; roundTrip(); return; }
+  const btn = e.closest("[ct=B]");
+  if (btn && ls(btn)["13"]) { const m = document.getElementById(ls(btn)["14"]); if (m) { m.style.display = "block"; return; } }
+  const mi = e.closest("[ct=POMNI]");
+  if (mi) mi.closest("[ct=POMN]").style.display = "none";
+  const box = e.closest("[role=checkbox]");
+  if (box) box.setAttribute("aria-checked", box.getAttribute("aria-checked") === "true" ? "false" : "true");
+  const tab = e.closest("[role=tab]");
+  if (tab) for (const t of tab.parentElement.querySelectorAll("[role=tab]")) t.setAttribute("aria-selected", String(t === tab));
+  const hic = e.closest("td[subct=HIC]");
+  if (hic && e.matches(".lsSTStatusImg")) { const d = ls(hic); d["5"] = d["5"] === "EXPANDED" ? "COLLAPSED" : "EXPANDED"; hic.setAttribute("lsdata", JSON.stringify(d)); }
+  const sc = e.closest("td[subct=SC]");
+  if (sc) for (const o of sc.querySelectorAll(".urSTSCOuterDiv")) o.className = "urSTSCOuterDiv urSTRowSelIcon";
+  roundTrip();
+}, true);
+document.addEventListener("change", (ev) => { window.__events.push({ type: "change", ...who(ev.target), value: ev.target.value }); roundTrip(); }, true);
+document.addEventListener("keydown", (ev) => { if (ev.key === "F4" || ev.key === "Enter") { window.__events.push({ type: ev.key, ...who(document.activeElement || document.body) }); roundTrip(); } }, true);
+const drawRows = (t) => { const first = Number(t.dataset.first || 0); const n = Number(t.getAttribute("vcrc")); for (const tr of t.querySelectorAll("tr[data-row]")) tr.style.display = Number(tr.dataset.row) >= first && Number(tr.dataset.row) < first + n ? "" : "none"; };
+for (const t of document.querySelectorAll("[data-fake-scroll]")) {
+  drawRows(t);
+  t.addEventListener("wheel", (ev) => { ev.preventDefault(); const max = Number(t.getAttribute("crc")) - Number(t.getAttribute("vcrc")); t.dataset.first = String(Math.max(0, Math.min(max, Number(t.dataset.first || 0) + Math.sign(ev.deltaY)))); drawRows(t); }, { passive: false });
+}
+</script>`;
+
+const LIST = "fpm_list_uibb./ztest/order.fpm_list_uibb_/ztest/wdcc_stops_00_:v_list";
+
+/** A list of 30 stops that shows 5 at a time (all 30 in the page, as Web Dynpro holds a fragment), scrolled with the wheel. */
+function stopsTable(): string {
+  const rows = Array.from(
+    { length: 30 },
+    (_, i) =>
+      `<tr data-row="${i}"><td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="0" subct="SC"><div class="urSTSCOuterDiv urSTRowUnSelIcon" role="gridcell" style="display:inline-block;width:20px;height:18px"></div></td><td lsmatrixrowindex="${i + 1}" lsmatrixcolindex="1" subct="STC"><span id="WDS${i}" ct="TV" lsdata='{"0":"Stop ${i}"}'>Stop ${i}</span></td></tr>`,
+  ).join("");
+  return `<table id="WD90" ct="STCS" lsdata='{}' ${sidAttr(`${LIST}.stops`)} crc="30" vcrc="5" fvcri="0" mtxhrc="1" data-fake-scroll><tbody>
+<tr><td><div id="WD91" ct="HAR" lsdata='{"1":"Stops"}'>Stops</div></td></tr>
+<tr><th lsmatrixrowindex="0" lsmatrixcolindex="0" subct="HC" lsdata='{"2":"SELECTIONCOLUMN"}'></th><th lsmatrixrowindex="0" lsmatrixcolindex="1" subct="HC" lsdata='{"7":"Stop"}'>Stop</th></tr>
+${rows}</tbody></table>`;
+}
+
+/**
+ * The object page (wdaOvp, S/4HANA shape) with more to act on: a checkbox that can change, a greyed button, a link,
+ * two buttons whose stable ids end the same, the tree of WDA_TREE, a list of 30 stops, and the fake Lightspeed.
+ */
+export function wdaActPage(): string {
+  const tree = WDA_TREE.slice(WDA_TREE.indexOf('<table id="WD60"'), WDA_TREE.indexOf("<div ", WDA_TREE.indexOf("</tbody></table></td></tr></tbody></table>")))
+    // An expander on the closed node too.
+    .replace(`lsdata='{"4":1,"5":"COLLAPSED"}'>`, `lsdata='{"4":1,"5":"COLLAPSED"}'><span class="lsSTStatusImg" title="Expand Node" style="display:inline-block;width:12px;height:12px"></span>`)
+    .replace(`<span class="lsSTStatusImg" title="Collapse Node"></span>`, `<span class="lsSTStatusImg" title="Collapse Node" style="display:inline-block;width:12px;height:12px"></span>`);
+  const more = `
+<label id="WD81" ct="L" lsdata='{"1":"WD80","3":"Urgent"}' for="WD80">Urgent</label>
+<span ${sidAttr(`${FORM}.chk_urgent`)} id="WD80" ct="C_standards" role="checkbox" aria-checked="false" style="display:inline-block;width:16px;height:16px"></span>
+<div ${sidAttr(`${HEAD}.btn_print`)} id="WD82" ct="B" lsdata='{"0":"Print","5":false}' role="button" aria-disabled="true">Print</div>
+<a ${sidAttr(`${FORM}.lnk_carrier`)} id="WD83" ct="LN" lsdata='{"1":"Carrier Details"}' role="link" href="#">Carrier Details</a>
+<div ${sidAttr("ztest_order.a:v_one.btn_same")} id="WD84" ct="B" lsdata='{"0":"One"}' role="button">One</div>
+<div ${sidAttr("ztest_order.b:v_two.btn_same")} id="WD85" ct="B" lsdata='{"0":"Two"}' role="button">Two</div>
+${tree}
+${stopsTable()}`;
+  return wdaOvp("s4")
+    .replace('<div id="WD40" ct="POMN" role="menu" style="display:none">', '<div id="WD40" ct="POMN" role="menu" style="display:none;position:absolute;top:0;right:0;background:#fff">')
+    .replace("</body>", `${more}\n${FAKE_LS}\n</body>`);
+}

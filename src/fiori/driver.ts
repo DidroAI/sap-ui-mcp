@@ -21,7 +21,7 @@ import { type Action, ActionError, type Assessment, type Driver, type LookOption
 import { startGuiTcodes } from "../core/guard.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiTransactionInFrame } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
-import { webdynproAssessInFrame, webdynproLookInFrame } from "../webdynpro/index.js";
+import { webdynproActInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { assessAction, intentOf, keyOf } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open } from "./ui5.js";
 
@@ -446,6 +446,9 @@ export class FioriDriver implements Driver {
     // The home page while the address names an app that has not opened: the header names the page shown.
     if (info.transaction && parts.some((x) => /^PAGE .*\(#Shell-home, the launchpad home: /.test(x))) parts[0] = head.replace(/^FIORI {2}\S+/, "FIORI  Shell-home");
     if (options.id) {
+      // One control of a Web Dynpro app in the launchpad: read there, with its rows scrolled to.
+      if (parts.length === 1)
+        for (const f of wd) if (await webdynproHas(f, options.id)) return (await webdynproLookInFrame(f, { id: options.id, ...(options.rows ? { rows: options.rows } : {}) })) ?? "";
       // One control: its lines only, also the part of it below the fold.
       if (parts.length === 1) throw new ActionError(`No control "${options.id}" on this Fiori screen (a control of a Web GUI app inside the launchpad is read with the whole screen). Take the id from sap_look: the text after # in the compact view.`);
       return parts.join("\n");
@@ -486,6 +489,21 @@ export class FioriDriver implements Driver {
       return { frame: f, result };
     }
     return miss;
+  }
+
+  /**
+   * Does this action belong to a Web Dynpro frame? An action on a control does when the frame's view has its id; a
+   * key, when the focus is in the frame (a frame that cannot say counts as focused). The same answer for the judge
+   * and the act: both ask here first.
+   */
+  private async toWebdynpro(action: Action, wd: Frame[]): Promise<Frame | undefined> {
+    if (action.do === "open") return undefined;
+    if (action.id) {
+      for (const f of wd) if (await webdynproHas(f, action.id)) return f;
+      return undefined;
+    }
+    if (action.do === "key") for (const f of wd) if (await focusIn([f])) return f;
+    return undefined;
   }
 
   /**
@@ -534,12 +552,11 @@ export class FioriDriver implements Driver {
       return assessAction(action, undefined);
     }
     const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
+    // An id of a Web Dynpro app's view, or a key with the focus in its frame: judged by the Web Dynpro rules.
+    const wdf = await this.toWebdynpro(action, wd);
+    if (wdf) return webdynproAssessInFrame(wdf, action);
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) return webguiAssessInFrame(frame, action);
-    // A key lands where the focus is: in a Web Dynpro frame, it is judged there (its controls are not judged yet: what
-    // a key does there is not known, unless it only moves the focus). A frame that cannot say counts as focused.
-    if (action.do === "key")
-      for (const f of wd) if (await focusIn([f])) return webdynproAssessInFrame(f, action);
     // A key the surface does not have fails here, before the guard judges it.
     if (action.do === "key" && ui5.length && !keyOf(action)) throw unknownKey(action);
     if (WEBGUI_ONLY.has(action.do)) {
@@ -618,7 +635,13 @@ export class FioriDriver implements Driver {
 
   private async act1(action: Action): Promise<string> {
     if (action.do === "open") return this.open(action);
-    const { ui5, webgui: wf } = await this.frames();
+    const { ui5, webgui: wf, webdynpro: wd } = await this.frames();
+    const wdf = await this.toWebdynpro(action, wd);
+    if (wdf) {
+      const note = await webdynproActInFrame(wdf, action);
+      await this.idle();
+      return note;
+    }
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) {
       const note = await webguiActInFrame(frame, action);

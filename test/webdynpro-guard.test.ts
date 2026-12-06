@@ -1,6 +1,6 @@
 /**
- * The Web Dynpro judge while it knows no control (SAP-61 stages 1 and 2): with SAP_WRITE=off nothing runs but a
- * key that only moves the focus, also on the controls the reader now shows. Pure: no Chrome.
+ * The Web Dynpro judge while it knows no control (SAP-61 stages 1 to 3): with SAP_WRITE=off nothing runs but a
+ * key that only moves the focus, also on the controls the reader shows and the actions now run on. Pure: no Chrome.
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
@@ -48,7 +48,7 @@ describe("Web Dynpro, stage 1: every action but a focus move is unknown, so refu
       expect(unknownEffect(a)).toBe(true);
       const v = decide(off, action, a);
       expect(v.run).toBe(false);
-      // With writes on, the user's choice: the guard lets it through (the driver itself runs keys only).
+      // With writes on, the user's choice: the guard lets it through.
       expect(decide(on, action, a).run).toBe(true);
     });
   test("Tab, Shift+Tab and arrows only move the focus: reads", () => {
@@ -57,6 +57,19 @@ describe("Web Dynpro, stage 1: every action but a focus move is unknown, so refu
       const a = assessWda(action);
       expect([key, a.risk, decide(off, action, a).run]).toEqual([key, "read", true]);
     }
+  });
+});
+
+describe("Web Dynpro, stage 3: the control an action names does not make it known", () => {
+  test("every kind of control, every action on it: commit, refused under writes off, with the control in the reason", () => {
+    const kinds = ["button", "link", "field", "dropdown", "checkbox", "radio", "text", "tabs", "section", "table", "tree", "roadmap", "message"] as const;
+    for (const kind of kinds)
+      for (const raw of [{ do: "press", id: "x" }, { do: "set", id: "x", value: "1" }, { do: "select", id: "x", row: 0 }, { do: "check", id: "x" }, { do: "combo", id: "x", key: "A" }, { do: "f4", id: "x" }, { do: "tree", id: "x", row: 0 }, { do: "scroll", id: "x", to: "next" }, { do: "dblclick", id: "x" }]) {
+        const action = normalizeAction(raw);
+        const a = assessWda(action, { kind, label: "Display" });
+        expect([kind, raw, a.risk, unknownEffect(a), decide(off, action, a).run]).toEqual([kind, raw, "commit", true, false]);
+        expect(a.reason).toContain(` on ${kind} "Display" in a Web Dynpro app`);
+      }
   });
 });
 

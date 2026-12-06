@@ -254,6 +254,16 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
     }
     for (const key of ["Tab", "Shift+Tab", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "read"]);
   });
+  test("an id of the Web Dynpro frame's view is judged there, on its control, and refused under writes off (SAP-61 stage 3)", async () => {
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    for (const focused of [true, false]) {
+      const action = normalizeAction({ do: "press", id: "btn_approve" });
+      const a = await drive(focused).assess(action);
+      expect(a).toMatchObject({ risk: "commit", resolved: "z_inbox.main:v_main.btn_approve" });
+      expect(a.reason).toContain('"press" on button "Approve" in a Web Dynpro app');
+      expect(decide(off, action, a).run).toBe(false);
+    }
+  });
   test("the look reads the Web Dynpro frame below the launchpad's lines", async () => {
     const view = await drive(false).look({ compact: true });
     expect(view).toContain('WEBDYNPRO FRAME (a Web Dynpro app inside the launchpad)\nWEBDYNPRO Z_INBOX  SYSTEM ZTS (001)\nWINDOW main  "Inbox"\nbtn_approve  button  Approve  (emphasized)');

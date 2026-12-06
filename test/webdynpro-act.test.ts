@@ -1,0 +1,230 @@
+/**
+ * Actions on Web Dynpro screens (SAP-61 stage 3) in a real Chrome, on made-up pages with a fake of Lightspeed
+ * (test/webdynpro-fixtures.ts FAKE_LS): the click lands on the element the id named (by its stable id, never by a
+ * DOM id), a field is left after typing, the action waits for the round trip, and ids that name no control, or
+ * several, or a control behind a popup, are refused with the reason.
+ *
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro-act.test.ts
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { normalizeAction } from "../src/core/action.js";
+import { decide, policyFromEnv } from "../src/core/guard.js";
+import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.js";
+import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../src/webdynpro/driver.js";
+import { WDA_CONFIRM, wdaActPage, FAKE_LS } from "./webdynpro-fixtures.js";
+
+const exe = process.env.SAP_TEST_CHROME;
+// Each action waits for its round trip (150 ms here) and a quiet moment after it.
+setDefaultTimeout(30_000);
+const off = policyFromEnv({ SAP_WRITE: "off" });
+
+interface Ev {
+  type: string;
+  dom: string;
+  sid: string;
+  text: string;
+  row: string | null;
+  value?: string;
+}
+
+describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
+  let browser: Browser;
+  let server: ReturnType<typeof Bun.serve>;
+  let page: Page;
+  let base = "";
+  const pages: Record<string, string> = {
+    "/sap/bc/webdynpro/ztest/act": wdaActPage(),
+    "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM.replace("</body>", `<div id="ur-loading" ct="LA" style="display:none"></div>${FAKE_LS}</body>`),
+  };
+
+  beforeAll(async () => {
+    server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const path = new URL(req.url).pathname;
+        // A round trip: SAP answers after a while.
+        if (path === "/wd-post") {
+          await Bun.sleep(150);
+          return new Response("ok");
+        }
+        return new Response(pages[path] ?? "<!doctype html><title>Not SAP</title>", { headers: { "content-type": "text/html" } });
+      },
+    });
+    base = `http://127.0.0.1:${server.port}`;
+    browser = await chromium.launch({ executablePath: exe!, headless: true, args: ["--no-sandbox"] });
+  });
+  afterAll(async () => {
+    await browser?.close();
+    server?.stop(true);
+  });
+
+  async function open(path: string): Promise<Page> {
+    const p = await browser.newPage({ viewport: { width: 1400, height: 2400 } });
+    await p.goto(`${base}${path}?sap-client=100`);
+    return p;
+  }
+  const events = (): Promise<Ev[]> => page.evaluate(() => (window as unknown as { __events: Ev[] }).__events);
+  const posts = (): Promise<{ posts: number; answered: number }> => page.evaluate(() => ({ posts: (window as unknown as { __posts: number }).__posts, answered: (window as unknown as { __answered: number }).__answered }));
+  const act = (raw: Record<string, unknown>) => webdynproActInFrame(page.mainFrame(), normalizeAction(raw));
+  const assess = (raw: Record<string, unknown>) => webdynproAssessInFrame(page.mainFrame(), normalizeAction(raw));
+
+  describe("the object page", () => {
+    beforeEach(async () => {
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/act");
+    });
+
+    test("press: the click lands on the control the handle names, and the answer waits for the round trip", async () => {
+      expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_36" })).toBe('press "Copy"; idle');
+      const [e] = await events();
+      expect(e).toMatchObject({ type: "click", dom: "WD04", sid: "fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_36" });
+      // The POST was answered (150 ms) and the busy indicator gone before the action answered.
+      expect(await posts()).toEqual({ posts: 1, answered: 1 });
+      expect(await page.locator("#ur-loading").isVisible()).toBe(false);
+    });
+
+    test("the judge resolves a handle to the whole stable id; the action with it runs on that control", async () => {
+      const a = await assess({ do: "press", id: "fpm_ca_toolbar_element_id_2" });
+      expect(a.resolved).toBe("fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_2");
+      expect(a.reason).toBe('"press" on button "Edit" in a Web Dynpro app, whose controls this server does not judge yet, so what it does is unknown');
+      expect(decide(off, normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_2" }), a).run).toBe(false);
+      await act({ do: "press", id: a.resolved });
+      expect((await events())[0]?.dom).toBe("WD03");
+    });
+
+    test("an id judged is not acted on when the control is gone, even if another now ends the same", async () => {
+      const a = await assess({ do: "press", id: "fpm_ca_toolbar_element_id_2" });
+      // The screen changes: Edit goes, a control of another view with the same last segment comes.
+      await page.evaluate(() => {
+        const old = document.getElementById("WD03") as HTMLElement;
+        const n = old.cloneNode(true) as HTMLElement;
+        n.removeAttribute(old.getAttributeNames().find((x) => x.startsWith("data-cust-sid")) as string);
+        n.setAttribute("data-cust-sidother_view.fpm_ca_toolbar_element_id_2", "");
+        n.id = "WD99";
+        n.setAttribute("lsdata", '{"0":"Delete"}');
+        old.replaceWith(n);
+      });
+      await expect(act({ do: "press", id: a.resolved })).rejects.toThrow(/^No control "fpm_ovp_component.*" on this screen/);
+      expect(await events()).toEqual([]);
+    });
+
+    test("the element of a DOM id is checked before it is marked: a control drawn again under the same DOM id is not used", async () => {
+      const req: MarkRequest = { dom: "WD03", sid: "fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_36", kind: "button", label: "Copy", part: "self", attr: ACT_ATTR };
+      const r = await page.evaluate(markWda, req);
+      expect(r).toBe("the screen changed under it: look again");
+      expect(await page.locator(`[${ACT_ATTR}]`).count()).toBe(0);
+    });
+
+    test("ids that name nothing, several controls, or one rendering's DOM id: refused with the reason", async () => {
+      await expect(act({ do: "press", id: "WD03" })).rejects.toThrow('"WD03" is Web Dynpro\'s id of one rendering: it changes with every round trip. Use an id from sap_look.');
+      await expect(assess({ do: "press", id: "WD03" })).rejects.toThrow("id of one rendering");
+      await expect(act({ do: "press", id: "btn_same" })).rejects.toThrow('"btn_same" names 2 controls on this screen: v_one.btn_same, v_two.btn_same. Use one of these ids.');
+      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_99" })).rejects.toThrow(/^No control "fpm_ca_toolbar_element_id_99" on this screen \(closest: /);
+      await expect(act({ do: "press", id: "a:v_one.btn_same" })).resolves.toBe('press "One"; idle');
+      expect(await events()).toHaveLength(1);
+    });
+
+    test("greyed out, read-only, and actions a control does not take: refused, nothing clicked", async () => {
+      await expect(act({ do: "press", id: "btn_print" })).rejects.toThrow("button btn_print is greyed out: it cannot be used now.");
+      await expect(act({ do: "set", id: "fgl2_8b2be44e", value: "SHIP" })).rejects.toThrow("field fgl2_8b2be44e is read-only: it cannot be typed into.");
+      await expect(act({ do: "check", id: "chk_hazard", value: false })).rejects.toThrow("checkbox chk_hazard is read-only.");
+      await expect(act({ do: "set", id: "fpm_ca_toolbar_element_id_2", value: "x" })).rejects.toThrow('"set" does not work on button fpm_ca_toolbar_element_id_2. Use press');
+      await expect(act({ do: "okcode", value: "/n" })).rejects.toThrow('"okcode" does not work in a Web Dynpro app.');
+      expect(await events()).toEqual([]);
+    });
+
+    test("set: types the value and leaves the field with Tab, which is when Web Dynpro takes it", async () => {
+      expect(await act({ do: "set", id: "fgl2_10184029.1", value: "ZT01" })).toBe('set "Carrier" = "ZT01"; idle');
+      expect(await page.locator("#WD1A").inputValue()).toBe("ZT01");
+      expect(await page.evaluate(() => document.activeElement?.id)).not.toBe("WD1A");
+      const ev = await events();
+      expect(ev.find((e) => e.type === "change")).toMatchObject({ dom: "WD1A", value: "ZT01" });
+      expect(ev.some((e) => e.type === "Enter")).toBe(false);
+      expect(await posts()).toEqual({ posts: ev.length, answered: ev.length });
+    });
+
+    test("f4: F4 in the field the id names", async () => {
+      expect(await act({ do: "f4", id: "fgl2_10184029.1" })).toBe('f4 on "Carrier"; idle');
+      expect((await events()).find((e) => e.type === "F4")?.dom).toBe("WD1A");
+      await expect(act({ do: "f4", id: "fgl2_9a2be44e" })).rejects.toThrow("has no value help");
+    });
+
+    test("combo: opens the list and picks the entry; an entry it does not have is said with the entries", async () => {
+      expect(await act({ do: "combo", id: "ddlb_priority" })).toBe("combo ddlb_priority: nothing chosen. Entries: High | Normal | Low");
+      expect(await act({ do: "combo", id: "ddlb_priority", key: "high" })).toBe('combo "Priority" = "High"; idle');
+      expect(await page.locator("#WD1E").inputValue()).toBe("High");
+      await expect(act({ do: "combo", id: "ddlb_priority", key: "Urgent" })).rejects.toThrow('No entry "Urgent" in dropdown ddlb_priority. Entries: High | Normal | Low.');
+    });
+
+    test("check: clicks only when the box is not as asked", async () => {
+      expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent" on; idle');
+      expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent": already checked');
+      expect(await page.locator("#WD80").getAttribute("aria-checked")).toBe("true");
+      expect((await events()).filter((e) => e.dom === "WD80")).toHaveLength(1);
+    });
+
+    test("select a tab by its name; a name it does not have lists the tabs", async () => {
+      expect(await act({ do: "select", id: "panel_stack_1_col_1_row_1", value: "items" })).toBe('select tab "Items"; idle');
+      expect((await events())[0]).toMatchObject({ type: "click", text: "Items" });
+      await expect(act({ do: "select", id: "panel_stack_1_col_1_row_1", value: "Costs" })).rejects.toThrow("No tab \"Costs\" in panel_stack_1_col_1_row_1. Tabs: General Data | Items | Notes.");
+    });
+
+    test("press with button: an entry of the button's menu", async () => {
+      expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "consistency" })).toBe('press "Check" > "Consistency"; idle');
+      const ev = await events();
+      expect(ev.map((e) => e.dom)).toEqual(["WD05", "WD41"]);
+      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_36", button: "Once" })).rejects.toThrow("has no menu");
+    });
+
+    test("a link", async () => {
+      expect(await act({ do: "press", id: "lnk_carrier" })).toBe('press "Carrier Details"; idle');
+      expect((await events())[0]?.dom).toBe("WD83");
+    });
+
+    test("tree: open and close a node by its row, a leaf says so, select a row by its selector", async () => {
+      expect(await act({ do: "tree", id: "dynamic_table", row: 1 })).toBe("tree expand dynamic_table row 1; idle");
+      expect(await act({ do: "tree", id: "dynamic_table", row: 1, how: "expand" })).toBe("tree dynamic_table row 1: already open");
+      expect(await act({ do: "tree", id: "dynamic_table", node: "0", how: "collapse" })).toBe("tree collapse dynamic_table row 0; idle");
+      expect(await act({ do: "tree", id: "dynamic_table", row: 2, how: "expand" })).toBe("tree dynamic_table row 2: a leaf, nothing to expand");
+      expect(await act({ do: "select", id: "dynamic_table", row: 2 })).toBe("select dynamic_table row 2; idle");
+      expect(await act({ do: "tree", id: "dynamic_table", row: 1, how: "select" })).toBe("select dynamic_table row 1: already selected");
+      expect((await events()).map((e) => e.row)).toEqual(["2", "1", "3"]);
+      await expect(act({ do: "tree", id: "dynamic_table", row: 7 })).rejects.toThrow("dynamic_table: the table has 3 rows (0 to 2).");
+    });
+
+    test("scroll: to a row, next, last, first; a row not on show is scrolled to before it is selected", async () => {
+      expect(await act({ do: "scroll", id: "stops", to: 12 })).toBe("scroll stops: rows 12 to 16 of 30 on show");
+      expect(await act({ do: "scroll", id: "stops", to: "next" })).toBe("scroll stops: rows 17 to 21 of 30 on show");
+      expect(await act({ do: "scroll", id: "stops", to: "last" })).toBe("scroll stops: rows 25 to 29 of 30 on show");
+      expect(await act({ do: "scroll", id: "stops", to: "prev" })).toBe("scroll stops: rows 20 to 24 of 30 on show");
+      expect(await act({ do: "scroll", id: "stops", to: "first" })).toBe("scroll stops: rows 0 to 4 of 30 on show");
+      await expect(act({ do: "select", id: "stops", row: 8 })).rejects.toThrow('stops: row 8 is not on show (rows 0 to 4 are): scroll to it first, {"do":"scroll","id":"<table>","to":8}.');
+      await act({ do: "scroll", id: "stops", to: 6 });
+      expect(await act({ do: "select", id: "stops", row: 8 })).toBe("select stops row 8; idle");
+      expect((await events()).at(-1)?.row).toBe("9");
+    });
+
+    test("sap_look with rows reads the rows asked for", async () => {
+      const r = await webdynproLookInFrame(page.mainFrame(), { id: "stops", rows: { from: 27, to: 40 } });
+      expect(r?.split("\n")).toEqual(['stops  table  "Stops"  rows 30 (visible 5); columns: Stop', "  row 27: Stop 27", "  row 28: Stop 28", "  row 29: Stop 29"]);
+    });
+  });
+
+  describe("a popup", () => {
+    beforeEach(async () => {
+      await page?.close();
+      page = await open("/sap/bc/webdynpro/ztest/confirm");
+    });
+
+    test("a control behind the popup is refused; one of the popup is pressed by its place", async () => {
+      await expect(act({ do: "set", id: "inp_ref", value: "A" })).rejects.toThrow('inp_ref: it is behind the popup "Save Changes": close the popup first (or use a control in it).');
+      expect(await act({ do: "press", id: "popup1/btn[2]" })).toBe('press "Cancel"; idle');
+      expect((await events()).map((e) => e.dom)).toEqual(["WD13"]);
+      // The judge's resolved id for a place id is the place id itself.
+      expect((await assess({ do: "press", id: "popup1/btn[2]" })).resolved).toBeUndefined();
+      expect(decide(off, normalizeAction({ do: "press", id: "popup1/btn[0]" }), await assess({ do: "press", id: "popup1/btn[0]" })).run).toBe(false);
+    });
+  });
+});

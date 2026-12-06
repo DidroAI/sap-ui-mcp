@@ -215,20 +215,37 @@ export function wdaView(f: WdaFacts, page: WdaPage | undefined, options: WdaView
   return text;
 }
 
-/** The view of one control (`sap_look` with an id): its line and all its rows and entries; with `rows`, those of them drawn. */
-export function wdaControlView(page: WdaPage, ident: string, rows?: { from: number; to: number }): string {
+/** A DOM id of one rendering ("WD0736"): it changes with every round trip, so it names nothing. */
+const DOM_ID = /^WD[0-9A-F]{2,}$/i;
+
+/**
+ * The control a handle or place id from the view names on this screen, and the id the view gives it. Throws an
+ * ActionError that says why when it names none or several, or is one of Web Dynpro's DOM ids. Pure.
+ */
+export function wdaFind(page: WdaPage, ident: string): { c: WdaControl; id: string; window: string } {
   const ids = wdaIds(page);
-  const byPlace = [...ids].find(([, id]) => id.toLowerCase() === ident.trim().toLowerCase());
-  if (byPlace) return controlLines(byPlace[0], byPlace[1], false, false, rows).join("\n");
+  const windowOf = (c: WdaControl) => page.windows.find((w) => w.controls.includes(c))?.name ?? "main";
+  const want = ident.trim();
+  const byPlace = [...ids].find(([, id]) => id.toLowerCase() === want.toLowerCase() && id.includes("/"));
+  if (byPlace) return { c: byPlace[0], id: byPlace[1], window: windowOf(byPlace[0]) };
   const all = [...ids.keys()].filter((c) => c.sid);
   const r = resolveWda(
     all.map((c) => c.sid),
-    ident,
+    want,
   );
-  if ("none" in r) throw new ActionError(`No control "${ident}" on this screen${closestText(closestIds([...ids.values()], ident))}. Use an id from sap_look (the screen may have changed).`);
+  if ("none" in r) {
+    if (DOM_ID.test(want)) throw new ActionError(`"${want}" is Web Dynpro's id of one rendering: it changes with every round trip. Use an id from sap_look.`);
+    throw new ActionError(`No control "${want}" on this screen${closestText(closestIds([...ids.values()], want))}. Use an id from sap_look (the screen may have changed).`);
+  }
   const handles = wdaHandles(all.map((c) => c.sid));
-  if ("several" in r) throw new ActionError(`"${ident}" names ${r.several.length} controls on this screen: ${r.several.slice(0, 8).map((s) => handles.get(s) ?? s).join(", ")}. Use one of these ids.`);
+  if ("several" in r) throw new ActionError(`"${want}" names ${r.several.length} controls on this screen: ${r.several.slice(0, 8).map((s) => handles.get(s) ?? s).join(", ")}. Use one of these ids.`);
   // The last on the screen: a popup's control before the main window's.
   const c = all.filter((x) => x.sid === r.sid).at(-1) as WdaControl;
-  return controlLines(c, ids.get(c) ?? c.sid, false, false, rows).join("\n");
+  return { c, id: ids.get(c) ?? c.sid, window: windowOf(c) };
+}
+
+/** The view of one control (`sap_look` with an id): its line and all its rows and entries; with `rows`, those of them drawn. */
+export function wdaControlView(page: WdaPage, ident: string, rows?: { from: number; to: number }): string {
+  const { c, id } = wdaFind(page, ident);
+  return controlLines(c, id, false, false, rows).join("\n");
 }

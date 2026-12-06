@@ -1,0 +1,277 @@
+/**
+ * Running an action on a Web Dynpro screen: the control is found by its id
+ * in the view (view.ts `wdaFind`), the part acted on is marked in the page
+ * (controls.ts `markWda`, which checks it is still that control), and
+ * Playwright clicks or types there as a person would (Lightspeed listens to
+ * the mouse and the keyboard, not to `click()`). Then the action waits for
+ * Web Dynpro's round trip (idle.ts).
+ *
+ *   press    a button, a link; with "button": an entry of the button's menu; a tab or roadmap step by "value"
+ *   select   a tab or roadmap step by "value", a radio button, a row of a table or tree by "row"
+ *   set      a field: typed, then Tab, which is when Web Dynpro takes the value (no Enter)
+ *   check    a checkbox, "value" true (default) or false
+ *   combo    a dropdown entry by its text or key; without one, lists the entries
+ *   f4       the value help of a field (F4 in it)
+ *   tree     a tree's row by "row": "how" expand (default), collapse or select
+ *   scroll   a table or tree, "to" a row (from 0), next, prev, first or last
+ *   key      to the focused element
+ */
+import type { Frame, Locator } from "playwright-core";
+import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { type Action, ActionError } from "../core/types.js";
+import { keyOf } from "../fiori/risk.js";
+import { keepFocused } from "../browser/tab.js";
+import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
+import { wdaIdle, wdaMark } from "./idle.js";
+import type { WdaControl, WdaPage } from "./page.js";
+import { wdaFind } from "./view.js";
+
+/** How long a click or typing may wait for its element. */
+const CLICK_MS = 8000;
+/** The most rounds of wheel turns one scroll takes to reach its row. */
+const SCROLL_TURNS = 40;
+/** After wheel turns: the table moves in the page at once; a request for more rows leaves within this time. */
+const WHEEL_LEAD_MS = 200;
+
+export interface WdaTarget {
+  c: WdaControl;
+  id: string;
+}
+
+const quote = (s: string) => `"${s}"`;
+
+/** Marks a part of the control and returns what the page said; an ActionError that names the control when it cannot. */
+async function markPart(frame: Frame, t: WdaTarget, part: MarkPart, extra: { name?: string; row?: number } = {}): Promise<Marked> {
+  const r = await frame
+    .evaluate(markWda, { dom: t.c.dom, sid: t.c.sid, kind: t.c.kind, label: t.c.label, part, attr: ACT_ATTR, ...extra })
+    .catch((e: Error) => `the page did not answer (${e.message.split("\n")[0]?.slice(0, 80)}): look again`);
+  if (typeof r === "string") throw new ActionError(`${t.id}: ${r}.`);
+  return r;
+}
+
+const marked = (frame: Frame): Locator => frame.locator(`[${ACT_ATTR}]`).first();
+
+/** Clicks the marked element and waits for the round trip. */
+async function click(frame: Frame, how: "click" | "dblclick" = "click"): Promise<string> {
+  const mark = wdaMark(frame);
+  const loc = marked(frame);
+  if (how === "dblclick") await loc.dblclick({ timeout: CLICK_MS });
+  else await loc.click({ timeout: CLICK_MS });
+  return wdaIdle(frame, mark);
+}
+
+/** The name an action gives for a tab, step or entry: "value", else "key". */
+const nameOf = (a: Action): string => String(a.value ?? a.key ?? "").trim();
+
+function rowOf(a: Action): number | undefined {
+  if (typeof a.row === "number") return a.row;
+  if (typeof a.node === "string" && /^\d+$/.test(a.node.trim())) return Number(a.node.trim());
+  return undefined;
+}
+
+const greyed = (c: WdaControl) => c.states.includes("greyed out");
+
+/** Runs one action on the control it names, on a screen just read; the answer's first words say what was done. */
+export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Promise<string> {
+  const t = wdaFind(page, String(action.id ?? ""));
+  const { c, id } = t;
+  const what = `${c.kind} ${id}`;
+  if (greyed(c)) throw new ActionError(`${what} is greyed out: it cannot be used now.`);
+  await keepFocused(frame.page());
+  const verb = action.do === "click" ? "press" : action.do;
+  const row = rowOf(action);
+  const isTable = c.kind === "table" || c.kind === "tree";
+
+  switch (verb) {
+    case "press":
+    case "select":
+    case "dblclick": {
+      if (c.kind === "button" || c.kind === "link") {
+        if (verb === "select") break;
+        if (action.button) return pressMenu(frame, t, action.button);
+        await markPart(frame, t, "self");
+        return `${verb} ${quote(c.label)}; ${await click(frame, verb === "dblclick" ? "dblclick" : "click")}`;
+      }
+      if (c.kind === "tabs" || c.kind === "roadmap") {
+        const name = nameOf(action);
+        const part = c.kind === "tabs" ? "tab" : "step";
+        const m = await markPart(frame, t, part, { name });
+        if (!m.text) throw new ActionError(`${name ? `No ${part} ${quote(name)} in ${id}` : `${verb} on ${id} needs "value": the ${part} by its name`}. ${part === "tab" ? "Tabs" : "Steps"}: ${(m.names ?? []).join(" | ")}.`);
+        return `${verb} ${part} ${quote(m.text)}; ${await click(frame)}`;
+      }
+      if (c.kind === "radio" || (c.kind === "checkbox" && verb === "press")) {
+        await markPart(frame, t, "self");
+        return `${verb} ${quote(c.label)}; ${await click(frame)}`;
+      }
+      if (isTable && row !== undefined && verb !== "dblclick") return selectRow(frame, t, row);
+      if (isTable) throw new ActionError(`${verb} on ${id} needs "row": the row's number from sap_look, e.g. {"do":"select","id":"${id}","row":0}.`);
+      break;
+    }
+    case "set": {
+      if (c.kind === "dropdown") return combo(frame, t, String(action.value ?? ""));
+      if (c.kind === "checkbox") return check(frame, t, action.value);
+      if (c.kind !== "field") break;
+      const m = await markPart(frame, t, "input");
+      if (m.readOnly || c.states.includes("read-only")) throw new ActionError(`${what} is read-only: it cannot be typed into.`);
+      const raw = action.value == null ? "" : String(action.value);
+      const lines = await marked(frame)
+        .evaluate((e) => e.tagName === "TEXTAREA")
+        .catch(() => false);
+      const single = oneLine(raw);
+      const text = lines ? raw : single.text;
+      const mark = wdaMark(frame);
+      const loc = marked(frame);
+      await loc.click({ timeout: CLICK_MS });
+      await loc.fill(text, { timeout: CLICK_MS });
+      // Tab leaves the field: that is when Web Dynpro takes the value. Enter would also run the field's action.
+      await loc.press("Tab", { timeout: CLICK_MS }).catch(async () => frame.page().keyboard.press("Tab"));
+      const note = !lines && single.had ? ` (${ONE_LINE_NOTE})` : "";
+      return `set ${quote(c.label)} = ${quote(text)}${note}; ${await wdaIdle(frame, mark)}`;
+    }
+    case "check":
+      if (c.kind === "checkbox") return check(frame, t, action.value);
+      break;
+    case "combo":
+      if (c.kind === "dropdown") return combo(frame, t, nameOf(action));
+      break;
+    case "f4": {
+      if (c.kind !== "field") break;
+      if (!c.states.includes("f4")) throw new ActionError(`${what} has no value help.`);
+      await markPart(frame, t, "input");
+      const mark = wdaMark(frame);
+      await marked(frame).click({ timeout: CLICK_MS });
+      await frame.page().keyboard.press("F4");
+      return `f4 on ${quote(c.label)}; ${await wdaIdle(frame, mark)}`;
+    }
+    case "tree": {
+      if (!isTable) break;
+      if (row === undefined) throw new ActionError(`tree on ${id} needs "row": the row's number from sap_look, e.g. {"do":"tree","id":"${id}","row":0,"how":"expand"}.`);
+      const how = String(action.how ?? "expand").toLowerCase();
+      if (how === "select") return selectRow(frame, t, row);
+      if (how !== "expand" && how !== "collapse") throw new ActionError(`tree "how" is expand, collapse or select, not ${quote(how)}.`);
+      const m = await markPart(frame, t, "expander", { row });
+      if (m.open === null) return `tree ${id} row ${row}: a leaf, nothing to ${how}`;
+      if (m.open === (how === "expand")) return `tree ${id} row ${row}: already ${how === "expand" ? "open" : "closed"}`;
+      return `tree ${how} ${id} row ${row}; ${await click(frame)}`;
+    }
+    case "scroll":
+      if (isTable) return scroll(frame, t, action.to ?? (row !== undefined ? row : "next"));
+      break;
+  }
+  throw new ActionError(`"${action.do}" does not work on ${what}. ${USE[c.kind] ?? "sap_look shows what each control is."}`);
+}
+
+/** What works on each kind of control, said when an action does not. */
+const USE: Partial<Record<WdaControl["kind"], string>> = {
+  button: 'Use press (with "button" for an entry of its menu).',
+  link: "Use press.",
+  field: "Use set, or f4 for its value help.",
+  dropdown: 'Use combo with "key": the entry\'s text or key.',
+  checkbox: 'Use check with "value" true or false.',
+  radio: "Use select.",
+  tabs: 'Use select with "value": the tab\'s name.',
+  roadmap: 'Use select with "value": the step\'s name.',
+  table: 'Use select with "row", or scroll with "to".',
+  tree: 'Use tree with "row" and "how" (expand, collapse, select), or scroll with "to".',
+  text: "A text cannot be acted on.",
+  section: "A section cannot be acted on.",
+};
+
+async function check(frame: Frame, t: WdaTarget, value: unknown): Promise<string> {
+  if (t.c.states.includes("read-only")) throw new ActionError(`checkbox ${t.id} is read-only.`);
+  const want = !(value === false || value === "false" || value === 0 || value === "" || value === " ");
+  const m = await markPart(frame, t, "self");
+  if (m.checked === want) return `check ${quote(t.c.label)}: already ${want ? "checked" : "unchecked"}`;
+  return `check ${quote(t.c.label)} ${want ? "on" : "off"}; ${await click(frame)}`;
+}
+
+async function combo(frame: Frame, t: WdaTarget, wanted: string): Promise<string> {
+  const options = t.c.options ?? [];
+  if (!wanted) return `combo ${t.id}: nothing chosen. Entries: ${options.join(" | ") || "(none read)"}`;
+  if (t.c.states.includes("read-only")) throw new ActionError(`dropdown ${t.id} is read-only.`);
+  await markPart(frame, t, "input");
+  const mark = wdaMark(frame);
+  await marked(frame).click({ timeout: CLICK_MS });
+  await wdaIdle(frame, mark);
+  const m = await markPart(frame, t, "entry", { name: wanted }).catch(async (e: Error) => {
+    await frame.page().keyboard.press("Escape");
+    throw e;
+  });
+  if (!m.text) {
+    await frame.page().keyboard.press("Escape");
+    throw new ActionError(`No entry ${quote(wanted)} in dropdown ${t.id}. Entries: ${(m.names ?? options).join(" | ")}.`);
+  }
+  return `combo ${quote(t.c.label)} = ${quote(m.text)}; ${await click(frame)}`;
+}
+
+async function pressMenu(frame: Frame, t: WdaTarget, entry: string): Promise<string> {
+  if (!t.c.states.includes("menu")) throw new ActionError(`button ${t.id} has no menu: press it without "button".`);
+  await markPart(frame, t, "self");
+  const opened = await click(frame);
+  const m = await markPart(frame, t, "menu", { name: entry }).catch(async (e: Error) => {
+    await frame.page().keyboard.press("Escape");
+    throw e;
+  });
+  if (!m.text) {
+    await frame.page().keyboard.press("Escape");
+    throw new ActionError(`No entry ${quote(entry)} in the menu of ${t.id}. Entries: ${(m.names ?? []).join(" | ") || "(none)"}.`);
+  }
+  return `press ${quote(t.c.label)} > ${quote(m.text)}; ${opened === "idle" ? await click(frame) : opened}`;
+}
+
+async function selectRow(frame: Frame, t: WdaTarget, row: number): Promise<string> {
+  const m = await markPart(frame, t, "row", { row });
+  if (m.selected) return `select ${t.id} row ${row}: already selected`;
+  return `select ${t.id} row ${row}; ${await click(frame)}`;
+}
+
+/**
+ * Scrolls a table or tree with the mouse wheel over it, as a person does, until the row asked for is the first on
+ * show (or the last rows are). Web Dynpro scrolls the rows it holds in the page itself and asks the server for more
+ * as they run out; how far one turn goes varies, so each turn is measured.
+ */
+async function scroll(frame: Frame, t: WdaTarget, to: unknown): Promise<string> {
+  let m = await markPart(frame, t, "table");
+  const s0 = m.shown ?? { first: 0, last: -1, total: 0 };
+  const page = Math.max(1, s0.last - s0.first + 1);
+  const want = (s: { first: number; total: number }): number => {
+    const n = typeof to === "number" ? to : to === "first" ? 0 : to === "last" ? s.total - page : to === "prev" ? s0.first - page : s0.first + page;
+    return Math.max(0, Math.min(n, Math.max(0, s.total - page)));
+  };
+  if (!["first", "last", "next", "prev"].includes(String(to)) && typeof to !== "number") throw new ActionError('scroll "to" is a row number (from 0), "next", "prev", "first" or "last".');
+  let s = s0;
+  let still = 0;
+  for (let turn = 0; turn < SCROLL_TURNS && s.first !== want(s); turn++) {
+    const box = await marked(frame).boundingBox();
+    if (!box) throw new ActionError(`${t.id} is not on show: look again.`);
+    const mark = wdaMark(frame);
+    const rows = want(s) - s.first;
+    await frame.page().mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 200));
+    // A turn of the wheel moves a row, turns in a row up to two each: as many as the way is, the next turn corrects.
+    for (let i = 0; i < Math.max(1, Math.ceil(Math.abs(rows) / 2)); i++) await frame.page().mouse.wheel(0, Math.sign(rows) * 100);
+    const idle = await wdaIdle(frame, mark, undefined, WHEEL_LEAD_MS);
+    if (idle !== "idle") return `scroll ${t.id}: ${idle}`;
+    m = await markPart(frame, t, "table");
+    const n = m.shown ?? s;
+    still = n.first === s.first ? still + 1 : 0;
+    s = n;
+    if (still >= 2) break;
+  }
+  return `scroll ${t.id}: rows ${s.first} to ${s.last} of ${s.total} on show`;
+}
+
+/** Scrolls a table or tree so that `row` is the first on show (as near as it goes); says where it is now. */
+export function wdaScrollTo(frame: Frame, t: WdaTarget, row: number): Promise<string> {
+  return scroll(frame, t, row);
+}
+
+/** A key, to the focused element of the frame's page. */
+export async function wdaKey(frame: Frame, action: Action): Promise<string> {
+  const k = keyOf(action);
+  if (!k || k.name === "back")
+    throw new ActionError(`Unknown key ${JSON.stringify(action.key ?? action.value ?? "")} for a Web Dynpro app. Keys: Enter, Space, Escape, Tab, Shift+Tab, F4, arrows, PageUp, PageDown, Home, End, Delete, Backspace.`);
+  await keepFocused(frame.page());
+  const mark = wdaMark(frame);
+  await frame.page().keyboard.press(k.press);
+  return `key ${k.press}; ${await wdaIdle(frame, mark)}`;
+}

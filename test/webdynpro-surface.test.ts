@@ -126,28 +126,31 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     }
   });
 
-  test("with writes off, nothing but a focus key runs; with writes on, only keys can", async () => {
+  test("with writes off, nothing but a focus key runs; ids that name no control are refused; with writes on, the action runs", async () => {
     const p = await tab("/sap/bc/webdynpro/ztest/order");
     try {
       const found = (await listed("/ztest/order"))[0]!;
       const d = await surface.open(found);
       const off = policyFromEnv({ SAP_WRITE: "off" });
-      for (const raw of [{ do: "press", id: "WD02" }, { do: "set", id: "x", value: "1" }, { do: "key", key: "Enter" }, { do: "key", key: "Escape" }, { do: "okcode", value: "/nVA03" }, { do: "select", id: "x" }]) {
+      for (const raw of [{ do: "press", id: "main/btn[0]" }, { do: "key", key: "Enter" }, { do: "key", key: "Escape" }, { do: "okcode", value: "/nVA03" }, { do: "select", id: "main/btn[0]" }]) {
         const action = normalizeAction(raw);
         const a = await d.assess(action);
         expect([raw, a.risk, decide(off, action, a).run]).toEqual([raw, "commit", false]);
         expect(a.reason).toContain("so what it does is unknown");
       }
+      await expect(d.assess(normalizeAction({ do: "set", id: "x", value: "1" }))).rejects.toThrow('No control "x" on this screen');
+      await expect(d.assess(normalizeAction({ do: "press", id: "WD02" }))).rejects.toThrow("Web Dynpro's id of one rendering");
       const tabKey = normalizeAction({ do: "key", key: "Tab" });
       expect((await d.assess(tabKey)).risk).toBe("read");
       expect(await d.act(tabKey)).toStartWith("key Tab");
-      await expect(d.act(normalizeAction({ do: "press", id: "WD02" }))).rejects.toThrow('"press" is not available in Web Dynpro apps yet');
+      await expect(d.act(normalizeAction({ do: "press", id: "WD02" }))).rejects.toThrow("Web Dynpro's id of one rendering");
+      expect(await d.act(normalizeAction({ do: "press", id: "main/btn[0]" }))).toBe('press "Edit"; idle');
     } finally {
       await p.close();
     }
   });
 
-  test("the driver's look reads the screen; what it shows is still refused with writes off, and only keys run", async () => {
+  test("the driver's look reads the screen; what it shows is still refused with writes off, and runs with writes on", async () => {
     const p = await tab("/sap/bc/webdynpro/ztest/ovp");
     try {
       const found = (await listed("/ztest/ovp"))[0]!;
@@ -161,7 +164,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
         const a = await d.assess(action);
         expect([raw, a.risk, decide(off, action, a).run]).toEqual([raw, "commit", false]);
       }
-      await expect(d.act(normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_2" }))).rejects.toThrow('"press" is not available in Web Dynpro apps yet: only keys can be sent.');
+      expect(await d.act(normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_2" }))).toBe('press "Edit"; idle');
     } finally {
       await p.close();
     }
