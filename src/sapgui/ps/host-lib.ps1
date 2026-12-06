@@ -719,8 +719,17 @@ function Op-Act($req) {
       $fv = T $o 'FirstVisibleRow'
       if ($null -ne $fv) { $pos = [int]$fv }
       $target = Scroll-Target $a['to'] $pos $page ([Math]::Max(0, $rc - $page))
-      if ($target -ne $pos) { S $o 'FirstVisibleRow' $target }
-      $res.from = $pos; $res.first = $target; $res.visible = $page; $res.total = $rc
+      $first = $pos
+      if ($target -ne $pos) {
+        # Read back where SAP put it: an error in the status bar can hold the grid where it was.
+        S $o 'FirstVisibleRow' $target
+        Wait-Ready $ses
+        $o = G $ses 'FindById' @($id)
+        $first = $target
+        $nf = T $o 'FirstVisibleRow'
+        if ($null -ne $nf) { $first = [int]$nf }
+      }
+      $res.from = $pos; $res.first = $first; $res.visible = $page; $res.total = $rc
     }
     else {
       $sb = T $o 'VerticalScrollbar'
@@ -730,8 +739,18 @@ function Op-Act($req) {
       $page = [int](T $sb 'PageSize')
       if ($page -lt 1) { $page = 1 }
       $target = Scroll-Target $a['to'] $pos $page $max
-      if ($target -ne $pos) { S $sb 'Position' $target }
-      $res.from = $pos; $res.first = $target; $res.visible = $page; $res.total = $max + $page
+      $first = $pos
+      if ($target -ne $pos) {
+        # Scrolling is a roundtrip: the table is found again, and its position read back.
+        # An error in the status bar holds the table where it was.
+        S $sb 'Position' $target
+        Wait-Ready $ses
+        $o = G $ses 'FindById' @($id)
+        $first = $target
+        $nsb = T $o 'VerticalScrollbar'
+        if ($null -ne $nsb) { $first = [int](T $nsb 'Position') }
+      }
+      $res.from = $pos; $res.first = $first; $res.visible = $page; $res.total = $max + $page
     }
     return $res
   }

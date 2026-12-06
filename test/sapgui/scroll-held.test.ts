@@ -6,6 +6,8 @@
  * of 13 rows, 6 shown, at row 6; no SAP GUI and no SAP data.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
@@ -71,4 +73,32 @@ describe("sapgui: a scroll SAP does not make", () => {
     expect(await d.act({ do: "scroll", id: "tblZTAXES", to: "next" })).toBe(`${TABLE} is already there: rows 7 to 12 of 13 (the end)`);
     expect(await d.act({ do: "scroll", id: "tblZTAXES", to: 7 })).toBe(`${TABLE} is already there: rows 7 to 12 of 13 (the end)`);
   });
+});
+
+/**
+ * The fake above returns where the table is after the roundtrip. The real host
+ * (ps/host-lib.ps1, Windows only) must do the same: after it sets the position,
+ * it waits, finds the control again and reads the position back. A host that
+ * answered the row it asked for would say "moved" for a table SAP held.
+ */
+describe("host-lib.ps1: a scroll reads back where SAP put the control", () => {
+  const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+  const scroll = lib.slice(lib.indexOf("elseif ($do -eq 'scroll')"), lib.indexOf("elseif ($do -eq 'grid')"));
+  const grid = scroll.slice(scroll.indexOf("S $o 'FirstVisibleRow' $target"), scroll.indexOf("$res.from", scroll.indexOf("S $o 'FirstVisibleRow' $target")));
+  const table = scroll.slice(scroll.indexOf("S $sb 'Position' $target"), scroll.lastIndexOf("$res.from"));
+
+  for (const [name, part, read] of [
+    ["a grid", grid, "$nf = T $o 'FirstVisibleRow'"],
+    ["a table control", table, "$first = [int](T $nsb 'Position')"],
+  ] as const)
+    test(`${name}: Wait-Ready, FindById, then the position read again`, () => {
+      expect(part.length).toBeGreaterThan(0);
+      const wait = part.indexOf("Wait-Ready $ses");
+      const find = part.indexOf("$o = G $ses 'FindById' @($id)");
+      const again = part.indexOf(read);
+      expect(wait).toBeGreaterThan(0);
+      expect(find).toBeGreaterThan(wait);
+      expect(again).toBeGreaterThan(find);
+      expect(scroll).not.toContain("$res.first = $target");
+    });
 });
