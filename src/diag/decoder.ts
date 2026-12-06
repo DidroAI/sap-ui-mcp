@@ -43,7 +43,6 @@ import { ClassicState, type SentCell } from "./classic.js";
 import { Controls } from "./controls.js";
 import { parseRfc } from "./rfc.js";
 import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagTableRow, DiagWindow } from "./screen.js";
-import { emptyControl } from "./view.js";
 import { clean, decode, keep } from "./text.js";
 import { type DiagItem, type FrameEvent, hasId, ID, NiFramer, parseItems, parseMessage } from "./wire.js";
 
@@ -454,13 +453,14 @@ export class DiagDecoder {
         mine.push(c);
         caption ??= c.title;
       }
-      // A toolbar or an HTML page in a docking container of a main window's dynpro (ME23N's help pane): shown with
-      // it. They take no action of their own; a grid or a tree docked so keeps the rule below. Never on a popup: a
-      // control there makes the guard read it as more than a message (sapgui-diag plainPopup, lossUnclear).
-      // A grid or tree docked so whose content this reader has not (VA03's document flow): shown too, as not read, so
-      // that the agent goes to the screenshot instead of guessing at ids (O2C-08, 2026-12-06).
+      // A toolbar, an HTML page, a grid or a tree in a docking container of a main window's dynpro (ME23N's help
+      // pane, VA03's document flow): shown with it. A grid or tree docked so was left to the rule below, which keeps
+      // only what the server touched after the screen came: the document flow's tree, filled before its screen, was
+      // never shown (O2C-08, 2026-12-06: "shell 117", "117", "html" tried before the screenshot). One with nothing
+      // read says so (view.ts emptyControl). Never on a popup: a control there makes the guard read it as more than
+      // a message (sapgui-diag plainPopup, lossUnclear).
       for (const c of controls) {
-        if (w.modal || c.container !== undefined || c.dynpro || (c.kind !== "toolbar" && c.kind !== "html" && !emptyControl(c))) continue;
+        if (w.modal || c.container !== undefined || c.dynpro || (c.kind !== "toolbar" && c.kind !== "html" && c.kind !== "grid" && c.kind !== "tree")) continue;
         let at = c.parent === undefined ? undefined : byId.get(c.parent);
         for (let i = 0; at && !at.dynpro && i < 20; i++) at = at.parent === undefined ? undefined : byId.get(at.parent);
         if (here(at)) mine.push(c);

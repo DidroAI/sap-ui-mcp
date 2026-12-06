@@ -12,6 +12,8 @@ import { replay } from "../../src/record/replay.js";
 import { assessDiag, resolveTarget, tableCell } from "../../src/sapgui-diag/index.js";
 import { type Geometry, planPlain } from "../../src/sapgui-diag/plan.js";
 import { FakeDiagSap } from "../diag-record-fakes.js";
+import { DiagDecoder } from "../../src/diag/decoder.js";
+import { END, message, Queue, rfcItem, screenHead } from "../diag/build.js";
 
 const key = (vkey: number, k: string, text: string): DiagKey => ({ vkey, key: k, text, tooltip: "", icon: "", enabled: true });
 const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: false, hidden: false, path: [], etype: 130, ...e });
@@ -180,5 +182,35 @@ describe("DIAG: a replayed double-click where F2 posts", () => {
     expect(r.steps[3]).toMatchObject({ outcome: "fail", phase: "refused" });
     expect(r.steps[3]?.failures[0]).toContain('double-click (F2) "Post"');
     expect(sap.acts.map((a) => a.do)).not.toContain("dblclick");
+  });
+});
+
+describe("DIAG: a tree docked to the screen, now shown (VA03's document flow), is judged as any tree", () => {
+  // The decoder now puts a grid or tree of a docking container of the main window's dynpro on that window, filled or
+  // not (O2C-08, 2026-12-06). Its actions are rated by the window's keys as before: where F2 posts, F2 is refused.
+  function docked(): DiagScreen {
+    const q = new Queue();
+    const gui = q.object("2-");
+    q.verb(gui, "CreateControl", "C", [101, "SAPGUI.DOCKINGCTRL.1", 0, 0], true);
+    q.verb(gui, "LinkControl", "C", [101, "ZPROG", 100]);
+    const tree = q.verb(gui, "CreateControl", "C", [106, "SAP.TableTreeControl.1", 0, 101], true);
+    q.table("SAPR3://NODES", [{ name: "NODE_KEY", length: 12, type: "C" }, { name: "RELATKEY", length: 12, type: "C" }, { name: "RELATSHIP", length: 4, type: "I" }, { name: "ISFOLDER", length: 1, type: "C" }, { name: "TEXT", length: 30, type: "C" }], [["          1", "", 0, "", "Item 10"]]);
+    q.verb(q.object("2-"), "SetDataFromUrl", "C", ["A", "B", "SAPR3://NODES"]);
+    q.verb(tree, "AddR3Table", "C", [{ at: q.object("") }]);
+    const d = new DiagDecoder();
+    d.push(1, message([rfcItem(6, q.build())], { info: 2 }));
+    d.push(1, message([...screenHead(), END]));
+    const s = d.screen() as DiagScreen;
+    const w = s.windows[0] as DiagWindow;
+    return { ...s, windows: [{ ...w, toolbar: [key(2, "F2", "Post")] }] };
+  }
+  test("the tree is on the window, and F2 there is still a commit that writes off refuses", () => {
+    const s = docked();
+    expect(s.windows[0]?.controls.some((c) => c.id === 106 && c.tree?.nodes.length === 1)).toBe(true);
+    const f2 = rate(s, { do: "key", key: 2 });
+    expect(f2.risk).toBe("commit");
+    expect(decide(off, { do: "key", key: 2 }, f2)).toMatchObject({ run: false });
+    // A node opened in its tree sends Enter there, no F2: rated as in a container (navigate), on this window too.
+    expect(rate(s, { do: "tree", id: "106", node: "1", how: "double" }).risk).toBe(rate(POST, { do: "tree", id: "TREE", node: "1", how: "double" }).risk);
   });
 });

@@ -205,8 +205,11 @@ describe("a grid or tree docked to the screen whose content is not read (VA03's 
     expect(v).toContain('html (shell 105)  "Business partner 4711 Example GmbH"');
     expect(v).toContain("tree (shell 106)  (its content is not read: sap_screenshot shows it)");
   });
-  test("a tree whose nodes were read is shown as before (by the rule for docked trees)", () => {
-    expect(diagView(flow(false, true))).not.toContain("its content is not read");
+  test("a tree whose nodes came before its screen is shown with them (it was left out)", () => {
+    const v = diagView(flow(false, true));
+    expect(v).toContain("tree (shell 106)  1 nodes on show");
+    expect(v).toContain("Order 1");
+    expect(v).not.toContain("its content is not read");
   });
   test("never put on a popup", () => {
     const s = flow(true);
