@@ -1536,6 +1536,25 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   async function act(ref: string | undefined, input: Record<string, unknown>, actions: unknown, action: unknown, full: boolean | undefined, call?: CallContext): Promise<CallToolResult> {
     // The action's fields at the top level, as the schema lists them; anything but the call's own keys goes with them.
     let flat = Object.fromEntries(Object.entries(input).filter(([k, v]) => !CALL_KEYS.has(k) && v !== undefined));
+    // "app" with no "do", with a look, or beside "actions": open it first (bench 2026-12-06: {app, actions:[look]} answered
+    // the Home page, and {app} alone a list of verbs). An app already on screen is not opened again (the surface says so).
+    // A surface's name ("app":"sapgui", live 2026-11-25) names no app: left to the rule below, which drops it.
+    if (typeof flat.app === "string" && flat.app.trim() && !/^(sap ?gui|web ?gui|fiori|web ?dynpro|diag)$/i.test(flat.app.trim()) && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined)) {
+      const { app, do: d, ...rest } = flat;
+      const open = { do: "open", app };
+      if (actions !== undefined) {
+        // Open, then the steps: an open plus filters in one call. A first step that opens the same app is not doubled.
+        const first = Array.isArray(actions) ? (actions[0] as Record<string, unknown> | undefined) : undefined;
+        if (Array.isArray(actions) && !(first?.do === "open" && first.app === app)) actions = [open, ...actions];
+        flat = d === "open" ? rest : { ...rest, ...(d !== undefined ? { do: d } : {}) };
+      } else if (d === undefined || d === "open") flat = { ...rest, ...open };
+      else {
+        // A look (its read after the open) or any other action, run in the app it names.
+        const read = isLook({ do: d }) ? readArgsOf({ do: d, ...rest }) : undefined;
+        actions = isLook({ do: d }) ? (read ? [open, { do: "look", ...read }] : [open]) : [open, { ...rest, do: d }];
+        flat = {};
+      }
+    }
     if (actions !== undefined && action === undefined) {
       // Beside "actions", keys that say nothing of an action of their own are taken as meant (live, Haiku, 2026-11-25,
       // a fifth of batches on both surfaces): "expect" goes to the last action, "do":"look" is the screen the answer shows

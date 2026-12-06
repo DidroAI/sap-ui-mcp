@@ -23,12 +23,14 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiTransac
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { assessAction, intentOf, keyOf } from "./risk.js";
-import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open } from "./ui5.js";
+import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
 /** Actions only SAP GUI screens have: they go to the Web GUI frame. */
 const WEBGUI_ONLY = new Set(["okcode", "tree", "grid", "toolbar"]);
+/** Actions that may name a table and a row of it ("row"): they act on the row (`onRow`). */
+const ROW_VERBS = new Set(["select", "press", "click", "dblclick", "check"]);
 /** Shared action names -> what the UI5 reader does with the control. */
 const OPS: Record<string, ControlRequest["op"]> = {
   set: "fill",
@@ -575,6 +577,9 @@ export class FioriDriver implements Driver {
     if (frame) return webguiAssessInFrame(frame, action);
     // A key the surface does not have fails here, before the guard judges it.
     if (action.do === "key" && ui5.length && !keyOf(action)) throw unknownKey(action);
+    // A table's id with "row": judged as the action on that row, as act runs it.
+    const onRow = await this.onRow(action, ui5);
+    if (onRow) return this.assessHere(onRow);
     if (WEBGUI_ONLY.has(action.do)) {
       // An okcode that names an app, a grid row: judged as the Fiori action it becomes.
       const as = await this.inFiori(action, ui5).catch(() => undefined);
@@ -677,9 +682,15 @@ export class FioriDriver implements Driver {
       const k = keyOf(action);
       if (!k) throw unknownKey(action);
       if (k.name === "back") return `key Back: ${await this.back()}; ${await this.idle()}`;
+      const popupBefore = await this.popupOpen(ui5);
       await this.page.keyboard.press(k.press);
-      return `key ${k.press}; ${await this.idle()}`;
+      const idle = await this.idle();
+      // Enter on a Scan button (it has the focus once set tabbed out of the field beside it) opens a scanner dialog: closed.
+      return `key ${k.press}; ${idle}${popupBefore ? "" : await this.closeScanner()}`;
     }
+
+    const onRow = await this.onRow(action, ui5);
+    if (onRow) return this.act1(onRow);
 
     const op = OPS[action.do];
     if (!op) throw new ActionError(`Unknown action "${action.do}" for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, scroll or open.`);
@@ -769,11 +780,49 @@ export class FioriDriver implements Driver {
     } catch (e) {
       if (e instanceof ActionError) throw e;
       const m = (e as Error).message.split("\n")[0] ?? "";
-      throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${/Timeout/.test(m) ? "the control is covered, hidden or not ready; look at the screen again (a popup may be open)" : m}`);
+      if (!/Timeout/.test(m)) throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${m}`);
+      // Covered: by a popup only when one is open (bench 2026-12-06, FIN-04: "a popup may be open" sent the agent looking for none).
+      const popup = (await Promise.all(ui5.map((x) => x.evaluate(ui5PopupOpen).catch(() => false)))).some(Boolean);
+      throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${popup ? "a popup covers it; answer or close the popup first" : /Table|List|Tree/.test(r.note) && typeof action.row !== "number" ? `no popup is open; name a row: {"do":"${action.do}","id":"${id}","row":0}` : `it is hidden or not ready, and no popup is open: act on a control it holds (sap_look {"id":"${id}"} lists them)`}.`);
     } finally {
       await unmark();
     }
     return `${action.do} ${r.note}${said}; ${await this.idle()}`;
+  }
+
+  /**
+   * select, press, click, dblclick or check with the id of a table or a list and "row" (from 0): the same action on that
+   * row's id, as the view lists the row. Undefined when the action names no row, or the id is no table or list here.
+   * assess and act both go through it, so the row judged is the row acted on.
+   */
+  private async onRow(action: Action, ui5: Frame[]): Promise<Action | undefined> {
+    if (typeof action.row !== "number" || !ROW_VERBS.has(action.do) || action.col !== undefined || !action.id) return undefined;
+    for (const f of ui5) {
+      const r = await f.evaluate(ui5RowOf, { handle: String(action.id), row: action.row }).catch((): RowOf => null);
+      if (!r) continue;
+      if ("why" in r) {
+        if (/is not a table or a list$/.test(r.why)) return undefined;
+        throw new ActionError(r.why);
+      }
+      const { row: _row, ...rest } = action;
+      return { ...rest, id: r.id };
+    }
+    return undefined;
+  }
+
+  private async popupOpen(ui5: Frame[]): Promise<boolean> {
+    for (const f of ui5) if (await f.evaluate(ui5PopupOpen).catch(() => false)) return true;
+    return false;
+  }
+
+  /** Closes SAPUI5's barcode scanner dialog when that runs no app code (ui5CloseScanner); what the answer says of it. */
+  private async closeScanner(): Promise<string> {
+    const { ui5 } = await this.frames();
+    for (const f of ui5) {
+      if ((await within(f.evaluate(ui5CloseScanner).catch(() => "NONE" as const), 3000, "NONE" as const)) !== "CLOSED") continue;
+      return `; closed the "Scan a Barcode" dialog it opened (a Scan button had the focus; nothing was scanned); ${await this.idle()}`;
+    }
+    return "";
   }
 
   /** Opens a launchpad app by its intent: the launchpad's own hash, on the page the tab is on. */

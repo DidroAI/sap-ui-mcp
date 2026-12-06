@@ -171,7 +171,7 @@ const scalar = (v: unknown) => v === undefined || v === null || typeof v === "st
 export function normalizeAction(input: unknown): NormalizedAction {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new ActionError('An action is an object, e.g. {"do":"press","id":"btn[8]"}.');
   const raw = input as Record<string, unknown>;
-  if (typeof raw.do !== "string") throw new ActionError(`An action needs "do": one of ${VERBS.join(", ")}.`);
+  if (typeof raw.do !== "string") throw new ActionError('An action needs "do", e.g. {"do":"set","id":"<id from sap_look>","value":"1000"}; an app opens with {"do":"open","app":"#SalesOrder-manage"}.');
   const named = raw.do.trim().toLowerCase();
   const verb = VERB_ALIASES[named] ?? (VERBS as readonly string[]).find((v) => v === named);
   if (!verb) throw new ActionError(`Unknown action "${stripBreaks(raw.do).slice(0, 40)}". Use one of: ${VERBS.join(", ")}.`);
