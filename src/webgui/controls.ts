@@ -183,6 +183,17 @@ export const FIELD_TYPES = new Set(["GuiTextField", "GuiCTextField", "GuiTextEdi
 /** "GuiRadioButton" as the answers name it: "radio button". */
 export const typeName = (type: string): string => type.replace(/^Gui/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() || "control";
 
+/** The action a control of this type takes, written out for an error that names the right verb; undefined when there is none to name. */
+export function verbFor(type: string, sid: string): string | undefined {
+  const id = sid.slice(sid.lastIndexOf("/") + 1);
+  if (type === "GuiButton") return `{"do":"press","id":"${id}"}`;
+  if (type === "GuiTab" || type === "GuiRadioButton") return `{"do":"select","id":"${id}"}`;
+  if (type === "GuiCheckBox") return `{"do":"check","id":"${id}","value":true}`;
+  if (type === "GuiComboBox") return `{"do":"combo","id":"${id}","key":"..."}`;
+  if (type === "GuiTabStrip") return `{"do":"select","id":"<one of its tabs>"}`;
+  return undefined;
+}
+
 /**
  * Why `set` may not type into this control, or undefined when it may.
  * Typing focuses the control first, and a key typed on a button presses it:
@@ -194,7 +205,10 @@ export function setRefusal(c: MarkedControl): string | undefined {
   if (c.type === "GuiGridView") return `${c.sid} is a grid: to type into one of its cells add "row" and "col", e.g. {"do":"set","id":"...","row":0,"col":"<column id>","value":"..."} (the grid's line names the columns whose cells take input).`;
   if (c.type === "GuiTableControl")
     return `${c.sid} is a table control: to type into one of its cells add "row" (as the view numbers it) and "col" (column number, title or field name), e.g. {"do":"set","id":"${c.sid}","row":0,"col":"<column>","value":"..."}, or use the cell's own id from the view (<table>/ctxt<FIELD>[col,<row on screen>]).`;
-  if (!FIELD_TYPES.has(c.type)) return `${c.sid} is a ${typeName(c.type)}, not a field: "set" types into fields only. Use "press" for a button, "select" for a tab or a menu entry.`;
+  if (!FIELD_TYPES.has(c.type)) {
+    const verb = verbFor(c.type, c.sid);
+    return `${c.sid} is a ${typeName(c.type)}, not a field: "set" types into fields only. ${verb ? `Use ${verb}.` : 'Use "press" for a button, "select" for a tab or a menu entry.'}`;
+  }
   if (c.tag !== "INPUT" && c.tag !== "TEXTAREA" && c.type !== "GuiTextEdit" && !c.drawnAsText) return `${c.sid} cannot be typed into (it is shown as text).`;
   return undefined;
 }

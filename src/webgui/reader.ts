@@ -28,14 +28,14 @@ import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
 import { assessAction, popupButton, questionRefusal } from "./assess.js";
-import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, windowOf } from "./controls.js";
+import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
-import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
+import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
 export { nothingSent, vkey } from "./keys.js";
@@ -69,11 +69,13 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // The control the action will act on, resolved as `act` resolves it: the guard judges that one.
     // A menu entry is named by its path, also while another menu is open (the open rows are controls of the view,
     // and "menu[5]/menu[3]" would be read as the handle of the open "menu[3]").
-    let resolved = action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
+    // A tab strip means the tab the value names (tabOfStrip): that tab is judged, and the act goes to it.
+    const tab = tabOfStrip(view, action);
+    let resolved = tab ? { ...action, id: tab } : action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
     let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
     // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved):
     // judged on the view with those rows read too, as the look read them.
-    const cell = /^(.+)\/[^/]+\[\d+,(\d+)\]$/.exec(String(action.id ?? "").trim());
+    const cell = tab ? null : /^(.+)\/[^/]+\[\d+,(\d+)\]$/.exec(String(action.id ?? "").trim());
     const table = cell?.[1] ? resolveIn(view, cell[1]) : undefined;
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && table && view.split("\n").some((l) => l.startsWith(`${table}  table  `))) {
       // The row is brought into the page's view and the table's cells read again, added to the ones read before.
@@ -91,6 +93,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
       if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id)));
     }
     // An id written nearly right (ctxtX for txtX): the guard judged the control it was read as, and the act goes to that one.
+    if (tab) return { ...verdict, resolved: tab };
     return action.id !== undefined && resolved.id !== undefined && nearMiss(String(resolved.id), String(action.id)) ? { ...verdict, resolved: String(resolved.id) } : verdict;
   } catch (e) {
     if (e instanceof ActionError) throw e;
@@ -358,7 +361,9 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     const markAll = session.allPosts;
     await watchFiles(session).catch(() => {});
     const before = named ? await freshView(session) : await freshView(session).catch(() => "");
-    const resolved = named ? { ...a, id: resolveIn(before, String(a.id)) } : a;
+    // A tab strip: the tab the value names, as assess judged it (asJudged passes that tab's id).
+    const tab = named ? tabOfStrip(before, a) : undefined;
+    const resolved = tab ? { ...a, id: tab } : named ? { ...a, id: resolveIn(before, String(a.id)) } : a;
     // A control of a window behind a popup takes nothing: said at once, with the popup, not after a click has timed out.
     const covered = a.id === undefined ? undefined : behindPopup(before, (menuSid(String(a.id)) ?? String(resolved.id)), a.do);
     if (covered && a.do !== "scroll" && (await session.blocked())) throw new ActionError(covered);
@@ -764,6 +769,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         return `set ${c.sid}`;
       }
       if (c.type === "GuiCheckBox") return run(session, { ...a, do: "check" });
+      // A radio button is chosen, as "check" or "select" chooses it: "set" with true, "X" or its text means that.
+      if (c.type === "GuiRadioButton") return run(session, { ...a, do: "check", value: !/^(false|0|off|no|)$/i.test(String(a.value ?? true).trim()) });
       if (c.type === "GuiComboBox")
         return run(session, { ...a, do: "combo", key: a.value });
       if (c.type === "GuiSearchHelpHeaderItem" && !c.readonly) {
@@ -820,7 +827,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       return `value help on ${c.sid}`;
     case "check": {
       if (c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX")
-        throw new ActionError(`${c.sid} is a ${typeName(c.type)}, not a checkbox: use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row.`);
+        throw new ActionError(`${c.sid} is a ${typeName(c.type)}, not a checkbox: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row'}.`);
       const on = wantsOn(a.value);
       if (c.readonly) throw new ActionError(await closedText(session, `${c.sid} cannot be changed here: it is greyed out (read-only). It stays ${c.checked ? "checked" : "unchecked"}.`));
       if (c.type === "GuiRadioButton" && !on) throw new ActionError(`${c.sid} is a radio button: it is turned off by selecting another one of its group.`);

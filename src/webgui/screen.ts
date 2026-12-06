@@ -193,6 +193,9 @@ export function scrollables(view: string): string[] {
  */
 export function resolveIn(view: string, ident: string): string {
   const ids = viewIds(view);
+  // A container the compact view prints a line for (a tab strip "tabsTABSPR1", the toolbar "tbar[0]"): its full id.
+  const box = containerIn(ids, ident);
+  if (box) return box;
   const r = resolveId(ids, ident);
   // "cntlGRID1/shell" on a screen without that grid named the one other "shell" (the menu tree of SAP Easy
   // Access, live 2026-11-23): a shell is named by its container, which must be in the id found.
@@ -210,6 +213,67 @@ export function resolveIn(view: string, ident: string): string {
   const several = [...new Set(pool.filter((x) => x.id.startsWith(`wnd[${top}]/`)).map((x) => x.id))];
   if (several.length > 1) throw new ActionError(severalText(ident, several, new Map(several.map((id) => [id, id]))));
   return want;
+}
+
+/**
+ * The full id of a container that `ident` names, when no control of the view has its last segment: a tab strip
+ * (`tabsITEM_DETAIL`) or a toolbar (`tbar[0]`). The compact view prints a line for a tab strip and the
+ * toolbar, so their handles are read like any id (sap_look), and a tab strip takes a "select" of one of its tabs
+ * (tabOfStrip). Undefined when it names none, or several in the topmost window.
+ */
+function containerIn(ids: string[], ident: string): string | undefined {
+  const want = ident.trim();
+  const tail = want.slice(want.lastIndexOf("/") + 1);
+  // Only the containers the compact view prints: another (cntlGRID1, a subscreen) is read by its control's id.
+  if (!/^(tabs[^/]+|tbar\[\d+\])$/.test(tail) || ids.some((id) => id.slice(id.lastIndexOf("/") + 1) === tail)) return undefined;
+  const boxes = new Set<string>();
+  for (const id of ids) {
+    const parts = id.split("/");
+    for (let i = 2; i < parts.length; i++) boxes.add(parts.slice(0, i).join("/"));
+  }
+  let hits = [...boxes].filter((b) => b === want || names(b, want.replace(/^wnd\[\d+\]\//, "")) && (!/^wnd\[/.test(want) || b.startsWith(want.slice(0, want.indexOf("/") + 1))));
+  const top = Math.max(...hits.map((b) => Number(/^wnd\[(\d+)\]/.exec(b)?.[1] ?? 0)));
+  hits = hits.filter((b) => b.startsWith(`wnd[${top}]/`));
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** The tabs of a tab strip as the view lists them: id, title, selected. */
+function tabsOf(view: string, strip: string): { id: string; title: string; selected: boolean }[] {
+  const out: { id: string; title: string; selected: boolean }[] = [];
+  for (const l of view.split("\n")) {
+    const id = idOf(l);
+    if (!id.startsWith(`${strip}/`) || id.slice(strip.length + 1).includes("/") || l.split("  ")[1] !== "tab") continue;
+    const title = (l.split("  ")[2] ?? "").replace(/\s*\(selected\)$/, "");
+    out.push({ id, title, selected: / \(selected\)$/.test(l.split("  ")[2] ?? "") });
+  }
+  return out;
+}
+
+/**
+ * A select, press or click on a tab strip (`tabsTABSPR1`) means one of its tabs: the one `value` names, by its id
+ * (`tabpSP13`, `tabsTABSPR1/tabpSP13`) or its title ("MRP 1"). Its full id, which the guard judges and the act
+ * selects; undefined when `id` is no tab strip. A strip with no tab named is refused with its tabs: a click on the
+ * strip itself selects nothing (bench 2026-12-06, MD-05: "selected tabsTABSPR1" and the tab stayed).
+ */
+export function tabOfStrip(view: string, action: { do: string; id?: unknown; value?: unknown }): string | undefined {
+  if (!["select", "press", "click"].includes(action.do) || typeof action.id !== "string") return undefined;
+  const strip = containerIn(viewIds(view), action.id);
+  if (!strip || !/^tabs/.test(strip.slice(strip.lastIndexOf("/") + 1))) return undefined;
+  const tabs = tabsOf(view, strip);
+  if (!tabs.length) return undefined;
+  const want = typeof action.value === "string" ? action.value.trim() : "";
+  const low = want.toLowerCase();
+  const hit = want
+    ? (tabs.find((t) => t.id === want || names(t.id, want.replace(/^wnd\[\d+\]\//, ""))) ??
+      tabs.find((t) => t.title.toLowerCase() === low) ??
+      (tabs.filter((t) => t.title.toLowerCase().startsWith(low)).length === 1 ? tabs.find((t) => t.title.toLowerCase().startsWith(low)) : undefined))
+    : undefined;
+  if (hit) return hit.id;
+  const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  const first = tabs.find((t) => !t.selected) ?? tabs[0];
+  throw new ActionError(
+    `${action.id.trim()} is a tab strip${want ? ` with no tab "${want}"` : ""}: select one of its tabs by its id, e.g. {"do":"select","id":"${tail(first?.id ?? "")}"}. Tabs: ${tabs.map((t) => `${tail(t.id)} ${t.title}${t.selected ? " (selected)" : ""}`).join(", ")}.`,
+  );
 }
 
 /** The full view, read again unless one was read a moment ago. */

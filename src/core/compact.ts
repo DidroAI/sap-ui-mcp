@@ -1155,8 +1155,9 @@ export function compact(full: string, options: CompactOptions = {}): string {
 /**
  * The lines of one control of a full view: its own line and the lines that
  * belong to it (rows, nodes, cells, the controls of an HTML viewer), under
- * the view's header and the control's window line. Undefined when the id is
- * not a line of the view.
+ * the view's header and the control's window line. A container with no line
+ * of its own (a tab strip, a toolbar) gives the lines of its controls.
+ * Undefined when the view has neither.
  */
 export function controlBlock(full: string, id: string): string | undefined {
   const lines = full.split("\n");
@@ -1164,7 +1165,8 @@ export function controlBlock(full: string, id: string): string | undefined {
   // A classic list has no line of its own in the SAP GUI view: its cells stand for it.
   const isList = /^wnd\[\d+\]\/usr$/.test(id);
   const mine = (l: string) => l.startsWith(`${id}/`) && (!isList || LIST_CELL.test(idOf(l)));
-  if (at < 0 && !(isList && lines.some(mine))) return undefined;
+  // A container with no line of its own (a tab strip, a toolbar): the lines of its controls.
+  if (at < 0 && !lines.some(mine)) return undefined;
   const out: string[] = [lines[0] ?? ""];
   const windowLine = lines
     .slice(0, at < 0 ? lines.findIndex(mine) : at)

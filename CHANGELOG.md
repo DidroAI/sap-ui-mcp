@@ -366,6 +366,13 @@ change the tools or the view format.
   help's hit list. Elsewhere, such as SE38's "Copy Program" popup, it does
   the copy and is a write, on SAP GUI, Web GUI and DIAG. DIAG also holds back
   an Enter whose words act ("Print (Enter)"), as SAP GUI does.
+- Web GUI: `select` on a tab strip (`tabsTABSPR1`) with a tab's id or title
+  as `value` selects that tab, judged as that tab. Without one it is refused
+  with the strip's tabs; it answered "selected" and nothing changed. The
+  handles the compact view prints for a tab strip and the toolbar
+  (`tabsITEM_DETAIL`, `tbar[0]`) are read by `sap_look`. `set` on a radio
+  button chooses it; errors for the wrong verb write out the right action
+  (`{"do":"select","id":"tabpT\02"}`).
 - Web GUI and SAP GUI: a read-only field with no label of its own takes the
   label on its row only when its tooltip says something alike (MM03's
   description stays "Material"). VA03's currency right of "Net value" is
