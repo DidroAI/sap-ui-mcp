@@ -108,6 +108,12 @@ describe("descriptions as instructions", () => {
     const head = (client.getInstructions() ?? "").slice(0, 512);
     for (const w of ["SAP GUI", "Web GUI", "Fiori", "VA01", "ALV", "popup", "sap_look", "okcode /n<transaction>", "never logs on"]) expect([w, head.includes(w)]).toEqual([w, true]);
   });
+  test("the instructions start with /n only where it drops no unsaved input of a session the agent did not open", async () => {
+    const { client } = await setup();
+    const head = (client.getInstructions() ?? "").slice(0, 512);
+    expect(head).toContain("okcode /n<transaction> on a session you opened or one that shows no unsaved input");
+    expect(head).toContain("otherwise, or with no transaction, start with sap_look");
+  });
   test("sap_act exposes action and batch guidance on their input fields", async () => {
     const { client } = await setup();
     const act = (await client.listTools()).tools.find(t => t.name === "sap_act")!;
