@@ -134,7 +134,8 @@ function vbsText(bytes: Buffer): string {
   }
 }
 
-export async function importCommand(argv: string[], out: (s: string) => void = console.log): Promise<number> {
+/** `err`: where the lines left out are told when the test goes to stdout (`--out -`). */
+export async function importCommand(argv: string[], out: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
   const { files, flags } = parseArgs(argv);
   const unknown = [...flags.keys()].filter((f) => !["--out", "--name", "--force"].includes(f));
   if (files.length !== 1 || unknown.length) throw new Error("import takes one .vbs file SAP GUI recorded: sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]");
@@ -150,6 +151,7 @@ export async function importCommand(argv: string[], out: (s: string) => void = c
   const text = serializeTest(r.test);
   const dest = flags.get("--out")?.[0];
   if (dest === "-") {
+    for (const s of r.skipped) err(`not imported: ${s}`);
     out(text);
     return 0;
   }

@@ -133,7 +133,7 @@ describe("import a SAP GUI recording (.vbs)", () => {
       { do: "set", id: "wnd[0]/usr/tblZPROGTC/txtZPOS-MENGE[2,0]", value: "7" },
       { do: "select", id: "wnd[0]/usr/tblZPROGTC", row: 1 },
       { do: "scroll", id: "wnd[0]/usr/tblZPROGTC", to: 10 },
-      { do: "select", id: GRID, row: 0 },
+      { do: "grid", id: GRID, row: 0, col: "ZCOL", how: "select" },
       { do: "scroll", id: GRID, to: 20 },
       { do: "toolbar", id: GRID, button: "&MB_EXPORT", value: "&PC" },
       { do: "tree", id: TREE, node: "          4", how: "select" },
@@ -154,12 +154,58 @@ describe("import a SAP GUI recording (.vbs)", () => {
     expect(() => parseTest(JSON.stringify(t))).not.toThrow();
   });
 
-  test("a command typed and not sent stays a set; a full id with /app/con[0]/ses[0] is shortened", () => {
-    const t = importVbs(['session.findById("/app/con[0]/ses[0]/wnd[0]/tbar[0]/okcd").text = "ZA01"', 'session.findById("wnd[0]/usr/btnGO").press'].join("\n"), { name: "x", at: "" }).test;
+  test("a command typed and not sent with Enter stops the import; a full id with /app/con[0]/ses[0] is shortened", () => {
+    // The guard refuses a "set" on the command field: such a test could never pass.
+    const sent = ['session.findById("/app/con[0]/ses[0]/wnd[0]/tbar[0]/okcd").text = "/nZA02"', 'session.findById("wnd[0]/tbar[1]/btn[8]").press'];
+    expect(() => importVbs(sent.join("\n"), { name: "x", at: "" })).toThrow('line 1: session.findById("wnd[0]/tbar[0]/okcd").text = "/nZA02": a command typed into the command field and not sent with Enter. Add session.findById("wnd[0]").sendVKey 0');
+    expect(() => importVbs(sent[0] as string, { name: "x", at: "" })).toThrow("line 1: ");
+    expect(() => importVbs(`${sent[0]}\nFor i = 0 To 1\nNext`, { name: "x", at: "" })).toThrow("not sent with Enter");
+    const t = importVbs([sent[0], 'session.findById("wnd[0]").sendVKey 0', sent[1]].join("\n"), { name: "x", at: "" }).test;
     expect(t.steps.map((s) => s.action)).toEqual([
-      { do: "set", id: "wnd[0]/tbar[0]/okcd", value: "ZA01" },
-      { do: "press", id: "wnd[0]/usr/btnGO" },
+      { do: "okcode", value: "/nZA02" },
+      { do: "press", id: "wnd[0]/tbar[1]/btn[8]" },
     ]);
+  });
+
+  test("a double-click on an ALV row as the recorder writes it (with selectedRows) is one grid step", () => {
+    const byCell = [`session.findById("${GRID}").setCurrentCell 3,"ZCOL"`, `session.findById("${GRID}").selectedRows = "3"`, `session.findById("${GRID}").doubleClickCurrentCell`];
+    expect(importVbs(byCell.join("\n"), { name: "x", at: "" }).test.steps.map((s) => s.action)).toEqual([{ do: "grid", id: GRID, row: 3, col: "ZCOL" }]);
+    const byColumn = [`session.findById("${GRID}").currentCellColumn = "ZCOL"`, `session.findById("${GRID}").selectedRows = "2"`, `session.findById("${GRID}").doubleClickCurrentCell`];
+    expect(importVbs(byColumn.join("\n"), { name: "x", at: "" }).test.steps.map((s) => s.action)).toEqual([{ do: "grid", id: GRID, row: 2, col: "ZCOL" }]);
+    // Without the double-click, the row is selected; a line between them ends the pair.
+    expect(importVbs(byColumn.slice(0, 2).join("\n"), { name: "x", at: "" }).test.steps.map((s) => s.action)).toEqual([{ do: "grid", id: GRID, row: 2, col: "ZCOL", how: "select" }]);
+    const apart = [...byCell.slice(0, 2), 'session.findById("wnd[0]/usr/ctxtA").text = "1"', byCell[2]];
+    expect(() => importVbs(apart.join("\n"), { name: "x", at: "" })).toThrow("line 4: ");
+    // A row selected with no column known, then a double-click: no cell to name.
+    expect(() => importVbs([byCell[1], byCell[2]].join("\n"), { name: "x", at: "" })).toThrow("line 2: ");
+  });
+
+  test("a password is never imported, and the error does not show it", () => {
+    const lines = ['session.findById("wnd[0]/usr/txtRSYST-BNAME").text = "ZUSER"', 'session.findById("wnd[0]/usr/pwdRSYST-BCODE").text = "Synthetic1"', 'session.findById("wnd[0]").sendVKey 0'];
+    let said = "";
+    try {
+      importVbs(lines.join("\n"), { name: "x", at: "" });
+    } catch (e) {
+      said = (e as Error).message;
+    }
+    expect(said).toStartWith('line 2: session.findById("wnd[0]/usr/pwdRSYST-BCODE").text = ***: a password is not imported');
+    expect(said).not.toContain("Synthetic1");
+    // Not shown either when the line cannot be read.
+    expect(() => importVbs('session.findById("wnd[0]/usr/pwdRSYST-BCODE").text = "Synthetic1" <> 2', { name: "x", at: "" })).toThrow(/^line 1: session\.findById\("wnd\[0\]\/usr\/pwdRSYST-BCODE"\)\.text = \*\*\*: /);
+    expect(importVbs([lines[0], lines[2]].join("\n"), { name: "x", at: "" }).test.steps).toHaveLength(2);
+  });
+
+  test("the cursor in a long text (setSelectionIndexes) is dropped", () => {
+    const te = "wnd[0]/usr/cntlTE/shellcont/shell";
+    const t = importVbs([`session.findById("${te}").text = "a" + vbCr + "b"`, `session.findById("${te}").setSelectionIndexes 3,3`].join("\n"), { name: "x", at: "" }).test;
+    expect(t.steps.map((s) => s.action)).toEqual([{ do: "set", id: te, value: "a\rb" }]);
+  });
+
+  test("a menu entry named by a text a replay would read as a function code stops the import", () => {
+    const menu = `session.findById("${GRID}").pressToolbarContextButton "&MB_EXPORT"`;
+    expect(() => importVbs(`${menu}\nsession.findById("${GRID}").selectContextMenuItemByText "PDF"`, { name: "x", at: "" })).toThrow('line 2: session.findById("' + GRID + '").selectContextMenuItemByText "PDF": the entry "PDF" is named by its text, which a replay reads as a function code. Name it by its function code instead');
+    expect(importVbs(`${menu}\nsession.findById("${GRID}").selectContextMenuItemByText "Spreadsheet..."`, { name: "x", at: "" }).test.steps[0]?.action).toEqual({ do: "toolbar", id: GRID, button: "&MB_EXPORT", value: "Spreadsheet..." });
+    expect(importVbs(`${menu}\nsession.findById("${GRID}").selectContextMenuItem "&PDF"`, { name: "x", at: "" }).test.steps[0]?.action).toEqual({ do: "toolbar", id: GRID, button: "&MB_EXPORT", value: "&PDF" });
   });
 
   test("a line that cannot be mapped stops the import, with its line number and what to do", () => {
@@ -216,6 +262,13 @@ describe("import a SAP GUI recording (.vbs)", () => {
     const out: string[] = [];
     expect(await importCommand([wide, "--out", "-"], (s) => out.push(s))).toBe(0);
     expect(parseTest(out[0] ?? "").steps[0]?.action).toEqual({ do: "set", id: "wnd[0]/usr/txtA", value: "Grüße" });
+    // With --out -, the lines left out are told on stderr, not lost in the JSON.
+    const json: string[] = [];
+    const told: string[] = [];
+    expect(await importCommand([file, "--out", "-"], (s) => json.push(s), (s) => told.push(s))).toBe(0);
+    expect(told).toEqual(["not imported: lines 3-4: a Do loop"]);
+    expect(json).toHaveLength(1);
+    expect(parseTest(json[0] ?? "").steps).toHaveLength(1);
     await expect(importCommand([file, "--to", "vbs"], () => {})).rejects.toThrow("import takes one .vbs file");
     await expect(importCommand([join(dir, "missing.vbs")], () => {})).rejects.toThrow("no such file");
   });

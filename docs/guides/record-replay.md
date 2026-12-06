@@ -281,16 +281,20 @@ a step that may write is refused.
 | `.press`, `.select` | `press`, `select` |
 | `sendVKey n` | `key`; after `.setFocus`, 4 is `f4` and 2 is `dblclick` |
 | `.selected = True`, `.key = "..."` | `check`, `combo` |
-| `setCurrentCell` with `doubleClickCurrentCell` or `selectedRows` | `grid` |
+| `setCurrentCell` with `selectedRows`, `doubleClickCurrentCell` or both | `grid` (both: a double-click) |
 | `getAbsoluteRow(n).selected`, `verticalScrollbar.position`, `firstVisibleRow` | `select` a row, `scroll` |
-| `pressToolbarButton`, `pressToolbarContextButton` + `selectContextMenuItem` | `toolbar` (with the menu entry as `value`) |
+| `pressToolbarButton`, `pressToolbarContextButton` + `selectContextMenuItem` or `selectContextMenuItemByText` | `toolbar` (with the menu entry as `value`) |
 | `expandNode`, `collapseNode`, `selectNode`, `selectedNode`, `doubleClickNode`, `doubleClickItem` | `tree` |
 
-The recorder's header, `caretPosition`, `setFocus`, `maximize` and
-`resizeWorkingPane` are dropped. A line it cannot map stops the import
-with its line number: remove it, import again, and add the step by hand.
-A loop or an `If` block is left out; the command prints its lines and the
-test's description names them. A script from [our own export](#sap-gui-scripting-vbs)
+The recorder's header, `caretPosition`, `setSelectionIndexes`, `setFocus`,
+`maximize` and `resizeWorkingPane` are dropped. A line it cannot map stops
+the import with its line number: remove it, import again, and add the step
+by hand. So do a password typed into a `pwd` field (type it yourself when
+the replay reaches it), a command not sent with Enter, and a menu entry
+named by a text in capitals, such as `"PDF"`, which a replay reads as a
+function code (name the entry by its code).
+A loop or an `If` block is left out; the command prints its lines (on
+stderr with `--out -`) and the test's description names them. A script from [our own export](#sap-gui-scripting-vbs)
 imports back with its variables, checks and captures.
 
 ### Tidy code from a recording

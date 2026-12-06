@@ -11,6 +11,7 @@
  * Nothing here runs anything: the result is a file, and its replay goes
  * through the guard like every other.
  */
+import { entryCode } from "../sapgui/assess.js";
 import { FORMAT, parseTest, type Capture, type Check, type SapTest, type Step, serializeTest } from "./format.js";
 
 export class VbsImportError extends Error {
@@ -218,7 +219,7 @@ const OUR_PROCEDURES = new Set(["var", "fail", "landed", "expect", "capture", "n
 /** The recorder's own header and lines that set up the script, not the SAP session. */
 const BOILERPLATE = /^(set\s+\w+\s*=|dim\s|option\s+explicit$|on\s+error\s|wscript\.)/i;
 /** What the recorder writes that does not change what SAP does: the cursor, the window. */
-const NOISE = new Set(["caretposition", "setfocus", "maximize", "resizeworkingpane", "restore", "iconify", "topnode", "firstvisiblecolumn", "currentcellrow", "currentcellcolumn"]);
+const NOISE = new Set(["caretposition", "setfocus", "setselectionindexes", "maximize", "resizeworkingpane", "restore", "iconify", "topnode", "firstvisiblecolumn", "currentcellrow", "currentcellcolumn"]);
 
 const BLOCK_START: [RegExp, string, RegExp][] = [
   [/^if\b.*\bthen$/i, "an If block", /^end\s+if$/i],
@@ -236,6 +237,8 @@ const DROP_ID_PREFIX = /^\/app\/con\[\d+\]\/ses\[\d+\]\//i;
 const OKCODE_FIELD = /^wnd\[\d+\]\/tbar\[0\]\/okcd$/i;
 const ENTER_BUTTON = /^wnd\[\d+\]\/tbar\[0\]\/btn\[0\]$/i;
 const WINDOW = /^wnd\[\d+\]$/i;
+/** A password field: its id starts with "pwd" (as sapgui/index.ts tells one). */
+const PASSWORD_ID = /(^|\/)pwd[^/]*$/i;
 
 interface Pending {
   /** A command typed into the command field, waiting for Enter. */
@@ -244,11 +247,17 @@ interface Pending {
   cell?: { id: string; row?: number; col?: string; line: number } | undefined;
   /** A toolbar button's menu opened, waiting for its entry. */
   menu?: { id: string; button: string; line: number } | undefined;
+  /** The row selectedRows just selected, which a doubleClickCurrentCell after it turns into a double-click. */
+  selected?: { step: Step; id: string; row: number; col: string } | undefined;
   /** The control the cursor is on, for F2 and F4. */
   focus?: string | undefined;
 }
 
-const shortLine = (s: string) => (s.length > 120 ? `${s.slice(0, 117)}...` : s);
+/** A line as an error shows it: a password typed into a pwd field is never shown. */
+const shortLine = (s: string) => {
+  const t = /findById\(\s*"[^"]*\/pwd[^"/]*"\s*\)/i.test(s) ? s.replace(/=.*$/s, "= ***") : s;
+  return t.length > 120 ? `${t.slice(0, 117)}...` : t;
+};
 const HINT = "Remove the line, import again, and add the step by hand (docs/reference/actions.md).";
 
 /**
@@ -276,14 +285,17 @@ export function importVbs(source: string, opts: { name: string; at: string; file
     steps.push(s);
     unnumbered.add(s);
     p.focus = undefined;
+    p.selected = undefined;
   };
-  /** Whatever waits and is not taken by the line now: a typed command stays a `set`, a cell the cursor. */
+  /** Whatever waits and is not taken by the line now: a cell is the cursor; a menu or a command not sent stops the import. */
   const flush = () => {
+    p.selected = undefined;
     if (p.menu) fail(p.menu.line, `pressToolbarContextButton "${p.menu.button}"`, "a toolbar menu was opened and no entry chosen", "Choose the entry in the recording (selectContextMenuItem), or remove the line.");
     if (p.okcode) {
       const o = p.okcode;
       p.okcode = undefined;
-      push({ do: "set", id: o.id, value: o.value });
+      // The guard refuses a "set" on the command field: a test with one could never pass.
+      if (o.value) fail(o.line, `session.findById("${o.id}").text = "${o.value}"`, "a command typed into the command field and not sent with Enter", 'Add session.findById("wnd[0]").sendVKey 0 after it, or remove the line, and import again.');
     }
     if (p.cell) {
       const c = p.cell;
@@ -465,6 +477,8 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       case "text":
         if (st.assign === undefined) break;
         flush();
+        // This server never types a password, and a test file is shared: the value is not written anywhere.
+        if (PASSWORD_ID.test(id)) fail(line, code, "a password is not imported: this server never types one", "Remove the line and import again; type the password yourself when the replay reaches it.");
         if (OKCODE_FIELD.test(id)) p.okcode = { id, value: text(st.assign), line };
         else push({ do: "set", id, value: text(st.assign) });
         return;
@@ -504,12 +518,23 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         const rows = text(st.assign);
         if (!/^\d+$/.test(rows)) fail(line, code, `"${rows}" selects several rows; a step selects one`, "Record one row at a time, or split the line into one line per row.");
         const row = Number(rows);
-        const c = p.cell?.id === id && p.cell.row === row ? p.cell : undefined;
+        // The cell the cursor is on (setCurrentCell, or currentCellColumn with no row yet) names the column.
+        const c = p.cell?.id === id && (p.cell.row === undefined || p.cell.row === row) ? p.cell : undefined;
         if (c) p.cell = undefined;
         flush();
-        return push(c?.col !== undefined ? { do: "grid", id, row, col: c.col, how: "select" } : { do: "select", id, row });
+        if (c?.col === undefined) return push({ do: "select", id, row });
+        push({ do: "grid", id, row, col: c.col, how: "select" });
+        p.selected = { step: steps[steps.length - 1] as Step, id, row, col: c.col };
+        return;
       }
       case "doubleclickcurrentcell": {
+        // The recorder's double-click on a row: setCurrentCell, selectedRows, doubleClickCurrentCell. One step.
+        const sel = !p.cell && p.selected?.id === id ? p.selected : undefined;
+        if (sel) {
+          sel.step.action = { do: "grid", id, row: sel.row, col: sel.col };
+          p.selected = undefined;
+          return;
+        }
         const c = p.cell?.id === id ? p.cell : undefined;
         if (c?.row === undefined || c.col === undefined) return fail(line, code, "a double-click on a cell that no line before names", "Put setCurrentCell <row>, \"<column>\" before it.");
         p.cell = undefined;
@@ -529,9 +554,12 @@ export function importVbs(source: string, opts: { name: string; at: string; file
       case "selectcontextmenuitembytext": {
         const m = p.menu?.id === id ? p.menu : undefined;
         if (!m) return fail(line, code, "an entry of a right-click menu has no action in a recorded test");
+        const entry = text(one()).trim();
+        // A value with no lower case and no space is read as a function code at replay, never as a text.
+        if (member === "selectcontextmenuitembytext" && entryCode(entry)) fail(line, code, `the entry "${entry}" is named by its text, which a replay reads as a function code`, 'Name it by its function code instead (selectContextMenuItem "<code>"), and import again.');
         p.menu = undefined;
         flush();
-        return push({ do: "toolbar", id, button: m.button, value: text(one()) });
+        return push({ do: "toolbar", id, button: m.button, value: entry });
       }
       case "expandnode":
       case "collapsenode":

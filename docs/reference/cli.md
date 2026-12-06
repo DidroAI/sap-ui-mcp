@@ -380,5 +380,6 @@ like any other. The mapping:
 | `--force` | write over a file that is there. Without it the import fails and the file is kept |
 
 A line it cannot map stops the import with its line number. A loop or an
-`If` block is left out, and the command prints its lines. It prints the
-path written and the number of steps.
+`If` block is left out, and the command prints its lines (on stderr with
+`--out -`). It prints the path written and the number of steps. A
+password is never imported.
