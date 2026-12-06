@@ -1021,7 +1021,42 @@ export function ui5Control(a: ControlRequest): ControlResult {
   ];
   /** The popups that hold a sap.m.Dialog of their own: their class says what the dialog is for. */
   const OUTER_POPUP = /ViewSettingsDialog$|P13nDialog$|\.p13n\.|SelectDialog$|ValueHelpDialog$/;
+  /**
+   * The row a control is judged as, or null: an item's own selection control ("-selectMulti", "-selectSingle",
+   * "-imgDel"), whose press runs the list's selection or delete, and a plain cell (a text, a number, no press of
+   * its own) whose click bubbles to its row's tap.
+   */
+  const rowOf = (c: C): C => {
+    try {
+      const p: C = c.getParent?.();
+      if (isA(p, "sap.m.ListItemBase") && p.getModeControl?.() === c) return p;
+      const own = (x: C) => ["press", "tap", "titlePress", "itemPress", "select", "change"].some((ev) => (x?.mEventRegistry?.[ev] ?? []).length > 0);
+      const stops = (x: C) => FIELDS.some((t) => isA(x, t)) || isA(x, "sap.m.Button") || isA(x, "sap.m.Link") || own(x);
+      if (isA(c, "sap.m.ListItemBase") || isA(c, "sap.ui.table.Row") || isA(c, "sap.m.ListBase") || isA(c, "sap.ui.table.Table") || stops(c)) return null;
+      let x: C = p;
+      for (let i = 0; x && i < 4; i++, x = x.getParent?.()) {
+        if (isA(x, "sap.m.ListItemBase") || isA(x, "sap.ui.table.Row")) return x;
+        if (isA(x, "sap.m.ListBase") || isA(x, "sap.ui.table.Table") || stops(x)) return null;
+      }
+    } catch {
+      /* no row */
+    }
+    return null;
+  };
   const factsOf = (c: C): ControlFacts => {
+    const row = rowOf(c);
+    if (row) {
+      const f = factsOf(row);
+      // An item's delete button runs its list's delete.
+      if (isA(c, "sap.m.Button")) {
+        const del: string[] = (row.getParent?.()?.mEventRegistry?.delete ?? []).map((h: C) => {
+          const n = String(h?.fFunction?.name ?? "").replace(/^bound /, "");
+          return n && n !== "anonymous" ? n : "(anonymous)";
+        });
+        if (del.length) f.handlers = [...(f.handlers ?? []), ...del];
+      }
+      return f;
+    }
     const f: ControlFacts = {
       type: name(c),
       id: c.getId(),
@@ -1102,14 +1137,20 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (split && f.menuOnly === false && c !== menuButton) read(menuButton, ["defaultAction"]);
       // A press on a row, or on the table itself, runs what the list or table listens to: an item's press fires the
       // list's itemPress and selectionChange (its own were read above), a row's the table's cellClick and
-      // rowSelectionChange. The table's row actions are judged with it.
+      // rowSelectionChange. A click on a grid row presses its row action's first visible Navigation item, the one
+      // the click below presses; its Delete or Custom items are not pressed.
       const lists = (x: C) => isA(x, "sap.m.ListBase") || isA(x, "sap.ui.table.Table");
-      let owner: C = lists(c) ? c : isA(c, "sap.m.ListItemBase") || isA(c, "sap.ui.table.Row") ? (c.getParent?.() ?? null) : null;
+      const isRow = isA(c, "sap.ui.table.Row");
+      let owner: C = lists(c) ? c : isA(c, "sap.m.ListItemBase") || isRow ? (c.getParent?.() ?? null) : null;
       for (let i = 0; owner && i < 3 && !lists(owner); i++) owner = owner.getParent?.() ?? null;
       if (isA(owner, "sap.m.ListBase")) read(owner, [...(owner === c ? [] : ["itemPress"]), "selectionChange", "select"]);
       if (isA(owner, "sap.ui.table.Table")) {
         read(owner, ["cellClick", "rowSelectionChange"]);
-        for (const ra of new Set([owner.getRowActionTemplate?.(), c.getRowAction?.() ?? c.getAggregation?.("_rowAction")])) for (const it of ra?.getItems?.() ?? []) read(it, ["press"]);
+        if (isRow) {
+          const ra: C = c.getAggregation?.("_rowAction") ?? c.getRowAction?.() ?? owner.getRowActionTemplate?.();
+          const nav = (ra?.getItems?.() ?? []).find((i: C) => i.getVisible?.() !== false && i.getType?.() === "Navigation");
+          if (nav) read(nav, ["press"]);
+        }
       }
     } catch {
       /* handlers are optional */
