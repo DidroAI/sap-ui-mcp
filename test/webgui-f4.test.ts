@@ -18,6 +18,8 @@ import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
 const F4_EVENTS = "{Change:[{ClientAction:'none'},{rgv:[{1:'value',3:true}]}],FieldHelpPress:[{ClientAction:'none'},{rgv:[{1:'vkey/4',2:true,5:true}]}]}";
 // The command field's FieldHelpPress opens its history, not a value help.
+// Another key (Shift+F4 and the like, vkey/40 and up) is not F4.
+const OTHER_KEY_EVENTS = F4_EVENTS.replace("vkey/4'", "vkey/40'");
 const HISTORY_EVENTS = "{FieldHelpPress:[{ClientAction:'none'},{rgv:[{1:'value',3:true}]}]}";
 
 const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>
@@ -33,6 +35,9 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 <label id="L3" lsdata="{1:'F3',3:'Note',19:${sid("wnd[0]/usr/lblZHDR-NOTE", "GuiLabel")}}">Note</label>
 <input id="F3" value="" lsevents="${HISTORY_EVENTS}" lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZHDR-NOTE", "GuiTextField")}}">
 <input id="C1" title="Material" value="M1" lsevents="${F4_EVENTS}" lsdata="{0:'x',20:${sid("wnd[0]/usr/tblZPROGTC/ctxtZITM-MATNR[0,0]", "GuiCTextField")}}">
+<input id="C2" title="Customer" value="K1" lsevents="${F4_EVENTS}" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxt[20,0]", "GuiCTextField")}}">
+<label id="L4" lsdata="{1:'F4',3:'Key',19:${sid("wnd[0]/usr/lblZHDR-KEY", "GuiLabel")}}">Key</label>
+<input id="F4" value="" lsevents="${OTHER_KEY_EVENTS}" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZHDR-KEY", "GuiCTextField")}}">
 </body></html>`;
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -55,6 +60,10 @@ describe.skipIf(!exe)("Web GUI: value help", () => {
     expect(full).toContain('wnd[0]/usr/ctxtZHDR-VKORG  field  Org = "N1"  (read-only)  (f4)');
     expect(full).toContain('wnd[0]/usr/txtZHDR-NOTE  field  Note = ""  (edit)');
     expect(full.find((l) => l.includes("ctxtZITM-MATNR[0,0]"))).not.toContain("(f4)");
+    // A classic list cell is left unmarked too, as in the SAP GUI view.
+    expect(full.find((l) => l.includes("ctxt[20,0]"))).not.toContain("(f4)");
+    // vkey/40 is another key, not F4.
+    expect(full).toContain('wnd[0]/usr/ctxtZHDR-KEY  field  Key = ""  (edit)');
     const compact = (await webguiLookInFrame(page.mainFrame(), true)) ?? "";
     expect(compact).toContain('ctxtZHDR-WERKS  field  Plant = ""  (edit)  (f4)');
   });

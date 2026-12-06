@@ -39,7 +39,7 @@ explained in [Ids and handles](ids.md).
 | takes input | `(edit)` | `NAME@col=[value]` | no mark |
 | read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
 | must be filled | `required` | `(required)` | `(required)` |
-| has a value help (`{"do":"f4"}`) | `(f4)`, not on table cells | `(f4)` | `(f4)` |
+| has a value help (`{"do":"f4"}`) | `(f4)`, not on table or list cells | `(f4)` | `(f4)` |
 | greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)` | `(greyed out)` | `(disabled)` |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon | `label  icon "<tooltip>"` | compact: its quick info as text | |
