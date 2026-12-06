@@ -13,9 +13,10 @@
  * - Only a key in parentheses is taken off a label ("Display   (F7)"). Other
  *   text in parentheses is read with the rest: a tooltip there counts.
  */
-import { actWord, plainText, SAFE_WORDS, safeMeaning, safeWord } from "./words.js";
+import { actWord, plainText, SAFE_WORDS, safeMeaning, safeWord, visible } from "./words.js";
 
-const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+/** One space, and none of the characters that show nothing (core/words.ts visible). */
+const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The words of these rows of SAFE_WORDS, as patterns. */
 const wordsOf = (...means: string[]) =>

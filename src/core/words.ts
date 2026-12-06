@@ -500,7 +500,16 @@ const SAFE_RE = [
   { means: "show information", re: new RegExp(`(?<![\\p{L}\\p{N}])\\p{L}+(${SAFE_COMPOUND_ENDS_DE.join("|")})(?![\\p{L}\\p{N}])`, "iu") },
 ];
 
-const spaced = (s: string | undefined) => (s ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+/**
+ * Characters that show nothing and split a word for a regex: a soft hyphen (U+00AD, "Sa\u00ADve"), the zero-width
+ * space, joiners and word joiner (U+200B-U+200D, U+2060), the byte order mark (U+FEFF), and every other format
+ * character (\p{Cf}: direction marks, invisible operators) or the combining grapheme joiner (U+034F). SAP and
+ * UI5 hyphenate long labels with soft hyphens. Taken out before any word is matched, on every surface.
+ */
+const INVISIBLE = /[\p{Cf}\u034F]/gu;
+/** A text without the characters that show nothing (INVISIBLE): "Sa\u00ADve" -> "Save". */
+export const visible = (s: string | undefined): string => (s ?? "").replace(INVISIBLE, "");
+const spaced = (s: string | undefined) => visible(s).normalize("NFC").replace(/\s+/g, " ").trim();
 /** An "&" before a letter or a digit marks a mnemonic in SAP's menus ("S&ave", "Log &Off"); "&&" is a written "&". */
 const MNEMONIC = /&&|&(?=[\p{L}\p{N}])/gu;
 
@@ -1033,7 +1042,7 @@ export const SAFE_CODES: ReadonlySet<string> = new Set([
   ..."&OL0 &OAD".split(" "),
 ]);
 
-const bare = (code: string | undefined) => (code ?? "").trim().toUpperCase().replace(/^=/, "");
+const bare = (code: string | undefined) => visible(code).trim().toUpperCase().replace(/^=/, "");
 
 /** Does a function code save, post or delete? */
 export function commitCode(code: string | undefined): boolean {
@@ -1091,7 +1100,7 @@ const TCODE = /^[A-Z0-9_.]+/;
  * "SHELL-STARTGUI"); then the rest. No name for a command ("/h", "/11", "/i") or a function code ("=SAVE").
  */
 export function okcodeStart(value: string): { starts: string[]; name: string; rest: string } {
-  let s = value.trim().toUpperCase();
+  let s = visible(value).trim().toUpperCase();
   const starts: string[] = [];
   for (let m = START.exec(s); m && !namespaced(s, starts.length > 0); m = START.exec(s)) {
     starts.push(m[0].trim());
@@ -1131,7 +1140,7 @@ export type Okcode =
   | { kind: "unknown"; code: string };
 
 export function okcodeKind(value: string | undefined): Okcode {
-  const u = (value ?? "").trim().toUpperCase();
+  const u = visible(value).trim().toUpperCase();
   if (!u) return { kind: "empty" };
   const key = /^\/(\d+)$/.exec(u);
   if (key) return { kind: "key", key: Number(key[1]) };
