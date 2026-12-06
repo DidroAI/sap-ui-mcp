@@ -755,7 +755,14 @@ export function extractLook(limits: {
           return `${name}=${headTitle(th)}`;
         });
         const s = scrollInfo(el.id);
-        const shown = m.rows.filter(([, r]) => inView(r.tr, m.box));
+        // The rows SAP drew in the grid's box, also those above or below the page's view: a grid with no
+        // scrollbar of its own holds all its rows, and the page scrolls them (FD10N's 18 rows, 14 in view,
+        // read "no rows 14 to 17": bench FIN-03, S/4HANA Web GUI, 2026-12-06).
+        const inBox = (tr: Element) => {
+          const r = tr.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.bottom > m.box.top + 2 && r.top < m.box.bottom - 2 && r.right > m.box.left + 2 && r.left < m.box.right - 2;
+        };
+        const shown = m.rows.filter(([, r]) => inBox(r.tr));
         const total = Number.isNaN(s.total) ? m.rows.length : s.total;
         const idOfCol = (c: number, i: number) => /\/col([^/]+)$/.exec(m.heads.get(c) ? info(m.heads.get(c)!).sid : "")?.[1] ?? colIds[i] ?? String(c);
         // A title above the column headers (the two lists of "Change Layout").
@@ -2135,7 +2142,15 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
     const horizontal = /5:'HORIZONTAL'/.test(ls);
     return owner === root.id && horizontal === sideways && (sideways ? (e as HTMLElement).offsetWidth > 0 : (e as HTMLElement).offsetHeight > 0);
   });
-  if (!bar) return sideways ? `all columns of ${a.sid} are on screen: nothing to scroll sideways` : `all rows of ${a.sid} are on screen: nothing to scroll`;
+  if (!bar) {
+    if (sideways) return `all columns of ${a.sid} are on screen: nothing to scroll sideways`;
+    // No scrollbar: SAP drew every row, and the view reads them all, also those the page shows only when
+    // scrolled (FD10N, bench FIN-03). The row asked for is brought into the page's view, for a screenshot.
+    const grid = /Type:'GuiGridView'/.test(root.getAttribute("data-ls") ?? "");
+    const rows = new Set(Array.from(grid ? root.querySelectorAll("td[lsmatrixrowindex]") : []).map((td) => Number(td.getAttribute("lsmatrixrowindex"))).filter((n) => n > 0));
+    if (grid && typeof a.to === "number") root.querySelector(`td[lsmatrixrowindex='${a.to + 1}']`)?.closest("tr")?.scrollIntoView({ block: "nearest" });
+    return rows.size ? `all rows of ${a.sid} are drawn (0 to ${rows.size - 1}) and in the view: nothing to scroll` : `all rows of ${a.sid} are drawn and in the view: nothing to scroll`;
+  }
   // The scrollbar's object, from the event it handles: it knows where the list is now. The element's
   // lsdata only says where it was when the server last drew it; a grid that scrolls in the page moves on.
   interface Bar {
