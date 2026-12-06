@@ -214,3 +214,48 @@ describe("a table control in such a subscreen (XD01's taxes, on its billing tab)
     expect((p.steps[0] as { x: number }).x).toBeGreaterThan(cellPoint(AREA, { rows: 20, cols: 156 }, 0, 82, 1, CELLS)[0]);
   });
 });
+
+describe("a set at a row that is not sure: only where a click a row off changes nothing", () => {
+  // The host clicks first and checks the caret after; a caret in a field a row off is on the click's row too. So a
+  // set near the content's end goes only where nothing a click changes lies within two rows over its columns.
+  const withEl = (extra: DiagElement) => ({ ...win(0), elements: [...win(0).elements, extra] }) as DiagWindow;
+  const planIn = (w: DiagWindow, a: Action) => {
+    const s = { ...scr(0), windows: [w] } as DiagScreen;
+    return planPlain(s, a, resolveTarget(s, a), geo);
+  };
+  const a = { do: "set", id: "ADDR1_DATA-EXTENSION2", value: "1" };
+  test("alone in its columns: it goes, and the caret must come between the field's edges (x too, not the row only)", () => {
+    const p = plan(0, a);
+    const set = p.steps[2] as { left?: number; right?: number; x: number };
+    expect(set.left).toBeLessThan(set.x);
+    expect(set.right).toBeGreaterThan(set.x);
+    // Not wider than the field and a cell and a half each side: another field of the row band is outside.
+    expect((set.right as number) - (set.left as number)).toBeLessThan(CELLS.cw * 14);
+  });
+  test("a set at a sure row asks no x where its row has no dropdown, as before", () => {
+    const p = plan(0, { do: "set", id: "ADDR1_DATA-CITY1", value: "X" });
+    expect(p.steps[1]).not.toHaveProperty("left");
+  });
+  for (const [what, extra] of [
+    ["a push button a row above", el(0, { kind: "button", name: "", text: "Details", fcode: "DETAIL", u: 35, col: 25, width: 8 })],
+    ["an element with a function code a row below", el(0, { kind: "other", name: "", text: "", fcode: "XYZ", u: 37, col: 30, width: 4 })],
+    ["a dropdown two rows above", el(0, { kind: "dropdown", name: "X-DD", key: "", u: 34, col: 20, width: 6 })],
+    ["a checkbox a row above (a click ticks it)", el(0, { kind: "checkbox", name: "X-CB", u: 35, col: 24, width: 1 })],
+    ["another input field a row above (the caret there is on the click's row)", el(0, { name: "X-ABOVE", u: 35, col: 23, width: 10 })],
+  ] as const)
+    test(`${what}: refused, nothing sent`, () => {
+      expect(() => planIn(withEl(extra), a)).toThrow("nothing was done");
+    });
+  test("a button over other columns, or three rows off, does not stop it", () => {
+    expect(planIn(withEl(el(0, { kind: "button", name: "", text: "B", fcode: "B", u: 35, col: 60, width: 4 })), a).steps.map((x) => x.do)).toEqual(["wheel", "wheel", "set"]);
+    expect(planIn(withEl(el(0, { kind: "button", name: "", text: "B", fcode: "B", u: 33, col: 23, width: 4 })), a).steps.map((x) => x.do)).toEqual(["wheel", "wheel", "set"]);
+  });
+  test("a button in another scroll area over its columns does not count", () => {
+    const other = { ...el(0, { kind: "button", name: "", text: "B", fcode: "B", u: 35, col: 23, width: 4 }), scroll: { ...area(0), top: 40, bottom: 50 } } as DiagElement;
+    expect(planIn(withEl(other), a).steps.map((x) => x.do)).toEqual(["wheel", "wheel", "set"]);
+  });
+  test("scroll screen does not say the set gets there by itself when a button lies a row off", () => {
+    const w = { ...withEl(el(0, { kind: "button", name: "", text: "Details", fcode: "DETAIL", u: 35, col: 25, width: 8 })), elements: [...win(0).elements.filter((e) => e.name !== "ADDR1_DATA-LAST_FLAG"), el(0, { kind: "button", name: "", text: "Details", fcode: "DETAIL", u: 35, col: 25, width: 8 })] } as DiagWindow;
+    expect(planScreenScroll(w, "next", geo).steps.map((x) => x.do)).toEqual(["wheel"]);
+  });
+});
