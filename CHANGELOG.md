@@ -18,6 +18,24 @@ change the tools or the view format.
   instructions say the same. In a headless SAP window the answer is as
   before: say what would have been saved, and leave. What runs is
   unchanged.
+- The SAP GUI scripting view says more: `required` on required fields and
+  dropdowns, the open tab as `(selected)` with each tab strip's tabs kept
+  together, `(read-only)` on greyed-out boxes and radio buttons and
+  `(edit)`/`(read-only)` on dropdowns, greyed-out buttons, an icon as
+  `icon "tooltip"`, a button's text once when its tooltip repeats it, a
+  field with no label named by the caption right before it, a note that an
+  HTML viewer's content is not read, a list tree's items, a column tree's
+  values under their own titles, and a table control's off-screen columns
+  folded into `off screen: columns ...`.
+- The DIAG view says more: an `okcd` line for the command field, a
+  `fields` line that says once how fields read, `(f4)` on fields with value
+  help, a toolbar control's buttons (read only) and an HTML control's text,
+  and the folders SAP opened in a tree. Behind a popup, the compact view
+  names the window only, then `(blocked by the popup: ...)`. The compact view folds keys
+  past the first 12, leaves out greyed-out keys and shows multiple
+  selection buttons without their function code. With a toolbar or HTML
+  control docked beside a main window, Enter after Tab is now rated a
+  write.
 
 ### Added
 
