@@ -11,6 +11,12 @@
 
   Actions change the fake screen a little, so a test can see them: a set
   changes the field, and every other action is written to the status bar.
+
+  A session with "stopped": true answers no call, as one stopped in the ABAP
+  Debugger: reaching it (its connection's ElementAt, the engine's FindById)
+  waits 30 s. The host reads sessions on threads of their own with a time
+  limit (fake-host.ps1 with SAPGUI_MCP_FAKE_THREADS=1); each thread binds its
+  own fake, built from the same world file.
 -->
 <component>
 <public>
@@ -19,6 +25,11 @@
 <script language="JScript">
 <![CDATA[
 var engine = null;
+
+// A session stopped in the ABAP Debugger: the call waits (without using the processor), then answers.
+function hang() {
+  new ActiveXObject("WScript.Shell").Run("ping -n 31 127.0.0.1", 0, true);
+}
 
 function coll(arr) {
   return { Count: arr.length, ElementAt: function (i) { return arr[i]; }, Item: function (i) { return arr[i]; } };
@@ -135,7 +146,7 @@ function control(node, ses, index) {
 
 function session(spec) {
   var index = {}, wins = [], i;
-  var ses = { Id: spec.Id, Type: "GuiSession", Name: "ses", Busy: false, Info: spec.Info, focus: "" };
+  var ses = { Id: spec.Id, Type: "GuiSession", Name: "ses", Busy: false, Info: spec.Info, focus: "", stopped: !!spec.stopped };
   ses.find = function (id) { return index[id.charAt(0) == "/" ? id : spec.Id + "/" + id] || null; };
   ses.say = function (text) {
     var bar = ses.find("wnd[0]/sbar");
@@ -166,11 +177,14 @@ function build() {
       sessions.push(one);
       all[one.Id] = one;
     }
-    cons.push({ Id: spec.Id, Type: "GuiConnection", Description: spec.Description, DisabledByServer: spec.DisabledByServer, Children: coll(sessions) });
+    var kids = coll(sessions);
+    kids.ElementAt = (function (list) { return function (i) { if (list[i] && list[i].stopped) hang(); return list[i]; }; })(sessions);
+    cons.push({ Id: spec.Id, Type: "GuiConnection", Description: spec.Description, DisabledByServer: spec.DisabledByServer, Children: kids });
   }
   return {
     Type: "GuiApplication", Children: coll(cons), ActiveSession: all[world.active] || null,
     FindById: function (id, raise) {
+      if (all[id] && all[id].stopped) hang();
       if (!all[id] && raise !== false) throw new Error("The control could not be found by id.");
       return all[id] || null;
     }

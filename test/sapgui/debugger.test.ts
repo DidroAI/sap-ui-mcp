@@ -3,12 +3,23 @@
 import { describe, expect, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError } from "../../src/core/types.js";
-import { debuggerCommand } from "../../src/core/words.js";
+import { normalizeAction } from "../../src/core/action.js";
+import { DEBUGGER_REFUSAL, debuggerCommand } from "../../src/core/words.js";
+import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { holdingDebugger, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
 import { screen } from "./fixtures.js";
+
+/** VA03's initial screen as the Web GUI's view shows it. */
+const WEB_VA03 = [
+  "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102  SYSTEM XYZ (100) host",
+  'WINDOW wnd[0]  "Display Sales Order: Initial Screen"',
+  "wnd[0]/tbar[0]/okcd  command-field",
+  "wnd[0]/tbar[0]/btn[0]  button  Enter (Enter)",
+  'wnd[0]/usr/ctxtVBAK-VBELN  field  Order = "5000"  (edit)',
+].join("\n");
 
 const VA03 = "/app/con[0]/ses[0]";
 const DBG = "/app/con[0]/ses[1]";
@@ -148,6 +159,30 @@ describe("ABAP Debugger", () => {
     expect(a.risk).toBe("commit");
     expect(a.reason).toContain("ABAP Debugger");
     const v = decide(policyFromEnv({ SAP_WRITE: "off" }), { do: "okcode", value: "/h" }, a);
-    expect(v.run ? "" : v.refused).toContain("starts the ABAP Debugger");
+    expect(v.run ? "" : v.refused).toContain("switches on the ABAP Debugger");
+  });
+
+  test("/h with writes off: a refusal of its own (what /h does, ask the user), never the hand-off of a document to save", () => {
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    const action = { do: "okcode", value: "/h" } as const;
+    const web = webAssess(normalizeAction(action), WEB_VA03, [], { language: "EN" });
+    for (const a of [assess(screen("va03"), action, undefined), web, assess(screen("va03"), { do: "okcode", value: "/hs" }, undefined)]) {
+      expect(a.risk).toBe("commit");
+      expect(a.refusal).toBe(DEBUGGER_REFUSAL);
+      for (const visible of [undefined, "window", "tab"] as const)
+        for (const again of [false, true]) {
+          const v = decide(off, action, a, again, false, visible);
+          const text = v.run ? "" : v.refused;
+          expect(text).toStartWith("/h was not sent: it switches on the ABAP Debugger");
+          expect(text).toContain("ask the user");
+          expect(text).toContain("writes are off");
+          expect(text).not.toContain("locked");
+          expect(text).not.toContain("save");
+        }
+      expect(decide(policyFromEnv({ SAP_WRITE: "on" }), action, a).run).toBe(true);
+    }
+    // Another command the server cannot classify keeps the general refusal.
+    const other = assess(screen("va03"), { do: "okcode", value: "/hx" }, undefined);
+    expect(other.refusal).toBeUndefined();
   });
 });

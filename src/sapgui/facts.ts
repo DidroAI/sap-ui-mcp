@@ -16,6 +16,8 @@ export interface Control {
   /** A field with no text that shows an icon: the icon's name (IconName), e.g. "S_TL_Y". */
   icon?: string;
   changeable?: boolean;
+  /** The classic ABAP Debugger's value fields (ABDBG-V1VALUE): typed into since the last roundtrip (GuiVComponent.Modified). */
+  modified?: boolean;
   selected?: boolean;
   /** A field or dropdown the user must fill (not read for a table control's cells). */
   required?: boolean;
@@ -126,6 +128,8 @@ export interface DebuggerFacts {
   line?: string;
   /** "PAI", "PBO" for a screen's flow logic; "MODULE (PAI) BELEG_LESEN" for ABAP code. */
   event?: string;
+  /** The classic debugger (SAPMSSY3): in the debugged session's own window, which answers while the program is stopped. */
+  classic?: boolean;
 }
 
 export interface SessionsFacts {

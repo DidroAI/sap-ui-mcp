@@ -348,6 +348,8 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   if (assessment.risk !== "commit") return { run: true };
   if (policy.write === "on") return { run: true };
   const how = policy.confirmRemoved ? CONFIRM_REMOVED : "Only the user can allow writes (SAP_WRITE=on).";
+  // No write for the user to save (/h starts the debugger): the surface's own refusal, not the hand-off.
+  if (assessment.refusal) return { run: false, refused: `${assessment.refusal} ${how}` };
   // The server could not tell what the action does (a key with no button, an id the view does not show):
   // no write was meant, and one the server can read may well run. Said so, not as a write to give up on.
   if (unknownEffect(assessment))

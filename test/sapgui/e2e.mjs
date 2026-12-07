@@ -131,6 +131,44 @@ if (real) {
   check("a control that is not on the screen is named as missing", r.error && r.text.includes("No control"), r.text.split("\n")[0]);
   r = await call("sap_screenshot");
   check("sap_screenshot", !r.error && r.text.includes("image/png"), r.text);
+
+  // The shipped host's reads on threads of their own (Start-Read, End-Read, Read-Places, Get-Session), each thread
+  // binding a fake of its own: a session stopped in the ABAP Debugger answers nothing, the new debugger's session
+  // says where it stopped, the classic debugger answers in the debugged session's own window.
+  const hosts = await import(dist("sapgui/host.js"));
+  const HostError = hosts.HostError;
+  const threads = new hosts.PsHost(
+    { ...process.env, SAPGUI_MCP_FAKE_THREADS: "1", SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "debugger-world.json") },
+    { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] },
+  );
+  try {
+    // The first reads start the threads' runspaces, which may take longer than a read's limit (1.5 s): read again.
+    let facts;
+    const t0 = Date.now();
+    for (let i = 0; i < 8; i++) {
+      facts = await threads.request("sessions", {}, 60_000);
+      if ((facts.connections[0]?.sessions ?? []).length >= 2) break;
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+    const con = facts.connections[0] ?? { sessions: [] };
+    const byId = (id) => con.sessions.find((x) => x.id === id);
+    console.log(JSON.stringify(facts));
+    check("threads: the stopped session is listed as not answering", con.stopped?.length === 1 && !byId("/app/con[0]/ses[0]"), `${Date.now() - t0} ms`);
+    check("threads: the active session is read on a thread", facts.active === "/app/con[0]/ses[1]");
+    const d = byId("/app/con[0]/ses[1]")?.debugger;
+    check("threads: the new debugger names the session it debugs and where it stopped", d?.session === 1 && d.program === "SAPMV45A" && d.screen === "0102" && d.line === "19" && d.event === "PAI", JSON.stringify(d));
+    const c = byId("/app/con[0]/ses[2]")?.debugger;
+    check("threads: the classic debugger's place, line from its first row and arrow", c?.classic === true && c.program === "SAPMV45A" && c.include === "MV45AI0V_VBAK-VBELN_ERM" && c.line === "16" && c.event === "MODULE (PAI) VBAK-VBELN_ERM", JSON.stringify(c));
+    const e = await threads.request("info", { session: "/app/con[0]/ses[0]" }, 60_000).catch((x) => x);
+    check("threads: a call to the stopped session says which debugger holds it", e instanceof HostError && e.code === "STOPPED" && e.message.startsWith("/app/con[0]/ses[1]|2|SAPMV45A screen 0102, line 19"), String(e?.message ?? e));
+    const info = await threads.request("info", { session: "/app/con[0]/ses[2]" }, 60_000);
+    check("threads: a session that answers is reached by its id", info.program === "SAPMSSY3");
+    const sc = await threads.request("screen", { session: "/app/con[0]/ses[2]" }, 60_000);
+    const all = sc.windows.flatMap((w) => w.controls);
+    check("the classic debugger's screen: the arrow and an untouched value field", all.some((x) => x.id.endsWith("txtABDBG-ACTUAL[1,0]") && x.icon === "B_ARRI") && all.some((x) => x.id.endsWith("txtABDBG-V1VALUE") && x.modified === false));
+  } finally {
+    threads.close();
+  }
 }
 await client.close();
 host?.close();

@@ -574,8 +574,9 @@ change the tools or the view format.
   says where it stopped (program, screen, line); `sap_sessions` lists the
   debugger and the stopped session; a look or action on the stopped
   session says so at once. The agent can read the debugger with `sap_look`
-  (source, call stack, variables). `/h` is now said as "starts the ABAP
-  Debugger" when writes are off.
+  (source, call stack, variables). With writes off, `/h` gets a refusal
+  of its own (what it does; the user switches it on), not the hand-off of
+  a document to save.
 - SAP GUI scripting: the agent steps through the ABAP Debugger. F5, F6,
   F7, F8 and their buttons, Debugger > Exit (Application continues
   running), the tabs, scrolling, and a variable name typed into a
@@ -587,6 +588,15 @@ change the tools or the view format.
   server did not cause is judged a write: with writes off the user moves
   it on. The debugger's place now includes the include and event of ABAP
   code (`SAPMV45A include MV45AI0B, line 19 (MODULE (PAI) BELEG_LESEN)`).
+- SAP GUI scripting: the classic ABAP Debugger (`/hset debugger=classic`)
+  is the debugger too. It runs in the debugged session's own window, which
+  answers while the program is stopped, so nothing waits: the same
+  allowlist applies (F5 to F8 and their buttons, a field name in
+  `ABDBG-VNAME1` to `4` and Enter, the buttons that move the source), each
+  step answers with the place and the source rows, and `sap_sessions`
+  says "Classic ABAP Debugger, stopped at ...". Changing a value (its
+  value fields, Change content), breakpoints, Exit and the command field
+  are refused; Enter is refused once a value field was typed into.
 
 ## 0.6.2 (2026-12-04)
 

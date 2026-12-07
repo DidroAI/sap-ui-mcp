@@ -32,7 +32,7 @@ import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
 import { cellParts, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
-import { assessDebugger, debuggerMove, type DebuggerMove, debuggerPosition, isDebugger, moveName, sourceAround } from "./debugger.js";
+import { assessDebugger, debuggerMove, type DebuggerMove, debuggerPosition, isClassicDebugger, isDebugger, moveName, sourceAround } from "./debugger.js";
 
 const PREFIX = "sapgui:";
 /** How long a screen read may serve the step that follows it (assess, then act). */
@@ -165,7 +165,11 @@ function sessionInfo(s: SessionFacts, where: string): SessionInfo {
   if (s.user) info.user = s.user;
   if (s.transaction) info.transaction = s.transaction;
   const at = stoppedAt(s.debugger);
-  const title = s.debugger ? `ABAP Debugger${s.debugger.session ? ` of session ${s.debugger.session}` : ""}${at ? `, stopped at ${at}` : ""}` : s.busy ? "(busy)" : s.windows?.[0]?.title;
+  const title = s.debugger
+    ? `${s.debugger.classic ? "Classic ABAP Debugger" : `ABAP Debugger${s.debugger.session ? ` of session ${s.debugger.session}` : ""}`}${at ? `, stopped at ${at}` : ""}`
+    : s.busy
+      ? "(busy)"
+      : s.windows?.[0]?.title;
   if (title) info.title = title;
   return info;
 }
@@ -176,7 +180,8 @@ function sessionInfo(s: SessionFacts, where: string): SessionInfo {
  */
 export function holdingDebugger(con: SessionsFacts["connections"][number]): SessionFacts | undefined {
   if (!con.stopped?.length) return undefined;
-  return con.sessions.find((s) => s.debugger && !con.sessions.some((o) => !o.debugger && s.debugger?.session !== undefined && o.sessionNumber === s.debugger.session));
+  // The classic debugger holds no other session: it runs in the debugged session's own window, which answers.
+  return con.sessions.find((s) => s.debugger && !s.debugger.classic && !con.sessions.some((o) => !o.debugger && s.debugger?.session !== undefined && o.sessionNumber === s.debugger.session));
 }
 
 /** What the host's failure means for the model. */
@@ -257,6 +262,11 @@ class SapguiDriver implements Driver {
   private treeFrom: Record<string, number> = {};
   /** The main window as the last read with no popup open saw it: the compact view's header under a popup (mainScreen). */
   private main: MainScreen | undefined;
+  /**
+   * An action this server sent from outside the debugger: if the next read finds the classic debugger, that step
+   * stopped there (the classic debugger answers at once, in the same window), so moving it on is the agent's.
+   */
+  private armed = false;
 
   constructor(
     info: SessionInfo,
@@ -332,6 +342,17 @@ class SapguiDriver implements Driver {
     const send = action.do === "key" ? { do: "key", key: vkeyNumber(action.key ?? action.value) } : { do: move === "exit" ? "select" : "press", id: target?.id };
     this.last = undefined;
     this.treeFrom = {};
+    if (before.classic) {
+      // The classic debugger answers every step at once, in the debugged session's own window (live, ECC, 2026-12-07).
+      await this.ask("act", { action: send }, timeoutMs);
+      const screen = await this.screen();
+      if (isClassicDebugger(screen)) {
+        const at = debuggerPosition(screen);
+        const source = sourceAround(screen, at.line);
+        return `${moveName(move)}: stopped at ${stoppedAt(at) || "a place the debugger does not show"}${source.length ? `\n${source.join("\n")}` : ""}`;
+      }
+      return `${moveName(move)}: the program ran on and left the debugger; this session shows ${screen.transaction || "its"} screen ${screen.program} ${screen.screen} again.`;
+    }
     const end = await this.stepWatched(this.ask("act", { action: send }, timeoutMs), before);
     const debugged = end.debugged ?? this.debug.own.get(this.sid);
     if (move === "exit" || end.ended) {
@@ -422,6 +443,13 @@ class SapguiDriver implements Driver {
     // A tree that is gone takes its place in the paging with it.
     if (paged && !Object.keys(this.treeFrom).every((id) => screen.windows.some((w) => w.controls.some((c) => c.id === id)))) this.treeFrom = {};
     this.last = { at: Date.now(), screen };
+    if (isClassicDebugger(screen)) {
+      if (this.armed) {
+        this.debug.own.set(this.sid, this.sid);
+        this.debug.idle.delete(this.sid);
+      }
+    } else if (this.debug.own.get(this.sid) === this.sid) this.debug.own.delete(this.sid);
+    this.armed = false;
     const main = mainOf(screen);
     if (main) this.main = main;
     return screen;
@@ -797,6 +825,8 @@ class SapguiDriver implements Driver {
     const local = prior && Date.now() - prior.at < FRESH_MS ? typed(prior.screen, action) : undefined;
     // Another screen may follow: a tree's paging belongs to the screen it was asked on.
     if (!local) this.treeFrom = {};
+    // Sent from outside the debugger: a stop in the classic debugger that the next read finds is this step's.
+    this.armed = !local && !!prior && !isDebugger(prior.screen);
     await this.watched(this.ask("act", { action }, timeoutMs));
     // Typing into a field or moving the cursor stays in SAP GUI: the screen is the one read, with that change.
     if (local) this.last = { at: Date.now(), screen: local, typed: true };

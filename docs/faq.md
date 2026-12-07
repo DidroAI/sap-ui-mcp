@@ -436,7 +436,12 @@ Script tab, Exit Debugger and Application, the command field. Stepping
 only runs on the step the server already judged. A stop the agent did not
 cause (your own step, or one from before the server started) is yours:
 with `SAP_WRITE=off` the agent may read it but not move it on. With
-`SAP_WRITE=off`, `/h` is refused.
+`SAP_WRITE=off`, `/h` is refused: you switch debugging on yourself.
+
+The classic debugger (`/hset debugger=classic`) takes over the debugged
+session's own window, which keeps answering: the same steps and reads
+are allowed there, and a field name typed into its Field names column,
+then Enter, displays the value.
 
 After F8 runs a program to its end, SAP GUI leaves the debugger window
 open and idle; it answers nothing and closes when the debugged session
