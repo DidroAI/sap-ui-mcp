@@ -402,10 +402,18 @@ const safeDialog = (f: ControlFacts, ctx: RuleContext) => {
 };
 /** A barcode scanner button's text. */
 const SCAN_TEXT = /^(scan|scan barcode|barcode|scannen|barcode scannen)$/i;
-/** Press handlers, all named, each for scanning and for nothing that writes ("onClickScanningButton", "onScan"). */
+/** The only words a scan handler's name may hold: a word it lacks ("onScanReceive", "onScanGoodsReceipt") may post. */
+const SCAN_HANDLER_WORD = /^(on|handle|scan|scanning|scanner|barcode|qr|code|button|btn|press|pressed|click|clicked|open|dialog)$/;
+/** Press handlers, all named, each for scanning and nothing else ("onClickScanningButton", "onScan"): an allow-list. */
 const scanOnly = (f: ControlFacts) => {
   const hs = (f.handlers ?? []).filter((h) => h !== "");
-  return hs.length > 0 && hs.every((h) => h !== ANONYMOUS && handlerWords(h).some((w) => /^scan(ning|ner)?$/.test(w)) && !namedWrites(h));
+  return (
+    hs.length > 0 &&
+    hs.every((h) => {
+      const words = handlerWords(h);
+      return h !== ANONYMOUS && words.some((w) => /^scan(ning|ner)?$/.test(w)) && words.every((w) => SCAN_HANDLER_WORD.test(w)) && !namedWrites(h);
+    })
+  );
 };
 
 /** What a refusal of a dialog's button tells the agent to do instead. */

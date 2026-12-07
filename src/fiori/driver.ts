@@ -605,7 +605,7 @@ export class FioriDriver implements Driver {
     let page = "";
     let headLine = "";
     // Rows read after a scroll lose their id: a grid table's row ids are the slots it draws in ("rows-row0"), which
-    // hold other rows once it is scrolled back. Such a row is acted on as {"id":<table>,"row":n}.
+    // hold other rows once it is scrolled back. Such a row is scrolled to, then acted on as {"id":<table>,"row":n}.
     let scrolled = false;
     const take = (text: string) => {
       for (const l of text.split("\n")) {
@@ -613,7 +613,11 @@ export class FioriDriver implements Driver {
         if (m) {
           if (!rows.has(Number(m[1]))) rows.set(Number(m[1]), scrolled ? l.replace(/^( {2}row \d+) #\S+:/, "$1:") : l);
         }
-        else if (/^ {2}(total #|row \d+ \(fixed at the bottom\))/.test(l)) {
+        else if (/^ {2}row \d+ \(fixed at the bottom\)/.test(l)) {
+          // A plain grid table's row fixed at the bottom is a row of its data: one of the range when it is in it.
+          const n = Number(/row (\d+)/.exec(l)?.[1]);
+          if (!rows.has(n)) rows.set(n, l);
+        } else if (/^ {2}total #/.test(l)) {
           if (!extra.includes(l)) extra.push(l);
         } else if (l.startsWith("PAGE ")) page ||= l;
         else if (l && !l.startsWith(" ") && !l.startsWith("NOTE ")) headLine = l;
@@ -650,7 +654,7 @@ export class FioriDriver implements Driver {
     const lost = to - from + 1 - got.length;
     const notes: string[] = [];
     if (lost > 0) notes.push(`NOTE ${lost} of rows ${from}-${to} could not be read: the table did not draw them.`);
-    if (scrolled) notes.push(`NOTE rows without an id are not on screen: act on one as {"id":"${options.id}","row":n}.`);
+    if (scrolled) notes.push(`NOTE rows without an id are not on screen: scroll to one first ({"do":"scroll","id":"${options.id}","to":n}), then act on it as {"id":"${options.id}","row":n}.`);
     if (options.rows.to > to && to === capped) notes.push(`NOTE ${ROW_CAP} rows at most per read: {"id":"${options.id}","rows":"${to + 1}-${Math.min(options.rows.to, to + ROW_CAP)}"} reads on.`);
     const headNow = headLine.replace(/, \d+ drawn/, "").replace(/; rows \d+-\d+ here\)$/, ")").replace(/\)$/, `; rows ${got[0]}-${got[got.length - 1]} here)`);
     return [page, ...notes, headNow, ...got.map((n) => rows.get(n) as string), ...extra].filter(Boolean).join("\n");

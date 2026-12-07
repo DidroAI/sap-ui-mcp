@@ -867,17 +867,21 @@ export function ui5Look(opts: Ui5LookOptions): string {
       } catch {
         fixed = 0;
       }
+      const analytical = isA(t, "sap.ui.table.AnalyticalTable");
       const isBottom = (r: R, i: number) => {
         if (i >= drawn.length - fixed) return true;
         if (r.c.isTotalSummary?.() === true) return true;
         // Live 2026-12-06 (REP-06): an analytical table's total row is drawn last with the last index, after a gap.
         const prev = drawn[i - 1];
-        return i === drawn.length - 1 && i > 0 && total != null && r.n === total - 1 && !!prev && r.n > prev.n + 1;
+        return analytical && i === drawn.length - 1 && i > 0 && total != null && r.n === total - 1 && !!prev && r.n > prev.n + 1;
       };
       for (const [i, r] of drawn.entries()) (isBottom(r, i) ? bottom : held).push(r);
     }
-    /** The total row of an analytical table is counted in its binding's length. */
-    const sums = grid && bottom.some((r) => isA(t, "sap.ui.table.AnalyticalTable") || r.c.isTotalSummary?.() === true || (total != null && r.n === total - 1 && held.every((x) => x.n < r.n - 1)));
+    /**
+     * The total row of an analytical table is counted in its binding's length. A plain grid table's rows fixed at the
+     * bottom are rows of its data (the last ones): said as such, and counted.
+     */
+    const sums = grid && bottom.some((r) => isA(t, "sap.ui.table.AnalyticalTable") || r.c.isTotalSummary?.() === true);
     const rowsTotal = total != null && sums ? total - bottom.length : total;
     const from = opts.rows?.from ?? 0;
     const to = opts.rows?.to ?? from + 49;
@@ -1880,13 +1884,33 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     }
     try {
       const comps = sap.ui.require?.("sap/ui/core/Component")?.registry?.all?.() ?? {};
-      for (const c of Object.values(comps) as C[]) for (const m of Object.values(c?.oModels ?? {}) as C[]) if (m?.hasPendingRequests?.()) return "OData request";
+      for (const c of Object.values(comps) as C[])
+        for (const m of Object.values(c?.oModels ?? {}) as C[])
+          if (m?.hasPendingRequests?.()) {
+            unsent.clear();
+            return "OData request";
+          }
       // A change typed into a draft that the app has not sent yet: Fiori elements sends it (and reads its side effects
       // back) a moment after the field is left. Read before, a page showed checkboxes flip and flip back that nobody
-      // touched (bench 2026-12-07, MD-02 and MD-05). Waited for PENDING_CHANGES_MS at most: an app may hold changes
-      // until Save.
+      // touched (bench 2026-12-07, MD-02 and MD-05). An app that holds its changes until Save (a deferred group) sends
+      // nothing: the same changes, unsent for PENDING_QUIET_MS, are marked on the model as held and not waited for
+      // again, by this call or a later one, until they change.
       if (Date.now() - t0 < PENDING_CHANGES_MS)
-        for (const c of Object.values(comps) as C[]) for (const m of Object.values(c?.oModels ?? {}) as C[]) if (/v2\.ODataModel$/.test(m?.getMetadata?.()?.getName?.() ?? "") && m.hasPendingChanges?.()) return "OData change not sent yet";
+        for (const c of Object.values(comps) as C[])
+          for (const m of Object.values(c?.oModels ?? {}) as C[]) {
+            if (!/v2\.ODataModel$/.test(m?.getMetadata?.()?.getName?.() ?? "") || !m.hasPendingChanges?.()) continue;
+            let sig = "pending";
+            try {
+              sig = JSON.stringify(m.getPendingChanges?.() ?? null).slice(0, 4000);
+            } catch {
+              /* "pending" */
+            }
+            if (m.__sapMcpHeldChanges === sig) continue;
+            const seen = unsent.get(m);
+            if (seen?.sig !== sig) unsent.set(m, { sig, since: Date.now() });
+            if (Date.now() - (unsent.get(m)?.since ?? 0) < PENDING_QUIET_MS) return "OData change not sent yet";
+            m.__sapMcpHeldChanges = sig;
+          }
     } catch {
       /* next */
     }
@@ -1907,8 +1931,12 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   };
   /** The controls that show a busy sign now (their ids), for the note. */
   let busyIds = "";
-  /** How long changes the app has not sent are waited for (busyNow). */
+  /** How long changes the app has not sent are waited for (busyNow), at most. */
   const PENDING_CHANGES_MS = 3000;
+  /** Changes unsent and the same this long, with no request, are held by the app until Save: not waited for. */
+  const PENDING_QUIET_MS = 1000;
+  /** Each model's unsent changes as last seen, and since when they are the same. */
+  const unsent = new Map<C, { sig: string; since: number }>();
   /** A busy sign that stays the same this long, with nothing else pending, is not waited for: a tile that never loads, a button kept busy. */
   const SAME_BUSY_MS = 5000;
   let sameSince = 0;

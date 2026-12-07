@@ -1,7 +1,7 @@
 /**
  * The full view of a Fiori page, cut (bench 2026-12-07: full views of 70-97k characters, "exceeds maximum allowed
  * tokens", then a detour through a saved file): past FULL_CAP characters it ends at a line, and a NOTE names the
- * outermost ids left out, each read with sap_look "id". Synthetic controls (test/fiori-fixtures.ts).
+ * ids left out around the cut, each read with sap_look "id". Synthetic controls (test/fiori-fixtures.ts).
  */
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -24,8 +24,14 @@ describe("cutFull", () => {
     const lines = out.split("\n");
     expect(lines.at(-2)).toBe("    sap.ui.table.Row id=r1");
     expect(lines.at(-1)).toBe(
-      `NOTE the full view has ${view.length} characters, cut after the first ${out.length - lines.at(-1)!.length - 1}: the cut is inside Table tbl: sap_look {"id":"tbl"} reads it whole (a table: add "rows"); after it come 2 more, each read by its id: sec2, sec3.`,
+      `NOTE the full view has ${view.length} characters, cut after the first ${out.length - lines.at(-1)!.length - 1}: the cut is inside Table tbl: sap_look {"id":"tbl"} reads it whole (a table: add "rows"); after it come 3 more, each read by its id: t9, sec2, sec3.`,
     );
+  });
+  test("what comes after the cut is named at every level around it, in order; one id is said as one", () => {
+    const view = ["PAGE X", "sap.m.Page id=page", "  sap.m.Text id=t1 text=\"aaaaaaaa\"", "  sap.ui.table.Table id=tbl", "    sap.ui.table.Row id=r1", "    sap.ui.table.Row id=r2", "  sap.m.Bar id=footerSave", "    sap.m.Button id=save", "sap.uxap.ObjectPageSection id=sec2"].join("\n");
+    expect(cutFull(view, 120)).toEndWith(`the cut is inside Table tbl: sap_look {"id":"tbl"} reads it whole (a table: add "rows"); after it come 2 more, each read by its id: footerSave, sec2.`);
+    const one = ["PAGE X", "sap.m.Page id=page", "  sap.m.Text id=t1 text=\"aaaaaaaa\"", "  sap.ui.table.Table id=tbl", "    sap.ui.table.Row id=r1", "    sap.ui.table.Row id=r2", "sap.uxap.ObjectPageSection id=sec2"].join("\n");
+    expect(cutFull(one, 120)).toEndWith(`; after it comes one more, read by its id: sec2.`);
   });
 });
 

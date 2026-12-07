@@ -91,7 +91,7 @@ export const FULL_CAP = VIEW_BUDGET;
 
 /**
  * A full view cut to `cap` characters at a line end, with what goes on: the control the cut falls in (its
- * innermost container with an id) and the outermost controls after it, each read whole with sap_look "id". The
+ * innermost container with an id) and the controls after it at each level around it, each read whole with sap_look "id". The
  * view as it is when it fits.
  */
 export function cutFull(view: string, cap = FULL_CAP): string {
@@ -122,13 +122,22 @@ export function cutFull(view: string, cap = FULL_CAP): string {
     return /(Table|List|Tree|Section|Panel|Form|Dialog|Popover)$/.test(type.split(".").pop() ?? "") || /^(grid|table|tree|list)$/.test(kind);
   };
   const inside = chain.find(container) ?? chain[0];
-  // After it: the controls left out that are not inside it, the outermost first.
-  const out = rest.filter((l) => idOf(l) && (!inside || indent(l) <= indent(inside)));
-  const least = Math.min(...out.map(indent));
-  const ids = [...new Set(out.filter((l) => indent(l) === least).map((l) => idOf(l) as string))];
+  // After it: the controls left out that are not inside it, at every level of its ancestors (a footer bar after the
+  // table, a section after the one the table is in), in order. A control named is read whole, so what is inside it
+  // is not named.
+  const ids: string[] = [];
+  let floor = inside ? indent(inside) : Number.POSITIVE_INFINITY;
+  for (const l of rest) {
+    const id = idOf(l);
+    if (!id || indent(l) > floor) continue;
+    floor = indent(l);
+    if (!ids.includes(id)) ids.push(id);
+  }
   const parts = [
     inside ? `the cut is inside ${what(inside)}: sap_look {"id":"${idOf(inside)}"} reads it whole (a table: add "rows")` : "",
-    ids.length ? `after it ${ids.length === 1 ? "comes" : `come ${ids.length} more`}, each read by its id: ${ids.slice(0, 10).join(", ")}${ids.length > 10 ? ", ..." : ""}` : "",
+    ids.length
+      ? `after it ${ids.length === 1 ? "comes one more, read by its id" : `come ${ids.length} more, each read by its id`}: ${ids.slice(0, 10).join(", ")}${ids.length > 10 ? ", ..." : ""}`
+      : "",
   ].filter(Boolean);
   return `${head}\nNOTE the full view has ${view.length.toLocaleString("en-US")} characters, cut after the first ${head.length.toLocaleString("en-US")}${parts.length ? `: ${parts.join("; ")}` : ""}.`;
 }

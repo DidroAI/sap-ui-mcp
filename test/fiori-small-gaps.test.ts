@@ -37,6 +37,13 @@ describe("the barcode scanner button", () => {
     expect(judge({ do: "key", key: "Enter" }, undefined, { focused: scan({ handlers: ["onScanPostGoodsReceipt"] }) })).toEqual(["commit", false]);
     expect(judge({ do: "press", id: "b" }, scan({ dialog: { type: "sap.m.Dialog", title: "Receive", text: "Scan" } }))).toEqual(["commit", false]);
   });
+  test("only the scan rule decides: a scan handler with any word not known to only scan is refused", () => {
+    for (const h of ["onScanReceive", "onScanPick", "onScanPutaway", "onScanGR", "onScanPay", "onScanCount", "onScanMove", "onScanAdd", "onScanAndAssign", "onScanConfirm", "onScanGoodsReceipt", "onScanUpdate", "onScanBook"]) {
+      expect([h, ...judge({ do: "press", id: "b" }, scan({ handlers: [h] }))]).toEqual([h, "commit", false]);
+      expect([h, ...judge({ do: "key", key: "Enter" }, undefined, { focused: scan({ handlers: [h] }) })]).toEqual([h, "commit", false]);
+    }
+    expect(judge({ do: "press", id: "b" }, scan({ handlers: ["onScanButtonPress", "onBarcodeScan"] }))).toEqual(["navigate", true]);
+  });
 });
 
 describe("focus", () => {
@@ -101,6 +108,28 @@ describe("open by an app's title, or an intent the launchpad does not have", () 
     } finally {
       back();
     }
+  });
+  test("the driver: an intent the launchpad does not have, or a title, is refused and nothing is opened", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    const ran: string[] = [];
+    const run = o.world.run.bind(o.world);
+    o.world.run = (fn: (...a: unknown[]) => unknown, arg: unknown) => {
+      ran.push(fn.name);
+      if (fn.name === "ui5Apps") return { ok: (arg as { hash?: string }).hash ? false : undefined, apps: [{ title: "Manage Customer Line Items", intent: "#Customer-manageLineItems" }] };
+      return run(fn, arg);
+    };
+    const refused = (app: string) =>
+      o.driver.assess(normalizeAction({ do: "open", app })).then(
+        () => "",
+        (e: Error) => e.message,
+      );
+    const intent = await refused("#CustomerLineItem-manage");
+    expect(intent).toStartWith("This launchpad has no app #CustomerLineItem-manage (not in the user's catalogs); nothing was opened. Apps with those words: ");
+    expect(intent).toContain('{"do":"open","app":"#Customer-manageLineItems"}');
+    const title = await refused("Manage Customer Line Items");
+    expect(title).toStartWith('"Manage Customer Line Items" is no launchpad intent. Apps of that title: Manage Customer Line Items: {"do":"open","app":"#Customer-manageLineItems"}');
+    expect(ran).toContain("ui5Apps");
+    expect(ran).not.toContain("ui5Open");
   });
   test("no launchpad services (another page): nothing known, nothing refused", async () => {
     const g = globalThis as unknown as { window?: unknown };

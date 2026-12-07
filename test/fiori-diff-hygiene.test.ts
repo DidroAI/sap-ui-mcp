@@ -28,6 +28,18 @@ describe("a Fiori diff", () => {
     const few = v.acted("s", page("P", [...fields(5, "a"), ...fields(14, "b", 5), 'Input #f19 "Field 19": "c"']));
     expect(few).toStartWith("CHANGED 1 of 23 lines");
   });
+
+  test("more than half the lines changed, the diff short beside a long unchanged header: the page whole", () => {
+    const head = Array.from({ length: 6 }, (_, i) => `Text #h${i}: "${"long unchanged header text ".repeat(12)}"`);
+    const v = new Views();
+    v.present("s", page("P", [...head, ...fields(11, "a")]));
+    const after = page("P", [...head, ...fields(11, "b")]);
+    // Only the more-than-half rule sends it whole: the diff is short beside the view.
+    const d = diffViews(page("P", [...head, ...fields(11, "a")]), after);
+    expect(d.changed * 2).toBeGreaterThan(d.total ?? 0);
+    expect(d.text.length).toBeLessThan(after.length * 0.6);
+    expect(v.acted("s", after)).toStartWith("This is the whole screen.");
+  });
 });
 
 describe("the shell bar line", () => {

@@ -46,6 +46,31 @@ function analytical(n: number, shown: number) {
   return { table, first: () => first };
 }
 
+/** A plain grid table of `n` rows whose last one is fixed at the bottom (fixedBottomRowCount 1), drawing `shown` others. */
+function fixedBottom(n: number, shown: number) {
+  let first = 0;
+  const columns = ["Item"].map((t) => ({ getVisible: () => true, getLabel: () => ({ getText: () => t }) }));
+  const cell = (id: string, text: string) => ({ getDomRef: () => new FakeEl(id), getText: () => text });
+  const row = (slot: number, k: number) =>
+    new FakeControl({ type: "sap.ui.table.Row", id: `${ID}-rows-row${slot}`, methods: { getIndex: () => k, getBindingContext: () => ({}), getCells: () => [cell(`c${k}`, `item ${k}`)] } });
+  const table = new FakeControl({
+    type: "sap.ui.table.Table",
+    id: `application-x-display-component---${ID}`,
+    isA: ["sap.ui.table.Table"],
+    methods: {
+      getColumns: () => columns,
+      getRows: () => [...Array.from({ length: Math.min(shown, n - 1 - first) }, (_, i) => row(i, first + i)), row(shown, n - 1)],
+      getFirstVisibleRow: () => first,
+      setFirstVisibleRow: ((v: number) => {
+        first = Math.max(0, Math.min(v, n - 1 - shown));
+      }) as never,
+      getFixedBottomRowCount: () => 1,
+      getBinding: ((k: string) => (k === "rows" ? { getLength: () => n } : undefined)) as never,
+    },
+  });
+  return { table, first: () => first };
+}
+
 async function open(n = 30, shown = 12) {
   const o = await openFiori(ORDER_EN, "display");
   const g = analytical(n, shown);
@@ -75,9 +100,31 @@ describe("a grid table's rows by range", () => {
     expect(out).toContain(`row 11 #${ID}-rows-row11: `);
     expect(out).toContain("  row 29: 9400000029 | 30.00 USD");
     expect(out).toContain("; rows 0-29 here)");
-    expect(out).toContain(`NOTE rows without an id are not on screen: act on one as {"id":"${ID}","row":n}.`);
+    expect(out).toContain(`NOTE rows without an id are not on screen: scroll to one first ({"do":"scroll","id":"${ID}","to":n}), then act on it as {"id":"${ID}","row":n}.`);
     expect(out.split("\n").filter((l) => l.startsWith("  total #")).length).toBe(1);
     expect(g.first()).toBe(0);
+    // What the NOTE says works: scroll to row 20, then a select of row 20 is resolved to the slot that draws it.
+    Object.defineProperty(o.world, "controls", { get: () => [g.table, ...((g.table as unknown as { getRows: () => FakeControl[] }).getRows())], configurable: true });
+    const scroll = normalizeAction({ do: "scroll", id: ID, to: 20 });
+    expect(decide(off, scroll, await o.driver.assess(scroll)).run).toBe(true);
+    await o.driver.act(scroll);
+    const select = normalizeAction({ do: "select", id: ID, row: 20 });
+    const judged = await o.driver.assess(select);
+    expect(judged.reason).toContain("row");
+    expect(g.first()).toBe(18);
+  });
+
+  test("a plain grid table's row fixed at the bottom is a row of its data, not a total: counted and read", async () => {
+    const o = await openFiori(ORDER_EN, "display");
+    o.world.controls = [fixedBottom(30, 12).table];
+    o.world.draw = () => {};
+    const top = await o.driver.look({ compact: true, id: ID, rows: { from: 0, to: 5 } });
+    expect(top).toContain("(30 rows, ");
+    expect(top).not.toContain("total");
+    expect(top).toContain("  row 29 (fixed at the bottom) #");
+    const all = await o.driver.look({ compact: true, id: ID, rows: { from: 0, to: 40 } });
+    expect(all.split("\n").filter((l) => /^ {2}row \d+[: ]/.test(l)).map((l) => Number(/row (\d+)/.exec(l)?.[1]))).toEqual(Array.from({ length: 30 }, (_, i) => i));
+    expect(all).not.toContain("could not be read");
   });
 
   test("a range past the end reads to the last row; more than 120 rows say how to read on", async () => {
