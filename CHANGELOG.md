@@ -192,6 +192,8 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- SAP GUI scripting and Web GUI: a field with a value help ends in `(f4)`,
+  as on DIAG and Fiori (`{"do":"f4"}` opens it); not on table or list cells.
 - `sap_act` with `actions`: a warning (W) that an Enter raised on its own
   screen is accepted with Enter, up to 3 in a row, each judged by the
   guard as a typed Enter and named in the Enter's line. Not a warning that
@@ -273,6 +275,33 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- Guard: F8 and F2 count as Execute and Choose only where every word of
+  their button or key is that name or what it names; other words decide
+  ("Process (F2)", "Settle Item (F2)" are writes). F8 with no button is
+  trusted only on a selection screen: DIAG
+  showed functions on F8 that SAP GUI and Web GUI do not show (SE14's Mass
+  Processing, SM59's Create). DIAG: an F8 missing from function keys read
+  whole runs nothing.
+- Web GUI: a popup's fields are named only from the popup, never by a radio
+  button of the window behind. S/4HANA's `lbl*NAME` labels are read. A
+  popup's question stays its own label, so the guard reads it.
+- DIAG answers and refusals:
+  - mouse wheel (`scroll screen`, or a subscreen that scrolls on its own)
+    while the cursor is in a table: refused, nothing sent. `The cursor is
+    in table T now`: send Enter first;
+  - a cell named by a row not on show: `Row N of table T is not on show
+    (rows a to b are)`, with the scroll that brings it up;
+  - a cell typed whose table SAP GUI's request carried nothing of: `SAP GUI
+    sent nothing of table T`, not "SAP did not take it";
+  - after an error, typing goes to the only open field, where SAP put the
+    cursor; at the cursor only where its row is known;
+  - a grid or tree docked to the screen shows even when its content came
+    before the screen; one whose content is not read is named;
+  - ME51N collapses its header even where SAP says the screen scrolls, so
+    a field under the window's edge comes into view.
+- Guard: fullwidth and compatibility letters ("Ｓａｖｅ", "ﬁ") are folded
+  before words are matched, on every surface; "Ｐｏｓｔ" was no commit word.
+  DIAG finds a key by its text folded the same way ("明細（Ｆ５）", "Find…").
 - Network reader: a `set` whose text cursor never came to the field typed
   nothing, yet the view showed the value as `(typed, …)` and agents sent
   Enter for it. A value is now kept as typed only once every input of its

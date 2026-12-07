@@ -107,6 +107,8 @@ export interface WindowState {
   menus: DiagMenuEntry[];
   toolbar: DiagKey[];
   keys: DiagKey[];
+  /** The function keys (sub-id 04) were read whole (DiagWindow.keysRead). */
+  keysRead?: boolean;
   elements: DiagElement[];
   tabstrips: DiagTabstrip[];
   tables: DiagTable[];
@@ -226,6 +228,8 @@ export class ClassicState {
   modeEnded?: (internalMode: number, budget: Budget) => void;
   /** What the message being read may still make. */
   private budget = new Budget();
+  /** SAP GUI's last request was read whole by clientValues: the budget not spent, nothing failed. */
+  sentComplete = false;
 
   constructor(private readonly note: (what: string) => void) {}
 
@@ -384,9 +388,11 @@ export class ClassicState {
    */
   clientValues(items: DiagItem[], budget = new Budget()): SentCell[] {
     this.budget = budget;
+    this.sentComplete = false;
     const w = this.windows[this.windows.length - 1];
     const sent: SentCell[] = [];
     if (!w) return sent;
+    let failed = false;
     const { path, deep } = this;
     this.leave();
     try {
@@ -403,6 +409,7 @@ export class ClassicState {
         }
       }
     } catch (e) {
+      failed = true;
       this.note(`values from SAP GUI not read: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       this.path = path;
@@ -410,6 +417,7 @@ export class ClassicState {
       this.named = undefined;
       this.unlook();
     }
+    this.sentComplete = !failed && !budget.short;
     return sent;
   }
 
@@ -422,7 +430,20 @@ export class ClassicState {
     const out: SentCell[] = [];
     if (!this.take(w.tables.length, "cells SAP GUI sent")) return out;
     const table = w.tables.find((t) => t.row === o.row && t.col === o.col) ?? (w.tables.length === 1 ? w.tables[0] : undefined);
-    if (!table || !this.take(table.rows.length, "cells SAP GUI sent")) return out;
+    if (!table) {
+      // Cells of a table not known here: kept with no table name, so that nobody says the request carried none.
+      for (let i = 0; i + 5 <= v.length && this.take(1, "cells SAP GUI sent"); ) {
+        const line = v.readUInt16BE(i);
+        const column = v.readUInt16BE(i + 2) - 1;
+        let j = i + 5;
+        while (j < v.length && v[j] !== 0) j++;
+        const text = keep(clean(this.text(v.subarray(i + 5, j))).trim());
+        i = j + 1;
+        if (line >= 1 && column >= 0) out.push({ table: "", index: line - 1, column, text });
+      }
+      return out;
+    }
+    if (!this.take(table.rows.length, "cells SAP GUI sent")) return out;
     const first = table.rows[0]?.index ?? 0;
     const rows = new Map<number, DiagTableRow>();
     for (const r of table.rows) if (!rows.has(r.index)) rows.set(r.index, r);
@@ -543,6 +564,7 @@ export class ClassicState {
       w.menus = before.menus;
       w.toolbar = before.toolbar;
       w.keys = before.keys;
+      if (before.keysRead) w.keysRead = true;
       w.guiStatus = before.guiStatus;
       w.guiStatusProgram = before.guiStatusProgram;
     }
@@ -819,7 +841,13 @@ export class ClassicState {
       return { vkey: e.vkey, key: keyName(e.vkey), text: keep(it.text), tooltip: keep(e.info.trim() || it.tooltip || ""), icon: keep(it.icon ?? ""), enabled: (e.flags & 0x02) !== 0 };
     });
     if (sid === 0x03) w.toolbar = keys;
-    else if (sid === 0x04) w.keys = keys;
+    else if (sid === 0x04) {
+      w.keys = keys;
+      // Every entry read (the entries fill the item exactly): a key not among them is not active. Cut short by the
+      // budget or a damaged entry, a missing key proves nothing.
+      if (i === v.length) w.keysRead = true;
+      else delete w.keysRead;
+    }
   }
 
   /**

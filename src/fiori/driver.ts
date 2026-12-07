@@ -474,7 +474,11 @@ export class FioriDriver implements Driver {
     return miss;
   }
 
-  /** Does this action belong to the Web GUI frame? Keys and id-less actions do when it is the app on screen and no UI5 popup covers it. */
+  /**
+   * Does this action belong to the Web GUI frame? Keys and id-less actions do when it is the app on screen and no UI5 popup
+   * covers it. A key goes to the first Web GUI frame wherever the focus is: Web GUI focuses its frame before it presses
+   * (WebGuiSession.pressKey), so the frame judged is the frame acted on, never one chosen by where the focus happens to be.
+   */
   private async toWebgui(action: Action, ui5: Frame[], wf: Frame[]): Promise<Frame | undefined> {
     const frame = wf[0];
     if (!frame) return undefined;

@@ -469,3 +469,18 @@ describe("compact: the columns a table control's reader says are on screen (Web 
     expect(compact(view("0-1", []))).toContain('  columns: 0 Status, 1 Account; 4 more to the right (set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"): Text, Amount, Segment, Cost object');
   });
 });
+
+describe('compact: a field\'s "(f4)" note', () => {
+  test("read-only values with a value help behind a popup are counted as the others", () => {
+    const fields = Array.from({ length: 8 }, (_, i) => `wnd[0]/usr/ctxtZHDR-F${i}  field  Field ${i} = "V${i}"  (read-only)  (f4)`);
+    const c = compact(["TRANSACTION ZT  PROGRAM ZP  SCREEN 1", 'WINDOW wnd[0]  "Synthetic"', ...fields, 'WINDOW wnd[1]  "Information"', "wnd[1]/tbar[0]/btn[0]  button  Continue (Enter)"].join("\n"));
+    expect(c).toContain('ctxtZHDR-F4  field  Field 4 = "V4"  (read-only)  (f4)');
+    expect(c).not.toContain("Field 5");
+    expect(c).toContain("3 more lines behind the popup");
+  });
+  test("a field of a classic list keeps its value only", () => {
+    const c = compact(["TRANSACTION ZT  PROGRAM ZP  SCREEN 1", 'WINDOW wnd[0]  "Synthetic list"', "wnd[0]/usr/lbl[0,0]  label  Entries", 'wnd[0]/usr/ctxt[20,0]  field   = "3"  (edit)  (f4)'].join("\n"));
+    expect(c).toContain('row 0: Entries {0} | "3" {20}');
+    expect(c).not.toContain("(f4)");
+  });
+});

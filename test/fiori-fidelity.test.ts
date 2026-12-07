@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
 import { FioriDriver, focusIn } from "../src/fiori/driver.js";
 import { assessAction } from "../src/fiori/risk.js";
-import { ui5Control, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
+import { ui5Control, ui5Idle, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
 
 afterAll(removePage);
@@ -238,4 +238,59 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
     for (const key of ["Escape", "ArrowDown", "Space"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "commit"]);
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
   });
+});
+
+describe("the driver: a key goes to the first Web GUI frame wherever the focus is (SAP-10)", () => {
+  // Web GUI focuses its own frame before it presses a key (WebGuiSession.pressKey; test/fiori-key-frame-chrome.test.ts
+  // shows it in Chromium), so the key is judged and pressed in the same frame: the first Web GUI frame, whether the
+  // focus was in a Web Dynpro frame beside it or in another Web GUI frame. Each fake frame names itself when Web GUI
+  // reads or acts on it.
+  const tab = (focused: string | undefined) => {
+    const frame = (url: string, kind: string, name: string) => ({
+      isDetached: () => false,
+      url: () => url,
+      evaluate: async (fn: (...a: unknown[]) => unknown) => {
+        if (fn === (ui5Logon as unknown)) return false;
+        if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
+        if (fn === (ui5Idle as unknown)) return kind === "ui5" ? "idle" : "no UI5";
+        if (kind === "webgui" && !String(fn).includes("lsdata")) throw new Error(`Web GUI used frame ${name}`);
+        if (String(fn).includes("sapMDialog")) return false;
+        return kind;
+      },
+      frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused === name : true) }),
+      waitForLoadState: async () => {},
+      page: () => {
+        throw new Error(`Web GUI used frame ${name}`);
+      },
+    });
+    const frames = [
+      frame("https://host/sap/bc/ui2/flp", "ui5", "flp"),
+      frame("https://host/sap/bc/gui/sap/its/webgui?sap-client=001&~transaction=VA03", "webgui", "A"),
+      frame("https://host/sap/bc/gui/sap/its/webgui?sap-client=001&~transaction=MM03", "webgui", "B"),
+      frame("https://host/sap/bc/webdynpro/sap/Z_INBOX?sap-client=001", "webgui", "WDA"),
+    ];
+    const page = {
+      frames: () => frames,
+      mainFrame: () => frames[0],
+      url: () => "https://host/sap/bc/ui2/flp#Shell-home",
+      waitForTimeout: async () => {},
+      waitForLoadState: async () => {},
+      keyboard: {
+        press: async () => {
+          throw new Error("a key was pressed outside Web GUI");
+        },
+      },
+    };
+    return { id: "T1", title: "Home", url: page.url(), page } as never;
+  };
+  const drive = (focused: string | undefined) => new FioriDriver(tab(focused), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+  for (const focused of ["WDA", "B", "A", undefined]) {
+    test(`focus in ${focused ?? "no frame"}: judged and pressed in frame A alike`, async () => {
+      for (const key of ["Enter", "F8", "Escape"]) {
+        const k = normalizeAction({ do: "key", key });
+        await expect(drive(focused).assess(k)).rejects.toThrow("Web GUI used frame A");
+        await expect(drive(focused).act(k)).rejects.toThrow("Web GUI used frame A");
+      }
+    });
+  }
 });

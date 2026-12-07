@@ -556,6 +556,11 @@ function Op-Act($req) {
     # Sends nothing: after Tab the cursor may be on a button or a box (no caret there), where typing would press or tick it.
     if (-not [SapScreen]::HasCaret($top)) { throw 'NOT_INPUT: after Tab no text cursor is in a field that takes input: nothing was typed' }
     if ($null -ne $a['y'] -and -not [SapScreen]::CaretAt($top, [int]$a['y'], 16)) { throw ('NOT_INPUT: after Tab the text cursor is not on the row of the field: nothing was typed (caret at ' + [SapScreen]::CaretPos($top) + ')') }
+    # "below": the caret must be in the screen area (at or below this screen y), never in the command field of the toolbar.
+    if ($null -ne $a['below']) {
+      $cp = [SapScreen]::CaretPos($top)
+      if ($cp -eq 'none' -or [int]($cp.Split(',')[1]) -lt [int]$a['below']) { throw ('NOT_INPUT: the text cursor is not in the screen area: nothing was typed (caret at ' + $cp + ')') }
+    }
   }
   elseif ($do -eq 'f4') { $p = Point $a; [SapScreen]::Click($p[0], $p[1], $false); Start-Sleep -Milliseconds 150; [SapScreen]::Key(0x73, $false, $false, $false) }
   elseif ($do -eq 'set') {

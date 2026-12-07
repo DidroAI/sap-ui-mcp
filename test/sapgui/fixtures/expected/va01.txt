@@ -11,10 +11,10 @@ wnd[0]/tbar[0]/btn[12]  button  Cancel   (F12)
 wnd[0]/tbar[1]/btn[8]  button  Create with Reference   (F8)
 wnd[0]/tbar[1]/btn[5]  button  Sales
 wnd[0]/usr/lblVBAK-AUART  label  Order Type
-wnd[0]/usr/ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  required
+wnd[0]/usr/ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  required  (f4)
 wnd[0]/usr/txtTVAKT-BEZEI  field   = "Standard Order"  (read-only)
 wnd[0]/usr/boxORG  group  Organizational Data
 wnd[0]/usr/lblVBAK-VKORG  label  Sales Organization
-wnd[0]/usr/ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)
-wnd[0]/usr/ctxtVBAK-VTWEG  field  Distribution Channel = ""  (edit)
+wnd[0]/usr/ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)  (f4)
+wnd[0]/usr/ctxtVBAK-VTWEG  field  Distribution Channel = ""  (edit)  (f4)
 wnd[0]/usr/pwdDEMO-SECRET  field  Secret = ""  (edit)

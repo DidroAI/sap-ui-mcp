@@ -18,7 +18,7 @@ $ sap-ui-automation act set ctxtVBAK-AUART OR
 set ctxtVBAK-AUART
 
 CHANGED 1 of 48 lines on VA01 · "Create Standard Order: Overview" (same screen; every other line is unchanged):
-~ ctxtVBAK-AUART  field  Order Type = "OR"  (edit)
+~ ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  (f4)
 screen: .sap-gui/screens/7-act.txt
 ```
 

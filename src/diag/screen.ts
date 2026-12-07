@@ -90,6 +90,8 @@ export interface DiagWindow {
   toolbar: DiagKey[];
   /** Function keys that are active (the standard toolbar's Back, Exit, Cancel are among them). */
   keys: DiagKey[];
+  /** The function keys were read whole: a key not among them is not active (absent when they were cut short or never read). */
+  keysRead?: boolean;
   /** Fields, labels, buttons, checkboxes... in the order the server sent them. */
   elements: DiagElement[];
   tabstrips: DiagTabstrip[];

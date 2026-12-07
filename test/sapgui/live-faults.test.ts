@@ -119,6 +119,10 @@ describe("sapgui: a toolbar's menu button (ME23N's document overview, Selection 
     expect((await d.assess({ do: "toolbar", id: "shell[0]", button: "REFRESH", value: "Delete" })).risk).toBe("commit");
     expect((await d.assess({ do: "toolbar", id: "shell[0]", button: "SELECT", value: "Purchase orders" })).risk).toBe("navigate");
   });
+  test("an entry that names an edit stays a write on the query menu, also in fullwidth letters (SAP-10)", async () => {
+    const { d } = await on(overview);
+    for (const value of ["Change query", "Ｃｈａｎｇｅ query", "Ｍａｉｎｔａｉｎ queries"]) expect([value, (await d.assess({ do: "toolbar", id: "shell[0]", button: "SELECT", value })).risk]).toEqual([value, "commit"]);
+  });
 });
 
 describe("sapgui: a field SAP keeps closed is refused with the reason (FB50, live 2026-11-25)", () => {

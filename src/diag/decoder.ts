@@ -108,6 +108,8 @@ class Mode {
   screen: DiagScreen | undefined;
   /** The table cells SAP GUI sent with its last request. */
   sent: SentCell[] = [];
+  /** That request was read whole: when it carried no cell of a table, it had none. */
+  sentRead = false;
 
   /**
    * About what the mode holds, its last screen included, in parts of about 64 bytes (budget.ts heft; what the
@@ -223,6 +225,11 @@ export class DiagDecoder {
     return this.modes.get(mode)?.sent ?? [];
   }
 
+  /** Was SAP GUI's last request in a mode read whole (no budget out, no parse error)? */
+  sentRead(mode: number): boolean {
+    return this.modes.get(mode)?.sentRead ?? false;
+  }
+
   /** The current screen of every mode of the connection, by mode number. */
   screens(): Map<number, DiagScreen> {
     const out = new Map<number, DiagScreen>();
@@ -327,7 +334,7 @@ export class DiagDecoder {
       mode.damage();
       if (dir === 1) this.trouble(number);
     }
-    if (dir === 0) return this.fromClient(mode, msg.items, budget);
+    if (dir === 0) return this.fromClient(mode, msg.items, budget, !msg.broken && !msg.problem && !suspect);
     if (mode.userActed) {
       mode.classic.clearMessage();
       mode.userActed = false;
@@ -351,7 +358,7 @@ export class DiagDecoder {
     }
   }
 
-  private fromClient(mode: Mode, items: DiagItem[], budget: Budget): void {
+  private fromClient(mode: Mode, items: DiagItem[], budget: Budget, whole: boolean): void {
     let answer = false;
     for (const it of items) {
       if (!hasId(it.type)) continue;
@@ -365,6 +372,7 @@ export class DiagDecoder {
     if (!answer) {
       const cells = mode.classic.clientValues(items, budget);
       mode.sent = cells;
+      mode.sentRead = whole && mode.classic.sentComplete;
       // The screen on show holds them too (it is the one SAP GUI sent them from).
       const tables = new Map<string, DiagTable>();
       const rows = new Map<DiagTable, Map<number, DiagTableRow>>();
@@ -453,11 +461,14 @@ export class DiagDecoder {
         mine.push(c);
         caption ??= c.title;
       }
-      // A toolbar or an HTML page in a docking container of a main window's dynpro (ME23N's help pane): shown with
-      // it. They take no action of their own; a grid or a tree docked so keeps the rule below. Never on a popup: a
-      // control there makes the guard read it as more than a message (sapgui-diag plainPopup, lossUnclear).
+      // A toolbar, an HTML page, a grid or a tree in a docking container of a main window's dynpro (ME23N's help
+      // pane, VA03's document flow): shown with it. A grid or tree docked so was left to the rule below, which keeps
+      // only what the server touched after the screen came: the document flow's tree, filled before its screen, was
+      // never shown (O2C-08, 2026-12-06: "shell 117", "117", "html" tried before the screenshot). One with nothing
+      // read says so (view.ts emptyControl). Never on a popup: a control there makes the guard read it as more than
+      // a message (sapgui-diag plainPopup, lossUnclear).
       for (const c of controls) {
-        if (w.modal || c.container !== undefined || c.dynpro || (c.kind !== "toolbar" && c.kind !== "html")) continue;
+        if (w.modal || c.container !== undefined || c.dynpro || (c.kind !== "toolbar" && c.kind !== "html" && c.kind !== "grid" && c.kind !== "tree")) continue;
         let at = c.parent === undefined ? undefined : byId.get(c.parent);
         for (let i = 0; at && !at.dynpro && i < 20; i++) at = at.parent === undefined ? undefined : byId.get(at.parent);
         if (here(at)) mine.push(c);

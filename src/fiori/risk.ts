@@ -38,7 +38,7 @@
  */
 import { decodeRounds } from "../core/guard.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, commitWord, discardsInput, endsLogon, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
+import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -273,14 +273,15 @@ const runsScript = (f: ControlFacts) => {
 const appOf = (href: string | undefined) => (href?.includes("#") ? intentOf(href.slice(href.indexOf("#"))) : undefined);
 /**
  * A question mark that ends a sentence, in any script: ? ？ ¿ ؟ ՞ ፧ ‽ ⸮ and the Greek one (U+037E). Not the "?" of
- * an address in an error's details ("…/A_SalesOrder?$filter=…"). In a language the word table does not cover,
+ * an address in an error's details ("…/A_SalesOrder?$filter=…"). A fullwidth "？" folded to "?" (assessAction folds
+ * the facts) may run straight on into Chinese or Japanese text, or "⁇" become "??". In a language the word table does not cover,
  * also ";", which Greek writes for it.
  */
-const QUESTION = /\?(?=[\s"'”’»)\]]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u;
+const QUESTION = /\?(?=[\s"'”’»)\]?!\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u;
 const QUESTION_SEMICOLON = /;(?=[\s"'”’»)\]]|$)/u;
 const QUESTION_ICON = /^(sys-help-2|question-mark|message-question)$/;
 const asksIn = (ctx: RuleContext, s: string) => QUESTION.test(s) || (!languageCovered(ctx.language) && QUESTION_SEMICOLON.test(s));
-const sentences = (s: string) => s.split(/(?<=[.!?;。！？؟՞፧‽⸮\u037e⁇⁈⁉﹖])\s+|(?<=[。！？])/u);
+const sentences = (s: string) => s.split(/(?<=[.!?;。！？؟՞፧‽⸮\u037e⁇⁈⁉﹖])\s+|(?<=[。！？])|(?<=[!?])(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/u);
 const CLOSERS = new Set(['"', "'", "”", "’", "»", ")", "]"]);
 const STOPS = new Set([".", "!", "?", ";", "。", "！", "？", "؟", "՞", "፧", "‽", "⸮", "\u037e", "…"]);
 /** Does a sentence end with its punctuation? The labels of a dialog's buttons, last in its text, have none. */
@@ -702,7 +703,10 @@ export function noControl(id: string): ActionError {
  * One action, from the facts of its control (undefined when the id is not on
  * the screen: the action fails here with "No control", before any risk is judged).
  */
-export function assessAction(action: Action, facts: ControlFacts | undefined, ctx: KeyContext = {}): Assessment {
+export function assessAction(action: Action, rawFacts: ControlFacts | undefined, rawCtx: KeyContext = {}): Assessment {
+  // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (core/words.ts visible).
+  const facts = folded(rawFacts);
+  const ctx = folded(rawCtx);
   const d = action.do === "fill" ? "set" : action.do === "double" ? "dblclick" : action.do;
   if (d === "scroll" || d === "f4") return { risk: "read", reason: d === "f4" ? "value help" : "scroll" };
   if (d === "key") {

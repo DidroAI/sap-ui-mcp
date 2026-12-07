@@ -29,17 +29,25 @@ export class Budget {
   bytes = MAX_UNPACKED;
   /** Objects still to make or visit. */
   objects = MAX_OBJECTS;
+  /** Something was not read: a take or an unpack found too few left. */
+  short = false;
 
   /** Takes `n` objects. False, and nothing taken, when fewer are left. */
   take(n: number): boolean {
-    if (!(n <= this.objects)) return false;
+    if (!(n <= this.objects)) {
+      this.short = true;
+      return false;
+    }
     this.objects -= n;
     return true;
   }
 
   /** Takes `n` bytes to decompress or decode. False, and nothing taken, when fewer are left. */
   unpack(n: number): boolean {
-    if (!(n <= this.bytes)) return false;
+    if (!(n <= this.bytes)) {
+      this.short = true;
+      return false;
+    }
     this.bytes -= n;
     return true;
   }

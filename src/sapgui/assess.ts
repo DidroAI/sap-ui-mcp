@@ -6,7 +6,8 @@
  * it is known to be safe. "Known safe" is one of:
  * - its id: a toolbar button `btn[N]` is bound to function key N, and Enter,
  *   F1 to F4, F12, Shift+F3, find and paging never write (SAFE_VKEYS); F8
- *   (Execute) only where its words say no more than Execute (f8Decides);
+ *   (Execute) only where its words say no more than Execute, and with no
+ *   words only on a selection screen (ownKeyDecides);
  * - its function code (SAFE_CODES: Back, Exit, and the standard functions of
  *   ALV lists such as sort, filter, find, details);
  * - its text or tooltip, when the session's logon language is covered by the
@@ -28,8 +29,8 @@
  * The tables are in core/words.ts, shared with the other surfaces.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actsIn, f8Decides, safeTexts, withoutShortcut } from "../core/safe-text.js";
-import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actsIn, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, withoutShortcut } from "../core/safe-text.js";
+import { actWord, CLOSES_SESSIONS, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
@@ -55,7 +56,8 @@ const INERT_TYPES = new Set([
 ]);
 const BUTTON_TYPES = new Set(["GuiButton"]);
 
-const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+/** One space, and read as the word tables read it (core/words.ts visible: no invisible characters, fullwidth letters folded). */
+const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
 /** A search button's label without its key ("Start   (F8)") and without "Start" alone, which there only starts the search. */
 const searchLabel = (s: string | undefined) => clean(s).replace(/\([^()]*\)\s*$/, "").trim().replace(/^start$/i, "");
 const shown = (c: Control) => [c.text, c.tip].map(clean).find(Boolean) ?? c.id;
@@ -212,6 +214,11 @@ function mainTwin(screen: Screen, b: Control): Control | undefined {
   return screen.windows.find((w) => w.id === "wnd[0]")?.controls.find((c) => c.type === "GuiButton" && !!(clean(c.text) || clean(c.tip)) && same(c));
 }
 
+/** A generated selection screen: the window holds a parameter's or a select-option's label (SELECTION_SCREEN_ID). */
+function selectionScreen(screen: Screen, windowId: string): boolean {
+  return !!screen.windows.find((w) => w.id === windowId)?.controls.some((c) => SELECTION_SCREEN_ID.test(c.id));
+}
+
 function button(screen: Screen, windowId: string, n: number): Control | undefined {
   const w = screen.windows.find((x) => x.id === windowId);
   const ids = [`${windowId}/tbar[0]/btn[${n}]`, `${windowId}/tbar[1]/btn[${n}]`];
@@ -282,9 +289,9 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
     // F8 is Execute, which runs the selection; any other word that acts beside a safe key ("Print" on F8, "Copy" on F2) is held back.
     const act = actsIn([b.text, b.tip].map(withoutShortcut).join(" ").replace(EXECUTE_RE, " "));
     if (act) return outweighed(named, `"${act}" names a function that acts beyond the screen`);
-    // F8 is the program's own key: it decides only where the words say no more than Execute (core/safe-text.ts f8Decides).
-    // "Settle (F8)" is judged by its words below, as any button.
-    if (key !== 8 || f8Decides(b.text, b.tip)) return { risk: "navigate", reason: named };
+    // F8 is the program's own key: it decides only where the words say no more than Execute, and with no words only
+    // on a selection screen (core/safe-text.ts ownKeyDecides). "Settle (F8)" is judged by its words below, as any button.
+    if (ownKeyDecides(key, selectionScreen(screen, win), b.text, b.tip)) return { risk: "navigate", reason: named };
   }
   if (safe === true) return { risk: "navigate", reason: named };
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS).
@@ -356,7 +363,7 @@ function assessEntry(screen: Screen, entry: string, id: string, label: string, q
   if (safe === true) return { risk: "navigate", reason: named };
   if (safe) return outweighed(named, safe);
   if (ALV_VIEW_ENTRIES[id]?.test(entry)) return { risk: "navigate", reason: `${named} changes only what the list shows` };
-  if (query && !actWord(entry) && !EDITS_RE.test(entry)) return { risk: "navigate", reason: `${named} chooses a stored query to show` };
+  if (query && !actWord(entry) && !EDITS_RE.test(clean(entry))) return { risk: "navigate", reason: `${named} chooses a stored query to show` };
   return notSafe(`${named} {${id}}`);
 }
 
@@ -410,7 +417,8 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
   const question = n === 0 && windowId === screen.activeWindow ? commitQuestion(screen) : undefined;
   if (question) return (endsLogon(question) ? closes : commit)(`Enter on the popup "${short(question)}"`);
   if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
-  if (b || SAFE_VKEYS.has(n)) return { risk: "navigate", reason: how };
+  // F8 with no button is Execute only on a selection screen: elsewhere the program may bind anything to it unseen.
+  if (b || (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(screen, windowId)))) return { risk: "navigate", reason: how };
   return commit(`${how} has no button on this screen, so what it does is unknown`);
 }
 

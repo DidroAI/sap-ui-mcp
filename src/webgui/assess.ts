@@ -27,9 +27,9 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
-import { namesF8 } from "../core/safe-text.js";
+import { namesF2, namesF8, SELECTION_SCREEN_ID } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -337,7 +337,9 @@ function commitQuestion(windows: ViewWindow[]): string | undefined {
   // A popup titled like the main window ("Customer Create: Initial Screen" over XD01) carries the transaction's
   // name, not a question: its title then asks nothing.
   const own = top.title.trim() !== (windows.find((w) => w.number === 0)?.title ?? "").trim();
-  const whole = [own ? top.title : "", ...top.controls.filter((c) => c.kind === "label" && !choices.has(c.text)).map((c) => c.text)].join(" ");
+  // A question the reader merged into the name of a field below it (field-labels.ts keeps such labels; any other reader may not).
+  const asking = top.controls.filter((c) => c.kind === "field").map((c) => c.text.split(' = "')[0]?.trim() ?? "").filter((t) => t.endsWith("?"));
+  const whole = [own ? top.title : "", ...top.controls.filter((c) => c.kind === "label" && !choices.has(c.text)).map((c) => c.text), ...asking].join(" ");
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
   // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
   // label such as MM03's "Create views selected" asks nothing.
@@ -411,6 +413,17 @@ function isSelectionScreen(scene: Scene): boolean {
   if (!main) return false;
   if (main.controls.some((c) => /%_APP_%-/.test(c.id))) return true;
   return scene.dynpro === "1000" && main.controls.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]");
+}
+
+/**
+ * A generated selection screen, by its ids: the window holds a parameter's or a select-option's label or button
+ * (SELECTION_SCREEN_ID), or it is the main window of screen 1000 with Execute's btn[8]. The view merges a
+ * select-option's label into its field's line (field-labels.ts mergeLabels), so the label's id is often gone.
+ */
+function selectionMarked(scene: Scene | undefined, w: ViewWindow | undefined): boolean {
+  if (!w) return false;
+  if (w.controls.some((c) => SELECTION_SCREEN_ID.test(c.id))) return true;
+  return w.number === 0 && scene?.dynpro === "1000" && w.controls.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]");
 }
 
 /**
@@ -578,13 +591,17 @@ const LEAVE_KEYS = new Set(["F3", "F12", "SHIFT_F3"]);
  * do not: it has none, or only the key's own name ("Execute (F8)", "Execute Report (F8)"). Otherwise its
  * words decide, and "Close Period (F8)" or "Print Overview" on btn[8] is judged by them. Words of a language
  * the tables do not cover cannot be read: there only Back, Exit and Cancel of the system toolbar or a menu
- * (`standard`: btn[3], btn[12], btn[15] of tbar[0], or a menu entry's key) are decided by their key.
+ * (`standard`: btn[3], btn[12], btn[15] of tbar[0], or a menu entry's key) are decided by their key. F8 with no
+ * words decides only on a selection screen (`selection`: selectionMarked).
  */
-function keyDecides(key: string, text: string, safe: string | undefined, ctx: AssessContext, standard: boolean): boolean {
+function keyDecides(key: string, text: string, safe: string | undefined, ctx: AssessContext, standard: boolean, selection: boolean): boolean {
   if (!SAFE_KEYS.has(key) || safe) return false;
   const words = bareText(text);
-  if (!/[\p{L}\p{N}]/u.test(words) || KEY_NAMES[key]?.includes(words)) return true;
+  // F8 with no words (an icon alone) is Execute only on a selection screen (core/safe-text.ts ownKeyDecides).
+  if (!/[\p{L}\p{N}]/u.test(words)) return key !== "F8" || selection;
+  if (KEY_NAMES[key]?.includes(words)) return true;
   if (key === "F8" && namesF8(words)) return true;
+  if (key === "F2" && namesF2(words)) return true;
   return !languageCovered(ctx.language) && standard && LEAVE_KEYS.has(key) && !actsIn(text);
 }
 const keyNameOf = (n: number): string | undefined => {
@@ -641,7 +658,8 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // The key the button is bound to, by its id (btn[8]) or its shortcut: it decides only where the words do not (keyDecides).
   const byId = key !== undefined && SAFE_VKEYS.has(key) ? keyNameOf(key) : undefined;
   const systemBar = !!control && /^wnd\[\d+\]\/tbar\[0\]\//.test(control.id);
-  if ((byId && keyDecides(byId, text, safe, ctx, systemBar)) || (sc && keyDecides(sc, text, safe, ctx, false))) return NAVIGATE;
+  const selection = !!control && selectionMarked(scene, win);
+  if ((byId && keyDecides(byId, text, safe, ctx, systemBar, selection)) || (sc && keyDecides(sc, text, safe, ctx, false, selection))) return NAVIGATE;
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS:
   // VA0x's schedule lines and item conditions, ME2xN's item selection), in any mode.
   if (control && bodyButton(control) && itemViewButton(scene.program, sapName(control.id), text)) return navigate(`${named} moves to another view of the document`);
@@ -697,7 +715,7 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
   }
   const safe = safeText(ctx.language, entry.text);
   if (safe === true) return NAVIGATE;
-  if (key && keyDecides(key, entry.text, safe, ctx, true)) return NAVIGATE;
+  if (key && keyDecides(key, entry.text, safe, ctx, true, !!scene && selectionMarked(scene, scene.windows.find((w) => w.number === 0)))) return NAVIGATE;
   // "Settings > Layout > Change...": an entry of a list's layout menu changes how the list looks (layoutMenu).
   const parents = menus.filter((m) => entry.sid.startsWith(`${m.sid}/`)).map((m) => m.text);
   if (layoutMenu(ctx.language, ...parents) && !actWord(entry.text)) return navigate(`menu entry ${quote(entry.text)} is in the layout menu`);
@@ -880,9 +898,11 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
     const a = assessMenu(entry, menus, ctx, scene);
     return a.risk === "commit" ? { ...a, reason: `${what} is the ${a.reason}` } : a;
   }
-  // F8 without a button or menu entry the view shows is still Execute on a selection screen (updateRun).
-  if (name === "F8" && top === 0) {
-    const writes = updateRun(scene, ctx);
+  // F8 without a button or menu entry the view shows is Execute only on a selection screen (selectionMarked), and a
+  // write there too where the report updates (updateRun). Elsewhere the program may bind anything to it unseen.
+  if (name === "F8") {
+    if (!selectionMarked(scene, windows.find((w) => w.number === top))) return commit(`${what} has no button or menu entry on this screen, so what it does is unknown`);
+    const writes = top === 0 ? updateRun(scene, ctx) : undefined;
     if (writes) return commit(`${what}: ${writes}`);
   }
   if (SAFE_KEYS.has(name)) return NAVIGATE;
@@ -965,7 +985,10 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
  * `ctx` holds the logon language and the focused control; without a language
  * no text is trusted to be safe.
  */
-export function assessAction(action: Action, view: string, menus: MenuEntry[], ctx: AssessContext = {}): Assessment {
+export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
+  // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (core/words.ts visible).
+  const view = visible(rawView);
+  const menus = rawMenus.map((m) => ({ ...m, text: visible(m.text) }));
   const windows = parseView(view);
   const scene: Scene = { windows, menus, program: programOf(view), transaction: /^TRANSACTION (\S+)/.exec(view)?.[1] ?? "", dynpro:/  SCREEN (\S+)/.exec(view.split("\n", 1)[0] ?? "")?.[1] ?? "" };
   const id = String(action.id ?? "");

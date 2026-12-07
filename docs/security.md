@@ -189,7 +189,14 @@ Under every setting:
 
 With `SAP_WRITE=off` the agent can still **read** everything the SAP user
 can display, and can start reports with Execute (F8). Some reports update
-the database when executed: block them with `SAP_BLOCK_TCODES`.
+the database when executed: block them with `SAP_BLOCK_TCODES`. F8 and F2
+count as Execute and Choose only where their button says so; F8 with no
+button only on a selection screen. Anywhere else the words decide.
+F2 with no words, and a double-click (SAP receives it as F2), still
+count as Choose: a program could bind another function to F2 without
+showing it. This is an accepted residual risk. DIAG reads the name SAP
+gives the key and judges it by that name; SAP GUI and Web GUI see only a
+button or menu entry.
 
 With `SAP_CODE_TOOLS=on` (off by default) the agent can also **save and
 run test code** on the user's machine: `sap_workflow_save` writes a `*.sap.ts`

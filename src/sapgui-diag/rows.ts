@@ -16,7 +16,7 @@
 import { pickColumns } from "../core/reads.js";
 import { type LookOptions, ActionError } from "../core/types.js";
 import { type DiagControl, type DiagList, type DiagScreen, type DiagTable, type DiagTableRow, type DiagWindow, diagView } from "../diag/index.js";
-import { type Named, namedControl, position, scrollables, shownNodes } from "./plan.js";
+import { activeWindow, type Named, namedControl, position, scrollables, shownNodes } from "./plan.js";
 
 export interface RowSource {
   /** The screen as the traffic now has it (with the keyboard's tree changes). */
@@ -99,6 +99,20 @@ function keepTable(t: DiagTable, cols: string[] | undefined): DiagTable {
   return { ...t, rows: t.rows.map((r) => ({ ...r, cells: r.cells.map((c) => (keep.has(c.column) ? c : { ...c, text: "", hidden: true })) })) };
 }
 
+/**
+ * A control with no rows, as the view names it: an HTML page, a toolbar, a grid or tree whose content is not read.
+ * By "shell N", N, its container, or its kind when it is the only one ("html"). Its line whole: an HTML page's
+ * text is cut in the compact view only.
+ */
+function plainControl(s: DiagScreen, id: string): { window: DiagWindow; control: DiagControl } | undefined {
+  const w = activeWindow(s);
+  const want = lower(id).replace(/^shell\s+/, "");
+  if (!want) return undefined;
+  const plain = w.controls.filter((c) => !c.grid && !c.tree && (c.kind === "html" || c.kind === "toolbar" || c.kind === "grid" || c.kind === "tree"));
+  const hit = plain.find((c) => want === String(c.id) || (!!c.container && want === lower(c.container))) ?? (plain.filter((c) => c.kind === want).length === 1 ? plain.find((c) => c.kind === want) : undefined);
+  return hit ? { window: w, control: hit } : undefined;
+}
+
 /** The control an id names, or an error that lists what the screen has. */
 function named(s: DiagScreen, id: string): Named {
   const n = namedControl(s, id);
@@ -133,6 +147,8 @@ async function readControl(given: RowSource, options: LookOptions): Promise<stri
     },
   };
   const id = String(options.id ?? "");
+  const plain = namedControl(src.screen(), id) ? undefined : plainControl(src.screen(), id);
+  if (plain) return view(only(src.screen(), plain.window, { controls: [plain.control] }));
   let n = named(src.screen(), id);
   const rows = options.rows;
   const s0 = src.screen();
