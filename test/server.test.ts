@@ -6,6 +6,7 @@ import { headlessLogon } from "../src/browser/chrome.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
 import { ActionError, type Action, type Assessment } from "../src/core/types.js";
 import { LOGON_REFUSAL } from "../src/core/words.js";
+import { WHOLE_SCREEN } from "../src/core/views.js";
 import { agentName, createServer, labelOn, statusTop, UNCHANGED, withStatus } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -446,8 +447,8 @@ describe("one call at a time per session", () => {
 describe("the answer to an action", () => {
   test("an error in the status bar is said again when it did not change", () => {
     const view = "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102\nsbar  status  E: SD document 99999999 is not in the database";
-    expect(withStatus("NO CHANGE on the screen (36 lines; sap_look shows it).", view)).toBe(
-      "NO CHANGE on the screen (36 lines; sap_look shows it).\n= sbar  status  E: SD document 99999999 is not in the database",
+    expect(withStatus("NO CHANGE on the screen (36 lines, exactly as in your last view).", view)).toBe(
+      "NO CHANGE on the screen (36 lines, exactly as in your last view).\n= sbar  status  E: SD document 99999999 is not in the database",
     );
     expect(withStatus(`+ ${view.split("\n")[1]}`, view)).toBe(`+ ${view.split("\n")[1]}`);
     expect(withStatus("NO CHANGE", "x\nsbar  status  S: Order saved")).toBe("NO CHANGE");
@@ -481,6 +482,8 @@ describe("the answer to an action", () => {
     const view = "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102\nsbar  status  E: SD document 9 is not in the database";
     expect(statusTop("NO CHANGE on the screen.\n= sbar  status  E: SD document 9 is not in the database", view)).toBeUndefined();
     expect(statusTop(view.replace("E: ", "S: "), view.replace("E: ", "S: "))).toBeUndefined();
+    // The whole-screen line of an action's answer does not push the status line out of the top.
+    expect(statusTop(`${WHOLE_SCREEN}\n${view}`, view)).toBeUndefined();
     expect(statusTop(`${view.split("\n")[0]}\na\n${view.split("\n")[1]}`, view)).toBe(
       "STATUS E: SD document 9 is not in the database  (error: correct the input it names, then Enter)",
     );
@@ -569,7 +572,8 @@ describe("a key named Save is Save to the guard (Astra's review, 2026-11-23)", (
 });
 
 describe("a sap_look right after sap_act", () => {
-  const VIEW = 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102\nctxtVBAK-VBELN  field  Order = ""  (edit)';
+  // Three lines: a diff longer than 60% of the view goes out as the view, and NO CHANGE's line is ~60 characters.
+  const VIEW = 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102\nctxtVBAK-VBELN  field  Order = ""  (edit)\nbtn[8]  button  Execute   (F8)';
   test("on the same screen says so first, once, and gives the whole view in the same answer", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "ABA", transaction: "VA03" }, { view: VIEW });
@@ -689,8 +693,9 @@ describe("the NUMBERS line on screens that do not show the notation (P1)", () =>
     expect((await call("sap_act", { do: "key", key: 0 })).text).not.toContain("NUMBERS");
     s.onAct = (_a, x) => (x.view = MB51.replace("1.000", "2.000"));
     const acted = (await call("sap_act", { do: "key", key: 0 })).text.split("\n");
-    expect(acted[2]).toStartWith("TRANSACTION MB51");
-    expect(acted[3]).toStartWith("NUMBERS 1.234,56");
+    expect(acted[2]).toBe(WHOLE_SCREEN);
+    expect(acted[3]).toStartWith("TRANSACTION MB51");
+    expect(acted[4]).toStartWith("NUMBERS 1.234,56");
   });
   test("whole once per session, then in brief while it stays the same; a new date format, or another session, whole again", async () => {
     const { surface, call } = await setup();
@@ -701,7 +706,7 @@ describe("the NUMBERS line on screens that do not show the notation (P1)", () =>
     expect((await call("sap_look")).text.split("\n")[1]).toBe("NUMBERS 1.234,56  (decimal comma)");
     // An act's answer too: the notation is in it, its examples are not.
     s.onAct = (_a, x) => (x.view = MB51.replace("1.000", "2.000"));
-    expect((await call("sap_act", { do: "key", key: 0 })).text.split("\n")[3]).toBe("NUMBERS 1.234,56  (decimal comma)");
+    expect((await call("sap_act", { do: "key", key: 0 })).text.split("\n")[4]).toBe("NUMBERS 1.234,56  (decimal comma)");
     // A date: the notation the session knows has changed, and is said whole.
     s.view = VA03;
     await call("sap_look");
@@ -1034,5 +1039,31 @@ describe("a headless SAP window (SAP_CHROME_HEADLESS, the Docker image): where t
     expect(client.getInstructions()).not.toContain("headless");
     surface.add({ id: "chrome:1", title: "Logon" });
     expect(await sessions()).not.toContain("headless");
+  });
+});
+
+// SAP-54: the answers and the tools say an action's answer is the screen, so no look follows it.
+describe("an action's answer needs no sap_look after it", () => {
+  test("an okcode's answer starts with the whole-screen line; a bare sap_look after it still says UNCHANGED", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "chrome:1", system: "ABA", transaction: "SMEN" }, { onAct: (_a, s) => void (s.view = 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102\nctxtVBAK-VBELN  field  Order = ""  (edit)\nbtn[8]  button  Execute   (F8)') });
+    const r = await call("sap_act", { do: "okcode", value: "/nVA03" });
+    expect(r.error).toBe(false);
+    const lines = r.text.split("\n");
+    expect(lines.slice(1, 3)).toEqual(["", WHOLE_SCREEN]);
+    expect(lines[3]).toStartWith("TRANSACTION VA03");
+    expect(r.text).not.toContain("sap_look");
+    expect((await call("sap_look")).text).toStartWith(`${UNCHANGED}\nTRANSACTION VA03`);
+  });
+  test("sap_act says to act on its answer, sap_look what it is for, and tools/list stays within its budget", async () => {
+    for (const write of ["off", "on"]) {
+      const { client } = await setup({ SAP_WRITE: write });
+      const tools = (await client.listTools()).tools;
+      expect(tools.find((t) => t.name === "sap_act")?.description).toContain("act on the answer; do not call sap_look.");
+      expect(tools.find((t) => t.name === "sap_look")?.description).toContain("only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full)");
+      expect(client.getInstructions()).toContain("sap_look only for what it lacks");
+      // Read on every call: 10,295 characters when this was set (SAP-54), the same number of tools.
+      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(10_500);
+    }
   });
 });

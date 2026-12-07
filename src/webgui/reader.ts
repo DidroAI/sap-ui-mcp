@@ -21,7 +21,7 @@
  *   {"do":"toolbar","id":"shell","button":"&FIND"}
  */
 import { compact, controlBlock } from "../core/compact.js";
-import { menuSid, shortIds } from "../core/ids.js";
+import { closestIds, menuSid, nearMiss, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
@@ -31,10 +31,10 @@ import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLin
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { chooseEntry, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableCellScrolled, tableScreenRow } from "./lists.js";
+import { chooseEntry, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
-import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames } from "./screen.js";
+import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
 export { nothingSent, vkey } from "./keys.js";
@@ -56,7 +56,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
   }
   if (screen.facts?.logon) throw new ActionError(LOGON_REFUSAL);
   try {
-    const view = screen.text;
+    let view = screen.text;
     const { menus, focus } = await guardFacts(session, action.do === "key" || action.do === "okcode");
     const facts = screen.facts ?? (await session.frame.evaluate(extractFacts));
     // Enter on a question popup is never sent, with writing on or off: the answer lists the popup's answers.
@@ -68,15 +68,29 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // The control the action will act on, resolved as `act` resolves it: the guard judges that one.
     // A menu entry is named by its path, also while another menu is open (the open rows are controls of the view,
     // and "menu[5]/menu[3]" would be read as the handle of the open "menu[3]").
-    const resolved = action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
-    const verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
+    let resolved = action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
+    let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
+    // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved):
+    // judged on the view with those rows read too, as the look read them.
+    const cell = /^(.+)\/[^/]+\[\d+,(\d+)\]$/.exec(String(action.id ?? "").trim());
+    const table = cell?.[1] ? resolveIn(view, cell[1]) : undefined;
+    if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && table && view.split("\n").some((l) => l.startsWith(`${table}  table  `))) {
+      // The row is brought into the page's view and the table's cells read again, added to the ones read before.
+      const wider = (await tableIntoView(session, table, Number(cell?.[2]))) ? mergeTable(view, await look(session), table) : view;
+      if (wider !== view) {
+        view = wider;
+        resolved = { ...action, id: resolveIn(view, String(action.id)) };
+        verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
+      }
+    }
     // A control the view does not list may still exist in the page (markControl looks wider).
     // Only when the page has none either is it "no such control" rather than "may write".
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && action.id) {
       const found = await session.frame.evaluate(markControl, String(action.id)).catch(() => "unreadable");
-      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id));
+      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id)));
     }
-    return verdict;
+    // An id written nearly right (ctxtX for txtX): the guard judged the control it was read as, and the act goes to that one.
+    return action.id !== undefined && resolved.id !== undefined && nearMiss(String(resolved.id), String(action.id)) ? { ...verdict, resolved: String(resolved.id) } : verdict;
   } catch (e) {
     if (e instanceof ActionError) throw e;
     return unreadable(e);
@@ -100,6 +114,57 @@ export function cellLessTables(view: string): string[] {
     .filter((id) => id && !lines.some((l) => l.startsWith(`${id}/`)));
 }
 
+/** The screen rows of table `id` that show a cell in `view` (its cells' row numbers). */
+export function drawnRows(view: string, id: string): number[] {
+  const rows = new Set<number>();
+  for (const l of view.split("\n")) {
+    const m = l.startsWith(`${id}/`) ? /\[\d+,(\d+)\] {2}/.exec(l) : null;
+    if (m?.[1]) rows.add(Number(m[1]));
+  }
+  return [...rows].sort((a, b) => a - b);
+}
+
+/** `view` with the cells of table `id` that `again` adds (by cell id), in the order of their rows and columns. */
+export function mergeTable(view: string, again: string, id: string): string {
+  const lines = view.split("\n");
+  const at = lines.findIndex((l) => l.startsWith(`${id}  `));
+  if (at < 0) return view;
+  const cells = new Map<string, string>();
+  for (const l of [...lines, ...again.split("\n")]) if (l.startsWith(`${id}/`) && !cells.has(l.split("  ", 1)[0] ?? "")) cells.set(l.split("  ", 1)[0] ?? "", l);
+  const place = (cell: string): [number, number] => {
+    const m = /\[(\d+),(\d+)\]$/.exec(cell);
+    return m ? [Number(m[2]), Number(m[1])] : [-1, -1];
+  };
+  const sorted = [...cells.entries()].sort(([a], [b]) => {
+    const [ra, ca] = place(a);
+    const [rb, cb] = place(b);
+    return ra - rb || ca - cb;
+  });
+  return [...lines.slice(0, at + 1), ...sorted.map(([, l]) => l), ...lines.slice(at + 1).filter((l) => !l.startsWith(`${id}/`))].join("\n");
+}
+
+/**
+ * The table controls of a view that show fewer rows than they have on the
+ * screen: no cell (cellLessTables), or fewer rows than min(visible, total -
+ * first). The reader reads the cells in the part of the page in view only:
+ * XD01's Taxes table said "rows 13 (visible 6)" and showed rows 0 to 2, the
+ * rest below the bottom of the page (bench MD-01, Web GUI ECC, 2026-12-05).
+ */
+export function shortTables(view: string): string[] {
+  const empty = new Set(cellLessTables(view));
+  return view
+    .split("\n")
+    .filter((l) => /^\S+ {2}table {2}rows /.test(l))
+    .map((l) => l.split("  ", 1)[0] ?? "")
+    .filter((id) => {
+      if (!id) return false;
+      if (empty.has(id)) return true;
+      const at = tableAt(view, id);
+      if (at?.visible === undefined || at.total === undefined) return false;
+      return drawnRows(view, id).length < Math.min(at.visible, at.total - at.first);
+    });
+}
+
 /** `view` with the lines of table `id` (its own line and its cells) as `again` has them; `view` when `again` has no cell of it either. */
 export function spliceTable(view: string, again: string, id: string): string {
   const fresh = again.split("\n").filter((l) => l.startsWith(`${id}  `) || l.startsWith(`${id}/`));
@@ -110,19 +175,28 @@ export function spliceTable(view: string, again: string, id: string): string {
   return [...lines.slice(0, at), ...fresh, ...lines.slice(at + 1).filter((l) => !l.startsWith(`${id}/`))].join("\n");
 }
 
+/** The most times one view moves the page to read the rest of a table. */
+const MAX_TABLE_PAGES = 4;
+
 /**
- * The view with the cells of its tables that show none read again with the
- * table scrolled into the page's view (all of them, or the one `only`
- * names). A table that has no cell then either is a table of blank lines.
+ * The view with the cells of its tables that show fewer rows than they have
+ * on the screen (shortTables) read again with the first row not read moved
+ * to the top of the page's view, as often as it takes (all of them, or the one
+ * `only` names). A table whose rows are all in view is not read again: its
+ * missing rows are blank lines.
  */
 async function withTablesInView(session: WebGuiSession, full: string, only?: string): Promise<string> {
   let out = full;
-  for (const id of cellLessTables(full)) {
+  for (const id of shortTables(full)) {
     if (only !== undefined && id !== only) continue;
-    const found = await locate(session, id).catch(() => undefined);
-    if (!found) continue;
-    await found.loc.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
-    out = spliceTable(out, await look(session), id);
+    for (let i = 0; i < MAX_TABLE_PAGES && shortTables(out).includes(id); i++) {
+      const drawn = drawnRows(out, id);
+      let missing = 0;
+      while (drawn.includes(missing)) missing++;
+      if (!(await tableIntoView(session, id, missing))) break;
+      const again = await look(session);
+      out = drawn.length ? mergeTable(out, again, id) : spliceTable(out, again, id);
+    }
   }
   return out;
 }
@@ -146,7 +220,9 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     return readRows(
       {
         scrollTo: async (row) => {
-          await scrollTo(session, sid, row);
+          const sc = await scrollTo(session, sid, row);
+          // The rows SAP shows are read only where the page shows them (shortTables): the row is brought there.
+          await tableIntoView(session, sid, typeof sc === "string" ? row : row - sc.first);
         },
         block: async () => {
           const screen = await look(session);
@@ -497,6 +573,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const last = Math.min(r.first + r.visible, r.total) - 1;
       if (to === "right" || to === "left" || to === "rightmost" || to === "leftmost")
         return r.first === r.from ? `${r.sid} cannot move further ${to.replace(/most$/, "")}` : `scrolled ${r.sid} sideways: the view lists the columns on screen now`;
+      // Rows the table shows below the bottom of the page are not read until the page shows them (shortTables).
+      const paged = await tableIntoView(session, r.sid, typeof to === "number" ? to - r.first : 0);
+      if (r.first === r.from && paged) return `scrolled ${r.sid}: rows ${r.first} to ${last} of ${r.total} (the page, to show the table; its rows did not move)`;
       return r.first === r.from ? `${r.sid} is already there: rows ${r.first} to ${last} of ${r.total}` : `scrolled ${r.sid}: rows ${r.first} to ${last} of ${r.total}`;
     }
     case "tree":

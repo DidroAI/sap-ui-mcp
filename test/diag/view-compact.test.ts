@@ -61,7 +61,15 @@ describe("a grid in the compact view", () => {
     expect(lines.at(-1)).toBe("  (rows 49 to 51 of 71)");
     // From the first row, the rest is counted as before.
     const first = { ...GRID, grid: { ...GRID.grid, totalRows: 71, rows: [0, 1].map((i) => ({ index: i, cells: ["", String(i), "M", ""] })) } } as DiagControl;
-    expect(diagView(screenOf({ controls: [first] })).split("\n").at(-1)).toBe("  ... 69 more rows (2 sent so far; the grid loads the others when scrolled)");
+    expect(diagView(screenOf({ controls: [first] })).split("\n").at(-1)).toBe('  ... 69 more rows (2 sent so far): sap_look {"id":"GRIDCONTROL","rows":"2-70"} reads them');
+  });  test("the classic views' cap (SAP-58): every row up to 120 sent, the first 50 and the exact call past it", () => {
+    const sent = (n: number) => ({ ...GRID, grid: { ...GRID.grid, totalRows: n, rows: Array.from({ length: n }, (_, i) => ({ index: i, cells: ["", String(i), `M-${i}`, ""] })) } }) as DiagControl;
+    const all = diagView(screenOf({ controls: [sent(71)] }), { compact: true }).split("\n");
+    expect(all.filter((l) => l.startsWith("  row ")).length).toBe(71);
+    expect(all.some((l) => l.startsWith("  ..."))).toBe(false);
+    const many = diagView(screenOf({ controls: [sent(400)] }), { compact: true }).split("\n");
+    expect(many.filter((l) => l.startsWith("  row ")).length).toBe(50);
+    expect(many.at(-1)).toBe('  ... 350 more rows: sap_look {"id":"GRIDCONTROL","rows":"50-249"} reads them (200 at a time)');
   });
 });
 

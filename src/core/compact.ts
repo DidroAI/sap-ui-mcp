@@ -44,12 +44,20 @@
  *   with a value, checked boxes, the selected tab, the status bar): buttons,
  *   menus, empty fields and list rows there cannot be used until the popup
  *   is closed. The full view still has them.
- * - **Very large screens.** When the view is longer than `maxChars`, the row
- *   lines of its longest controls are cut, each with a line that says how
- *   many are left out and how to get them (sap_look with the control's id).
+ * - **Long controls and very large screens.** A control shows every row it
+ *   has when it has ROW_CAP rows or fewer; a longer one shows its first
+ *   STUB_ROWS. When the view is still longer than `maxChars` (VIEW_BUDGET),
+ *   the row lines of its longest controls are cut. Each cut ends with a line
+ *   that says how many rows are left out and the exact sap_look call that
+ *   reads them: an agent pays some 20k tokens for each call, and a few
+ *   thousand characters of rows cost less than the call that would read
+ *   them (bench 2026-12-04).
  */
 import { shortIds } from "./ids.js";
 import { decimalOf, numbersLine } from "./notation.js";
+import { lookCall, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
+
+export { ROW_CAP, STUB_ROWS, VIEW_BUDGET };
 
 export interface CompactOptions {
   /** Shortest unique handles (default). False: the last segment when unique, else the path below the user area. */
@@ -93,7 +101,31 @@ export interface CompactOptions {
   screen?: string;
 }
 
-export const DEFAULT_MAX_CHARS = 20_000;
+export const DEFAULT_MAX_CHARS = VIEW_BUDGET;
+
+/**
+ * The line that ends a control's rows cut short: how many are left out and the exact call that reads them.
+ * `rows` are the numbers of the rows left out, when the lines say them.
+ */
+export function leftOutLine(id: string, count: number, rows: number[], why = "to keep the view short"): string {
+  if (!rows.length) return `  ... ${count} more lines of ${id} are left out ${why}: sap_look with id "${id}" shows it whole`;
+  const from = Math.min(...rows);
+  const to = Math.max(...rows);
+  return `  ... ${count} more rows of ${id} are left out ${why}: ${lookCall(id, from, to)} reads them${to - from >= 200 ? " (200 at a time)" : ""}`;
+}
+
+/**
+ * A reader's own line for rows it did not read ("... 280 more rows (shown: 0 to 119; scroll for the others)"),
+ * with the exact call that reads them in place of "scroll".
+ */
+function exactStub(line: string, id: string): string {
+  const m = /^ {2}\.\.\. (\d+) more rows \(shown: (\d+) to (\d+); scroll for the others\)$/.exec(line);
+  if (!m || !id) return line;
+  const [count, a, b] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const after = count - a;
+  const calls = [...(a > 0 ? [lookCall(id, 0, a - 1)] : []), ...(after > 0 ? [lookCall(id, b + 1, b + after)] : [])];
+  return calls.length ? `  ... ${count} more rows (shown: ${a} to ${b}): ${calls.join(" or ")} reads them${after > 200 ? " (200 at a time)" : ""}` : line;
+}
 
 /** Is this line of the screen behind a popup worth keeping? */
 function keepBehind(l: string): boolean {
@@ -490,23 +522,58 @@ function foldWideGrids(lines: string[], max: number): string[] {
   return out;
 }
 
-/** Cuts the row lines of the longest controls until the view fits `maxChars`. */
-function fit(lines: string[], maxChars: number): string[] {
-  const total = lines.reduce((n, l) => n + l.length + 1, 0);
-  if (!maxChars || total <= maxChars) return lines;
+/** The number a row line says ("  row 60: ..."), if it says one. */
+const rowNumber = (l: string | undefined): number | undefined => {
+  const m = /^ {2}row (\d+)\b/.exec(l ?? "");
+  return m ? Number(m[1]) : undefined;
+};
+
+/**
+ * Cuts the rows of a control longer than ROW_CAP to STUB_ROWS, then the row lines of the longest controls
+ * until the view fits `maxChars`. A reader's own line for rows it did not read gets the exact call too.
+ */
+function fit(given: string[], maxChars: number): string[] {
+  if (!maxChars) return given;
   interface Block {
     head: number;
     rows: number[];
   }
-  const blocks: Block[] = [];
-  let current: Block | undefined;
-  lines.forEach((l, i) => {
-    if (l.startsWith("  ") && current && !l.startsWith("  (") && !l.startsWith("  ...")) current.rows.push(i);
-    else if (!l.startsWith(" ")) {
-      current = { head: i, rows: [] };
-      blocks.push(current);
+  const blocksOf = (lines: string[]) => {
+    const blocks: Block[] = [];
+    let current: Block | undefined;
+    lines.forEach((l, i) => {
+      if (l.startsWith("  ") && current && !l.startsWith("  (") && !l.startsWith("  ...")) current.rows.push(i);
+      else if (!l.startsWith(" ")) {
+        current = { head: i, rows: [] };
+        blocks.push(current);
+      }
+    });
+    return blocks;
+  };
+  let lines = given;
+  {
+    // The reader's stubs name the call that reads what they leave out.
+    let head = "";
+    lines = lines.map((l) => {
+      if (!l.startsWith(" ")) head = idOf(l);
+      return l.startsWith("  ... ") ? exactStub(l, head) : l;
+    });
+    // A control longer than ROW_CAP: its first STUB_ROWS rows.
+    const drop = new Set<number>();
+    const notes = new Map<number, string>();
+    for (const b of blocksOf(lines)) {
+      // Numbered rows only (a grid, a table control, a list): a tree keeps its own cap on nodes.
+      if (b.rows.length <= ROW_CAP || rowNumber(lines[b.rows[0] as number]) === undefined) continue;
+      const gone = b.rows.slice(STUB_ROWS);
+      for (const i of gone) drop.add(i);
+      const nums = gone.map((i) => rowNumber(lines[i])).filter((n): n is number => n !== undefined);
+      notes.set(b.rows[STUB_ROWS - 1] as number, leftOutLine(idOf(lines[b.head] ?? ""), gone.length, nums.length === gone.length ? nums : [], `(more than ${ROW_CAP} rows)`));
     }
-  });
+    if (drop.size) lines = lines.flatMap((l, i) => (drop.has(i) ? [] : notes.has(i) ? [l, notes.get(i) as string] : [l]));
+  }
+  const total = lines.reduce((n, l) => n + l.length + 1, 0);
+  if (total <= maxChars) return lines;
+  const blocks = blocksOf(lines);
   const MIN = 8;
   const long = blocks.filter((b) => b.rows.length > MIN);
   const rowChars = long.reduce((n, b) => n + b.rows.reduce((m, i) => m + (lines[i]?.length ?? 0) + 1, 0), 0);
@@ -517,9 +584,10 @@ function fit(lines: string[], maxChars: number): string[] {
   for (const b of long) {
     const keep = Math.max(MIN, Math.floor(b.rows.length * ratio));
     if (keep >= b.rows.length) continue;
-    for (const i of b.rows.slice(keep)) drop.add(i);
-    const id = idOf(lines[b.head] ?? "");
-    notes.set(b.rows[keep - 1] as number, `  ... ${b.rows.length - keep} more lines of ${id} are left out to keep the view short: sap_look with id "${id}" shows it whole`);
+    const gone = b.rows.slice(keep);
+    for (const i of gone) drop.add(i);
+    const nums = gone.map((i) => rowNumber(lines[i])).filter((n): n is number => n !== undefined);
+    notes.set(b.rows[keep - 1] as number, leftOutLine(idOf(lines[b.head] ?? ""), gone.length, nums.length === gone.length ? nums : []));
   }
   return lines.flatMap((l, i) => (drop.has(i) ? [] : notes.has(i) ? [l, notes.get(i) as string] : [l]));
 }

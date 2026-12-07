@@ -31,6 +31,7 @@ import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
+import { closestIds, closestText } from "../core/ids.js";
 import { allControls } from "./resolve.js";
 
 export { commitCode, commitWord } from "../core/words.js";
@@ -503,7 +504,7 @@ export function assess(screen: Screen, action: Action, target?: Control): Assess
       if (action.do === "dblclick" && (action.node !== undefined || action.row !== undefined)) return or({ risk: "navigate", reason: "open a row" });
       if (menu) return or(assessMenu(screen, target));
       // Nothing to press: the driver could not find it either. Say so instead of "may write".
-      if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen. Use an id from sap_look (the screen may have changed).`);
+      if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id ?? "")))}. Use an id from sap_look (the screen may have changed).`);
       if (f2?.risk === "commit") return f2;
       if (BUTTON_TYPES.has(target.type)) return assessButton(screen, target, "button ");
       if (INERT_TYPES.has(target.type)) return { risk: "navigate", reason: action.do };

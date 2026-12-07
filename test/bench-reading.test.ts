@@ -8,7 +8,7 @@ import { compact } from "../src/core/compact.js";
 import { decimalOf, numbersLine } from "../src/core/notation.js";
 import { pageOf, readRows, titleRowsOf } from "../src/core/rows.js";
 import { entryFor } from "../src/webgui/controls.js";
-import { cellLessTables, spliceTable } from "../src/webgui/reader.js";
+import { cellLessTables, drawnRows, mergeTable, shortTables, spliceTable } from "../src/webgui/reader.js";
 import { FBL5N, listSource, listView, ME2L } from "./fixtures/lists.js";
 
 const rowLines = (out: string) => out.split("\n").filter((l) => /^ {2}row \d+/.test(l));
@@ -121,6 +121,24 @@ describe("2. a table control's values are read: Web GUI out of view, cells that 
     expect(out).toContain("  row 1: Dep. Ctry/Reg.=US; Tax Cndn Type=UTXJ; Tax Classific.=0");
     // Read again and still no cell: the view stays as it was.
     expect(spliceTable(OUT_OF_VIEW, OUT_OF_VIEW, T)).toBe(OUT_OF_VIEW);
+  });
+  test("Web GUI reads a table again that shows fewer rows than it has on the screen (MD-01: rows 13, visible 6, rows 0 to 2 shown)", () => {
+    const X = "wnd[0]/usr/tblSAPMF02DTCTRL_STEUERN";
+    const cell = (r: number, v: string) => `${X}/ctxtKNVI-ALAND[0,${r}]  field  Country = "${v}"  (read-only)`;
+    const head = (more = "") => `${X}  table  rows 13 (visible 6${more}); columns: Country`;
+    const after = "wnd[0]/usr/btnNEXT  button  Next";
+    const top = [head(), cell(0, "AR"), cell(1, "CN"), cell(2, "DE"), after].join("\n");
+    expect(drawnRows(top, X)).toEqual([0, 1, 2]);
+    expect(shortTables(top)).toEqual([X]);
+    // Rows 3 to 8 read with the page moved down: rows 0 to 2 are above it now.
+    const below = [head(), cell(3, "ES"), cell(4, "FR"), cell(5, "GB"), cell(6, "IT"), after].join("\n");
+    const merged = mergeTable(top, below, X);
+    expect(drawnRows(merged, X)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(merged.split("\n").at(-1)).toBe(after);
+    expect(shortTables(merged)).toEqual([]);
+    // Every row SAP shows has a cell (the last page of the table: 13 - 10 = 3 rows), or no visible count to go by.
+    expect(shortTables([head(", first 10"), cell(0, "SE"), cell(1, "US"), cell(2, "ZA")].join("\n"))).toEqual([]);
+    expect(shortTables([`${X}  table  rows 13; columns: Country`, cell(0, "AR")].join("\n"))).toEqual([]);
   });
   test("cells that are labels (SAP GUI GuiLabel) or radio buttons hold values: the row is filled", () => {
     const view = [

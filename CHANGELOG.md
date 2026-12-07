@@ -166,6 +166,33 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- Network reader: a `set` whose text cursor never came to the field typed
+  nothing, yet the view showed the value as `(typed, …)` and agents sent
+  Enter for it. A value is now kept as typed only once every input of its
+  `set` was sent. The error says that nothing was typed and nothing of it
+  is pending, names values typed before that still are, names a window
+  SAP GUI shows over the session's when there is one, and gives the next
+  call. A caret on another row of the same table gets one click aimed
+  again by that row difference, the caret checked at the cell's own row.
+- Network reader: `sap_look` with an id while values are typed answers the
+  rows on show with the typed values in them; it refused. `scroll` still
+  refuses.
+- Network reader: a read-only field or table cell is refused with the E or
+  W message that closed it and the input field beside it (MIGO's
+  `GOITEM-LGOBE` for `GOITEM-LGORT`). A read-only cell on show was clicked
+  and answered "no text cursor appeared".
+- Network reader: in FB50's and ME21N's item tables, a cell more than
+  three columns right of the row's first input on show is reached with Tab
+  from that input, as cells right of the table's edge are; a click there
+  drifted into the next cell.
+- Network reader: a field or cell reached with Tab is typed into only when
+  the click it starts from brought the text cursor to that row and, after
+  the Tabs, a text cursor shows (on the cell's row in a table): SAP GUI
+  shows none on a button or a box, where a typed space would press or tick
+  it. It is refused while a window SAP GUI drew itself is on top. After
+  such a `set`, typed or not, Enter is judged as after the agent's own Tab
+  (as pressing the riskiest button the cursor may be on).
+
 - Test runner and SDK: the process environment is a ceiling for the guard.
   Under `SAP_WRITE=off`, a test's `test.use({ write: "on" })`, a project's
   or config's `use`, or `connect({ write: "on" })` or
@@ -183,6 +210,39 @@ change the tools or the view format.
   not read ...`), nothing in it gets an id, and with the focus in it every
   key but Tab and Shift+Tab is judged a write. Web GUI says "Nothing was
   sent to SAP" only when no frame of the page sent a request.
+- Answers: an action's answer no longer sends the agent to look again. The
+  diff header says `every other line is unchanged` and `NO CHANGE` says the
+  screen is `exactly as in your last view`, where both said `sap_look shows
+  it`; an action's answer that gives the whole screen starts with `This is
+  the whole screen.`. The `sap_act` and `sap_look` descriptions, the server
+  instructions and the skills say when a look is worth a call.
+- Ids written nearly right (SAP-56): `ctxtX` for `txtX`, or `MS_MATNR`
+  for `MS_MATNR-LOW`, reaches that control when exactly one control
+  matches. The guard judges that control and the act goes to it; the
+  answer says `(you wrote …)`. When several controls match, the id is
+  refused with the list. A table column's field name with `row` still
+  reaches that row's cell.
+- Network reader (SAP-55): SAP GUI's session window is maximized once,
+  before the first transaction opened in it, so that fewer fields sit
+  under its edge. `SAP_DIAG_MAXIMIZE=off` keeps the window's size. Tab and
+  Shift+Tab are keys that run under `SAP_WRITE=off`; an Enter after them
+  is judged as pressing any push button the cursor may be on, and as a
+  write when the window has a grid, tree or toolbar control.
+- Reads in one call (SAP-58): a step `{"do":"look","id":…,"rows":…}` in
+  `sap_act`'s `actions` answers as `sap_look`, and a failed read keeps the
+  reason the batch stopped. A scroll's answer lists the rows it brought
+  into view, and a `set` on a table cell is read back when the answer does
+  not show its row. A read lists every row up to 120 and gives the exact
+  call past that. `rows` is tolerant: a reversed range is turned round, a
+  range over 200 rows is cut with a note, and `rows` or `cols` without an
+  id read the only table of the screen.
+- Guard: `Adopt (Enter)` in ALV's Change Layout dialog (Web GUI ECC) now
+  runs under `SAP_WRITE=off`, as Enter. `Adopt` on a button not bound to
+  Enter stays a write. A refusal of an action the server could not
+  classify now ends `Tell the user which step was refused`.
+- Web GUI: rows of a table control below the bottom of the page are read:
+  the page is moved to show them. A cell a look showed with the page moved
+  is judged as that cell, not as unknown.
 
 ## 0.6.2 (2026-12-04)
 

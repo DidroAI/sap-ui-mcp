@@ -5,7 +5,7 @@
  * screen is still the same one (same header line, same windows) and little
  * changed, the answer is the changed lines instead of the whole view:
  *
- *   CHANGED 2 of 64 lines on VA02 · "Change Sales Order: Overview" (same screen; sap_look shows all of it):
+ *   CHANGED 2 of 64 lines on VA02 · "Change Sales Order: Overview" (same screen; every other line is unchanged):
  *   ~ ctxtVBAK-VBELN  field  Order = "4969"  (edit)
  *   + sbar  status  S: Consider the subsequent documents
  *   - lblX  label  gone
@@ -207,7 +207,8 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
   const names = popupsClosed.map((w) => windowName(w).replace(/^wnd\[\d+\] /, "")).join(", ");
   const back = names ? `, back from the popup ${names}` : since;
   const from = names ? "since before it; " : "";
-  if (prev === next) return { text: `NO CHANGE${on}${back} (${from}${total} lines; sap_look shows it).`, changed: 0 };
+  // Neither answer sends the agent to look again (bench 2026-12-04: "sap_look shows it" drew a look after most acts).
+  if (prev === next) return { text: `NO CHANGE${on}${back} (${total} lines, exactly as ${names ? "you saw them before it" : "in your last view"}).`, changed: 0 };
   const before = new Map(blocks(prev).map((b) => [b.key, b]));
   const out: string[] = [];
   let changed = 0;
@@ -268,7 +269,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
     }
   let lines = foldFlips(foldFlips(out, closed, "closed for input (read-only now), values as before"), opened, "open for input again (edit), values as before").filter((l) => l !== GONE);
   if (isFioriView(next)) lines = foldGone(lines);
-  return { text: [`CHANGED ${changed} of ${total} lines${on}${back} (${from}same screen; sap_look shows all of it):`, ...lines].join("\n"), changed };
+  return { text: [`CHANGED ${changed} of ${total} lines${on}${back} (${from}same screen; every other line is unchanged):`, ...lines].join("\n"), changed };
 }
 
 /** From this many lines on, the lines of a Fiori view that are gone share one line of the diff. */

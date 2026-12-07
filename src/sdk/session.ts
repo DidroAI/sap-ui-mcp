@@ -19,7 +19,7 @@
  * of that until their timeout.
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
+import { asJudged, checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
@@ -446,6 +446,8 @@ export class Sap {
       refusedOn(driver, action, verdict.refused, assessment.risk);
       throw new Refused(`${actionText(action)}: ${verdict.refused}`);
     }
+    // An id written nearly right: the act goes to the control the guard judged.
+    const acting = asJudged(action, assessment);
     const t0 = Date.now();
     // Nothing may wait for SAP between the judgement and the act (the recorder's read waits): the screen is read again
     // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
@@ -463,13 +465,13 @@ export class Sap {
       if (assessment.risk === "commit") this.mayHaveWritten ??= call;
       this.inFlight = call;
       try {
-        return await driver.act(action);
+        return await driver.act(acting);
       } finally {
         this.inFlight = undefined;
       }
     };
     if (this.recorder) this.recorder.last = undefined;
-    const note = this.recorder ? await this.recorder.act(driver, action, assessment.risk, run) : await run();
+    const note = this.recorder ? await this.recorder.act(driver, acting, assessment.risk, run) : await run();
     const seen = this.recorder?.last;
     const ms = Date.now() - t0;
     // A menu entry or a tree node can open a transaction no okcode named.

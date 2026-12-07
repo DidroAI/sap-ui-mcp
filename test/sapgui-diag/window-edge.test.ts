@@ -1,0 +1,226 @@
+/**
+ * SAP GUI opens a session window 17 to 20 rows high, and the DIAG method's clicks under its bottom edge land on
+ * the scroll bars (benchmark runs, 2026-11-26: 160 failed calls). Synthetic screens only:
+ * - a field under the edge is reached with Tab from the input field on show before it, when only input fields,
+ *   labels and read-only fields lie between; a button, a box or a field of another container between is refused;
+ * - a table already showing the row first: the remedy scrolls the screen, not the table;
+ * - a sideways scroll is a no-op, not an error;
+ * - the session window is maximized once, before an okcode that starts a transaction, unless SAP_DIAG_MAXIMIZE=off.
+ */
+import { describe, expect, test } from "bun:test";
+import type { Action } from "../../src/core/types.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
+import { cellMetrics, cellPoint } from "../../src/sapgui-diag/geometry.js";
+import { maximizeOff, resolveTarget } from "../../src/sapgui-diag/index.js";
+import { belowReach, type Geometry, lastClickRow, planCombo, planPlain, planScreenScroll, scrolledReach } from "../../src/sapgui-diag/plan.js";
+import { AREA, cell, fakeDriver, screen, sent, win } from "./fake-driver.js";
+
+const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
+const CELLS = cellMetrics(AREA, { rows: 17, cols: 156 }, { cw: 8, ch: 27 });
+const geo: Geometry = { at: (w, row, col, width = 1) => cellPoint(AREA, w.size, row, col, width, CELLS), cells: CELLS, controls: [] };
+
+// A 17-row window over a 22-row screen: the scroll bars take row 16, the last row a click reaches is 15.
+const FIELDS = [
+  el({ kind: "label", name: "", text: "Plant", row: 14, col: 1, width: 12 }),
+  el({ name: "S_WERKS-LOW", row: 14, col: 34 }),
+  el({ kind: "label", name: "", text: "Storage location", row: 18, col: 1, width: 16 }),
+  el({ name: "S_LGORT-LOW", row: 18, col: 34 }),
+  el({ name: "T001L-LGOBE", row: 18, col: 50, input: false, text: "Main store" }),
+  el({ name: "S_CHARG-LOW", row: 19, col: 34 }),
+  el({ kind: "group", name: "", text: "Output", row: 19, col: 60, width: 30 }),
+  el({ name: "P_VARI", row: 20, col: 34 }),
+];
+const tall = (elements: DiagElement[] = FIELDS, over: Partial<DiagWindow> = {}) =>
+  win({ title: "Stock Overview: Selection", size: { rows: 17, cols: 156 }, scroll: { rows: 22, cols: 156, firstRow: 0, firstCol: 0, visibleRows: 17, visibleCols: 156 }, elements, ...over } as Partial<DiagWindow>);
+const plan = (w: DiagWindow, a: Action) => {
+  const s = screen([w]);
+  return planPlain(s, a, resolveTarget(s, a), geo);
+};
+const kinds = (steps: { do: string; vk?: number; count?: number }[]) => steps.map((x) => (x.do === "vk" ? `vk${x.vk}${x.count ? `x${x.count}` : ""}` : x.do));
+
+describe("a field under the window's bottom edge", () => {
+  test("is reached with Tab from the input field on show before it: labels, frames and read-only fields are no stops", () => {
+    const w = tall();
+    expect(lastClickRow(w)).toBe(15);
+    for (const [id, tabs] of [["S_LGORT-LOW", 1], ["S_CHARG-LOW", 2], ["P_VARI", 3]] as const) {
+      const p = plan(w, { do: "set", id, value: "0001" });
+      expect(kinds(p.steps)).toEqual(["click", `vk9x${tabs}`, "caret", "vk36", "vk35", "vk46", "type"]);
+      expect(p.note).toContain("reached with Tab from S_WERKS-LOW");
+      expect(p.scrolls).toMatchObject({ name: id });
+      expect(p.answer).toBe("no");
+    }
+    // The click goes to the anchor, on show.
+    const [x, y] = cellPoint(AREA, { rows: 17, cols: 156 }, 14, 34, 10, CELLS);
+    expect(plan(w, { do: "set", id: "P_VARI", value: "/X" }).steps[0]).toMatchObject({ do: "click", x, y });
+  });
+
+  test("a button between is never crossed: refused with the screen's scroll", () => {
+    const w = tall([...FIELDS, el({ kind: "button", name: "%_S_WERKS_%_APP_%-VALU_PUSH", fcode: "%002", row: 14, col: 70, width: 4 })]);
+    expect(belowReach(w, w.elements.find((e) => e.name === "S_CHARG-LOW") as DiagElement)).toBeUndefined();
+    expect(() => plan(w, { do: "set", id: "S_CHARG-LOW", value: "B1" })).toThrow(
+      'field S_CHARG-LOW is at the bottom edge of SAP GUI\'s window, under its scroll bars, where a click lands elsewhere: nothing was done. Scroll the screen down ({"do":"scroll","id":"screen","to":"next"}), send Enter, then act on it.',
+    );
+  });
+
+  test("a box, a dropdown or a field of another container between: refused too", () => {
+    for (const odd of [el({ kind: "checkbox", name: "P_FLAG", row: 18, col: 70, width: 1 }), el({ kind: "dropdown", name: "P_KIND", row: 18, col: 70 }), el({ name: "SUB-FIELD", row: 18, col: 70, path: ["SUB:SAPLXYZ:0100"] })]) {
+      const w = tall([...FIELDS, odd]);
+      expect(() => plan(w, { do: "set", id: "S_CHARG-LOW", value: "B1" })).toThrow("under its scroll bars");
+    }
+  });
+
+  test("a table between, or no input field on show before it: refused", () => {
+    const t = { name: "TC", program: "SAPLXYZ", title: "", row: 16, col: 1, width: 60, height: 2, columns: [], rows: [], totalRows: 0, visibleRows: 2, path: [] } as unknown as DiagTable;
+    expect(() => plan(tall(FIELDS, { tables: [t] }), { do: "set", id: "S_CHARG-LOW", value: "B1" })).toThrow("under its scroll bars");
+    const noAnchor = FIELDS.map((e) => (e.name === "S_WERKS-LOW" ? { ...e, input: false } : e));
+    expect(() => plan(tall(noAnchor), { do: "set", id: "S_LGORT-LOW", value: "0001" })).toThrow("under its scroll bars");
+  });
+
+  test("only set is reached so; a click there is refused as before", () => {
+    expect(() => plan(tall(), { do: "click", id: "S_LGORT-LOW" })).toThrow("under its scroll bars");
+    expect(() => plan(tall(), { do: "focus", id: "S_LGORT-LOW" })).toThrow("under its scroll bars");
+  });
+
+  test("a popup is sized to its content: nothing is under its edge", () => {
+    const popup = { ...tall(), index: 1, modal: true } as DiagWindow;
+    expect(belowReach(popup, popup.elements.find((e) => e.name === "P_VARI") as DiagElement)).toBeUndefined();
+  });
+
+  test("the driver: the next field goes on with Tab from the one typed, a click is refused until Enter", async () => {
+    const f = fakeDriver(screen([tall()]));
+    expect(await f.d.act({ do: "set", id: "S_LGORT-LOW", value: "0001" })).toContain('set S_LGORT-LOW = "0001"');
+    expect(sent(f)).toEqual(["click", "vk", "caret", "vk", "vk", "vk", "type"]);
+    expect(await f.d.act({ do: "set", id: "P_VARI", value: "/X" })).toContain("typed on with Tab");
+    const acts = f.log.filter((x) => x.op === "act").map((x) => x.action as { do: string; vk?: number; count?: number });
+    // No click: on with two Tabs from S_LGORT-LOW (S_CHARG-LOW, P_VARI).
+    expect(kinds(acts.slice(7))).toEqual(["vk9x2", "caret", "vk36", "vk35", "vk46", "type"]);
+    // SAP GUI scrolled the screen: a click waits for SAP's next screen.
+    expect(f.d.act({ do: "set", id: "S_WERKS-LOW", value: "1000" })).rejects.toThrow("to a field under the window's edge reached with Tab");
+  });
+});
+
+describe("a field of a subscreen scrolled out of view", () => {
+  test("labels and read-only fields between the anchor and it do not block the Tab reach", () => {
+    const P = ["SUB:SAPLSZA1:0300"];
+    const w = win({
+      elements: [
+        el({ name: "ADDR1_DATA-CITY1", row: 15, col: 34, path: P }),
+        el({ kind: "label", name: "", text: "Country", row: 16, col: 1, path: P, scrolledOut: true }),
+        el({ name: "T005T-LANDX", row: 16, col: 10, input: false, path: P, scrolledOut: true }),
+        el({ name: "ADDR1_DATA-COUNTRY", row: 16, col: 23, path: P, scrolledOut: true }),
+      ],
+    });
+    expect(scrolledReach(w, w.elements[3] as DiagElement)).toMatchObject({ anchor: { name: "ADDR1_DATA-CITY1" }, tabs: 1 });
+  });
+});
+
+describe("a table already showing the row first, under the window's edge", () => {
+  // VA01's items: the table's first row (row 0) is on the window's last row, under the scroll bars.
+  const t = {
+    name: "TCTRL_U_ERF_AUFTRAG",
+    program: "SAPMV45A",
+    title: "",
+    row: 18,
+    col: 1,
+    width: 100,
+    height: 3,
+    columns: [{ index: 0, position: 0, name: "RV45A-MABNR", title: "Material", width: 18, col: 3, visible: true }],
+    rows: [{ index: 0, row: 19, empty: true, cells: [cell(0, "")] }],
+    totalRows: 1,
+    visibleRows: 2,
+    path: [],
+  } as unknown as DiagTable;
+  const w = win({ title: "Create Standard Order: Overview", size: { rows: 20, cols: 156 }, scroll: { rows: 21, cols: 156, firstRow: 0, firstCol: 0, visibleRows: 20, visibleCols: 156 }, tables: [t] } as Partial<DiagWindow>);
+  test("the remedy scrolls the screen, not the table", () => {
+    expect(lastClickRow(w)).toBe(18);
+    let said = "";
+    try {
+      plan(w, { do: "set", id: "RV45A-MABNR[0]", value: "M-01" });
+    } catch (e) {
+      said = (e as Error).message;
+    }
+    expect(said).toContain("The table TCTRL_U_ERF_AUFTRAG already shows row 0 first, so scrolling the table does not help: Scroll the screen down");
+    expect(said).not.toContain('"id":"TCTRL_U_ERF_AUFTRAG"');
+    // And the screen scroll that remedy names is planned when SAP sent no scroll item: a table row under the edge counts.
+    expect(planScreenScroll((() => {
+      const { scroll: _, ...rest } = w;
+      return { ...rest, size: { rows: 19, cols: 156 } } as DiagWindow;
+    })(), "next", geo).steps).toMatchObject([{ do: "wheel" }]);
+  });
+  test("a dropdown in that row says the same", () => {
+    const dt = { ...t, columns: [{ ...t.columns[0], name: "VBAP-PSTYV" }], rows: [{ ...t.rows[0], cells: [cell(0, "TAN", "dropdown")] }] } as unknown as DiagTable;
+    const s = screen([{ ...w, tables: [dt] } as DiagWindow]);
+    expect(() => planCombo(s, { do: "combo", id: "VBAP-PSTYV[0]", key: "TAN" }, geo)).toThrow("already shows row 0 first, so scrolling the table does not help: Scroll the screen down");
+  });
+});
+
+describe("a sideways scroll", () => {
+  const t = {
+    name: "TC_1211",
+    program: "SAPLMEGUI",
+    title: "",
+    row: 5,
+    col: 1,
+    width: 60,
+    height: 4,
+    columns: [
+      { index: 0, position: 0, name: "MEPO1211-EMATN", title: "Material", width: 18, col: 3, visible: true },
+      { index: 1, position: 1, name: "MEPO1211-MENGE", title: "Qty", width: 13, col: 22, visible: true },
+    ],
+    rows: [{ index: 0, row: 6, empty: false, cells: [cell(0, "M-01"), cell(1, "1")] }],
+    totalRows: 1,
+    visibleRows: 4,
+    path: [],
+  } as unknown as DiagTable;
+  test("is a no-op with a note: no input, no error", async () => {
+    const f = fakeDriver(screen([win({ tables: [t] })]));
+    for (const to of ["right", "left", "rightmost", "leftmost"]) expect(await f.d.act({ do: "scroll", id: "TC_1211", to })).toBe("nothing to scroll sideways: the view already shows every column of TC_1211");
+    expect(sent(f)).toEqual([]);
+  });
+  test("a table with columns right of its edge says how a cell there is reached", async () => {
+    const wide = { ...t, columns: [...t.columns, { index: 2, position: 2, name: "MEPO1211-BANFN", title: "Req.", width: 10, col: 70, visible: false }] } as unknown as DiagTable;
+    const f = fakeDriver(screen([win({ tables: [wide] })]));
+    expect(await f.d.act({ do: "scroll", id: "TC_1211", to: "right" })).toContain("those right of its edge included (MEPO1211-BANFN); to type into one, set it by its id");
+    expect(sent(f)).toEqual([]);
+  });
+});
+
+describe("the session window is maximized once", () => {
+  const fields = () => screen([win({ elements: [el({ name: "F1", row: 2, col: 10 }), el({ name: "F2", row: 3, col: 10 })] })]);
+  const maximizes = (f: ReturnType<typeof fakeDriver>) => f.log.filter((x) => x.op === "maximize").length;
+  const withFont = (f: ReturnType<typeof fakeDriver>) => {
+    f.traffic.font = { cw: 8, ch: 27 };
+    return f;
+  };
+  test("before an okcode that starts a transaction, then never again", async () => {
+    // Not before a set: its click is computed on the window as it is.
+    const set = withFont(fakeDriver(fields()));
+    await set.d.act({ do: "set", id: "F1", value: "a" });
+    expect(maximizes(set)).toBe(0);
+    const f = withFont(fakeDriver(fields()));
+    await f.d.act({ do: "okcode", value: "/nMB52" });
+    expect(maximizes(f)).toBe(1);
+    const at = f.log.findIndex((x) => x.op === "maximize");
+    // Before the window's area is read for that okcode.
+    expect(f.log.findLastIndex((x) => x.op === "area")).toBeGreaterThan(at);
+    expect(f.log[at]).toMatchObject({ session: 1 });
+    await f.d.act({ do: "okcode", value: "/nMB52" });
+    expect(maximizes(f)).toBe(1);
+  });
+  test("not with input pending, nor with a popup open, nor when the cell size would come from the window's size", async () => {
+    const pending = withFont(fakeDriver(fields()));
+    await pending.d.act({ do: "set", id: "F1", value: "a" });
+    await pending.d.act({ do: "okcode", value: "/nMB52" });
+    expect(maximizes(pending)).toBe(0);
+    const noFont = fakeDriver(fields());
+    await noFont.d.act({ do: "okcode", value: "/nMB52" });
+    expect(maximizes(noFont)).toBe(0);
+    const popup = withFont(fakeDriver(screen([win(), win({ index: 1, modal: true, elements: [el({ name: "P1", row: 1, col: 1 })] })])));
+    await popup.d.act({ do: "okcode", value: "/nMB52" }).catch(() => undefined);
+    expect(maximizes(popup)).toBe(0);
+  });
+  test("SAP_DIAG_MAXIMIZE=off leaves the window as it is", () => {
+    for (const v of ["off", "OFF", "0", "false", "no"]) expect(maximizeOff({ SAP_DIAG_MAXIMIZE: v })).toBe(true);
+    for (const v of [undefined, "", "on"]) expect(maximizeOff({ SAP_DIAG_MAXIMIZE: v })).toBe(false);
+  });
+});

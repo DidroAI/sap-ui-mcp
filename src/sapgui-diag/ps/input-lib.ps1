@@ -1,6 +1,6 @@
 # SAP GUI keyboard, mouse and window facts for the DIAG method, which reads
 # the screens from the traffic. The ops: windows, area, buttons, screenshot
-# valueset (a dropdown's entries from SAP GUI's cache) and act (okcode, key, vk, press, click, dblclick,
+# valueset (a dropdown's entries from SAP GUI's cache), maximize and act (okcode, key, vk, press, click, dblclick,
 # f4, set, type, combo, wheel).
 #
 # It reads a SAP GUI window from Win32 and MSAA: its title, its screen area,
@@ -39,6 +39,8 @@ public static class SapScreen {
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
@@ -129,6 +131,17 @@ public static class SapScreen {
     if (t != 0) AttachThreadInput(GetCurrentThreadId(), t, false);
     System.Threading.Thread.Sleep(150);
     return GetForegroundWindow() == h;
+  }
+
+  /**
+   * Maximizes a window (SW_MAXIMIZE) unless it is maximized or minimized already: true when it was. SAP GUI opens a
+   * session window 17 to 20 rows high, and a field under its edge is reached only after a scroll.
+   */
+  public static bool Maximize(IntPtr h) {
+    if (IsIconic(h) || IsZoomed(h)) return false;
+    ShowWindow(h, 3);
+    System.Threading.Thread.Sleep(300);
+    return IsZoomed(h);
   }
 
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
@@ -426,6 +439,17 @@ function Op-Area($req) {
   @{ windows = $list }
 }
 
+# Maximizes a session window once (the DIAG method asks before its first input there; SAP_DIAG_MAXIMIZE=off turns it off):
+# never a popup, never a minimized window, nothing when it is maximized already (IsZoomed).
+function Op-Maximize($req) {
+  $me = (Session-Windows ([long]$req['session']))[0]
+  if ($me.kind -ne 'session') { throw 'NO_SESSION: not a session window' }
+  $h = [IntPtr]$me.hwnd
+  if ([SapScreen]::IsZoomed($h)) { return @{ maximized = $false; zoomed = $true } }
+  $done = [SapScreen]::Maximize($h)
+  @{ maximized = $done; zoomed = [SapScreen]::IsZoomed($h) }
+}
+
 function Op-Screenshot($req) {
   $wins = Session-Windows ([long]$req['session'])
   $bmp = [SapScreen]::Capture([IntPtr]$wins[$wins.Count - 1].hwnd)
@@ -514,7 +538,21 @@ function Op-Act($req) {
     if (-not [SapScreen]::IsWindowEnabled($hit)) { throw "DISABLED: the button $name is disabled" }
     [SapScreen]::PushButton($hit)
   }
-  elseif ($do -eq 'click' -or $do -eq 'dblclick') { $p = Point $a; [SapScreen]::Click($p[0], $p[1], ($do -eq 'dblclick')) }
+  elseif ($do -eq 'click' -or $do -eq 'dblclick') {
+    $p = Point $a
+    [SapScreen]::Click($p[0], $p[1], ($do -eq 'dblclick'))
+    # "field": the anchor of a Tab chain. The Tabs count from it, so it must be an input field on the click's row.
+    if ($a['field']) {
+      Start-Sleep -Milliseconds 200
+      if (-not [SapScreen]::HasCaret($top)) { throw 'NOT_INPUT: no text cursor appeared at this point: it is not a field that takes input' }
+      if (-not [SapScreen]::CaretAt($top, $p[1], 16)) { throw ('NOT_INPUT: the text cursor did not come to this point: nothing was typed (caret at ' + [SapScreen]::CaretPos($top) + ')') }
+    }
+  }
+  elseif ($do -eq 'caret') {
+    # Sends nothing: after Tab the cursor may be on a button or a box (no caret there), where typing would press or tick it.
+    if (-not [SapScreen]::HasCaret($top)) { throw 'NOT_INPUT: after Tab no text cursor is in a field that takes input: nothing was typed' }
+    if ($null -ne $a['y'] -and -not [SapScreen]::CaretAt($top, [int]$a['y'], 16)) { throw ('NOT_INPUT: after Tab the text cursor is not on the row of the field: nothing was typed (caret at ' + [SapScreen]::CaretPos($top) + ')') }
+  }
   elseif ($do -eq 'f4') { $p = Point $a; [SapScreen]::Click($p[0], $p[1], $false); Start-Sleep -Milliseconds 150; [SapScreen]::Key(0x73, $false, $false, $false) }
   elseif ($do -eq 'set') {
     $p = Point $a
@@ -522,7 +560,9 @@ function Op-Act($req) {
     Start-Sleep -Milliseconds 200
     # A dropdown chosen just before can swallow the first click (its list closes on it): click once more when the caret did
     # not come. With "left" and "right" (a row with a dropdown: the field's edges in pixels) the caret must be between them, not in a dropdown on the same row.
-    $there = { if ($null -ne $a['left'] -and $null -ne $a['right']) { [SapScreen]::CaretIn($top, [int]$a['left'], [int]$a['right'], $p[1], 16) } else { [SapScreen]::CaretAt($top, $p[1], 16) } }
+    # "caretY": a click aimed again (another row's caret came first) must bring the caret to the cell's own row, not the click's.
+    $cy = $(if ($null -ne $a['caretY']) { [int]$a['caretY'] } else { $p[1] })
+    $there = { if ($null -ne $a['left'] -and $null -ne $a['right']) { [SapScreen]::CaretIn($top, [int]$a['left'], [int]$a['right'], $cy, 16) } else { [SapScreen]::CaretAt($top, $cy, 16) } }
     # The second click waits out the double-click time: two clicks close together are a double-click, which on a table cell
     # chooses it (F2: FB50's item went to its coding block, and SAP dumped, 2026-11-26).
     if ([SapScreen]::HasCaret($top) -and -not (& $there)) { Start-Sleep -Milliseconds ([SapScreen]::DoubleClickMs() + 150); [SapScreen]::Click($p[0], $p[1], $false); Start-Sleep -Milliseconds 250 }
@@ -589,6 +629,7 @@ function Start-Host {
       elseif ($op -eq 'windows') { $res = Op-Windows }
       elseif ($op -eq 'act') { $res = Op-Act $req }
       elseif ($op -eq 'area') { $res = Op-Area $req }
+      elseif ($op -eq 'maximize') { $res = Op-Maximize $req }
       elseif ($op -eq 'buttons') { $res = @{ buttons = (Frame-Buttons ([IntPtr][long]$req['session'])) } }
       elseif ($op -eq 'screenshot') { $res = Op-Screenshot $req }
       elseif ($op -eq 'valueset') { $res = Op-Valueset $req }

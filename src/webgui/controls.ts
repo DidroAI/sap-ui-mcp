@@ -5,6 +5,7 @@
  */
 import type { Locator } from "playwright-core";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { closestText } from "../core/ids.js";
 import { ActionError } from "../core/types.js";
 import { vkey } from "./keys.js";
 import { focusListOwner, listOverMarked, type MarkedControl, markControl, menuRowOpen, normalizeLsdata, openOverlay } from "./page.js";
@@ -37,7 +38,7 @@ function withLs<A, R>(fn: (arg: A) => R, arg: A): string {
 }
 
 /** The answer for an id that names nothing on the screen, as the guard and `sap_look` say it. */
-export const noControlLook = (id: string): ActionError => new ActionError(`No control "${id}" on this screen. Use an id from sap_look (the screen may have changed).`);
+export const noControlLook = (id: string, close: string[] = []): ActionError => new ActionError(`No control "${id}" on this screen${closestText(close)}. Use an id from sap_look (the screen may have changed).`);
 /** The same, as an action says it: the server's answer shows the screen the agent is on. */
 export const noControlAct = (id: string): ActionError =>
   new ActionError(`No control "${id}" on this screen. Use an id from the screen you are on (it may have changed since your last look).`);

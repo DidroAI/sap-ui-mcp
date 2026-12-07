@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
-import type { ViewMode } from "../src/core/views.js";
+import { type ViewMode, WHOLE_SCREEN } from "../src/core/views.js";
 import { createServer, parseRows } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -44,31 +44,31 @@ describe("sap_act answers with what changed", () => {
     const s = surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: screen(), onAct: (a, x) => void (x.view = screen(String(a.value))) });
     expect((await call("sap_look")).text).toBe(screen());
     const r = await call("sap_act", { action: { do: "set", id: "ctxtZHDR-TYPE", value: "AB" } });
-    expect(r.text).toBe('did set\n\nCHANGED 1 of 9 lines on ZT01 · "Synthetic Order: Initial Screen" (same screen; sap_look shows all of it):\n~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
+    expect(r.text).toBe('did set\n\nCHANGED 1 of 9 lines on ZT01 · "Synthetic Order: Initial Screen" (same screen; every other line is unchanged):\n~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
     // The next answer counts from that one.
     delete s.onAct;
-    expect((await call("sap_act", { action: { do: "set", id: "ctxtZHDR-TYPE", value: "AB" } })).text).toBe("did set\n\nNO CHANGE on ZT01 · \"Synthetic Order: Initial Screen\" (9 lines; sap_look shows it).");
+    expect((await call("sap_act", { action: { do: "set", id: "ctxtZHDR-TYPE", value: "AB" } })).text).toBe("did set\n\nNO CHANGE on ZT01 · \"Synthetic Order: Initial Screen\" (9 lines, exactly as in your last view).");
   });
   test("a new screen is always whole", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: screen("AB"), onAct: (_a, x) => void (x.view = OVERVIEW) });
     await call("sap_look");
-    expect((await call("sap_act", { action: { do: "key", key: 0 } })).text).toBe(`did key\n\n${OVERVIEW}`);
+    expect((await call("sap_act", { action: { do: "key", key: 0 } })).text).toBe(`did key\n\n${WHOLE_SCREEN}\n${OVERVIEW}`);
   });
   test("the first action of a session, with no view given before, is whole", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: screen() });
-    expect((await call("sap_act", { action: { do: "key", key: 0 } })).text).toBe(`did key\n\n${screen()}`);
+    expect((await call("sap_act", { action: { do: "key", key: 0 } })).text).toBe(`did key\n\n${WHOLE_SCREEN}\n${screen()}`);
   });
   test("full: true on the action, or SAP_VIEW=full, gives the whole screen", async () => {
     const one = await setup();
     one.surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: screen(), onAct: (a, x) => void (x.view = screen(String(a.value))) });
     await one.call("sap_look");
-    expect((await one.call("sap_act", { action: { do: "set", id: "ctxtZHDR-TYPE", value: "AB" }, full: true })).text).toBe(`did set\n\n${screen("AB")}`);
+    expect((await one.call("sap_act", { action: { do: "set", id: "ctxtZHDR-TYPE", value: "AB" }, full: true })).text).toBe(`did set\n\n${WHOLE_SCREEN}\n${screen("AB")}`);
     const all = await setup("full");
     all.surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: screen(), onAct: (a, x) => void (x.view = screen(String(a.value))) });
     await all.call("sap_look");
-    expect((await all.call("sap_act", { action: { do: "set", id: "ctxtZHDR-TYPE", value: "AB" } })).text).toBe(`did set\n\n${screen("AB")}`);
+    expect((await all.call("sap_act", { action: { do: "set", id: "ctxtZHDR-TYPE", value: "AB" } })).text).toBe(`did set\n\n${WHOLE_SCREEN}\n${screen("AB")}`);
   });
 });
 
@@ -78,9 +78,9 @@ describe("sap_look", () => {
     const s = surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: screen() });
     expect((await call("sap_look")).text).toBe(screen());
     expect((await call("sap_look")).text).toBe(screen());
-    expect((await call("sap_look", { diff: true })).text).toBe('NO CHANGE on ZT01 · "Synthetic Order: Initial Screen" (9 lines; sap_look shows it).');
+    expect((await call("sap_look", { diff: true })).text).toBe('NO CHANGE on ZT01 · "Synthetic Order: Initial Screen" (9 lines, exactly as in your last view).');
     s.view = screen("", "E: Enter an order type");
-    expect((await call("sap_look", { diff: true })).text).toBe('CHANGED 1 of 10 lines on ZT01 · "Synthetic Order: Initial Screen" (same screen; sap_look shows all of it):\n+ sbar  status  E: Enter an order type');
+    expect((await call("sap_look", { diff: true })).text).toBe('CHANGED 1 of 10 lines on ZT01 · "Synthetic Order: Initial Screen" (same screen; every other line is unchanged):\n+ sbar  status  E: Enter an order type');
   });
   test("full: true gives the full view, and later changes are counted from it", async () => {
     const { surface, call } = await setup();
@@ -105,19 +105,22 @@ describe("sap_look", () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" }, { view: screen() });
     await call("sap_look", { id: "cntlGRID1/shell", cols: "VBELN, NETWR" });
-    expect(surface.log.filter((l) => l.options).map((l) => l.options)).toEqual([{ compact: true, id: "cntlGRID1/shell", rows: { from: 0, to: 49 }, cols: ["VBELN", " NETWR"] }]);
-    expect((await call("sap_look", { cols: "VBELN" })).text).toContain('"cols" needs "id"');
+    expect(surface.log.filter((l) => l.options).map((l) => l.options)).toEqual([{ compact: true, id: "cntlGRID1/shell", rows: { from: 0, to: 49 }, cols: ["VBELN", "NETWR"] }]);
+    // No id and no control with rows on the screen: the screen, with what to send (SAP-58).
+    expect((await call("sap_look", { cols: "VBELN" })).text).toStartWith('"cols" reads a grid, table, tree or list, and this screen has none.');
   });
   test("rows without an id, or a range that is not one, is refused", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "chrome:1", system: "XYZ", transaction: "ZT01" });
-    expect((await call("sap_look", { rows: "0-9" })).text).toContain('"rows" needs "id"');
+    expect((await call("sap_look", { rows: "0-9" })).text).toStartWith('"rows" reads a grid, table, tree or list, and this screen has none. The screen:\n\nSCREEN ZT01');
     expect((await call("sap_look", { id: "x", rows: "ten" })).text).toContain('"rows" is a range counted from 0');
     expect(parseRows("120-180")).toEqual({ from: 120, to: 180 });
     expect(parseRows(" 7 ")).toEqual({ from: 7, to: 7 });
     expect(parseRows("5 to 9")).toEqual({ from: 5, to: 9 });
-    expect(() => parseRows("9-5")).toThrow("ends before it starts");
-    expect(() => parseRows("0-200")).toThrow("200 rows at most");
+    // Tolerant (SAP-58): a range backwards is turned round, a long one cut to 200 rows, each with a note.
+    expect(parseRows("9-5")).toEqual({ from: 5, to: 9, note: '("rows" read as "5-9")' });
+    expect(parseRows("0-250")).toEqual({ from: 0, to: 199, note: '("rows" cut to "0-199": a read takes 200 rows at most; "rows":"200-250" reads on)' });
+    expect(parseRows("'3-4'")).toEqual({ from: 3, to: 4 });
   });
 });
 

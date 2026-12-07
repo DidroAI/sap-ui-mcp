@@ -10,12 +10,21 @@ export const AREA: [number, number, number, number] = [8, 128, 1264, 571];
 
 export interface Fake {
   d: DiagDriver;
+  /** The connection's typed values, by mode (what the view shows as typed). */
+  typed: Map<number, unknown[]>;
   log: Record<string, unknown>[];
   traffic: Traffic;
   show(s: DiagScreen): void;
 }
 
-export function fakeDriver(s: DiagScreen, entries: { key: string; value: string }[] = [], hostTitle?: string): Fake {
+export interface FakeHost {
+  /** Called with each input step the driver sends; throw to fail it as the input host would (new HostError("NOT_INPUT: ...")). */
+  act?(action: Record<string, unknown>): void;
+  /** Titles of SAP GUI windows over the session's that the traffic does not describe. */
+  onTop?: string[];
+}
+
+export function fakeDriver(s: DiagScreen, entries: { key: string; value: string }[] = [], hostTitle?: string, fake: FakeHost = {}): Fake {
   let current = s;
   const traffic = new Traffic();
   const conn = { n: 0, target: { host: "h", service: "3200" }, decoder: { screen: () => current, screens: () => new Map([[0, current]]) }, open: true, traffic, steps: new Map(), typed: new Map() };
@@ -25,14 +34,15 @@ export function fakeDriver(s: DiagScreen, entries: { key: string; value: string 
       log.push({ op, ...params });
       const title = hostTitle ?? current.windows[0]?.title ?? "";
       if (op === "windows") return { windows: [{ hwnd: 1, kind: "session", title, foreground: true }] } as T;
-      if (op === "area") return { windows: [{ hwnd: 1, kind: "session", title, area: AREA, controls: [] }] } as T;
+      if (op === "area") return { windows: [{ hwnd: 1, kind: "session", title, area: AREA, controls: [] }, ...(fake.onTop ?? []).map((t, i) => ({ hwnd: 2 + i, kind: "popup", title: t, area: AREA, controls: [] }))] } as T;
       if (op === "valueset") return { entries } as T;
+      if (op === "act") fake.act?.(params.action as Record<string, unknown>);
       return {} as T;
     },
     close() {},
   };
   const d = new DiagDriver({ id: "sapgui:diag:0:0", surface: "sapgui" } as never, conn as never, 0, host as never, { bound: new Map(), live: () => true, env: { SAP_DIAG_REQUEST_MS: "50" } });
-  return { d, log, traffic, show: (x) => (current = x) };
+  return { d, log, traffic, typed: conn.typed, show: (x) => (current = x) };
 }
 
 /** The inputs sent to SAP GUI, by their kind ("set", "click", "vk", "combo"...). */

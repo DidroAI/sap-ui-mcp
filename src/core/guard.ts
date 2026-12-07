@@ -305,6 +305,9 @@ export function unknownEffect(assessment: Assessment): boolean {
   return assessment.risk === "commit" && !assessment.closes && /so what it does is unknown/.test(assessment.reason);
 }
 
+/** A commit only because nothing says the action is safe ("is not known to be safe"), not because it saves. */
+const unclassified = (assessment: Assessment): boolean => /not known to be safe/.test(assessment.reason);
+
 /**
  * What the server does with an assessed action under the policy. `visible`: where the user sees this session
  * (their SAP GUI "window" or a Chrome "tab"), so a refused write is left on the screen for them (`handoff`);
@@ -356,7 +359,7 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
     };
   return {
     run: false,
-    refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user what you would have saved; do not look for another way. ${fiori ? LEAVE_UNSAVED_FIORI : LEAVE_UNSAVED} ${how}`,
+    refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user ${unclassified(assessment) ? "which step was refused" : "what you would have saved"}; do not look for another way. ${fiori ? LEAVE_UNSAVED_FIORI : LEAVE_UNSAVED} ${how}`,
   };
 }
 
@@ -367,4 +370,14 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
  */
 export function mayDestroy(policy: Policy): boolean {
   return policy.write === "on" || policy.allowLogoff === true;
+}
+
+/**
+ * The action as the guard judged it: with the id its control was read as
+ * (`Assessment.resolved`) when the action's id named that control only
+ * nearly. Every caller of `decide` acts with this, so the control acted on
+ * is the one judged.
+ */
+export function asJudged<A extends Action>(action: A, assessment: Assessment): A {
+  return assessment.resolved && assessment.resolved !== action.id ? { ...action, id: assessment.resolved } : action;
 }

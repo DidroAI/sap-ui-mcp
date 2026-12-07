@@ -128,6 +128,7 @@ connection entry whose SAProuter string does not lead on from this router.
 | `SAP_DIAG_IDLE` | `30` | minutes with no SAP GUI connection and no reader before the router exits; `0`: never |
 | `SAP_DIAG_ROUTER` | `shared` | `process`: the router runs inside the server, and its logons end with it |
 | `SAP_DIAG_CELL` | from the traffic | `cw,ch[,x0,y0]`: the pixel size of SAP GUI's character cell (and the offset of the first one in the screen area), if clicks miss on a theme or scaling |
+| `SAP_DIAG_MAXIMIZE` | on | `off`: SAP GUI's session window keeps its size; by default it is maximized once, before the first transaction opened in it, so that fewer fields sit under its edge |
 | `SAP_DIAG_REQUEST_MS` | `3000` | how long to wait for SAP GUI to send a request after a key or a click, before saying the input may have missed |
 | `SAP_DIAG_QUIET_MS` | `60` | how long the traffic must be quiet after SAP's answer before an action ends |
 | `SAP_DIAG_CAPTURE` | off | a folder where the raw traffic is kept, to debug the decoder (see [Capture](#capture)) |
@@ -181,7 +182,11 @@ An id written nearly right (another case, a scripting id such as
 `wnd[0]/usr/ctxtVBAK-VBELN`, a column index) is taken when it means one
 thing; in a scripting cell id `FIELD[col,row]` the row counts from the
 first row on show, as scripting counts it. A name several controls share is
-refused with their places, and an unknown id with the closest ones.
+refused with their places, and an unknown id with the closest ones. A
+selection criterion's name (`MS_MATNR`) means its `-LOW` field, and a tab
+strip's name with the tab in `value` (`{"do":"select","id":"TAXI_TABSTRIP_HEAD","value":"Administration"}`)
+that tab. `btn[N]` for a key the screen does not have is refused with the
+keys it has.
 
 Toolbar buttons and function keys have no function code in the traffic, so
 `{BACK}` does not name one: the refusal lists the keys of the screen. A
@@ -231,10 +236,10 @@ Each refusal says what to do instead.
   line, or an element the reader cannot classify (`focus`, `f4` and `check`
   are also refused on dropdowns; `check` works only on checkboxes and radio
   buttons; `set` works on fields, editable cells, and dropdowns).
-- `scroll`, and `sap_look` with `rows` that would scroll, while values
-  typed with `set` or boxes ticked with `check` have not reached SAP: a
-  page key would send them. The view marks them `(typed, …)` and
-  `(ticked, …)`.
+- `scroll` while values typed with `set` or boxes ticked with `check` have
+  not reached SAP: a page key would send them. The view marks them
+  `(typed, …)` and `(ticked, …)`. `sap_look` with an id answers the rows
+  on show then, with those values in them.
 - A table control is not paged when its first row on show has no plain
   field to put the cursor in.
 - A click into a table cell right of what SAP GUI shows of the table (its
@@ -246,7 +251,10 @@ Each refusal says what to do instead.
   (send Enter), except the next ones in the same row (Tab or Shift+Tab on
   from the cell typed last). Elsewhere it is refused.
   The fixed columns stay on show and stay in reach (FB50's G/L account, D/C
-  and amount), and the view follows the scroll.
+  and amount), and the view follows the scroll. Before typing, the driver
+  checks that a text cursor shows on the cell's row (none shows on a button
+  or a box), else it types nothing; after such a `set`, Enter is judged as
+  after a Tab of the agent's.
 - A click on an element of a subscreen scrolled out of view (the view marks
   its row `(scrolled out of view)`): the refusal gives the scroll.
 - A click at a row under the window's scroll bars (the last row of a screen
@@ -439,7 +447,13 @@ logon go on.
   its cell is said as such ("SAP GUI did not send ..."), with the cell it
   went into instead, apart from one SAP changed or refused. A `set` checks
   that the text cursor came into the field (between its edges) before it
-  types.
+  types. When it did not come, nothing was typed and the view shows no
+  `(typed, …)` for it; a caret on another row of the same table gets one
+  click aimed again by that row difference. A read-only field is refused
+  with the error or warning that closed it and the field beside it that
+  takes input. In FB50's and ME21N's item tables, a cell more than three
+  columns right of the row's first input on show is reached with Tab from
+  that input.
 - **Inputs can miss.** An Enter or a double-click that SAP GUI did not turn
   into a request within `SAP_DIAG_REQUEST_MS` is answered "SAP GUI sent
   nothing to SAP ... the input may have missed": look, then send it again.

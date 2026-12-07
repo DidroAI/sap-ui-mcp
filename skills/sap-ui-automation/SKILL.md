@@ -18,9 +18,9 @@ Use the tools exposed by the configured SAP server (for example, `sap-ui-automat
 
 Use control IDs from the current screen. Fill related fields together in `sap_act`, then press Enter once. Typing sets the value locally. Enter lets SAP validate it. Use F4 on a field to look up an unknown code.
 
-Read the screen returned by the action. Handle the frontmost popup first. If a batch stops, check which actions ran and continue from the displayed screen. A previous error may still be visible while you type a corrected value. Check the message again after Enter. Accept a warning with Enter only if it fits the task.
+Act on the screen returned by the action: it is the new screen, whole or what changed, so do not call `sap_look` after it. Call `sap_look` only for what the answer lacks: more rows or columns of a table (its ID with a row range or columns), a menu (ID `mbar`), or an ID it does not list (`full`). To read rows after an action, end the same `sap_act` batch with a step such as `{"do":"look","id":"GRID1","rows":"0-60"}`: it answers as `sap_look` does, in the same call. Handle the frontmost popup first. If a batch stops, check which actions ran and continue from the displayed screen. A previous error may still be visible while you type a corrected value. Check the message again after Enter. Accept a warning with Enter only if it fits the task.
 
-For a grid, use `sap_look` with its ID and a row range before concluding an entry is missing. The initial screen shows visible rows. Interpret amounts using the session's `NUMBERS` line. If the notation is unknown, establish it before interpreting or entering an amount.
+For a grid, use `sap_look` with its ID and a row range before concluding an entry is missing. A screen shows up to 120 rows of a list; past that, a `... more rows` line gives the exact `sap_look` call for the others. Interpret amounts using the session's `NUMBERS` line. If the notation is unknown, establish it before interpreting or entering an amount.
 
 ## Sessions and sign-in
 

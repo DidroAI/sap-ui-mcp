@@ -27,6 +27,7 @@
  */
 import { LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
 import { okcodeKind } from "./core/guard.js";
+import { type ReadArgs, readArgsOf } from "./core/reads.js";
 import { ActionError } from "./core/types.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 
@@ -57,6 +58,11 @@ export interface BatchStep {
   show: boolean;
   /** This step may write on a screen the agent has not seen in this batch (see `unseenWrite`). */
   unseen: boolean;
+  /**
+   * A read, not an action: `{"do":"look","id":..,"rows":..,"cols":..}`. It answers what sap_look with those
+   * arguments would, on the screen after the step before it. It is never judged by the guard and never acts.
+   */
+  read?: ReadArgs;
 }
 
 const EXPECT_KEYS = ["screen", "transaction", "title", "status", "popup"];
@@ -128,9 +134,12 @@ const bareEnter = (s: BatchStep) => s.action.do === "key" && (s.action.key === 0
  * An empty list is no steps: the server answers with the screen.
  *
  * Two habits of agents are taken as meant rather than refused:
- * - `{"do":"look"}` asks for the screen after the step before it (`show`);
- * - a bare Enter right after an okcode does not run: the okcode already
- *   submitted. Live, 110 batches sent both; 42 then hit an error status, and
+ * - `{"do":"look"}` asks for the screen after the action before it (`show`);
+ *   with "id", "rows", "cols" or "full" it is a read step (`read`): what
+ *   sap_look with them answers (bench 2026-12-04: 360 such steps were sent,
+ *   and each cost the agent a sap_look of its own);
+ * - a bare Enter right after an okcode (read steps between do not count)
+ *   does not run: the okcode already submitted. Live, 110 batches sent both; 42 then hit an error status, and
  *   once the extra Enter went past VF01's first screen and billed the wrong
  *   document. The okcode's line says it was skipped.
  */
@@ -138,11 +147,21 @@ export function parseBatch(input: unknown): BatchStep[] {
   if (!Array.isArray(input)) throw new ActionError('"actions" is a list of actions, e.g. [{"do":"set","id":"ctxtVBAK-AUART","value":"OR"},{"do":"key","key":0}].');
   if (input.length > MAX_BATCH) throw new ActionError(`"actions" takes ${MAX_BATCH} actions at most (got ${input.length}): send the actions of one screen, then go on from the answer.`);
   const steps: BatchStep[] = [];
+  /** The last action (not a read): a bare look shows the screen after it. */
+  let lastAct: BatchStep | undefined;
+  /** An okcode with only read steps after it: a bare Enter now comes right after it. */
+  let okcode: BatchStep | undefined;
   for (const [i, raw] of input.entries()) {
     const n = i + 1;
     if (isLook(raw)) {
-      const prev = steps.at(-1);
-      if (prev) prev.show = true;
+      const read = readArgsOf(raw);
+      if (read) {
+        steps.push({ n, action: { do: LOOK } as unknown as NormalizedAction, show: false, unseen: false, read });
+        continue;
+      }
+      // The screen after the last action: a read before it acts on nothing.
+      if (lastAct) lastAct.show = true;
+      okcode = undefined;
       continue;
     }
     let step: BatchStep;
@@ -160,12 +179,15 @@ export function parseBatch(input: unknown): BatchStep[] {
       if (e instanceof ActionError) throw new ActionError(`Action ${n} of ${input.length}: ${e.message}\nNothing ran.`);
       throw e;
     }
-    const prev = steps.at(-1);
-    if (prev && prev.n === n - 1 && prev.action.do === "okcode" && bareEnter(step)) {
-      prev.note = SKIPPED_ENTER;
+    // Reads between change nothing: [okcode, look id, Enter] submits twice as [okcode, Enter] does (VF01).
+    if (okcode && bareEnter(step)) {
+      okcode.note = SKIPPED_ENTER;
+      okcode = undefined;
       continue;
     }
     steps.push(step);
+    lastAct = step;
+    okcode = step.action.do === "okcode" ? step : undefined;
   }
   return steps;
 }

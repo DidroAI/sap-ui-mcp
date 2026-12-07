@@ -398,8 +398,9 @@ export async function runFlow(flow: Flow): Promise<{ measured: Measured[]; prefi
       if (op === "windows") return { windows: windows() } as T;
       if (op === "area") return { windows: windows().map((w) => ({ ...w, area: [8, 128, 1264, 700], controls: [] })) } as T;
       if (op === "act") {
-        const a = params.action as { do: string };
-        if (SENDS.has(a.do)) {
+        const a = params.action as { do: string; field?: boolean };
+        // A click into an input field (a Tab chain's anchor) sends nothing to SAP.
+        if (SENDS.has(a.do) && !a.field) {
           data(0, request(mode()));
           const next = queue.shift() ?? last;
           last = next;

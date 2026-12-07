@@ -120,7 +120,7 @@ describe("diagView", () => {
 
   test("row sets are cut at maxRows, with what is left out; chrome can be left out", () => {
     const short = view([message(SCREEN)], { maxRows: 1, chrome: false });
-    expect(short).toContain("  ... 1 more rows");
+    expect(short).toContain('  ... 1 more rows: sap_look {"id":"TC_ITEMS","rows":"1"} reads them');
     expect(short.some((l) => l.startsWith("menu:") || l.startsWith("keys:") || l.startsWith("toolbar:"))).toBe(false);
   });
 
@@ -165,7 +165,7 @@ describe("diagView", () => {
     q.verb(help, "createResultDialog", "C", [{ at: q.object("") }]);
     const popup = [windowStart({ index: 1, row: 1, col: 1, rows: 5, cols: 5 }), areaSize(5, 5), sessionInfo(0x0d, "ZHELP".padEnd(40)), sessionInfo(0x0e, "0100"), title("MCX_DUMMY_POPUP"), END];
     const out = view([message([rfcItem(6, q.build())], { info: 2 }), message([...screenHead(), ...popup])], { chrome: false, maxRows: 2 });
-    expect(out.slice(2)).toEqual(['WINDOW 1 popup  "Order Type (1)"  ZHELP 0100  at r1 c1  area 5x5', "grid value-help (shell 115)  3 rows, 2 columns: F0001=F0001 | F0002=F0002", "  row 0: AA | Standard order", "  row 1: AB | Rush order", "  ... 1 more rows (all sent; a higher maxRows shows them)"]);
+    expect(out.slice(2)).toEqual(['WINDOW 1 popup  "Order Type (1)"  ZHELP 0100  at r1 c1  area 5x5', "grid value-help (shell 115)  3 rows, 2 columns: F0001=F0001 | F0002=F0002", "  row 0: AA | Standard order", "  row 1: AB | Rush order", '  ... 1 more rows: sap_look {"id":"value-help","rows":"2"} reads them']);
   });
 
   test("controls: a grid with its columns and rows, a tree with the nodes on show, a text editor", () => {
@@ -231,7 +231,7 @@ describe("diagView", () => {
       "r2  grid BOX (shell 102)  30 rows, 2 columns: DOC=Sales Document / Sales Doc. / Doc | QTY=Quantity",
       "  row 0: 4711 | 5",
       "  row 1: 4712 | 12",
-      "  ... 28 more rows (2 sent so far; the grid loads the others when scrolled)",
+      '  ... 28 more rows (2 sent so far): sap_look {"id":"BOX","rows":"2-29"} reads them',
       "r8  tree SIDE (shell 104)  3 nodes on show",
       "  [-] Menu  {Root}",
       "    [+] Folder (selected)  {N1}",
@@ -252,7 +252,7 @@ describe("the status bar in the form the server reads", () => {
     const v = diagView(screen("E", "Document 123 does not exist"));
     expect(v.split("\n")[1]).toBe("sbar  status  E: Document 123 does not exist");
     // An answer that holds only what changed, without the status bar: the error is added at its end and on top.
-    const shown = "CHANGED 1 of 9 lines (same screen; sap_look shows all of it):\n~ r2  Order  VBAK-VBELN@20=[123]";
+    const shown = "CHANGED 1 of 9 lines (same screen; every other line is unchanged):\n~ r2  Order  VBAK-VBELN@20=[123]";
     expect(withStatus(shown, v)).toBe(`${shown}\n= sbar  status  E: Document 123 does not exist`);
     expect(statusTop(shown, v)).toBe("STATUS E: Document 123 does not exist  (error: correct the input it names, then Enter)");
     expect(statusTop(shown, diagView(screen("S", "Order saved")))).toBeUndefined();

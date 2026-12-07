@@ -23,6 +23,7 @@
  * first line not read yet.
  */
 import { compact } from "./compact.js";
+import { type Column, pickColumns } from "./reads.js";
 import { ActionError } from "./types.js";
 
 export interface RowSource {
@@ -59,6 +60,8 @@ export interface Page {
   total: number | undefined;
   /** Rows `cols` left out because they hold none of the columns (a list). */
   left?: number;
+  /** What a read of columns says about them: names that matched no column (core/reads.ts pickColumns). */
+  said?: string;
 }
 
 /** A page as pageOf reads it: also where it is scrolled to and, for a list, its rows by screen row. */
@@ -149,9 +152,12 @@ const MAX_PAGES = 60;
 
 /**
  * Keeps only some columns of a page of a grid or a table control: `cols`
- * names them by column id or title (any case). A grid's head names its
- * columns `ID=Title`; its rows hold one value per column. A table control's
- * rows name their cells `Title=value`. Other kinds are left as they are.
+ * names them by column id or title (any case), by field part ("POSNR") or by
+ * position (core/reads.ts pickColumns). A grid's head names its columns
+ * `ID=Title`; its rows hold one value per column. A table control's rows
+ * name their cells `Title=value`. Other kinds are left as they are. Names
+ * that match no column are said (`said`); when none matches, every column
+ * is kept: the read still answers, with what the columns are.
  */
 export function onlyColumns(page: Page, cols: string[]): Page {
   const want = cols.map((c) => c.trim().toLowerCase()).filter(Boolean);
@@ -174,14 +180,15 @@ export function onlyColumns(page: Page, cols: string[]): Page {
     const tail = page.head.slice(colsAt + 11);
     const emptyAt = tail.indexOf("; empty in these rows: ");
     const names = (emptyAt >= 0 ? tail.slice(0, emptyAt) : tail).split(" | ");
-    const keep = names.map((n, i) => ({ n, i })).filter(({ n }) => {
-      const [cid = "", title = ""] = n.split("=");
-      return want.includes(cid.toLowerCase()) || want.includes(title.toLowerCase());
+    const columns: Column[] = names.map((n, index) => {
+      const at = n.indexOf("=");
+      return { id: at < 0 ? n : n.slice(0, at), title: at < 0 ? "" : n.slice(at + 1), index };
     });
-    if (!keep.length) throw new ActionError(`none of the columns ${cols.join(", ")} is in this grid: ${near(names)}.`);
+    const { picked, missing } = pickColumns(columns, want);
+    if (!picked.length) return { ...page, said: `no column ${cols.map((c) => c.trim()).join(", ")} in this grid, so every column is here: ${near(names)}` };
+    const keep = picked.map((c) => ({ n: names[c.index] ?? "", i: c.index }));
     // A name that matched no column is said, not dropped in silence.
-    const missing = want.filter((w) => !names.some((n) => n.split("=").some((x) => x.toLowerCase() === w)));
-    const lost = missing.length ? `; no column ${missing.join(", ")}: ${near(names, missing)}` : "";
+    const lost = missing.length ? `; no column ${missing.join(", ")}: ${near(names, missing.map((m) => m.toLowerCase()))}` : "";
     return {
       ...page,
       head: `${headPrefix}${keep.map(({ n }) => n).join(" | ")}  (${keep.length} of ${names.length} columns${lost})`,
@@ -198,8 +205,8 @@ export function onlyColumns(page: Page, cols: string[]): Page {
     // the SAP name in it ("VBAP-POSNR"), is the column of that title and index. Before, only titles matched, and
     // every row of a read by ids came back "(empty)" (live 2026-11-20, VA03 items).
     const legend = page.titles.find((t) => t.startsWith("  columns: ")) ?? "";
-    const columns = [...legend.matchAll(/(?:^ {2}columns: |, )(\d+) ([^=]+?)=([^\s,;]+)/g)].map((m) => ({ index: Number(m[1]), title: (m[2] ?? "").toLowerCase(), id: (m[3] ?? "").toLowerCase() }));
-    const byId = columns.filter((c) => want.includes(c.id) || want.includes(c.id.replace(/^(?:ctxt|txt|chk|rad|cmb|btn|lbl|pwd)/, "")));
+    const columns = [...legend.matchAll(/(?:^ {2}columns: |, )(\d+) ([^=]+?)=([^\s,;]+)/g)].map((m) => ({ index: Number(m[1]), title: (m[2] ?? "").toLowerCase(), id: m[3] ?? "" }));
+    const { picked: byId, missing } = pickColumns(columns, want);
     const titleOf = (c: string) => (/^(.*?)(=| \[)/.exec(c)?.[1] ?? c).toLowerCase();
     const indexOf = (c: string) => /^[^=]*? \[col (\d+)\]=/.exec(c)?.[1];
     const kept = (c: string) => {
@@ -208,10 +215,12 @@ export function onlyColumns(page: Page, cols: string[]): Page {
       const i = indexOf(c);
       return byId.some((b) => b.title === t && (i === undefined || Number(i) === b.index));
     };
-    if (columns.length && !columns.some((c) => want.includes(c.title) || byId.includes(c)))
-      throw new ActionError(`none of the columns ${cols.join(", ")} is in this table: ${near(columns.map((c) => `${c.title}=${c.id}`))}.`);
+    const listed = columns.map((c) => `${c.title}=${c.id}`);
+    if (columns.length && !byId.length) return { ...page, said: `no column ${cols.map((c) => c.trim()).join(", ")} in this table, so every column is here: ${near(listed)}` };
+    const lost = columns.length && missing.length ? `no column ${missing.join(", ")}: ${near(listed, missing.map((m) => m.toLowerCase()))}` : "";
     return {
       ...page,
+      ...(lost ? { said: lost } : {}),
       rows: page.rows.map((r) => {
         const p = split(r.text);
         if (!p) return r;
@@ -251,9 +260,10 @@ function listOnly(page: Page, cols: string[], want: string[]): Page {
     else if (/^\d+$/.test(w)) picked.push(spans.find((s) => s.from === Number(w)) ?? { from: Number(w), to: Number(w) + 1 });
   }
   if (!picked.length)
-    throw new ActionError(
-      `none of the columns ${cols.join(", ")} is in this list: name a column by a title of the list's heading${heads.length ? ` (${heads.map((h) => `${h.text} {${h.c}}`).join(", ")})` : ""} or by its position, the number in braces after a value.`,
-    );
+    return {
+      ...page,
+      said: `no column ${cols.map((c) => c.trim()).join(", ")} in this list, so every column is here: name a column by a title of the list's heading${heads.length ? ` (${heads.map((h) => `${h.text} {${h.c}}`).join(", ")})` : ""} or by its position, the number in braces after a value`,
+    };
   const columnOf = (cell: { text: string; c: number }) => {
     const end = cell.c + Math.max(1, cell.text.length);
     let best: { from: number; to: number } | undefined;
@@ -463,7 +473,7 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   const where = firstOn
     ? ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" and "row" in actions take these numbers. A cell id counts rows on the screen: row ${firstOn[0]} is lbl[col,${firstOn[1]}] now, col in braces.`
     : "";
-  const left = page.left ? ` ${page.left} rows that hold none of these columns are left out.` : "";
+  const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}`;
   const scrolledTo = restored ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : " the control is now scrolled there.";
   const moreTitles = titlesLeft ? ` ${titlesLeft} more title line${titlesLeft === 1 ? "" : "s"} (the list's header) come with "rows" from 0.` : "";
   const note = read0.length
@@ -538,8 +548,10 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   }
   // The head says where the table is now.
   if (table) page = { ...page, head: page.head.replace(/; row 0 here is row \d+ of the table\)$/, ")").replace(/(\(visible [^()]*?)(?:, first \d+)?\)/, (_m, v: string) => `${v}${at ? `, first ${at}` : ""})`) };
+  let said = "";
   if (cols?.length) {
     const only = onlyColumns({ ...page, rows: [...got.values()] }, cols);
+    if (only.said) said = ` ${only.said}.`;
     page = only;
     got.clear();
     for (const r of only.rows) got.set(r.n, r);
@@ -561,7 +573,7 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
       : "";
   const unit = page.kind === "editor" ? "lines" : "rows";
   const note = rows.length
-    ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};${scrolledTo}${blank}${where}${skipped})`
+    ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};${scrolledTo}${blank}${where}${skipped}${said})`
     : table && page.total !== undefined && from < page.total
       ? `  (rows ${from} to ${Math.min(to, page.total - 1)} hold nothing on the screen: SAP counts ${page.total} rows in this table, blank lines included. If you expect values here, look at the table with its id: it may be outside the part of the page that is drawn.${skipped})`
       : `  (no ${unit} ${from} to ${to}: the control has ${page.total ?? "fewer"} ${unit}${skipped ? `.${skipped}` : ""})`;

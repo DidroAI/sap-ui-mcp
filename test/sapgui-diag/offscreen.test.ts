@@ -45,7 +45,7 @@ describe("a table cell right of what SAP GUI shows", () => {
   test("set reaches it with Tab from the leftmost cell on show that takes text, one Tab per input cell, 80 ms apart", () => {
     // The leftmost: a click point drifts to the right across a table (ME21N, live 2026-11-26), Tabs do not.
     const p = plan({ do: "set", id: "MEPO1211-XFLAG[0]", value: "X" });
-    expect(p.steps.map((x) => (x.do === "vk" ? `vk${x.vk}${x.shift ? "+" : ""}${"count" in x && x.count ? `x${x.count}` : ""}` : x.do))).toEqual(["click", "vk9x5", "vk36", "vk35+", "vk46", "type"]);
+    expect(p.steps.map((x) => (x.do === "vk" ? `vk${x.vk}${x.shift ? "+" : ""}${"count" in x && x.count ? `x${x.count}` : ""}` : x.do))).toEqual(["click", "vk9x5", "caret", "vk36", "vk35+", "vk46", "type"]);
     expect(p.steps[1]).toMatchObject({ gap: 80 });
     expect(p.sideways).toBe("TC_1211");
     expect(p.note).toContain("reached with Tab from MEPO1211-EMATN");
@@ -86,7 +86,8 @@ describe("a row under the scroll bars of SAP GUI's window", () => {
 
 describe("a screen taller than SAP GUI's window", () => {
   // VA05's selection screen: 29 rows in a window of 20; after a wheel scroll SAP says the first row on show is 1.
-  const sel = (firstRow: number) => ({ ...w, tables: [], elements: [{ kind: "field", name: "SVKORG-LOW", text: "1000", row: 19, col: 34, width: 4, input: true, hidden: false, path: [], etype: 130 }, { kind: "field", name: "SDOC-LOW", text: "", row: 0, col: 34, width: 10, input: true, hidden: false, path: [], etype: 130 }], scroll: { rows: 29, cols: 118, firstRow, firstCol: 0, visibleRows: 20, visibleCols: 156 } }) as unknown as DiagWindow;
+  // The Multiple Selection button after SDOC-LOW lies between it and SVKORG-LOW: no Tab reach.
+  const sel = (firstRow: number) => ({ ...w, tables: [], elements: [{ kind: "field", name: "SVKORG-LOW", text: "1000", row: 19, col: 34, width: 4, input: true, hidden: false, path: [], etype: 130 }, { kind: "field", name: "SDOC-LOW", text: "", row: 0, col: 34, width: 10, input: true, hidden: false, path: [], etype: 130 }, { kind: "button", name: "%_SDOC_%_APP_%-VALU_PUSH", text: "", fcode: "%001", row: 0, col: 70, width: 4, input: true, hidden: false, path: [], etype: 116 }], scroll: { rows: 29, cols: 118, firstRow, firstCol: 0, visibleRows: 20, visibleCols: 156 } }) as unknown as DiagWindow;
   const p4 = (win: DiagWindow, a: Action) => {
     const sc = { ...s, windows: [win] } as DiagScreen;
     return planPlain(sc, a, resolveTarget(sc, a), geo);
@@ -110,7 +111,7 @@ describe("a second cell further right in the row the cursor is in", () => {
   // ME21N: the requisition number, then its item, two columns on (2026-11-25: SAP wants both in one step).
   test("goes on with Tab from the cell typed before, with no click", () => {
     const p = planTabOn(TABLE, 0, 2, 3, "MEPO1211-BNFPO in row 0", "10");
-    expect(p?.steps.map((x) => x.do)).toEqual(["vk", "vk", "vk", "vk", "type"]);
+    expect(p?.steps.map((x) => x.do)).toEqual(["vk", "caret", "vk", "vk", "vk", "type"]);
     expect(p?.steps[0]).toMatchObject({ vk: 9, count: 1 });
     expect(planTabOn(TABLE, 0, 2, 5, "x", "X")?.steps[0]).toMatchObject({ count: 3 });
     // Left of the cursor: Shift+Tab (FB50: the text after the cost center, live 2026-11-26).

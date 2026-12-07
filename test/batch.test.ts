@@ -211,6 +211,16 @@ describe("an Enter right after an okcode", () => {
     expect(parseBatch([{ do: "okcode", value: "/nZA03" }, CUSTOMER, ENTER])).toHaveLength(3);
     expect(parseBatch([{ do: "okcode", value: "/nZA03" }, { do: "look" }, ENTER])).toHaveLength(2);
   });
+  test("read steps between the okcode and the Enter do not count: the Enter is still skipped (VF01's extra Enter)", () => {
+    const steps = parseBatch([{ do: "okcode", value: "/nVF01" }, { do: "look", id: "tblITEMS", rows: "0-5" }, { do: "look", rows: "6-9" }, ENTER]);
+    expect(steps.map((s) => [s.n, s.action.do, s.note ?? null])).toEqual([
+      [1, "okcode", "(skipped Enter: okcode already submits)"],
+      [2, "look", null],
+      [3, "look", null],
+    ]);
+    // An action between: the Enter runs.
+    expect(parseBatch([{ do: "okcode", value: "/nVF01" }, { do: "look", id: "tblITEMS" }, CUSTOMER, ENTER])).toHaveLength(4);
+  });
   test("an okcode SAP answers with an error: the answer has the error, and no Enter went after it", async () => {
     const { sap, batch } = await setup();
     const r = await batch([{ do: "okcode", value: "/nZZ99" }, ENTER]);
@@ -313,6 +323,25 @@ describe("a batch and the guard: each action has its own decision", () => {
     expect(r.text.split("\n")[0]).toBe("Ran 5 actions.");
     expect(sap.orders.size).toBe(2);
     expect(sap.transaction).toBe("ZA03");
+  });
+
+  test("a read step changes no verdict (SAP-58): the save after it is still held to the screen the agent saw, and refused when writes are off", async () => {
+    const LOOK = { do: "look", id: "ctxtZORD-KUNNR" };
+    const on = await setup({ SAP_WRITE: "on" });
+    const r = await on.batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }, LOOK, SAVE]);
+    expect(r.text.split("\n")[0]).toStartWith('Ran 4 of 5 actions. Stopped: action 5 ({"do":"key","key":11}) did not run: it may write, on a screen you have not seen in this batch');
+    expect(r.text).toContain('--- 4. sap_look {"id":"ctxtZORD-KUNNR"}');
+    expect(on.sap.orders.size).toBe(1);
+    const off = await setup();
+    const o = await off.batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }, LOOK, { ...SAVE, unseen: true }]);
+    expect(o.error).toBe(true);
+    expect(o.text.split("\n")[0]).toStartWith('Ran 4 of 5 actions. Stopped: action 5 ({"do":"key","key":11}) was refused: this action may write to SAP (key 11: Save) and writes are off.');
+    expect(dos(off.sap)).toEqual(["okcode", "set", "key 0"]);
+    // Only reads: they run under off, and nothing acts.
+    const reads = await off.batch([LOOK, { do: "look", id: "txtZORD-MENGE", rows: "0-3" }]);
+    expect(reads.error).toBe(false);
+    expect(reads.text.split("\n")[0]).toBe("Ran 2 actions.");
+    expect(dos(off.sap)).toEqual(["okcode", "set", "key 0"]);
   });
 
   test("what needs no screen to be refused is refused before anything runs", async () => {

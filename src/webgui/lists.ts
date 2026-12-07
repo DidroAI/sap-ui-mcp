@@ -38,6 +38,30 @@ export async function scrollTo(session: WebGuiSession, sid: string, to: number |
 }
 
 /**
+ * Scrolls screen row `row` of table control `sid` (its cells' row, from 0)
+ * to the top of the page's view when it is outside it; the table itself
+ * when the row has no cell. The reader reads only the cells in the page's
+ * view (page.ts): XD01's Taxes table, half below the bottom of the page,
+ * showed rows 0 to 2 of 13 (bench MD-01, Web GUI ECC, 2026-12-05). True
+ * when the page moved. Anything but a table control is left alone.
+ */
+export async function tableIntoView(session: WebGuiSession, sid: string, row = 0): Promise<boolean> {
+  const found = await locate(session, sid).catch(() => undefined);
+  if (found?.c.type !== "GuiTableControl") return false;
+  return found.loc
+    .evaluate((el, k) => {
+      const cellRow = new RegExp(`\\[\\d+,${k}\\]'`);
+      const cell = Array.from(el.querySelectorAll("[data-ls],[lsdata]")).find((c) => cellRow.test(c.getAttribute("data-ls") ?? c.getAttribute("lsdata") ?? ""));
+      const target = cell?.closest("tr") ?? cell ?? el;
+      const before = target.getBoundingClientRect();
+      if (before.top >= 0 && before.bottom <= innerHeight) return false;
+      target.scrollIntoView({ block: "start", inline: "nearest" });
+      return Math.abs(target.getBoundingClientRect().top - before.top) > 1;
+    }, Math.max(0, row))
+    .catch(() => false);
+}
+
+/**
  * Marks a row with `mark` (a page function), scrolling it into view first
  * when it is not drawn. The rows are drawn a moment after the scroll's round
  * trip: the mark is tried again for up to 2 s.

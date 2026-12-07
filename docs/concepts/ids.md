@@ -30,9 +30,16 @@ Every action takes a handle, a full id, or a field's SAP name
 
 - An id that names several controls is refused with the list of them. The
   server does not pick one.
-- An id that is not on the screen is refused. If the screen is not the one
-  the agent saw last, the answer holds the screen it is on, so an id from
-  an earlier screen fails with the current screen in the same answer.
+- An id that is not on the screen is refused with the 3 closest ids. If
+  the screen is not the one the agent saw last, the answer holds the screen
+  it is on, so an id from an earlier screen fails with the current screen
+  in the same answer.
+- An id written nearly right is taken when exactly one control fits it:
+  another type in front (`ctxtRF05L-BELNR` for `txtRF05L-BELNR`), or a
+  selection criterion's name (`MS_MATNR` for `MS_MATNR-LOW`, never
+  `-HIGH`). It never means a button or a label. The guard judges the
+  control the id was read as, the action goes to that control, and the
+  answer says so: `set txtRF05L-BELNR (you wrote ctxtRF05L-BELNR)`.
 
 `sap_look` with `full: true` prints the full id of every control.
 

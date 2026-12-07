@@ -116,7 +116,10 @@ describe("P3. classic lists: list rows only, skipped rows said, cols, empty cell
     expect(rowLines(out)).toEqual(["  row 0: RV {11} | 100007678 {78}", "  row 1: RV {11} | 100007664 {78}", "  row 2: RV {11} | 100007654 {78}", "  row 3: DZ {11} | 1400002650 {78}"]);
     const byPos = await readRows(listSource(f), "usr", 0, 0, ["53"]);
     expect(rowLines(byPos)).toEqual(["  row 0: 130.005,98 {53}"]);
-    await expect(readRows(listSource(f), "usr", 0, 3, ["Plant"])).rejects.toThrow("none of the columns Plant is in this list: name a column by a title of the list's heading");
+    // No column of that name: every column, and a note that says so (SAP-58: a read never fails on a column name).
+    const none = await readRows(listSource(f), "usr", 0, 3, ["Plant"]);
+    expect(none.split("\n").at(-1)).toContain("no column Plant in this list, so every column is here: name a column by a title of the list's heading");
+    expect(rowLines(none)).toHaveLength(4);
   });
   test("rows without the columns asked for are left out, and said", async () => {
     const out = await readRows(listSource({ ...FBL5N, webgui: true }), "usr", 30, 40, ["DocumentNo"]);

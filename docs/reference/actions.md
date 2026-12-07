@@ -395,9 +395,10 @@ the input does. Each refusal says what to do instead.
   line, or an element the reader cannot classify (`focus`, `f4` and `check`
   are also refused on dropdowns; `check` works only on checkboxes and radio
   buttons; `set` works on fields, editable cells, and dropdowns).
-- `scroll`, and `sap_look` with `rows` that would scroll, while values typed
-  with `set` or boxes ticked with `check` have not reached SAP: a page key
-  would send them.
+- `scroll` while values typed with `set` or boxes ticked with `check` have
+  not reached SAP: a page key would send them. `sap_look` with an id
+  answers the rows on show then, with the typed values in them, and says
+  so.
 - Paging a table control whose first row on show has no plain field for
   the cursor.
 - Sideways scrolling: the view already has every column SAP sent.
@@ -426,6 +427,6 @@ cannot classify is treated as a write.
 | Actions per `actions` batch | 20 |
 | Rows per `sap_look` with `rows` | 200 |
 | Rows with `cols` and no `rows` | 50 (rows 0 to 49) |
-| Compact view | rows of the longest controls cut beyond 20,000 characters |
+| Compact view | every row of a control up to 120, else 50; rows of the longest controls cut beyond 30,000 characters |
 | New session after `/o` | looked for during 5 s |
 | Repair actions per step | 4 |

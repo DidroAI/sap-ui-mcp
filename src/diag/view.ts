@@ -38,10 +38,17 @@
  */
 import type { DiagControl, DiagElement, DiagGridColumn, DiagKey, DiagList, DiagMenuEntry, DiagScreen, DiagStatus, DiagTable, DiagTabstrip, DiagWindow } from "./screen.js";
 import { keyName } from "./text.js";
+import { lookCall, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "../core/reads.js";
 
 export interface DiagViewOptions {
-  /** Rows shown per table, list, grid or tree before the rest is counted (default 50). */
+  /**
+   * A table, list or grid with this many rows or fewer shows them all; a longer one shows `stubRows` (a tree
+   * shows 4 times as many nodes). Default: ROW_CAP, then STUB_ROWS when the view would be longer than
+   * VIEW_BUDGET characters, as core/compact.ts does for the other classic views.
+   */
   maxRows?: number;
+  /** The rows a control longer than `maxRows` shows (default `maxRows`). */
+  stubRows?: number;
   /** Menus, function keys and toolbar (default true). */
   chrome?: boolean;
   /**
@@ -121,7 +128,10 @@ function tabLine(t: DiagTabstrip): string {
 /** The most titles of columns right of a table control's edge the compact view names. */
 const MAX_EDGE_TITLES = 40;
 
-function tableLines(t: DiagTable, maxRows: number, compact = false): string[] {
+/** How many of `n` rows a control shows: all up to `max`, else `stub`. */
+const shownOf = (n: number, max: number, stub: number) => (n <= max ? n : Math.min(stub, max));
+
+function tableLines(t: DiagTable, maxRows: number, compact = false, stubRows = maxRows): string[] {
   const columns = [...t.columns].sort((a, b) => a.position - b.position);
   // A column is named as the head shows it: its title, else its tooltip (an icon's quick info).
   const shown = (c: DiagTable["columns"][number]) => one(c.title || c.tooltip || "");
@@ -160,7 +170,8 @@ function tableLines(t: DiagTable, maxRows: number, compact = false): string[] {
   };
   const edgeText = edged.length ? ` | right of the edge, open: ${edged.slice(0, MAX_EDGE_TITLES).map(edgeTitle).join(", ")}${edged.length > MAX_EDGE_TITLES ? `, and ${edged.length - MAX_EDGE_TITLES} more (sap_look with the table's id names every column)` : ""}` : "";
   const out = [`r${t.row}  table ${t.name}${t.title ? ` ${quote(t.title)}` : ""}  ${t.totalRows ?? t.rows.length} rows (${filled.length} with data on show), ${columns.length} columns: ${listed.map((c) => `${shown(c)} ${c.name}`.trim()).join(" | ")}${edgeText}${rest ? ` | (${rest} more, empty and read-only in the rows on show)` : ""}`];
-  for (const r of filled.slice(0, maxRows)) {
+  const upTo = shownOf(filled.length, maxRows, stubRows);
+  for (const r of filled.slice(0, upTo)) {
     const cells: string[] = [];
     for (const c of columns) {
       const cell = r.cells[c.index];
@@ -173,13 +184,13 @@ function tableLines(t: DiagTable, maxRows: number, compact = false): string[] {
     }
     out.push(`  row ${r.index} r${r.row}: ${cells.join("; ")}`);
   }
-  if (filled.length > maxRows) out.push(`  ... ${filled.length - maxRows} more rows`);
+  if (filled.length > upTo) out.push(`  ... ${filled.length - upTo} more rows: ${lookCall(t.name, filled[upTo]?.index ?? upTo, filled.at(-1)?.index ?? filled.length - 1)} reads them`);
   const empty = t.rows.filter((r) => !filled.includes(r));
   if (empty.length) out.push(`  (${empty.length} empty ${empty.length === 1 ? "row" : "rows"} below, from r${empty[0]?.row}${empty.some((r) => r.cells.some((c) => c.input && !c.hidden)) ? ", open for input" : ""})`);
   return out;
 }
 
-function listLines(list: DiagList, maxRows: number): string[] {
+function listLines(list: DiagList, maxRows: number, stubRows = maxRows): string[] {
   const rows = [...list.rows].sort((a, b) => a.row - b.row);
   // Rows that share their columns (a table drawn as a list) are written without the column of each cell.
   const count = new Map<string, number>();
@@ -192,12 +203,13 @@ function listLines(list: DiagList, maxRows: number): string[] {
   const from = list.firstRow ? ` from line ${list.firstRow}` : "";
   const total = list.totalRows !== undefined && list.totalRows > rows.length ? `${list.totalRows} rows, ${rows.length} on show${from}` : `${rows.length} rows`;
   const out = [`list  ${total}${regular ? `; columns at ${regular.split(",").map((c) => `c${c}`).join(" ")}` : ""}`];
-  for (const r of rows.slice(0, maxRows)) {
+  const upTo = shownOf(rows.length, maxRows, stubRows);
+  for (const r of rows.slice(0, upTo)) {
     const sig = r.cells.map((c) => c.col).join(",");
     const cell = (text: string, tip?: string) => one(text || tip || "");
     out.push(`r${r.row}  ${r.cells.map((c) => (sig === regular ? cell(c.text, c.tooltip) : `${cell(c.text, c.tooltip)}@${c.col}`)).join(" | ")}`);
   }
-  if (rows.length > maxRows) out.push(`  ... ${rows.length - maxRows} more rows on show`);
+  if (rows.length > upTo) out.push(`  ... ${rows.length - upTo} more rows on show: sap_look {"id":"list"} shows them all`);
   return out;
 }
 
@@ -223,12 +235,14 @@ function treeTexts(n: { text: string; items: Record<string, string> }, headers: 
 /** The most nodes of a tree shown whole, closed folders included. */
 const WHOLE_TREE = 40;
 
-function controlLines(c: DiagControl, maxRows: number, compact = false): string[] {
+function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows = maxRows): string[] {
   const where = `${c.area ? `r${c.area.row}  ` : ""}`;
   const id = `${c.container ?? (c.dynpro ? "value-help" : "")} (shell ${c.id})`.trim();
   if (c.grid) {
     const g = c.grid;
-    const shown = g.rows.slice(0, maxRows);
+    // The grid as an action names it: its container, else its shell number.
+    const name = c.container || (c.dynpro ? "value-help" : `shell ${c.id}`);
+    const shown = g.rows.slice(0, shownOf(Math.max(g.rows.length, g.totalRows), maxRows, stubRows));
     // Compact: a column empty in every row on show is named by its id only, after the others, and left out of the rows.
     const empty = new Set(compact && shown.length ? g.columns.map((_, i) => i).filter((i) => shown.every((r) => !one(r.cells[i] ?? ""))) : []);
     const kept = g.columns.map((col, i) => ({ col, i })).filter(({ i }) => !empty.has(i));
@@ -241,8 +255,9 @@ function controlLines(c: DiagControl, maxRows: number, compact = false): string[
     // Rows read by range (sap_look with rows): which rows they are.
     if (first > 0) out.push(`  (rows ${first} to ${shown[shown.length - 1]?.index ?? first} of ${g.totalRows})`);
     else {
-      const rest = g.totalRows - Math.min(g.rows.length, maxRows);
-      if (rest > 0) out.push(`  ... ${rest} more rows${g.rows.length < g.totalRows ? ` (${g.rows.length} sent so far; the grid loads the others when scrolled)` : " (all sent; a higher maxRows shows them)"}`);
+      const rest = g.totalRows - shown.length;
+      const next = (shown.at(-1)?.index ?? -1) + 1;
+      if (rest > 0) out.push(`  ... ${rest} more rows${g.rows.length < g.totalRows ? ` (${g.rows.length} sent so far)` : ""}: ${lookCall(name, next, g.totalRows - 1)} reads them${rest > 200 ? " (200 at a time)" : ""}`);
     }
     return out;
   }
@@ -257,7 +272,7 @@ function controlLines(c: DiagControl, maxRows: number, compact = false): string[
     const out = [`${where}tree ${id}  ${shown.length} nodes on show${c.tree.headers.length ? `; columns: ${c.tree.headers.map(one).join(" | ")}` : ""}`];
     // SAP often sends the nodes of closed folders too (MMBE's stock levels): a small tree is shown whole, those
     // marked. A large one (the SAP menu) only as it is on show.
-    const budget = maxRows * 4;
+    const budget = stubRows * 4;
     const whole = c.tree.nodes.length <= Math.min(budget, WHOLE_TREE);
     const on = new Set(shown);
     for (const n of (whole ? c.tree.nodes : shown).slice(0, budget)) {
@@ -315,14 +330,14 @@ function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>):
     if (parts.length) blocks.push({ row: elements[0]?.row ?? 0, order: key.includes(" ") ? 4 : 0, lines: [`r${key}  ${parts.join("  ")}`] });
   }
   for (const t of w.tabstrips) blocks.push({ row: t.row, order: 1, lines: [tabLine(t)] });
-  for (const t of w.tables) blocks.push({ row: t.row, order: 2, lines: tableLines(t, o.maxRows, o.compact) });
+  for (const t of w.tables) blocks.push({ row: t.row, order: 2, lines: tableLines(t, o.maxRows, o.compact, o.stubRows) });
   for (const c of w.controls) {
-    const lines = controlLines(c, o.maxRows, o.compact);
+    const lines = controlLines(c, o.maxRows, o.compact, o.stubRows);
     if (lines.length) blocks.push({ row: c.area?.row ?? Number.MAX_SAFE_INTEGER, order: 3, lines });
   }
   blocks.sort((a, b) => a.row - b.row || a.order - b.order);
   for (const b of blocks) out.push(...b.lines);
-  if (w.list?.rows.length) out.push(...listLines(w.list, o.maxRows));
+  if (w.list?.rows.length) out.push(...listLines(w.list, o.maxRows, o.stubRows));
   if (w.focus) out.push(`cursor: r${w.focus.row} c${w.focus.col}${w.focus.name ? ` ${w.focus.name}` : ""}`);
   return out;
 }
@@ -341,7 +356,17 @@ function decoderNotes(s: DiagScreen): string[] {
 }
 
 export function diagView(s: DiagScreen, options: DiagViewOptions = {}): string {
-  const o: Required<DiagViewOptions> = { maxRows: options.maxRows ?? 50, chrome: options.chrome ?? true, compact: options.compact ?? false };
+  if (options.maxRows === undefined) {
+    // The classic views' cap: every row of a control up to ROW_CAP, while the view stays within VIEW_BUDGET.
+    const whole = render(s, { ...options, maxRows: ROW_CAP, stubRows: STUB_ROWS });
+    return whole.length <= VIEW_BUDGET ? whole : render(s, { ...options, maxRows: STUB_ROWS, stubRows: STUB_ROWS });
+  }
+  return render(s, options);
+}
+
+function render(s: DiagScreen, options: DiagViewOptions): string {
+  const maxRows = options.maxRows ?? ROW_CAP;
+  const o: Required<DiagViewOptions> = { maxRows, stubRows: options.stubRows ?? maxRows, chrome: options.chrome ?? true, compact: options.compact ?? false };
   const main = s.windows[0];
   const head = [`TRANSACTION ${s.session.tcode ?? ""}`, `PROGRAM ${main?.program ?? ""}`, `SCREEN ${main?.dynpro.replace(/^0+(?=\d)/, "") ?? ""}`, `SYSTEM ${s.session.system ?? ""}${s.session.client ? ` (${s.session.client})` : ""}`, ...(s.session.user ? [`USER ${s.session.user}`] : []), `MODE ${s.mode}`];
   const out = [head.join("  ")];

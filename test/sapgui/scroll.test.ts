@@ -89,7 +89,8 @@ describe("sapgui: scrolling", () => {
     expect(w.acts()).toEqual([{ do: "scroll", id: GRID, to: 60 }]);
     const view = await d.look({ compact: true });
     expect(view).toContain("  row 60: 1060 | OR");
-    expect(view).toContain("  ... 70 more rows (shown: 60 to 109; scroll for the others)");
+    // The rows the reader did not read: the exact calls that read them (SAP-58).
+    expect(view).toContain('  ... 70 more rows (shown: 60 to 109): sap_look {"id":"cntlGRID1/shell","rows":"0-59"} or sap_look {"id":"cntlGRID1/shell","rows":"110-119"} reads them');
     expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: "last" })).toBe(`scrolled ${GRID}: rows 100 to 119 of 120`);
     expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: "last" })).toBe(`${GRID} is already there: rows 100 to 119 of 120`);
   });

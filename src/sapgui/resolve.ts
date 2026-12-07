@@ -6,8 +6,9 @@
  * 4. a short id from the compact view: the end of a full id ("ctxtVBAK-AUART", "tblX/ctxtY[1,0]");
  * 5. a handle of the compact view (core/ids.ts): `cntlGRID1/shell`, `shellcont[1]/shell`;
  * 6. a field's id with another type in front ("ctxtRF05L-BELNR" for txtRF05L-BELNR): the field by its name;
- * 7. a selection criterion's name ("MS_MATNR", "ctxtMS_MATNR"): its "from" field (MS_MATNR-LOW);
+ * 7. a selection criterion's name ("MS_MATNR", "ctxtMS_MATNR"): its "from" field (MS_MATNR-LOW), never -HIGH;
  * 8. a criterion's field without the report's prefix ("WERKS-LOW" for MS_WERKS-LOW), when only one field has it.
+ * Rules 6 to 8 (ids written nearly right) name one control or none: never a label, a button, or one of several.
  * When several controls match by name, one the user can change wins, and a field wins over its label.
  * A handle that names several controls is not guessed: `resolveStrict` says which they are.
  */
@@ -47,24 +48,35 @@ export function resolve(screen: Screen, ident: string): Control | undefined {
   }
   let found = candidates(screen, screen.activeWindow ?? "wnd[0]").filter((c) => c.name === id);
   if (!found.length) found = candidates(screen).filter((c) => c.id.endsWith(`/${id}`));
+  if (found.length) {
+    const rank = (c: Control) => (c.changeable ? 0 : 2) + (c.type === "GuiLabel" ? 1 : 0);
+    return [...found].sort((a, b) => rank(a) - rank(b))[0];
+  }
+  // Ids written nearly right name one control or none: never a label, a button or a table's cell, never one of several.
+  const near = (hits: Control[]): Control | undefined => {
+    const own = hits.filter((c) => c.type !== "GuiLabel" && !/\[\d+,\d+\]$/.test(c.id));
+    return own.length === 1 && !NEVER_NEAR.has((own[0] as Control).type) ? own[0] : undefined;
+  };
+  const named = (name: string) => candidates(screen, screen.activeWindow ?? "wnd[0]").filter((c) => c.name === name);
   // A field's id with the wrong type in front ("ctxtRF05L-BELNR" for txtRF05L-BELNR, live FB02 2026-11-25): its name.
   const typed = /^(?:ctxt|txt|cmb|chk|rad|pwd)([A-Z0-9_%/][^/[\]]*)$/.exec(id);
-  if (!found.length && typed) {
-    const byName = resolve(screen, typed[1] as string);
-    // Never a label for a field, nor a table's first cell for its column.
-    if (byName && byName.type !== "GuiLabel" && !/\[\d+,\d+\]$/.test(byName.id)) return byName;
+  const name = typed ? (typed[1] as string) : id;
+  if (typed) {
+    const byName = near(named(name));
+    if (byName) return byName;
   }
-  // A selection criterion by its name ("MS_MATNR"): its "from" field, MS_MATNR-LOW (live, MMBE, 2026-11-25).
-  if (!found.length && !/-(LOW|HIGH)$/i.test(id)) return resolve(screen, `${id}-LOW`);
+  // A selection criterion by its name ("MS_MATNR", "ctxtMS_MATNR"): its "from" field, MS_MATNR-LOW, never -HIGH (live, MMBE, 2026-11-25).
+  if (!/-(LOW|HIGH)$/i.test(name) && !name.includes("[")) {
+    const from = near(named(`${name}-LOW`));
+    if (from) return from;
+  }
   // A criterion's field without the report's prefix ("WERKS-LOW" for MS_WERKS-LOW, live MM60): when only one has it.
-  if (!found.length && /^[A-Z0-9_]+-(LOW|HIGH)$/.test(id)) {
-    const near = candidates(screen, screen.activeWindow ?? "wnd[0]").filter((c) => c.name.endsWith(`_${id}`) && c.type !== "GuiLabel");
-    if (near.length === 1) return near[0];
-  }
-  if (!found.length) return undefined;
-  const rank = (c: Control) => (c.changeable ? 0 : 2) + (c.type === "GuiLabel" ? 1 : 0);
-  return [...found].sort((a, b) => rank(a) - rank(b))[0];
+  if (/^[A-Z0-9_]+-(LOW|HIGH)$/.test(name)) return near(candidates(screen, screen.activeWindow ?? "wnd[0]").filter((c) => c.name.endsWith(`_${name}`)));
+  return undefined;
 }
+
+/** Controls a nearly written id never means: a button may write, and pressing a field is not pressing it. */
+const NEVER_NEAR = new Set(["GuiButton", "GuiToggleButton", "GuiLabel"]);
 
 /**
  * The same, for actions: a handle that names several controls (two shells,
@@ -90,5 +102,7 @@ export function resolveStrict(screen: Screen, ident: string): { control: Control
     const generic = /(^|\/)(shell(\[\d+\])?|btn\[\d+\]|menu\[\d+\])$/.test(id);
     if (generic || (kinds.size === 1 && kinds.has("GuiShell"))) return { several: named.several };
   }
-  return found ? { control: found } : { none: true };
+  if (found) return { control: found };
+  // An id written nearly right that fits several controls: refused with them, never guessed among.
+  return "several" in named ? { several: named.several } : { none: true };
 }

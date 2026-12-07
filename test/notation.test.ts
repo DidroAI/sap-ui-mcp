@@ -58,6 +58,8 @@ describe("the session's notation, on every answer that shows such a number (P1)"
     // The answer says it already, or shows no such number: left as it is.
     expect(withNumbers(`${MB51}\nNUMBERS 1,234.56  (x)`, { sign: "," })).toBe(`${MB51}\nNUMBERS 1,234.56  (x)`);
     expect(withNumbers("TRANSACTION X\n  row 0: 4711", undefined)).toBe("TRANSACTION X\n  row 0: 4711");
+    // A scroll's answer that lists the rows it brought into view, over a screen with no change: its note stays first.
+    expect(withNumbers("scrolled GRID1: rows 30 to 49 of 52\nrows now in view:\n  row 30: 1.000\n\nNO CHANGE on VA05 (60 lines, exactly as in your last view).", { sign: "." }).split("\n")[0]).toBe("scrolled GRID1: rows 30 to 49 of 52");
   });
   test("the user's settings in SAP's codes", () => {
     expect(notationOfCodes("X", "2")).toEqual({ sign: ".", date: "MM/DD/YYYY" });

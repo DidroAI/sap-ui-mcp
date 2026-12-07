@@ -146,6 +146,7 @@ npx sap-ui-automation okcode /nVA03
 ```text
 okcode /nVA03
 
+This is the whole screen.
 TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102
 WINDOW wnd[0]  "Display Sales Order: Initial Screen"
 mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, Environment {menu[3]}, System {menu[4]}, Help {menu[5]}
@@ -168,7 +169,7 @@ npx sap-ui-automation act set ctxtVBAK-VBELN 12345
 ```text
 set ctxtVBAK-VBELN = "12345"
 
-CHANGED 1 of 22 lines on VA03 · "Display Sales Order: Initial Screen" (same screen; sap_look shows all of it):
+CHANGED 1 of 22 lines on VA03 · "Display Sales Order: Initial Screen" (same screen; every other line is unchanged):
 ~ ctxtVBAK-VBELN  field  Order = "12345"  (edit)
 screen: .sap-gui/screens/2-act.txt
 ```
@@ -183,6 +184,7 @@ npx sap-ui-automation act key 0
 ```text
 key 0
 
+This is the whole screen.
 TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001
 NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)
 WINDOW wnd[0]  "Display Standard Order 12345: Overview"
@@ -235,6 +237,7 @@ npx sap-ui-automation okcode /n
 ```text
 okcode /n
 
+This is the whole screen.
 TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101
 WINDOW wnd[0]  "SAP Easy Access"
 …
@@ -268,6 +271,7 @@ await sap.okcode("/nVA03");
 await sap.set("ctxtVBAK-VBELN", "12345");
 await sap.key(0);
 
+This is the whole screen.
 TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001
 NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)
 WINDOW wnd[0]  "Display Standard Order 12345: Overview"

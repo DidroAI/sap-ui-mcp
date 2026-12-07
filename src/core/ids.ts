@@ -80,53 +80,130 @@ export function resolveId(ids: Iterable<string>, ident: string): Resolved {
 const bareName = (segment: string): string => segment.replace(/^[a-z]+/, "").toLowerCase();
 
 /**
+ * The SAP name a requested segment means, in lower case: without a field's
+ * type prefix as scripting writes it (`ctxtRF05L-BELNR`, `txtX`, `chkX`,
+ * `radX`, `cmbX`, `pwdX`, `lblX`). An all-lower-case request keeps its
+ * letters (`likp-vbeln` is a name, not a prefix).
+ */
+const wantedName = (segment: string): string => segment.replace(/^(?:ctxt|txt|chk|rad|cmb|pwd|lbl)(?=[A-Z0-9_%/*])/, "").toLowerCase();
+
+/** The last segment of an id. */
+const lastOf = (id: string): string => id.slice(id.lastIndexOf("/") + 1);
+
+/** A label or a button: a nearly written id never means one (a label is not what is meant, a button may write). */
+const neverNear = (id: string): boolean => /^(lbl|btn)/.test(lastOf(id));
+
+/**
  * 4. An id that names nothing as written, and one control only when read
  *    the way models miswrite ids (measured on agent runs):
  *    - in another case (`likp-vbeln` for `ctxtLIKP-VBELN`): SAP names are upper case;
+ *    - with another type in front (`ctxtRF05L-BELNR` for `txtRF05L-BELNR`),
+ *      or none (`RF05L-BELNR`): the field by its name;
+ *    - a selection criterion by its name (`MS_MATNR`, `ctxtMS_MATNR`): its
+ *      "from" field, `MS_MATNR-LOW`, never `-HIGH`;
  *    - a table cell with the column counted wrong (`ctxtRV45A-MABNR[3,0]`
  *      where the screen has `ctxtRV45A-MABNR[1,0]`): the field's name and
  *      the row say which cell it is, the column index only where it stands
  *      in this layout of the table;
  *    - a table's own id with a cell's place (`tblX[1,0]`): the cell of that
  *      table at that column and row.
- *    Several candidates are never guessed among: the id then names nothing.
+ *    Never a label or a button: a button that fits makes the id name nothing
+ *    (pressing a field is not pressing a button). Several candidates are
+ *    never guessed among: they are returned, and the action is refused with them.
  */
 function nearly(all: string[], want: string): Resolved {
   const wnd = want.startsWith("wnd[") ? windowOf(want) : -1;
   const pool = wnd < 0 ? all : all.filter((id) => windowOf(id) === wnd);
-  const last = (id: string) => id.slice(id.lastIndexOf("/") + 1);
-  const tail = last(want);
+  const tail = lastOf(want);
+  /** One control: resolved; several: returned; none, or a button among them: undefined (the next rule). */
   const one = (hits: string[]): Resolved | undefined => {
     let h = [...new Set(hits)];
+    if (!h.length) return undefined;
     if (h.length > 1) {
       const top = Math.max(...h.map(windowOf));
       h = h.filter((id) => windowOf(id) === top);
     }
-    return h.length === 1 ? { id: h[0] as string } : undefined;
+    if (h.some(neverNear)) return undefined;
+    return h.length === 1 ? { id: h[0] as string } : { several: h };
   };
-  // Labels share their field's name (lblVBAK-VBELN): the field is meant.
-  const fields = pool.filter((id) => !/^lbl/.test(last(id)));
+  // Labels share their field's name (lblVBAK-VBELN): the field is meant. A button stays a candidate, so that it refuses.
+  // A control whose last segment is the one written was the handle's to name (a path that did not fit names none of them).
+  const fields = pool.filter((id) => !/^lbl/.test(lastOf(id)) && lastOf(id) !== tail);
   const low = tail.toLowerCase();
-  const sameName = one(fields.filter((id) => last(id).toLowerCase() === low || bareName(last(id)) === low));
+  const name = wantedName(tail);
+  const plain = !tail.includes("[");
+  const sameName = one(fields.filter((id) => lastOf(id).toLowerCase() === low || (plain && bareName(lastOf(id)) === name)));
   if (sameName) return sameName;
+  // A selection criterion by its name: its "from" field (-LOW). -HIGH is never chosen for it.
+  if (plain && name && !/-(low|high)$/.test(name)) {
+    const from = one(fields.filter((id) => bareName(lastOf(id)) === `${name}-low`));
+    if (from) return from;
+  }
   const cell = /^(.*)\[(\d+),(\d+)\]$/.exec(tail);
   if (cell) {
-    const [, name = "", col = "", row = ""] = cell;
-    if (/^tbl/.test(name)) {
-      const inTable = one(fields.filter((id) => id.includes(`/${name}/`) && last(id).endsWith(`[${col},${row}]`)));
+    const [, cellName = "", col = "", row = ""] = cell;
+    if (/^tbl/.test(cellName)) {
+      const inTable = one(fields.filter((id) => id.includes(`/${cellName}/`) && lastOf(id).endsWith(`[${col},${row}]`)));
       if (inTable) return inTable;
     }
-    const n = name.toLowerCase();
+    const n = cellName.toLowerCase();
     const sameRow = one(
       fields.filter((id) => {
-        const m = /^(.*)\[\d+,(\d+)\]$/.exec(last(id));
-        return !!m && m[2] === row && ((m[1] ?? "").toLowerCase() === n || bareName(m[1] ?? "") === n || bareName(m[1] ?? "") === bareName(name));
+        const m = /^(.*)\[\d+,(\d+)\]$/.exec(lastOf(id));
+        return !!m && m[2] === row && ((m[1] ?? "").toLowerCase() === n || bareName(m[1] ?? "") === n || bareName(m[1] ?? "") === wantedName(cellName));
       }),
     );
     if (sameRow) return sameRow;
   }
   return { none: true };
 }
+
+/**
+ * Did `wrote` name the control `full` only nearly (another type prefix, -LOW
+ * added, another case, a cell's column), not by its id, a handle or its SAP
+ * name? Then the guard judged `full`, the act is sent to `full`, and the
+ * answer says what was read ("set txtRF05L-BELNR (you wrote ctxtRF05L-BELNR)").
+ */
+export function nearMiss(full: string, wrote: string): boolean {
+  const w = lastOf(wrote.trim());
+  const f = lastOf(full);
+  return !!w && w !== f && w !== f.replace(/^[a-z]+/, "") && !names(full, wrote.trim());
+}
+
+/** Edits between two strings (Levenshtein), in any case. */
+export function distance(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= y.length; j++) cur[j] = Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (x[i - 1] === y[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[y.length] ?? 0;
+}
+
+/**
+ * The `n` ids of `ids` closest to `want` (by their last segment without its
+ * type prefix), as the compact view names them: for the refusal of an id
+ * that names nothing. Labels are left out (an action never means one).
+ */
+export function closestIds(ids: Iterable<string>, want: string, n = 3): string[] {
+  const all = [...new Set(ids)].filter((id) => !/^lbl/.test(lastOf(id)));
+  const shown = shortIds(all);
+  const w = wantedName(lastOf(want.trim()));
+  return all
+    .map((id) => {
+      const b = bareName(lastOf(id));
+      return { id: shown.get(id) ?? id, d: distance(b, w) / Math.max(b.length, w.length, 1) };
+    })
+    .sort((a, b) => a.d - b.d)
+    .slice(0, n)
+    .map((x) => x.id);
+}
+
+/** " (closest: a, b, c)" for a refusal, "" when there is none. */
+export const closestText = (close: string[]): string => (close.length ? ` (closest: ${close.join(", ")})` : "");
 
 /** The text of the error for a handle that names several controls. */
 export function severalText(ident: string, several: string[], shown: Map<string, string> = shortIds(several)): string {

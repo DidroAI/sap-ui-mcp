@@ -212,7 +212,8 @@ export function notationLine(n: Notation | undefined, brief = false): string {
 export function withNumbers(answer: string, n: Notation | undefined, brief = false): string {
   if (hasNumbersLine(answer) || !hasPointOrComma(answer)) return answer;
   const lines = answer.split("\n");
-  const at = lines.findIndex((l) => /^(TRANSACTION |FIORI\b|CHANGED )/.test(l));
+  // After the screen's head line; an action's answer keeps its own first line (its note) first.
+  const at = lines.findIndex((l) => /^(TRANSACTION |FIORI\b|CHANGED |NO CHANGE\b)/.test(l));
   lines.splice(at + 1, 0, notationLine(n, brief));
   return lines.join("\n");
 }

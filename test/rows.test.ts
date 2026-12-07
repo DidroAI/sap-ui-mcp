@@ -142,7 +142,10 @@ describe("onlyColumns on a table control (live 2026-11-20, VA03 items)", () => {
     expect(onlyColumns(page(), ["Item", "Description"]).rows[0]?.text).toBe("  row 0: Item=10; Description [col 4]=Jotachi SN4000; Description [col 67]=Bulk");
   });
   test("no column of the table: said, with the columns it has", () => {
-    expect(() => onlyColumns(page(), ["VBELN"])).toThrow("none of the columns VBELN is in this table: its columns are item=txtvbap-posnr");
+    // Every column, and a note with the columns it has (SAP-58: a read never fails on a column name).
+    const none = onlyColumns(page(), ["VBELN"]);
+    expect(none.said).toStartWith("no column VBELN in this table, so every column is here: its columns are item=txtVBAP-POSNR");
+    expect(none.rows).toEqual(page().rows);
   });
 });
 
@@ -206,8 +209,8 @@ describe("a column that is not there: the error lists the columns close to it (A
   const cols = ["MANDT=Client", "LAND1=Country", "LAENG=Length", "LAENG2=Length of postal code", "BREIT=Width", "LNPLZ=Postal code length", "WAERS=Currency"];
   const grid: Page = { head: `cntlG/shell  grid  3 rows; columns: ${cols.join(" | ")}`, frame: [], titles: [], kind: "grid", rows: [], total: 3 };
   test("only the columns whose id or title holds a word of the name", () => {
-    expect(() => onlyColumns(grid, ["length code"])).toThrow(
-      "none of the columns length code is in this grid: the columns close to it are LAENG=Length | LAENG2=Length of postal code | LNPLZ=Postal code length (3 of 7).",
+    expect(onlyColumns(grid, ["length code"]).said).toBe(
+      "no column length code in this grid, so every column is here: the columns close to it are LAENG=Length | LAENG2=Length of postal code | LNPLZ=Postal code length (3 of 7)",
     );
   });
   test("one of several names that is not there is said, with the columns close to it (VA05 live: NETWR is VBAP_NETWR)", () => {
@@ -216,7 +219,7 @@ describe("a column that is not there: the error lists the columns close to it (A
     );
   });
   test("no column close to it: all of them", () => {
-    expect(() => onlyColumns(grid, ["XYZ"])).toThrow(`its columns are ${cols.join(" | ")}.`);
+    expect(onlyColumns(grid, ["XYZ"]).said).toEndWith(`its columns are ${cols.join(" | ")}`);
   });
   test("linear time on adversarial long headers (CodeQL js/polynomial-redos)", () => {
     const n = 20_000;

@@ -4,6 +4,7 @@
  * the focused control, and the logon and logoff pages.
  */
 import type { Frame, Page } from "playwright-core";
+import { ROW_CAP } from "../core/compact.js";
 import { names, resolveId, severalText, shortIds } from "../core/ids.js";
 import { dateFormatOf } from "../core/notation.js";
 import { ActionError } from "../core/types.js";
@@ -15,7 +16,8 @@ import { buttonLine } from "./labels.js";
 import { type ClientPopup, extractClientPopups, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
 import { endedText, extractEnded, type WebGuiSession } from "./session.js";
 
-const MAX_GRID_ROWS = 50;
+/** The rows of a grid a view reads (those drawn, at most): the classic views' cap, core/compact.ts ROW_CAP. */
+const MAX_GRID_ROWS = ROW_CAP;
 const MAX_TREE_NODES = 300;
 /** How long a screen read may serve the step that follows it (assess, then act). */
 const FRESH_MS = 1500;
@@ -160,7 +162,8 @@ export async function focusOf(session: WebGuiSession, known?: FocusedControl | n
 const lineOf = (view: string, sid: string): string | undefined => view.split("\n").find((l) => l.startsWith(`${sid}  `));
 /** The id of a control line: everything before the first two spaces. */
 const idOf = (line: string): string => line.split("  ", 1)[0] ?? "";
-const idsOf = (view: string): string[] =>
+/** The ids of the controls a view lists. */
+export const viewIds = (view: string): string[] =>
   view
     .split("\n")
     .filter((l) => l.startsWith("wnd["))
@@ -189,7 +192,7 @@ export function scrollables(view: string): string[] {
  * field's SAP name, a menu entry).
  */
 export function resolveIn(view: string, ident: string): string {
-  const ids = idsOf(view);
+  const ids = viewIds(view);
   const r = resolveId(ids, ident);
   // "cntlGRID1/shell" on a screen without that grid named the one other "shell" (the menu tree of SAP Easy
   // Access, live 2026-11-23): a shell is named by its container, which must be in the id found.

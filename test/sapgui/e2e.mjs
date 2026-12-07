@@ -100,10 +100,10 @@ if (real) {
   check("tree expand shows the hidden node", r.text.includes("Hidden under a closed folder  {node 5}"));
   r = await act({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 2, col: "VBELN", how: "double" }, "VA05");
   check("grid double-click", r.text.includes("fake: DoubleClickCurrentCell 2,VBELN in"));
-  // The host reads 50 rows from the first visible one, moved back near the end: rows 2 to 51 of 52. The answer is the
-  // change from the view before (rows 0 to 49), so it shows rows 50 and 51, not row 30, which the agent has already.
+  // The host reads a grid of up to 120 rows whole: the 52 rows were in the view before the scroll too. The answer
+  // starts with the scroll's note (rows 30 to 49), not with the NUMBERS line.
   r = await act({ do: "scroll", id: "cntlGRID1/shell", to: 30 }, "VA05");
-  check("scroll a grid to a row", r.text.includes("rows 30 to 49 of 52") && r.text.includes("row 51:") && r.text.includes("shown: 2 to 51"), r.text.split("\n")[0]);
+  check("scroll a grid to a row", (r.text.split("\n")[0] ?? "").includes("rows 30 to 49 of 52"), r.text.split("\n")[0]);
   r = await act({ do: "grid", id: "cntlGRID1/shell", row: 99, col: "VBELN" }, "VA05");
   check("a row the grid does not have is named as missing", r.error && r.text.includes("the grid has 52 rows"), r.text.split("\n")[0]);
   r = await act({ do: "combo", id: "cmbVBAK-LIFSK" });

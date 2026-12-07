@@ -96,4 +96,25 @@ describe("sapgui ids: a field's id with the wrong type in front (FB02, live 2026
     // Never a label for a field.
     expect(resolveStrict(fb02, "txtONLY")).toEqual({ none: true });
   });
+  test("never a button, never one of several: two fields of that name are refused with both (SAP-56)", () => {
+    const more: Screen = {
+      ...fb02,
+      windows: [
+        {
+          id: "wnd[0]",
+          title: "Synthetic",
+          controls: [
+            ...(fb02.windows[0]?.controls ?? []),
+            { id: "wnd[0]/usr/subB:ZPROG:0100/txtRF05L-BUKRS", type: "GuiTextField", name: "RF05L-BUKRS", text: "", changeable: true },
+            { id: "wnd[0]/usr/btnBT_SAVE", type: "GuiButton", name: "BT_SAVE", text: "Save", changeable: true },
+            { id: "wnd[0]/usr/ctxtONLY_HIGH-HIGH", type: "GuiCTextField", name: "ONLY_HIGH-HIGH", text: "", changeable: true },
+          ],
+        },
+      ],
+    };
+    expect(resolveStrict(more, "ctxtBT_SAVE")).toEqual({ none: true });
+    expect(resolveStrict(more, "cmbRF05L-BUKRS")).toEqual({ several: ["wnd[0]/usr/ctxtRF05L-BUKRS", "wnd[0]/usr/subB:ZPROG:0100/txtRF05L-BUKRS"] });
+    // -HIGH is never taken for a criterion's name.
+    expect(resolveStrict(more, "ONLY_HIGH")).toEqual({ none: true });
+  });
 });

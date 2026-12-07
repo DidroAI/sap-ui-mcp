@@ -17,14 +17,15 @@ import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
 import { type BatchStep, idOn, isLook, lostAnswer, MAX_BATCH, parseBatch, popupPart, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
+import { cellReadBack, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
 import { Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
 import { ActionError, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
-import { type ViewMode, Views } from "./core/views.js";
+import { type ViewMode, Views, WHOLE_SCREEN } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, refusedOn } from "./ledger.js";
@@ -57,7 +58,7 @@ export function writeRule(policy: Policy): string {
  */
 function instructions(policy: Policy, systems = false, logon?: string): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI and Fiori in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
-Start with sap_look, or directly with sap_act okcode /n<transaction> when the task names it. Each sap_act answer is the new screen: act again from it. Read the status bar after each call: SAP reports errors there.
+Start with sap_look, or directly with sap_act okcode /n<transaction> when the task names it. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks (more table rows or columns, a menu, an id not listed). Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
 Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
@@ -138,7 +139,7 @@ const STATUS_HINT: Record<string, string> = {
  */
 export function statusTop(shown: string, view: string): string | undefined {
   const m = /^(?:wnd\[0\]\/)?sbar {2}status {2}([EWA]): (.*)$/m.exec(view);
-  if (!m || shown.split("\n").slice(0, 2).some((l) => l.endsWith(m[0]))) return undefined;
+  if (!m || shown.split("\n").filter((l, i) => i > 0 || l !== WHOLE_SCREEN).slice(0, 2).some((l) => l.endsWith(m[0]))) return undefined;
   return `STATUS ${m[1]}: ${m[2]}  (${STATUS_HINT[m[1] as string]})`;
 }
 
@@ -315,18 +316,12 @@ export function systemLine(x: ExtensionSystem, i: number): string {
 /** The actions kept per session for a draft test (sap_record {"op":"code"} with no recording on). */
 const MAX_HISTORY = 200;
 
-/** "120-180" or "120": the first and last row, counted from 0. */
-export function parseRows(rows: string): { from: number; to: number } {
-  const m = /^\s*(\d+)\s*(?:(?:-|to|\.\.)\s*(\d+))?\s*$/.exec(rows);
-  if (!m) throw new ActionError('"rows" is a range counted from 0, such as "120-180".');
-  const from = Number(m[1]);
-  const to = m[2] === undefined ? from : Number(m[2]);
-  if (to < from) throw new ActionError(`"rows" ends before it starts: ${rows}.`);
-  if (to - from >= MAX_ROWS) throw new ActionError(`"rows" may span ${MAX_ROWS} rows at most; ask for ${from}-${from + MAX_ROWS - 1}, then go on from there.`);
-  return { from, to };
+/** "120-180" or "120": the first and last row, counted from 0 (core/reads.ts readRange: tolerant, with a note). */
+export function parseRows(rows: string): { from: number; to: number; note?: string } {
+  return readRange(rows);
 }
 /** The most rows one sap_look reads by scrolling. */
-const MAX_ROWS = 200;
+const MAX_ROWS = MAX_READ_ROWS;
 /** The rows read when "cols" comes without "rows": from the first row on. */
 const COLS_ONLY_ROWS = { from: 0, to: 49 };
 
@@ -667,7 +662,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_look",
     {
       title: "Look at the SAP screen",
-      description: `Use to inspect the current SAP screen, find control IDs or read more of a grid, menu or tree.`,
+      description: `Use to see the SAP screen before the first action, then only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full).`,
       inputSchema: {
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
@@ -687,15 +682,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined): Promise<CallToolResult> {
     const { driver, info } = await attach(ref);
-    if (rows !== undefined && !id) throw new ActionError('"rows" needs "id": the grid, table, tree or list to read.');
-    if (cols !== undefined && !id) throw new ActionError('"cols" needs "id": the grid or table control whose columns to keep.');
-    if (id) {
-      // Columns without rows: the rows from the first one on (a page of them; the answer says where it ends).
-      const range = rows !== undefined ? parseRows(rows) : cols !== undefined ? COLS_ONLY_ROWS : undefined;
-      const options: LookOptions = { compact: !full, id, ...(range ? { rows: range } : {}), ...(cols !== undefined ? { cols: cols.split(",") } : {}) };
-      // One control is not the screen: what the agent holds of the screen stays as it is.
-      const part = await driver.look(options);
-      return text(await said(driver, info.id, part, part));
+    if (id?.trim() || rows !== undefined || cols !== undefined) {
+      const r = await part(driver, info.id, { ...(id !== undefined ? { id } : {}), ...(rows !== undefined ? { rows } : {}), ...(cols !== undefined ? { cols } : {}), ...(full ? { full } : {}) });
+      if (r.screen === undefined) return text(r.text);
+      // No table to read here: the screen, with what to send.
+      return text(await said(driver, info.id, r.screen, `${r.text}\n\n${views.present(info.id, r.screen, true)}`));
     }
     // What the last sap_act answer ended on, if nothing came between: asked once.
     const acted = actShown.get(info.id);
@@ -712,6 +703,43 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // Asked for the changes ("diff"): those, also right after an action (live 2026-11-23: the whole 8 KB view came back).
     if (acted !== undefined && acted === fingerprint(view)) return text(await said(driver, info.id, view, diff ? views.present(info.id, view, false) : `${UNCHANGED}\n${views.present(info.id, view, true)}`));
     return text(await said(driver, info.id, view, views.present(info.id, view, !diff)));
+  }
+
+  /**
+   * A read of one control, as sap_look with "id", "rows", "cols" answers it, and a read step of sap_act too.
+   * Tolerant (core/reads.ts): quotes trimmed, a long range cut with a note, "rows" or "cols" without an id read
+   * the only table of the screen. With no id and not one table, `screen` is the compact view to show with
+   * `text`, the hint. What the agent holds of the screen stays as it is: one control is not the screen.
+   */
+  async function part(driver: Driver, session: string, a: ReadArgs): Promise<{ text: string; screen?: string }> {
+    const notes: string[] = [];
+    let id = a.id?.trim();
+    if (!id) {
+      if (a.full) {
+        const whole = await driver.look({ compact: false });
+        return { text: await said(driver, session, whole, whole) };
+      }
+      const v = await driver.look({ compact: true });
+      const all = rowControls(v);
+      const what = a.rows !== undefined ? `"rows"` : `"cols"`;
+      if (all.length !== 1)
+        return {
+          text: all.length
+            ? `${what} needs "id": this screen has ${all.length} controls with rows (${all.map((c) => c.id).join(", ")}). Send it again with "id", e.g. ${JSON.stringify({ id: all[0]?.id, ...(a.rows !== undefined ? { rows: a.rows } : {}), ...(a.cols !== undefined ? { cols: a.cols } : {}) })}. The screen:`
+            : `${what} reads a grid, table, tree or list, and this screen has none. The screen:`,
+          screen: v,
+        };
+      id = all[0]?.id as string;
+      notes.push(`(no "id" sent: ${id} is the only control with rows on this screen)`);
+    }
+    // Columns without rows: the rows from the first one on (a page of them; the answer says where it ends).
+    const asked = a.rows !== undefined ? readRange(a.rows) : undefined;
+    if (asked?.note) notes.push(asked.note);
+    const range = asked ?? (a.cols !== undefined ? COLS_ONLY_ROWS : undefined);
+    const cols = a.cols !== undefined ? readCols(a.cols) : undefined;
+    const options: LookOptions = { compact: !a.full, id, ...(range ? { rows: { from: range.from, to: range.to } } : {}), ...(cols?.length ? { cols } : {}) };
+    const got = await driver.look(options);
+    return { text: await said(driver, session, got, notes.length ? `${notes.join("\n")}\n${got}` : got) };
   }
 
   /** The screen as it is, whole, after `head`: the answer to "actions":[] and to {"do":"look"} in sap_act. */
@@ -903,6 +931,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
   }
 
+  /** The note of an act on an id written nearly right says what it was read as: "set txtX (you wrote ctxtX)". */
+  const youWrote = (note: string, acted: unknown, wrote: unknown): string => {
+    if (wrote === undefined || acted === wrote) return note;
+    const nl = note.indexOf("\n");
+    const line = ` (you wrote ${String(wrote)})`;
+    return nl < 0 ? `${note}${line}` : `${note.slice(0, nl)}${line}${note.slice(nl)}`;
+  };
+
   /**
    * Acts, once the screen is read again without waiting and is still the view the action was judged on (`judged`, the
    * compact view; batch.ts `sinceJudged`): the recorder's read before it waits for SAP, and SAP may move on in that time.
@@ -915,7 +951,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
@@ -927,7 +963,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return actAsJudged(d, action, judged);
     };
     const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
-    const done = shortNote(note);
+    const done = youWrote(shortNote(note), action.id, wrote);
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
@@ -949,11 +985,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     const v = await d.look({ compact: true });
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
-    const shown = withStatus(views.present(session, v, whole), v);
+    const shown = withStatus(views.acted(session, v, whole), v);
     const top = statusTop(shown, v);
     entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));
-    return withData(text(await said(d, session, v, `${n}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
+    // What the agent would look for next: the rows a scroll brought into view, the table cell a set wrote (core/reads.ts).
+    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : "";
+    const more = add ? (add.includes("\n") ? `\n${add}` : ` (${add})`) : "";
+    return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
 
   /** Sessions that had a write refused: the next refusal is one line (core/guard.ts `decide`). */
@@ -1070,11 +1109,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (stale) return withTurn(fail(`Not run: ${stale}.\n\n${views.present(info.id, now, true)}`), turn);
       }
       if (verdict.run) {
-        const label = labelOn(views.last(info.id), action.id);
-        const r = await perform(driver, action, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon).catch((e: unknown) =>
+        // An id written nearly right: the act goes to the control the guard judged (asJudged).
+        const acting = asJudged(action, assessment);
+        const label = labelOn(views.last(info.id), acting.id);
+        const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id).catch((e: unknown) =>
           e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail((e as Error).message) : failedOn(at, e),
         );
-        if (!r.isError) tell(info, action, "ran", label);
+        if (!r.isError) tell(info, acting, "ran", label);
         return withTurn(r, turn);
       }
       tell(info, action, "refused");
@@ -1141,6 +1182,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (!steps.length) return current(ref, total ? "No action to run: this is the screen." : 'No actions sent ("actions" is empty): this is the screen.');
     // What can be refused without a screen is refused before anything runs.
     for (const [i, s] of steps.entries()) {
+      // A read step is no action: nothing to refuse, and it never reaches the guard.
+      if (s.read) continue;
       const no =
         commandFieldRefusal(s.action) ??
         listRefusal(policy, s.action) ??
@@ -1165,13 +1208,49 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       /** The screen the agent saw when it sent the batch. */
       let start: ParsedScreen | undefined;
       let view: string | undefined;
+      /**
+       * A stop after an action that read steps come between: they run (a read changes nothing), and the batch
+       * ends before the next action, as it would have right after the action.
+       */
+      let held: typeof end;
+      /** Rows a scroll brought into view, and a table cell read back after a set: added to the step's line once the answer's screen is known. */
+      const extras: { line: number; add: (shown: string) => string }[] = [];
       for (const [i, s] of steps.entries()) {
         const n = s.n;
-        const last = i === steps.length - 1;
         const what = `action ${n} (${actionText(s.action)})`;
         // The client cancelled the call (the user pressed Esc): the actions after the one running end here.
         if (call?.signal.aborted) {
           end = { why: "cancelled", text: `the client cancelled the call before ${what}`, error: false, next: n };
+          break;
+        }
+        if (s.read) {
+          // A read: what sap_look with these arguments answers, on the screen after the step before it. Never judged:
+          // it acts on nothing, and the verdicts of the actions around it are their own.
+          const asked = `sap_look ${JSON.stringify(s.read)}`;
+          try {
+            const { driver: d, info } = await attach(id ?? at);
+            driver ??= d;
+            id ??= info.id;
+            const r = await part(d, info.id, s.read);
+            // No id and not one table: the hint ends "The screen:", and the screen is the answer's, at its end.
+            const got = r.screen === undefined ? r.text : r.text.replace(/ The screen:$/, " The screen, or what changed on it, is at the end of this answer.");
+            lines.push(`--- ${n}. ${asked}\n${got}\n---`);
+            ran = n;
+          } catch (e) {
+            const why = withLogon((e as Error).message);
+            lines.push(`${n}. ${asked} could not read: ${why}`);
+            // The actions after it were written for what it would have shown: they do not run, nor the reads before them.
+            if (steps.slice(i + 1).some((x) => !x.read)) {
+              // A stop held from the action before it stays the reason: the read most often fails because of it.
+              const failed = `step ${n} (${asked}) could not read: ${why}`;
+              end = held ? { ...held, text: `${held.text}; ${failed}` } : { why: "read", text: failed, error: false, next: n + 1 };
+              break;
+            }
+          }
+          continue;
+        }
+        if (held) {
+          end = held;
           break;
         }
         let j: Awaited<ReturnType<typeof judge>>;
@@ -1220,11 +1299,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           break;
         }
         let recorded: Awaited<ReturnType<typeof runWithHistory>>;
-        const label = labelOn(view ?? views.last(j.info.id), s.action.id);
+        // An id written nearly right: the act goes to the control the guard judged (asJudged).
+        const acting = asJudged(s.action, j.assessment);
+        const label = labelOn(view ?? views.last(j.info.id), acting.id);
         try {
           const d = driver;
           const judged = before.text;
-          recorded = await runWithHistory(d.info.id, s.action, () => recorder.act(d, s.action, j.assessment.risk, () => actAsJudged(d, s.action, judged)));
+          recorded = await runWithHistory(d.info.id, acting, () => recorder.act(d, acting, j.assessment.risk, () => actAsJudged(d, acting, judged)));
         } catch (e) {
           if (e instanceof NotRun) {
             end = { why: e.why, text: `${what} did not run: ${e.message}`, error: false, next: n };
@@ -1236,11 +1317,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           break;
         }
         ran = n;
-        tell(j.info, s.action, "ran", label);
+        tell(j.info, acting, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${shortNote(recorded.note)}${s.note ? ` ${s.note}` : ""}`);
-        codes.push(codeOf(s.action));
+        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : ""}`);
+        codes.push(codeOf(acting));
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);
         const landed = info && sessionRefusal(policy, info);
@@ -1253,20 +1334,28 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         view = await settled(driver);
         recorded.entry.outcome = screenOf(view);
         const after = parseScreen(view);
-        const stop = stopAfter(s.action, before, after, s.expect);
-        const next = steps[i + 1];
-        if (stop && !last) {
+        const stop = stopAfter(acting, before, after, s.expect);
+        // The next action, past any read steps: reads do not count as what follows (they act on nothing).
+        const next = steps.slice(i + 1).find((x) => !x.read);
+        const readsNext = !!steps[i + 1]?.read;
+        const seenView = view;
+        if (acting.do === "scroll") extras.push({ line: lines.length - 1, add: (shown) => scrollAddition(shortNote(recorded.note), seenView, shown) });
+        else if (acting.do === "set") extras.push({ line: lines.length - 1, add: (shown) => cellReadBack(acting, seenView, shown) });
+        if (stop && next) {
           // Another screen the agent expected (Enter on an initial screen, Back, a popup answered): the next action shows where it means to be.
-          if ((stop.why === "screen" || stop.why === "popup") && next && (await goesOnAfter(driver, id, next, view, stop.why === "popup"))) {
+          if ((stop.why === "screen" || stop.why === "popup") && (await goesOnAfter(driver, id, next, view, stop.why === "popup"))) {
             lines[lines.length - 1] += ` (${stop.text})`;
+          } else if (readsNext && stop.why !== "busy" && stop.why !== "lost") {
+            // The reads right after it still run, on the screen as it is now (a read of an id that is not on it fails as sap_look would).
+            held = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: next.n };
           } else {
             end = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: n + 1 };
             break;
           }
         }
         // Nothing follows the last action: only what it said it expects is worth a line.
-        if (stop?.why === "expect") note = `Action ${n}: ${stop.text}.`;
-        if (s.show && !last) lines.push(`--- the screen after action ${n}\n${views.present(id, view, whole)}\n---`);
+        if (stop?.why === "expect" && !next) note = `Action ${n}: ${stop.text}.`;
+        if (s.show && next) lines.push(`--- the screen after action ${n}\n${views.present(id, view, whole)}\n---`);
         before = after;
       }
       // All ran: the actions run (a look is none), and the Enters left out after an okcode.
@@ -1274,7 +1363,6 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const head = end
         ? `Ran ${ran} of ${total} actions. Stopped: ${end.text.replace(/[.\s]+$/, "")}.${rest(end.next)}`
         : `Ran ${steps.length} action${steps.length === 1 ? "" : "s"}${skipped ? `; ${skipped} Enter skipped` : ""}.`;
-      const body = [head, ...(note ? [note] : []), ...lines, ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
       const stopped = end ? { why: end.why, text: end.text } : undefined;
       let screen = "";
       let seen: string | undefined;
@@ -1283,13 +1371,18 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           const v = view ?? (await settled(driver));
           seen = v;
           actShown.set(id, fingerprint(v));
-          const shown = withStatus(views.present(id, v, whole), v);
+          const shown = withStatus(views.acted(id, v, whole), v);
           const top = statusTop(shown, v);
           screen = `${top ? `\n${top}` : ""}\n\n${shown}`;
+          for (const x of extras) {
+            const add = x.add(shown);
+            if (add && lines[x.line] !== undefined) lines[x.line] += add.includes("\n") ? `\n${add}` : ` (${add})`;
+          }
         } catch (e) {
           screen = `\n\n(the screen could not be read: ${(e as Error).message.split("\n")[0]})`;
         }
       }
+      const body = [head, ...(note ? [note] : []), ...lines, ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
       const out = data((): ActOutput => ({ ran, total, ...(stopped ? { stopped } : {}), ...(seen !== undefined ? screenOf(seen) : { screen: {} }) }));
       const all = driver && id && seen !== undefined ? await said(driver, id, seen, `${body}${screen}`) : `${body}${screen}`;
       return withTurn(withData(end?.error ? fail(all) : text(all), out), turn);
@@ -1300,13 +1393,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_act",
     {
       title: "Act on the SAP screen",
-      description: `Use to enter values, choose controls, press keys or open a transaction in the current or a second SAP session. Returns the resulting screen. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
+      description: `Use to enter values, choose controls, press keys or open a transaction in the current or a second SAP session. Returns the resulting screen or what changed: act on the answer; do not call sap_look. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
       // Loose: "action":{...}, the older shape of one action, still works (clients and recordings that send it), and so do "timing" and other keys an action passes on.
       inputSchema: z
         .object({
           ...actionFields,
           do: actionFields.do.optional(),
-          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal or an unexpected screen, popup or SAP status.`),
+          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal or an unexpected screen, popup or SAP status. A step {"do":"look","id":...,"rows":...} reads as sap_look.`),
           newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon. Send on its own or with session, e.g. VA03."),
           session,
           full: z.boolean().optional().describe("Return the full screen. In a diff, ~ means changed, + added, - removed and = unchanged."),
@@ -1340,6 +1433,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const { expect: e, app: _app, do: d, ...rest } = flat;
       if (d === undefined || isLook({ do: d })) {
         flat = rest;
+        // {"do":"look","id":...} beside "actions": a read after them (only its read fields; anything else is still refused).
+        const read = d !== undefined && Object.keys(rest).every((k) => ["id", "rows", "cols"].includes(k)) ? readArgsOf(rest) : undefined;
+        if (read && Array.isArray(actions)) {
+          actions = [...(actions as unknown[]), { do: "look", ...read }];
+          flat = {};
+        }
         const last = Array.isArray(actions) ? actions.at(-1) : undefined;
         if (e !== undefined && last && typeof last === "object" && !Array.isArray(last) && (last as Record<string, unknown>).expect === undefined)
           actions = [...(actions as unknown[]).slice(0, -1), { ...(last as Record<string, unknown>), expect: e }];
@@ -1350,8 +1449,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (actions !== undefined && (one || action !== undefined)) return fail('Send one action ("do" and its fields) or "actions", not both.');
     if (one && action !== undefined) return fail('Send the action\'s fields ("do", "id", ...) at the top level, not also inside "action".');
     if (actions !== undefined) return withAnyData(await runBatch(ref, actions, full === true, call), actions);
-    // {"do":"look"}: not an action; the screen.
-    if (isLook(one ? flat : action)) return withAnyData(await current(ref, "look is not an action: this is the screen."));
+    // {"do":"look"}: not an action; the screen. With "id", "rows", "cols" or "full": what sap_look with them answers.
+    if (isLook(one ? flat : action)) {
+      // "full" is a key of the call, not of the action: with a look it asks for the full view.
+      const read = readArgsOf(one ? { ...flat, ...(full === true ? { full } : {}) } : action);
+      if (read) return withAnyData(await serial(ref, "sap_look", (at) => look(at, read.full, undefined, read.id, read.rows, read.cols)));
+      return withAnyData(await current(ref, "look is not an action: this is the screen."));
+    }
     // Nothing at all (sent beside another sap_act in the same turn, live 2026-11-25): the screen, as for "actions": [].
     if (!one && action === undefined) return withAnyData(await current(ref, "No action sent: this is the screen."));
     return withAnyData(await run(ref, one ? flat : action, full === true));

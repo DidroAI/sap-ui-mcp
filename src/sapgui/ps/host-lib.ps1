@@ -548,7 +548,8 @@ function Walk($o, $list) {
 function Op-Screen($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
-  $script:maxGridRows = 50
+  # The classic views' row cap (core/compact.ts ROW_CAP): a grid of up to 120 rows is read whole.
+  $script:maxGridRows = 120
   $script:maxTreeNodes = 300
   if ($req.ContainsKey('gridRows')) { $script:maxGridRows = [int]$req['gridRows'] }
   if ($req.ContainsKey('treeNodes')) { $script:maxTreeNodes = [int]$req['treeNodes'] }

@@ -102,11 +102,11 @@ describe("after a cell reached with Tab, the fixed columns of the table stay in 
   test("cost center by Tab, then G/L account, D/C and amount of the next row; a column that moved is refused", async () => {
     const f = fakeDriver(s, ENTRIES);
     await f.d.act({ do: "set", id: "ACGL_ITEM-KOSTL[0]", value: "1000" });
-    expect(sent(f)).toEqual(["click", "vk", "vk", "vk", "vk", "type"]);
+    expect(sent(f)).toEqual(["click", "vk", "caret", "vk", "vk", "vk", "type"]);
     await f.d.act({ do: "set", id: "ACGL_ITEM-HKONT[1]", value: "113100" });
     await f.d.act({ do: "set", id: "TABLE", row: 1, col: "D/C", value: "H" });
     await f.d.act({ do: "set", id: "ACGL_ITEM-WRBTR[1]", value: "125,40" });
-    expect(sent(f).slice(6)).toEqual(["set", "combo", "set"]);
+    expect(sent(f).slice(7)).toEqual(["set", "combo", "set"]);
     // Assignment is right of the fixed columns: SAP GUI moved it, so where it is is not known until SAP's next screen.
     await expect(f.d.act({ do: "set", id: "ACGL_ITEM-ZUONR[1]", value: "A" })).rejects.toThrow("scrolled the table TABLE sideways");
   });
