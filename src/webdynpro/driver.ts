@@ -190,10 +190,10 @@ function rememberPlace(frame: Frame, page: WdaPage | undefined, action: Action):
  * control finds it first (an ActionError when the id names none or several) and gives its whole stable id, or its
  * place id, as `resolved`: the server acts with that id, on the control judged.
  */
-export async function webdynproAssessInFrame(frame: Frame, action: Action): Promise<Assessment> {
+export async function webdynproAssessInFrame(frame: Frame, action: Action, options: { unreadFloor?: boolean } = {}): Promise<Assessment> {
   const { facts: f, page } = await wdaRead(frame);
   if (f?.logon) throw new ActionError(LOGON_REFUSAL);
-  const ctx = { language: f?.language, app: f?.app, title: f?.title };
+  const ctx = { language: f?.language, app: f?.app, title: f?.title, ...(options.unreadFloor ? { unreadFloor: true } : {}) };
   if (action.do === "key") {
     const f = await within<{ ids?: unknown; press?: unknown } | undefined>(
       Promise.resolve().then(() => frame.evaluate(focusChain)),

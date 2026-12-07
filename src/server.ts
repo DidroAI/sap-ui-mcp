@@ -192,7 +192,7 @@ const actionFields = {
   node: z.string().optional().describe("Tree node key."),
   button: z.string().optional().describe("Toolbar button ID; Web Dynpro: a menu entry's text."),
   to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row, next, prev, first, last, left or right. An ABAP editor scrolls to its line number from 1."),
-  app: z.string().optional().describe("open: a Fiori intent such as #SalesOrder-manage, or a Web Dynpro app such as /SCMTMS/FRE_ORDER."),
+  app: z.string().optional().describe("open: a Fiori intent (#SalesOrder-manage) or a Web Dynpro app (/SCMTMS/FRE_ORDER)."),
   timeout: z.number().optional().describe("Action timeout in seconds (default 180)."),
 };
 /**

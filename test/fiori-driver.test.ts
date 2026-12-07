@@ -530,9 +530,10 @@ describe("fiori driver: a Web Dynpro app in the launchpad", () => {
   };
   const drive = (focused: boolean) => new FioriDriver(tab(focused), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
   test("its frame is not taken for SAP GUI for HTML: with the focus in it, every key but Tab and Shift+Tab is judged commit", async () => {
+    // The Web Dynpro driver judges it; its screen is not read here (the fake frame answers as Web GUI), so blind.
     const enter = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
     expect(enter.risk).toBe("commit");
-    expect(enter.reason).toContain("a frame this server does not read");
+    expect(enter.reason).toBe("key Enter: the focus is on no control this server reads, so what it does is unknown");
     for (const key of ["Escape", "ArrowDown", "Space"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "commit"]);
     expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");

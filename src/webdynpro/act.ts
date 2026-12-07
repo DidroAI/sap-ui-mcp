@@ -156,6 +156,11 @@ export async function wdaActOn(frame: Frame, page: WdaPage, action: Action): Pro
       if (c.kind !== "field") break;
       const m = await markPart(frame, t, "input");
       if (m.readOnly || c.states.includes("read-only")) throw new ActionError(`${what} is read-only: it cannot be typed into.`);
+      // Nothing is typed into a password field: its value would reach the ledger and the agent's history.
+      const password = await marked(frame)
+        .evaluate((e) => e instanceof HTMLInputElement && e.type === "password")
+        .catch(() => false);
+      if (password) throw new ActionError(`${id} is a password field: this server never types a password. Type it yourself.`);
       const raw = action.value == null ? "" : String(action.value);
       const lines = await marked(frame)
         .evaluate((e) => e.tagName === "TEXTAREA")

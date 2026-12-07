@@ -402,6 +402,21 @@ describe("Web Dynpro guard: keys", () => {
         expect([k, focus, a.risk, decide(off, normalizeAction({ do: "key", key: k }), a).run]).toEqual([k, focus, "commit", false]);
       }
   });
+  test("in a launchpad frame (unreadFloor), a key whose control the reader does not see is refused but Tab and Shift+Tab; one it sees is its rules'", () => {
+    const floor = (k: unknown, focus: string[] = [], page: WdaPage | undefined = ovp) => assessWda(normalizeAction({ do: "key", key: k }), page, { ...EN, focus, unreadFloor: true });
+    for (const page of [ovp, undefined])
+      for (const focus of [[], ["WD-nothing"]])
+        for (const k of ["Escape", 12, "F4", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Home", "End", "Enter", "Space", "Delete"]) {
+          const a = floor(k, focus, page);
+          expect([k, a.risk, decide(off, normalizeAction({ do: "key", key: k }), a).run]).toEqual([k, "commit", false]);
+        }
+    for (const k of ["Tab", "Shift+Tab"]) expect([k, floor(k).risk, floor(k, [], undefined).risk]).toEqual([k, "read", "read"]);
+    // The reader sees the control: its rules as in a tab of its own.
+    for (const k of ["ArrowDown", "PageDown", "F4"]) expect([k, floor(k, [order.dom]).risk]).toEqual([k, "read"]);
+    expect(floor("Escape", [order.dom]).risk).toBe("navigate");
+    expect(floor("Ctrl+F").risk).toBe("navigate");
+    expect(floor("Ctrl+C").risk).toBe("commit");
+  });
   test("hotkeys as Playwright presses them", () => {
     expect(["Ctrl+E", "CTRL_SHIFT_F5", "Strg+e", "F8", "Shift+F3", "Alt+F4", "Enter", "e", "Shift+E", "Ctrl+Foo"].map((k) => hotkeyPress(k))).toEqual([
       "Control+e",

@@ -507,7 +507,7 @@ export class FioriDriver implements Driver {
 
   /**
    * Does this action belong to a Web Dynpro frame? An action on a control does when the frame's view has its id; a
-   * key, when the focus is in the frame (a frame that cannot say counts as focused). The same answer for the judge
+   * key but Back, when the focus is in the frame (a frame that cannot say counts as focused). The same answer for the judge
    * and the act: both ask here first.
    */
   private async toWebdynpro(action: Action, wd: Frame[]): Promise<Frame | undefined> {
@@ -516,7 +516,8 @@ export class FioriDriver implements Driver {
       for (const f of wd) if (await webdynproHas(f, action.id)) return f;
       return undefined;
     }
-    if (action.do === "key") for (const f of wd) if (await focusIn([f])) return f;
+    // Back is no key into the frame: it is the launchpad's back button, as with the focus in a frame not read.
+    if (action.do === "key" && keyOf(action)?.name !== "back") for (const f of wd) if (await focusIn([f])) return f;
     return undefined;
   }
 
@@ -566,9 +567,10 @@ export class FioriDriver implements Driver {
       return assessAction(action, undefined);
     }
     const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
-    // An id of a Web Dynpro app's view, or a key with the focus in its frame: judged by the Web Dynpro rules.
+    // An id of a Web Dynpro app's view, or a key with the focus in its frame: judged by the Web Dynpro rules. A key its
+    // reader does not place on a control it read is judged as in a frame this server does not read (`unreadFloor`).
     const wdf = await this.toWebdynpro(action, wd);
-    if (wdf) return webdynproAssessInFrame(wdf, action);
+    if (wdf) return webdynproAssessInFrame(wdf, action, { unreadFloor: true });
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) return webguiAssessInFrame(frame, action);
     // A key the surface does not have fails here, before the guard judges it.

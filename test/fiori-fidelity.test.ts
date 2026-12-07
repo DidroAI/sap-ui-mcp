@@ -189,13 +189,20 @@ describe("a Web Dynpro app in the launchpad: one honest line, and keys into it a
     expect(lines.filter((l) => l.startsWith("FRAME"))).toHaveLength(1);
     expect(ui5Look({ compact: false })).toContain("FRAME Web Dynpro app Z_WDA_DEMO");
   });
-  test("Enter, Space, Delete and Backspace with the focus in such a frame are refused under writes off; Tab is not", () => {
-    for (const key of ["Enter", "Space", "Delete", "Backspace"]) {
+  test("with the focus in such a frame every key but Tab and Shift+Tab is refused under writes off", () => {
+    // Live 2026-12-06 (a freight order in the launchpad): Enter and F8 reached SAP, Escape fires a dialog's Close, the
+    // arrows choose in a dropdown or a radio group with a round trip.
+    for (const key of ["Enter", "Space", "Delete", "Backspace", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "Home", "End", "F4", 0, 12]) {
       const a = assessAction({ do: "key", key }, undefined, { unreadFocus: true });
       expect([key, a.risk]).toEqual([key, "commit"]);
       expect(a.reason).toContain("a frame this server does not read");
     }
+    // Keys the Fiori surface does not have (F8, Alt combinations) and Control+Enter are commits anyway.
+    for (const key of ["F8", "Alt+C", "Control+Enter"]) expect([key, assessAction({ do: "key", key }, undefined, { unreadFocus: true }).risk]).toEqual([key, "commit"]);
     expect(assessAction({ do: "key", key: "Tab" }, undefined, { unreadFocus: true }).risk).toBe("read");
+    expect(assessAction({ do: "key", key: "Shift+Tab" }, undefined, { unreadFocus: true }).risk).toBe("read");
+    // Back is the launchpad's, not a key into the frame.
+    expect(assessAction({ do: "key", key: "Back" }, undefined, { unreadFocus: true }).risk).toBe("navigate");
     expect(assessAction({ do: "key", key: "Enter" }, undefined, {}).risk).toBe("navigate");
   });
   test("focusIn: the frame whose iframe has the focus; one that cannot say counts as focused", async () => {
@@ -255,16 +262,31 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
       const a = await drive(true).assess(action);
       expect([key, a.risk, decide(off, action, a).run]).toEqual([key, "commit", false]);
     }
-    for (const [key, risk] of [["Escape", "navigate"], [12, "navigate"], ["F4", "read"], ["PageDown", "read"], ["Tab", "read"], ["Shift+Tab", "read"], ["ArrowDown", "read"], ["ArrowUp", "read"], ["ArrowLeft", "read"], ["ArrowRight", "read"]] as const) {
+    // The focus on no control the reader has: as in a frame this server does not read, only Tab and Shift+Tab run
+    // (live 2026-12-06: Escape fires a dialog's Close, the arrows choose in a dropdown with a round trip).
+    for (const key of ["Escape", 12, "F4", "PageDown", "Home", "End", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) {
       const action = normalizeAction({ do: "key", key });
       const a = await drive(true).assess(action);
-      expect([key, a.risk, decide(off, action, a).run]).toEqual([key, risk, true]);
+      expect([key, a.risk, decide(off, action, a).run]).toEqual([key, "commit", false]);
     }
-    // The focus on Approve in the frame: Enter presses it.
+    for (const key of ["Tab", "Shift+Tab"]) {
+      const action = normalizeAction({ do: "key", key });
+      const a = await drive(true).assess(action);
+      expect([key, a.risk, decide(off, action, a).run]).toEqual([key, "read", true]);
+    }
+    // Back is the launchpad's back button, not a key into the frame: judged by the launchpad, never handed to the frame.
+    const back = await drive(true).assess(normalizeAction({ do: "key", key: "Back" }));
+    expect([back.risk, decide(off, normalizeAction({ do: "key", key: "Back" }), back).run]).toEqual(["navigate", true]);
+    // The focus on Approve in the frame: Enter presses it; the other keys are the Web Dynpro reader's to rate.
     focusOn = ["WD01-inner", "WD01"];
     try {
       const a = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
       expect(a).toEqual({ risk: "commit", reason: 'key Enter presses button "Approve": text says it writes' });
+      for (const [key, risk] of [["Escape", "navigate"], [12, "navigate"], ["F4", "read"], ["PageDown", "read"], ["Tab", "read"], ["Shift+Tab", "read"], ["ArrowDown", "read"], ["ArrowUp", "read"], ["ArrowLeft", "read"], ["ArrowRight", "read"]] as const) {
+        const action = normalizeAction({ do: "key", key });
+        const b = await drive(true).assess(action);
+        expect([key, b.risk, decide(off, action, b).run]).toEqual([key, risk, true]);
+      }
     } finally {
       focusOn = [];
     }
@@ -294,8 +316,8 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
 describe("the driver: a key goes to the first Web GUI frame wherever the focus is (SAP-10)", () => {
   // Web GUI focuses its own frame before it presses a key (WebGuiSession.pressKey; test/fiori-key-frame-chrome.test.ts
   // shows it in Chromium), so the key is judged and pressed in the same frame: the first Web GUI frame, whether the
-  // focus was in a Web Dynpro frame beside it or in another Web GUI frame. Each fake frame names itself when Web GUI
-  // reads or acts on it.
+  // focus was in another Web GUI frame or in none. A Web Dynpro frame with the focus is the Web Dynpro driver's. Each
+  // fake frame names itself when it is read or acted on.
   const tab = (focused: string | undefined) => {
     const frame = (url: string, kind: string, name: string) => ({
       isDetached: () => false,
@@ -335,7 +357,17 @@ describe("the driver: a key goes to the first Web GUI frame wherever the focus i
     return { id: "T1", title: "Home", url: page.url(), page } as never;
   };
   const drive = (focused: string | undefined) => new FioriDriver(tab(focused), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
-  for (const focused of ["WDA", "B", "A", undefined]) {
+  test("focus in the Web Dynpro frame: the key is the Web Dynpro driver's, judged and pressed there alike", async () => {
+    for (const key of ["Enter", "F8", "Escape"]) {
+      const k = normalizeAction({ do: "key", key });
+      // The frame's screen cannot be read here (the fake answers as Web GUI): judged blind, so a commit, never in frame A.
+      const a = await drive("WDA").assess(k);
+      expect([key, a.risk, a.reason]).toEqual([key, "commit", key === "F8" ? "key F8 has no button on this screen, so what it does is unknown" : `key ${key}: the focus is on no control this server reads, so what it does is unknown`]);
+      // The fake frame names itself when the key is pressed in it.
+      await expect(drive("WDA").act(k)).rejects.toThrow("used frame WDA");
+    }
+  });
+  for (const focused of ["B", "A", undefined]) {
     test(`focus in ${focused ?? "no frame"}: judged and pressed in frame A alike`, async () => {
       for (const key of ["Enter", "F8", "Escape"]) {
         const k = normalizeAction({ do: "key", key });

@@ -90,7 +90,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       expect(await p.evaluate(readSigns)).toEqual({ webgui: false, webdynpro: true, ui5: false, ushell: false });
       const found = await listed("/ztest/order");
       expect(found).toHaveLength(1);
-      expect(found[0]).toMatchObject({ surface: "webdynpro", system: "ZTS", client: "100", transaction: "/ZTEST/ORDER", title: "Display Test Order 4711", where: "Chrome tab 'Display Test Order 4711'" });
+      expect(found[0]).toMatchObject({ surface: "webdynpro", system: "ZTS", client: "100", transaction: "/ZTEST/ORDER", title: "Display Test Order 4711", where: "browser tab 'Display Test Order 4711'" });
       const d = await surface.open(found[0]!);
       expect(await d.valid?.()).toBe(true);
       expect(await d.refresh()).toMatchObject({ transaction: "/ZTEST/ORDER", title: "Display Test Order 4711" });

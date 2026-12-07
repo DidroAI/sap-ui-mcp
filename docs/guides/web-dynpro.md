@@ -37,7 +37,8 @@ under an alias). It is found in the same Chrome as Web GUI and Fiori: see
 A Web Dynpro app opened from the launchpad (`#Shell-startWDA`, or a tile)
 stays part of the Fiori session: its screen is read below a
 `WEBDYNPRO FRAME` line of the launchpad's view, and its ids and keys are
-judged by the Web Dynpro rules below.
+judged by the Web Dynpro rules below. A key there whose control those rules
+cannot see (the focus on none they read) may write, but Tab and Shift+Tab.
 
 ## The view
 

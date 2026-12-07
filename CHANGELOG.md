@@ -24,9 +24,12 @@ change the tools or the view format.
   writes; FPM's own search, help and export functions, value helps,
   Cancel and No are not. A Web Dynpro app inside the launchpad is read and
   judged by the same rules, and the transaction lists check its
-  application too. Recording, replay, the SDK (`sap.open(app)`) and the
+  application too; a key there whose control its reader does not see (the
+  focus on none it reads) is refused under writes off, but Tab, Shift+Tab
+  and Back. Recording, replay, the SDK (`sap.open(app)`) and the
   `sap-ts` export cover it; see [Web Dynpro](docs/guides/web-dynpro.md).
-- `doctor`: the Chrome block is headed `Chrome: Web GUI, Fiori, Web Dynpro`
+  Tabs of Edge and other Chromium browsers are classified the same way.
+- `doctor`: the browser block is headed `Browser: Web GUI, Fiori, Web Dynpro`
   and names the Web Dynpro tabs it finds.
 
 ### Changed

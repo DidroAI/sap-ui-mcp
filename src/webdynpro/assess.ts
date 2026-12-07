@@ -40,6 +40,12 @@ export interface WdaJudgeContext extends WdaContext {
    * Unknown (undefined) counts as one, when the focus is not on a read control's own element.
    */
   focusPress?: boolean | undefined;
+  /**
+   * A frame the Fiori driver hands in (a Web Dynpro app in the launchpad): a key the reader does not place on a
+   * control it read (no button bound to it, the focus on none, the screen not read) is judged as the launchpad judges
+   * a key in a frame it does not read: all but Tab and Shift+Tab commit.
+   */
+  unreadFloor?: boolean | undefined;
 }
 
 /** Actions of other surfaces: they do not run here (the act says what does), so nothing is sent. */
@@ -156,6 +162,8 @@ function assessKey(action: Action, page: WdaPage | undefined, ctx: WdaJudgeConte
   }
   if (!k) return unknown(`key ${name} has no button on this screen`);
   const at = focused(page, ctx.focus);
+  if (ctx.unreadFloor && !at && k.name !== "tab" && k.name !== "shift+tab")
+    return unknown(`key ${k.press}: the focus is on no control this server reads`);
   if (at && MOVES.has(k.name) && (at.c.kind === "table" || at.c.kind === "tree") && isValueHelp(at.win) && initialScreenNotForDisplay(page as WdaPage, ctx))
     return { risk: "commit", reason: `key ${k.press} in the value help's list of an initial screen that is not for display: it may pick a row, which may open the object for editing` };
   switch (k.name) {

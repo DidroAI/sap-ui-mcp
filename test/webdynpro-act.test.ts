@@ -160,6 +160,13 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await posts()).toEqual({ posts: ev.length, answered: ev.length });
     });
 
+    test("set: a password field is refused, nothing typed (its value would reach the ledger and history)", async () => {
+      await page.evaluate(() => ((document.getElementById("WD1A") as HTMLInputElement).type = "password"));
+      await expect(act({ do: "set", id: "fgl2_10184029.1", value: "Hunter2!" })).rejects.toThrow("fgl2_10184029.1 is a password field: this server never types a password. Type it yourself.");
+      expect(await page.locator("#WD1A").inputValue()).toBe("");
+      expect((await events()).some((e) => e.type === "change")).toBe(false);
+    });
+
     test("f4: F4 in the field the id names", async () => {
       expect(await act({ do: "f4", id: "fgl2_10184029.1" })).toBe('f4 on "Carrier"; idle');
       expect((await events()).find((e) => e.type === "F4")?.dom).toBe("WD1A");
