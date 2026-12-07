@@ -430,7 +430,8 @@ variable name to display. Changing values, jumps, breakpoints and scripts
 are refused. A stop is the agent's only while it stays where the agent's
 step left it and the server saw it within 60 seconds; otherwise it is yours.
 With `SAP_WRITE=off` a non-exclusive debugger (the classic one, or no
-"(Exclusive)" in its title) is only read, and `/h` is refused. After F8
+"(Exclusive)" in its title) is only read (no step, tab or scroll), and
+`/h` is refused. After F8
 runs to the end, the idle debugger window stays open until the debugged
 session leaves its transaction (`/n`).
 

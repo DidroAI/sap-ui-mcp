@@ -330,8 +330,9 @@ describe("ABAP Debugger: stepping", () => {
 
   test("Exit (Application continues running): the debugger closes, the answer points at the debugged session", async () => {
     const { dbg, main } = await stoppedByAgent(async () => ({ done: true }), () => ENDED);
-    const e = await dbg.act({ do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" }).catch((x: unknown) => x);
-    expect((e as Error).message).toStartWith("Exit (Application continues running): the debugger closed and the program runs on");
+    // A normal answer, not an error: Exit is how the agent is told to end.
+    const said = await dbg.act({ do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" });
+    expect(said).toStartWith("Exit (Application continues running): the debugger closed and the program runs on");
     expect(main.acts().at(-1)).toEqual({ do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" });
   });
 
@@ -640,9 +641,14 @@ describe("ABAP Debugger review (2): a non-exclusive debugger is only read with w
         expect(off.run ? "" : off.refused).toContain("The user steps it");
         expect(decide(ON, action, a).run).toBe(true);
       }
-    // Reading stays: tabs, scroll, a name typed.
-    for (const action of [{ do: "select", id: `${TABS}/tabpMAIN_TAB_BP` }, { do: "scroll", id: EDITOR, to: "next" }, { do: "set", id: `${VARS}/txtDYNP_VARS-WA_QUICK_VAR_LINE_1-VARNAME[1,0]`, value: "VBAK-VBELN" }] as Action[])
-      expect(decide(OFF, action, judge(shared(), action, true)).run).toBe(true);
+    // A tab and scrolling are roundtrips too: refused with writes off, run with writes on.
+    for (const action of [{ do: "select", id: `${TABS}/tabpMAIN_TAB_BP` }, { do: "scroll", id: EDITOR, to: "next" }] as Action[]) {
+      expect(decide(OFF, action, judge(shared(), action, true)).run).toBe(false);
+      expect(decide(ON, action, judge(shared(), action, true)).run).toBe(true);
+    }
+    // Typing a name stays in SAP GUI (Enter, which sends it, is refused above).
+    const name = { do: "set", id: `${VARS}/txtDYNP_VARS-WA_QUICK_VAR_LINE_1-VARNAME[1,0]`, value: "VBAK-VBELN" } as Action;
+    expect(decide(OFF, name, judge(shared(), name, true)).run).toBe(true);
   });
 
   test("exclusive: the agent's own steps, Exit and Enter run with writes off and on", () => {

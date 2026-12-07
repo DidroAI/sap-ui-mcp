@@ -112,15 +112,12 @@ describe("classic ABAP Debugger: the allowlist", () => {
     }
   });
 
-  test("a field name, the buttons that move the source, scroll: they only display", () => {
-    for (const action of [
-      { do: "set", id: "wnd[0]/usr/txtABDBG-VNAME2", value: "VBAP-POSNR" },
-      { do: "press", id: "wnd[0]/usr/btnB_POSI" },
-      { do: "press", id: "wnd[0]/usr/btnPLUSBUTTON" },
-      { do: "scroll", to: "next" },
-    ] as Action[]) {
+  test("a field name is typed in SAP GUI only; the buttons that move the source and scroll go to SAP: judged a write (never exclusive)", () => {
+    expect(judged({ do: "set", id: "wnd[0]/usr/txtABDBG-VNAME2", value: "VBAP-POSNR" }).risk).toBe("read");
+    for (const action of [{ do: "press", id: "wnd[0]/usr/btnB_POSI" }, { do: "press", id: "wnd[0]/usr/btnPLUSBUTTON" }, { do: "scroll", to: "next" }] as Action[]) {
       const a = judged(action);
-      expect([action, a.risk]).toEqual([action, "read"]);
+      expect([action, a.risk]).toEqual([action, "commit"]);
+      expect(a.refusal).toBeDefined();
     }
     // A value shown, not typed into: Enter is not refused for typed input (only as a roundtrip that may commit).
     expect(judged({ do: "key", key: 0 }, classic("131", { value: { text: "0000005000", modified: false } })).refusal).toBeDefined();

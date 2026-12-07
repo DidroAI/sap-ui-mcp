@@ -87,7 +87,7 @@ export function debuggerRefusal(what: string, classic = false): string {
 
 /** Why a non-exclusive debugger is only read with writes off; the end of a refusal and of a stop's text. */
 export const NOT_EXCLUSIVE =
-  'This ABAP Debugger is not exclusive (classic, or no "(Exclusive)" in its title): each step there may commit the program\'s database work, and writes are off, so the agent only reads it (sap_look). The user steps it in their SAP window.';
+  'This ABAP Debugger is not exclusive (classic, or no "(Exclusive)" in its title): each step, tab or scroll there may commit the program\'s database work, and writes are off, so the agent only reads it (sap_look). The user steps it in their SAP window.';
 
 /** Whether a debugger runs exclusive: the new one with "(Exclusive)" in its title. The classic one never is. */
 export function isExclusive(screen: Pick<Screen, "program" | "windows">): boolean {
@@ -233,8 +233,9 @@ function setField(screen: Screen, action: Action, target: Control | undefined): 
  * The guard's judgement of an action in the ABAP Debugger's own screen; throws ActionError for one outside the
  * allowlist. `own`: the server sent the step that stopped here (it judged that step), so moving it on is that step.
  * `expired`: the stop was the agent's, but the server has not seen it for OWN_MS (index.ts).
- * In a debugger that is not exclusive a roundtrip of the program (a step, Exit, Enter) may commit its database
- * work: judged a write, refused with writes off whoever's the stop is.
+ * In a debugger that is not exclusive every roundtrip (a step, Exit, Enter, a tab, scrolling, a view button) may
+ * commit the program's database work: judged a write, refused with writes off whoever's the stop is. Only what
+ * stays in SAP GUI (the cursor, typing a name) is a read there.
  */
 export function assessDebugger(screen: Screen, action: Action, target: Control | undefined, own: boolean, expired = false): Assessment {
   const classic = isClassicDebugger(screen);
@@ -275,6 +276,8 @@ export function assessDebugger(screen: Screen, action: Action, target: Control |
   }
   switch (action.do) {
     case "scroll":
+      // Scrolling, a tab and a view button go to SAP (a roundtrip of the debugger): in a non-exclusive one, a write.
+      if (!exclusive) return shared("Scrolling");
       return { risk: "read", reason: "scroll in the ABAP Debugger" };
     case "focus":
       return { risk: "read", reason: "cursor in the ABAP Debugger" };
@@ -282,10 +285,11 @@ export function assessDebugger(screen: Screen, action: Action, target: Control |
     case "press":
     case "click":
       // The classic debugger's buttons that only move what is shown (source rows, field rows, back to the statement).
-      if (target?.type === "GuiButton" && classic && CLASSIC_VIEW.test(target.id)) return { risk: "read", reason: `button "${(target.tip || target.text || target.id).trim()}" of the classic ABAP Debugger` };
+      if (target?.type === "GuiButton" && classic && CLASSIC_VIEW.test(target.id)) return exclusive ? { risk: "read", reason: `button "${(target.tip || target.text || target.id).trim()}" of the classic ABAP Debugger` } : shared(`The button ${target.id}`);
       // Tabs by id only: the Script tab and any tab not known are refused.
       if (target?.type === "GuiTab") {
         if (classic || !READ_TABS.test(target.id)) throw refuse(/TAB_SCRIPT$/i.test(target.id) ? "The Script tab" : `Tab "${(target.text || target.id).trim()}"`);
+        if (!exclusive) return shared(`The tab "${(target.text || target.id).trim()}"`);
         return { risk: "read", reason: `tab "${target.text ?? target.id}" of the ABAP Debugger` };
       }
       throw refuse(target ? `${target.type === "GuiMenu" ? "Menu entry" : target.type === "GuiButton" ? "Button" : target.type} "${(target.text || target.tip || target.id).trim()}"` : `"${action.do}"`);

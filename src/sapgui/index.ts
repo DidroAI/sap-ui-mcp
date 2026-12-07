@@ -444,7 +444,7 @@ class SapguiDriver implements Driver {
       this.debug.own.delete(this.sid);
       const back = debugged ? ` Session "${PREFIX}${debugged}" answers again: read it with sap_look.` : " Call sap_sessions.";
       // The debugger's window is gone with Exit; after the last step it stays, idle, until the transaction ends.
-      if (move === "exit") throw new ActionError(`${moveName(move)}: the debugger closed and the program runs on without it.${debugged ? ` Session "${PREFIX}${debugged}" is yours again once it is done: read it with sap_look.` : " Call sap_sessions."}`);
+      if (move === "exit") return `${moveName(move)}: the debugger closed and the program runs on without it.${debugged ? ` Session "${PREFIX}${debugged}" is yours again once it is done: read it with sap_look.` : " Call sap_sessions."}`;
       this.debug.idle.set(this.sid, debugged ?? "");
       return `${moveName(move)}: the program ran to the end of its step.${back} This debugger window stays open, idle, until that session leaves its transaction (/n).`;
     }
