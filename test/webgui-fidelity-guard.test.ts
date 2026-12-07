@@ -110,10 +110,12 @@ describe("table control: button cells are new control lines, rated like other bu
       ...body,
       MBAR,
     );
-  const cells = [`${TB}/btnOPTION[1,0]  button  Option`, `${TB}/btnPUSH[3,0]  button  Multiple selection`, `${TB}/btnDEL[4,0]  button  Delete`, `${TB}/btnSTATE[4,1]  button  Status`];
+  const cells = [`${TB}/btnPUSH[3,0]  button  Multiple selection`, `${TB}/btnDEL[4,0]  button  Delete`, `${TB}/btnSTATE[4,1]  button  Status`];
   // The same names on buttons of the screen's body.
-  const twins = ["wnd[0]/usr/btnZOPT  button  Option", "wnd[0]/usr/btnZMORE  button  Multiple selection", "wnd[0]/usr/btnZDEL  button  Delete", "wnd[0]/usr/btnZSTAT  button  Status"];
-  const after = frame([...cells, ...twins]);
+  const twins = ["wnd[0]/usr/btnZMORE  button  Multiple selection", "wnd[0]/usr/btnZDEL  button  Delete", "wnd[0]/usr/btnZSTAT  button  Status"];
+  // Icon buttons with no name of their own, marked with their column's title (page.ts). Before, they had no line.
+  const icons = ["Option", "Status", "Details", "Display", "More"].map((col, r) => `${TB}/btnICON${r}[0,${r}]  button  (icon only; column "${col}")`);
+  const after = frame([...cells, ...icons, ...twins]);
   const before = frame(twins);
   test("each button cell is rated as a body button of the same name", () => {
     cells.forEach((l, i) => {
@@ -126,6 +128,15 @@ describe("table control: button cells are new control lines, rated like other bu
     const del = normalizeAction({ do: "press", id: `${TB}/btnDEL[4,0]` });
     expect(decide(OFF, del, assessAction(del, after, MENUS, EN)).run).toBe(false);
     expect(decide(OFF, del, assessAction(del, before, MENUS, EN)).run).toBe(false);
+  });
+  test("an icon button named only by its column stays refused with writing off, whatever the column says", () => {
+    icons.forEach((l) => {
+      const press = normalizeAction({ do: "press", id: l.split("  ")[0] ?? "" });
+      const was = assessAction(press, before, MENUS, EN);
+      const is = assessAction(press, after, MENUS, EN);
+      expect({ l, was: was.risk, run: decide(OFF, press, was).run }).toEqual({ l, was: "commit", run: false });
+      expect({ l, is: is.risk, run: decide(OFF, press, is).run }).toEqual({ l, is: "commit", run: false });
+    });
   });
   test("the rest of the screen keeps its verdicts", () => {
     sameVerdicts(before, after, [{ do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }, { do: "set", id: `${TB}/ctxtZS-LOW[2,0]`, value: "1" }, { do: "key", key: "F8" }, { do: "press", id: "btnZDEL" }], [0, 4]);

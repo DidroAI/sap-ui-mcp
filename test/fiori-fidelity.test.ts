@@ -59,16 +59,23 @@ describe("a header item whose ariaLabelledBy is a string property", () => {
 
 describe("compact size: tokenizers, the shell bar, app component prefixes", () => {
   test("a tokenizer has no line of its own; its tokens keep theirs, the full view keeps it", () => {
+    // As real tokenizers print: a tooltip and a tokenDelete handler (main printed `Tokenizer #__tokenizer0 tooltip="Selected"`).
+    const real = { tooltip: "Selected", handlers: { tokenDelete: ["onDel"] } };
     const multi = new FakeControl({ type: "sap.m.MultiInput", id: "app--Plant", isA: ["sap.m.InputBase", "sap.m.MultiInput"], props: { value: "" } });
-    const tok = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer0", isA: ["sap.m.Tokenizer"], parent: multi, methods: { getTokens: () => [] } });
-    const lone = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer1", isA: ["sap.m.Tokenizer"], props: { tooltip: "Selected" }, methods: { getTokens: () => [] } });
+    const tok = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer0", isA: ["sap.m.Tokenizer"], parent: multi, ...real, methods: { getTokens: () => [] } });
+    const lone = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer1", isA: ["sap.m.Tokenizer"], ...real, methods: { getTokens: () => [] } });
     const multi2 = new FakeControl({ type: "sap.m.MultiInput", id: "app--Org", isA: ["sap.m.InputBase", "sap.m.MultiInput"], props: { value: "" } });
     const token = new FakeControl({ type: "sap.m.Token", id: "__token1", props: { text: "1710" } });
-    const tok2 = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer2", isA: ["sap.m.Tokenizer"], parent: multi2, methods: { getTokens: () => [token] } });
+    const tok2 = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer2", isA: ["sap.m.Tokenizer"], parent: multi2, ...real, methods: { getTokens: () => [token] } });
     token.spec.parent = tok2;
-    installPage([multi, tok, lone, multi2, tok2, token]);
+    // A tokenizer of its own with tokens: it keeps its line.
+    const token3 = new FakeControl({ type: "sap.m.Token", id: "__token3", props: { text: "2000" } });
+    const tok3 = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer3", isA: ["sap.m.Tokenizer"], ...real, methods: { getTokens: () => [token3] } });
+    token3.spec.parent = tok3;
+    installPage([multi, tok, lone, multi2, tok2, token, tok3, token3]);
     const view = ui5Look({ compact: true });
-    expect(view).not.toContain("Tokenizer");
+    for (const id of ["__tokenizer0", "__tokenizer1", "__tokenizer2"]) expect(view).not.toContain(`Tokenizer #${id}`);
+    expect(view).toContain("Tokenizer #__tokenizer3");
     expect(view).toContain('Token #__token1 "1710"');
     expect(ui5Look({ compact: false })).toContain("sap.m.Tokenizer id=__tokenizer0");
   });

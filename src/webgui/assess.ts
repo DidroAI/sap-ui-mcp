@@ -203,6 +203,8 @@ const commit = (reason: string): Assessment => ({ risk: "commit", reason });
 const NAVIGATE: Assessment = { risk: "navigate", reason: "" };
 const READ: Assessment = { risk: "read", reason: "" };
 const navigate = (reason: string): Assessment => ({ risk: "navigate", reason });
+/** The name page.ts gives a table-cell icon button that has none of its own: `(icon only; column "Status")`. */
+const ICON_CELL = /^\(icon only; column "/;
 const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
 /** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule. */
 const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
@@ -600,6 +602,8 @@ const keyNameOf = (n: number): string | undefined => {
 /** A button, an open menu row, or a link or button of an HTML viewer: what pressing it may do. */
 function assessFunction(what: string, text: string, control: ViewControl | undefined, scene: Scene, ctx: AssessContext): Assessment {
   const named = `${what} ${quote(text)}`;
+  // An icon button of a table cell with no name of its own (page.ts): its column's title does not say what it does.
+  if (ICON_CELL.test(text)) return notSafe(named);
   const key = control ? buttonKey(control.id) : undefined;
   // The Save button of the system toolbar, whatever the language.
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} is Save`);

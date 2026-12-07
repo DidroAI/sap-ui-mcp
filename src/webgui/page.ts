@@ -190,7 +190,7 @@ export function extractLook(limits: {
     const forId = /^\{1:'((?:[^'\\]|\\.)*)'/.exec(
       el.getAttribute("data-ls") ?? "",
     )?.[1];
-    const t = norm((el as HTMLElement).innerText);
+    const t = shownText(el);
     if (!t || !visible(el)) continue;
     const own = info(el).sid;
     if (/\/lbl[^/]+$/.test(own) && !labelNamed.has(own)) labelNamed.set(own, t);
@@ -205,16 +205,17 @@ export function extractLook(limits: {
     labelFor.set(k, labelFor.has(k) ? `${labelFor.get(k)} ${t}` : t);
     if (!labelEl.has(k)) labelEl.set(k, el);
   }
-  // Radio buttons and checkboxes: a field with no label of its own to the right of one is named by its text
+  // Radio buttons: a field with no label of its own to the right of one is named by its text
   // (SM30: "( ) Variant [______]", whose field's tooltip is "extended table maintenance: Name of a selection variant").
-  const selectors = Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiRadioButton'\"],[data-ls*=\"Type:'GuiCheckBox'\"]"))
+  // A checkbox's text names the box, not a field after it ("[ ] Test run" then "Posting date").
+  const selectors = Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiRadioButton'\"]"))
     .filter((x) => x.tagName !== "INPUT" && !/\[\d+,\d+\]$/.test(info(x).sid) && visible(x))
     .map((x) => {
       const xls = x.getAttribute("data-ls") ?? "";
       return { r: x.getBoundingClientRect(), text: prop(xls, 4) || norm((x as HTMLElement).innerText) || prop(xls, 5) };
     })
     .filter((x) => x.text);
-  /** The text of the radio button or checkbox right before a field on its row, if one is there. */
+  /** The text of the radio button right before a field on its row, if one is there. */
   const besideName = (el: Element) => {
     const f = el.getBoundingClientRect();
     let best: { gap: number; text: string } | undefined;
@@ -520,14 +521,18 @@ export function extractLook(limits: {
         // The Menu and System buttons of the toolbar have no scripting id (the menu bar line stands for them).
         if (sid.endsWith("/") || /\/\[\d+\]$/.test(sid)) break;
         // A button in a cell of a table control (SE16N's Option and More, FB50's Status): on the screen only when
-        // its column is, and named, when it shows an icon only, by the icon's tooltip, else by its column's title.
+        // its column is, and named, when it shows an icon only, by the icon's tooltip. With no name of its own it
+        // is marked with its column's title: the title says what the column holds, not what the button does,
+        // so the guard judges such a button as unknown (assess.ts, ICON_CELL).
         const tblB = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid) ? el.closest("[data-ls*=\"Type:'GuiTableControl'\"]") : null;
         if (tblB && !inView(el, tblB.getBoundingClientRect())) break;
         let t = norm(h.innerText) || prop(ls, 4) || prop(ls, 0);
         if (!t && !tip && tblB) {
           const c = el.closest("td[lsmatrixcolindex]")?.getAttribute("lsmatrixcolindex");
           const th = c ? Array.from(tblB.querySelectorAll("th[lsmatrixcolindex]")).find((x) => x.getAttribute("lsmatrixcolindex") === c) : undefined;
-          t = norm(el.querySelector("img[title]")?.getAttribute("title")) || headTitle(th);
+          t = norm(el.querySelector("img[title]")?.getAttribute("title"));
+          const col = headTitle(th);
+          if (!t && col) t = `(icon only; column "${col}")`;
         }
         if (!t && !tip) break;
         // "Back" with tooltip "Back (F3)": one name, with its key.

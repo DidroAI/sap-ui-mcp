@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { parseView } from "../src/webgui/assess.js";
-import { webguiLookInFrame, webguiSessionOf } from "../src/webgui/index.js";
+import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../src/webgui/index.js";
 import { view } from "../src/webgui/reader.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
@@ -82,9 +82,23 @@ ${row(`<span ct="R_standards" class="lsRadioButton--unchecked" lsdata="{4:'Varia
 <input value="" title="extended table maintenance: Name of a selection variant" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZVIMV-VARIANT", "GuiCTextField")}}">`)}
 ${row(`<span ct="R_standards" class="lsRadioButton--unchecked" lsdata="{4:'BAdI\\x20Name',13:${sid("wnd[0]/usr/radZ_IS_BADI", "GuiRadioButton")}}"><input type="checkbox"><span>BAdI Name</span></span>
 <input value="" readonly style="margin-left:100px" title="Name of a BAdI in Enhancement Framework" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZ_BADINAME", "GuiCTextField")}}">`)}
+${row(`<span ct="C_standards" class="lsCheckBox--unchecked" lsdata="{4:'Test\\x20run',13:${sid("wnd[0]/usr/chkZTEST", "GuiCheckBox")}}"><input type="checkbox"><span>Test run</span></span>
+<input value="" title="Posting date" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZBUDAT", "GuiCTextField")}}">`)}
+${row(`<span ct="R_standards" class="lsRadioButton--unchecked" lsdata="{4:'Far\\x20radio',13:${sid("wnd[0]/usr/radZFAR", "GuiRadioButton")}}"><input type="checkbox"><span>Far radio</span></span>
+<input value="" style="margin-left:300px" title="Far field tip" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZFAR", "GuiCTextField")}}">`)}
+${row(`<label id="LK" lsdata="{1:'FK',3:'Sold-to',19:${sid("wnd[0]/usr/lblZKUNAG", "GuiLabel")}}">Sold-to</label>
+<input id="FK" value="" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZKUNAG", "GuiCTextField")}}">
+<span ct="L" data-emptytext="true" lsdata="{1:'FK',19:${sid("wnd[0]/usr/txtZKUNAG_TXT", "GuiLabel")}}">Empty</span>`)}
+${row(`<span ct="L" data-emptytext="true" lsdata="{1:'FE',19:${sid("wnd[0]/usr/lblZEMPTY", "GuiLabel")}}">Empty</span>
+<input id="FE" value="" title="Ship-to" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZEMPTY", "GuiCTextField")}}">`)}
 ${row(`<label id="LL" lsdata="{1:'CBL',3:'Lang.',19:${sid("wnd[0]/usr/lblZ_LANGU", "GuiLabel")}}">Lang.</label>
 <input id="CBL" ct="CB" readonly value="English" title="Language Key" aria-controls="Z_LANGURZPROG_ei" lsdata="{3:'Z_LANGURZPROG_ei',4:'EN',5:'English',21:${sid("wnd[0]/usr/cmbZ_LANGU", "GuiComboBox")}}">
-<div id="Z_LANGURZPROG_ei" style="display:none"><div ct="LIB_I" data-itemkey="DE" lsdata="{4:'German'}"></div><div ct="LIB_I" data-itemkey="EN" lsdata="{4:'English'}"></div></div>`)}
+<div id="Z_LANGURZPROG_ei" style="display:none"><div ct="LIB_I" data-itemkey="DE" lsdata="{4:'German'}">German</div><div ct="LIB_I" data-itemkey="EN" lsdata="{4:'English'}">English</div></div>`)}
+<script>
+  document.getElementById("CBL").onclick = function () { document.getElementById("Z_LANGURZPROG_ei").style.display = "block"; };
+  // SAP draws the dropdown again: the entry's text with its key, and the key in lsdata key 4.
+  document.querySelectorAll("#Z_LANGURZPROG_ei [ct=LIB_I]").forEach(function (it) { it.onclick = function () { var cb = document.getElementById("CBL"); cb.value = it.innerText + " (" + it.dataset.itemkey + ")"; cb.dataset.ls = cb.dataset.ls.replace(/4:'[^']*'/, "4:'" + it.dataset.itemkey + "'"); it.parentElement.style.display = "none"; }; });
+</script>
 <table id="tblM" ct="STCS" lsdata="{29:{ColumnIds:['ZM-NAME','ZM-TYPE'],${sid(C, "GuiTableControl").slice(1)}}">
 <tr>${th(C, "ZM-NAME", "Method", 1)}${th(C, "ZM-TYPE", "Method Type", 2)}</tr>
 <tr>${cell(`${C}/txtZM-NAME[0,0]`, `<span ct="DTF" lsdata="{15:${sid(`${C}/txtZM-NAME[0,0]`, "GuiLabel")}}">GET_DATA</span>`, 1)}${cell(`${C}/txtZM-TYPE[1,0]`, `<span ct="DTF" data-emptytext="true" class="lsDynproTextField--emptytext" lsdata="{0:'M0\\x3a1[1,2]_c',15:${sid(`${C}/txtZM-TYPE[1,0]`, "GuiLabel")}}">Empty</span>`, 2)}</tr>
@@ -123,17 +137,17 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
     await page.setContent(TABLES);
     const v = await fullView();
     expect(v.find((l) => l.startsWith(`${T}  table`))).toBe(`${T}  table  rows ? (visible ?); columns on screen: 0-3; columns: Status | G/L acct | Short Text | Amount | Profit.segment | Cost object`);
-    expect(v).toContain(`${T}/btnZI-STATE[0,0]  button  Status`);
+    expect(v).toContain(`${T}/btnZI-STATE[0,0]  button  (icon only; column "Status")`);
     expect(v.some((l) => l.startsWith(`${T}/btnZI-EOBJ[4,0]`) || l.startsWith(`${T}/ctxtZI-KSTRG[5,0]`))).toBe(false);
     const c = await compactView();
     expect(c).toContain('  columns: 0 Status=btnZI-STATE, 1 G/L acct=ctxtZI-HKONT, 2 Short Text, 3 Amount=txtZI-WRBTR; 2 more to the right (scroll "to":"right"): Profit.segment, Cost object');
     expect(c.find((l) => l.startsWith("tblZITEMS  table"))).not.toContain("columns on screen");
   });
 
-  test("SE16N's Option and More buttons are in the view, named by their column or icon", async () => {
+  test("SE16N's Option and More buttons are in the view, named by their icon, else marked with their column", async () => {
     await page.setContent(TABLES);
     const v = await fullView();
-    expect(v).toContain(`${S}/btnOPTION[1,0]  button  Option`);
+    expect(v).toContain(`${S}/btnOPTION[1,0]  button  (icon only; column "Option")`);
     expect(v).toContain(`${S}/btnPUSH[3,1]  button  Multiple selection`);
     const c = await compactView();
     expect(c).toContain("  columns: 0 Fld name=txtZS-TEXT (read-only), 1 Option=btnOPTION, 2 Fr.Value=ctxtZS-LOW, 3 More=btnPUSH");
@@ -182,5 +196,24 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
     expect(v).toContain(`${C}/txtZM-NAME[0,0]  field  Method = "GET_DATA"  (read-only)`);
     expect(v.some((l) => l.includes("Empty"))).toBe(false);
     expect(v.some((l) => l.startsWith(`${C}/txtZM-TYPE[1,0]`))).toBe(false);
+    // A field with no radio button right before it keeps its tooltip: no radio on its row, one 300 px away, a checkbox.
+    expect(at("ctxtZD_ADD_COLUMN")).toBe('wnd[0]/usr/ctxtZD_ADD_COLUMN  field  Column to insert = ""  (edit)');
+    expect(at("ctxtZFAR")).toBe('wnd[0]/usr/ctxtZFAR  field  Far field tip = ""  (edit)');
+    expect(at("ctxtZBUDAT")).toBe('wnd[0]/usr/ctxtZBUDAT  field  Posting date = ""  (edit)');
+    // A placeholder label names no field and describes none.
+    expect(at("ctxtZKUNAG")).toBe('wnd[0]/usr/ctxtZKUNAG  field  Sold-to = ""  (edit)');
+    expect(at("ctxtZEMPTY")).toBe('wnd[0]/usr/ctxtZEMPTY  field  Ship-to = ""  (edit)');
+  });
+
+  test("an S/4HANA dropdown whose key 3 is its list box's id: its entries, the choice by key, the key read back", async () => {
+    await page.setContent(WRONG);
+    const f = page.mainFrame();
+    expect(await webguiActInFrame(f, { do: "combo", id: "cmbZ_LANGU" })).toBe("wnd[0]/usr/cmbZ_LANGU has 2 entries: DE:German, EN:English");
+    // Read from the page's own list box: the list was not opened.
+    expect(await page.locator("#Z_LANGURZPROG_ei").isVisible()).toBe(false);
+    // The key read back (lsdata key 4, not the list box's id in key 3) says SAP holds the entry chosen.
+    expect(await webguiActInFrame(f, { do: "combo", id: "cmbZ_LANGU", key: "DE" })).toStartWith('wnd[0]/usr/cmbZ_LANGU = DE German (DE) (chosen as "German"; SAP shows it as "German (DE)")');
+    expect(await page.locator("#CBL").inputValue()).toBe("German (DE)");
+    expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/cmbZ_LANGU  "))).toBe('wnd[0]/usr/cmbZ_LANGU  dropdown  Lang. = "DE" German (DE)  (edit)  2 options: DE:German, EN:English');
   });
 });
