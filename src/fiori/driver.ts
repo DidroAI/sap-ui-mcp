@@ -820,7 +820,7 @@ export class FioriDriver implements Driver {
     const { ui5 } = await this.frames();
     for (const f of ui5) {
       if ((await within(f.evaluate(ui5CloseScanner).catch(() => "NONE" as const), 3000, "NONE" as const)) !== "CLOSED") continue;
-      return `; closed the "Scan a Barcode" dialog it opened (a Scan button had the focus; nothing was scanned); ${await this.idle()}`;
+      return `; a "Scan a Barcode" dialog was open: closed, nothing scanned; ${await this.idle()}`;
     }
     return "";
   }

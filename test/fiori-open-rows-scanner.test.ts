@@ -10,18 +10,20 @@ import type { ChromeTab } from "../src/browser/chrome.js";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment, SessionInfo } from "../src/core/types.js";
-import { FioriDriver } from "../src/fiori/driver.js";
-import { ui5CloseScanner } from "../src/fiori/ui5.js";
+import { FioriDriver, ui5RowOf as ui5RowOfReal } from "../src/fiori/driver.js";
+import { assessAction } from "../src/fiori/risk.js";
+import { ui5CloseScanner, ui5Control } from "../src/fiori/ui5.js";
 import { createServer } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
+import { FakeControl, installPage, removePage } from "./fiori-fixtures.js";
 
 const INFO: SessionInfo = { id: "chrome:T1", surface: "fiori", where: "tab", system: "S4D", client: "100" };
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
 
-async function setup() {
-  const surface = new FakeSurface("fiori");
-  surface.add({ id: "chrome:1", system: "S4D", transaction: "Shell-home" }, { assess });
+async function setup(on: { surface?: "fiori" | "webgui" | "webdynpro"; transaction?: string } = {}) {
+  const surface = new FakeSurface(on.surface ?? "fiori");
+  surface.add({ id: "chrome:1", system: "S4D", transaction: on.transaction ?? "Shell-home" }, { assess });
   const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], pollMs: 5 });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -72,6 +74,39 @@ describe('sap_act with "app": the app is opened', () => {
       expect(surface.acts()).toEqual([OPEN]);
       expect(surface.log.filter((l) => l.op === "assess").map((l) => l.action)).toEqual([OPEN, { do: "key", key: 11 }]);
     }
+  });
+  test("in Web GUI, an echoed transaction opens nothing: the actions run, a look reads", async () => {
+    for (const [args, acts] of [
+      [{ app: "SMEN", actions: [{ do: "key", key: "F5" }] }, [{ do: "key", key: "F5" }]],
+      [{ app: "SMEN", do: "okcode", value: "/nME51N" }, [{ app: "SMEN", do: "okcode", value: "/nME51N" }]], // "app" beside one action: as before, the driver reads no app from it
+      [{ app: "VA03", do: "look" }, []],
+      [{ app: OPEN.app, actions: [{ do: "key", key: "F5" }] }, [{ do: "key", key: "F5" }]],
+    ] as [Record<string, unknown>, Action[]][]) {
+      const { surface, call } = await setup({ surface: "webgui", transaction: "SMEN" });
+      const r = await call(args);
+      expect([args, r.error, surface.acts()]).toEqual([args, false, acts]);
+    }
+  });
+  test("the app on screen is not opened again, whatever page of it shows: an echo of it leaves no object page", async () => {
+    for (const [args, acts] of [
+      [{ app: OPEN.app }, []],
+      [{ app: OPEN.app, do: "look" }, []],
+      [{ app: OPEN.app.slice(1), actions: [{ do: "key", key: "Enter" }] }, [{ do: "key", key: "Enter" }]],
+      // An open the agent sends itself still runs (back to the app's first page).
+      [OPEN, [OPEN]],
+    ] as [Record<string, unknown>, Action[]][]) {
+      const { surface, call } = await setup({ transaction: OPEN.app.slice(1) });
+      const r = await call(args);
+      expect([args, r.error, surface.acts()]).toEqual([args, false, acts]);
+    }
+  });
+  test("in a Web Dynpro tab, another app beside actions is opened first; the app on screen is not", async () => {
+    const other = await setup({ surface: "webdynpro", transaction: "/SCMTMS/FRE_ORDER" });
+    await other.call({ app: "/SCMTMS/TOR_OVERVIEW", actions: [{ do: "key", key: "Enter" }] });
+    expect(other.surface.acts()).toEqual([{ do: "open", app: "/SCMTMS/TOR_OVERVIEW" }, { do: "key", key: "Enter" }]);
+    const same = await setup({ surface: "webdynpro", transaction: "/SCMTMS/FRE_ORDER" });
+    await same.call({ app: "/scmtms/fre_order", actions: [{ do: "key", key: "Enter" }] });
+    expect(same.surface.acts()).toEqual([{ do: "key", key: "Enter" }]);
   });
   test('an action without "do" is answered with an example, not the list of verbs', async () => {
     const { call } = await setup();
@@ -133,13 +168,6 @@ describe("fiori: a table's id with a row is that row, judged and acted on (FIN-0
     expect(await d.act(normalizeAction({ do: "select", id: TABLE, row: 0 }))).toStartWith(`select sap.ui.table.Row #${ROW} selected`);
     expect(ran.filter((r) => r.fn === "ui5Control").map((r) => (r.arg as { handle: string }).handle)).toEqual([ROW]);
   });
-  test("the guard judges the row: a press on a row whose handler posts is refused with writes off", async () => {
-    const off = policyFromEnv({ SAP_WRITE: "off" });
-    const { d } = driver(row);
-    const press = normalizeAction({ do: "press", id: TABLE, row: 0 });
-    const a = await d.assess(press);
-    expect([a.risk, decide(off, press, a).run]).toEqual(["commit", false]);
-  });
   test("a select on the table that cannot be clicked says no popup is open and how to name a row", async () => {
     const { d } = driver((name, arg) => {
       if (name === "ui5Control" && (arg as { op?: string }).op === "select") return { status: "TARGET", note: `AnalyticalTable #${TABLE}` };
@@ -161,7 +189,7 @@ describe('fiori: the "Scan a Barcode" dialog an Enter opened is closed (INV-01, 
     const { d, keys, ran } = driver((name) => (name === "ui5PopupOpen" ? false : name === "ui5CloseScanner" ? "CLOSED" : undefined));
     const said = await d.act(normalizeAction({ do: "key", key: "Enter" }));
     expect(keys).toEqual(["Enter"]);
-    expect(said).toContain('closed the "Scan a Barcode" dialog it opened');
+    expect(said).toContain('a "Scan a Barcode" dialog was open: closed, nothing scanned');
     expect(ran.map((r) => r.fn)).toContain("ui5CloseScanner");
   });
   test("a popup open before the key (the agent at work in the scanner, or any dialog) is left alone", async () => {
@@ -200,5 +228,61 @@ describe('fiori: the "Scan a Barcode" dialog an Enter opened is closed (INV-01, 
     expect(app.closed).toEqual([]);
     page({ open: false });
     expect(ui5CloseScanner()).toBe("NONE");
+  });
+});
+
+describe("fiori: a row is judged with what its table listens to (an item's press fires the list's itemPress)", () => {
+  afterEach(removePage);
+  const off = policyFromEnv({ SAP_WRITE: "off" });
+  /** A sap.m.Table that approves the item pressed, and its rows, which listen to nothing of their own. */
+  function mTable() {
+    const table = new FakeControl({ type: "sap.m.Table", id: "app--itemsTable", isA: ["sap.m.ListBase"], handlers: { itemPress: ["onApproveItem"] } });
+    const rows = [0, 1].map((i) => new FakeControl({ type: "sap.m.ColumnListItem", id: `app--itemsTable-${i}`, isA: ["sap.m.ListItemBase"], parent: table, aggregation: "items", props: { type: "Active" } }));
+    table.getItems = () => rows;
+    return [table, ...rows];
+  }
+  /** A sap.ui.table.AnalyticalTable that posts the rows selected; its rows listen to nothing of their own. */
+  function uiTable(handlers: Record<string, string[]>, rowAction?: string) {
+    const table = new FakeControl({ type: "sap.ui.table.AnalyticalTable", id: "fin--TableItems", isA: ["sap.ui.table.Table"], handlers });
+    const row = new FakeControl({ type: "sap.ui.table.Row", id: "fin--TableItems-rows-row0", parent: table, aggregation: "rows" });
+    if (rowAction) {
+      // The row's Navigation item: the one a click on the row presses (main's rule since #98).
+      const item = new FakeControl({ type: "sap.ui.table.RowActionItem", id: "fin--TableItems-ra", handlers: { press: [rowAction] } });
+      Object.assign(item, { getType: () => "Navigation" });
+      table.getRowActionTemplate = () => ({ getItems: () => [item] });
+    }
+    table.getRows = () => [row];
+    table.getFirstVisibleRow = () => 0;
+    row.getBindingContext = () => ({});
+    return [table, row];
+  }
+  const factsOf = (handle: string) => ui5Control({ handle, op: "facts" }).facts;
+
+  test("an item of a sap.m.Table whose itemPress approves: commit, refused with writes off", () => {
+    installPage(mTable());
+    const press = normalizeAction({ do: "press", id: "app--itemsTable-0" });
+    const a = assessAction(press, factsOf("app--itemsTable-0"));
+    expect([a.risk, decide(off, press, a).run]).toEqual(["commit", false]);
+  });
+  test("a row of a sap.ui.table.Table whose cellClick, rowSelectionChange or row action posts: commit", () => {
+    for (const [handlers, action] of [[{ cellClick: ["onPostItem"] }], [{ rowSelectionChange: ["onPostSelected"] }], [{}, "onReleaseItem"]] as [Record<string, string[]>, string?][]) {
+      installPage(uiTable(handlers, action));
+      const a = assessAction(normalizeAction({ do: "select", id: "fin--TableItems-rows-row0" }), factsOf("fin--TableItems-rows-row0"));
+      expect([handlers, action, a.risk]).toEqual([handlers, action, "commit"]);
+    }
+  });
+  test("a table that only opens or selects its rows: a press on a row still navigates", () => {
+    installPage(uiTable({ cellClick: ["onCellClick"], rowSelectionChange: ["onRowSelectionChange"] }, "onNavigate"));
+    expect(assessAction(normalizeAction({ do: "press", id: "fin--TableItems-rows-row0" }), factsOf("fin--TableItems-rows-row0")).risk).toBe("navigate");
+    installPage(mTable().map((c) => (c.isA("sap.m.Table") ? Object.assign(c, { mEventRegistry: { itemPress: [{ fFunction: { name: "onItemPress" } }] } }) : c)));
+    expect(assessAction(normalizeAction({ do: "press", id: "app--itemsTable-1" }), factsOf("app--itemsTable-1")).risk).toBe("navigate");
+  });
+  test("press with the table's id and row 0: judged as the row, with the table's itemPress, and refused with writes off", async () => {
+    installPage(mTable());
+    // The tab runs the in-page functions on the fake page; the click never comes (the guard refuses first).
+    const { d } = driver((name, arg) => (name === "ui5RowOf" || name === "ui5Control" ? (name === "ui5RowOf" ? ui5RowOfReal(arg as { handle: string; row: number }) : ui5Control(arg as never)) : undefined));
+    const press = normalizeAction({ do: "press", id: "app--itemsTable", row: 0 });
+    const a = await d.assess(press);
+    expect([a.risk, decide(off, press, a).run]).toEqual(["commit", false]);
   });
 });

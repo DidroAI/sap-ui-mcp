@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS } from "./core/action.js";
+import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
 import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
@@ -35,6 +35,7 @@ import { registerRecordTools } from "./record/tools.js";
 import { panelRecorder } from "./record/panel.js";
 import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
+import { intentOf } from "./fiori/risk.js";
 import { namesSid } from "./webdynpro/ids.js";
 import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
 
@@ -1532,14 +1533,44 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       }).then(removedNotice),
   );
 
+  /**
+   * "app" sent to sap_act: "open" when open opens it in the session (a launchpad intent in a Fiori tab, a Web Dynpro
+   * app in a Web Dynpro tab), "here" when it is the app on screen already, undefined when it names no app open opens
+   * there (a transaction echoed in Web GUI or SAP GUI, a surface's name). Read in the session's turn, from fresh facts.
+   */
+  async function appIn(ref: string | undefined, app: string): Promise<"open" | "here" | undefined> {
+    const name = app.trim();
+    if (!name) return undefined;
+    try {
+      const lane = await laneOf(ref);
+      const info = await queue.run(lane, "read the session", async () => (await attach(lane)).info);
+      if (info.surface === "fiori") {
+        const intent = intentOf(name);
+        if (!intent) return undefined;
+        // The session names the app by its bare intent, whatever page of it shows ("#Customer-manage&/C_Customer(1)").
+        return intent.slice(1) === info.transaction ? "here" : "open";
+      }
+      if (info.surface === "webdynpro" && WDA_NAME.test(name)) return name.toUpperCase() === info.transaction?.toUpperCase() ? "here" : "open";
+    } catch {
+      /* the action that follows says what is wrong with the session */
+    }
+    return undefined;
+  }
+
   /** sap_act, once the session reference is settled. */
   async function act(ref: string | undefined, input: Record<string, unknown>, actions: unknown, action: unknown, full: boolean | undefined, call?: CallContext): Promise<CallToolResult> {
     // The action's fields at the top level, as the schema lists them; anything but the call's own keys goes with them.
     let flat = Object.fromEntries(Object.entries(input).filter(([k, v]) => !CALL_KEYS.has(k) && v !== undefined));
     // "app" with no "do", with a look, or beside "actions": open it first (bench 2026-12-06: {app, actions:[look]} answered
-    // the Home page, and {app} alone a list of verbs). An app already on screen is not opened again (the surface says so).
-    // A surface's name ("app":"sapgui", live 2026-11-25) names no app: left to the rule below, which drops it.
-    if (typeof flat.app === "string" && flat.app.trim() && !/^(sap ?gui|web ?gui|fiori|web ?dynpro|diag)$/i.test(flat.app.trim()) && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined)) {
+    // the Home page, and {app} alone a list of verbs). Only where open opens it: a launchpad intent in a Fiori tab, a
+    // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops
+    // it. The app on screen is not opened again: an echo inside it would leave its object or draft page.
+    const where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
+    if (where === "here" && flat.do !== "open") {
+      // Already in it: the call runs as if "app" were not sent ({app} alone: the screen). An open the agent sent still runs.
+      const { app: _app, ...rest } = flat;
+      flat = rest;
+    } else if (where) {
       const { app, do: d, ...rest } = flat;
       const open = { do: "open", app };
       if (actions !== undefined) {
