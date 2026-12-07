@@ -356,6 +356,16 @@ describe("after the wheel moved a scroll area in this step, a click there goes o
     expect(r).not.toContain("the mouse wheel scrolled");
     expect(sent(f)).toContain("combo");
   });
+  test("a page key into a table there is refused after a focus the wheel brought: nothing sent", async () => {
+    const paged = { ...s, windows: [{ ...w, tables: [{ ...table, totalRows: 10 }] }] } as DiagScreen;
+    const f = fakeDriver(paged);
+    await f.d.act({ do: "focus", id: "KNVV-KTGRD" });
+    expect(sent(f)).toContain("wheel");
+    const n = sent(f).length;
+    const r = await f.d.act({ do: "scroll", id: "TCTRL_STEUERN", to: "next" }).then(String, (e: Error) => e.message);
+    expect(r).toContain("the mouse wheel scrolled in this step");
+    expect(sent(f).length).toBe(n);
+  });
   test("a box there goes: its click comes after the wheel to the area's top", async () => {
     const f = fakeDriver(s);
     await f.d.act({ do: "set", id: "KNVV-KTGRD", value: "01" });
@@ -379,5 +389,89 @@ describe("after the wheel moved a scroll area in this step, a click there goes o
     // Outside it: untouched.
     expect(movedAreaRefusal([sc], { row: 2, col: 30 }, click, "X")).toBeUndefined();
     expect(movedAreaRefusal([], { scroll: sc, row: 30, col: 21 }, click, "X")).toBeUndefined();
+  });
+});
+
+describe("review fixes: where the wheel turns, and what a click needs", () => {
+  test("a main screen scrolled down past the area's top: the wheel turns on a row SAP GUI's window shows", () => {
+    // The window shows 12 rows of 22, from row 6: the area's top (row 4) is above it, where the wheel would hit the toolbar.
+    const w = { ...win(0), size: { rows: 12, cols: 156 }, scroll: { rows: 22, cols: 148, firstRow: 6, firstCol: 0, visibleRows: 12, visibleCols: 156 }, elements: [el(0, { name: "ADDR1_DATA-CITY1", u: 14, col: 34 })] } as DiagWindow;
+    const scrolled: Geometry = { at: (x, row, col, width = 1) => cellPoint(AREA, x.size, row - 6, col, width, CELLS), cells: CELLS, controls: [] };
+    const s = { ...scr(0), windows: [w] } as DiagScreen;
+    const a = { do: "set", id: "ADDR1_DATA-CITY1", value: "X" };
+    const p = planPlain(s, a, resolveTarget(s, a), scrolled);
+    const wheel = p.steps.find((x) => x.do === "wheel") as { y: number } | undefined;
+    expect(wheel).toBeDefined();
+    expect(wheel?.y).toBeGreaterThanOrEqual(AREA[1]);
+    expect(wheel?.y).toBe(cellPoint(AREA, w.size, 0, 0, 1, CELLS)[1]);
+    // Scrolled past the area's bottom: no row of it is on show, no wheel there.
+    const past = { ...w, scroll: { ...w.scroll, firstRow: 16 } } as DiagWindow;
+    expect(scrollerPlace(past, past.elements[0] as DiagElement, scrolled)).toBeUndefined();
+  });
+
+  test("a dropdown at a row the wheel brings unsure is not chosen", () => {
+    const w = { ...win(0), elements: [...win(0).elements, el(0, { kind: "dropdown", name: "X-END-DD", key: "", valueList: "E", u: 36, col: 70, width: 6 })] } as DiagWindow;
+    expect(() => planCombo({ ...scr(0), windows: [w] } as DiagScreen, { do: "combo", id: "X-END-DD", key: "A" }, geo)).toThrow("scrolled out of view");
+  });
+
+  test("a set at an unsure row with a table's button cell a row off over its columns: refused", () => {
+    const t = {
+      name: "TC_END",
+      program: "SAPLSZA1",
+      title: "",
+      row: 34,
+      col: 1,
+      width: 60,
+      height: 2,
+      scroll: area(0),
+      columns: [{ index: 0, position: 0, name: "X-BTN", title: "", width: 4, col: 24, visible: true }],
+      rows: [{ index: 0, row: 35, empty: false, cells: [{ column: 0, text: "B", kind: "button", input: false, hidden: false }] }],
+      totalRows: 1,
+      visibleRows: 1,
+      path: PATH,
+    };
+    const w = { ...win(0), tables: [t] } as unknown as DiagWindow;
+    const s = { ...scr(0), windows: [w] } as DiagScreen;
+    const a = { do: "set", id: "ADDR1_DATA-EXTENSION2", value: "1" };
+    expect(() => planPlain(s, a, resolveTarget(s, a), geo)).toThrow("nothing was done");
+  });
+
+  test("an element that takes no input, scrolled out at an unsure row: scroll screen still turns the wheel (no loop)", () => {
+    const more = el(0, { kind: "button", name: "", text: "More", fcode: "MORE", u: 36, col: 70, width: 4, input: false });
+    const w = { ...win(0), elements: [...win(0).elements.filter((e) => e.name !== "ADDR1_DATA-LAST_FLAG"), more] } as DiagWindow;
+    const s = { ...scr(0), windows: [w] } as DiagScreen;
+    const a = { do: "click", id: "More" };
+    expect(() => planPlain(s, a, resolveTarget(s, a), geo)).toThrow('"id":"screen"');
+    expect(planScreenScroll(w, "next", geo).steps.map((x) => x.do)).toEqual(["wheel"]);
+  });
+
+  test("a table cell at a row the wheel brings unsure is not clicked after the wheel", () => {
+    const sc = { top: 7, bottom: 19, left: 0, right: 148, by: 0, rows: 26 };
+    const t = {
+      name: "TC_LOW",
+      program: "SAPMF02D",
+      title: "",
+      row: 30,
+      col: 1,
+      width: 40,
+      height: 3,
+      scroll: sc,
+      columns: [{ index: 0, position: 0, name: "X-FLAG", title: "Flag", width: 1, col: 10, visible: true }],
+      // Row 32 needs five notches (15 rows); the content scrolls 14 at most: within two rows of the end.
+      rows: [31, 32].map((r, i) => ({ index: i, row: r, empty: false, cells: [{ column: 0, text: "", kind: "checkbox", input: true, hidden: false }] })),
+      totalRows: 2,
+      visibleRows: 2,
+      path: ["SUBTAB", "X:SAPMF02D:7350"],
+    };
+    const w = { ...win(0), elements: [], tables: [t] } as unknown as DiagWindow;
+    const s = { ...scr(0), windows: [w] } as DiagScreen;
+    const a = { do: "click", id: "X-FLAG[1]" };
+    let p: { steps: { do: string }[] } | undefined;
+    try {
+      p = planPlain(s, a, resolveTarget(s, a), geo);
+    } catch {
+      p = undefined;
+    }
+    expect(p?.steps.some((x) => x.do === "wheel") && p.steps.some((x) => x.do === "click")).toBeFalsy();
   });
 });

@@ -1020,7 +1020,10 @@ export function scrollerPlace(w: DiagWindow, e: Placed, g: Geometry): { steps: S
       break;
     }
   if (col < 0) return undefined;
-  const [x, y] = g.at(w, sc.top, col, 1);
+  // The wheel turns on a row of the area that SAP GUI's window shows (the main screen may be scrolled down past its top).
+  const wr = Math.max(sc.top, scrolledRows(w));
+  if (wr >= sc.bottom || wr - scrolledRows(w) > lastClickRow(w)) return undefined;
+  const [x, y] = g.at(w, wr, col, 1);
   const up = Math.ceil(most / WHEEL_ROWS) + 1;
   const sure = !down || down * WHEEL_ROWS <= most - 2;
   return { steps: [{ do: "wheel", x, y, notches: up, lines: WHEEL_ROWS, settle: 150 }, ...(down ? [{ do: "wheel" as const, x, y, notches: -down, lines: WHEEL_ROWS, settle: 200 }] : [])], row, down, sure };
@@ -1075,7 +1078,7 @@ export function planScreenScroll(w: DiagWindow, to: unknown, g: Geometry): Plan 
       const p = scrollerPlace(w, e, g);
       return !!p && (p.sure || (e.kind === "field" && e.input && unsureRowClear(w, e, e)));
     };
-    if (out.scroll && w.elements.filter((e) => e.scrolledOut && !e.hidden && e.input && e.kind !== "label" && e.kind !== "group").every(reached))
+    if (out.scroll && w.elements.filter((e) => e.scrolledOut && !e.hidden && e.kind !== "label" && e.kind !== "group").every(reached))
       return { steps: [], note: `nothing scrolled: every field of the part of the screen that scrolls is in the view already, scrolled out of view or not, and set, combo and click scroll it to their field by themselves. Act on the field directly`, answer: "no" };
     const down = to === undefined || to === "next" || to === "last" || typeof to === "number";
     const [x, y] = g.at(w, anchor.row, anchor.col, Math.max(1, anchor.width));
