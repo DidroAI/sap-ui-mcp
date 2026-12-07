@@ -246,7 +246,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     expect(await refusal(webguiActInFrame(f, { do: "check", id: "btnBT_DEL", value: true }))).toContain("not a checkbox");
     expect(await refusal(webguiActInFrame(f, { do: "combo", id: "btnBT_DEL", key: "A" }))).toContain("not a dropdown");
     expect(await refusal(webguiActInFrame(f, { do: "f4", id: "btnBT_DEL" }))).toContain("value help works on fields");
-    expect(await refusal(webguiActInFrame(f, { do: "click", id: "btnBT_DEL" }))).toBe('Web GUI does not take "click" on wnd[0]/usr/btnBT_DEL: use "press" for a button, "select" for a tab, a radio button or a menu entry.');
+    expect(await refusal(webguiActInFrame(f, { do: "click", id: "txtZHDR-TOKEN" }))).toBe('Web GUI does not take "click" on wnd[0]/usr/txtZHDR-TOKEN: use "press" for a button, "select" for a tab, a radio button or a menu entry.');
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "tabpT\\02", value: "x" }))).toContain("not a field");
     expect(await refusal(webguiActInFrame(f, { do: "set", id: "html[3]", value: " " }))).toContain("not a field");
     const w = await page.evaluate(() => {
@@ -255,6 +255,28 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     });
     expect(w).toEqual({ pressed: 0, keys: "" });
     expect(await page.evaluate(() => document.activeElement?.id)).not.toBe("B1");
+  });
+
+  test('"click" on a button presses it, as SAP GUI scripting says it', async () => {
+    const f = page.mainFrame();
+    await page.evaluate(() => {
+      (window as unknown as { pressed: number }).pressed = 0;
+    });
+    expect((await webguiActInFrame(f, { do: "click", id: "btnBT_DEL" })).split("\n")[0]).toBe("pressed wnd[0]/usr/btnBT_DEL");
+    expect(await page.evaluate(() => (window as unknown as { pressed: number }).pressed)).toBe(1);
+  });
+
+  test('"click" on a tab selects it: the same answer and page as "select"', async () => {
+    const f = page.mainFrame();
+    const tabs = () => page.evaluate(() => Array.from(document.querySelectorAll("span[lsdata*='GuiTab']")).map((t) => t.getAttribute("aria-selected")));
+    const before = await tabs();
+    const selected = await webguiActInFrame(f, { do: "select", id: "tabpT\\02" });
+    const after = await tabs();
+    await page.evaluate((b) => {
+      Array.from(document.querySelectorAll("span[lsdata*='GuiTab']")).forEach((t, i) => (b[i] === null ? t.removeAttribute("aria-selected") : t.setAttribute("aria-selected", b[i] as string)));
+    }, before);
+    expect(await webguiActInFrame(f, { do: "click", id: "tabpT\\02" })).toBe(selected);
+    expect(await tabs()).toEqual(after);
   });
 
   test("Enter and Space are assessed against the control that has the focus", async () => {

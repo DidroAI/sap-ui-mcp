@@ -132,7 +132,8 @@ Presses a button.
   same.
 - `click` is the same as `press` on SAP GUI for Windows (scripting) and on
   Fiori. The network reader takes it as a click at the control. Web GUI
-  does not take `click`: use `press`.
+  takes `click` on a button as `press`, and on a tab or a radio button as
+  `select`; on anything else, use `press`.
 - On Web GUI, `press` on `wnd[N]/close` closes a popup that has no button
   (the x in its title); `press` on the status bar opens the message's long
   text.

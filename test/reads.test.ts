@@ -10,7 +10,7 @@ import { compact } from "../src/core/compact.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { cellReadBack, lookCall, pickColumns, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "../src/core/reads.js";
 import { onlyColumns, type Page } from "../src/core/rows.js";
-import type { Action, Assessment, LookOptions } from "../src/core/types.js";
+import { type Action, ActionError, type Assessment, type LookOptions } from "../src/core/types.js";
 import { createServer } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
@@ -119,6 +119,20 @@ describe("a read step inside sap_act", () => {
     expect(r.text.split("\n")[0]).toEndWith("Actions 2 to 3 did not run.");
     expect(r.text).not.toContain("2. sap_look");
     expect(surface.acts()).toEqual([]);
+  });
+});
+
+describe("a read of a window or of the status bar by its id", () => {
+  test('"wnd[1]" is the screen, "sbar" its status line; another id still fails', async () => {
+    const { s, call } = await setup();
+    s.lookId = (o) => {
+      throw new ActionError(`No control "${o.id}" on this screen.`);
+    };
+    expect((await call("sap_look", { id: "wnd[1]" })).text).toBe(screen());
+    expect((await call("sap_look", { id: "sbar" })).text).toBe("sbar  status  (empty: no message)");
+    s.view = `${screen()}\nsbar  status  W: Delivery date is in the past`;
+    expect((await call("sap_act", { actions: [{ do: "look", id: "wnd[0]/sbar" }] })).text).toContain("sbar  status  W: Delivery date is in the past");
+    expect((await call("sap_look", { id: "GONE" })).error).toBe(true);
   });
 });
 

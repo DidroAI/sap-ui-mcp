@@ -25,7 +25,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, Page } from "playwright-core";
 import { webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
-import { act as actRaw } from "../src/webgui/reader.js";
+import { act as actRaw, view } from "../src/webgui/reader.js";
 import { WebGuiSession } from "../src/webgui/session.js";
 import { fastWebGuiSession, sharedChrome } from "./shared-chrome.js";
 
@@ -200,6 +200,12 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect(await act({ do: "select", id: "tblZTC_ITEMS", row: 1 })).toBe("row 1 of wnd[0]/usr/tblZTC_ITEMS was already selected: nothing changed");
   });
 
+  test('"click" on a read-only cell of a table control selects its row, and says so', async () => {
+    await open();
+    expect(await act({ do: "click", id: "txtZV-POSNR[0,1]" })).toBe("selected row 1 of wnd[0]/usr/tblZTC_ITEMS (the click on its cell wnd[0]/usr/tblZTC_ITEMS/txtZV-POSNR[0,1])");
+    expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).toContain("selected rows 1");
+  });
+
   test("a table control scrolls sideways through its pixel scrollbar, to both ends", async () => {
     await open();
     const moved = "scrolled wnd[0]/usr/tblZTC_ITEMS sideways: the view lists the columns on screen now";
@@ -212,9 +218,9 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect(await inPage<number[]>("window.scrolls")).toEqual([400, 1001, 601, 0]);
   });
 
-  test("set on a cell of a column scrolled out sideways scrolls to it and types there; no row gets selected (ME21N Plnt, live 2026-11-23)", async () => {
-    await open();
-    await page.evaluate(() => {
+  /** A second column, Plnt, scrolled out: the bar draws its cells once the table has moved right. */
+  const plantColumn = async () => {
+      await page.evaluate(() => {
       const t = document.getElementById("tbl1") as HTMLElement;
       t.setAttribute("lsdata", (t.getAttribute("lsdata") ?? "").replace("ColumnIds:['ZV-POSNR']", "ColumnIds:['ZV-POSNR','ZV-WERKS']"));
       const th = document.createElement("th");
@@ -222,6 +228,8 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
       th.setAttribute("lsmatrixcolindex", "2");
       th.setAttribute("lsdata", "{17:{ModalNo:0,SID:'wnd[0]/usr/tblZTC_ITEMS/colZV-WERKS',Type:'GuiTableColumn'}}");
       th.textContent = "Plnt";
+      // Scrolled out: Web GUI draws its header only once the table has moved right.
+      th.style.display = "none";
       t.querySelector("tr")?.appendChild(th);
       // Ctrl+A in a cell of a table control selects all its rows, as in Web GUI.
       t.addEventListener("keydown", (e) => {
@@ -237,6 +245,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
       w.UCF_Scrollbar.prototype.scrollToPosition = function (n: number) {
         orig.call(this, n);
         if (n <= 0 || document.getElementById("PLANT0")) return;
+        th.style.display = "";
         t.querySelectorAll("tr").forEach((tr, i) => {
           if (i === 0) return;
           tr.querySelector("input")?.closest("td")?.remove();
@@ -246,9 +255,51 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
         });
       };
     });
+  };
+
+  test("set on a cell of a column scrolled out sideways scrolls to it and types there; no row gets selected (ME21N Plnt, live 2026-11-23)", async () => {
+    await open();
+    await plantColumn();
     expect(await act({ do: "set", id: "tblZTC_ITEMS", row: 0, col: "Plnt", value: "1000" })).toBe("set wnd[0]/usr/tblZTC_ITEMS/ctxtZV-WERKS[1,0] (row 0, column Plnt of wnd[0]/usr/tblZTC_ITEMS) (scrolled sideways to the column)");
     expect(await page.locator("#PLANT0").inputValue()).toBe("1000");
     expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).not.toContain("selected rows");
+  });
+
+  test('a read with "cols" naming a column scrolled out sideways scrolls to it first (FB50 Cost center, bench 2026-12-05)', async () => {
+    await open();
+    await plantColumn();
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
+    expect(got).toContain("Plnt");
+    expect(await page.locator("#PLANT0").count()).toBe(1);
+  });
+
+  test('a read with "cols" naming a column on screen whose cells are all blank reads it where it is, with no sideways bar', async () => {
+    await open();
+    await page.evaluate(() => {
+      document.getElementById("tbl1_hscroll")?.remove();
+      const t = document.getElementById("tbl1") as HTMLElement;
+      t.setAttribute("lsdata", (t.getAttribute("lsdata") ?? "").replace("ColumnIds:['ZV-POSNR']", "ColumnIds:['ZV-POSNR','ZV-KOSTL']"));
+      const th = document.createElement("th");
+      th.setAttribute("lsmatrixrowindex", "0");
+      th.setAttribute("lsmatrixcolindex", "2");
+      th.setAttribute("lsdata", "{17:{ModalNo:0,SID:'wnd[0]/usr/tblZTC_ITEMS/colZV-KOSTL',Type:'GuiTableColumn'}}");
+      th.textContent = "Cost center";
+      t.querySelector("tr")?.appendChild(th);
+      t.querySelectorAll("tr").forEach((tr, i) => {
+        if (i === 0) return;
+        const td = document.createElement("td");
+        // A display cell with no text: the reader lists no line for it.
+        td.setAttribute("lsmatrixrowindex", String(i));
+        td.setAttribute("lsmatrixcolindex", "2");
+        td.setAttribute("lsdata", `{7:{ModalNo:0,SID:'wnd[0]/usr/tblZTC_ITEMS/txtZV-KOSTL[1,${i - 1}]',Type:'SAPTABLECSCELL'}}`);
+        td.innerHTML = "<span></span>";
+        tr.appendChild(td);
+      });
+    });
+    expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).toContain("columns on screen: 0-1");
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Cost center"] });
+    expect(got).toContain("Cost center");
+    expect((await inPage<number[] | undefined>("window.scrolls")) ?? []).toEqual([]);
   });
 
   test("the rows of a dropdown button's menu are named by their scripting id, judged and pressed", async () => {

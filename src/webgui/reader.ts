@@ -32,7 +32,7 @@ import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLin
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { chooseEntry, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
+import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
@@ -225,6 +225,15 @@ export function editorLines(block: string, full: string, from: number, to: numbe
 }
 const idOfLine = (l: string) => l.split("  ", 1)[0] ?? "";
 
+/** Waits, 3 s at most, until grid `sid` draws row `row` (as the view numbers it). */
+async function rowDrawn(session: WebGuiSession, sid: string, row: number): Promise<void> {
+  const drawn = new RegExp(`^ {2}row ${row}\\b`, "m");
+  for (let i = 0; i < 12; i++) {
+    if (drawn.test(controlBlock(await look(session), sid) ?? "")) return;
+    await session.page.waitForTimeout(250);
+  }
+}
+
 /** The screen, or one control of it, as the tools show it. */
 export async function view(session: WebGuiSession, options: LookOptions): Promise<string> {
   if (!options.id) {
@@ -243,12 +252,18 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     if (!before) throw noControlLook(options.id);
     // A text editor holds all its lines in the page: they are read from the view, numbered from 1.
     if (kindIn(full, sid) === "text-editor") return editorLines(before, full, options.rows.from, options.rows.to);
+    const grid = kindIn(full, sid) === "grid";
+    // Columns asked for by name that are scrolled out sideways: brought into view first (they stay there).
+    if (options.cols?.length && kindIn(full, sid) === "table") await columnsIntoView(session, full, sid, options.cols);
     return readRows(
       {
         scrollTo: async (row) => {
           const sc = await scrollTo(session, sid, row);
           // The rows SAP shows are read only where the page shows them (shortTables): the row is brought there.
           await tableIntoView(session, sid, typeof sc === "string" ? row : row - sc.first);
+          // A grid draws the rows it scrolled to a moment after the scroll's request: read before, a long
+          // read ended short with no word of the rest (ME2N, rows 22 to 74 read as 22 to 65, bench 2026-12-05).
+          if (grid && typeof sc !== "string") await rowDrawn(session, sid, Math.min(row, sc.total - 1));
         },
         block: async () => {
           const screen = await look(session);
@@ -818,6 +833,18 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       return done;
     }
     default:
+      // "click" as SAP GUI's scripting says it, on a control whose one click is clear: a tab or a radio button is
+      // selected, a button pressed (bench 2026-12-05: 8 of 37 Web GUI tasks lost a turn to this refusal). The guard
+      // judged the click as it judges a press or a select of that control.
+      if (a.do === "click" && (c.type === "GuiTab" || c.type === "GuiRadioButton")) return run(session, { ...a, do: "select" });
+      if (a.do === "click" && c.type === "GuiButton") return run(session, { ...a, do: "press" });
+      // A cell of a table control that takes no input: its row is selected, as the agent meant on a list of
+      // views or entries (MM02 "Select View(s)", bench 2026-12-06). The answer says it was the row.
+      const cell = /^(.*\/tbl[^/]+)\/[^/]+\[\d+,(\d+)\]$/.exec(c.sid);
+      if (a.do === "click" && cell?.[1] && c.readonly) {
+        const at = tableAt(await freshView(session), cell[1]);
+        if (at) return `${await run(session, { do: "select", id: cell[1], row: at.first + Number(cell[2]) })} (the click on its cell ${c.sid})`;
+      }
       // Web GUI takes "press" for a button (docs/reference/actions.md); "click" only on an HTML viewer's element.
       throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: use "press" for a button, "select" for a tab, a radio button or a menu entry.` : `unknown action ${a.do}`);
   }

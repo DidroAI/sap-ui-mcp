@@ -206,6 +206,7 @@ export function onlyColumns(page: Page, cols: string[]): Page {
     // every row of a read by ids came back "(empty)" (live 2026-11-20, VA03 items).
     const legend = page.titles.find((t) => t.startsWith("  columns: ")) ?? "";
     const columns = [...legend.matchAll(/(?:^ {2}columns: |, )(\d+) ([^=]+?)=([^\s,;]+)/g)].map((m) => ({ index: Number(m[1]), title: (m[2] ?? "").toLowerCase(), id: m[3] ?? "" }));
+    const titleCase = new Map([...legend.matchAll(/(?:^ {2}columns: |, )(\d+) ([^=]+?)=/g)].map((m) => [Number(m[1]), m[2] ?? ""]));
     const { picked: byId, missing } = pickColumns(columns, want);
     const titleOf = (c: string) => (/^(.*?)(=| \[)/.exec(c)?.[1] ?? c).toLowerCase();
     const indexOf = (c: string) => /^[^=]*? \[col (\d+)\]=/.exec(c)?.[1];
@@ -225,7 +226,11 @@ export function onlyColumns(page: Page, cols: string[]): Page {
         const p = split(r.text);
         if (!p) return r;
         const cells = p.body.split("; ").filter(kept);
-        return { ...r, text: `${p.prefix}${cells.join("; ") || "(empty)"}` };
+        // A column asked for that has a cell in view but no value in this row: said empty, not left out. Left
+        // out, it read as not there, and the agent scrolled to it (FB50 Cost center, bench 2026-12-06).
+        const blank = byId.filter((b) => !cells.some((c) => titleOf(c) === b.title)).map((b) => `${titleCase.get(b.index) ?? b.title}=""`);
+        if (!cells.length) return { ...r, text: `${p.prefix}(empty)` };
+        return { ...r, text: `${p.prefix}${[...cells, ...blank].join("; ")}` };
       }),
     };
   }
@@ -476,9 +481,15 @@ async function readList(source: RowSource, id: string, from: number, to: number,
   const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}`;
   const scrolledTo = restored ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : " the control is now scrolled there.";
   const moreTitles = titlesLeft ? ` ${titlesLeft} more title line${titlesLeft === 1 ? "" : "s"} (the list's header) come with "rows" from 0.` : "";
+  // The list read to its end, and its last lines hold nothing: said, with the number of the last line that does. Else
+  // "of 54" sent the agent after row 53, twice, on a list whose last line was row 52 (ME2L, bench 2026-12-06).
+  const ends = max >= 0 && max < count - 1 && to >= count - 1 && seen(count - 1);
+  const lastLine = ends ? ` Row ${max} is the list's last line with anything in it (SAP counts ${count} lines, blank ones included).` : "";
   const note = read0.length
-    ? `  (rows ${read0[0]} to ${read0[read0.length - 1]} of ${count};${scrolledTo}${left}${where}${moreTitles})`
-    : `  (no rows ${from} to ${to}: the list has ${count || "fewer"} lines)`;
+    ? `  (rows ${read0[0]} to ${read0[read0.length - 1]} of ${count};${scrolledTo}${left}${where}${moreTitles}${lastLine})`
+    : ends && from > max
+      ? `  (no rows ${from} to ${to}: row ${max} is the list's last line with anything in it; SAP counts ${count} lines, blank ones included)`
+      : `  (no rows ${from} to ${to}: the list has ${count || "fewer"} lines)`;
   // Rows the read skips past are said first: at the end of a long answer the agent did not see it (live 2026-11-23).
   const first = skipped ? [`  (${skipped.trim()})`] : [];
   return [...page.frame, page.head, ...first, ...page.titles, ...page.rows.map((r) => r.text), note].join("\n");

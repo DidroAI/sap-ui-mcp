@@ -351,6 +351,55 @@ export async function tableCellScrolled(session: WebGuiSession, view: string, si
   }
 }
 
+/**
+ * The columns of table control `sid` on the screen in the full view `view`: from its line's "columns on
+ * screen: 0-2,20-30" (headers in view, so a column blank in every row counts too), else from its cells.
+ */
+export const drawnColumns = (view: string, sid: string): number[] => {
+  const line = view.split("\n").find((l) => l.startsWith(`${sid}  table  `));
+  const ranges = line && /; columns on screen: ([\d,-]+)/.exec(line)?.[1];
+  if (ranges)
+    return ranges.split(",").flatMap((r) => {
+      const [a, b = a] = r.split("-").map(Number);
+      return a === undefined || b === undefined ? [] : Array.from({ length: b - a + 1 }, (_, i) => a + i);
+    });
+  return view.split("\n").flatMap((l) => {
+    const m = TABLE_CELL.exec(l);
+    return m && m[1] === sid ? [Number(m[4])] : [];
+  });
+};
+
+/**
+ * Brings the columns `cols` names (numbers, titles or field names, as "col" takes them) of table control
+ * `sid` onto the screen, scrolling it sideways: Web GUI draws only the columns in view, so a read with
+ * "cols" of a column scrolled out read nothing (FB50's Cost center, bench 2026-12-05). The view after it
+ * (full), or undefined when nothing moved. Names that are no column are left to the read to say.
+ */
+export async function columnsIntoView(session: WebGuiSession, view: string, sid: string, cols: string[]): Promise<string | undefined> {
+  const wanted = cols.flatMap((c) => {
+    try {
+      return [tableColumn(view, sid, c)];
+    } catch {
+      return [];
+    }
+  });
+  let now = view;
+  let moved = false;
+  for (let i = 0; i < 12; i++) {
+    const shown = drawnColumns(now, sid);
+    const out = wanted.filter((c) => !shown.includes(c));
+    if (!shown.length || !out.length) break;
+    // The rightmost column asked for that is out of view: the fixed columns on the left stay in view.
+    const target = Math.max(...out);
+    // Nothing to scroll sideways, or no way to: the read goes on with the columns it has.
+    const r = await scrollTo(session, sid, target > Math.max(...shown) ? "right" : "left").catch(() => "");
+    if (typeof r === "string" || r.first === r.from) break;
+    moved = true;
+    now = await look(session);
+  }
+  return moved ? now : undefined;
+}
+
 /** Where a classic list of the view is scrolled to and how its rows are numbered, from its line. */
 export function listAt(view: string, sid: string): { first: number; visible: number | undefined; titles: number | undefined } | undefined {
   const line = view.split("\n").find((l) => l.startsWith(`${sid}  list  `));

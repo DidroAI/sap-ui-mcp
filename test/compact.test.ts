@@ -262,7 +262,7 @@ describe("compact: classic lists", () => {
       "wnd[0]/usr/lbl[3,4]  label  CC",
     ].join("\n");
     expect(compact(webgui).split("\n").slice(2)).toEqual([
-      'usr  list  201 rows (visible 34, first 34, below 2 title rows; scroll for the others)  (rows numbered in the whole list below its 2 title rows: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N-32] now, col in braces; rows without braces have their cells in columns 1,3; a checkbox is chk[col,...])',
+      'usr  list  201 rows (visible 34, first 34, below 2 title rows; read them from row 0, 200 at a time: sap_look {"id":"usr","rows":"0-199"})  (rows numbered in the whole list below its 2 title rows: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N-32] now, col in braces; rows without braces have their cells in columns 1,3; a checkbox is chk[col,...])',
       '  title 0: Entries {0} | "3" {20}',
       "  row 34: [ ] | AA",
       "  row 35: [x] | BB",
@@ -270,6 +270,11 @@ describe("compact: classic lists", () => {
     ]);
     // One list alone, whole.
     expect(controlBlock(webgui, "wnd[0]/usr")?.split("\n").length).toBe(11);
+  });
+  test("a list of at most 200 rows names the one read of all of them; a longer one is read 200 at a time", () => {
+    const list = (n: number) => compact(["TRANSACTION ZT02  PROGRAM ZLIST  SCREEN 120", 'WINDOW wnd[0]  "L"', `wnd[0]/usr  list  ${n} rows (visible 34, below 2 title rows; scroll for the others)`, "wnd[0]/usr/lbl[3,2]  label  AA"].join("\n"));
+    expect(list(200)).toContain('200 rows (visible 34, below 2 title rows; all of them in one read: sap_look {"id":"usr","rows":"0-199"})');
+    expect(list(201)).toContain('201 rows (visible 34, below 2 title rows; read them from row 0, 200 at a time: sap_look {"id":"usr","rows":"0-199"})');
   });
 });
 
@@ -452,7 +457,7 @@ describe("compact: the columns a table control's reader says are on screen (Web 
     ["TRANSACTION ZT  PROGRAM ZT  SCREEN 1", 'WINDOW wnd[0]  "T"', `${T}  table  rows 2 (visible 2); columns on screen: ${range}; columns: Status | Account | Text | Amount | Segment | Cost object`, ...cells].join("\n");
   test("a column on screen with no value in its cells is listed, not called scrolled out", () => {
     const out = compact(view("0-3", [`${T}/btnZ-STATE[0,0]  button  Status`, `${T}/ctxtZ-ACCT[1,0]  field  Account = "400"  (edit)`, `${T}/txtZ-AMT[3,0]  field  Amount = "10"  (edit)`]));
-    expect(out).toContain('  columns: 0 Status=btnZ-STATE, 1 Account=ctxtZ-ACCT, 2 Text, 3 Amount=txtZ-AMT; 2 more to the right (scroll "to":"right"): Segment, Cost object');
+    expect(out).toContain('  columns: 0 Status=btnZ-STATE, 1 Account=ctxtZ-ACCT, 2 Text, 3 Amount=txtZ-AMT; 2 more to the right (set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"): Segment, Cost object');
     expect(out).toContain("tblZT  table  rows 2 (visible 2)  (cell id:");
     expect(out).not.toContain("columns on screen");
   });
@@ -461,6 +466,6 @@ describe("compact: the columns a table control's reader says are on screen (Web 
     expect(out).toContain('  columns: 0 Status=btnZ-STATE, 4 Segment, 5 Cost object=ctxtZ-COST; 3 more to the left (scroll "to":"left"): Account, Text, Amount');
   });
   test("no cell drawn: the columns on screen still say which are scrolled out", () => {
-    expect(compact(view("0-1", []))).toContain('  columns: 0 Status, 1 Account; 4 more to the right (scroll "to":"right"): Text, Amount, Segment, Cost object');
+    expect(compact(view("0-1", []))).toContain('  columns: 0 Status, 1 Account; 4 more to the right (set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"): Text, Amount, Segment, Cost object');
   });
 });

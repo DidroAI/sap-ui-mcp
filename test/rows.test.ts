@@ -141,6 +141,10 @@ describe("onlyColumns on a table control (live 2026-11-20, VA03 items)", () => {
     expect(onlyColumns(page(), ["txtVBAP-ARKTX"]).rows[0]?.text).toBe("  row 0: Description [col 4]=Jotachi SN4000");
     expect(onlyColumns(page(), ["Item", "Description"]).rows[0]?.text).toBe("  row 0: Item=10; Description [col 4]=Jotachi SN4000; Description [col 67]=Bulk");
   });
+  test("a column asked for with no value in a row is said empty, not left out", () => {
+    const p = { ...page(), rows: [{ n: 0, text: "  row 0: Item=10; Material=M-17" }] };
+    expect(onlyColumns(p, ["Item", "Order Quantity"]).rows[0]?.text).toBe('  row 0: Item=10; Order Quantity=""');
+  });
   test("no column of the table: said, with the columns it has", () => {
     // Every column, and a note with the columns it has (SAP-58: a read never fails on a column name).
     const none = onlyColumns(page(), ["VBELN"]);
@@ -154,7 +158,7 @@ describe("onlyColumns on a table control (live 2026-11-20, VA03 items)", () => {
  * 22 on screen. Its scrollbar calls 22 rows a page at the top and 21 once the list has moved, while the same
  * 22 are drawn; the reader's head then says "below 4 title rows" instead of 3.
  */
-function fbl5nList(total = 40, drawn = 22, titles = 3): RowSource & { scrolls: number[] } {
+function fbl5nList(total = 40, drawn = 22, titles = 3, blank = 0): RowSource & { scrolls: number[] } {
   let first = 0;
   const scrolls: number[] = [];
   return {
@@ -172,7 +176,8 @@ function fbl5nList(total = 40, drawn = 22, titles = 3): RowSource & { scrolls: n
         ...FRAME,
         head,
         ...Array.from({ length: titles }, (_, i) => `wnd[0]/usr/lbl[0,${i}]  label  Title ${i}`),
-        ...Array.from({ length: lines }, (_, i) => `wnd[0]/usr/lbl[0,${titles + i}]  label  Item ${first + i}`),
+        // The last `blank` lines of the list hold nothing: no cell.
+        ...Array.from({ length: lines }, (_, i) => `wnd[0]/usr/lbl[0,${titles + i}]  label  Item ${first + i}`).filter((_, i) => first + i < total - blank),
       ].join("\n");
       return { block, screen: block };
     },
@@ -188,6 +193,13 @@ describe("readRows: a classic list whose page shrinks once it moves (live 2026-1
     expect(got.length).toBe(40);
     expect(got.every(([n, item]) => n === item)).toBe(true);
     expect(out).toContain("  title 2: Title 2");
+  });
+  test("a list whose last line is blank: the read says which line is its last, and a read past it says so too", async () => {
+    const out = await readRows(fbl5nList(40, 22, 3, 1), "usr", 0, 39);
+    expect(items(out).length).toBe(39);
+    expect(out).toContain("Row 38 is the list's last line with anything in it (SAP counts 40 lines, blank ones included).");
+    const past = await readRows(fbl5nList(40, 22, 3, 1), "usr", 39, 39);
+    expect(past).toContain("(no rows 39 to 39: row 38 is the list's last line with anything in it; SAP counts 40 lines, blank ones included)");
   });
   test("a range that starts below the top measures the title rows on a page one line on (core/rows.ts readList)", async () => {
     const src = fbl5nList();

@@ -9,7 +9,9 @@
  *
  * - a popup opened (it asks something the agent has not read), unless the
  *   next action's id is in that popup and it does not write (`goesOnAfter`);
- * - the status bar shows an error, a warning or a termination;
+ * - the status bar shows an error, a warning or a termination (a warning an
+ *   Enter raised on its own screen is first accepted with Enter, `MAX_WARNINGS`
+ *   at most, each judged by the guard as a typed Enter: server.ts `acceptWarnings`);
  * - the screen is another one (transaction, program or screen number), and
  *   the next action is not sure to belong there (`goesOnAfter` in server.ts:
  *   it goes on when the next action's id is on the new screen and it does
@@ -30,6 +32,16 @@ import { okcodeKind } from "./core/guard.js";
 import { type ReadArgs, readArgsOf } from "./core/reads.js";
 import { ActionError } from "./core/types.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
+
+/**
+ * The most warnings one Enter of a batch accepts, each with an Enter of its own. Live (Web GUI ECC, bench
+ * 2026-12-05): each warning cost the agent a turn of a lone Enter (FB50 "relevant to tax", ME21N "Can
+ * delivery date be met?" then "Delivery date is in the past").
+ */
+export const MAX_WARNINGS = 3;
+
+/** An Enter: the key a warning is accepted with. */
+export const isEnter = (a: { do: string; key?: unknown }): boolean => a.do === "key" && (a.key === 0 || a.key === "Enter");
 
 /** The most actions one call runs. */
 export const MAX_BATCH = 20;
@@ -239,7 +251,7 @@ function moved(before: ParsedScreen, after: ParsedScreen): boolean {
  * The same screen, for a write: the same place (`moved`), and the same popups, by title. One popup in place
  * of another ("Information" gone, "Post document?" open) is another screen, whatever it counts.
  */
-function samePlace(a: ParsedScreen, b: ParsedScreen): boolean {
+export function samePlace(a: ParsedScreen, b: ParsedScreen): boolean {
   if (moved(a, b)) return false;
   const pa = popups(a);
   const pb = popups(b);

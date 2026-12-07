@@ -57,7 +57,7 @@
  */
 import { shortIds } from "./ids.js";
 import { decimalOf, numbersLine } from "./notation.js";
-import { lookCall, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
+import { lookCall, MAX_READ_ROWS, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
 
 export { ROW_CAP, STUB_ROWS, VIEW_BUDGET };
 
@@ -130,6 +130,23 @@ function exactStub(line: string, id: string): string {
   const after = count - a;
   const calls = [...(a > 0 ? [lookCall(id, 0, a - 1)] : []), ...(after > 0 ? [lookCall(id, b + 1, b + after)] : [])];
   return calls.length ? `  ... ${count} more rows (shown: ${a} to ${b}): ${calls.join(" or ")} reads them${after > 200 ? " (200 at a time)" : ""}` : line;
+}
+
+/**
+ * A list's line from its reader ("54 rows (visible 25, below 5 title rows; scroll for the others)") with the
+ * exact call that reads its rows in place of "scroll": agents scrolled a page and looked, twice, where one
+ * read does it (ME2L, bench 2026-12-05). The call reads them all, from row 0: given only the rest, Haiku took
+ * the largest item of the rest for the largest of the list (FBL5N, bench 2026-12-06). Only where the rows are
+ * numbered in the whole list.
+ */
+function listRest(text: string, id: string, fixed: number | undefined, first: number): string {
+  const total = Number(/^(\d+) rows \(visible (\d+)/.exec(text)?.[1] ?? NaN);
+  const visible = Number(/^\d+ rows \(visible (\d+)/.exec(text)?.[1] ?? NaN);
+  if (fixed === undefined || Number.isNaN(total) || Number.isNaN(visible) || !text.includes("; scroll for the others)")) return text;
+  if (first === 0 && visible >= total) return text;
+  // A read takes at most MAX_READ_ROWS rows: a longer list is read in parts, and says so.
+  const how = total <= MAX_READ_ROWS ? "all of them in one read" : `read them from row 0, ${MAX_READ_ROWS} at a time`;
+  return text.replace("; scroll for the others)", `; ${how}: ${lookCall(id, 0, total - 1)})`);
 }
 
 /** Is this line of the screen behind a popup worth keeping? */
@@ -372,7 +389,10 @@ function legend(t: Table): string {
   const names = (cs: { x: string; i: number }[]) => `${cs.slice(0, 12).map((c) => c.x || "?").join(", ")}${cs.length > 12 ? ", ..." : ""}`;
   const out = [`  columns: ${parts.join(", ")}`];
   if (left.length) out.push(`; ${left.length} more to the left (scroll "to":"left"): ${names(left)}`);
-  if (right.length) out.push(`; ${right.length} more to the right (scroll "to":"right"): ${names(right)}`);
+  // Web GUI draws only the columns in view: "set" with "row" and "col" (a title) scrolls to its column, and so does a read with "cols"
+  // (bench 2026-12-05: a scroll and a look cost a turn before FB50's Cost center could be set).
+  const reach = t.onScreen?.size ? `set and sap_look reach them by "col"/"cols" title; or scroll "to":"right"` : `scroll "to":"right"`;
+  if (right.length) out.push(`; ${right.length} more to the right (${reach}): ${names(right)}`);
   if (t.off.size) {
     // Off screen, with their cells read (SAP GUI): one call reads them, no scroll (VA03's items: 88 of 103 columns).
     const off = [...t.off].sort((a, b) => a - b);
@@ -850,7 +870,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
           : scrolls && !opt.screenRows
             ? `rows here are screen rows, as cell ids count them: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]. "rows" and scroll count the list's lines from 0, below its title rows: sap_look with id "${h}" and rows numbers each line`
             : `cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`;
-      return [`${h}  list  ${x.list.text || `${x.list.lines.size} rows`}  (${ids})`];
+      return [`${h}  list  ${listRest(x.list.text, h, fixed, first) || `${x.list.lines.size} rows`}  (${ids})`];
     }
     const cells = x.list.lines.get(x.r) ?? [];
     // A line whose cells are in some of the shared columns is written without braces too, an empty cell where a
