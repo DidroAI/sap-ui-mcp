@@ -26,7 +26,8 @@ import { dateFormatOf, notationNote } from "../core/notation.js";
 import { lookCall, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
-import { isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
+import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
+import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import { assessAction, popupButton, questionRefusal } from "./assess.js";
 import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
@@ -56,6 +57,8 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     return unreadable(e);
   }
   if (screen.facts?.logon) throw new ActionError(LOGON_REFUSAL);
+  // The ABAP Debugger is read, never driven: with writing on or off (debugger.ts).
+  if (isDebuggerScreen(screen.facts?.program, screen.facts?.title) || debuggerView(screen.text)) throw new ActionError(WEBGUI_IN_DEBUGGER);
   try {
     let view = screen.text;
     const { menus, focus } = await guardFacts(session, action.do === "key" || action.do === "okcode");
@@ -424,6 +427,8 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // What the agent set in this transaction counts as unsaved until SAP says it saved; a command that
     // leaves the transaction drops it without a question, and the answer says so.
     if (/^(set|check|combo)$/.test(a.do) && !/(nothing changed|already chosen|entries: |has no entries)/.test(done)) session.unsaved.typed(before);
+    // "/h": Web GUI says "Debugging switched on" whether or not it will stop (debugger.ts).
+    if (a.do === "okcode" && debuggerCommand(String(a.value ?? "")) && session.posts !== mark) note = `${note}\n${WEBGUI_DEBUG_NOTE}`;
     if (a.do === "okcode" && /^\/n/i.test(String(a.value ?? "")) && session.posts !== mark) {
       const lost = session.unsaved.left();
       if (lost) note = `${note}\n${lost}`;

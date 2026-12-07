@@ -1238,6 +1238,22 @@ export function debuggerCommandRefusal(code: string): string {
   return `${c} was not sent: it switches on the ABAP Debugger for this session, where values can be changed and code skipped, and writes are off. If debugging is needed, ask the user to switch it on (${c}) and run the step; you may then read the debugger (sap_look).`;
 }
 
+/** The program the ABAP Debugger's own session runs (the new debugger, of SAP NetWeaver 7.0 and later). */
+export const DEBUGGER_PROGRAM = "RSTPDAMAIN";
+
+/** The classic ABAP Debugger's program: it takes over the debugged session's own window (or Web GUI tab). */
+export const CLASSIC_DEBUGGER_PROGRAM = "SAPMSSY3";
+
+/**
+ * Is this screen the ABAP Debugger's, new or classic? By its program, which does not depend on the logon language;
+ * a window title "ABAP Debugger(1) (Exclusive)" counts only where the program is not said.
+ */
+export function isDebuggerScreen(program: string | undefined, title?: string): boolean {
+  const p = (program ?? "").trim().toUpperCase();
+  if (p) return p === DEBUGGER_PROGRAM || p === CLASSIC_DEBUGGER_PROGRAM;
+  return /^\s*ABAP Debugger\b/i.test(title ?? "");
+}
+
 export const CLOSES_SESSIONS = "closes SAP sessions; unsaved data is lost";
 
 /** What starts a transaction in the command field: "/n", "/o", "/*", or "*" with parameters ("*SE38 RS38M-PROGRAMM=Z"), and the spaces after it. */
