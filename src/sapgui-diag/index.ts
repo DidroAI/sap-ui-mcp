@@ -310,16 +310,18 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     if (pressed?.risk === "commit") return pressed;
     // After Tab, SAP GUI's cursor may be on any push button: Enter is judged as pressing the riskiest of them.
     if (n === 0 && cursor && ctx.tabbed) {
+      // A field set by a click puts the cursor in it: Enter is a plain Enter again.
+      const UNTIL = "; a set of a field by a click first makes it a plain Enter";
       for (const e of w.elements.filter(pushes)) {
         const a = assessButton(e, `${how} after Tab, with the cursor maybe on the button `);
-        if (a.risk === "commit") return a;
+        if (a.risk === "commit") return { ...a, reason: a.reason + UNTIL };
       }
       const cellButton = w.tables.find((t) => t.rows.some((r) => r.cells.some((c) => c && !c.hidden && (c.kind === "button" || c.kind === "other"))));
-      if (cellButton) return commit(`${how} after Tab, with the cursor maybe on a button in the table ${cellButton.name}, is treated as a write`);
+      if (cellButton) return commit(`${how} after Tab, with the cursor maybe on a button in the table ${cellButton.name}, is treated as a write${UNTIL}`);
       // Tab may also reach a grid, a tree or a toolbar control (an editable ALV's Delete Row or Save): their buttons are not
       // in the read, so Enter there is never rated safer.
       const control = w.controls.find((c) => c.kind === "grid" || c.kind === "tree" || c.kind === "toolbar" || c.kind === "html" || c.kind === "other");
-      if (control) return commit(`${how} after Tab, with the cursor maybe in the ${control.kind} control ${control.container ?? control.id}, is treated as a write`);
+      if (control) return commit(`${how} after Tab, with the cursor maybe in the ${control.kind} control ${control.container ?? control.id}, is treated as a write${UNTIL}`);
     }
     const means = k ? safeWord(lang, k.text) : undefined;
     // A popup that asks to log off, whatever its title: Enter and every key but No, Cancel, Back or Exit log off (one it
@@ -1295,8 +1297,8 @@ export class DiagDriver implements Driver {
   }
 
   /** Sends one input to the host. */
-  private async send(session: number | undefined, main: boolean, step: Step): Promise<void> {
-    await this.host.request("act", { session, main, action: step }, READ_TIMEOUT_MS).catch((e) => {
+  private async send(session: number | undefined, main: boolean, step: Step): Promise<{ caret?: boolean } | undefined> {
+    return await this.host.request<{ caret?: boolean } | undefined>("act", { session, main, action: step }, READ_TIMEOUT_MS).catch((e) => {
       throw e instanceof HostError ? (e.code === "NOT_INPUT" ? new NotInput(e.message) : new ActionError(e.message)) : e;
     });
   }
@@ -1321,11 +1323,14 @@ export class DiagDriver implements Driver {
     // Input goes out from here (a click that brought no text cursor too): SAP's cursor may have moved since.
     const at = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
     if (plan.steps.length) this.lastInput = at;
+    // A dropdown with a function code sends its choice to SAP before its Tab: the Tab may land on SAP's next screen.
+    let fcodeTab = false;
     for (const [i, step] of plan.steps.entries()) {
       if (i === 0) this.stillJudged();
+      const before = this.tabSent;
       if (isTab(step)) this.tabSent = at;
       if (i === plan.steps.length - 1) last = traffic.mark();
-      await this.send(session, main, step).catch(async (e: unknown) => {
+      const r = await this.send(session, main, step).catch(async (e: unknown) => {
         // SAP GUI shows a popup the traffic did not describe (a message SAP GUI draws itself, such as a termination): say what to do.
         if (main && e instanceof ActionError && /a popup is open/.test(e.message))
           throw new ActionError(`${e.message}. SAP GUI shows a popup this reader did not get from the traffic (a message SAP GUI draws itself): see it with sap_screenshot, and close it with Enter ({"do":"key","key":0}) or Cancel (key 12).`);
@@ -1337,7 +1342,14 @@ export class DiagDriver implements Driver {
           if (e2 instanceof NotInput) throw new NotInput(`${first.message}; aimed again once, ${Math.abs(again.rows)} row${Math.abs(again.rows) === 1 ? "" : "s"} ${again.rows > 0 ? "up" : "down"}, it missed again`, e2.caret);
           throw e2;
         });
+        return undefined;
       });
+      if (step.do === "combo" && isTab(step)) {
+        // The host Tabs on until a field has the caret: there, Enter is a plain Enter again. Its report is not trusted
+        // where the choice went to SAP first (its next screen may have come after the check).
+        if (step.fcode) fcodeTab = true;
+        else if (r?.caret === true) this.tabSent = before;
+      }
     }
     // Every input of the plan was sent: what it typed is kept as typed (keepTyped staged it).
     this.commitTyped();
@@ -1354,6 +1366,8 @@ export class DiagDriver implements Driver {
       const miss = waitNote(r, { ...o, requestMs: reqMs }, plan.answer === "yes");
       if (miss) note += `; ${miss}`;
     }
+    // Judged against the screen the plan left on show (the step count moved with SAP's answer).
+    if (fcodeTab) this.tabSent = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
     const after = this.conn.decoder.screen(this.mode);
     if (answered && after) {
       for (const check of this.later.splice(0)) {

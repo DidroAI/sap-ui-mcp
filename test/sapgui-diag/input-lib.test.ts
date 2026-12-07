@@ -68,4 +68,14 @@ describe("keyboard host: the wheel and the dropdown", () => {
     expect(check).toBeLessThan(combo.indexOf("[SapScreen]::Key("));
     expect(check).toBeLessThan(combo.indexOf("[SapScreen]::Type("));
   });
+  test("a dropdown left with Tab (arrows, or the blank entry) Tabs on to a field and reports whether a caret came", () => {
+    const combo = lib.slice(lib.indexOf("elseif ($do -eq 'combo')"), lib.indexOf("else { throw \"UNKNOWN_ACTION"));
+    const clear = combo.slice(combo.indexOf("if ($a['how'] -eq 'clear')"), combo.indexOf("elseif ($a['how'] -eq 'arrows')"));
+    const arrows = combo.slice(combo.indexOf("elseif ($a['how'] -eq 'arrows')"));
+    for (const part of [clear, arrows]) {
+      expect(part).toContain("-not [SapScreen]::HasCaret($top); $i++) { [SapScreen]::Key(0x09");
+      expect(part).toContain("$caret = [SapScreen]::HasCaret($top)");
+    }
+    expect(lib).toContain("if ($null -ne $caret) { @{ done = $true; caret = $caret } } else { @{ done = $true } }");
+  });
 });

@@ -498,6 +498,7 @@ function Op-Act($req) {
   if ($req['main']) { $wins = @($wins[0]) }
   $top = [IntPtr]$wins[$wins.Count - 1].hwnd
   $a = $req['action']
+  $caret = $null
   $do = [string]$a['do']
   if (-not [SapScreen]::Foreground($top)) { throw 'NO_FOREGROUND: Windows did not let this window come to the front' }
   [SapScreen]::LeaveMenu($top)
@@ -592,8 +593,10 @@ function Op-Act($req) {
     $p = Point $a
     [SapScreen]::Click($p[0], $p[1], $false)
     Start-Sleep -Milliseconds 350
-    # "left", "right": the dropdown's edges. A dropdown that has the focus has a caret; none there, the click hit something
-    # else (a field: the text, Delete or Enter would go to it): no key is sent.
+    # "left", "right": the dropdown's edges. A dropdown that has the focus has a caret; none between its edges on the
+    # click's row, the click hit nothing that takes input (a label, a button, empty space): no key is sent. An input field
+    # at the click point is not told apart from the dropdown (its caret is there too): the plan clicks only where the
+    # wheel brings the dropdown for sure.
     if ($null -ne $a['left'] -and $null -ne $a['right'] -and -not [SapScreen]::CaretIn($top, [int]$a['left'], [int]$a['right'], $p[1], 16)) {
       throw ('NOT_DROPDOWN: the click did not put the cursor into the dropdown: nothing was chosen or typed (caret at ' + [SapScreen]::CaretPos($top) + '). Look at the screen (sap_look), then choose again')
     }
@@ -605,6 +608,8 @@ function Op-Act($req) {
       Start-Sleep -Milliseconds 200
       [SapScreen]::Key(0x09, $false, $false, $false)
       Start-Sleep -Milliseconds 150
+      for ($i = 0; $i -lt 3 -and -not [SapScreen]::HasCaret($top); $i++) { [SapScreen]::Key(0x09, $false, $false, $false); Start-Sleep -Milliseconds 150 }
+      $caret = [SapScreen]::HasCaret($top)
     } elseif ($a['how'] -eq 'arrows') {
       # The click gives the dropdown the focus and leaves its list closed (VA01, 2026-11-26): Home and Down change the
       # entry on show at once, and no Enter is needed (one would go to SAP).
@@ -616,6 +621,7 @@ function Op-Act($req) {
       [SapScreen]::Key(0x09, $false, $false, $false)
       Start-Sleep -Milliseconds 150
       for ($i = 0; $i -lt 3 -and -not [SapScreen]::HasCaret($top); $i++) { [SapScreen]::Key(0x09, $false, $false, $false); Start-Sleep -Milliseconds 150 }
+      $caret = [SapScreen]::HasCaret($top)
     } else {
       [SapScreen]::Type([string]$a['value'])
       # The list takes the typed text a moment after the keys: Enter too soon takes the entry before.
@@ -626,7 +632,8 @@ function Op-Act($req) {
   }
   else { throw "UNKNOWN_ACTION: $do" }
   Start-Sleep -Milliseconds ([int]$(if ($null -ne $a['settle']) { $a['settle'] } else { 600 }))
-  @{ done = $true }
+  # "caret": after a dropdown left with Tab, whether a field has the caret (else the focus may be on a push button).
+  if ($null -ne $caret) { @{ done = $true; caret = $caret } } else { @{ done = $true } }
 }
 
 # ---- loop -----------------------------------------------------------------------
