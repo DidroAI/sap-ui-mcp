@@ -120,9 +120,11 @@ export interface DebuggerFacts {
   /** The number of the session it debugs (its title, "ABAP Debugger(1)"). */
   session?: number;
   program?: string;
+  /** The include of the line, when the program stopped in ABAP code (not a screen's flow logic). */
+  include?: string;
   screen?: string;
   line?: string;
-  /** "PAI", "PBO", ... */
+  /** "PAI", "PBO" for a screen's flow logic; "MODULE (PAI) BELEG_LESEN" for ABAP code. */
   event?: string;
 }
 

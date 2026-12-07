@@ -423,11 +423,26 @@ browser` with a note.
 When a step reaches a breakpoint (yours, or after `/h`), SAP GUI answers
 no scripting call about that session until the debugger lets it go. The
 action says where it stopped and which session is the debugger, and
-`sap_sessions` marks the stopped session. The agent can read the debugger
-with `sap_look` on its session (source, call stack, variables), but it
-does not act in it: changing a value or skipping code there changes what
-the program does. Continue (F8) or exit the debugger yourself; the
-session then answers again. With `SAP_WRITE=off`, `/h` is refused.
+`sap_sessions` marks the stopped session. The agent reads the debugger
+with `sap_look` on its session (source, call stack, variables) and may
+step through it: F5 (step), F6 (step over), F7 (return), F8 (continue)
+or their buttons, menu Debugger > Exit (Application continues running),
+the tabs, scrolling, and a variable name typed into a Variables table's
+Variable column, then Enter, to display it. Each step answers with the
+new line and the source around it, or says that the program ran to its
+end. Everything else in the debugger is refused, whatever `SAP_WRITE`
+says: changing a value, Goto Statement, breakpoints and watchpoints, the
+Script tab, Exit Debugger and Application, the command field. Stepping
+only runs on the step the server already judged. A stop the agent did not
+cause (your own step, or one from before the server started) is yours:
+with `SAP_WRITE=off` the agent may read it but not move it on. With
+`SAP_WRITE=off`, `/h` is refused.
+
+After F8 runs a program to its end, SAP GUI leaves the debugger window
+open and idle; it answers nothing and closes when the debugged session
+leaves its transaction (`/n`). Closing the window closes the whole
+connection. Debugger > Exit (Application continues running) continues
+the program and closes the debugger at once.
 
 ### Why was an id refused?
 

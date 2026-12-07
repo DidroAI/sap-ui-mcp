@@ -574,9 +574,19 @@ change the tools or the view format.
   says where it stopped (program, screen, line); `sap_sessions` lists the
   debugger and the stopped session; a look or action on the stopped
   session says so at once. The agent can read the debugger with `sap_look`
-  (source, call stack, variables) but not act in it: you continue (F8) or
-  exit it. `/h` is now said as "starts the ABAP Debugger" when writes are
-  off.
+  (source, call stack, variables). `/h` is now said as "starts the ABAP
+  Debugger" when writes are off.
+- SAP GUI scripting: the agent steps through the ABAP Debugger. F5, F6,
+  F7, F8 and their buttons, Debugger > Exit (Application continues
+  running), the tabs, scrolling, and a variable name typed into a
+  Variables table to display it run, whatever `SAP_WRITE` says; each step
+  answers with the new line and the source around it, or that the program
+  ran to its end (the stuck call is given up, as at a breakpoint). Changing
+  a value, Goto Statement, breakpoints, watchpoints, the Script tab, Exit
+  Debugger and Application and the command field stay refused. A stop the
+  server did not cause is judged a write: with writes off the user moves
+  it on. The debugger's place now includes the include and event of ABAP
+  code (`SAPMV45A include MV45AI0B, line 19 (MODULE (PAI) BELEG_LESEN)`).
 
 ## 0.6.2 (2026-12-04)
 

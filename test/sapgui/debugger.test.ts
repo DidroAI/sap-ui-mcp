@@ -5,9 +5,9 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError } from "../../src/core/types.js";
 import { debuggerCommand } from "../../src/core/words.js";
 import { assess } from "../../src/sapgui/assess.js";
-import type { Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
+import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
-import { holdingDebugger, IN_DEBUGGER, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
+import { holdingDebugger, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
 import { screen } from "./fixtures.js";
 
 const VA03 = "/app/con[0]/ses[0]";
@@ -31,24 +31,6 @@ const HELD: SessionsFacts = {
 const ANSWERS: SessionsFacts = {
   active: VA03,
   connections: [{ id: "/app/con[0]", description: "ECC", disabledByServer: false, sessions: [{ id: VA03, busy: true, sessionNumber: 1 }] }],
-};
-
-const DEBUGGER_SCREEN: Screen = {
-  transaction: "S000",
-  program: "RSTPDAMAIN",
-  screen: "100",
-  language: "EN",
-  activeWindow: "wnd[0]",
-  windows: [
-    {
-      id: "wnd[0]",
-      title: "ABAP Debugger(1)",
-      controls: [
-        { id: "wnd[0]/tbar[0]/okcd", type: "GuiOkCodeField", name: "okcd", text: "", changeable: true },
-        { id: "wnd[0]/tbar[1]/btn[8]", type: "GuiButton", name: "btn[8]", text: "", tip: "Continue (F8)", changeable: true },
-      ],
-    },
-  ],
 };
 
 function host(answer: (op: string, params: Record<string, unknown>) => Promise<unknown>) {
@@ -119,18 +101,6 @@ describe("ABAP Debugger", () => {
     expect((e as Error).message).toContain(`sapgui:${DBG}`);
     expect((e as Error).message).toContain("SAPMV45A screen 0102, line 19 (PAI)");
     expect((e as Error).message).toContain("continue (F8)");
-  });
-
-  test("no action runs in the debugger's own screen, whatever the write setting", async () => {
-    const { t, asked } = host(async (op) => (op === "screen" ? DEBUGGER_SCREEN : { done: true }));
-    const driver = await sapguiSurface({}, { platform: "win32", transport: t }).open({ id: `sapgui:${DBG}`, surface: "sapgui", where: "t" });
-    for (const action of [{ do: "key", key: 8 }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }, { do: "okcode", value: "/n" }]) {
-      await expect(driver.assess(action)).rejects.toThrow(IN_DEBUGGER);
-      await expect(driver.act(action)).rejects.toThrow(IN_DEBUGGER);
-    }
-    expect(asked).not.toContain("act");
-    // Reading it works.
-    expect(await driver.look({ compact: false })).toContain("ABAP Debugger(1)");
   });
 
   test("an action that stops at a breakpoint is given up and said, not waited on for minutes", async () => {

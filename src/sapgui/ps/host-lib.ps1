@@ -201,12 +201,18 @@ $READ_SESSION = {
     $d = @{}
     $w = T (T $ses 'Children') 'ElementAt' @(0)
     if ([string](T $w 'Text') -match '\((\d+)\)') { $d.session = [int]$Matches[1] }
-    $at = 'wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:0502/txtDYNPRO_INFO-'
-    foreach ($k in @(@('program', 'PROGRAM'), @('screen', 'DYNPNR'), @('line', 'DYNPLINE'), @('event', 'DYNPEVENT'))) {
+    # A screen's flow logic (subscreen 0502), or ABAP code (0501: program, include, line, event type and name).
+    $sub = 'wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:'
+    $spots = @(
+      @('program', '0502/txtDYNPRO_INFO-PROGRAM'), @('screen', '0502/txtDYNPRO_INFO-DYNPNR'), @('line', '0502/txtDYNPRO_INFO-DYNPLINE'), @('event', '0502/txtDYNPRO_INFO-DYNPEVENT'),
+      @('program', '0501/txtPROGRAM_INFO-PROGRAM'), @('include', '0501/txtPROGRAM_INFO-INCLUDE'), @('line', '0501/txtPROGRAM_INFO-LINE'), @('event', '0501/txtPROGRAM_INFO-EVENTTYPE'), @('eventName', '0501/txtPROGRAM_INFO-EVENTNAME'))
+    foreach ($k in $spots) {
       # The parentheses: in PowerShell the comma binds before "+".
-      $o = T $ses 'FindById' @(($at + $k[1]), $false)
+      $o = T $ses 'FindById' @(($sub + $k[1]), $false)
       if ($null -ne $o) { $v = ([string](T $o 'Text')).Trim(); if ($v) { $d[$k[0]] = $v } }
     }
+    if ($d['eventName']) { $d['event'] = ([string]$d['event'] + ' ' + [string]$d['eventName']).Trim(); $d.Remove('eventName') }
+    if ($d['include'] -and $d['include'] -eq $d['program']) { $d.Remove('include') }
     $f.debugger = $d
   }
   $f
@@ -279,6 +285,7 @@ function Stopped-Error($places) {
     if ($null -eq $d) { continue }
     $at = ''
     if ($d['program']) { $at = [string]$d['program'] }
+    if ($d['include']) { $at += " include $($d['include'])" }
     if ($d['screen']) { $at += " screen $($d['screen'])" }
     if ($d['line']) { $at += ", line $($d['line'])" }
     if ($d['event']) { $at += " ($($d['event']))" }

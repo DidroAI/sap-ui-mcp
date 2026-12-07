@@ -185,7 +185,10 @@ Under every setting:
 - browser tabs must be of an origin in `SAP_ALLOW_ORIGINS`, when set;
 - the command field is used only through the `okcode` action;
 - logging off is refused unless `SAP_ALLOW_LOGOFF=on`;
-- password fields and logon screens are refused.
+- password fields and logon screens are refused;
+- in the ABAP Debugger (SAP GUI scripting) the agent only steps (F5 to F8),
+  continues and reads: changing a value, jumps, breakpoints and scripts are
+  refused, and a stop the agent did not cause is judged a write.
 
 With `SAP_WRITE=off` the agent can still **read** everything the SAP user
 can display, and can start reports with Execute (F8). Some reports update
