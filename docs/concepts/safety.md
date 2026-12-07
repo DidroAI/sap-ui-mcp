@@ -203,8 +203,13 @@ id. The refusal names the toolbar button to press instead.
 
 Execute counts as navigate on purpose. It runs reports and lists (VA05,
 ME2N...), which read. F8 counts as Execute only where its button says
-Execute (or nothing, or Execute and the report it runs); other words decide
-by themselves ("Settle (F8)" is a write). In Web GUI, Execute on a selection screen is a commit
+Execute, or Execute and the report it runs; with no words (no button, an
+icon alone) only on a selection screen. Other words decide by themselves
+("Settle (F8)" is a write). On DIAG, an F8 missing from the function keys
+read whole is not active and runs nothing. F2 (and a double-click,
+which SAP receives as F2) counts as Choose where it has no words or its
+words are Choose, Select, Details and what they name; other words decide
+("Process (F2)" is a write). In Web GUI, Execute on a selection screen is a commit
 when the screen shows that the report updates: a "Test Run" box that is not
 ticked (tick it, and the report runs without writing), an "Update Run"
 choice that is selected, or a title that names what the report does and not

@@ -280,13 +280,28 @@ change the tools or the view format.
   ("Process (F2)", "Settle Item (F2)" are writes). F8 with no button is
   trusted only on a selection screen: DIAG
   showed functions on F8 that SAP GUI and Web GUI do not show (SE14's Mass
-  Processing, SM59's Create). DIAG: an F8 the screen does not have runs nothing.
+  Processing, SM59's Create). DIAG: an F8 missing from function keys read
+  whole runs nothing.
+- Web GUI: a popup's fields are named only from the popup, never by a radio
+  button of the window behind. S/4HANA's `lbl*NAME` labels are read. A
+  popup's question stays its own label, so the guard reads it.
+- DIAG answers and refusals:
+  - mouse wheel (`scroll screen`, or a subscreen that scrolls on its own)
+    while the cursor is in a table: refused, nothing sent. `The cursor is
+    in table T now`: send Enter first;
+  - a cell named by a row not on show: `Row N of table T is not on show
+    (rows a to b are)`, with the scroll that brings it up;
+  - a cell typed whose table SAP GUI's request carried nothing of: `SAP GUI
+    sent nothing of table T`, not "SAP did not take it";
+  - after an error, typing goes to the only open field, where SAP put the
+    cursor; at the cursor only where its row is known;
+  - a grid or tree docked to the screen shows even when its content came
+    before the screen; one whose content is not read is named;
+  - ME51N collapses its header even where SAP says the screen scrolls, so
+    a field under the window's edge comes into view.
 - Guard: fullwidth and compatibility letters ("Ｓａｖｅ", "ﬁ") are folded
   before words are matched, on every surface; "Ｐｏｓｔ" was no commit word.
   DIAG finds a key by its text folded the same way ("明細（Ｆ５）", "Find…").
-- Fiori: with a Web Dynpro and a Web GUI app shown at once, a key goes to
-  the frame that has the focus. With the focus in the Web Dynpro frame it
-  was judged on the Web GUI screen.
 - Network reader: a `set` whose text cursor never came to the field typed
   nothing, yet the view showed the value as `(typed, …)` and agents sent
   Enter for it. A value is now kept as typed only once every input of its
