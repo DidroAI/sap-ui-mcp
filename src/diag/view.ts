@@ -315,13 +315,13 @@ function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows
   if (c.kind === "text") return [`${where}text-editor ${id}${c.readOnly ? " (read-only)" : ""}  ${quote(c.text ?? "")}`];
   if (c.kind === "container" || c.kind === "splitter") return [];
   if (c.buttons) {
-    // A toolbar control: its buttons by text (the quick info when it has none), as {"do":"toolbar"} takes them.
+    // A toolbar control: its buttons by text (the quick info when it has none). Read only: no action presses them.
     const shown = c.buttons.map((b) => {
       const text = one(b.text || b.tooltip || b.fcode);
       const tip = !compact && b.text && b.tooltip && b.tooltip !== b.text ? `: ${one(b.tooltip)}` : "";
       return `${b.checked ? "[x] " : ""}${text}${tip}${b.menu ? " (menu)" : ""}${b.enabled ? "" : ` ${GREYED}`}`;
     });
-    return shown.length ? [`${where}toolbar ${id}: ${shown.join(" | ")}`] : [];
+    return shown.length ? [`${where}toolbar ${id}: ${shown.join(" | ")}  (read only)`] : [];
   }
   if (c.kind === "html") {
     // The text the page shows; nothing when it shows none (an empty header).

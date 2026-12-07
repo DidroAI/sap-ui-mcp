@@ -2,12 +2,15 @@
  * The DIAG view says more than it did (the command field, value help, the window behind a popup, the toolbars,
  * HTML texts and tree states of controls): none of it is a new way to write. The guard judges the screen
  * (assessDiag), not the view text, and what the view now names is either no target at all or rated as before.
- * Synthetic screens only.
+ * One verdict is stricter: a toolbar or an HTML control docked beside a main window (ME23N's help pane) is now on
+ * that window, so Enter after Tab there is rated a write (the cursor may be in the control). Synthetic screens only.
  */
 import { describe, expect, test } from "bun:test";
 import { commandFieldRefusal } from "../../src/core/guard.js";
 import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, greyedRefusal, resolveTarget } from "../../src/sapgui-diag/index.js";
+import { assessDiag, greyedRefusal, noTargetText, resolveTarget } from "../../src/sapgui-diag/index.js";
+import { planToolbar } from "../../src/sapgui-diag/plan.js";
+import { fakeDriver } from "./fake-driver.js";
 
 const win = (over: Partial<DiagWindow>): DiagWindow =>
   ({ index: 0, modal: false, title: "Change Thing", program: "ZPROG", dynpro: "0100", guiStatus: "", guiStatusProgram: "", size: { rows: 20, cols: 100 }, menus: [], toolbar: [{ vkey: 11, key: "Ctrl+S", text: "Save", tooltip: "", icon: "", enabled: true }], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
@@ -78,6 +81,25 @@ describe("controls the decoder now reads: a toolbar control's buttons, an HTML p
       expect(rate(s(true), a)).toEqual(rate(s(true, []), a));
     }
     expect(rate(s(true), { do: "toolbar", id: "BOX", button: "Delete" }).risk).toBe("commit");
+  });
+  test("a toolbar control's buttons are read only: the toolbar action and a press by their text say so", () => {
+    const only = (extra: unknown[]) => screen(win({ title: "Display Stock", toolbar: [], controls: extra as never }));
+    for (const id of ["BOX", "shell 107", "107"]) expect(() => planToolbar(only([bar]), { do: "toolbar", id, button: "Detailed Display" } as never, {} as never)).toThrow("BOX is a toolbar control: its buttons are read only");
+    for (const id of ["Detailed Display", "{ZDEL}"]) expect(noTargetText(only([bar]), id)).toContain("is a button of the toolbar control BOX: its buttons are read only");
+    // An id that names nothing is said as before.
+    expect(() => planToolbar(only([bar, html]), { do: "toolbar", id: "NOPE", button: "x" } as never, {} as never)).toThrow('No grid "NOPE"');
+  });
+  test("the driver says it before the guard rates it, and sends nothing", async () => {
+    const f = fakeDriver(screen(win({ title: "Display Stock", toolbar: [], controls: [bar] as never })));
+    await expect(f.d.assess({ do: "toolbar", id: "BOX", button: "Delete" })).rejects.toThrow("BOX is a toolbar control: its buttons are read only");
+    await expect(f.d.assess({ do: "press", id: "Delete" })).rejects.toThrow('"Delete" is a button of the toolbar control BOX');
+    expect(f.log.filter((x) => x.op === "act")).toEqual([]);
+  });
+  test("a docked toolbar or HTML control on the main window: Enter after Tab is a write, without one it navigates", () => {
+    const docked = (kind: string) => ({ id: 105, kind, type: kind === "html" ? "SAP.HTMLControl.1" : "SAP.Toolbar.1", buttons: kind === "toolbar" ? [{ fcode: "HIDEHELP", text: "Close", tooltip: "Close", icon: "", enabled: true }] : undefined, text: "Help" });
+    const enter = (controls: unknown[]) => assessDiag(screen(win({ controls: controls as never })), { do: "key", key: 0 } as never, undefined, { tabbed: true });
+    expect(enter([]).risk).toBe("navigate");
+    for (const kind of ["toolbar", "html"]) expect(enter([docked(kind)])).toMatchObject({ risk: "commit", reason: expect.stringContaining(`in the ${kind} control 105`) });
   });
   test("an HTML page's text is no target", () => {
     expect(resolveTarget(s(true), { do: "press", id: "Press Save to post" } as never)).toBeUndefined();

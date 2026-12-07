@@ -190,6 +190,8 @@ export function scrollables(s: DiagScreen): Named[] {
 function need(s: DiagScreen, action: Action, kinds: Named["kind"][], what: string): Named {
   const n = namedControl(s, action.id);
   if (!n) {
+    const bar = toolbarControl(s, action.id);
+    if (bar) throw new ActionError(readOnlyToolbar(bar));
     const here = scrollables(s)
       .filter((x) => kinds.includes(x.kind))
       .map((x) => x.id);
@@ -197,6 +199,25 @@ function need(s: DiagScreen, action: Action, kinds: Named["kind"][], what: strin
   }
   if (!kinds.includes(n.kind)) throw new ActionError(`${n.id} is a ${n.kind}, not a ${what}.`);
   return n;
+}
+
+/** A toolbar control (its buttons decoded, as the view lists them) on the active window, by its id. */
+export function toolbarControl(s: DiagScreen, raw: string | undefined): DiagControl | undefined {
+  const want = lower(clean(raw)).replace(/^shell\s+/, "");
+  if (!want) return undefined;
+  return activeWindow(s).controls.find((c) => c.buttons && [c.container, String(c.id)].some((x) => x && lower(x) === want));
+}
+
+/** The toolbar control whose button has this text, tooltip or function code ({CODE} too). */
+export function toolbarControlOf(s: DiagScreen, raw: string | undefined): DiagControl | undefined {
+  const want = lower(clean(raw)).replace(/^\{(.+)\}$/, "$1");
+  if (!want) return undefined;
+  return activeWindow(s).controls.find((c) => c.buttons?.some((b) => [b.text, b.tooltip, b.fcode].some((x) => x && lower(clean(x)) === want)));
+}
+
+/** Why a toolbar control's button is not pressed, and what to do instead. */
+export function readOnlyToolbar(c: DiagControl, button?: string): string {
+  return `${button ? `"${button}" is a button of the toolbar control ${controlId(c)}` : `${controlId(c)} is a toolbar control`}: its buttons are read only here and cannot be pressed. Use the screen's keys or menus instead, or sap_screenshot to see it.`;
 }
 
 // ---- trees ----

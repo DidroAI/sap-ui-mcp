@@ -47,7 +47,7 @@ describe("a toolbar control", () => {
     ]);
   });
   test("one line: by text, else quick info; a menu and what SAP greys out are marked", () => {
-    expect(diagView(s, { compact: true })).toContain("r2  toolbar BOX (shell 102): Open all | Totals (menu) | Delete (greyed out)");
+    expect(diagView(s, { compact: true })).toContain("r2  toolbar BOX (shell 102): Open all | Totals (menu) | Delete (greyed out)  (read only)");
     expect(diagView(s)).toContain("r2  toolbar BOX (shell 102): Open all: Open all nodes | Totals (menu) | Delete (greyed out)");
   });
 });
