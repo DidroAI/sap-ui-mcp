@@ -21,21 +21,21 @@
  *   {"do":"toolbar","id":"shell","button":"&FIND"}
  */
 import { compact, controlBlock } from "../core/compact.js";
-import { closestIds, menuSid, nearMiss, shortIds } from "../core/ids.js";
+import { closestIds, closestText, menuSid, nearMiss, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
-import { lookCall } from "../core/reads.js";
+import { lookCall, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
 import { assessAction, popupButton, questionRefusal } from "./assess.js";
-import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, windowOf } from "./controls.js";
+import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
 import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
-import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
+import { checkBeforeAct, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
 export { nothingSent, vkey } from "./keys.js";
@@ -69,11 +69,15 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // The control the action will act on, resolved as `act` resolves it: the guard judges that one.
     // A menu entry is named by its path, also while another menu is open (the open rows are controls of the view,
     // and "menu[5]/menu[3]" would be read as the handle of the open "menu[3]").
-    let resolved = action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
+    // A tab strip means the tab the value names (tabOfStrip): that tab is judged, and the act goes to it.
+    const tab = tabOfStrip(view, action);
+    const box = tab ? undefined : containerRefusal(view, action);
+    if (box) throw new ActionError(box);
+    let resolved = tab ? { ...action, id: tab } : action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
     let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
     // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved):
     // judged on the view with those rows read too, as the look read them.
-    const cell = /^(.+)\/[^/]+\[\d+,(\d+)\]$/.exec(String(action.id ?? "").trim());
+    const cell = tab ? null : /^(.+)\/[^/]+\[\d+,(\d+)\]$/.exec(String(action.id ?? "").trim());
     const table = cell?.[1] ? resolveIn(view, cell[1]) : undefined;
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && table && view.split("\n").some((l) => l.startsWith(`${table}  table  `))) {
       // The row is brought into the page's view and the table's cells read again, added to the ones read before.
@@ -88,9 +92,10 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // Only when the page has none either is it "no such control" rather than "may write".
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && action.id) {
       const found = await session.frame.evaluate(markControl, String(action.id)).catch(() => "unreadable");
-      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id)));
+      if (typeof found === "string" && !(await session.frame.evaluate(menuRowOpen, String(action.id)).catch(() => ""))) throw noControlLook(String(action.id), closestIds(viewIds(view), String(action.id), 3, false, idLabels(view), 0.5));
     }
     // An id written nearly right (ctxtX for txtX): the guard judged the control it was read as, and the act goes to that one.
+    if (tab) return { ...verdict, resolved: tab };
     return action.id !== undefined && resolved.id !== undefined && nearMiss(String(resolved.id), String(action.id)) ? { ...verdict, resolved: String(resolved.id) } : verdict;
   } catch (e) {
     if (e instanceof ActionError) throw e;
@@ -249,7 +254,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
   const full = await withTablesInView(session, read, sid);
   if (options.rows) {
     const before = controlBlock(full, sid);
-    if (!before) throw noControlLook(options.id);
+    if (!before) throw noControlLook(options.id, closestIds(viewIds(full), options.id, 3, false, idLabels(full)));
     // A text editor holds all its lines in the page: they are read from the view, numbered from 1.
     if (kindIn(full, sid) === "text-editor") return editorLines(before, full, options.rows.from, options.rows.to);
     const grid = kindIn(full, sid) === "grid";
@@ -262,17 +267,21 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     };
     // Columns asked for by name that are scrolled out sideways: brought into view first (they stay there).
     if (!unscrolled && options.cols?.length && kindIn(full, sid) === "table") await columnsIntoView(session, full, sid, options.cols).catch(noBar);
+    // A grid with no scrollbar drew all its rows: past the views' cap they are read from the page as they are.
+    let whole: number | undefined;
+    const upTo = options.rows.to;
     const answer = await readRows(
       {
         scrollTo: async (row) => {
-          if (unscrolled) return;
+          if (unscrolled) return false;
           let sc: Awaited<ReturnType<typeof scrollTo>>;
           try {
             sc = await scrollTo(session, sid, row);
           } catch (e) {
             noBar(e);
-            return;
+            return false;
           }
+          if (grid && typeof sc === "string") whole = upTo + 1;
           // The rows SAP shows are read only where the page shows them (shortTables): the row is brought there.
           await tableIntoView(session, sid, typeof sc === "string" ? row : row - sc.first);
           // A grid draws the rows it scrolled to a moment after the scroll's request: read before, a long
@@ -280,7 +289,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
           if (grid && typeof sc !== "string") await rowDrawn(session, sid, Math.min(row, sc.total - 1));
         },
         block: async () => {
-          const screen = await look(session);
+          const screen = await look(session, whole);
           const block = controlBlock(screen, sid);
           return block === undefined ? undefined : { block, screen };
         },
@@ -293,10 +302,13 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
       // The control as the screen showed it: a table control goes back there, and rows the range skips are said.
       { block: before, screen: full },
     );
-    return unscrolled ? `${answer}\n${unscrolled}` : answer;
+    // SAP kept the table where it was: an error or a warning in the status bar holds the screen.
+    const held = / not read: SAP did not scroll the table there/.test(answer) ? closedByMessage(full) : undefined;
+    const why = held ? `  (why: ${held.replace(/SAP keeps fields closed/, "SAP holds the screen")})` : "";
+    return [answer, unscrolled, why].filter(Boolean).join("\n");
   }
   let block = controlBlock(full, sid);
-  if (!block) throw noControlLook(options.id);
+  if (!block) throw noControlLook(options.id, closestIds(viewIds(full), options.id, 3, false, idLabels(full)));
   if (kindIn(full, sid) === "html-viewer") {
     // The viewer alone: its text whole (the view of the screen holds the start of it).
     const v = (await viewerFrames(session)).find((x) => x.sid === sid);
@@ -351,7 +363,11 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     const markAll = session.allPosts;
     await watchFiles(session).catch(() => {});
     const before = named ? await freshView(session) : await freshView(session).catch(() => "");
-    const resolved = named ? { ...a, id: resolveIn(before, String(a.id)) } : a;
+    // A tab strip: the tab the value names, as assess judged it (asJudged passes that tab's id).
+    const tab = named ? tabOfStrip(before, a) : undefined;
+    const box = named && !tab ? containerRefusal(before, a) : undefined;
+    if (box) throw new ActionError(box);
+    const resolved = tab ? { ...a, id: tab } : named ? { ...a, id: resolveIn(before, String(a.id)) } : a;
     // A control of a window behind a popup takes nothing: said at once, with the popup, not after a click has timed out.
     const covered = a.id === undefined ? undefined : behindPopup(before, (menuSid(String(a.id)) ?? String(resolved.id)), a.do);
     if (covered && a.do !== "scroll" && (await session.blocked())) throw new ActionError(covered);
@@ -362,7 +378,14 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
         `The command field is behind a popup, so okcode ${String(a.value ?? "")} was not run: ${popupName(before, inFront)} is open, and SAP takes no command while a popup is open (not /n either). Answer or close the popup first, then send the command again.`,
       );
     const windows = session.windowsOpened;
-    const done = await run(session, resolved);
+    const done = await run(session, resolved).catch((e: unknown) => {
+      // An id that names nothing: the closest ones of the screen, by name and label, so the next call can be right.
+      if (e instanceof ActionError && before && /^No control "[^"]*" on this screen\. /.test(e.message)) {
+        const close = closestIds(viewIds(before), String(a.id ?? ""), 3, false, idLabels(before), 0.5);
+        if (close.length) throw new ActionError(e.message.replace(/ on this screen\. /, ` on this screen${closestText(close)}. `));
+      }
+      throw e;
+    });
     // Said only when no frame of the page sent a request either: a request this session does not count as Web GUI's
     // (a Web Dynpro frame taken for Web GUI, live 2026-12-06: Enter reached SAP and the answer said nothing was sent)
     // leaves what SAP got unknown.
@@ -632,8 +655,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         return r.first === r.from ? `${r.sid} cannot move further ${to.replace(/most$/, "")}` : `scrolled ${r.sid} sideways: the view lists the columns on screen now`;
       // Rows the table shows below the bottom of the page are not read until the page shows them (shortTables).
       const paged = await tableIntoView(session, r.sid, typeof to === "number" ? to - r.first : 0);
-      if (r.first === r.from && paged) return `scrolled ${r.sid}: rows ${r.first} to ${last} of ${r.total} (the page, to show the table; its rows did not move)`;
-      return r.first === r.from ? `${r.sid} is already there: rows ${r.first} to ${last} of ${r.total}` : `scrolled ${r.sid}: rows ${r.first} to ${last} of ${r.total}`;
+      if (r.first === r.from && paged && (r.aimed === undefined || r.aimed === r.first)) return `moved the page to show ${r.sid}: rows ${r.first} to ${last} of ${r.total}; its rows did not move`;
+      // SAP kept the control short of the row asked for: an error or a warning in the status bar holds the screen.
+      const held = r.first === r.from && r.aimed !== undefined && r.aimed !== r.first ? statusMessage(await freshView(session).catch(() => "")) : undefined;
+      const why = held ? `SAP holds the screen while the status bar shows the ${held.type === "E" ? "error" : "warning"} "${held.text}": ${held.type === "E" ? "correct the field it is about, then Enter" : "Enter accepts it"}; then scroll` : "";
+      return scrollAnswer({ id: r.sid, from: r.from, first: r.first, last, total: r.total, aimed: r.aimed, why });
     }
     case "tree":
     case "grid": {
@@ -754,6 +780,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         return `set ${c.sid}`;
       }
       if (c.type === "GuiCheckBox") return run(session, { ...a, do: "check" });
+      // A radio button is chosen, as "check" or "select" chooses it: "set" with true, "X" or its text means that.
+      if (c.type === "GuiRadioButton") return run(session, { ...a, do: "check", value: !/^(false|0|off|no|)$/i.test(String(a.value ?? true).trim()) });
       if (c.type === "GuiComboBox")
         return run(session, { ...a, do: "combo", key: a.value });
       if (c.type === "GuiSearchHelpHeaderItem" && !c.readonly) {
@@ -779,6 +807,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     case "press":
       if (c.type === "GuiStatusBar") return messageHelp(session, c.sid);
       if (c.overflow) return pressOverflow(session, c);
+      // A tab (or a strip's tab, tabOfStrip) is selected: its lost click is made again, as select does.
+      if (c.type === "GuiTab") return run(session, { ...a, do: "select" });
       if (c.type === "GuiButton") await clickForRoundtrip(session, c.sid, true, true);
       else await session.roundtrip(() => loc.click(), 1200);
       return `pressed ${c.sid}`;
@@ -810,7 +840,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       return `value help on ${c.sid}`;
     case "check": {
       if (c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX")
-        throw new ActionError(`${c.sid} is a ${typeName(c.type)}, not a checkbox: use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row.`);
+        throw new ActionError(`${c.sid} is a ${typeName(c.type)}, not a checkbox: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row'}.`);
       const on = wantsOn(a.value);
       if (c.readonly) throw new ActionError(await closedText(session, `${c.sid} cannot be changed here: it is greyed out (read-only). It stays ${c.checked ? "checked" : "unchecked"}.`));
       if (c.type === "GuiRadioButton" && !on) throw new ActionError(`${c.sid} is a radio button: it is turned off by selecting another one of its group.`);
@@ -862,7 +892,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         if (at) return `${await run(session, { do: "select", id: cell[1], row: at.first + Number(cell[2]) })} (the click on its cell ${c.sid})`;
       }
       // Web GUI takes "press" for a button (docs/reference/actions.md); "click" only on an HTML viewer's element.
-      throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: use "press" for a button, "select" for a tab, a radio button or a menu entry.` : `unknown action ${a.do}`);
+      throw new ActionError(a.do === "click" ? `Web GUI does not take "click" on ${String(a.id ?? "this control")}: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, a radio button or a menu entry'}.` : `unknown action ${a.do}`);
   }
 }
 

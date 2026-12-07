@@ -140,7 +140,7 @@ describe("fiori driver: open, Back and unknown keys", () => {
     expect(cleared.clicks).toEqual(["Tab"]);
     // Still there and not taking the key: that is said.
     const covered = on({ ui5Control: { status: "TARGET", note: "sap.m.Input app--X" } }, { ...gone, count: async () => 1 });
-    await expect(covered.d.act({ do: "set", id: "X", value: "1" })).rejects.toThrow("the control is covered, hidden or not ready");
+    await expect(covered.d.act({ do: "set", id: "X", value: "1" })).rejects.toThrow("it is hidden or not ready, and no popup is open");
   });
 
   test("open sets the launchpad's hash and is rated before any control is looked up", async () => {

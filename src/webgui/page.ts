@@ -53,6 +53,13 @@ export function extractLook(limits: {
       t.endsWith(" ") ? t.length - 1 : t.length,
     );
   };
+  /** Do two texts say something alike (core/words.ts alike; this code runs in the page, so it is written out here). */
+  const alikeTexts = (a: string, b: string) => {
+    const stop = ["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "f\u00fcr", "mit"];
+    const ws = (s: string) => s.toLowerCase().split(/[^a-z0-9\u00e4\u00f6\u00fc\u00df]+/).filter((w) => w.length > 2 && !stop.includes(w));
+    const y = ws(b);
+    return ws(a).some((p) => y.some((q) => p === q || (p.length >= 4 && q.length >= 4 && p.slice(0, 4) === q.slice(0, 4))));
+  };
   const unesc = (s: string) =>
     s
       .replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) =>
@@ -260,21 +267,31 @@ export function extractLook(limits: {
     const f = el.getBoundingClientRect();
     const modal = info(el).modal;
     const own = criterion(sid);
-    let best: { right: number; text: string } | undefined;
+    let best: { right: number; text: string; mine: boolean } | undefined;
     for (const x of rowLabels) {
       // A selection screen's name of another criterion is not this field's.
       if (x.modal !== modal || x.r.right > f.left + 1 || (own && x.sel !== undefined && x.sel !== own)) continue;
       const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
-      if (sameRow && (!best || x.r.right > best.right)) best = { right: x.r.right, text: x.text };
+      if (sameRow && (!best || x.r.right > best.right)) best = { right: x.r.right, text: x.text, mine: !!own && x.sel === own };
     }
-    return best?.text ?? "";
+    return best ?? { text: "", mine: false };
   };
   /**
    * The row label a field or dropdown with no label of its own takes (rowName), or "": only a read-only one, not a
    * cell ([col,row]), and not one whose tooltip asks ("...?"): the guard reads a popup's question from its fields' names
    * (assess.ts commitQuestion). A label drawn apart right before it still names it (field-labels.ts).
+   * A field whose tooltip says something else than the row label is not that label's description: it keeps its
+   * tooltip (VA03: "Net value [9.018,00] [USD]", the currency is "SD Document Currency", not "Net value"; MM03's
+   * description "Material Description" stays "Material"). Same rule as SAP GUI scripting (sapgui/format.ts ownLabels):
+   * there a LeftLabel is dropped when another field owns it; here every row label is one SAP ties to another field
+   * (rowLabels keeps no other), so a text that names no field never names a field here at all.
    */
-  const rowNamed = (el: Element, sid: string, tip: string, ro: boolean) => (!ro || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip) ? "" : rowName(el, sid));
+  const rowNamed = (el: Element, sid: string, tip: string, ro: boolean) => {
+    if (!ro || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip)) return "";
+    // A selection screen's text of the field's own criterion names it whatever its tooltip ("Selection option").
+    const { text, mine } = rowName(el, sid);
+    return text && tip && !mine && !alikeTexts(tip, text) ? "" : text;
+  };
   /** The name of a field: its label, else the label of its SAP name (S/4HANA writes some as lbl*NAME), else "". */
   const nameOf = (el: Element, sid: string) =>
     labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl*$1")) ?? "";
@@ -755,7 +772,14 @@ export function extractLook(limits: {
           return `${name}=${headTitle(th)}`;
         });
         const s = scrollInfo(el.id);
-        const shown = m.rows.filter(([, r]) => inView(r.tr, m.box));
+        // The rows SAP drew in the grid's box, also those above or below the page's view: a grid with no
+        // scrollbar of its own holds all its rows, and the page scrolls them (FD10N's 18 rows, 14 in view,
+        // read "no rows 14 to 17": bench FIN-03, S/4HANA Web GUI, 2026-12-06).
+        const inBox = (tr: Element) => {
+          const r = tr.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.bottom > m.box.top + 2 && r.top < m.box.bottom - 2 && r.right > m.box.left + 2 && r.left < m.box.right - 2;
+        };
+        const shown = m.rows.filter(([, r]) => inBox(r.tr));
         const total = Number.isNaN(s.total) ? m.rows.length : s.total;
         const idOfCol = (c: number, i: number) => /\/col([^/]+)$/.exec(m.heads.get(c) ? info(m.heads.get(c)!).sid : "")?.[1] ?? colIds[i] ?? String(c);
         // A title above the column headers (the two lists of "Change Layout").
@@ -2097,6 +2121,8 @@ export interface Scrolled {
   first: number;
   visible: number;
   total: number;
+  /** The first row the scroll aimed at, from 0, within the rows the control can start at. */
+  aimed?: number;
   /** False when this Web GUI gives no access to its scrollbar object: the caller then clicks the scrollbar. */
   moved: boolean;
   /** DOM id of the scrollbar, for the caller's fallback. */
@@ -2133,7 +2159,17 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
     const horizontal = /5:'HORIZONTAL'/.test(ls);
     return owner === root.id && horizontal === sideways && (sideways ? (e as HTMLElement).offsetWidth > 0 : (e as HTMLElement).offsetHeight > 0);
   });
-  if (!bar) return sideways ? `all columns of ${a.sid} are on screen: nothing to scroll sideways` : `all rows of ${a.sid} are on screen: nothing to scroll`;
+  if (!bar) {
+    if (sideways) return `all columns of ${a.sid} are on screen: nothing to scroll sideways`;
+    // No scrollbar: SAP drew every row, and the view reads them all, also those the page shows only when
+    // scrolled (FD10N, bench FIN-03). The row asked for is brought into the page's view, for a screenshot.
+    const grid = /Type:'GuiGridView'/.test(root.getAttribute("data-ls") ?? "");
+    const rows = new Set(Array.from(grid ? root.querySelectorAll("td[lsmatrixrowindex]") : []).map((td) => Number(td.getAttribute("lsmatrixrowindex"))).filter((n) => n > 0));
+    if (grid && typeof a.to === "number") root.querySelector(`td[lsmatrixrowindex='${a.to + 1}']`)?.closest("tr")?.scrollIntoView({ block: "nearest" });
+    // Past the views' cap (core/reads.ts ROW_CAP, 120) the view shows the first rows only: lists.ts adds the read of the rest.
+    if (rows.size > 120) return `all rows of ${a.sid} are drawn (0 to ${rows.size - 1}): nothing to scroll`;
+    return rows.size ? `all rows of ${a.sid} are drawn (0 to ${rows.size - 1}) and in the view: nothing to scroll` : `all rows of ${a.sid} are drawn and in the view: nothing to scroll`;
+  }
   // The scrollbar's object, from the event it handles: it knows where the list is now. The element's
   // lsdata only says where it was when the server last drew it; a grid that scrolls in the page moves on.
   interface Bar {
@@ -2209,7 +2245,7 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
   else if (a.to === "here") want = pos;
   else return `scroll "to" is a row number, "next", "prev", "first" or "last"; sideways "right", "left", "leftmost" or "rightmost"`;
   want = Math.min(Math.max(1, want), Math.max(1, max));
-  const res: Scrolled = { sid: a.sid, from: pos - 1, first: want - 1, visible, total: Number.isNaN(total) ? max + visible - 1 : total, moved: true, bar: bar.id };
+  const res: Scrolled = { sid: a.sid, from: pos - 1, first: want - 1, aimed: want - 1, visible, total: Number.isNaN(total) ? max + visible - 1 : total, moved: true, bar: bar.id };
   if (want === pos) return res;
   if (!live?.scrollToPosition) return { ...res, first: pos - 1, moved: false };
   live.scrollToPosition(want);

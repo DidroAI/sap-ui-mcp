@@ -36,6 +36,29 @@ change the tools or the view format.
 
 ### Changed
 
+- `SAP_WRITE=off`: the button that switches a screen between display and
+  change mode ("Switch Between Display and Change" in BP, "Display/Change",
+  "Display <-> Edit") is navigate on SAP GUI, Web GUI and DIAG when its
+  words say nothing else and no popup is open. It saves nothing: to change
+  mode SAP takes the lock, and leaving change mode with unsaved input brings
+  SAP's save popup, judged on its own (Yes is a write). On SAP GUI
+  scripting, a refused view button of a screen in change mode ("Change ..."
+  title, Save on offer) says to switch to display mode first.
+- Fiori: `sap_act` with `app` and no `do`, with a look, or beside `actions`
+  opens the app first (only in a Fiori or Web Dynpro tab; an app already on
+  screen is not opened again). `select`, `press`, `click`, `dblclick` and
+  `check` with a table's id and `row` are judged and act on that row. After
+  a key that opened SAPUI5's "Scan a Barcode" dialog, the dialog is closed
+  when that runs none of the app's code, and the answer says so.
+- Web GUI: `click` on a checkbox or dropdown names the action to use
+  (`check`, `combo`).
+- Scroll and read answers changed wording: "moved X to rows a to b of N",
+  "X is already there", "X did not move ... not row K" with the status-bar
+  message that holds the screen, "(the end)" on the last row; a read names
+  the rows it did not read and why, and "the control has no rows". SAP GUI
+  reads the position back after the roundtrip. Web GUI reads every row a
+  grid drew, also below the page's view and past 120 rows of a grid with no
+  scrollbar.
 - DIAG: the menu line ends `(every entry: sap_look with id "mbar")`.
 - Recorder and replay: in DIAG, the command field is `okcd`; a toolbar
   control is known by its shell number (`shell 102`, the container's name
@@ -220,6 +243,14 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- With `SAP_WRITE=off` and a popup open, a refused write says how to go on
+  without it: close the popup first (Cancel/Escape), never `/n` or Back,
+  which SAP does not take while a popup is open. A write the user can see is
+  still left for them on the screen.
+- `set` on the command field with a command (`/nFB50`, `/oVA03`, `/*SE38`)
+  runs it as `{"do":"okcode"}`, judged by the guard as one, and the answer's
+  line says so (no Enter needed). Anything else typed there is still
+  refused, and the refusal's example is the agent's own command.
 - DIAG (network reader), compact view: the lines of SAP GUI scripting and
   Web GUI, one control per line, `ctxtVBAK-VBELN  field  Order = "5000"
   (read-only)  (f4)`, in place of a line per screen row. Ids as scripting
@@ -347,6 +378,41 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- Guard, with `SAP_WRITE=off`: dialogs that only change what a list shows
+  run. Execute (Enter) in ALV's filter values ("Determine Values for Filter
+  Criteria"), Copy (Enter) in S/4's Change Layout (its field list of column
+  names was read as a question), ALV's Add Up Values on ALV's own list, and
+  MB51's Material Document and Accounting Document. Saving a layout or a
+  variant, and a popup that asks to save, are still writes.
+- Guard, with `SAP_WRITE=off`: Enter named Copy or Adopt counts as plain
+  Enter only in a list's view dialog (Change Layout, Filter, Sort) or a value
+  help's hit list. Elsewhere, such as SE38's "Copy Program" popup, it does
+  the copy and is a write, on SAP GUI, Web GUI and DIAG. DIAG also holds back
+  an Enter whose words act ("Print (Enter)"), as SAP GUI does.
+- An id that names nothing is answered with the closest ids of the screen,
+  by the SAP name written as a part of one (`KUNNR`: `ctxtDD_KUNNR-LOW`)
+  and by the label the screen shows, each with its label:
+  `(closest: ctxtDD_KUNNR-LOW (Customer account))`. Web GUI says it for an
+  action too, not only for `sap_look`; an id of another screen gets none.
+  On an action, only ids that differ by at most half their name are named.
+- `sap_act` with `newSession` and `actions`: the actions run in the new
+  session once it is open, guarded as any batch. The call was refused, and
+  the agent opened the session and acted in two calls. A step the batch
+  refuses (a `/o`, a command or list the policy refuses, a step that does
+  not parse) is refused before the session opens.
+- Web GUI: `select` on a tab strip (`tabsTABSPR1`) with a tab's id or title
+  as `value` selects that tab, judged as that tab. Without one it is refused
+  with the strip's tabs; it answered "selected" and nothing changed. `press`
+  on a tab selects it, with select's second click when the first is lost.
+  An action on the toolbar (`tbar[0]`) is refused with its buttons. The
+  handles the compact view prints for a tab strip and the toolbar
+  (`tabsITEM_DETAIL`, `tbar[0]`) are read by `sap_look`. `set` on a radio
+  button chooses it; errors for the wrong verb write out the right action
+  (`{"do":"select","id":"tabpT\02"}`).
+- Web GUI and SAP GUI: a read-only field with no label of its own takes the
+  label on its row only when its tooltip says something alike (MM03's
+  description stays "Material"). VA03's currency right of "Net value" is
+  "SD Document Currency" again, MIRO's right of "Amount" its currency.
 - DIAG: a checkbox or radio button with a function code shows its whole
   text: "Database table", not "Datab" (SE11, PA20, SE09). Its text was cut
   by the code's length. The compact view shortens the main window behind a

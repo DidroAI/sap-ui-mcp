@@ -164,6 +164,37 @@ export function rowLines(view: string, c: RowControl): { n: number; text: string
   return out;
 }
 
+/**
+ * Where a scroll asked for would put the first row: `to` (a row from 0, "next", "prev", "first", "last") from
+ * `from`, a page of `visible` rows, `total` rows; within the rows the control can start at. Undefined when
+ * not known ("here", sideways, no page size).
+ */
+export function scrollAim(to: unknown, from: number, visible: number | undefined, total: number | undefined): number | undefined {
+  if (visible === undefined || total === undefined || Number.isNaN(visible) || Number.isNaN(total) || visible < 1) return undefined;
+  const max = Math.max(0, total - visible);
+  const want = typeof to === "number" ? to : to === "next" ? from + visible : to === "prev" ? from - visible : to === "first" ? 0 : to === "last" ? max : undefined;
+  return want === undefined ? undefined : Math.max(0, Math.min(Math.floor(want), max));
+}
+
+/**
+ * A scroll's answer, the same on every surface: "moved X to rows 40 to 59 of 120", "X is already there: rows
+ * ...", or "X did not move" when SAP kept it short of the row asked for (`aimed`). Rows count from 0; the
+ * last row of the control is said ("the end") so that no read is aimed past it. Said wrongly, an agent was
+ * told "already there: rows 6 to 11" for "to 0" on a table that SAP did not move, and looked again and again
+ * (bench MD-01, Web GUI ECC, 2026-12-06).
+ */
+export function scrollAnswer(a: { id: string; unit?: "rows" | "lines"; from: number; first: number; last: number; total: number | undefined; aimed?: number | undefined; why?: string }): string {
+  const unit = a.unit ?? "rows";
+  const of = a.total === undefined || Number.isNaN(a.total) ? "" : ` of ${a.total}`;
+  const end = a.total !== undefined && !Number.isNaN(a.total) && a.last >= a.total - 1 ? " (the end)" : "";
+  const where = `${unit} ${a.first} to ${a.last}${of}${end}`;
+  // Short of a row past the end is the end, not a scroll SAP refused (a page size one off says so too).
+  const atEnd = a.total !== undefined && a.last >= a.total - 1;
+  if (a.first === a.from && a.aimed !== undefined && a.aimed !== a.first && !(a.aimed > a.first && atEnd))
+    return `${a.id} did not move: it still shows ${where}, not ${unit.slice(0, -1)} ${a.aimed}${a.why ? `. ${a.why}` : ""}`;
+  return a.first === a.from ? `${a.id} is already there: ${where}` : `moved ${a.id} to ${where}`;
+}
+
 /** The most rows a scroll's answer lists. */
 export const SCROLL_ROWS = 15;
 
@@ -176,13 +207,14 @@ export const SCROLL_ROWS = 15;
  * "" when there is nothing to add.
  */
 export function scrollAddition(note: string, view: string, shown: string): string {
-  const m = /(?:^|\b)(?:scrolled (\S+?)|(\S+) is already there): (?:rows|lines) (\d+) to (\d+)(?: of (\d+))?/.exec(note);
+  // "moved the page to show X: rows ..." (Web GUI: the rows below the page came into view) is a scroll that moved.
+  const m = /(?:^|\b)(?:scrolled (\S+?): |moved the page to show (\S+?): |moved (\S+) to |(\S+) is already there: )(?:rows|lines) (\d+) to (\d+)(?: of (\d+))?/.exec(note);
   if (!m) return "";
-  const id = (m[1] ?? m[2] ?? "").replace(/:$/, "");
-  const from = Number(m[3]);
-  const to = Number(m[4]);
-  const total = m[5] === undefined ? undefined : Number(m[5]);
-  if (m[2] !== undefined) {
+  const id = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").replace(/:$/, "");
+  const from = Number(m[5]);
+  const to = Number(m[6]);
+  const total = m[7] === undefined ? undefined : Number(m[7]);
+  if (m[4] !== undefined) {
     const off: string[] = [];
     if (from > 0) off.push(`rows 0 to ${from - 1} (${lookCall(id, 0, from - 1)})`);
     if (total !== undefined && to + 1 < total) off.push(`rows ${to + 1} to ${total - 1} (${lookCall(id, to + 1, total - 1)})`);

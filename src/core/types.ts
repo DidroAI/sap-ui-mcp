@@ -97,6 +97,17 @@ export interface Assessment {
    * guard judged, and the answer says what was read.
    */
   resolved?: string;
+  /**
+   * The title of the popup (modal window) the action is judged on, when one is open. SAP takes no command
+   * (not /n either) and no Back while it is, so a refusal there says to close it first (core/guard.ts `decide`).
+   */
+  popup?: string;
+  /**
+   * For a function refused only because it is not known to be safe: the way the same function reads, when the
+   * surface knows one ("switch to display mode first": a view button of BP's change screen). The refusal says it
+   * in place of "do not look for another way" (core/guard.ts `decide`).
+   */
+  instead?: string;
 }
 
 export interface LookOptions {

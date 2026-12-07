@@ -85,14 +85,14 @@ describe("sapgui: scrolling", () => {
   test("a grid scrolls to a row, and the view then holds the rows from there", async () => {
     const w = world();
     const d = await w.open();
-    expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: 60 })).toBe(`scrolled ${GRID}: rows 60 to 79 of 120`);
+    expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: 60 })).toBe(`moved ${GRID} to rows 60 to 79 of 120`);
     expect(w.acts()).toEqual([{ do: "scroll", id: GRID, to: 60 }]);
     const view = await d.look({ compact: true });
     expect(view).toContain("  row 60: 1060 | OR");
     // The rows the reader did not read: the exact calls that read them (SAP-58).
     expect(view).toContain('  ... 70 more rows (shown: 60 to 109): sap_look {"id":"cntlGRID1/shell","rows":"0-59"} or sap_look {"id":"cntlGRID1/shell","rows":"110-119"} reads them');
-    expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: "last" })).toBe(`scrolled ${GRID}: rows 100 to 119 of 120`);
-    expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: "last" })).toBe(`${GRID} is already there: rows 100 to 119 of 120`);
+    expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: "last" })).toBe(`moved ${GRID} to rows 100 to 119 of 120 (the end)`);
+    expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: "last" })).toBe(`${GRID} is already there: rows 100 to 119 of 120 (the end)`);
   });
   test("scrolling is a read for the guard", async () => {
     const d = await world().open();
@@ -101,7 +101,7 @@ describe("sapgui: scrolling", () => {
   test("a table control scrolls by its scrollbar; the view says which row its row 0 is", async () => {
     const w = world();
     const d = await w.open();
-    expect(await d.act({ do: "scroll", id: "tblZPROGTC_ITEMS", to: 30 })).toBe(`scrolled ${TABLE}: rows 30 to 31 of 60`);
+    expect(await d.act({ do: "scroll", id: "tblZPROGTC_ITEMS", to: 30 })).toBe(`moved ${TABLE} to rows 30 to 31 of 60`);
     const view = await d.look({ compact: true });
     expect(view).toContain('tblZPROGTC_ITEMS  table  rows 60 (visible 2, first 30)  (rows numbered in the whole table: "row" in actions takes these numbers; a cell id counts rows on the screen: txtZITM-POSNR[0,0] is row 30)');
     expect(view).toContain("  row 30: Item=310");

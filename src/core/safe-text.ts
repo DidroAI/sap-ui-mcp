@@ -136,6 +136,51 @@ export function namesF8(words: string, elsewhere = false): boolean {
   return false;
 }
 
+/**
+ * The names SAP gives Enter's function that are not safe words themselves: "Copy (Enter)" (a hit list, S/4's
+ * Change Layout), "Adopt (Enter)" (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on other
+ * releases). Bare words, as namesF8 takes them. They are only Enter where the popup is a list's view dialog or a
+ * value help's hit list (each surface's enterNamesHold): in SE38's "Copy Program" popup Enter copies the program.
+ */
+const ENTER_NAMES = new Set(["copy", "adopt", "übernehmen", "copier", "reprendre", "copiar", "aceptar"]);
+export const namesEnter = (words: string): boolean => ENTER_NAMES.has(words);
+/** Every text given is empty or Enter's own name (namesEnter): "Copy   (Enter)". */
+export const onlyEnterNames = (...texts: (string | undefined)[]): boolean => {
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.length > 0 && words.every(namesEnter);
+};
+
+/**
+ * The function that switches a screen between display and change mode, and nothing else: "Switch Between Display
+ * and Change (F6)" (BP), "Display <-> Change" (VA02, ME23N), "Anzeigen <-> Ändern", "Afficher <-> Modifier". The rule
+ * for a change-mode switch is F8's (namesF8: "Change (F8)", "Change Element"): it saves nothing, Save is a step of its
+ * own. To change mode SAP locks the object, as "Change (F8)" does; to display mode it releases the lock, and with
+ * unsaved input it first asks whether to save, a popup the guard judges on its own (commitQuestion).
+ * Every word must be a display word, a change word or the words that join them, with one of each.
+ */
+const MODE_DISPLAY = new Set("display anzeigen afficher visualiser visualizar mostrar".split(" "));
+const MODE_GLUE = new Set(
+  "switch toggle between and or mode to <-> <=> -> <- ↔ - wechseln umschalten zwischen und oder modus basculer entre et ou mode cambiar alternar y o modo".split(" "),
+);
+/** Bare words (namesF8's) that are the display/change switch's own name. */
+const switchName = (words: string): boolean => {
+  const w = words.split(/[\s/]+/).filter(Boolean);
+  return w.some((x) => MODE_DISPLAY.has(x)) && w.some((x) => CHANGES.has(x)) && w.every((x) => MODE_DISPLAY.has(x) || CHANGES.has(x) || MODE_GLUE.has(x)) && !actsIn(words);
+};
+/** Every text given is empty or the display/change switch's own name, and one is: "", "Switch Between Display and Change   (F6)". */
+export const switchesMode = (...texts: (string | undefined)[]): boolean => {
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.length > 0 && words.every(switchName);
+};
+
+/** "Execute", "Ausführen", "Exécuter", "Ejecutar", "Start", "Run": what F8 does on a selection screen (it runs the report). */
+const EXECUTE_RE = /(?<![\p{L}\p{N}])(?:execute|exec\.?|run|start|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/giu;
+/**
+ * The word that acts in the texts of a safe key's button or key, Execute aside (F8 runs the selection): "Print" in
+ * "Print (Enter)", "Copy" in "Copy (F2)". The scripting and DIAG surfaces hold such a key back.
+ */
+export const keyActs = (...texts: (string | undefined)[]): string | undefined => actsIn(texts.map(withoutShortcut).join(" ").replace(EXECUTE_RE, " "));
+
 /** Bare words that are F2's own name: F8's, or "choose", "selection options", "item detail", "analyze session". */
 export function namesF2(words: string, elsewhere = false): boolean {
   if (namesF8(words, elsewhere)) return true;

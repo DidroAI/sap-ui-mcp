@@ -737,6 +737,11 @@ export function displayTitle(language: string | undefined | null, title: string 
   return DISPLAY_TITLE_RE.test(t) && !CHANGE_TITLE_RE.test(t) && !commitWord(t);
 }
 
+/** Does a window title say that the screen changes an object ("Change Organization: 17300031")? Covered languages only. */
+export function changeTitle(language: string | undefined | null, title: string | undefined): boolean {
+  return languageCovered(language) && CHANGE_TITLE_RE.test(clean(title));
+}
+
 /**
  * Transactions that open an object to display it, in every logon language: their screens are display
  * screens whatever the title says (ME23N titles a purchase order "Standard PO 4500000061 Created by ...").
@@ -894,6 +899,46 @@ export function viewDialog(language: string | undefined | null, title: string | 
   if (commitWord(title)) return false;
   const means = safeWord(language, title);
   return means === "filter" || means === "sort" || means === "list layout";
+}
+
+/**
+ * SAP's own ALV list programs: the full-screen grid (SAPLSLVC_FULLSCREEN) and the classic list (SAPLKKBL). Every
+ * report that shows its list through ALV (REUSE_ALV_GRID_DISPLAY...) is on them, a Z report too, and its own buttons
+ * share the application toolbar with ALV's standard functions. So the program says only that ALV's functions may be
+ * there; the words must be ALV's own names for them (ALV_TOTALS_RE), never a word a report may give its own button.
+ */
+const ALV_PROGRAMS: ReadonlySet<string> = new Set(["SAPLSLVC_FULLSCREEN", "SAPLKKBL"]);
+/**
+ * ALV's standard texts for its totals functions (&UMC "Add Up Values", &SUM "Subtotals..."), and their translations.
+ * Not a bare "Total", "Totals" or "Summe": a report's own button may carry those and do anything. Where a surface
+ * shows the function code (&UMC, &SUM in a grid's toolbar), the code decides (SAFE_CODES), not these words.
+ */
+const ALV_TOTALS_RE = /^(?:add up values|subtotals|summieren|zwischensummen|totaliser|sous-totaux|totalizar|subtotales)$/iu;
+/**
+ * A function of the application toolbar of an ALV list that is ALV's own totals function, by its standard text on a
+ * screen of ALV's own program. Bench INV-06 (MB51): "Add Up Values (Shift+F7)" was refused with writes off. The
+ * leftover: a report's own button given exactly ALV's text ("Add Up Values") is taken for ALV's.
+ */
+export function alvTotals(program: string | undefined, text: string | undefined): boolean {
+  if (!ALV_PROGRAMS.has((program ?? "").trim().toUpperCase())) return false;
+  const t = clean(text).replace(/\([^()]*\)\s*$/, "").replace(/\.\.\.|…/g, "").trim();
+  return ALV_TOTALS_RE.test(t);
+}
+
+/**
+ * Report transactions whose list only displays what was selected, with no function of their own that writes:
+ * MB51 lists material documents (RM07DOCS). Its buttons that name a document open that document to display it.
+ */
+const DISPLAY_LISTS: ReadonlySet<string> = new Set(["MB51"]);
+const DOCUMENT_KEY_RE = /^(?:material|accounting|purchasing|purchase order|sales|billing|financial)?\s*(?:document|doc\.)$/iu;
+/**
+ * A button of a display list (DISPLAY_LISTS) that names only the document of the chosen line: "Material
+ * Document (Ctrl+Shift+F7)", "Accounting Document" in MB51. Bench INV-06: refused with writes off.
+ */
+export function documentKey(tcode: string | undefined, text: string | undefined): boolean {
+  if (!DISPLAY_LISTS.has((tcode ?? "").trim().split(/\s+/)[0]?.toUpperCase() ?? "")) return false;
+  const t = clean(text).replace(/\([^()]*\)\s*$/, "").trim();
+  return DOCUMENT_KEY_RE.test(t) && !commitWord(t) && !actWord(t);
 }
 
 /**
@@ -1256,4 +1301,18 @@ export function isoDateAs(value: string, format: string | undefined): string | u
   if (!f || new Set([f[1], f[3], f[4]]).size !== 3) return undefined;
   const part = (p: string | undefined) => (p === "YYYY" ? y : p === "MM" ? mo : d);
   return [part(f[1]), part(f[3]), part(f[4])].join(f[2] ?? ".");
+}
+
+/** Words that say nothing about what a text names ("Maximum no. of hits" and "Row Index of Internal Tables" share only "of"). */
+const NAME_STOP = new Set(["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "für", "mit"]);
+const nameWords = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^a-z0-9äöüß]+/)
+    .filter((w) => w.length > 2 && !NAME_STOP.has(w));
+/** Do two texts say something alike: a word in common, or words that start the same (Valid / Validity)? */
+export function alike(a: string, b: string): boolean {
+  const x = nameWords(a);
+  const y = nameWords(b);
+  return x.some((p) => y.some((q) => p === q || (p.length >= 4 && q.length >= 4 && p.slice(0, 4) === q.slice(0, 4))));
 }

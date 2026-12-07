@@ -150,7 +150,7 @@ describe("the command field", () => {
   test("set, focus, dblclick and the rest are refused there; okcode is the way", () => {
     const p = policyFromEnv({ SAP_WRITE: "on" });
     for (const verb of ["set", "focus", "dblclick", "press", "click", "combo", "f4", "select"]) {
-      const a = normalizeAction({ do: verb, id: "wnd[0]/tbar[0]/okcd", value: "/nSE38" });
+      const a = normalizeAction({ do: verb, id: "wnd[0]/tbar[0]/okcd", value: "SE38" });
       expect(commandFieldRefusal(a)).toContain('{"do":"okcode"');
       expect(decide(p, a, { risk: "navigate", reason: "" })).toMatchObject({ run: false, refused: expect.stringContaining("command field") });
     }

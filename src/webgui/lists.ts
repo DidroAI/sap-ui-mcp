@@ -3,6 +3,7 @@
  * selecting rows, and the entries of a dropdown.
  */
 import type { Locator } from "playwright-core";
+import { lookCall, ROW_CAP } from "../core/reads.js";
 import { ActionError } from "../core/types.js";
 import { clean, entryList, evalLs, locate } from "./controls.js";
 import { comboEntries, type MarkedControl, markSelector, type Scrolled, scrollControl } from "./page.js";
@@ -31,13 +32,15 @@ export async function scrollTo(session: WebGuiSession, sid: string, to: number |
   }, 600);
   const done = r as Scrolled | string;
   if (typeof done === "string") {
-    if (done.startsWith("all rows")) return done;
-    throw new ActionError(done);
+    if (!done.startsWith("all rows")) throw new ActionError(done);
+    // More rows than the view shows (ROW_CAP): the read that gives the others.
+    const n = /\(0 to (\d+)\): nothing to scroll$/.exec(done)?.[1];
+    return n && Number(n) >= ROW_CAP ? `${done}; ${lookCall(sid, ROW_CAP, Number(n))} reads the rest` : done;
   }
   if (typeof to === "string" && /^(right|left|rightmost|leftmost)$/.test(to)) return done;
   // Where it is now: the end of the list stops a scroll short of the row asked for.
   const now = await evalLs(session, scrollControl, { sid, to: "here" }).catch(() => "");
-  return typeof now === "string" ? done : { ...done, first: now.from };
+  return typeof now === "string" ? done : { ...done, aimed: done.aimed ?? done.first, first: now.from };
 }
 
 /**

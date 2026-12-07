@@ -32,8 +32,8 @@ import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { ownKeyDecides, SELECTION_SCREEN_ID, safeTexts } from "../core/safe-text.js";
-import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, visible } from "../core/words.js";
+import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, documentKey, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
@@ -278,6 +278,13 @@ function selectionScreen(w: DiagWindow): boolean {
   return w.guiStatusProgram.toUpperCase() === "RSSYSTDB" || w.elements.some((e) => SELECTION_SCREEN_ID.test(e.name ?? ""));
 }
 
+/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog or a value help's hit list. */
+function enterNamesHold(w: DiagWindow, language: string | undefined): boolean {
+  if (!w.modal) return false;
+  const hitList = (!!w.list || w.controls.some((c) => c.kind === "grid" && !c.area)) && !w.elements.some((e) => e.kind === "button");
+  return viewDialog(language, w.title) || hitList;
+}
+
 function keyOf(w: DiagWindow, n: number): DiagKey | undefined {
   return [...w.toolbar, ...w.keys].find((k) => k.vkey === n);
 }
@@ -319,6 +326,13 @@ function actedOn(s: DiagScreen, action: Action, found: Target | undefined): Targ
 }
 
 export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: DiagContext = {}): Assessment {
+  const a = judgeDiag(s, action, found, ctx);
+  // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
+  const w = active(s);
+  return a.risk === "commit" && (w.modal || w.index > 0) ? { ...a, popup: clean(w.title) } : a;
+}
+
+function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx: DiagContext): Assessment {
   const w = active(s);
   const target = actedOn(s, action, found);
   const lang = s.session.language;
@@ -367,9 +381,19 @@ export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: D
     const q = n === 0 || (k && !/^(no|cancel|back|exit)$/.test(means ?? "")) ? commitQuestion(s) : undefined;
     if (q && n !== 12 && n !== 3 && n !== 15) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
+    // The transaction's display/change switch on the application toolbar ("Switch Between Display and Change (F6)" in
+    // BP): it saves nothing, and with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
+    const toggle = w.modal ? undefined : w.toolbar.find((x) => x.vkey === n);
+    if (toggle && switchesMode(toggle.text, toggle.tooltip)) return { risk: "navigate", reason: `${named} switches between display and change mode` };
     // A key's words decide before the key: "Close Period" on F8 is no Execute (core/safe-text.ts).
     const outweighs = k ? safeTexts(lang, k.text, k.tooltip) : undefined;
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
+    // Enter whose words act ("Print (Enter)") is held back, as on SAP GUI; Enter's own names ("Copy", "Adopt") only in a
+    // list's view dialog or a hit list (enterNamesHold): in SE38's "Copy Program" popup Enter copies the program.
+    // "Adopt" is no act word, but as Enter's name it is Copy's twin: held back where Copy is.
+    const names = n === 0 && k && onlyEnterNames(k.text, k.tooltip);
+    const act = n === 0 && k ? (keyActs(k.text, k.tooltip) ?? (names ? clean(k.text || k.tooltip).toLowerCase() : undefined)) : undefined;
+    if (act && !(names && enterNamesHold(w, lang))) return commit(`${named}: "${act}" names a function that acts beyond the screen, so it is treated as a write`);
     if (k && safeWord(lang, k.text, k.tooltip)) return { risk: "navigate", reason: named };
     // DIAG reads every key the screen's status has active: one not among them runs nothing (SAP says the function
     // cannot be chosen). Only when the function keys were read whole and nothing was lost since: a list cut short by
@@ -378,6 +402,11 @@ export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: D
     // F8 and F2 are the program's own keys: they decide only where the words say no more than their own names, and F8
     // with no words only on a selection screen (core/safe-text.ts ownKeyDecides); "Process (F8)" is judged by its words.
     if (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(w), k?.text, k?.tooltip)) return { risk: "navigate", reason: named };
+    // ALV's own totals on a screen of ALV's own program, and a document key of a list that only displays (core/words.ts).
+    // Only a key of the application toolbar (w.toolbar), as on the other surfaces (tbar[1]): not a function key alone.
+    const bar = w.modal ? undefined : w.toolbar.find((x) => x.vkey === n);
+    if (bar && [bar.text, bar.tooltip].some((t) => alvTotals(w.program, t))) return { risk: "navigate", reason: `${named} totals a column of ALV's list` };
+    if (bar && [bar.text, bar.tooltip].some((t) => documentKey(s.session.tcode, t)) && !actWord(bar.text, bar.tooltip)) return { risk: "navigate", reason: `${named} displays the document of the chosen line` };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     if (!clean(k?.text) && !clean(k?.tooltip)) return commit(`${named} has no words on this screen, so what it does is unknown`);
     return commit(`${named} is not known to be safe, so it is treated as a write`);

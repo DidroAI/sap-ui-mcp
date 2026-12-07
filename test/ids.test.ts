@@ -188,4 +188,18 @@ describe("ids written nearly right (SAP-56): one control or none", () => {
     expect(closestIds(SEL, "ZLABEL")).not.toContain("lblZLABEL");
     expect(closestText([])).toBe("");
   });
+  test("closest by the SAP name written as part of an id, or by the label the screen shows, with that label (bench: KUNNR, MARA-MATNR)", () => {
+    const ids = ["wnd[0]/usr/ctxtDD_KUNNR-LOW", "wnd[0]/usr/ctxtDD_KUNNR-HIGH", "wnd[0]/usr/ctxtDD_BUKRS-LOW", "wnd[0]/usr/ctxtRMMG1-MATNR", "wnd[0]/usr/txtKNA1-NAME1", "wnd[0]/usr/chkX_OPSEL"];
+    const labels = new Map([
+      ["wnd[0]/usr/ctxtDD_KUNNR-LOW", "Customer account"],
+      ["wnd[0]/usr/ctxtRMMG1-MATNR", "Material"],
+      ["wnd[0]/usr/txtKNA1-NAME1", "Name"],
+      ["wnd[0]/usr/chkX_OPSEL", "Open items"],
+    ]);
+    expect(closestIds(ids, "KUNNR", 3, false, labels)[0]).toBe("ctxtDD_KUNNR-LOW (Customer account)");
+    expect(closestIds(ids, "MARA-MATNR", 3, false, labels)[0]).toBe("ctxtRMMG1-MATNR (Material)");
+    expect(closestIds(ids, "Open items", 3, false, labels)[0]).toBe("chkX_OPSEL (Open items)");
+    // Without labels, as before: the ids alone.
+    expect(closestIds(ids, "KUNNR").slice(0, 2).sort()).toEqual(["ctxtDD_KUNNR-HIGH", "ctxtDD_KUNNR-LOW"]);
+  });
 });

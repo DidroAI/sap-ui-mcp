@@ -30,6 +30,17 @@ function candidates(screen: Screen, windowId?: string): Control[] {
   return out;
 }
 
+/** What each control shows as its name (a field's label or tooltip, a button's text), by id: for "closest" suggestions. */
+export function controlLabels(controls: Control[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const c of controls) {
+    const field = /TextField|ComboBox|PasswordField/.test(c.type);
+    const name = ((field ? c.label || c.tip : /Button|Tab|CheckBox|RadioButton/.test(c.type) ? c.text || c.tip : "") ?? "").replace(/\s+/g, " ").trim();
+    if (name) out.set(c.id, name.length > 40 ? `${name.slice(0, 40)}...` : name);
+  }
+  return out;
+}
+
 export function allControls(screen: Screen): Control[] {
   return screen.windows.flatMap((w) => w.controls);
 }

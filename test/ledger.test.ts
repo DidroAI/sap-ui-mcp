@@ -352,11 +352,14 @@ describe("no secret slips through", () => {
     const s = await server("on", { SAP_BLOCK_TCODES: "SE16" });
     const batch = await s.call("sap_act", { actions: [{ do: "okcode", value: "/nSE16" }] });
     expect(batch.text).toContain("Nothing ran");
+    expect((await s.act({ do: "set", id: "wnd[0]/tbar[0]/okcd", value: "=SAVE" })).error).toBe(true);
+    // A command set on the command field is that okcode, judged and logged as one.
     expect((await s.act({ do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nSE16" })).error).toBe(true);
     const e = await s.entries();
     expect(e.map((x) => [x.outcome, x.action.do, x.action.value])).toEqual([
       ["refused", "okcode", "/nSE16"],
-      ["refused", "set", "/nSE16"],
+      ["refused", "set", "=SAVE"],
+      ["refused", "okcode", "/nSE16"],
     ]);
     expect(e[0]!.note).toContain("SE16");
   });

@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, normalizeAction, type NormalizedAction, STEP_VERBS } from "./core/action.js";
+import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
 import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
@@ -35,6 +35,7 @@ import { registerRecordTools } from "./record/tools.js";
 import { panelRecorder } from "./record/panel.js";
 import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
+import { intentOf } from "./fiori/risk.js";
 import { namesSid } from "./webdynpro/ids.js";
 import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
 
@@ -848,6 +849,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return message.test(popupPart(view)) || view.split("\n").some(line => /^(?:(?:wnd\[0\]\/)?sbar\s+status|STATUS [IEWA]:)/i.test(line) && message.test(line));
   }
 
+  /** The session a "/o" opened, by the session it was sent from: newSession's actions run there (openRequestedSession). */
+  const openedFrom = new Map<string, string>();
+
   async function openSession(d: Driver, action: NormalizedAction, risk?: string): Promise<CallToolResult> {
     const source = d.info;
     const logon = desktopLogon(source);
@@ -901,6 +905,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             }
             const v = await driver.look({ compact: true });
             registry.active = child.id;
+            openedFrom.set(source.id, child.id);
             actShown.set(child.id, fingerprint(v));
             const msg = `${done}\nA new session opened (${child.where}); it is now the active one. To work in both, pass its id, session "${child.id}" for this one and "${source.id}" for the one before.${line}\n\n${views.present(child.id, v, true)}`;
             return withData(text(await said(driver, child.id, v, msg)), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, child: child.id, outcome: "opened" } })));
@@ -926,7 +931,19 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
   const changedTab = "The new tab's Web GUI origin or SAP logon changed. Verify its identity before continuing.";
 
-  async function openRequestedSession(ref: string | undefined, transaction: string): Promise<CallToolResult> {
+  /**
+   * After a new session opened: the actions sent with newSession, run in it as a batch (judged and guarded as any).
+   * The answer says which session it is, then what the batch answers.
+   */
+  async function thenActions(source: string, child: string, transaction: string, opened: CallToolResult, steps: unknown[], whole: boolean, call?: CallContext): Promise<CallToolResult> {
+    const b = await runBatch(child, steps, whole, call);
+    const head = `New session "${child}" opened at ${transaction}; the one before is "${source}". Pass the id on each call. The actions ran in the new session:`;
+    const body = b.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+    const sessionOpen = (opened.structuredContent as { sessionOpen?: unknown } | undefined)?.sessionOpen;
+    return { ...b, content: [{ type: "text", text: `${head}\n${body}` }], ...(b.structuredContent || sessionOpen ? { structuredContent: { ...b.structuredContent, ...(sessionOpen ? { sessionOpen } : {}) } } : {}) };
+  }
+
+  async function openRequestedSession(ref: string | undefined, transaction: string, steps?: unknown[], whole = false, call?: CallContext): Promise<CallToolResult> {
     const source = await registry.target(ref);
     if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
     if (source.surface === "webdynpro") return fail("A Web Dynpro tab runs one app and has no transactions: for a transaction, use a Web GUI or SAP GUI session (sap_sessions lists them).");
@@ -963,11 +980,19 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (currentTcode(current.info) !== transaction)
           return recover(`Could not verify ${transaction}.\n${body}\n`);
         registry.active = child;
-        return withData(text(`${ids} Opened ${transaction}. Pass the intended ID on each call.\n${body}`),
+        const opened = withData(text(`${ids} Opened ${transaction}. Pass the intended ID on each call.\n${body}`),
           data(() => ({ ...result.structuredContent, sessionOpen: { source: source.id, child, outcome: "opened" } })));
+        return steps ? thenActions(source.id, child, transaction, opened, steps, whole, call) : opened;
       }
     }
-    return withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
+    openedFrom.delete(source.id);
+    const r = withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
+    const child = openedFrom.get(source.id);
+    openedFrom.delete(source.id);
+    if (!steps || r.isError) return r;
+    if (child) return thenActions(source.id, child, transaction, r, steps, whole, call);
+    // No new session was found to run them in: said, never dropped without a word.
+    return { ...r, content: [...r.content, { type: "text", text: "The actions did not run: the new session was not found. Run them with its id from sap_sessions." }] };
   }
 
   /**
@@ -1009,7 +1034,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return actAsJudged(d, action, judged);
     };
     const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
-    const done = youWrote(shortNote(note), action.id, wrote);
+    const done = `${youWrote(shortNote(note), action.id, wrote)}${setAsOkcode(action)}`;
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote))}` : "";
@@ -1257,6 +1282,28 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /**
+   * What a batch is refused for without a screen: a step that does not parse (thrown), a command or list the
+   * policy refuses, a "/o". Checked before anything runs, also before newSession opens the session.
+   */
+  async function batchRefusal(ref: string | undefined, input: unknown): Promise<string | undefined> {
+    const steps = parseBatch(input);
+    const total = Array.isArray(input) ? input.length : steps.length;
+    for (const [i, s] of steps.entries()) {
+      // A read step is no action: nothing to refuse, and it never reaches the guard.
+      if (s.read) continue;
+      const no =
+        commandFieldRefusal(s.action) ??
+        listRefusal(policy, s.action) ??
+        (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
+      if (no) {
+        await refusedBefore(ref, s.action, no);
+        return `Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`;
+      }
+    }
+    return undefined;
+  }
+
+  /**
    * Several actions in one call (batch.ts). Each is judged by the guard when
    * its turn comes, on the screen as it is then, and recorded as its own
    * step. The batch holds the session for all of them: no other call runs
@@ -1271,18 +1318,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const total = Array.isArray(input) ? input.length : steps.length;
     if (!steps.length) return current(ref, total ? "No action to run: this is the screen." : 'No actions sent ("actions" is empty): this is the screen.');
     // What can be refused without a screen is refused before anything runs.
-    for (const [i, s] of steps.entries()) {
-      // A read step is no action: nothing to refuse, and it never reaches the guard.
-      if (s.read) continue;
-      const no =
-        commandFieldRefusal(s.action) ??
-        listRefusal(policy, s.action) ??
-        (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
-      if (no) {
-        await refusedBefore(ref, s.action, no);
-        return fail(`Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`);
-      }
-    }
+    const no = await batchRefusal(ref, input);
+    if (no) return fail(no);
     const rest = (from: number) => (from > total ? "" : from === total ? ` Action ${total} did not run.` : ` Actions ${from} to ${total} did not run.`);
     const at = await laneOf(ref);
     return queue.run(at, `${total} actions`, async (turn): Promise<CallToolResult> => {
@@ -1416,7 +1453,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         tell(j.info, acting, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : ""}`);
+        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
         codes.push(codeOf(asWritten(acting, s.action.id)));
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);
@@ -1510,7 +1547,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           ...actionFields,
           do: actionFields.do.optional(),
           actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal or an unexpected screen, popup or SAP status. A step {"do":"look","id":...,"rows":...} reads as sap_look.`),
-          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon. Send on its own or with session, e.g. VA03."),
+          newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon, e.g. VA03. With actions, they run in the new session."),
           session,
           full: z.boolean().optional().describe("Return the full screen. In a diff, ~ means changed, + added, - removed and = unchanged."),
         })
@@ -1525,17 +1562,73 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       answer(async () => {
         const { actions, action, session: raw, full } = input as { actions?: unknown; action?: unknown; session?: string; full?: boolean };
         if (input.newSession !== undefined) {
-          if (Object.keys(input).some(k => !["newSession", "session", "full"].includes(k))) return fail("Send newSession on its own with an optional source session.");
-          return openRequestedSession(raw, input.newSession.toUpperCase());
+          const others = Object.keys(input).filter((k) => !["newSession", "session", "full", "actions"].includes(k) && (input as Record<string, unknown>)[k] !== undefined);
+          if (others.length || (actions !== undefined && !Array.isArray(actions)))
+            return fail(`${others.length ? others.map((k) => `"${k}"`).join(", ") : '"actions"'} beside newSession: put the actions in "actions", e.g. {"newSession":"${input.newSession}","actions":[{"do":"set","id":"<field>","value":"..."},{"do":"key","key":"Enter"}]}; they run in the new session. Nothing ran.`);
+          // A plain look adds nothing: the answer shows the new session's screen.
+          const steps = Array.isArray(actions) ? actions.filter((x) => !(x && typeof x === "object" && Object.keys(x).every((k) => k === "do") && (x as { do?: unknown }).do === "look")) : [];
+          // The batch's refusals come before the session opens: refused, nothing ran and no session was opened.
+          const no = steps.length ? await batchRefusal(raw, steps) : undefined;
+          if (no) return fail(`${no.replace(/\nNothing ran\.$/, "")}\nNothing ran: no session was opened.`);
+          return openRequestedSession(raw, input.newSession.toUpperCase(), steps.length ? steps : undefined, full === true, extra);
         }
         return act(raw, input, actions, action, full, extra);
       }).then(removedNotice),
   );
 
+  /**
+   * "app" sent to sap_act: "open" when open opens it in the session (a launchpad intent in a Fiori tab, a Web Dynpro
+   * app in a Web Dynpro tab), "here" when it is the app on screen already, undefined when it names no app open opens
+   * there (a transaction echoed in Web GUI or SAP GUI, a surface's name). Read in the session's turn, from fresh facts.
+   */
+  async function appIn(ref: string | undefined, app: string): Promise<"open" | "here" | undefined> {
+    const name = app.trim();
+    if (!name) return undefined;
+    try {
+      const lane = await laneOf(ref);
+      const info = await queue.run(lane, "read the session", async () => (await attach(lane)).info);
+      if (info.surface === "fiori") {
+        const intent = intentOf(name);
+        if (!intent) return undefined;
+        // The session names the app by its bare intent, whatever page of it shows ("#Customer-manage&/C_Customer(1)").
+        return intent.slice(1) === info.transaction ? "here" : "open";
+      }
+      if (info.surface === "webdynpro" && WDA_NAME.test(name)) return name.toUpperCase() === info.transaction?.toUpperCase() ? "here" : "open";
+    } catch {
+      /* the action that follows says what is wrong with the session */
+    }
+    return undefined;
+  }
+
   /** sap_act, once the session reference is settled. */
   async function act(ref: string | undefined, input: Record<string, unknown>, actions: unknown, action: unknown, full: boolean | undefined, call?: CallContext): Promise<CallToolResult> {
     // The action's fields at the top level, as the schema lists them; anything but the call's own keys goes with them.
     let flat = Object.fromEntries(Object.entries(input).filter(([k, v]) => !CALL_KEYS.has(k) && v !== undefined));
+    // "app" with no "do", with a look, or beside "actions": open it first (bench 2026-12-06: {app, actions:[look]} answered
+    // the Home page, and {app} alone a list of verbs). Only where open opens it: a launchpad intent in a Fiori tab, a
+    // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops
+    // it. The app on screen is not opened again: an echo inside it would leave its object or draft page.
+    const where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
+    if (where === "here" && flat.do !== "open") {
+      // Already in it: the call runs as if "app" were not sent ({app} alone: the screen). An open the agent sent still runs.
+      const { app: _app, ...rest } = flat;
+      flat = rest;
+    } else if (where) {
+      const { app, do: d, ...rest } = flat;
+      const open = { do: "open", app };
+      if (actions !== undefined) {
+        // Open, then the steps: an open plus filters in one call. A first step that opens the same app is not doubled.
+        const first = Array.isArray(actions) ? (actions[0] as Record<string, unknown> | undefined) : undefined;
+        if (Array.isArray(actions) && !(first?.do === "open" && first.app === app)) actions = [open, ...actions];
+        flat = d === "open" ? rest : { ...rest, ...(d !== undefined ? { do: d } : {}) };
+      } else if (d === undefined || d === "open") flat = { ...rest, ...open };
+      else {
+        // A look (its read after the open) or any other action, run in the app it names.
+        const read = isLook({ do: d }) ? readArgsOf({ do: d, ...rest }) : undefined;
+        actions = isLook({ do: d }) ? (read ? [open, { do: "look", ...read }] : [open]) : [open, { ...rest, do: d }];
+        flat = {};
+      }
+    }
     if (actions !== undefined && action === undefined) {
       // Beside "actions", keys that say nothing of an action of their own are taken as meant (live, Haiku, 2026-11-25,
       // a fifth of batches on both surfaces): "expect" goes to the last action, "do":"look" is the screen the answer shows

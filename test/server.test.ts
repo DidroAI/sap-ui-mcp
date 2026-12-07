@@ -89,8 +89,7 @@ describe("the command field", () => {
     const { surface, call } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "SE38" });
     surface.add({ id: "chrome:1", system: "ABA" });
     for (const action of [
-      { do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nSE38" },
-      { do: "set", id: "okcd", value: "/nSE38" },
+      { do: "set", id: "wnd[0]/tbar[0]/okcd", value: "SE38" },
       { do: "focus", id: "#ToolbarOkCode" },
       { do: "dblclick", id: "tbar[0]/okcd" },
     ]) {
@@ -99,6 +98,16 @@ describe("the command field", () => {
       expect(r.text).toContain('{"do":"okcode"');
     }
     expect(surface.log).toEqual([]);
+  });
+  test("set with a command (/n, /o, /*) is that okcode, judged as one: the lists refuse a blocked transaction", async () => {
+    const { surface, call } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "SE38" });
+    surface.add({ id: "chrome:1", system: "ABA" });
+    for (const value of ["/nSE38", "/oSE38", "/*SE38"]) {
+      const r = await call("sap_act", { action: { do: "set", id: "okcd", value } });
+      expect([value, r.error, r.text.includes("SE38 is blocked")]).toEqual([value, true, true]);
+    }
+    // Judged, never acted on.
+    expect(surface.log.filter((e) => (e as { op: string }).op === "act")).toEqual([]);
   });
 });
 
@@ -519,7 +528,7 @@ describe("the SDK line in the answer", () => {
     const no = await setup({ SAP_WRITE: "off" });
     no.surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02" }, { assess });
     expect((await no.call("sap_act", { action: { do: "key", key: 11 } })).text).not.toContain("code:");
-    const refused = await call("sap_act", { action: { do: "set", id: "okcd", value: "/nSE38" } });
+    const refused = await call("sap_act", { action: { do: "set", id: "okcd", value: "SE38" } });
     expect(refused.error).toBe(true);
     expect(refused.text).not.toContain("code:");
     // Its cost: one short line, about a dozen tokens (some 4 characters a token).
@@ -890,6 +899,104 @@ describe("parallel sessions", () => {
     expect(opened.text).toContain('Original session: "source". New session: "child".');
     expect((await call("sap_look", { session: "source" })).text).toContain("order A");
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
+  });
+
+  test("newSession with actions: the actions run in the new session, guarded there (bench INV-09: refused, a turn lost)", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "VA03" }, { view: "order A", openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, {
+        onAct: (a, s) => {
+          if (a.do === "okcode") s.info.transaction = "MMBE";
+          s.view = `stock ${String(a.value ?? a.do)}`;
+        },
+        assess: (a) => (a.do === "press" ? { risk: "commit", reason: "may write" } : { risk: "navigate", reason: "" }),
+      });
+      return { id: "child", verified: true };
+    } });
+    const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }, { do: "press", id: "btn[8]" }] });
+    expect(r.text).toContain('New session "child" opened at MMBE; the one before is "source".');
+    // The set ran in the new session; the press may write and writes are off: refused there, as in any batch.
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }, { do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }]);
+    expect(r.error).toBe(true);
+    expect((await call("sap_look", { session: "source" })).text).toContain("order A");
+  });
+
+  test("newSession with actions on SAP GUI: /o, then the actions in the new mode", async () => {
+    const source = "sapgui:/app/con[0]/ses[0]";
+    const child = "sapgui:/app/con[0]/ses[1]";
+    const surface = new FakeSurface("sapgui");
+    surface.add({ id: source, transaction: "SMEN" }, { onAct: () => {
+      surface.add({ id: child, transaction: "MMBE" }, { view: "stock list" });
+    } });
+    const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "off" }), structured: true });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = (await client.callTool({ name: "sap_act", arguments: { session: source, newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] } })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: unknown };
+      expect(result.content[0]?.text).toContain(`New session "${child}" opened at MMBE`);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({ sessionOpen: { source, child, outcome: "opened" } });
+      expect(surface.acts()).toEqual([{ do: "okcode", value: "/oMMBE" }, { do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("newSession with a step the batch refuses: refused before the session opens, nothing ran", async () => {
+    const { surface, call } = await setup();
+    let opened = 0;
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      opened++;
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (_, s) => { s.info.transaction = "VA03"; } });
+      return { id: "child", verified: true };
+    } });
+    const r = await call("sap_act", { session: "source", newSession: "VA03", actions: [{ do: "okcode", value: "/oVA02" }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain('Refused: action 1 of 1: "/oVA02" opens a new session');
+    expect(r.text).toContain("Nothing ran: no session was opened.");
+    const bad = await call("sap_act", { session: "source", newSession: "VA03", actions: [{ do: "set", id: "x", value: "1" }, { do: "fly" }] });
+    expect(bad.error).toBe(true);
+    expect(bad.text).toContain("Action 2 of 2:");
+    expect(opened).toBe(0);
+    expect(surface.acts()).toEqual([]);
+  });
+
+  test("newSession with actions on SAP GUI when no new mode is found: an error, the actions did not run", async () => {
+    const source = "sapgui:/app/con[0]/ses[0]";
+    const surface = new FakeSurface("sapgui");
+    surface.add({ id: source, transaction: "SMEN" }, { view: "menu" });
+    const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "off" }), structured: true, pollMs: 1 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = (await client.callTool({ name: "sap_act", arguments: { session: source, newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] } })) as { isError?: boolean; content: { text?: string }[] };
+      const all = result.content.map((c) => c.text ?? "").join("\n");
+      expect(result.isError).toBe(true);
+      expect(all).toContain("Could not verify a new session");
+      expect(surface.acts()).toEqual([{ do: "okcode", value: "/oMMBE" }]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("newSession with a plain look opens the session only; another key beside it gives the form to send", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (_, s) => { s.info.transaction = "MMBE"; } });
+      return { id: "child", verified: true };
+    } });
+    const bad = await call("sap_act", { session: "source", newSession: "MMBE", do: "set", id: "x", value: "1" });
+    expect(bad.error).toBe(true);
+    expect(bad.text).toContain('beside newSession: put the actions in "actions", e.g. {"newSession":"MMBE","actions":[');
+    expect(surface.acts()).toEqual([]);
+    const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "look" }] });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain('New session: "child"');
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }]);
   });
 
   test("a tab awaiting sign-in can be recovered by ID without sending the transaction", async () => {

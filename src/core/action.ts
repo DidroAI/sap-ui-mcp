@@ -46,6 +46,24 @@ export const STEP_VERBS = [...VERBS, LOOK] as const;
 /** Older names that are still accepted, and the verb they mean. */
 export const VERB_ALIASES: Readonly<Record<string, Verb>> = { fill: "set", double: "dblclick" };
 
+/**
+ * Is this id the command field? "okcd", "wnd[0]/tbar[0]/okcd", with or without a
+ * session prefix, and Web GUI's own element, "ToolbarOkCode" or "#ToolbarOkCode".
+ */
+export function isCommandField(id: unknown): boolean {
+  if (typeof id !== "string") return false;
+  const s = id.trim().toLowerCase();
+  return /(^|[/#])okcd$/.test(s) || /(^|[/#])(toolbar)?okcode$/.test(s);
+}
+
+/** A command that leaves for a transaction or a session: "/nFB50", "/oVA03", "/*SE38", "/n". */
+const COMMAND = /^\/[nNoO*]/;
+
+/** Okcodes that were a set on the command field (normalizeAction). */
+const FROM_SET = new WeakSet<object>();
+/** What the answer adds to the line of an okcode that was sent as a set on the command field: it submitted already. */
+export const setAsOkcode = (a: Action): string => (FROM_SET.has(a) ? " (set on the command field ran as okcode: it submitted, no Enter needed)" : "");
+
 /** An action after `normalizeAction`. */
 export interface NormalizedAction extends Action {
   do: Verb;
@@ -153,7 +171,7 @@ const scalar = (v: unknown) => v === undefined || v === null || typeof v === "st
 export function normalizeAction(input: unknown): NormalizedAction {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new ActionError('An action is an object, e.g. {"do":"press","id":"btn[8]"}.');
   const raw = input as Record<string, unknown>;
-  if (typeof raw.do !== "string") throw new ActionError(`An action needs "do": one of ${VERBS.join(", ")}.`);
+  if (typeof raw.do !== "string") throw new ActionError('An action needs "do", e.g. {"do":"set","id":"<id from sap_look>","value":"1000"}; an app opens with {"do":"open","app":"#SalesOrder-manage"}.');
   const named = raw.do.trim().toLowerCase();
   const verb = VERB_ALIASES[named] ?? (VERBS as readonly string[]).find((v) => v === named);
   if (!verb) throw new ActionError(`Unknown action "${stripBreaks(raw.do).slice(0, 40)}". Use one of: ${VERBS.join(", ")}.`);
@@ -179,6 +197,15 @@ export function normalizeAction(input: unknown): NormalizedAction {
     throw new ActionError(`${verb} needs "id": the id of a control from sap_look, e.g. {"do":"${verb}","id":"btn[8]"}.`);
   if (out.row !== undefined && out.row !== null && !(typeof out.row === "number" && Number.isInteger(out.row) && out.row >= 0))
     throw new ActionError('"row" must be a whole number, 0 or more.');
+
+  // "set" on the command field with a command (/nFB50, /oVA03, /*SE38) means that command: it is the okcode the
+  // guard judges (transaction lists, function codes), never typed text (bench FIN-01, FIN-02: refused, 1 turn each).
+  // A batch's Enter right after it does not run (batch.ts): the okcode submits.
+  if (verb === "set" && isCommandField(out.id) && typeof out.value === "string" && !/\n/.test(out.value) && COMMAND.test(out.value.trim())) {
+    const okcode = Object.freeze({ do: "okcode", value: out.value.trim() }) as NormalizedAction;
+    FROM_SET.add(okcode);
+    return okcode;
+  }
 
   if (verb === "scroll" && out.to !== undefined && out.to !== null) {
     // A row counted from 0, or a direction.
