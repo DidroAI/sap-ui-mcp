@@ -42,6 +42,8 @@ export interface Control {
   scroll?: { position: number; maximum: number; pageSize: number };
   /** Tab strip: the id of its open tab (GuiTabStrip.SelectedTab), when SAP GUI gives it. */
   selectedTab?: string;
+  /** A button of a toolbar that SAP GUI put behind its "More (Alt+F12)": not drawn, still pressed by its id. */
+  more?: boolean;
   /** Menu bar: the menus' names. */
   menus?: string[];
   /** GuiShell: GridView, Tree, TextEdit, Toolbar, AbapEditor, HTMLViewer, ... */

@@ -10,8 +10,8 @@
  * - "Close" leaves the screen alone only when every other word names a part
  *   of the screen ("Close", "Close Dialog", "Fenster schließen"). "Close
  *   Order", "Close Task and Show Next" act on what they name.
- * - Only a key in parentheses is taken off a label ("Display   (F7)"). Other
- *   text in parentheses is read with the rest: a tooltip there counts.
+ * - Only a key at its end is taken off a label ("Display   (F7)", "Expand Items
+ *   Ctrl+F3"). Other text in parentheses is read with the rest: a tooltip there counts.
  */
 import { actWord, plainText, SAFE_WORDS, safeMeaning, safeWord, visible } from "./words.js";
 
@@ -24,12 +24,41 @@ const wordsOf = (...means: string[]) =>
     .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
     .map((w) => escapeRe(w).replace(/ /g, "\\s+"));
 
-/** A key in parentheses at the end of a label: "(F8)", "(Ctrl+S)", "(Shift+F3)", "(Enter)", "(Strg+Bild↑)": only keys, never other words. */
-const SHORTCUT =
-  /\(\s*(?:(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\s*\+\s*)*(?:f\d{1,2}|enter|eingabe|entrée|intro|esc|escape|page\s*up|page\s*down|bild\s*(?:↑|↓|auf|ab|hoch|runter)|pos1|home|end|entf|del|tab|[a-z0-9])\s*\)\s*$/iu;
+/** A modifier of a key combination: "Ctrl+", "Shift+", "Strg+". */
+const MODIFIER = "(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\\s*\\+\\s*";
+const KEY = "(?:f\\d{1,2}|enter|eingabe|entrée|intro|esc|escape|page\\s*up|page\\s*down|bild\\s*(?:↑|↓|auf|ab|hoch|runter)|pos1|home|end|entf|del|tab|[a-z0-9])";
+/**
+ * A key at the end of a label: in parentheses, "(F8)", "(Ctrl+S)", "(Shift+F3)", "(Enter)", "(Strg+Bild↑)"; or
+ * without them, a combination with a modifier after a space, as ME2xN's item area buttons give it ("Expand Items
+ * Ctrl+F3", gate 2026-12-07 P3: "F3" was read as a word beside the safe one). Only keys, never other words.
+ */
+const SHORTCUT = new RegExp(`(?:\\(\\s*(?:${MODIFIER})*${KEY}\\s*\\)|(?<=\\s)(?:${MODIFIER})+${KEY})\\s*$`, "iu");
 
 /** A label without the key it names at its end: "Display   (F7)" -> "Display". Any other parentheses stay. */
 export const withoutShortcut = (text: string | undefined) => clean(text).replace(SHORTCUT, "").trim();
+
+/** The modifiers SHORTCUT knows, in SAP's English: "Strg" is Ctrl, "Umsch", "Maj" and "Mayús" are Shift. */
+const MODIFIER_NAME: Record<string, string> = { ctrl: "ctrl", strg: "ctrl", control: "ctrl", shift: "shift", umsch: "shift", umschalt: "shift", maj: "shift", mayús: "shift", mayus: "shift", alt: "alt" };
+const KEY_NAME: Record<string, string> = { eingabe: "enter", entrée: "enter", intro: "enter", esc: "escape", pos1: "home", entf: "del" };
+
+/**
+ * The key a label names at its end, the one withoutShortcut takes off, in SAP's English: "Anzeigen Strg+S" ->
+ * "Ctrl+S", "Display   (Umsch+F3)" -> "Shift+F3", "Back (F3)" -> "F3". One parser for both, so a key taken off
+ * a label is always read as its key (a Save key is Save in every language).
+ */
+export function labelKey(text: string | undefined): string | undefined {
+  const m = SHORTCUT.exec(clean(text));
+  if (!m) return undefined;
+  const parts = m[0].replace(/[()\s]/g, "").toLowerCase().split("+");
+  const key = parts.pop() ?? "";
+  const mods = [...new Set(parts.map((p) => MODIFIER_NAME[p] ?? p))].sort((a, b) => ["ctrl", "shift", "alt"].indexOf(a) - ["ctrl", "shift", "alt"].indexOf(b));
+  const k = KEY_NAME[key] ?? key;
+  const name = /^bild/.test(k) ? (/[↑]|auf|hoch/.test(k) ? "pageup" : "pagedown") : k;
+  return [...mods.map((x) => x[0]!.toUpperCase() + x.slice(1)), name.length === 1 || /^f\d/.test(name) ? name.toUpperCase() : name[0]!.toUpperCase() + name.slice(1)].join("+");
+}
+
+/** Does the key at the end of a label save ("... Ctrl+S", "... (Strg+S)")? Its words then cannot make it safe. */
+export const labelSaves = (text: string | undefined): boolean => labelKey(text) === "Ctrl+S";
 
 const PREVIEW_WORDS = wordsOf("preview", "print preview");
 /**
@@ -254,6 +283,7 @@ function closesView(text: string): boolean {
 export function safeText(language: string | undefined | null, text: string | undefined): true | string | undefined {
   const t = withoutShortcut(text);
   if (!t) return undefined;
+  if (labelSaves(text) && safeMeaning(language, t)) return `its key ${labelKey(text)} is Save`;
   // SAP's "&" may mark a mnemonic ("Ca&ncel") or join two functions ("Details&Assign"): every reading is
   // judged, and a reason from any of them wins.
   const judged = (t.includes("&") ? [plainText(t), t.replace(/&/g, " ")] : [t]).map((r) => safeReading(language, clean(r)));

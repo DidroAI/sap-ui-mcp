@@ -172,6 +172,21 @@ describe("ids written nearly right (SAP-56): one control or none", () => {
     expect(resolveId(SEL, "txtZLABEL")).toEqual({ none: true });
     expect(resolveId(SEL, "ctxtZPOST")).toEqual({ none: true });
   });
+  test("a cell by its SAP name, column and row (no type in front): that cell, never a button cell or one of a row (gate 2026-12-07 P1)", () => {
+    const T = "wnd[1]/usr/tblSAPLV13TC_RADIO";
+    const radios: string[] = [0, 1, 2, 3].map((c) => `${T}/radRV130-SELKZ[${c},0]`);
+    const radio = (c: number) => radios[c] as string;
+    const ids = [...radios, `${T}/txtRV130-TEXT[4,0]`, "wnd[1]/usr/btnACGL_ITEM-EOBJ[36,0]", "wnd[1]/tbar[0]/btn[0]"];
+    expect(resolveId(ids, "RV130-SELKZ[3,0]")).toEqual({ id: radio(3) });
+    expect(resolveId(ids, "rv130-selkz[0,0]")).toEqual({ id: radio(0) });
+    expect(resolveId(ids, "chkRV130-SELKZ[2,0]")).toEqual({ id: radio(2) });
+    expect(nearMiss(radio(3), "RV130-SELKZ[3,0]")).toBe(false);
+    // A column the row does not hold: the row's cells of that name are several, refused with them.
+    expect(resolveId(ids, "RV130-SELKZ[7,0]")).toEqual({ several: radios });
+    // A button cell is never read from a nearly written id.
+    expect(resolveId(ids, "ACGL_ITEM-EOBJ[36,0]")).toEqual({ none: true });
+    expect(resolveId(ids, "txtACGL_ITEM-EOBJ[36,0]")).toEqual({ none: true });
+  });
   test("nearMiss: the answer says what was read only for an id written nearly right", () => {
     expect(nearMiss("wnd[0]/usr/txtRF05L-BELNR", "ctxtRF05L-BELNR")).toBe(true);
     expect(nearMiss("wnd[0]/usr/ctxtMS_MATNR-LOW", "MS_MATNR")).toBe(true);

@@ -295,6 +295,10 @@ class SapguiDriver implements Driver {
   /** Moves a grid, a table control, a list or a long tree; answers where it is now. */
   private async scroll(target: Control, to: number | string, timeoutMs = ACT_MS): Promise<string> {
     const id = target.id;
+    const sideways = to === "right" || to === "left" || to === "rightmost" || to === "leftmost";
+    // A grid's view reads every column, on screen or not; a tree or an editor has no columns to move.
+    if (sideways && target.type === "GuiShell" && target.sub === "GridView") return `nothing to scroll sideways: the view reads every column of ${id}, on screen or not; a cell is set or selected by its column name`;
+    if (sideways && target.type === "GuiShell") throw new ActionError(`${id} does not scroll sideways: only a table control or a list moves its columns.`);
     if (target.type === "GuiShell" && target.sub === "Tree" && target.tree) {
       // SAP GUI gives every node on show whatever the tree is scrolled to: only a tree longer than one read is paged.
       const t = target.tree;
@@ -308,11 +312,14 @@ class SapguiDriver implements Driver {
       this.last = undefined;
       return `scrolled ${id}: nodes ${first} to ${Math.min(first + page, t.shown) - 1} of ${t.shown}`;
     }
-    const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && target.scroll);
+    // A list's `scroll` says only that its vertical scrollbar moves: a short, wide list still scrolls sideways (the host answers when it cannot).
+    const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && (target.scroll || sideways));
     if (!scrolls) throw new ActionError(`${id} does not scroll: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     this.last = undefined;
     const r = await this.ask<{ from?: number; first?: number; visible?: number; total?: number }>("act", { action: { do: "scroll", id, to } }, timeoutMs);
     if (r.first === undefined) return `scrolled ${id}`;
+    // Sideways: the horizontal scrollbar counts the columns that scroll; the view says which are on screen now.
+    if (sideways) return r.first === (r.from ?? r.first) ? `${id} cannot move further ${to.replace(/most$/, "")}` : `scrolled ${id} sideways: the view lists the columns on screen now`;
     const last = Math.min((r.first ?? 0) + (r.visible ?? 1), r.total ?? Number.MAX_SAFE_INTEGER) - 1;
     const unit = target.sub === "AbapEditor" ? "lines" : "rows";
     const from = r.from ?? r.first;

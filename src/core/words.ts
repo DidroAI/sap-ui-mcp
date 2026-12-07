@@ -894,6 +894,19 @@ export function removesViewCriterion(language: string | undefined | null, text: 
   return commitWord(t) === "delete" && VIEW_CRITERION_RE.test(t) && !actWord(t);
 }
 
+/**
+ * The popup that chooses a selection option for a field (F2 on a selection field: "Define Selection Options", in
+ * ALV's filter values too): its Enter ("Copy") puts the chosen option (=, >, <, ...) into the field and nothing
+ * else. Bench REP-07 (gate 2026-12-07 P4): its "Copy (Enter)" was refused with writes off. Its Delete Row stays a
+ * commit word; a title that also names a commit word is not this popup.
+ */
+const OPTION_DIALOG_RE =
+  /^(?:(?:define|maintain|choose|select)\s+)?selection\s+options?$|^selektionsoptionen(?:\s+(?:festlegen|pflegen|auswählen|wählen))?$|^(?:(?:définir|choisir)\s+(?:les\s+)?)?options?\s+de\s+sélection$|^(?:(?:definir|seleccionar)\s+)?opciones\s+de\s+selección$/iu;
+export function optionDialog(language: string | undefined | null, title: string | undefined): boolean {
+  if (!languageCovered(language) || commitWord(title)) return false;
+  return OPTION_DIALOG_RE.test(clean(title));
+}
+
 /** Is a popup's title that of a dialog that only changes how a list looks: filter, sort, layout (not saving one)? */
 export function viewDialog(language: string | undefined | null, title: string | undefined): boolean {
   if (commitWord(title)) return false;

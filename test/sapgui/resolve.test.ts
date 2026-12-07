@@ -118,3 +118,28 @@ describe("sapgui ids: a field's id with the wrong type in front (FB02, live 2026
     expect(resolveStrict(more, "ONLY_HIGH")).toEqual({ none: true });
   });
 });
+
+describe("sapgui ids: a cell by its SAP name, column and row (gate 2026-12-07 P1)", () => {
+  const T = "wnd[1]/usr/tblSAPLV13TC_RADIO";
+  const radio = (c: number) => ({ id: `${T}/radRV130-SELKZ[${c},0]`, type: "GuiRadioButton", name: "RV130-SELKZ", text: "", changeable: true });
+  const s: Screen = {
+    transaction: "VK11",
+    program: "SAPLV13A",
+    screen: "100",
+    activeWindow: "wnd[1]",
+    windows: [
+      { id: "wnd[0]", title: "Create Condition Records", controls: [] },
+      {
+        id: "wnd[1]",
+        title: "Key Combination",
+        controls: [radio(0), radio(1), radio(2), radio(3), { id: `${T}/btnZROW-PICK[4,0]`, type: "GuiButton", name: "ZROW-PICK", text: "", changeable: true }],
+      },
+    ],
+  };
+  test("RV130-SELKZ[3,0] is the radio button in column 3, not one of the row", () => {
+    expect(resolveStrict(s, "RV130-SELKZ[3,0]")).toEqual({ control: expect.objectContaining({ id: `${T}/radRV130-SELKZ[3,0]` }) });
+  });
+  test("a button cell is never read from a name without its type", () => {
+    expect(resolveStrict(s, "ZROW-PICK[4,0]")).toEqual({ none: true });
+  });
+});

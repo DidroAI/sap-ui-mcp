@@ -29,7 +29,7 @@
 import { menuSid, resolveId } from "../core/ids.js";
 import { namesEnter, namesF2, namesF8, SELECTION_SCREEN_ID, switchesMode } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -173,7 +173,7 @@ export function keyName(k: string): string {
     .replace(/\s+/g, "")
     .replace(/[+-]/g, "_")
     .replace(/CONTROL|STRG/g, "CTRL")
-    .replace(/UMSCHALT|UMSCH/g, "SHIFT")
+    .replace(/UMSCHALT|UMSCH|MAYÚS|MAYUS|MAJ/g, "SHIFT")
     .replace(/^ESC$/, "ESCAPE")
     .replace(/^RETURN$/, "ENTER");
 }
@@ -589,12 +589,13 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
 
 /**
  * Where Enter's own names ("Copy (Enter)", "Adopt (Enter)": core/safe-text.ts namesEnter) are only Enter: a popup that
- * is a list's view dialog (Change Layout, Filter, Sort: viewDialog) or a value help's hit list. Anywhere else Enter
+ * is a list's view dialog (Change Layout, Filter, Sort: viewDialog), a value help's hit list or the choice of a
+ * selection option (optionDialog). Anywhere else Enter
  * does what its words say: in SE38's "Copy Program" popup, "Copy (Enter)" copies the program.
  */
 function enterNamesHold(win: ViewWindow | undefined, ctx: AssessContext): boolean {
   if (!win || win.number === 0) return false;
-  return viewDialog(ctx.language, win.title) || isValueHelp(win) || hitList(win);
+  return viewDialog(ctx.language, win.title) || optionDialog(ctx.language, win.title) || isValueHelp(win) || hitList(win);
 }
 /** The words of an Enter button that only goes on: none, Enter's own names ("Copy", "Adopt"), or F8's ("Execute"). */
 function enterNamed(text: string): boolean {

@@ -29,8 +29,8 @@
  * The tables are in core/words.ts, shared with the other surfaces.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actsIn, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actsIn, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
+import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
@@ -96,10 +96,14 @@ function buttonKey(id: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** The function key a button's tooltip names: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11. */
+/**
+ * The function key a button's tooltip or text names at its end: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11,
+ * "Anzeigen Strg+S" -> 11 (core/safe-text.ts labelKey, the parser that takes the key off the words). Both are read:
+ * a Save key in either wins.
+ */
 function tooltipKey(b: Control): number | undefined {
-  const m = /\(([^()]+)\)\s*$/.exec(clean(b.tip) || clean(b.text));
-  return m?.[1] ? vkeyNumber(m[1]) : undefined;
+  const keys = [b.tip, b.text].map((t) => vkeyNumber(labelKey(t)));
+  return keys.find((k) => k !== undefined && SAVE_VKEYS.has(k)) ?? keys.find((k) => k !== undefined);
 }
 
 /** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
@@ -111,10 +115,10 @@ function hitList(w: Screen["windows"][number]): boolean {
   return !usrButton && w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || (c.type === "GuiShell" && c.sub === "GridView"));
 }
 
-/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog or a hit list. */
+/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a hit list or the choice of a selection option. */
 function enterNamesHold(screen: Screen, win: string): boolean {
   const w = screen.windows.find((x) => x.id === win);
-  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || hitList(w));
+  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w));
 }
 
 /** The question of the active popup, when it asks whether to save, post, delete... */

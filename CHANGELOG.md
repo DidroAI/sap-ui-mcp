@@ -45,6 +45,10 @@ change the tools or the view format.
   The full view of a Fiori page past the view budget is cut at a line, with a
   `NOTE` that names the control the cut falls in and the ids after it, each
   read whole with `sap_look` `id`.
+- SAP GUI: `scroll` `right`, `left`, `rightmost` and `leftmost` move a
+  table control's or a list's columns by a screen; a grid answers that its
+  view reads every column. Toolbar buttons SAP GUI puts behind "More
+  (Alt+F12)" are read, marked `(behind "More")`, and can be pressed.
 
 ### Changed
 
@@ -342,6 +346,15 @@ change the tools or the view format.
 
 ### Fixed
 
+- SAP GUI: a table cell named by its SAP name with column and row, no type
+  prefix (`RV130-SELKZ[3,0]`), names that cell.
+- Fiori: a table cell that shows only an icon gives the icon's tooltip.
+- `SAP_WRITE=off`: a key written after a space at the end of a label
+  (ME2xN's "Expand Items Ctrl+F3") is the button's key, not a word, so
+  those buttons run; a Save key there (`... Ctrl+S`, `... Strg+S`, with
+  or without parentheses) is Save on every surface. The popup that chooses
+  a selection option ("Define Selection Options") runs its Copy (Enter)
+  and Enter; its Delete Row stays a write.
 - `SAP_WRITE=off`: soft hyphens and zero-width characters no longer hide
   a word that writes ("Save" with a soft hyphen inside).
 - `SAP_WRITE=off`: abbreviations read as the words they stand for when

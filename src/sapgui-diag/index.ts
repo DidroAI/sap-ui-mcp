@@ -33,7 +33,7 @@ import { distance } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
-import { actWord, alvTotals, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, documentKey, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, documentKey, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
@@ -278,11 +278,11 @@ function selectionScreen(w: DiagWindow): boolean {
   return w.guiStatusProgram.toUpperCase() === "RSSYSTDB" || w.elements.some((e) => SELECTION_SCREEN_ID.test(e.name ?? ""));
 }
 
-/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog or a value help's hit list. */
+/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a value help's hit list or the choice of a selection option. */
 function enterNamesHold(w: DiagWindow, language: string | undefined): boolean {
   if (!w.modal) return false;
   const hitList = (!!w.list || w.controls.some((c) => c.kind === "grid" && !c.area)) && !w.elements.some((e) => e.kind === "button");
-  return viewDialog(language, w.title) || hitList;
+  return viewDialog(language, w.title) || optionDialog(language, w.title) || hitList;
 }
 
 function keyOf(w: DiagWindow, n: number): DiagKey | undefined {

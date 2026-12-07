@@ -235,6 +235,8 @@ function Op-Info($req) {
 
 # ---- screen ---------------------------------------------------------------------
 
+# The session a screen read walks (Op-Screen): More-Buttons finds the buttons behind a toolbar's "More" in it.
+$script:ses = $null
 $SKIP = @{}
 foreach ($t in 'GuiUserArea', 'GuiSimpleContainer', 'GuiScrollContainer', 'GuiCustomControl', 'GuiContainerShell',
   'GuiSplitterContainer', 'GuiDockShell', 'GuiTitlebar', 'GuiMenubar', 'GuiTabStrip', 'GuiMenu', 'GuiOkCodeField') { $SKIP[$t] = $true }
@@ -579,6 +581,27 @@ function Walk($o, $list) {
   if ($null -eq $kids) { return }
   $count = [int](T $kids 'Count')
   for ($i = 0; $i -lt $count; $i++) { Walk (G $kids 'ElementAt' @($i)) $list }
+  if ($t -eq 'GuiToolbar') { More-Buttons $id $list }
+}
+
+# The buttons SAP GUI puts behind a toolbar's "More (Alt+F12)" (btnvhmore) when the window is too narrow: they
+# leave the toolbar's children, but FindById still finds each by its key number, and Press presses it (live, S/4
+# VA05, 2026-12-07: "Select All (F5)" behind More, pressed by id, selected the grid's rows). Read and marked "more".
+function More-Buttons([string]$bar, $list) {
+  if ($null -eq $script:ses -or $null -eq (T $script:ses 'FindById' @("$bar/btnvhmore", $false))) { return }
+  $seen = @{}
+  foreach ($x in $list) { $seen[[string]$x.id] = $true }
+  for ($v = 0; $v -lt 100; $v++) {
+    $bid = "$bar/btn[$v]"
+    if ($seen.ContainsKey($bid)) { continue }
+    $b = T $script:ses 'FindById' @($bid, $false)
+    if ($null -eq $b) { continue }
+    $n = @{ id = $bid; type = 'GuiButton'; name = "btn[$v]"; more = $true }
+    $n.text = [string](T $b 'Text')
+    $n.tip = [string](T $b 'Tooltip')
+    $n.changeable = [bool](T $b 'Changeable')
+    [void]$list.Add($n)
+  }
 }
 
 function Op-Screen($req) {
@@ -592,6 +615,7 @@ function Op-Screen($req) {
   $script:treeFrom = $null
   if ($req.ContainsKey('treeFrom')) { $script:treeFrom = $req['treeFrom'] }
   $script:prefix = [string](T $ses 'Id') + '/'
+  $script:ses = $ses
   $info = T $ses 'Info'
   $res = @{
     transaction = [string](T $info 'Transaction')
@@ -636,6 +660,27 @@ function Op-Describe($req) {
 
 # ---- act --------------------------------------------------------------------------
 
+# A table control's sideways page: its columns that scroll (not Fixed) wholly inside its frame now. Its horizontal
+# scrollbar counts those columns and says a page is 1 (live, ME23N's items, S/4, 2026-12-07: 4 fixed columns, 43
+# that scroll, Maximum 42, PageSize 1), so "right" would move one column at a time.
+function Columns-OnScreen($o) {
+  $n = 0
+  try {
+    $tl = T $o 'ScreenLeft'; $tw = T $o 'Width'
+    if ($null -eq $tl -or $null -eq $tw) { return 1 }
+    $right = [int]$tl + [int]$tw
+    $cols = Items (G $o 'Columns')
+    for ($c = 0; $c -lt $cols.Count; $c++) {
+      if ([bool](T $cols[$c] 'Fixed')) { continue }
+      $cell = T $o 'GetCell' @(0, $c)
+      if ($null -eq $cell) { continue }
+      $cl = T $cell 'ScreenLeft'; $cw = T $cell 'Width'
+      if ($null -ne $cl -and $null -ne $cw -and [int]$cl -ge [int]$tl -and ([int]$cl + [int]$cw) -le $right) { $n++ }
+    }
+  } catch { }
+  [Math]::Max(1, $n)
+}
+
 # Where a scroll goes: a row counted from 0, or next, prev, first, last; kept between 0 and $max.
 function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
   $t = $pos
@@ -644,7 +689,8 @@ function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
     elseif ($to -eq 'prev') { $t = $pos - $page }
     elseif ($to -eq 'first') { $t = 0 }
     elseif ($to -eq 'last') { $t = $max }
-    else { $t = [int]$to }
+    elseif ($to -match '^\s*-?\d+\s*$') { $t = [int]$to }
+    else { throw "BAD_SCROLL: scroll `"to`" is a row number counted from 0, or next, prev, first or last; not `"$to`"" }
   }
   elseif ($null -ne $to) { $t = [int]$to }
   else { $t = $pos + $page }
@@ -732,13 +778,25 @@ function Op-Act($req) {
       $res.from = $pos; $res.first = $first; $res.visible = $page; $res.total = $rc
     }
     else {
-      $sb = T $o 'VerticalScrollbar'
-      if ($null -eq $sb) { throw "NO_SCROLL: $id does not scroll" }
+      # Sideways (right, left, rightmost, leftmost): the horizontal scrollbar, which counts the table's columns
+      # that scroll (a recorded script sets horizontalScrollbar.position); the words are the vertical ones there.
+      $to = $a['to']
+      $bar = 'VerticalScrollbar'
+      if ($to -is [string]) {
+        $side = @{ right = 'next'; left = 'prev'; leftmost = 'first'; rightmost = 'last' }[[string]$to]
+        if ($null -ne $side) { $bar = 'HorizontalScrollbar'; $to = $side; $res.sideways = $true }
+      }
+      $sb = T $o $bar
+      if ($null -eq $sb) {
+        if ($bar -eq 'HorizontalScrollbar') { throw "NO_SCROLL: $id does not scroll sideways" }
+        throw "NO_SCROLL: $id does not scroll"
+      }
       $pos = [int](T $sb 'Position')
       $max = [int](T $sb 'Maximum')
       $page = [int](T $sb 'PageSize')
       if ($page -lt 1) { $page = 1 }
-      $target = Scroll-Target $a['to'] $pos $page $max
+      if ($bar -eq 'HorizontalScrollbar' -and [string](T $o 'Type') -eq 'GuiTableControl') { $page = [Math]::Max($page, (Columns-OnScreen $o)) }
+      $target = Scroll-Target $to $pos $page $max
       $first = $pos
       if ($target -ne $pos) {
         # Scrolling is a roundtrip: the table is found again, and its position read back.
@@ -747,7 +805,7 @@ function Op-Act($req) {
         Wait-Ready $ses
         $o = G $ses 'FindById' @($id)
         $first = $target
-        $nsb = T $o 'VerticalScrollbar'
+        $nsb = T $o $bar
         if ($null -ne $nsb) { $first = [int](T $nsb 'Position') }
       }
       $res.from = $pos; $res.first = $first; $res.visible = $page; $res.total = $max + $page

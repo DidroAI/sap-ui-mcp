@@ -393,7 +393,33 @@ export function ui5Look(opts: Ui5LookOptions): string {
         /* next */
       }
     }
-    return "";
+    return iconText(x);
+  };
+  /**
+   * A cell that shows only an icon, or icons in a box: what the icon says, its tooltip or its alt text, as the
+   * full view gives it (Manage Customer Line Items' "Due Net (Symbol)" is "Overdue", "Clearing Status" "Open":
+   * gate 2026-12-07 P5, those cells were blank in the compact row). A pressable icon is not read: its tooltip
+   * names what it does, not what the cell holds.
+   */
+  const iconText = (x: C): string => {
+    const icons: C[] = [];
+    try {
+      if (x?.isA?.("sap.ui.core.Icon") || x?.isA?.("sap.m.Image")) icons.push(x);
+      else for (const o of x?.findAggregatedObjects?.(true, (y: C) => !!(y?.isA?.("sap.ui.core.Icon") || y?.isA?.("sap.m.Image"))) ?? []) icons.push(o);
+    } catch {
+      return "";
+    }
+    const said: string[] = [];
+    for (const i of icons) {
+      try {
+        if (i.getVisible?.() === false || i.hasListeners?.("press")) continue;
+        const t = norm(i.getTooltip_AsString?.() ?? "") || norm(typeof i.getAlt === "function" ? (i.getAlt() ?? "") : "");
+        if (t && !said.includes(t)) said.push(t);
+      } catch {
+        /* next */
+      }
+    }
+    return said.join(", ");
   };
   /**
    * The cells of a table row, one per column the header shows: a responsive table's row holds a cell for

@@ -98,7 +98,7 @@ const neverNear = (id: string): boolean => /^(lbl|btn)/.test(lastOf(id));
  *    the way models miswrite ids (measured on agent runs):
  *    - in another case (`likp-vbeln` for `ctxtLIKP-VBELN`): SAP names are upper case;
  *    - with another type in front (`ctxtRF05L-BELNR` for `txtRF05L-BELNR`),
- *      or none (`RF05L-BELNR`): the field by its name;
+ *      or none (`RF05L-BELNR`, a cell `RV130-SELKZ[3,0]`): the field by its name;
  *    - a selection criterion by its name (`MS_MATNR`, `ctxtMS_MATNR`): its
  *      "from" field, `MS_MATNR-LOW`, never `-HIGH`;
  *    - a table cell with the column counted wrong (`ctxtRV45A-MABNR[3,0]`
@@ -132,7 +132,8 @@ function nearly(all: string[], want: string): Resolved {
   const low = tail.toLowerCase();
   const name = wantedName(tail);
   const plain = !tail.includes("[");
-  const sameName = one(fields.filter((id) => lastOf(id).toLowerCase() === low || (plain && bareName(lastOf(id)) === name)));
+  // By name, a cell too: `RV130-SELKZ[3,0]` is the cell `radRV130-SELKZ[3,0]` (its column and row as written).
+  const sameName = one(fields.filter((id) => lastOf(id).toLowerCase() === low || bareName(lastOf(id)) === name));
   if (sameName) return sameName;
   // A selection criterion by its name: its "from" field (-LOW). -HIGH is never chosen for it.
   if (plain && name && !/-(low|high)$/.test(name)) {
