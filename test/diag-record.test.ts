@@ -62,7 +62,8 @@ describe("the DIAG view as the recorder reads it", () => {
   sap.run({ do: "okcode", value: "/nZA03" });
   sap.run({ do: "set", id: "ZORD-VBELN", value: "5000" });
   sap.run({ do: "key", key: 0 });
-  const s = parseScreen(diagView(sap.screen()));
+  const sapScreen = sap.screen();
+  const s = parseScreen(diagView(sapScreen));
 
   test("header, window, title, method", () => {
     expect([s.method, s.transaction, s.program, s.screen, s.system, s.title]).toEqual(["diag", "ZA03", "SAPMZA03", "300", "XYZ (100)", "Display Order 5000: Overview"]);
@@ -146,10 +147,11 @@ describe("the DIAG view as the recorder reads it", () => {
       ].join("\n"),
     );
     const c = (id: string) => locate(p, id)?.control;
-    expect([c("BOX")?.type, c("BOX")?.rest]).toEqual(["toolbar", "Open all | Totals (menu)  (read only)"]);
-    expect([c("HELP")?.type, c("HELP")?.value]).toEqual(["html", "Some help"]);
-    // A docked one has no row: no control, as a docked "control" line never was one.
-    expect(c("shell 105")).toBeUndefined();
+    // By its shell number, with the container's name as its label: a grid or tree in that container keeps the name.
+    expect([c("shell 102")?.type, c("shell 102")?.label, c("shell 102")?.rest, c("shell 102")?.value]).toEqual(["toolbar", "BOX", "Open all | Totals (menu)  (read only)", "Open all | Totals (menu)"]);
+    expect([c("HELP")?.type, c("HELP")?.value]).toEqual(["html-viewer", "Some help"]);
+    // A docked one has no row and is read all the same.
+    expect([c("shell 105")?.type, c("shell 105")?.value]).toEqual(["toolbar", "Close"]);
     expect(p.controls.filter((x) => x.type === "label")).toEqual([]);
   });
 
@@ -197,6 +199,117 @@ describe("the DIAG view as the recorder reads it", () => {
 
   test("the logon screen is recognised", () => {
     expect(parseScreen('TRANSACTION   PROGRAM SAPMSYST  SCREEN 20  SYSTEM XYZ (100)  MODE 0\nWINDOW 0  "SAP"  area 20x100').logon).toBe(true);
+  });
+  describe("the view's newer lines: each kind read as what it is", () => {
+    const head = "TRANSACTION ZA01  PROGRAM SAPMZA01  SCREEN 100  SYSTEM XYZ (100)  USER T  MODE 0";
+    const main = 'WINDOW 0  "Create Order"  area 20x100';
+    const parse = (...lines: string[]) => parseScreen([head, ...lines].join("\n"));
+    const labels = (p: ReturnType<typeof parseScreen>) => p.controls.filter((c) => c.type === "label").map((c) => c.value);
+
+    test("the fields legend, the command field, the folded keys and the greyed out keys give no label", () => {
+      const p = parse('fields  =[v] takes input, ="v" read-only, (f4) value help', main, "okcd  command-field", 'menu: Order | Extras (greyed out)  (every entry: sap_look with id "mbar")', "keys: Back (F3)", "(4 more keys: sap_look full=true lists them)", "greyed out (SAP does not offer it on this screen): Save (Ctrl+S)", "r2  Order  ZORD-VBELN@18=[]");
+      expect(labels(p)).toEqual(["Order"]);
+      expect(p.controls.map((c) => [c.id, c.type])).toEqual([["okcd", "command-field"], ["Back", "button"], ["r2#0", "label"], ["ZORD-VBELN", "field"]]);
+      expect(locate(p, "okcd")?.control.type).toBe("command-field");
+    });
+
+    test("(f4) and (required) are notes of the field: its value and label stay", () => {
+      const p = parse(main, 'r2  Sold-to  ZORD-KUNAG@18=[2200] (f4) (required)  Name  ZORD-NAME@40="Acme" (f4)');
+      const c = (id: string) => locate(p, id)?.control;
+      expect([c("ZORD-KUNAG")?.label, c("ZORD-KUNAG")?.value, c("ZORD-KUNAG")?.rest]).toEqual(["Sold-to", "2200", "ZORD-KUNAG@18=[2200] (f4) (required)"]);
+      expect([c("ZORD-NAME")?.label, c("ZORD-NAME")?.value, c("ZORD-NAME")?.rest]).toEqual(["Name", "Acme", 'ZORD-NAME@40="Acme" (f4) (read-only)']);
+      expect(labels(p)).toEqual(["Sold-to", "Name"]);
+    });
+
+    test("a greyed out push button and the compact multiple selection button are buttons, not labels of the field after them", () => {
+      const p = parse(main, "r2  Doc. Type  SAUART-LOW@33=[OR]  <Multiple selection>@78  <Header>{HEAD}@90 (greyed out)", "r3  Order  ZORD-VBELN@18=[]");
+      const c = (id: string) => locate(p, id)?.control;
+      expect([c("@2,78")?.type, c("@2,78")?.label]).toEqual(["button", "Multiple selection"]);
+      expect([c("{HEAD}")?.type, c("{HEAD}")?.label, c("{HEAD}")?.rest]).toEqual(["button", "Header", "<Header>{HEAD}@90 (greyed out)"]);
+      expect([c("SAUART-LOW")?.label, c("ZORD-VBELN")?.label]).toEqual(["Doc. Type", "Order"]);
+    });
+
+    test("a window behind a popup, compact: its blocked line gives nothing", () => {
+      const p = parse(main, "(blocked by the popup: 4 lines not shown; sap_look full=true shows them)", 'WINDOW 1 popup  "Information"  SAPLSPO1 0100  area 6x50', "toolbar: Continue (Enter)", "r1  Order is blocked");
+      expect(p.controls.filter((c) => c.window === "wnd[0]")).toEqual([]);
+      expect(detour(p)?.what).toBe('popup "Information" (Order is blocked)');
+    });
+
+    test("a toolbar control is one control, by its shell number; an HTML control is its text", () => {
+      const p = parse(
+        main,
+        "r2  toolbar BOX (shell 102): Open all: Open all nodes | Totals (menu) | Delete (greyed out)",
+        "r3  tree BOX (shell 103)  1 nodes on show",
+        "  [+] Plant 1000 (selected) (greyed out)  {1}",
+        "    Store 0002 (in a closed folder)  {5}",
+        'r9  html HELP (shell 104)  "Welcome \\"here\\""  (120 characters more: sap_look full=true shows them)',
+        "toolbar (shell 105): Back | Close",
+      );
+      const c = (id: string) => locate(p, id)?.control;
+      expect(labels(p)).toEqual([]);
+      expect([c("shell 102")?.type, c("shell 102")?.label, c("shell 102")?.value]).toEqual(["toolbar", "BOX", "Open all: Open all nodes | Totals (menu) | Delete (greyed out)"]);
+      // The tree keeps the container's name: {"do":"toolbar"} and the tree's actions name it.
+      expect(c("BOX")?.type).toBe("tree");
+      expect([c("{1}")?.label, c("{5}")?.label]).toEqual(["Plant 1000", "Store 0002"]);
+      expect([c("HELP")?.type, c("HELP")?.value]).toEqual(["html-viewer", 'Welcome "here"']);
+      expect([c("shell 105")?.type, c("shell 105")?.value]).toEqual(["toolbar", "Back | Close"]);
+    });
+
+    test("a control with no place on the dynpro (a value help's hit list) is read, and its rows are its own", () => {
+      const p = parse(main, "r4  grid GRID1 (shell 9)  1 rows, 1 columns: VBELN=Order", "  row 0: 10792", 'WINDOW 1 popup  "Order Type (2 Entries)"  SAPLSDH4 0100  area 6x30', "grid value-help (shell 12)  2 rows, 2 columns: AUART=SaTy | BEZEI=Description", "  row 0: OR | Standard Order", "  row 1: RE | Returns");
+      const c = (id: string) => locate(p, id)?.control;
+      expect([c("value-help")?.type, c("value-help")?.window, c("value-help[1].BEZEI")?.value]).toEqual(["grid", "wnd[1]", "Returns"]);
+      expect(c("GRID1[1]")).toBeUndefined();
+      // A popup that holds a control is not one Enter answers: the replay stops there.
+      expect(detour(p)?.kind).toBe("stop");
+    });
+
+    test("a popup with a Continue key and only a value help's hit list or an HTML control stops the replay", () => {
+      const popup = 'WINDOW 1 popup  "Order Type (2 Entries)"  SAPLSDH4 0100  area 6x30';
+      const hits = parse(main, popup, "toolbar: Continue (Enter)", "grid value-help (shell 12)  2 rows, 2 columns: AUART=SaTy | BEZEI=Description", "  row 0: OR | Standard Order");
+      expect(detour(hits)?.kind).toBe("stop");
+      const html = parse(main, 'WINDOW 1 popup  "Help"  SAPLSPO1 0100  area 6x50', "toolbar: Continue (Enter)", 'r1  html HELP (shell 104)  "Read this"');
+      expect(detour(html)?.kind).toBe("stop");
+    });
+
+    test("a table head's edge titles and its count of empty columns are not columns; a typed cell keeps its value", () => {
+      const p = parse(
+        main,
+        'r11  table TABLE "0 Items"  12 rows (1 with data on show), 6 columns: G/L acct ACGL_ITEM-HKONT | Amount ACGL_ITEM-WRBTR | right of the edge, open: Order, Fund | (1 more, empty and read-only in the rows on show)',
+        "  row 0 r13: G/L acct=[400000] (typed, sent with the next Enter); Amount=[100]",
+        "  (1 empty row below, from r14, open for input)",
+      );
+      const c = (id: string) => locate(p, id)?.control;
+      expect([c("ACGL_ITEM-HKONT[0]")?.value, c("ACGL_ITEM-HKONT[0]")?.rest]).toEqual(["400000", "[400000] (typed, sent with the next Enter)"]);
+      expect(p.controls.filter((x) => x.id.endsWith("[1]")).map((x) => x.id)).toEqual(["ACGL_ITEM-HKONT[1]", "ACGL_ITEM-WRBTR[1]"]);
+      expect(locate(p, "TABLE")?.control.rest).toBe('"0 Items"  12 rows (1 with data on show), 6 columns: G/L acct ACGL_ITEM-HKONT | Amount ACGL_ITEM-WRBTR | right of the edge, open: Order, Fund | (1 more, empty and read-only in the rows on show); columns: G/L acct | Amount');
+    });
+
+    test("a head that ends with its count of empty columns: only the real columns; a tick note makes a checkbox", () => {
+      const p = parse(
+        main,
+        'r11  table T "Items"  3 rows (2 with data on show), 4 columns: Item ZT-ITEM | Ok ZT-OK | (2 more, empty and read-only in the rows on show)',
+        "  row 0 r12: Item=[10]; Ok=[ ] (ticked, sent with the next Enter)",
+        "  row 1 r13: Item=[20]; Ok=[x] (ticked, sent with the next Enter)",
+        "  (1 empty row below, from r14, open for input)",
+      );
+      expect(p.controls.filter((x) => x.id.endsWith("[0]")).map((x) => x.id)).toEqual(["ZT-ITEM[0]", "ZT-OK[0]"]);
+      expect(p.controls.filter((x) => x.id.endsWith("[2]")).map((x) => x.id)).toEqual(["ZT-ITEM[2]", "ZT-OK[2]"]);
+      expect(locate(p, "T")?.control.rest).toEndWith("; columns: Item | Ok");
+      const c = (id: string) => locate(p, id)?.control;
+      expect([c("ZT-OK[0]")?.type, c("ZT-OK[0]")?.value]).toEqual(["checkbox", "false"]);
+      expect([c("ZT-OK[1]")?.type, c("ZT-OK[1]")?.value]).toEqual(["checkbox", "true"]);
+      expect([c("ZT-ITEM[0]")?.type, c("ZT-ITEM[0]")?.value]).toEqual(["field", "10"]);
+    });
+
+    test("the same, from the view itself: the legend and the command field", () => {
+      const v = diagView(sapScreen);
+      const p = parseScreen(v);
+      expect(v).toContain("okcd  command-field");
+      expect(v).toContain("fields  =[v]");
+      expect(locate(p, "okcd")?.control.type).toBe("command-field");
+      expect(labels(p)).toEqual(["Order", "Net value", "Customer"]);
+    });
   });
 });
 

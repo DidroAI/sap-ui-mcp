@@ -29,8 +29,22 @@ line. Checkbox states, tree nodes, ALV grid cells, table controls and
 popups, with what is behind them, are all part of the view. An ALV grid's
 own toolbar buttons are on the next line of that grid, each as text `{id}`.
 An ABAP editor is an `abap-editor` line, then its visible source as
-`line N:` with N from 1. A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
+`line N:` with N from 1 (a Web GUI text editor of several lines too). A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
 explained in [Ids and handles](ids.md).
+
+### States
+
+| State | SAP GUI scripting, Web GUI | Network reader | Fiori |
+| --- | --- | --- | --- |
+| takes input | `(edit)` | `NAME@col=[value]` | no mark |
+| read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
+| must be filled | `required` | `(required)` | `(required)` |
+| has a value help (`{"do":"f4"}`) | not marked | `(f4)` | `(f4)` |
+| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)` | `(greyed out)` | `(disabled)` |
+| the open tab | `(selected)` | `(selected)` | `(selected)` |
+| an icon | `label  icon "<tooltip>"` | compact: its quick info as text | |
+| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI) | compact: `right of the edge, open: <titles>` | |
+| dropdown entries | `N options: K:Text, ...` | `sap_look` with its id | |
 
 ## Asking for a view
 

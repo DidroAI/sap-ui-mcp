@@ -342,7 +342,7 @@ function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>):
   // The main window's command field, as the other surfaces name it: {"do":"okcode"} types into it. A popup has none.
   if (o.chrome && top && w.index === 0) out.push("okcd  command-field");
   if (o.chrome) {
-    if (w.menus.length) out.push(`menu: ${w.menus.map((m) => `${one(m.text)}${m.enabled ? "" : ` ${GREYED}`}`).join(" | ")}${w.index === 0 ? '  (every entry: sap_look id "mbar")' : ""}`);
+    if (w.menus.length) out.push(`menu: ${w.menus.map((m) => `${one(m.text)}${m.enabled ? "" : ` ${GREYED}`}`).join(" | ")}${w.index === 0 ? '  (every entry: sap_look with id "mbar")' : ""}`);
     // SAP Easy Access: the command field is what is used there, not its keys.
     if (top && o.compact && w.program === "SAPLSMTR_NAVIGATION" && w.index === 0) {
       // nothing
@@ -442,7 +442,7 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
 }
 
 /**
- * Every entry of the main window's menu bar (`sap_look id "mbar"`), as the
+ * Every entry of the main window's menu bar (`sap_look` with id "mbar"), as the
  * Web GUI lists them: indented by level, with the key that runs an entry
  * and what SAP greys out.
  */

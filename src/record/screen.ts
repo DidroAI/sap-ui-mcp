@@ -79,10 +79,17 @@ function control(id: string, type: string, rest: string, window: string): Contro
       label = (m[2] ?? "").trim();
     }
   } else if (type === "tab") {
-    const t = rest.trimEnd();
+    // `Sales (selected)`, and on Web GUI notes after two blanks: `Material  (closed: ...)`, `(1 of 3 search helps: ...)`.
+    const name = rest.split("  (")[0] ?? rest;
+    const t = name.trimEnd();
     const selected = t.endsWith("(selected)");
-    label = selected ? t.slice(0, -"(selected)".length).trimEnd() : rest;
+    label = selected ? t.slice(0, -"(selected)".length).trimEnd() : name;
     value = selected ? "selected" : "";
+  } else if (type === "label" && rest.startsWith('icon "') && rest.endsWith('"') && rest.length > 6) {
+    // An icon (a traffic light, a status column): what its tooltip says. It names no field.
+    value = rest.slice(6, -1);
+    label = "";
+    return { id, type: "icon", rest, label, value, window };
   } else if (type === "status") {
     const m = /^([A-Z]): (.*)$/.exec(rest);
     value = m ? (m[2] ?? "") : rest;
@@ -144,7 +151,13 @@ export function parseScreen(text: string): ParsedScreen {
     const [id = "", type = "", ...more] = l.split("  ");
     if (!id || !type || /\s/.test(type)) continue;
     const c = control(id, type, more.join("  "), window);
-    if (type === "table") columns.set(id, c.rest.includes("columns: ") ? (c.rest.split("columns: ")[1] ?? "").split(" | ").map((x) => x.trim()) : []);
+    // `rows 12 (visible 8)  "caption"; columns on screen: 1-5; off screen: columns 6-9; columns: A | B`: the titles are the last part.
+    if (type === "table") {
+      // The first `columns: ` at the start or after `; ` (a scan, not a regex: no backtracking on long heads).
+      const k = c.rest.startsWith("columns: ") ? -2 : c.rest.indexOf("; columns: ");
+      const titles = k === -1 ? undefined : c.rest.slice(k + 11);
+      columns.set(id, titles ? titles.split(" | ").map((x) => x.trim()) : []);
+    }
     // A table cell has no label of its own: it is its column's title and its row.
     const cell = /^(.*\/tbl[^/[]+)\/[^/]+\[(\d+),(\d+)\]$/.exec(id);
     if (cell && !c.label) {
@@ -230,7 +243,7 @@ export function locate(screen: ParsedScreen, id: string): Located | undefined {
     let named = cs.filter((c) => fieldName(lastSegment(c.id)) === name);
     // SAP GUI for Windows shows a field's label as its own control (lblVBAK-NETWR next to txtVBAK-NETWR):
     // a bare name ("VBAK-NETWR") means the field, unless it names the label.
-    if (named.length > 1 && !seg.startsWith("lbl")) named = named.filter((c) => c.type !== "label");
+    if (named.length > 1 && !seg.startsWith("lbl")) named = named.filter((c) => c.type !== "label" && c.type !== "icon");
     if (named.length === 1 && named[0]) return { control: named[0], by: "name" };
   }
   return undefined;

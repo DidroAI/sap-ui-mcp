@@ -145,7 +145,9 @@ See [The screen view](../concepts/screen-view.md).
 Returns: text.
 
 - Without `id`, the whole screen (or with `diff`, the changes). The server
-  remembers this view: later `sap_act` answers count changes from it.
+  remembers this view: later `sap_act` answers count changes from it. A
+  control shows every row up to 120, else 50, with the `sap_look` call that
+  reads the rest.
 - With `id`, only that control. What the server holds as "the screen you
   saw last" does not change.
 - `rows` or `cols` without `id` is an error.
@@ -199,7 +201,8 @@ Returns: text, in this order:
 2. when the status bar holds an error, a warning or an abort: a line
    `STATUS E: ...` with what to do about it;
 3. the `code:` line, while a recording is on (see the tip below);
-4. an empty line, then the screen, whole or as changes.
+4. an empty line, then the screen: `This is the whole screen.` and the
+   view, or the changes.
 
 The change marks:
 

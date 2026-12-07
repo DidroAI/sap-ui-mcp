@@ -48,7 +48,7 @@ const memory = (): HintMemory => ({ screen: "", seen: new Set(), chrome: new Map
 const HEADER = "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0";
 const KEYS = "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)";
 const TOOLBAR = "toolbar: Display document flow (F5) | Status overview (Ctrl+F12) | Display sales summary (Shift+F7) | Display sold-to party (F6)";
-const MENU = 'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")';
+const MENU = 'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look with id "mbar")';
 const cols = (prefix: string, n = 30) => Array.from({ length: n }, (_, i) => `Title ${i} ${prefix}-F${i}`).join(" | ");
 const table = (name: string, rows: number, c = cols("VBAP"), at = 16) => `r${at}  table ${name} "All items"  ${rows} rows (${rows} with data on show), 109 columns: ${c} | (79 more, empty and read-only in the rows on show)`;
 const grid = (id: string, rows: number, prefix: string) => `r2  grid ${id}  ${rows} rows, 30 columns: ${Array.from({ length: 30 }, (_, i) => `${prefix}${i}=Title ${i}`).join(" | ")}`;

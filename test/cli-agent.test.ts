@@ -78,7 +78,7 @@ const pathOf = (out: string) => /(?:screen|full answer|screenshot): (\S+)$/m.exe
 const DIAG_SCREEN = [
   "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
   'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
-  'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")',
+  'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look with id "mbar")',
   "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)",
   "toolbar: Display document flow (F5) | Status overview (Ctrl+F12) | Display sales summary (Shift+F7) | Display sold-to party (F6)",
   'r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="2.880.000,00"',
