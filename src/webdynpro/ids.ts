@@ -7,7 +7,7 @@
  * shows a handle instead: the last segment when no other control on the
  * screen ends with it, else as many of the last segments as make it unique
  * (`page_header.fpm_ca_toolbar_element_id_2`). A segment that ends with a
- * GUID, as FPM names generated elements (`fgl2_1c98ec17ac451ed8b290780f2633456f`),
+ * GUID, as FPM names generated elements (`fgl2_5e7a0c3d9b2f4e61a1c8d0f2633e9b04`),
  * is cut to the shortest end or start of the GUID, 8 characters or more,
  * that keeps the handle unique (`fgl2_9e909d96`, `fgl2_f60e8c50`): the
  * GUIDs of newer systems share their start (a clock), older ones their end.

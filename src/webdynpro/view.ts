@@ -11,7 +11,7 @@
  *     toolbar_edit  button  Edit  (Ctrl+E)
  *     panel_stack  tabs  General | [Items] | Notes
  *     SECTION Header
- *     fgl2_1c98ec17  field  Carrier = ""  (edit, required, f4)
+ *     fgl2_5e7a0c3d  field  Carrier = ""  (edit, required, f4)
  *     items  tree  "All Items"  rows 3 (visible 10); columns: Item | Quantity
  *       row 0: [-] Vehicle 1 | 2
  *     MESSAGES  E: Enter a carrier

@@ -350,7 +350,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   const dynpro = (s: string) => s === "sapgui" || s === "webgui";
   const sameIds = info.surface === test.recorded.surface || (dynpro(info.surface) && dynpro(test.recorded.surface) && test.recorded.method !== "diag");
   if (!sameIds) {
-    const on = test.recorded.surface === "fiori" ? "a Fiori" : test.recorded.method === "diag" ? "a SAP GUI (DIAG)" : "a SAP GUI or Web GUI";
+    const on = test.recorded.surface === "fiori" ? "a Fiori" : test.recorded.surface === "webdynpro" ? "a Web Dynpro" : test.recorded.method === "diag" ? "a SAP GUI (DIAG)" : "a SAP GUI or Web GUI";
     return finish(`the test was recorded on ${test.recorded.surface}${test.recorded.method === "diag" ? " through DIAG" : ""}; this session is ${info.surface}, whose controls have other ids. Replay it on ${on} session`);
   }
   // SAP GUI read by scripting and by the DIAG method name controls differently (wnd[0]/usr/ctxtVBAK-VBELN, VBAK-VBELN).

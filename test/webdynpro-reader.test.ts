@@ -48,7 +48,7 @@ describe.skipIf(!exe)("the Web Dynpro reader in a real Chrome", () => {
   test("the full view: stable ids whole", async () => {
     const { view } = await read(wdaOvp("s4"), { compact: false });
     expect(view).toContain("fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_2  button  Edit  (Ctrl+E)");
-    expect(view).toContain('fpm_form_uibb_gl2./ztest/order.fpm_form_uibb_gl2_/ztest/wdcc_order_00_:v_form.fgl2_1c98ec17ac451ed8b28fd18b10184029.1  field  Carrier = ""  (edit, required, f4)');
+    expect(view).toContain('fpm_form_uibb_gl2./ztest/order.fpm_form_uibb_gl2_/ztest/wdcc_order_00_:v_form.fgl2_5e7a0c3d9b2f4e61a08c7d4220ac4711.1  field  Carrier = ""  (edit, required, f4)');
   });
 
   test("a tree: the fixed and the scrolling half make one row; levels, open and closed nodes, a selected row, a column empty in every row named once", async () => {

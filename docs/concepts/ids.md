@@ -81,7 +81,7 @@ its views and the element
 The view shows the shortest end of that path, cut at `.` or `:`, that no
 other control's id ends with (`fpm_ca_toolbar_element_id_2`). A generated
 name that ends with a GUID is cut to 8 or more of its characters
-(`fgl2_10184029`). `full: true` prints the whole id; actions take either.
+(`fgl2_20ac4711`). `full: true` prints the whole id; actions take either.
 
 - A control with no stable id, such as Yes, No and Cancel on Web Dynpro's
   own popups, is named by its window and place: `popup1/btn[0]`.

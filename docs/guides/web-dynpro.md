@@ -51,8 +51,8 @@ fpm_ca_toolbar_element_id_23  button  Check  (menu)
 fpm_ca_toolbar_element_id_3  button  Cancel Document  (greyed out)
 panel_stack_1_col_1_row_1  tabs  [General Data] | Items | Notes
 SECTION Header
-fgl2_8b2be44e  field  Means of Transport = "TRUCK"  (read-only)
-fgl2_10184029.1  field  Carrier = ""  (edit, required, f4)
+fgl2_7c3d2f11  field  Means of Transport = "TRUCK"  (read-only)
+fgl2_20ac4711.1  field  Carrier = ""  (edit, required, f4)
 ddlb_priority  dropdown  Priority = "Normal"  (edit)  3 options: High, Normal, Low
 chk_hazard  checkbox  [x] Dangerous Goods  (read-only)
 fpm_ca_footer_toolbar_main_element_id_1  button  Save  (emphasized, greyed out)
@@ -88,7 +88,7 @@ views and the element
 (`fpm_ovp_component./ztest/order:page_header.fpm_ca_toolbar_element_id_2`).
 The view shows a handle, the shortest end of that path that no other
 control of the screen ends with. A generated name that ends with a GUID
-(`fgl2_1c98ec17...`) is cut to 8 or more of its characters. `full: true`
+(`fgl2_5e7a0c3d...`) is cut to 8 or more of its characters. `full: true`
 prints every id whole. Every action takes a handle or the whole id.
 
 - A handle that names several controls is refused with the list of them;

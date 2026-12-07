@@ -57,7 +57,7 @@ WEBDYNPRO /ZTEST/ORDER  SYSTEM ZTS (100)
 WINDOW main  "Display Test Order 4711"
 fpm_ca_toolbar_element_id_2  button  Edit  (Ctrl+E)
 panel_stack_1_col_1_row_1  tabs  [General Data] | Items | Notes
-fgl2_10184029.1  field  Carrier = ""  (edit, required, f4)
+fgl2_20ac4711.1  field  Carrier = ""  (edit, required, f4)
 MESSAGES  E: Enter a carrier
 ```
 

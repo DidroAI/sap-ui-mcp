@@ -166,7 +166,9 @@ class NotRun extends ActionError {
  * fields closed until then.
  */
 export function withNextStep(message: string, surface?: string): string {
-  if (!/\b(is read-only|greyed out|does not scroll)\b/.test(message) || /status bar|popup|Look at the screen/i.test(message)) return message;
+  if (!/\b(is read-only|greyed out|does not scroll)\b/.test(message) || /status bar|popup/i.test(message)) return message;
+  // Web Dynpro's greyed-out refusal already says where to look.
+  if (surface === "webdynpro" && /Look at the screen/.test(message)) return message;
   // Web Dynpro has no status bar and no wnd[1]: its messages and popups are lines of its own view.
   if (surface === "webdynpro") return `${message}\nNext: read MESSAGES and any popup WINDOW in the screen below and answer the popup first. Otherwise the app does not offer it in this state.`;
   return `${message}\nNext: read the status bar and any popup (WINDOW wnd[1]) in the screen below and answer them first: SAP keeps fields closed until a warning is accepted with Enter or a popup is answered. A field that stays closed cannot be changed on this screen.`;

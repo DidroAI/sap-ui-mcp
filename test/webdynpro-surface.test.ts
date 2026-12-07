@@ -181,7 +181,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
         [{ do: "press", id: "fpm_ca_toolbar_element_id_23" }, "navigate", true],
         [{ do: "press", id: "fpm_ca_header_toolbar_standard_function_help" }, "read", true],
         [{ do: "press", id: "fpm_ca_footer_toolbar_main_element_id_35" }, "navigate", true],
-        [{ do: "set", id: "fgl2_10184029.1", value: "ZT01" }, "navigate", true],
+        [{ do: "set", id: "fgl2_20ac4711.1", value: "ZT01" }, "navigate", true],
         [{ do: "select", id: "panel_stack_1_col_1_row_1", value: "Items" }, "navigate", true],
       ];
       for (const [raw, risk, runs] of rated) {

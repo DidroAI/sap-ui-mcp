@@ -44,7 +44,7 @@ const shown = btn(`${HEAD}.fpm_ca_toolbar_element_id_80`, "Display", "emphasized
 const search = btn(`${HEAD}.fpm_ca_toolbar_element_id_81`, "Search", "Ctrl+F");
 const help = btn(`${HEAD}.fpm_ca_header_toolbar_standard_function_help`, "Help", "menu");
 const perso = btn(`${HEAD}.fpm_ca_header_toolbar_standard_function_personalize`, "Settings", "menu");
-const order = ctl("field", `${FORM}.fgl2_1c98ec17ac451ed8b28fd18b10184029.1`, "Carrier", ["edit", "required", "f4"]);
+const order = ctl("field", `${FORM}.fgl2_5e7a0c3d9b2f4e61a08c7d4220ac4711.1`, "Carrier", ["edit", "required", "f4"]);
 const note = ctl("field", `${FORM}.inp_note`, "Note", ["read-only"]);
 const prio = ctl("dropdown", `${FORM}.ddlb_priority`, "Priority", ["edit"], { options: ["High", "Normal"], value: "Normal" });
 const hazard = ctl("checkbox", `${FORM}.chk_hazard`, "Dangerous Goods", [" "]);
@@ -53,7 +53,7 @@ const tree = ctl("tree", `${TREE}.dynamic_table`, "All Items", [], { table: { co
 const expandAll = btn(`${TREE}.fpm_expand_all`, "Expand All");
 const exportBtn = btn(`${TREE}.btnc_fpm_export_new`, "Export", "menu");
 const treeSearch = btn(`${TREE}.btn_fpm_search`, "Find");
-const docLink = ctl("link", `${FORM}.lnk_predecessor`, "6100000050");
+const docLink = ctl("link", `${FORM}.lnk_predecessor`, "4711000050");
 const payLink = ctl("link", `${FORM}.lnk_pay`, "Pay Invoice");
 const logOff = ctl("link", "ztest_order.main:v_main.lnk_logoff", "Log Off");
 const save = btn(`${FOOT}.fpm_ca_footer_toolbar_main_element_id_1`, "Save", "emphasized");
@@ -285,7 +285,7 @@ describe("Web Dynpro guard: the wizard (GAF) and the initial screen", () => {
     expect(judge(init, { do: "key", key: "Enter" }, { language: "EN", title: "Test Order", focus: [num.dom] }).risk).toBe("commit");
   });
   test("a value help's row on an initial screen: it opens the object picked (SAP TM), for display only on a display screen", () => {
-    // Live, S/4 TM 2026-12-06: picking 6100000050 in the value help of the initial screen opened the freight order.
+    // Live, S/4 TM 2026-12-06: picking a row in the value help of the initial screen opened the freight order.
     const num = ctl("field", `${FORM}.fgl2_init_order.1`, "Order", ["edit", "required", "f4"]);
     const cont = btn(`${FOOT}.fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_1`, "Continue", "emphasized");
     const list = ctl("table", "wdr_f4_elementary.wdr_f4_elementary_/ztest/sh_order:v_value_list.c_table", "", [], { table: { cols: ["Order"], rows: [{ index: 0, cells: ["4711"] }], total: 1, first: 0, visible: 5, tree: false } });
@@ -296,6 +296,42 @@ describe("Web Dynpro guard: the wizard (GAF) and the initial screen", () => {
     // Not on an initial screen: a value help's row only fills the field.
     const form = pageOf(win("main", "", num), win("popup1", "Select: Order", list, btn("", "Cancel")));
     expect(judge(form, { do: "select", id: "c_table", row: 0 }, { language: "EN", title: "Change Test Order" }).risk).toBe("navigate");
+  });
+  test("a value help's OK, a value link, Enter on them: they pick a row too, so they commit on an initial screen not for display", () => {
+    const num = ctl("field", `${FORM}.fgl2_init_order.1`, "Order", ["edit", "required", "f4"]);
+    const cont = btn(`${FOOT}.fpm_ca_footer_toolbar_init_fpm_leave_initial_screen_1`, "Continue", "emphasized");
+    const OVS = "wdr_ovs./ztest/order:v_ovs";
+    const list = ctl("table", `${OVS}.c_table`, "", [], { table: { cols: ["Order"], rows: [{ index: 0, cells: ["4711000001"] }], total: 1, first: 0, visible: 5, tree: false } });
+    const ok = btn(`${OVS}.btn_ok`, "OK", "emphasized");
+    const transfer = btn(`${OVS}.btn_transfer`, "Transfer");
+    const value = ctl("link", `${OVS}.lnk_value`, "4711000001");
+    const find = btn(`${OVS}.btn_search`, "Search");
+    const cancel = btn(`${OVS}.btn_cancel`, "Cancel");
+    const p = pageOf(win("main", "", num, cont), win("popup1", "Select: Order", list, ok, transfer, value, find, cancel));
+    const change = { language: "EN", app: "/ZTEST/ORDER", title: "Change Test Order" };
+    const display = { language: "EN", app: "/ZTEST/ORDER", title: "Display Test Order" };
+    const picks: Record<string, unknown>[] = [
+      { do: "press", id: ok.sid },
+      { do: "press", id: transfer.sid },
+      { do: "press", id: value.sid },
+    ];
+    for (const raw of picks) {
+      expect([raw, judge(p, raw, change).risk]).toEqual([raw, "commit"]);
+      expect([raw, runsOff(p, raw, change)]).toEqual([raw, false]);
+      // On a display screen they only fill the field ("Transfer" names a function: refused anywhere).
+      if (raw.id !== transfer.sid) expect([raw, runsOff(p, raw, display)]).toEqual([raw, true]);
+    }
+    for (const k of ["Enter", "Space"]) {
+      const raw = { do: "key", key: k };
+      expect([k, runsOff(p, raw, { ...change, focus: [ok.dom] })]).toEqual([k, false]);
+      expect([k, runsOff(p, raw, { ...display, focus: [ok.dom] })]).toEqual([k, true]);
+    }
+    // Its search and its Cancel still run.
+    expect(judge(p, { do: "press", id: find.sid }, change).risk).toBe("read");
+    expect(runsOff(p, { do: "press", id: cancel.sid }, change)).toBe(true);
+    // Not on an initial screen: the value help only fills the field.
+    const form = pageOf(win("main", "", num), win("popup1", "Select: Order", list, ok, value));
+    expect(runsOff(form, { do: "press", id: ok.sid }, change)).toBe(true);
   });
 });
 
@@ -513,7 +549,7 @@ describe("Web Dynpro guard: review of the judge (keys, split buttons, wizards, p
     expect(judge(p, { do: "key", key: "Enter" }, ctx).risk).toBe("commit");
     expect(runs(p, { do: "key", key: "Enter" }, ctx)).toBe(false);
     expect(judge(p, { do: "press", id: cont.sid }, ctx).risk).toBe("commit");
-    expect(judge(p, { do: "set", id: low.sid, value: "6100000050" }, ctx).risk).toBe("read");
+    expect(judge(p, { do: "set", id: low.sid, value: "4711000050" }, ctx).risk).toBe("read");
   });
 
   test("a split button's press runs its main part: judged by its text, not as a menu that only opens", () => {
@@ -551,9 +587,32 @@ describe("Web Dynpro guard: the refusal says what to do in a Web Dynpro app", ()
     expect(first).toMatchObject({ run: false, refused: expect.stringContaining("Use the app's Cancel") });
     expect(JSON.stringify(first)).not.toContain('"/n"');
     expect(decide(off, action, a, true, "webdynpro")).toMatchObject({ run: false, refused: expect.stringContaining("(the app's Cancel)") });
+    // On a tab the user sees, left for them: released with the app's Cancel, never /n.
+    for (const again of [false, true]) {
+      const seen = decide(off, action, a, again, "webdynpro", "tab");
+      const text = seen.run ? "" : seen.refused;
+      expect(seen.run).toBe(false);
+      expect(text).toContain("the app's Cancel");
+      expect(text).toContain("page");
+      expect(text).not.toContain('"/n"');
+      expect(text).not.toContain("/n releases");
+    }
     // The other surfaces keep their words.
     expect(decide(off, action, a, true)).toMatchObject({ refused: expect.stringContaining("(/n)") });
     expect(decide(off, action, a, true, true)).toMatchObject({ refused: expect.stringContaining("Discard Draft") });
+  });
+});
+
+describe("Web Dynpro guard: Log Off refused", () => {
+  test("the way out is another app, not /n: a Web Dynpro tab has no command field", () => {
+    const action = normalizeAction({ do: "press", id: logOff.sid });
+    const a = judge(ovp, { do: "press", id: logOff.sid });
+    expect(a.closes).toBe(true);
+    const v = decide(off, action, a, false, "webdynpro");
+    const text = v.run ? "" : v.refused;
+    expect(text).toContain('{"do":"open","app":"/NS/APP"}');
+    expect(text).not.toContain('"/n"');
+    expect(decide(off, action, a)).toMatchObject({ refused: expect.stringContaining('"value":"/n"') });
   });
 });
 
@@ -571,7 +630,7 @@ describe("Web Dynpro guard: under writes off nothing that may write runs", () =>
       }
       if (run) ran.push(c.label);
     }
-    expect(ran.sort()).toEqual(["6100000050", "Cancel", "Check", "Export", "Expand All", "Find", "Follow Up", "Help", "Refresh", "Search", "Settings"].sort());
+    expect(ran.sort()).toEqual(["4711000050", "Cancel", "Check", "Export", "Expand All", "Find", "Follow Up", "Help", "Refresh", "Search", "Settings"].sort());
   });
 });
 

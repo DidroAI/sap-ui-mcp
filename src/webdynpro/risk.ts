@@ -28,7 +28,7 @@
  *   a "Next" by text by a roadmap) and the initial screen's Continue only where
  *   they do not finish or edit;
  * - an emphasized, accept or reject button: commit;
- * - a link that shows a value ("6100000050") opens it; a button that opens
+ * - a link that shows a value ("4711000050") opens it; a button that opens
  *   its menu only opens it (its entries are judged when pressed), but not a
  *   split button: its main part runs its own action;
  * - a safe word (Display, Search, Refresh, Back, Help...) in a language the
@@ -122,7 +122,7 @@ const EXPORT_MENU = /^btnc_fpm_export_new$/;
 const EXPORT_ENTRY = words("export|exportieren|exporter|exportar|spreadsheet|excel|tabellenkalkulation|pdf|csv");
 /** "Yes", in the languages of the word table: it agrees to what a popup asks. */
 const YES = /^(yes|ja|oui|sí|si)$/i;
-/** A text that is a value, not a word: a document number, a key ("6100000050", "4500001234/10"). */
+/** A text that is a value, not a word: a document number, a key ("4711000050", "4500001234/10"). */
 const VALUE_TEXT = /^\p{N}[\p{N}\p{P}\s]*$/u;
 
 const plain = (s: string) => withoutShortcut(s).replace(/\s+/g, " ").trim();
@@ -197,7 +197,11 @@ export const RULES: WdaRule[] = [
   { name: "finalising button of the page's footer", risk: "commit", when: (p) => !p.entry && FOOTER_MAIN.test(tail(p)) && !declines(p) },
   { name: "activation function of the app", risk: "commit", when: (p) => !p.entry && ACTIVATION.test(tail(p)) },
   { name: "declines the popup", risk: "navigate", when: (p) => popup(p) && declines(p) },
-  { name: "value help", risk: "read", when: (p) => isValueHelp(p.win) },
+  // On an initial screen not for display, a value help's OK, a value link or Enter on them picks a row, which may
+  // open the object for editing (with its lock): only its search reads there, the rest commits.
+  { name: "value help", risk: "read", when: (p) => isValueHelp(p.win) && !initialScreenNotForDisplay(p.page, p.ctx) },
+  { name: "value help's search", risk: "read", when: (p) => isValueHelp(p.win) && !p.entry && (READ_IDS.test(tail(p)) || meaning(p) === "find" || meaning(p) === "go") },
+  { name: "picks in a value help of an initial screen not for display, which may open the object for editing", risk: "commit", when: (p) => isValueHelp(p.win) },
   // The id says what opening its menu does, not what the menu's entries do: an entry is judged by its text.
   { name: "FPM function that only reads (id)", risk: "read", when: (p) => !p.entry && READ_IDS.test(tail(p)) },
   { name: "FPM function that only moves or shows (id)", risk: "navigate", when: (p) => !p.entry && NAVIGATE_IDS.test(tail(p)) },

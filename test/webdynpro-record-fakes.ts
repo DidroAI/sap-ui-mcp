@@ -35,7 +35,7 @@ export const SID = {
   refresh: `${HEAD}.fpm_ca_toolbar_element_id_37`,
   shown: `${FORM}.inp_order`,
   customer: `${FORM}.inp_customer`,
-  net: `${FORM}.fgl2_1c98ec17ac451ed8b28fd18b10184029.1`,
+  net: `${FORM}.fgl2_5e7a0c3d9b2f4e61a08c7d4220ac4711.1`,
   tabs: "fpm_ovp_component./ztest/order:page_content.panel_stack_1",
   items: `${TREE}.dynamic_table`,
 } as const;

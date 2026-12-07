@@ -224,7 +224,8 @@ describe("a Web Dynpro app in the launchpad: one honest line, and keys into it a
 describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () => {
   // Web Dynpro draws with Lightspeed too: its frame has [lsdata], as a Web GUI frame has.
   let focusOn: string[] = [];
-  const tab = (focusInWda: boolean) => {
+  const WDA_URL = "https://host/sap/bc/webdynpro/sap/Z_INBOX?sap-client=001";
+  const tab = (focusInWda: boolean, wdaUrl = WDA_URL) => {
     const frame = (url: string, kind: string, focused: boolean) => ({
       isDetached: () => false,
       url: () => url,
@@ -242,11 +243,11 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
       waitForLoadState: async () => {},
       page: () => ({ context: () => ({ cookies: async () => [{ name: "SAP_SESSIONID_ZTS_001", value: "x" }] }) }),
     });
-    const frames = [frame("https://host/sap/bc/ui2/flp", "ui5", false), frame("https://host/sap/bc/webdynpro/sap/Z_INBOX?sap-client=001", "webgui", focusInWda)];
+    const frames = [frame("https://host/sap/bc/ui2/flp", "ui5", false), frame(wdaUrl, "webdynpro", focusInWda)];
     const page = { frames: () => frames, mainFrame: () => frames[0], url: () => "https://host/sap/bc/ui2/flp#Inbox-show", title: async () => "Inbox", waitForTimeout: async () => {}, waitForLoadState: async () => {} };
     return { id: "T1", title: "Inbox", url: page.url(), page } as never;
   };
-  const drive = (focused: boolean) => new FioriDriver(tab(focused), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+  const drive = (focused: boolean, wdaUrl?: string) => new FioriDriver(tab(focused, wdaUrl), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
   test("Enter with the focus in it is judged commit; Tab is a read; with the focus elsewhere Enter is a key", async () => {
     const enter = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
     expect(enter.risk).toBe("commit");
@@ -310,6 +311,18 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
   test("the look reads the Web Dynpro frame below the launchpad's lines", async () => {
     const view = await drive(false).look({ compact: true });
     expect(view).toContain('WEBDYNPRO FRAME (a Web Dynpro app inside the launchpad)\nWEBDYNPRO Z_INBOX  SYSTEM ZTS (001)\nWINDOW main  "Inbox"\nbtn_approve  button  Approve  (emphasized)');
+  });
+  test("a frame known only by its hidden fields, at an address without /sap/bc/webdynpro/ (an ICF alias), is judged and read the same", async () => {
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    const alias = "https://host/zalias/inbox";
+    for (const key of ["Enter", "Escape", "F8"]) {
+      const action = normalizeAction({ do: "key", key });
+      const a = await drive(true, alias).assess(action);
+      expect([key, a.risk, decide(off, action, a).run]).toEqual([key, "commit", false]);
+    }
+    const tabKey = normalizeAction({ do: "key", key: "Tab" });
+    expect(decide(off, tabKey, await drive(true, alias).assess(tabKey)).run).toBe(true);
+    expect(await drive(false, alias).look({ compact: true })).toContain("WEBDYNPRO FRAME (a Web Dynpro app inside the launchpad)\nWEBDYNPRO Z_INBOX");
   });
 });
 

@@ -22,7 +22,9 @@ change the tools or the view format.
   charges functions, the page footer's Save, Yes and OK on a popup that
   asks, emphasized buttons, Enter in a form field and anything unknown are
   writes; FPM's own search, help and export functions, value helps,
-  Cancel and No are not. A Web Dynpro app inside the launchpad is read and
+  Cancel and No are not. On an initial screen not for display, picking in
+  a value help (a row, its OK, a value link) is a write: SAP TM opens the
+  object picked for editing. A Web Dynpro app inside the launchpad is read and
   judged by the same rules, and the transaction lists check its
   application too; a key there whose control its reader does not see (the
   focus on none it reads) is refused under writes off, but Tab, Shift+Tab
@@ -423,11 +425,10 @@ change the tools or the view format.
   the MDG inbox, a TM freight order) was taken for SAP GUI for HTML, as
   both draw with Lightspeed, and keys into it were judged blind: with
   `SAP_WRITE=off`, Enter and F8 with the focus in the app reached SAP, and
-  the answer said nothing was sent. Its frame is now one the server does
-  not read: the view says so in one line (`FRAME Web Dynpro app <name>:
-  not read ...`), nothing in it gets an id, and with the focus in it every
-  key but Tab and Shift+Tab is judged a write. Web GUI says "Nothing was
-  sent to SAP" only when no frame of the page sent a request.
+  the answer said nothing was sent. Its frame is no longer taken for Web
+  GUI: it is read and judged as a Web Dynpro app (see Added: Web Dynpro).
+  Web GUI says "Nothing was sent to SAP" only when no frame of the page
+  sent a request.
 - Answers: an action's answer no longer sends the agent to look again. The
   diff header says `every other line is unchanged` and `NO CHANGE` says the
   screen is `exactly as in your last view`, where both said `sap_look shows

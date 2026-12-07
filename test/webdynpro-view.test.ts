@@ -22,20 +22,20 @@ describe("handles of stable ids", () => {
   });
   test("a GUID is cut to the shortest end, else start, of 8 or more that stays unique; a name or number around it stays", () => {
     const sids = [
-      "f.v:form.fgl2_1c98ec17ac451ed8b28fd18b10184029",
-      "f.v:form.fgl2_1c98ec17ac451ed8b28fd18b1017c029.1",
+      "f.v:form.fgl2_5e7a0c3d9b2f4e61a08c7d4220ac4711",
+      "f.v:form.fgl2_5e7a0c3d9b2f4e61a08c7d4220aa4711.1",
       // Older systems: the GUIDs share their end.
-      "f.v:form.fgl2_8b2be44e9f87c558e10000000a4289bc",
-      "f.v:form.fgl2_9a2be44e9f87c558e10000000a4289bc",
-      "f.v:list._genp_00505695007c1ed089f8350f41b696ee_fpm_ce",
+      "f.v:form.fgl2_7c3d2f110a1b2c3de10000000a000042",
+      "f.v:form.fgl2_8d3d2f110a1b2c3de10000000a000042",
+      "f.v:list._genp_0000000000001ed0a0b0c0d0e1f2a3b4_fpm_ce",
     ];
-    expect([...wdaHandles(sids).values()]).toEqual(["fgl2_10184029", "fgl2_1017c029.1", "fgl2_8b2be44e", "fgl2_9a2be44e", "_genp_41b696ee_fpm_ce"]);
+    expect([...wdaHandles(sids).values()]).toEqual(["fgl2_20ac4711", "fgl2_20aa4711.1", "fgl2_7c3d2f11", "fgl2_8d3d2f11", "_genp_e1f2a3b4_fpm_ce"]);
   });
   test("a handle names a stable id: whole segments from the end, a GUID by its end or start, in any case", () => {
-    const sid = "f.v:form.fgl2_1c98ec17ac451ed8b28fd18b10184029.1";
-    for (const h of ["fgl2_10184029.1", "form.fgl2_10184029.1", "fgl2_1c98ec17.1", "FGL2_10184029.1", sid]) expect([h, namesSid(sid, h)]).toEqual([h, true]);
+    const sid = "f.v:form.fgl2_5e7a0c3d9b2f4e61a08c7d4220ac4711.1";
+    for (const h of ["fgl2_20ac4711.1", "form.fgl2_20ac4711.1", "fgl2_5e7a0c3d.1", "FGL2_20ac4711.1", sid]) expect([h, namesSid(sid, h)]).toEqual([h, true]);
     // Not part of a segment, not a GUID cut shorter than 8, not without its number, not with another separator.
-    for (const h of ["10184029.1", "fgl2_4029.1", "fgl2_10184029", "form:fgl2_10184029.1", "orm.fgl2_10184029.1"]) expect([h, namesSid(sid, h)]).toEqual([h, false]);
+    for (const h of ["20ac4711.1", "fgl2_4711.1", "fgl2_20ac4711", "form:fgl2_20ac4711.1", "orm.fgl2_20ac4711.1"]) expect([h, namesSid(sid, h)]).toEqual([h, false]);
   });
   test("resolve: the one control, none, or the several it names (never a guess)", () => {
     const sids = [`${P}:page_header.fpm_ca_toolbar_element_id_2`, `${P}:page_footer.fpm_ca_toolbar_element_id_2`];

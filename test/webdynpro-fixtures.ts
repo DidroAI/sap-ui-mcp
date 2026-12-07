@@ -68,8 +68,8 @@ const FOOT = "fpm_ovp_component./ztest/order:page_footer";
 export function wdaOvp(shape: Shape): string {
   const a = (d: string, sid: string, ct: string, l: Record<string, string | number | boolean> = {}) => at(shape, d, sid, ct, l);
   const id = (d: string, sid: string) => dom(shape, d, sid);
-  const carrier = `${FORM}.fgl2_1c98ec17ac451ed8b28fd18b10184029`;
-  const weight = `${FORM}.fgl2_1c98ec17ac451ed8b28fd18b1017c029`;
+  const carrier = `${FORM}.fgl2_5e7a0c3d9b2f4e61a08c7d4220ac4711`;
+  const weight = `${FORM}.fgl2_5e7a0c3d9b2f4e61a08c7d4220aa4711`;
   return `<!doctype html><html lang="en"><head><title>Order</title></head><body>
 <input id="fesrAppName" ct="I" type="hidden" value="/ZTEST/ORDER~/ZTEST/ORDER">
 <input id="sap-wd-secure-id" ct="I" type="hidden" value="0123456789ABCDEF">
@@ -91,17 +91,17 @@ export function wdaOvp(shape: Shape): string {
     <div role="tab" data-sap-ls-panel-title="Notes" aria-selected="false">Notes</div>
   </div>
   <div ${a("WD11", "fpm_ovp_component./ztest/order:page_content.panel_cfg_uibb_1", "P", { 8: "General Data" })}>
-    <h3 ${a("WD12", `${FORM}.fgl2_0e48e44e5c26ce2fe10000000a4289bc`, "SH", { 0: "Header" })} role="heading">Header</h3>
-    <label ${a("WD13", `${FORM}.fgl2_8b2be44e9f87c558e10000000a4289bc_label`, "L", { 1: id("WD14", `${FORM}.fgl2_8b2be44e9f87c558e10000000a4289bc`), 3: "Means of Transport" })} for="${id("WD14", `${FORM}.fgl2_8b2be44e9f87c558e10000000a4289bc`)}">Means of Transport</label>
-    <span class="lsField lsField--readonly"><input ${a("WD14", `${FORM}.fgl2_8b2be44e9f87c558e10000000a4289bc`, "I", { 0: "TRUCK", 7: true })} type="text" readonly value="TRUCK" role="textbox"></span>
+    <h3 ${a("WD12", `${FORM}.fgl2_0f59f55f5c26ce2fe10000000a000042`, "SH", { 0: "Header" })} role="heading">Header</h3>
+    <label ${a("WD13", `${FORM}.fgl2_7c3d2f110a1b2c3de10000000a000042_label`, "L", { 1: id("WD14", `${FORM}.fgl2_7c3d2f110a1b2c3de10000000a000042`), 3: "Means of Transport" })} for="${id("WD14", `${FORM}.fgl2_7c3d2f110a1b2c3de10000000a000042`)}">Means of Transport</label>
+    <span class="lsField lsField--readonly"><input ${a("WD14", `${FORM}.fgl2_7c3d2f110a1b2c3de10000000a000042`, "I", { 0: "TRUCK", 7: true })} type="text" readonly value="TRUCK" role="textbox"></span>
     <label ${a("WD15", `${weight}_label`, "L", { 1: id("WD16", weight), 3: "Weight" })} for="${id("WD16", weight)}">Weight</label>
     <span class="lsField lsField--readonly"><input ${a("WD16", weight, "I", { 0: "1,200", 7: true })} type="text" readonly value="1,200" role="textbox"></span>
-    <span class="lsField lsField--readonly"><input ${a("WD17", `${FORM}.fgl2_1c98ec17ac451ed8b28fd18b1017e029`, "I", { 0: "KG", 7: true })} type="text" readonly value="KG" title="Weight Unit" role="textbox"></span>
-    <span class="lsField lsField--readonly"><input ${a("WD18", `${FORM}.fgl2_1c98ec17ac451ed8b29071a7544e4569`, "I", { 7: true })} type="text" readonly value="" role="textbox"></span>
+    <span class="lsField lsField--readonly"><input ${a("WD17", `${FORM}.fgl2_5e7a0c3d9b2f4e61a08c7d4220ab4711`, "I", { 0: "KG", 7: true })} type="text" readonly value="KG" title="Weight Unit" role="textbox"></span>
+    <span class="lsField lsField--readonly"><input ${a("WD18", `${FORM}.fgl2_5e7a0c3d9b2f4e61a19b6c5d0e8f2a17`, "I", { 7: true })} type="text" readonly value="" role="textbox"></span>
     <label ${a("WD19", `${carrier}_label`, "L", { 1: id("WD1A", `${carrier}.1`), 3: "Carrier", 4: true })} for="${id("WD1A", `${carrier}.1`)}" aria-label="Carrier Required">Carrier</label>
     <table class="lsField lsField--f4 lsField--hashelp"><tbody><tr><td><input ${a("WD1A", `${carrier}.1`, "CBS", { 1: "FREETEXT", 7: true })} type="text" value="" role="textbox"></td><td><span id="WD1A-btn" class="lsField__help"></span></td></tr></tbody></table>
-    <label ${a("WD1B", `${FORM}.fgl2_9a2be44e9f87c558e10000000a4289bc_label`, "L", { 1: id("WD1C", `${FORM}.fgl2_9a2be44e9f87c558e10000000a4289bc`), 3: "Origin" })} for="${id("WD1C", `${FORM}.fgl2_9a2be44e9f87c558e10000000a4289bc`)}">Origin</label>
-    <span ${a("WD1C", `${FORM}.fgl2_9a2be44e9f87c558e10000000a4289bc`, "TV", { 0: "Manual Creation", 1: "Origin" })}>Manual Creation</span>
+    <label ${a("WD1B", `${FORM}.fgl2_8d3d2f110a1b2c3de10000000a000042_label`, "L", { 1: id("WD1C", `${FORM}.fgl2_8d3d2f110a1b2c3de10000000a000042`), 3: "Origin" })} for="${id("WD1C", `${FORM}.fgl2_8d3d2f110a1b2c3de10000000a000042`)}">Origin</label>
+    <span ${a("WD1C", `${FORM}.fgl2_8d3d2f110a1b2c3de10000000a000042`, "TV", { 0: "Manual Creation", 1: "Origin" })}>Manual Creation</span>
     <label ${a("WD1D", `${FORM}.ddlb_priority_label`, "L", { 1: id("WD1E", `${FORM}.ddlb_priority`), 3: "Priority" })} for="${id("WD1E", `${FORM}.ddlb_priority`)}">Priority</label>
     <span class="lsField"><input ${a("WD1E", `${FORM}.ddlb_priority`, "CB", { 3: "WD1F", 5: "Normal" })} type="text" readonly aria-readonly="false" value="Normal" role="combobox"></span>
     <div ct="LIB_P" id="WD1F" role="listbox" style="display:none"><div ct="LIB_I" id="WD20" data-itemkey="1" data-itemvalue1="High" role="option">High</div><div ct="LIB_I" id="WD21" data-itemkey="2" data-itemvalue1="Normal" role="option">Normal</div><div ct="LIB_I" id="WD22" data-itemkey="3" data-itemvalue1="Low" role="option">Low</div></div>
@@ -131,12 +131,12 @@ export const WDA_OVP_VIEW = [
   "fpm_ca_header_toolbar_standard_function_help  button  Help  (menu)",
   "panel_stack_1_col_1_row_1  tabs  [General Data] | Items | Notes",
   "SECTION Header",
-  'fgl2_8b2be44e  field  Means of Transport = "TRUCK"  (read-only)',
-  'fgl2_1017c029  field  Weight = "1,200"  (read-only)',
-  'fgl2_1017e029  field  Weight Unit = "KG"  (read-only)',
-  'fgl2_544e4569  field  Weight (2) = ""  (read-only)',
-  'fgl2_10184029.1  field  Carrier = ""  (edit, required, f4)',
-  'fgl2_9a2be44e  field  Origin = "Manual Creation"  (read-only)',
+  'fgl2_7c3d2f11  field  Means of Transport = "TRUCK"  (read-only)',
+  'fgl2_20aa4711  field  Weight = "1,200"  (read-only)',
+  'fgl2_20ab4711  field  Weight Unit = "KG"  (read-only)',
+  'fgl2_0e8f2a17  field  Weight (2) = ""  (read-only)',
+  'fgl2_20ac4711.1  field  Carrier = ""  (edit, required, f4)',
+  'fgl2_8d3d2f11  field  Origin = "Manual Creation"  (read-only)',
   'ddlb_priority  dropdown  Priority = "Normal"  (edit)  3 options: High, Normal, Low',
   "chk_hazard  checkbox  [x] Dangerous Goods  (read-only)",
   "fpm_ca_footer_toolbar_main_element_id_1  button  Save  (emphasized, greyed out)",

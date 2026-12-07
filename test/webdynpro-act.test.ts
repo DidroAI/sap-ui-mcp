@@ -140,7 +140,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 
     test("greyed out, read-only, and actions a control does not take: refused, nothing clicked", async () => {
       await expect(act({ do: "press", id: "btn_print" })).rejects.toThrow("button btn_print is greyed out: it cannot be used now.");
-      await expect(act({ do: "set", id: "fgl2_8b2be44e", value: "SHIP" })).rejects.toThrow("field fgl2_8b2be44e is read-only: it cannot be typed into.");
+      await expect(act({ do: "set", id: "fgl2_7c3d2f11", value: "SHIP" })).rejects.toThrow("field fgl2_7c3d2f11 is read-only: it cannot be typed into.");
       await expect(act({ do: "check", id: "chk_hazard", value: false })).rejects.toThrow("checkbox chk_hazard is read-only.");
       await expect(act({ do: "set", id: "fpm_ca_toolbar_element_id_2", value: "x" })).rejects.toThrow('"set" does not work on button fpm_ca_toolbar_element_id_2. Use press');
       await expect(act({ do: "okcode", value: "/n" })).rejects.toThrow('"okcode" does not work in a Web Dynpro app.');
@@ -148,7 +148,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("set: types the value and leaves the field with Tab, which is when Web Dynpro takes it; then the focus is back in it", async () => {
-      expect(await act({ do: "set", id: "fgl2_10184029.1", value: "ZT01" })).toBe('set "Carrier" = "ZT01"; idle');
+      expect(await act({ do: "set", id: "fgl2_20ac4711.1", value: "ZT01" })).toBe('set "Carrier" = "ZT01"; idle');
       expect(await page.locator("#WD1A").inputValue()).toBe("ZT01");
       // Live, S/4 2026-12-06: after Tab, Enter landed on the control after the field (a link, a dropdown). Back in
       // the field, a key after the set is judged, and lands, in the field the agent set.
@@ -162,15 +162,15 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 
     test("set: a password field is refused, nothing typed (its value would reach the ledger and history)", async () => {
       await page.evaluate(() => ((document.getElementById("WD1A") as HTMLInputElement).type = "password"));
-      await expect(act({ do: "set", id: "fgl2_10184029.1", value: "Hunter2!" })).rejects.toThrow("fgl2_10184029.1 is a password field: this server never types a password. Type it yourself.");
+      await expect(act({ do: "set", id: "fgl2_20ac4711.1", value: "Hunter2!" })).rejects.toThrow("fgl2_20ac4711.1 is a password field: this server never types a password. Type it yourself.");
       expect(await page.locator("#WD1A").inputValue()).toBe("");
       expect((await events()).some((e) => e.type === "change")).toBe(false);
     });
 
     test("f4: F4 in the field the id names", async () => {
-      expect(await act({ do: "f4", id: "fgl2_10184029.1" })).toBe('f4 on "Carrier"; idle');
+      expect(await act({ do: "f4", id: "fgl2_20ac4711.1" })).toBe('f4 on "Carrier"; idle');
       expect((await events()).find((e) => e.type === "F4")?.dom).toBe("WD1A");
-      await expect(act({ do: "f4", id: "fgl2_9a2be44e" })).rejects.toThrow("has no value help");
+      await expect(act({ do: "f4", id: "fgl2_8d3d2f11" })).rejects.toThrow("has no value help");
     });
 
     test("combo: opens the list and picks the entry; an entry it does not have is said with the entries", async () => {

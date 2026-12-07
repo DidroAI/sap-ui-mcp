@@ -340,7 +340,9 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
     if (policy.allowLogoff) return { run: true };
     // "/IWFND/MAINT_SERVICE" without "/n": the agent meant the transaction; SAP reads "/i" first.
     const t = action.do === "okcode" ? tcodeOf(action) : undefined;
-    const instead = t?.startsWith("/I") ? `To open transaction ${t}, write /n before it: {"do":"okcode","value":"/n${t}"}` : 'To leave a transaction, use {"do":"okcode","value":"/n"}';
+    const instead = t?.startsWith("/I") ? `To open transaction ${t}, write /n before it: {"do":"okcode","value":"/n${t}"}` : wda
+        ? 'To leave the app, open another one: {"do":"open","app":"/NS/APP"}'
+        : 'To leave a transaction, use {"do":"okcode","value":"/n"}';
     return {
       run: false,
       refused: `this action ends SAP sessions or the logon (${assessment.reason}): every session of the user and its unsaved data would be gone, and only the user can log on again. ${instead}. The user can allow logging off with SAP_ALLOW_LOGOFF=on.`,

@@ -81,7 +81,7 @@ describe("a Web Dynpro view read back", () => {
   test("a control by its handle, its stable id whole, never by a handle that names several or another window's place id", () => {
     const full = parseScreen(onDisplay().view(false));
     bunExpect(locate(full, "inp_customer")?.control.id).toBe(SID.customer);
-    bunExpect(locate(full, "fgl2_10184029.1")?.control.id).toBe(SID.net);
+    bunExpect(locate(full, "fgl2_20ac4711.1")?.control.id).toBe(SID.net);
     bunExpect(locate(full, SID.customer.toUpperCase())?.control.id).toBe(SID.customer);
     const clash = new FakeWda();
     clash.clash = true;
@@ -312,6 +312,13 @@ describe("recording and replaying a Web Dynpro flow", () => {
     bunExpect(r.aborted).toContain("application /ZTEST/NOPE does not exist");
     const blocked = await replay(new FakeWda().driver(), policyFromEnv({ SAP_BLOCK_TCODES: APP }), t, { pollMs: 5 });
     bunExpect(blocked.aborted).toContain("blocked");
+  });
+  test("replayed on another surface: refused, pointing at a Web Dynpro session", async () => {
+    const { t } = await recordDisplay();
+    const d = new FakeWda().driver();
+    const webgui: typeof d = { ...d, refresh: async () => ({ ...(await d.refresh()), surface: "webgui" }) };
+    const r = await replay(webgui, off, t, { pollMs: 5 });
+    bunExpect(r.aborted).toContain("Replay it on a Web Dynpro session");
   });
   test("exported as a *.sap.ts test: opens the app, then the handles", async () => {
     const { t } = await recordDisplay();
