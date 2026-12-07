@@ -94,6 +94,7 @@ describe("an HTML control", () => {
   });
   test("htmlText: entities, comments and blocks", () => {
     expect(htmlText("a&#65;&#x42;&lt;b&gt;<!-- c --><br>d &quot;e&quot;")).toBe("aAB<b>\nd \"e\"");
+    expect(htmlText("a<scr<script>x</script>ipt>alert(1)</script>b")).not.toContain("<");
   });
 });
 

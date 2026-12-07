@@ -878,9 +878,13 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
  * break, list item, table row) on a line of its own, blanks within a line as one.
  */
 export function htmlText(html: string): string {
-  return html
-    .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<![\s\S]*?>/g, " ")
+  // Until nothing changes: a block put together by removing another (<scr<script></script>ipt>) goes too.
+  let bare = html;
+  for (let before = ""; before !== bare; ) {
+    before = bare;
+    bare = bare.replace(/<(script|style|head|title)\b[\s\S]*?<\/\1\s*>/gi, " ").replace(/<![\s\S]*?>/g, " ");
+  }
+  return bare
     .replace(/<(br|p|div|li|tr|h\d|ul|ol|dir|table|frame)\b[^>]*>/gi, "\n")
     .replace(/<\/?(td|th)\b[^>]*>/gi, " ")
     .replace(/<[^>]*>/g, "")
