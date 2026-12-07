@@ -16,6 +16,8 @@ export interface Control {
   /** A field with no text that shows an icon: the icon's name (IconName), e.g. "S_TL_Y". */
   icon?: string;
   changeable?: boolean;
+  /** The classic ABAP Debugger's value fields (ABDBG-V1VALUE): typed into since the last roundtrip (GuiVComponent.Modified). */
+  modified?: boolean;
   selected?: boolean;
   /** A field or dropdown the user must fill (not read for a table control's cells). */
   required?: boolean;
@@ -120,10 +122,16 @@ export interface DebuggerFacts {
   /** The number of the session it debugs (its title, "ABAP Debugger(1)"). */
   session?: number;
   program?: string;
+  /** The include of the line, when the program stopped in ABAP code (not a screen's flow logic). */
+  include?: string;
   screen?: string;
   line?: string;
-  /** "PAI", "PBO", ... */
+  /** "PAI", "PBO" for a screen's flow logic; "MODULE (PAI) BELEG_LESEN" for ABAP code. */
   event?: string;
+  /** The classic debugger (SAPMSSY3): in the debugged session's own window, which answers while the program is stopped. */
+  classic?: boolean;
+  /** The new debugger runs exclusive ("(Exclusive)" in its title): its steps do not commit the program's database work. */
+  exclusive?: boolean;
 }
 
 export interface SessionsFacts {

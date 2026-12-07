@@ -108,6 +108,11 @@ export interface Assessment {
    * in place of "do not look for another way" (core/guard.ts `decide`).
    */
   instead?: string;
+  /**
+   * With writes off, the whole refusal in place of the hand-off of a write to the user (core/guard.ts `decide`):
+   * for an action that is no write the user could save, such as /h, which starts the ABAP Debugger.
+   */
+  refusal?: string;
 }
 
 export interface LookOptions {

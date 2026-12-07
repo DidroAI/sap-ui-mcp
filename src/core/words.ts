@@ -1229,6 +1229,15 @@ export function debuggerCommand(code: string): string | undefined {
   return /^\/hs?$/i.test(code.trim()) ? "starts the ABAP Debugger, where values can be changed and code skipped" : undefined;
 }
 
+/**
+ * What the agent is told when writes are off and it sent /h or /hs: not the hand-off of a write for the user to
+ * save (there is none: nothing was typed), but what the command does and who may do it.
+ */
+export function debuggerCommandRefusal(code: string): string {
+  const c = code.trim().toLowerCase();
+  return `${c} was not sent: it switches on the ABAP Debugger for this session, where values can be changed and code skipped, and writes are off. If debugging is needed, ask the user to switch it on (${c}) and run the step; you may then read the debugger (sap_look).`;
+}
+
 export const CLOSES_SESSIONS = "closes SAP sessions; unsaved data is lost";
 
 /** What starts a transaction in the command field: "/n", "/o", "/*", or "*" with parameters ("*SE38 RS38M-PROGRAMM=Z"), and the spaces after it. */

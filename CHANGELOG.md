@@ -574,9 +574,17 @@ change the tools or the view format.
   says where it stopped (program, screen, line); `sap_sessions` lists the
   debugger and the stopped session; a look or action on the stopped
   session says so at once. The agent can read the debugger with `sap_look`
-  (source, call stack, variables) but not act in it: you continue (F8) or
-  exit it. `/h` is now said as "starts the ABAP Debugger" when writes are
-  off.
+  (source, call stack, variables). With writes off, `/h` gets a refusal
+  of its own (what it does; the user switches it on), not the hand-off of
+  a document to save.
+- SAP GUI scripting: the agent steps through its own stop in the ABAP
+  Debugger (new and classic): F5 to F8, Debugger > Exit (Application
+  continues running), tabs, scrolling, a variable name to display; each
+  step answers with the place and the source. Changing values, jumps,
+  breakpoints and scripts are refused. A stop is the agent's only while it
+  stays where the agent's step left it and was seen within 60 s. With
+  writes off a non-exclusive debugger (implicit commits) is only read.
+  Tested on ECC only, not on S/4.
 
 ## 0.6.2 (2026-12-04)
 

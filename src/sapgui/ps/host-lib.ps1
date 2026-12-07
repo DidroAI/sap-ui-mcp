@@ -200,13 +200,47 @@ $READ_SESSION = {
   if ($f.program -eq 'RSTPDAMAIN') {
     $d = @{}
     $w = T (T $ses 'Children') 'ElementAt' @(0)
-    if ([string](T $w 'Text') -match '\((\d+)\)') { $d.session = [int]$Matches[1] }
-    $at = 'wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:0502/txtDYNPRO_INFO-'
-    foreach ($k in @(@('program', 'PROGRAM'), @('screen', 'DYNPNR'), @('line', 'DYNPLINE'), @('event', 'DYNPEVENT'))) {
+    $title = [string](T $w 'Text')
+    if ($title -match '\((\d+)\)') { $d.session = [int]$Matches[1] }
+    # "(Exclusive)": its steps do not commit the program's database work (debugger.ts isExclusive).
+    if ($title -match '\(Exclusive\)') { $d.exclusive = $true }
+    # A screen's flow logic (subscreen 0502), or ABAP code (0501: program, include, line, event type and name).
+    $sub = 'wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:'
+    $spots = @(
+      @('program', '0502/txtDYNPRO_INFO-PROGRAM'), @('screen', '0502/txtDYNPRO_INFO-DYNPNR'), @('line', '0502/txtDYNPRO_INFO-DYNPLINE'), @('event', '0502/txtDYNPRO_INFO-DYNPEVENT'),
+      @('program', '0501/txtPROGRAM_INFO-PROGRAM'), @('include', '0501/txtPROGRAM_INFO-INCLUDE'), @('line', '0501/txtPROGRAM_INFO-LINE'), @('event', '0501/txtPROGRAM_INFO-EVENTTYPE'), @('eventName', '0501/txtPROGRAM_INFO-EVENTNAME'))
+    foreach ($k in $spots) {
       # The parentheses: in PowerShell the comma binds before "+".
-      $o = T $ses 'FindById' @(($at + $k[1]), $false)
+      $o = T $ses 'FindById' @(($sub + $k[1]), $false)
       if ($null -ne $o) { $v = ([string](T $o 'Text')).Trim(); if ($v) { $d[$k[0]] = $v } }
     }
+    if ($d['eventName']) { $d['event'] = ([string]$d['event'] + ' ' + [string]$d['eventName']).Trim(); $d.Remove('eventName') }
+    if ($d['include'] -and $d['include'] -eq $d['program']) { $d.Remove('include') }
+    $f.debugger = $d
+  }
+  # The classic ABAP Debugger (/hset debugger=classic) takes over the debugged session's own window, which answers
+  # while the program is stopped: ABAP code (screen 131) or a screen's flow logic (121). The current statement is
+  # the source row whose ABDBG-ACTUAL shows an arrow; ABDBG-FLINE is the line of the first row shown.
+  elseif ($f.program -eq 'SAPMSSY3') {
+    $d = @{ classic = $true; session = $f.sessionNumber }
+    $usr = 'wnd[0]/usr/'
+    $spots = @(@('program', 'txtABDBG-REPID'), @('program', 'txtABDBG-DYNAME'), @('include', 'txtABDBG-SREPID'), @('screen', 'txtABDBG-DYNUMB'),
+      @('event', 'boxABDBG-EVENT'), @('event', 'boxABDBG-DEVENT'), @('first', 'txtABDBG-FLINE'))
+    foreach ($k in $spots) {
+      if ($d[$k[0]]) { continue }
+      $o = T $ses 'FindById' @(($usr + $k[1]), $false)
+      if ($null -ne $o) { $v = ([string](T $o 'Text')).Trim(); if ($v) { $d[$k[0]] = $v } }
+    }
+    if ($d['first'] -match '^\d+$') {
+      for ($r = 0; $r -lt 100; $r++) {
+        $o = T $ses 'FindById' @(($usr + 'sub:SAPMSSY3:0131/txtABDBG-ACTUAL[' + $r + ',0]'), $false)
+        if ($null -eq $o) { break }
+        $ic = [string](T $o 'IconName')
+        if ($ic -and $ic -ne 'B_SPCE') { $d['line'] = [string]([int]$d['first'] + $r); break }
+      }
+    }
+    $d.Remove('first')
+    if ($d['include'] -and $d['include'] -eq $d['program']) { $d.Remove('include') }
     $f.debugger = $d
   }
   $f
@@ -276,9 +310,11 @@ function Stopped-Error($places) {
   foreach ($p in $places) {
     $d = $null
     if ($null -ne $p.facts) { $d = $p.facts['debugger'] }
-    if ($null -eq $d) { continue }
+    # The classic debugger holds no other session: it is the debugged session's own window.
+    if ($null -eq $d -or $d['classic']) { continue }
     $at = ''
     if ($d['program']) { $at = [string]$d['program'] }
+    if ($d['include']) { $at += " include $($d['include'])" }
     if ($d['screen']) { $at += " screen $($d['screen'])" }
     if ($d['line']) { $at += ", line $($d['line'])" }
     if ($d['event']) { $at += " ($($d['event']))" }
@@ -687,6 +723,11 @@ function Walk($o, $list) {
       # A field the user must fill (SAP GUI draws a tick or a "?" in it); said only when it is one.
       if ([bool](T $o 'Required')) { $n.required = $true }
     }
+    # The classic ABAP Debugger: the arrow that marks the current statement (ABDBG-ACTUAL[r,0]), and whether a
+    # value field holds a value typed since the last roundtrip. A Modified that cannot be read is left out: the
+    # server then takes the field as typed into (debugger.ts pendingChange), not as untouched.
+    if ($n.id -match 'ABDBG-ACTUAL\[') { $ic = [string](T $o 'IconName'); if ($ic) { $n.icon = $ic } }
+    elseif ($nm -match '^ABDBG-V\d+VALUE$') { $md = T $o 'Modified'; if ($null -ne $md) { $n.modified = [bool]$md } }
     # A field has no children: not asked (a failed COM call costs as much as a read).
     return
   }
