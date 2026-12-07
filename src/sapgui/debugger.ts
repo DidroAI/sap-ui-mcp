@@ -6,13 +6,18 @@
  * The agent steps through the program the debugger holds and reads it; nothing else. Stepping and continuing only
  * run the dialog step that stopped there, which the guard judged when the agent sent it; changing a value, a jump
  * (Goto Statement), breakpoints, watchpoints, a debugger script or ending the program change what that step does
- * and so what may be saved. The allowlist is the same whatever SAP_WRITE says; a stop the server did not cause
- * (the user's own step, or one before this server started) is judged a write, so with writes off it is the user's.
+ * and so what may be saved. A stop the server did not cause (the user's own step, or one before this server started)
+ * is judged a write, so with writes off it is the user's. A debugger that is not exclusive (the classic one, or a new
+ * one whose title lacks "(Exclusive)") may commit the program's database work at each step: with writes off the
+ * agent only reads it.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import type { Control, DebuggerFacts, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { cellParts, localKey, tableColumn, tableOfColumn, tableCells } from "./table.js";
+
+/** How long a stop stays the agent's without the server seeing it (index.ts OWN_MS), in seconds. */
+export const OWN_SECONDS = 60;
 
 /** The program the ABAP Debugger's own session runs (the new debugger, of SAP NetWeaver 7.0 and later). */
 export const DEBUGGER_PROGRAM = "RSTPDAMAIN";
@@ -40,7 +45,7 @@ export const moveName = (m: DebuggerMove): string => MOVE_NAMES[m];
  * Debugger > Exit (Application continues running): the program runs to its end without the debugger, which
  * closes (live, ECC, 2026-12-07). Its neighbour "Exit (Close Application)" ends the program: refused.
  */
-const EXIT_RUNNING = /^exit \(application continues running\)$/i;
+export const EXIT_RUNNING = /^exit \(application continues running\)$/i;
 
 /**
  * Fields that take a variable's name to display: the new debugger's Variables tables (the "Variable" column,
@@ -62,10 +67,17 @@ const CLASSIC_VALUE = /^ABDBG-V\d+VALUE$/i;
 /** Buttons of the classic debugger that only move what is shown: back to the current statement, the source up, down, left, right, the field rows. */
 const CLASSIC_VIEW = /\/btn(B_POSI|PLUSBUTTON|MINUSBUTTON|B_LEFT|B_RIGHT|B_VNL|B_VNP)$/i;
 
+/**
+ * The new debugger's tabs, by id (their texts differ by logon language): Desktop 1 to 3, Standard, Structures,
+ * Tables, Objects, Detail Display, Data Explorer, Break./Watchpoints, Diff, and the Variables tool's inner tabs.
+ * The Script tab (tabpMAIN_TAB_SCRIPT) runs debugger scripts: not listed, so refused, as any tab not known.
+ */
+const READ_TABS = /\/tabp(MAIN_TAB_(1|2|3|STACK|STRUK|TABLE|OO|DETAIL|DE|BP|DIFF)|_TOOL_QVS1_[A-Z0-9_]+)$/i;
+
 export const DEBUGGER_ALLOWED =
   'In the ABAP Debugger the agent steps and reads: keys F5 (step), F6 (step over), F7 (return), F8 (continue) or their buttons; menu Debugger > Exit (Application continues running), which runs to the end and closes the debugger; tabs; scroll; a variable name in a Variables table\'s "Variable" column, then Enter.';
 export const CLASSIC_ALLOWED =
-  "In the classic ABAP Debugger the agent steps and reads: keys F5 (step), F6 (step over), F7 (return), F8 (continue) or their buttons; a field name in ABDBG-VNAME1 to 4, then Enter; the buttons that move the source or the field rows (B_POSI, PLUSBUTTON, MINUSBUTTON, B_LEFT, B_RIGHT, B_VNL, B_VNP).";
+  "In the classic ABAP Debugger the agent steps and reads: keys F5 (step), F6 (step over), F7 (return), F8 (continue) or their buttons; a field name in ABDBG-VNAME1 to 4, then Enter; the buttons that scroll the source.";
 const allowed = (classic: boolean) => (classic ? CLASSIC_ALLOWED : DEBUGGER_ALLOWED);
 
 /** Why an action is refused in the debugger: what it is, and what the agent may do instead. */
@@ -73,9 +85,20 @@ export function debuggerRefusal(what: string, classic = false): string {
   return `${what} is refused in the ABAP Debugger: changing a value, a jump, breakpoints, watchpoints, scripts and ending the program change what the stopped step saves. ${allowed(classic)} Tell the user anything else you need.`;
 }
 
-/** What the agent is told when its own step stops in the classic debugger, in the session's own window. */
-export function classicStopText(at: string): string {
-  return `The step stopped at a breakpoint: this session shows the classic ABAP Debugger${at ? `, at ${at}` : ""}. Keys F5 step, F6 step over, F7 return, F8 continue; a field name in ABDBG-VNAME1, then Enter, shows its value.`;
+/** Why a non-exclusive debugger is only read with writes off; the end of a refusal and of a stop's text. */
+export const NOT_EXCLUSIVE =
+  'This ABAP Debugger is not exclusive (classic, or no "(Exclusive)" in its title): each step there may commit the program\'s database work, and writes are off, so the agent only reads it (sap_look). The user steps it in their SAP window.';
+
+/** Whether a debugger runs exclusive: the new one with "(Exclusive)" in its title. The classic one never is. */
+export function isExclusive(screen: Pick<Screen, "program" | "windows">): boolean {
+  return !isClassicDebugger(screen) && /\(Exclusive\)/i.test(screen.windows[0]?.title ?? "");
+}
+
+/** What the agent is told when its own step stops in the classic debugger, in the session's own window; `writesOff`: it is only read then. */
+export function classicStopText(at: string, writesOff = false): string {
+  const head = `The step stopped at a breakpoint: this session shows the classic ABAP Debugger${at ? `, at ${at}` : ""}.`;
+  if (writesOff) return `${head} ${NOT_EXCLUSIVE}`;
+  return `${head} Keys F5 step, F6 step over, F7 return, F8 continue to the next breakpoint; a field name in ABDBG-VNAME1, then Enter, shows its value.`;
 }
 
 /** Where the debugger stands, from its screen: the ABAP code (program, include, line, event) or a screen's flow logic. */
@@ -85,6 +108,7 @@ export function debuggerPosition(screen: Screen): DebuggerFacts {
   const title = screen.windows[0]?.title ?? "";
   const n = /\((\d+)\)/.exec(title);
   if (n) out.session = Number(n[1]);
+  if (/\(Exclusive\)/i.test(title)) out.exclusive = true;
   const field = (name: string) => {
     const c = screen.windows[0]?.controls.find((x) => x.name === name || x.id.endsWith(`/txt${name}`));
     const v = c?.text?.trim();
@@ -208,9 +232,14 @@ function setField(screen: Screen, action: Action, target: Control | undefined): 
 /**
  * The guard's judgement of an action in the ABAP Debugger's own screen; throws ActionError for one outside the
  * allowlist. `own`: the server sent the step that stopped here (it judged that step), so moving it on is that step.
+ * `expired`: the stop was the agent's, but the server has not seen it for OWN_MS (index.ts).
+ * In a debugger that is not exclusive a roundtrip of the program (a step, Exit, Enter) may commit its database
+ * work: judged a write, refused with writes off whoever's the stop is.
  */
-export function assessDebugger(screen: Screen, action: Action, target: Control | undefined, own: boolean): Assessment {
+export function assessDebugger(screen: Screen, action: Action, target: Control | undefined, own: boolean, expired = false): Assessment {
   const classic = isClassicDebugger(screen);
+  const exclusive = isExclusive(screen);
+  const shared = (what: string): Assessment => ({ risk: "commit", reason: `${what} in a non-exclusive ABAP Debugger may commit the program's database work`, refusal: NOT_EXCLUSIVE });
   const refuse = (what: string) => new ActionError(debuggerRefusal(what, classic));
   if (screen.activeWindow && screen.activeWindow !== "wnd[0]") throw new ActionError(`A popup of the ABAP Debugger is open: the user answers it. ${allowed(classic)}`);
   const move = debuggerMove(action, target);
@@ -218,15 +247,17 @@ export function assessDebugger(screen: Screen, action: Action, target: Control |
     // A step is a roundtrip too: it would carry typed input into the stopped program, as Enter would.
     const change = pendingChange(screen);
     if (change) throw new ActionError(`${moveName(move)} is refused here: ${change.id} holds input, and the step would put it into the stopped program. The user clears or confirms it in their SAP window.`);
+    if (!exclusive) return shared(moveName(move));
     const reason = `${moveName(move)} in the ABAP Debugger`;
     if (own) return { risk: "navigate", reason: `${reason}, of the step this server sent` };
     // Not the server's step: what it does is unknown (the user may have pressed Save before the breakpoint).
+    const read = "you may read the debugger (sap_look, its tabs, a variable name in the Variables table).";
     return {
       risk: "commit",
       reason: `${reason} runs on a step this server did not send (the user's, or one from before it started), so it is not known to be safe`,
-      instead: classic
-        ? "The user steps or continues it in their SAP window; you may read the debugger (sap_look, a field name in ABDBG-VNAME1, then Enter)."
-        : "The user steps or continues it in their SAP window; you may read the debugger (sap_look, its tabs, a variable name in the Variables table).",
+      instead: expired
+        ? `This stop is no longer tracked as yours (not seen for ${OWN_SECONDS} s): the user continues it in their SAP window; ${read}`
+        : `The user steps or continues it in their SAP window; ${read}`,
     };
   }
   const k = action.do === "key" ? vkeyNumber(action.key ?? action.value) : undefined;
@@ -234,6 +265,7 @@ export function assessDebugger(screen: Screen, action: Action, target: Control |
   if (isEnter) {
     const change = pendingChange(screen);
     if (change) throw new ActionError(`Enter is refused here: ${change.id} holds input, and Enter would put it into the stopped program. ${allowed(classic)}`);
+    if (!exclusive) return shared("Enter");
     return { risk: "read", reason: "Enter in the ABAP Debugger: it displays the variables named" };
   }
   if (action.do === "key") {
@@ -251,8 +283,9 @@ export function assessDebugger(screen: Screen, action: Action, target: Control |
     case "click":
       // The classic debugger's buttons that only move what is shown (source rows, field rows, back to the statement).
       if (target?.type === "GuiButton" && classic && CLASSIC_VIEW.test(target.id)) return { risk: "read", reason: `button "${(target.tip || target.text || target.id).trim()}" of the classic ABAP Debugger` };
+      // Tabs by id only: the Script tab and any tab not known are refused.
       if (target?.type === "GuiTab") {
-        if (/TAB_SCRIPT$/i.test(target.id) || /^script$/i.test((target.text ?? "").trim())) throw refuse("The Script tab");
+        if (classic || !READ_TABS.test(target.id)) throw refuse(/TAB_SCRIPT$/i.test(target.id) ? "The Script tab" : `Tab "${(target.text || target.id).trim()}"`);
         return { risk: "read", reason: `tab "${target.text ?? target.id}" of the ABAP Debugger` };
       }
       throw refuse(target ? `${target.type === "GuiMenu" ? "Menu entry" : target.type === "GuiButton" ? "Button" : target.type} "${(target.text || target.tip || target.id).trim()}"` : `"${action.do}"`);

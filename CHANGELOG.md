@@ -577,33 +577,14 @@ change the tools or the view format.
   (source, call stack, variables). With writes off, `/h` gets a refusal
   of its own (what it does; the user switches it on), not the hand-off of
   a document to save.
-- SAP GUI scripting: the agent steps through the ABAP Debugger. F5, F6,
-  F7, F8 and their buttons, Debugger > Exit (Application continues
-  running), the tabs, scrolling, and a variable name typed into a
-  Variables table to display it run, whatever `SAP_WRITE` says; each step
-  answers with the new line and the source around it, or that the program
-  ran to its end (the stuck call is given up, as at a breakpoint). Changing
-  a value, Goto Statement, breakpoints, watchpoints, the Script tab, Exit
-  Debugger and Application and the command field stay refused. A stop the
-  server did not cause is judged a write: with writes off the user moves
-  it on. The debugger's place now includes the include and event of ABAP
-  code (`SAPMV45A include MV45AI0B, line 19 (MODULE (PAI) BELEG_LESEN)`).
-- SAP GUI scripting: the classic ABAP Debugger (`/hset debugger=classic`)
-  is the debugger too. It runs in the debugged session's own window, which
-  answers while the program is stopped, so nothing waits: the same
-  allowlist applies (F5 to F8 and their buttons, a field name in
-  `ABDBG-VNAME1` to `4` and Enter, the buttons that move the source), each
-  step answers with the place and the source rows, and `sap_sessions`
-  says "Classic ABAP Debugger, stopped at ...". Changing a value (its
-  value fields, Change content), breakpoints, Exit and the command field
-  are refused; Enter and the steps are refused once a value field was
-  typed into.
-- SAP GUI scripting: a stop is the agent's only when the debugger's title
-  names the agent's own session (two sessions stopped at once no longer
-  mix up the user's debugger with the agent's), and only while the server
-  keeps sight of it: a stop that moved to a place the agent did not step
-  to, a debugger that stopped answering, or a stop not seen for 60 seconds
-  is the user's again. `/hs` is refused as `/hs`, not as `/h`.
+- SAP GUI scripting: the agent steps through its own stop in the ABAP
+  Debugger (new and classic): F5 to F8, Debugger > Exit (Application
+  continues running), tabs, scrolling, a variable name to display; each
+  step answers with the place and the source. Changing values, jumps,
+  breakpoints and scripts are refused. A stop is the agent's only while it
+  stays where the agent's step left it and was seen within 60 s. With
+  writes off a non-exclusive debugger (implicit commits) is only read.
+  Tested on ECC only, not on S/4.
 
 ## 0.6.2 (2026-12-04)
 

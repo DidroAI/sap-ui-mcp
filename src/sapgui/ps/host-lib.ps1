@@ -200,7 +200,10 @@ $READ_SESSION = {
   if ($f.program -eq 'RSTPDAMAIN') {
     $d = @{}
     $w = T (T $ses 'Children') 'ElementAt' @(0)
-    if ([string](T $w 'Text') -match '\((\d+)\)') { $d.session = [int]$Matches[1] }
+    $title = [string](T $w 'Text')
+    if ($title -match '\((\d+)\)') { $d.session = [int]$Matches[1] }
+    # "(Exclusive)": its steps do not commit the program's database work (debugger.ts isExclusive).
+    if ($title -match '\(Exclusive\)') { $d.exclusive = $true }
     # A screen's flow logic (subscreen 0502), or ABAP code (0501: program, include, line, event type and name).
     $sub = 'wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:'
     $spots = @(

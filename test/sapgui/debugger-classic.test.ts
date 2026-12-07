@@ -1,6 +1,7 @@
 // The classic ABAP Debugger (/hset debugger=classic, live, ECC, 2026-12-07): program SAPMSSY3 in the debugged
 // session's own window, which answers scripting while the program is stopped. The same allowlist as the new
-// debugger where the keys are the same; its own fields for the place, the source and the variables.
+// debugger where the keys are the same; its own fields for the place, the source and the variables. It is never
+// exclusive: a step or Enter may commit the program's database work, so with writes off the agent only reads it.
 import { describe, expect, setSystemTime, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { type Action, ActionError } from "../../src/core/types.js";
@@ -65,6 +66,7 @@ function classic(screenNo: "131" | "121", opts: { first?: number; current?: numb
 }
 
 const OFF = policyFromEnv({ SAP_WRITE: "off" });
+const ON = policyFromEnv({ SAP_WRITE: "on" });
 const judged = (action: Action, sc: Screen = classic("131"), own = true) => assessDebugger(sc, action, typeof action.id === "string" ? sc.windows[0]?.controls.find((c) => c.id === action.id) : undefined, own);
 const refusal = (action: Action, sc: Screen = classic("131")) => {
   try {
@@ -96,20 +98,23 @@ describe("classic ABAP Debugger: the place and the source", () => {
 });
 
 describe("classic ABAP Debugger: the allowlist", () => {
-  test("F5, F6, F7, F8 and their buttons move the agent's own stop; another stop is the user's", () => {
-    for (const action of [{ do: "key", key: 5 }, { do: "key", key: "F6" }, { do: "key", key: 7 }, { do: "key", key: 8 }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }, { do: "press", id: "wnd[0]/tbar[1]/btn[5]" }] as Action[]) {
-      expect(judged(action).risk).toBe("navigate");
-      expect(decide(OFF, action, judged(action)).run).toBe(true);
-      const theirs = judged(action, classic("131"), false);
-      expect(theirs.risk).toBe("commit");
-      expect(decide(OFF, action, theirs).run).toBe(false);
+  test("F5, F6, F7, F8, their buttons and Enter: refused with writes off (not exclusive: a step may commit), the agent's stop or not; run with writes on", () => {
+    for (const action of [{ do: "key", key: 5 }, { do: "key", key: "F6" }, { do: "key", key: 7 }, { do: "key", key: 8 }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }, { do: "press", id: "wnd[0]/tbar[1]/btn[5]" }, { do: "key", key: 0 }] as Action[]) {
+      for (const own of [true, false]) {
+        const a = judged(action, classic("131"), own);
+        expect(a.risk).toBe("commit");
+        const off = decide(OFF, action, a);
+        expect(off.run).toBe(false);
+        expect(off.run ? "" : off.refused).toContain("not exclusive");
+        expect(off.run ? "" : off.refused).toContain("The user steps it");
+        expect(decide(ON, action, a).run).toBe(true);
+      }
     }
   });
 
-  test("a field name, Enter, the buttons that move the source, scroll: they only display", () => {
+  test("a field name, the buttons that move the source, scroll: they only display", () => {
     for (const action of [
       { do: "set", id: "wnd[0]/usr/txtABDBG-VNAME2", value: "VBAP-POSNR" },
-      { do: "key", key: 0 },
       { do: "press", id: "wnd[0]/usr/btnB_POSI" },
       { do: "press", id: "wnd[0]/usr/btnPLUSBUTTON" },
       { do: "scroll", to: "next" },
@@ -117,8 +122,8 @@ describe("classic ABAP Debugger: the allowlist", () => {
       const a = judged(action);
       expect([action, a.risk]).toEqual([action, "read"]);
     }
-    // A value shown, not typed into: Enter displays the next name.
-    expect(judged({ do: "key", key: 0 }, classic("131", { value: { text: "0000005000", modified: false } })).risk).toBe("read");
+    // A value shown, not typed into: Enter is not refused for typed input (only as a roundtrip that may commit).
+    expect(judged({ do: "key", key: 0 }, classic("131", { value: { text: "0000005000", modified: false } })).refusal).toBeDefined();
   });
 
   test("a value typed into (or not known to be untouched), its Change button, breakpoints, Exit, the command field: refused", () => {
@@ -168,10 +173,10 @@ describe("classic ABAP Debugger: stepping", () => {
     const d = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
     await d.act({ do: "key", key: 0 });
     await d.look({ compact: true });
-    // The agent's own step stopped here: it may move it on, with writes off too.
+    // The agent's own step stopped here: with writes on it may move it on; with writes off nobody but the user.
     const f5 = await d.assess({ do: "key", key: 5 });
-    expect(f5.risk).toBe("navigate");
-    expect(decide(OFF, { do: "key", key: 5 }, f5).run).toBe(true);
+    expect(decide(ON, { do: "key", key: 5 }, f5).run).toBe(true);
+    expect(decide(OFF, { do: "key", key: 5 }, f5).run).toBe(false);
     const note = await d.act({ do: "key", key: 5 });
     expect(note).toStartWith("Single Step (F5): stopped at SAPMV45A include MV45AI0V_VBAK-VBELN_ERM, line 17 (MODULE (PAI) VBAK-VBELN_ERM)");
     expect(note).toContain("> 17:   ENDIF.");
@@ -223,13 +228,13 @@ describe("classic ABAP Debugger: review fixes", () => {
     for (const value of [{ text: "0000005001", modified: true }, { text: "0000005000" }])
       for (const action of [{ do: "key", key: 5 }, { do: "key", key: 8 }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }] as Action[])
         expect(refusal(action, classic("131", { value }))).toContain("holds input");
-    expect(judged({ do: "key", key: 5 }, classic("131", { value: { text: "0000005000", modified: false } })).risk).toBe("navigate");
+    expect(judged({ do: "key", key: 5 }, classic("131", { value: { text: "0000005000", modified: false } })).risk).toBe("commit");
   });
 
   test("its texts name its own fields, not the new debugger's tabs and Variables table", () => {
     const theirs = judged({ do: "key", key: 8 }, classic("131"), false);
-    expect(theirs.instead).toContain("ABDBG-VNAME1");
-    expect(theirs.instead).not.toContain("Variables table");
+    expect(theirs.refusal).toContain("classic");
+    expect(theirs.refusal).not.toContain("Variables table");
     const refused = refusal({ do: "press", id: "wnd[0]/usr/btnB_BREAKPOINTS" });
     expect(refused).toContain("classic ABAP Debugger");
     expect(refused).toContain("ABDBG-VNAME1");
@@ -238,7 +243,7 @@ describe("classic ABAP Debugger: review fixes", () => {
   });
 
   /** The agent's Enter in VA03 stops in the classic debugger at line 16; `shown` is what the window shows next. */
-  async function stopped() {
+  async function stopped(env: Record<string, string> = {}) {
     const state = { shown: fixture("va03") as Screen };
     const main = host(
       () => state.shown,
@@ -246,7 +251,7 @@ describe("classic ABAP Debugger: review fixes", () => {
         if (a.do === "key" && a.key === 0 && state.shown.program !== "SAPMSSY3") state.shown = classic("131", { first: 15, current: 1 });
       },
     );
-    const d = await sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: host(() => state.shown, () => {}).t }).open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
+    const d = await sapguiSurface(env, { platform: "win32", transport: main.t, watchTransport: host(() => state.shown, () => {}).t }).open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
     await d.look({ compact: true });
     await d.act({ do: "key", key: 0 });
     return { d, state };
@@ -257,8 +262,18 @@ describe("classic ABAP Debugger: review fixes", () => {
     const first = await d.look({ compact: true });
     expect(first).toStartWith("The step stopped at a breakpoint: this session shows the classic ABAP Debugger, at SAPMV45A include MV45AI0V_VBAK-VBELN_ERM, line 16");
     expect(first).toContain("F5 step");
+    expect(first).toContain("F8 continue to the next breakpoint");
     expect(await d.look({ compact: true })).not.toContain("The step stopped at a breakpoint");
-    expect((await d.assess({ do: "key", key: 8 })).risk).toBe("navigate");
+  });
+
+  test("with writes off the stop is said as the user's to step: the agent only reads it", async () => {
+    const { d } = await stopped({ SAP_WRITE: "off" });
+    const first = await d.look({ compact: true });
+    expect(first).toStartWith("The step stopped at a breakpoint: this session shows the classic ABAP Debugger");
+    expect(first).toContain("not exclusive");
+    expect(first).not.toContain("F5 step");
+    const a = await d.assess({ do: "key", key: 5 });
+    expect(decide(OFF, { do: "key", key: 5 }, a).run).toBe(false);
   });
 
   test("a stop at a place the agent did not step to is the user's", async () => {
@@ -282,13 +297,5 @@ describe("classic ABAP Debugger: review fixes", () => {
     } finally {
       setSystemTime();
     }
-  });
-
-  test("the source scrolled so the arrow is out of view: still the agent's stop", async () => {
-    const { d, state } = await stopped();
-    await d.look({ compact: true });
-    state.shown = classic("131", { first: 40, current: 99 });
-    await d.look({ compact: true });
-    expect((await d.assess({ do: "key", key: 5 })).risk).toBe("navigate");
   });
 });

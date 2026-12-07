@@ -345,11 +345,12 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
       refused: `this action ends SAP sessions or the logon (${assessment.reason}): every session of the user and its unsaved data would be gone, and only the user can log on again. ${instead}. The user can allow logging off with SAP_ALLOW_LOGOFF=on.`,
     };
   }
-  if (assessment.risk !== "commit") return { run: true };
   if (policy.write === "on") return { run: true };
   const how = policy.confirmRemoved ? CONFIRM_REMOVED : "Only the user can allow writes (SAP_WRITE=on).";
-  // No write for the user to save (/h starts the debugger): the surface's own refusal, not the hand-off.
+  // No write for the user to save (/h starts the debugger, a step of a non-exclusive debugger): the surface's own
+  // refusal, not the hand-off; whatever risk the assessment says.
   if (assessment.refusal) return { run: false, refused: `${assessment.refusal} ${how}` };
+  if (assessment.risk !== "commit") return { run: true };
   // The server could not tell what the action does (a key with no button, an id the view does not show):
   // no write was meant, and one the server can read may well run. Said so, not as a write to give up on.
   if (unknownEffect(assessment))

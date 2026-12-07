@@ -130,6 +130,8 @@ export interface DebuggerFacts {
   event?: string;
   /** The classic debugger (SAPMSSY3): in the debugged session's own window, which answers while the program is stopped. */
   classic?: boolean;
+  /** The new debugger runs exclusive ("(Exclusive)" in its title): its steps do not commit the program's database work. */
+  exclusive?: boolean;
 }
 
 export interface SessionsFacts {

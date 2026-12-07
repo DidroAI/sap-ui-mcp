@@ -156,7 +156,7 @@ if (real) {
     check("threads: the stopped session is listed as not answering", con.stopped?.length === 1 && !byId("/app/con[0]/ses[0]"), `${Date.now() - t0} ms`);
     check("threads: the active session is read on a thread", facts.active === "/app/con[0]/ses[1]");
     const d = byId("/app/con[0]/ses[1]")?.debugger;
-    check("threads: the new debugger names the session it debugs and where it stopped", d?.session === 1 && d.program === "SAPMV45A" && d.screen === "0102" && d.line === "19" && d.event === "PAI", JSON.stringify(d));
+    check("threads: the new debugger names the session it debugs, that it is exclusive and where it stopped", d?.session === 1 && d.exclusive === true && d.program === "SAPMV45A" && d.screen === "0102" && d.line === "19" && d.event === "PAI", JSON.stringify(d));
     const c = byId("/app/con[0]/ses[2]")?.debugger;
     check("threads: the classic debugger's place, line from its first row and arrow", c?.classic === true && c.program === "SAPMV45A" && c.include === "MV45AI0V_VBAK-VBELN_ERM" && c.line === "16" && c.event === "MODULE (PAI) VBAK-VBELN_ERM", JSON.stringify(c));
     const e = await threads.request("info", { session: "/app/con[0]/ses[0]" }, 60_000).catch((x) => x);

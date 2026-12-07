@@ -424,35 +424,15 @@ When a step reaches a breakpoint (yours, or after `/h`), SAP GUI answers
 no scripting call about that session until the debugger lets it go. The
 action says where it stopped and which session is the debugger, and
 `sap_sessions` marks the stopped session. The agent reads the debugger
-with `sap_look` on its session (source, call stack, variables) and may
-step through it: F5 (step), F6 (step over), F7 (return), F8 (continue)
-or their buttons, menu Debugger > Exit (Application continues running),
-the tabs, scrolling, and a variable name typed into a Variables table's
-Variable column, then Enter, to display it. Each step answers with the
-new line and the source around it, or says that the program ran to its
-end. Everything else in the debugger is refused, whatever `SAP_WRITE`
-says: changing a value, Goto Statement, breakpoints and watchpoints, the
-Script tab, Exit Debugger and Application, the command field. Stepping
-only runs on the step the server already judged. A stop the agent did not
-cause (your own step, or one from before the server started) is yours:
-with `SAP_WRITE=off` the agent may read it but not move it on. The
-agent's own stop also becomes yours once it moves to a place the agent
-did not step to, once the debugger stops answering (it runs on), or once
-the server has not seen it for 60 seconds: you may have moved it on and
-stopped there again. With `SAP_WRITE=off`, `/h` and `/hs` are refused:
-you switch debugging on yourself.
-
-The classic debugger (`/hset debugger=classic`) takes over the debugged
-session's own window, which keeps answering: the same steps and reads
-are allowed there, and a field name typed into its Field names column,
-then Enter, displays the value. A step or Enter is refused while one of
-its value fields holds a value you typed.
-
-After F8 runs a program to its end, SAP GUI leaves the debugger window
-open and idle; it answers nothing and closes when the debugged session
-leaves its transaction (`/n`). Closing the window closes the whole
-connection. Debugger > Exit (Application continues running) continues
-the program and closes the debugger at once.
+with `sap_look` on its session, and on its own stop may step: F5 to F8,
+Debugger > Exit (Application continues running), tabs, scrolling, a
+variable name to display. Changing values, jumps, breakpoints and scripts
+are refused. A stop is the agent's only while it stays where the agent's
+step left it and the server saw it within 60 seconds; otherwise it is yours.
+With `SAP_WRITE=off` a non-exclusive debugger (the classic one, or no
+"(Exclusive)" in its title) is only read, and `/h` is refused. After F8
+runs to the end, the idle debugger window stays open until the debugged
+session leaves its transaction (`/n`).
 
 ### Why was an id refused?
 

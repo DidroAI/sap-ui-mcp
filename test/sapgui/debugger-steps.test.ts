@@ -255,7 +255,7 @@ describe("ABAP Debugger: the allowlist (assess, decide)", () => {
 
   test("the position: ABAP code (include, event) or a screen's flow logic, and the source around the line", () => {
     const at = debuggerPosition(debuggerScreen(19));
-    expect(at).toEqual({ session: 1, program: "SAPMV45A", include: "MV45AI0B", line: "19", event: "MODULE (PAI) BELEG_LESEN" });
+    expect(at).toEqual({ session: 1, exclusive: true, program: "SAPMV45A", include: "MV45AI0B", line: "19", event: "MODULE (PAI) BELEG_LESEN" });
     expect(stoppedAt(at)).toBe("SAPMV45A include MV45AI0B, line 19 (MODULE (PAI) BELEG_LESEN)");
     expect(sourceAround(debuggerScreen(19), "19", 2)).toEqual(["  17: MODULE beleg_lesen.", "  18:", "> 19:   IF i_vbakkom IS INITIAL.", "  20:     PERFORM beleg_lesen.", "  21:   ELSE."]);
     expect(sourceAround(debuggerScreen(19), "40")).toEqual([]);
@@ -291,12 +291,12 @@ describe("ABAP Debugger: stepping", () => {
     let phase: "running" | "ended" = "running";
     const { s, dbg, main } = await stoppedByAgent(never, () => (phase === "running" ? RUNNING : ENDED));
     setTimeout(() => (phase = "ended"), 30);
-    const e = await dbg.act({ do: "key", key: 8 }).catch((x: unknown) => x);
-    expect(e).toBeInstanceOf(ActionError);
-    const m = (e as Error).message;
+    // A normal answer, not an error: running to the end is what F8 does.
+    const m = await dbg.act({ do: "key", key: 8 });
     expect(m).toStartWith("Continue (F8): the program ran to the end of its step");
     expect(m).toContain(`"sapgui:${VA03}" answers again`);
     expect(m).toContain("idle");
+    expect(m).not.toContain("Next time");
     expect(main.aborted()?.message).toContain("watched to its end");
     // The sessions list and a look at the debugger say it is idle, not that it holds a session.
     const list = await s.discover();
@@ -320,9 +320,12 @@ describe("ABAP Debugger: stepping", () => {
     phase = "ended";
     await dbg.act({ do: "key", key: 8 }).catch(() => {});
     stopped = true;
-    const e = await dbg.look({ compact: true }).catch((x: unknown) => x);
-    expect((e as Error).message).toStartWith("This ABAP Debugger is idle");
-    expect((e as Error).message).toContain(`sapgui:${VA03}`);
+    // The look after F8 answers what the window is (the server looks after every action), not an error.
+    const view = await dbg.look({ compact: true });
+    expect(view).toStartWith("This ABAP Debugger is idle");
+    expect(view).toContain(`sapgui:${VA03}`);
+    // Acting there is still refused.
+    await expect(dbg.assess({ do: "key", key: 5 })).rejects.toThrow("idle");
   });
 
   test("Exit (Application continues running): the debugger closes, the answer points at the debugged session", async () => {
@@ -393,7 +396,7 @@ describe("ABAP Debugger: which stop is the agent's", () => {
         // The user's debugger comes first: the one a "first match" would take.
         sessions: [
           { id: UDBG, busy: false, transaction: "S000", program: "RSTPDAMAIN", sessionNumber: 3, debugger: { session: 1, program: "SAPMV45A", line: "5" } },
-          { id: ADBG, busy: false, transaction: "S000", program: "RSTPDAMAIN", sessionNumber: 4, debugger: { session: 2, program: "SAPMV45A", line: "9" } },
+          { id: ADBG, busy: false, transaction: "S000", program: "RSTPDAMAIN", sessionNumber: 4, debugger: { session: 2, exclusive: true, program: "SAPMV45A", include: "MV45AI0B", line: "19", event: "MODULE (PAI) BELEG_LESEN" } },
         ],
         stopped: [{ id: USER }, { id: AGENT }],
       },
@@ -490,5 +493,227 @@ describe("ABAP Debugger: the agent's stop ends when the server loses sight of it
     await dbg.look({ compact: true }).catch(() => {});
     running = false;
     expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("commit");
+  });
+});
+
+/**
+ * A surface (env `env`) whose VA03 Enter stops in the debugger: the second host answers `side()` and describes
+ * the debugger's menu entries by `menus`; the debugger shows `screenOf()`, its acts answered by `act`.
+ */
+async function stop(o: { env?: Record<string, string>; side?: () => SessionsFacts; menus?: Record<string, string>; screenOf?: () => Screen; act?: (a: Record<string, unknown>) => Promise<unknown> } = {}) {
+  const screenOf = o.screenOf ?? (() => debuggerScreen());
+  const main = host(async (op, p) => {
+    if (op === "screen") return p.session === VA03 ? fixture("va03") : screenOf();
+    if (op === "describe") return { found: true, control: menu(String(p.control)) };
+    if (op === "info") return { id: p.session, busy: false, sessionNumber: p.session === VA03 ? 1 : 2 };
+    if (op === "act" && p.session === VA03) return never();
+    if (op === "act") return (o.act ?? (async () => ({ done: true })))(p.action as Record<string, unknown>);
+    if (op === "sessions") return (o.side ?? held)();
+    return {};
+  });
+  const side = host(async (op, p) => {
+    if (op === "describe") {
+      const text = o.menus?.[String(p.control)];
+      return text === undefined ? { found: false } : { found: true, control: { id: p.control, type: "GuiMenu", name: "m", text } };
+    }
+    return (o.side ?? held)();
+  });
+  const s = sapguiSurface(o.env ?? {}, { platform: "win32", transport: main.t, watchTransport: side.t, watchMs: { first: 5, every: 5 } });
+  const va03 = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
+  const said = ((await va03.act({ do: "key", key: 0 }).catch((x: unknown) => x)) as Error).message;
+  const dbg = await s.open({ id: `sapgui:${DBG}`, surface: "sapgui", where: "t" });
+  return { s, main, side, dbg, said };
+}
+/** The debugger of `held()` as a non-exclusive one (no "(Exclusive)" in its title). */
+const shared = (line = 19): Screen => {
+  const sc = debuggerScreen(line);
+  return { ...sc, windows: [{ ...(sc.windows[0] as Screen["windows"][number]), title: "ABAP Debugger(1)" }] };
+};
+
+describe("ABAP Debugger review (2): blockers", () => {
+  test("the stop keeps the place it was found at: the user moves on and stops elsewhere before the agent's first look; F8 is the user's", async () => {
+    let line = 19;
+    const { dbg } = await stop({ screenOf: () => debuggerScreen(line), side: () => held("19") });
+    line = 25;
+    const a = await dbg.assess({ do: "key", key: 8 });
+    expect(a.risk).toBe("commit");
+    expect(decide(OFF, { do: "key", key: 8 }, a).run).toBe(false);
+  });
+
+  test("a stop whose place the server could not read is not the agent's", async () => {
+    const noPlace = (): SessionsFacts => {
+      const f = held();
+      const con = f.connections[0] as SessionsFacts["connections"][number];
+      return { ...f, connections: [{ ...con, sessions: con.sessions.map((x) => ({ ...x, debugger: { session: 1 } })) }] };
+    };
+    const { dbg, said } = await stop({ side: noPlace });
+    expect(said).toContain("waits in the ABAP Debugger");
+    expect(said).not.toContain("F5 step");
+    expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("commit");
+  });
+
+  test("a read of the debugger whose place cannot be read ends the agent's stop", async () => {
+    let blank = false;
+    const { dbg } = await stop({ screenOf: () => (blank ? { ...debuggerScreen(), windows: [{ id: "wnd[0]", title: "ABAP Debugger(1)  (Exclusive)", controls: [] }] } : debuggerScreen()) });
+    expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("navigate");
+    blank = true;
+    await dbg.look({ compact: true });
+    blank = false;
+    expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("commit");
+  });
+
+  test("a step that failed keeps the place it left from: a later read elsewhere is the user's", async () => {
+    let line = 19;
+    const { dbg } = await stop({
+      screenOf: () => debuggerScreen(line),
+      act: async () => {
+        throw new HostError("lost");
+      },
+    });
+    await dbg.look({ compact: true });
+    await expect(dbg.act({ do: "key", key: 5 })).rejects.toThrow();
+    line = 25;
+    const a = await dbg.assess({ do: "key", key: 8 });
+    expect(a.risk).toBe("commit");
+    expect(decide(OFF, { do: "key", key: 8 }, a).run).toBe(false);
+  });
+});
+
+describe("ABAP Debugger review (2): the classic stop is the agent's only right after its own act", () => {
+  const classicScreen = (): Screen => ({
+    transaction: "VA03",
+    program: "SAPMSSY3",
+    screen: "131",
+    language: "EN",
+    activeWindow: "wnd[0]",
+    windows: [{ id: "wnd[0]", title: "Classic ABAP Debugger", controls: [{ id: "wnd[0]/usr/txtABDBG-REPID", type: "GuiTextField", name: "ABDBG-REPID", text: "SAPMV45A" }] }],
+  });
+  const surface = (act: () => Promise<unknown>) => {
+    let shown: Screen = fixture("va03");
+    const main = host(async (op) => {
+      if (op === "screen") return shown;
+      if (op === "act") return act();
+      return {};
+    });
+    const s = sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: host(async () => ({})).t, watchMs: { first: 5, every: 5 } });
+    return { s, show: (x: Screen) => (shown = x) };
+  };
+
+  test("an act that failed arms nothing: the user's stop found next is not said as the agent's", async () => {
+    const { s, show } = surface(async () => {
+      throw new HostError("lost");
+    });
+    const d = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
+    await d.look({ compact: true });
+    await expect(d.act({ do: "key", key: 0 })).rejects.toThrow();
+    show(classicScreen());
+    expect(await d.look({ compact: true })).not.toContain("The step stopped at a breakpoint");
+  });
+
+  test("an act that returned arms only a read within a few seconds", async () => {
+    const { s, show } = surface(async () => ({ done: true }));
+    const d = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
+    await d.look({ compact: true });
+    await d.act({ do: "key", key: 0 });
+    setSystemTime(new Date(Date.now() + 10_000));
+    try {
+      show(classicScreen());
+      expect(await d.look({ compact: true })).not.toContain("The step stopped at a breakpoint");
+    } finally {
+      setSystemTime();
+    }
+  });
+});
+
+describe("ABAP Debugger review (2): a non-exclusive debugger is only read with writes off", () => {
+  const moves: Action[] = [{ do: "key", key: 5 }, { do: "key", key: 8 }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }, { do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" }, { do: "key", key: 0 }];
+  const judge = (sc: Screen, action: Action, own: boolean) =>
+    assessDebugger(sc, action, typeof action.id === "string" ? (sc.windows[0]?.controls.find((c) => c.id === action.id) ?? menu(action.id)) : undefined, own);
+
+  test("non-exclusive: steps, Exit and Enter refused with writes off (the agent's stop too), run with writes on", () => {
+    for (const action of moves)
+      for (const own of [true, false]) {
+        const a = judge(shared(), action, own);
+        const off = decide(OFF, action, a);
+        expect(off.run).toBe(false);
+        expect(off.run ? "" : off.refused).toContain("not exclusive");
+        expect(off.run ? "" : off.refused).toContain("The user steps it");
+        expect(decide(ON, action, a).run).toBe(true);
+      }
+    // Reading stays: tabs, scroll, a name typed.
+    for (const action of [{ do: "select", id: `${TABS}/tabpMAIN_TAB_BP` }, { do: "scroll", id: EDITOR, to: "next" }, { do: "set", id: `${VARS}/txtDYNP_VARS-WA_QUICK_VAR_LINE_1-VARNAME[1,0]`, value: "VBAK-VBELN" }] as Action[])
+      expect(decide(OFF, action, judge(shared(), action, true)).run).toBe(true);
+  });
+
+  test("exclusive: the agent's own steps, Exit and Enter run with writes off and on", () => {
+    for (const action of moves) {
+      const a = judge(debuggerScreen(), action, true);
+      expect(decide(OFF, action, a).run).toBe(true);
+      expect(decide(ON, action, a).run).toBe(true);
+    }
+  });
+
+  test("the driver: a non-exclusive debugger's stop is said read-only with writes off, and F5 is refused there", async () => {
+    const { dbg, said } = await stop({ env: { SAP_WRITE: "off" }, screenOf: () => shared() });
+    expect(said).toStartWith("The step stopped at a breakpoint");
+    expect(said).toContain("not exclusive");
+    expect(said).not.toContain("F5 step");
+    expect(decide(OFF, { do: "key", key: 5 }, await dbg.assess({ do: "key", key: 5 })).run).toBe(false);
+  });
+});
+
+describe("ABAP Debugger review (2): tabs by id, texts", () => {
+  test("known tab ids read; the Script tab and unknown tabs are refused, whatever their text", () => {
+    const tab = (id: string, text: string): Control => ({ id: `${TABS}/${id}`, type: "GuiTab", name: id.slice(4), text });
+    for (const [id, text] of [["tabpMAIN_TAB_1", "Desktop 1"], ["tabpMAIN_TAB_STRUK", "Structures"], ["tabpMAIN_TAB_DIFF", "Diff"], ["tabp_TOOL_QVS1_LOCALS", "Locals"]]) {
+      const t = tab(id as string, text as string);
+      expect(assessDebugger(debuggerScreen(19, [t]), { do: "select", id: t.id }, t, false).risk).toBe("read");
+    }
+    for (const [id, text] of [["tabpMAIN_TAB_SCRIPT", "Skript"], ["tabpMAIN_TAB_NEW", "Standard"], ["tabpZ_SCRIPTS", "Desktop 1"]]) {
+      const t = tab(id as string, text as string);
+      expect(() => assessDebugger(debuggerScreen(19, [t]), { do: "select", id: t.id }, t, true)).toThrow("refused in the ABAP Debugger");
+    }
+  });
+
+  test("a stop no longer tracked says so: not seen for 60 s, the user continues it", async () => {
+    const { dbg } = await stop();
+    await dbg.look({ compact: true });
+    setSystemTime(new Date(Date.now() + OWN_MS + 1000));
+    try {
+      const a = await dbg.assess({ do: "key", key: 8 });
+      const off = decide(OFF, { do: "key", key: 8 }, a, false, false, "window");
+      expect(off.run ? "" : off.refused).toContain("no longer tracked as yours (not seen for 60 s)");
+      expect(off.run ? "" : off.refused).toContain("the user continues it");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("the stop ends with Debugger > Exit (Application continues running) by its id when found; else F8 and the idle window", async () => {
+    const found = await stop({ menus: { "wnd[0]/mbar/menu[0]/menu[12]": "Exit (Application continues running)" } });
+    expect(found.said).toContain("F8 continue to the next breakpoint");
+    expect(found.said).toContain('Exit (Application continues running), {"do":"select","id":"wnd[0]/mbar/menu[0]/menu[12]"}');
+    expect(found.said).toEndWith("closes the debugger.");
+    // Another logon language: no entry has that text.
+    const german = await stop({ menus: { "wnd[0]/mbar/menu[0]/menu[0]": "Weiter", "wnd[0]/mbar/menu[0]/menu[12]": "Beenden (Anwendung läuft weiter)" } });
+    expect(german.said).not.toContain("Exit (Application");
+    expect(german.said).toContain("When done: F8");
+    expect(german.said).toContain("(/n)");
+  });
+});
+
+describe("decide: an assessment's refusal", () => {
+  const a = { risk: "commit" as const, reason: "x", refusal: "Not for the agent." };
+  test("never runs with writes off (and SAP_WRITE=confirm, read as off), whatever the other arguments; runs with writes on", () => {
+    for (const policy of [OFF, policyFromEnv({ SAP_WRITE: "confirm" })])
+      for (const risk of ["commit", "navigate", "read"] as const)
+        for (const again of [false, true])
+          for (const surface of [false, "fiori", "webdynpro"] as const)
+            for (const visible of [undefined, "window", "tab"] as const) {
+              const v = decide(policy, { do: "key", key: 8 }, { ...a, risk }, again, surface, visible);
+              expect(v.run).toBe(false);
+              expect(v.run ? "" : v.refused).toStartWith("Not for the agent.");
+            }
+    expect(decide(ON, { do: "key", key: 8 }, a).run).toBe(true);
   });
 });
