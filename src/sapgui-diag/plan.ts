@@ -231,9 +231,15 @@ function need(s: DiagScreen, action: Action, kinds: Named["kind"][], what: strin
 
 /** A toolbar control (its buttons decoded, as the view lists them) on the active window, by its id. */
 export function toolbarControl(s: DiagScreen, raw: string | undefined): DiagControl | undefined {
-  const want = lower(clean(raw)).replace(/^shell\s+/, "");
-  if (!want) return undefined;
-  return activeWindow(s).controls.find((c) => c.buttons && [c.container, String(c.id)].some((x) => x && lower(x) === want));
+  const id = clean(raw);
+  if (!id) return undefined;
+  const w = activeWindow(s);
+  // A whole scripting path of another window (behind the popup) names nothing on this one.
+  const wnd = /^wnd\[(\d+)\]/i.exec(id);
+  if (wnd && Number(wnd[1]) !== w.index) return undefined;
+  // Its scripting id (`cntlGOS/shell`, as the compact view writes it): its container.
+  const want = lower(containerOf(id)).replace(/^shell\s+/, "");
+  return w.controls.find((c) => c.buttons && [c.container, String(c.id)].some((x) => x && lower(x) === want));
 }
 
 /** The toolbar control whose button has this text, tooltip or function code ({CODE} too). */

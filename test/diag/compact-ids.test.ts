@@ -7,10 +7,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Action } from "../../src/core/types.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
-import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/screen.js";
+import type { DiagControl, DiagElement, DiagScreen, DiagWindow } from "../../src/diag/screen.js";
 import { diagView, elementId, tabId } from "../../src/diag/view.js";
 import { assessDiag, nearId, resolveTarget, type Target, tableCell } from "../../src/sapgui-diag/index.js";
-import { type Geometry, namedControl, planCombo } from "../../src/sapgui-diag/plan.js";
+import { type Geometry, namedControl, planCombo, readOnlyToolbar, toolbarControl } from "../../src/sapgui-diag/plan.js";
 import { type Chunk, orderChange, orderItems, orderSearch, purchaseOrder, startMenu, stockSelection, stockTree } from "./scenarios.js";
 
 const NO_G = {} as Geometry;
@@ -391,5 +391,21 @@ describe("the activity line's label after the standard toolbar was said as liste
     expect(views.last("s")).toContain("tbar[0]  toolbar  as listed before");
     expect(labelOn(views.last("s"), "btn[3]")).toBe("");
     expect(labelOn(views.lastComplete("s"), "btn[3]")).toBe("Back");
+  });
+});
+
+describe("a toolbar control by the id the compact view writes", () => {
+  const button = (text: string, fcode: string) => ({ fcode, text, tooltip: "", icon: "", enabled: true });
+  const bar = { id: 7, kind: "toolbar", type: "SAPGUI.ToolbarCtrl.1", container: "GOS", buttons: [button("Attach", "ATTA"), button("Create note", "NOTE")] } as DiagControl;
+  const s = screen(win({ controls: [bar] }));
+  test("cntlGOS/shell is the toolbar control, its buttons read only: not a grid, not a button rated as a write", () => {
+    expect(diagView(s, { compact: true })).toContain("cntlGOS/shell  toolbar  ");
+    for (const id of ["cntlGOS/shell", "wnd[0]/usr/cntlGOS/shell", "GOS", "shell 7"]) {
+      // As assess does: an id that names no grid or tree but a toolbar control is refused as read only.
+      expect(namedControl(s, id)).toBeUndefined();
+      expect(toolbarControl(s, id)).toBe(bar);
+    }
+    expect(readOnlyToolbar(toolbarControl(s, "cntlGOS/shell") as DiagControl)).toContain("its buttons are read only here");
+    expect(toolbarControl(s, "wnd[1]/usr/cntlGOS/shell")).toBeUndefined();
   });
 });
