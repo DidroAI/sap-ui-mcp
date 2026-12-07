@@ -257,6 +257,17 @@ describe("fields with no label", () => {
     expect(asked).not.toContain('= "Controlling Area"');
   });
 
+  test("a read-only value before an unlabeled input is no label: both keep their own lines", () => {
+    const S = "wnd[0]/usr/sub1";
+    const valued = (id: string, text: string): Screen =>
+      one([c(`${S}/${id}`, "GuiTextField", { text, changeable: false }), c(`${S}/txtZDOC-AMOUNT`, "GuiTextField", { text: "", changeable: true })]);
+    for (const [id, text] of [["txtZDOC-BELNR", "4711000123"], ["txtZDOC-WAERS", "EUR"]] as const) {
+      const view = compact(fullView(forAgent(valued(id, text))));
+      expect(view).toContain(id);
+      expect(view).not.toContain(`${text} = ""`);
+    }
+  });
+
   test("no label that belongs to another field, none across a button, none in a table control", () => {
     const view = compact(fullView(forAgent(screen())));
     // "Owner" is lblZJOB-OWNER: ctxtZJOB-OWNER's by its name, not ctxtZJOB-OTHER's.

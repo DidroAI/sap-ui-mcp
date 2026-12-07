@@ -205,13 +205,17 @@ const INPUTS = new Set(["GuiTextField", "GuiCTextField", "GuiComboBox"]);
  * Names the fields the user types into that have no label and no tooltip
  * (SAP GUI gives no LeftLabel there) by the text right before them in their
  * container: a label ("From" in SM37), or a read-only text in the cell before
- * the input (a popup that asks for one value: "Controlling Area"). Only a
+ * the input (a popup that asks for one value: "Controlling Area"; a text
+ * field only with letters and a text-like name, never a value). Only a
  * text no other field has as its label, not a label that by its name belongs
  * to another field, and nothing else in between but icons: else the field
  * stays unnamed rather than misnamed. Not in a table control (its columns
  * name its cells) or a classic list. Gives the texts that became a label:
  * their lines go.
  */
+/** A read-only text field that reads as a caption, not a value (a document number, an amount): letters, and a text-like name. */
+const caption = (x: Control, text: string) => /\p{L}/u.test(text) && /TXT|TEXT/i.test(KIND.exec(last(x.id))?.[2] ?? last(x.id));
+
 function neighbourLabels(all: Control[], fields: Map<string, Control>, labels: Set<string>): Set<Control> {
   const taken = new Set<Control>();
   all.forEach((f, i) => {
@@ -227,7 +231,7 @@ function neighbourLabels(all: Control[], fields: Map<string, Control>, labels: S
       if (x.type === "GuiLabel" && !text) continue;
       const k = KIND.exec(last(x.id));
       const owner = x.type === "GuiLabel" && k?.[1] === "lbl" ? fields.get(`${home}/${k[2]}`) : undefined;
-      const isText = x.type === "GuiLabel" ? !owner || owner === f : x.type === "GuiTextField" && x.changeable === false;
+      const isText = x.type === "GuiLabel" ? !owner || owner === f : x.type === "GuiTextField" && x.changeable === false && caption(x, text);
       if (text && isText && !labels.has(text) && !taken.has(x)) {
         f.label = text;
         taken.add(x);
