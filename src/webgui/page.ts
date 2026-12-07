@@ -20,7 +20,13 @@ export interface LookResult {
   /** System, client and server, from the status bar's information area. */
   system: string;
   screen: string;
-  windows: { id: string; title: string; lines: string[] }[];
+  /**
+   * `named`: the fields and dropdowns that carry the name of a label SAP ties
+   * to them (its key 1, or the label of their SAP name). A text drawn before
+   * one of them (the plant's name "Dresden" before BOM Usage) is not its
+   * label: mergeLabels (field-labels.ts) leaves such a field's name alone.
+   */
+  windows: { id: string; title: string; lines: string[]; named?: string[] }[];
 }
 
 /** The full read of one Web GUI frame: every control as a line, by window. */
@@ -72,6 +78,17 @@ export function extractLook(limits: {
       type,
       modal: Number(/ModalNo:(\d+)/.exec(ls)?.[1] ?? /^wnd\[(\d+)\]/.exec(raw ?? "")?.[1] ?? 0),
     };
+  };
+  /**
+   * The text an element shows. S/4HANA 2025 writes a placeholder into a blank text ("Empty", data-emptytext,
+   * lsDynproTextField--emptytext) that the screen does not show as a value: it reads as "".
+   */
+  const PLACEHOLDER = "[data-emptytext='true'],[class*='--emptytext']";
+  const shownText = (e: Element) => {
+    const t = norm((e as HTMLElement).innerText);
+    if (!t) return t;
+    const ph = e.matches(PLACEHOLDER) ? e : e.querySelector(PLACEHOLDER);
+    return ph && norm((ph as HTMLElement).innerText) === t ? "" : t;
   };
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect();
@@ -173,7 +190,7 @@ export function extractLook(limits: {
     const forId = /^\{1:'((?:[^'\\]|\\.)*)'/.exec(
       el.getAttribute("data-ls") ?? "",
     )?.[1];
-    const t = norm((el as HTMLElement).innerText);
+    const t = shownText(el);
     if (!t || !visible(el)) continue;
     const own = info(el).sid;
     if (/\/lbl[^/]+$/.test(own) && !labelNamed.has(own)) labelNamed.set(own, t);
@@ -188,6 +205,27 @@ export function extractLook(limits: {
     labelFor.set(k, labelFor.has(k) ? `${labelFor.get(k)} ${t}` : t);
     if (!labelEl.has(k)) labelEl.set(k, el);
   }
+  // Radio buttons: a field with no label of its own to the right of one is named by its text
+  // (SM30: "( ) Variant [______]", whose field's tooltip is "extended table maintenance: Name of a selection variant").
+  // A checkbox's text names the box, not a field after it ("[ ] Test run" then "Posting date").
+  const selectors = Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiRadioButton'\"]"))
+    .filter((x) => x.tagName !== "INPUT" && !/\[\d+,\d+\]$/.test(info(x).sid) && visible(x))
+    .map((x) => {
+      const xls = x.getAttribute("data-ls") ?? "";
+      return { r: x.getBoundingClientRect(), text: prop(xls, 4) || norm((x as HTMLElement).innerText) || prop(xls, 5) };
+    })
+    .filter((x) => x.text);
+  /** The text of the radio button right before a field on its row, if one is there. */
+  const besideName = (el: Element) => {
+    const f = el.getBoundingClientRect();
+    let best: { gap: number; text: string } | undefined;
+    for (const x of selectors) {
+      const gap = f.left - x.r.right;
+      const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
+      if (sameRow && gap >= -1 && gap < 160 && (!best || gap < best.gap)) best = { gap, text: x.text };
+    }
+    return best?.text ?? "";
+  };
   /** The name of a field: its label, else the label of its SAP name, else "". */
   const nameOf = (el: Element, sid: string) => labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? "";
 
@@ -215,6 +253,12 @@ export function extractLook(limits: {
   const cursorTold = sbarKind === "ERROR" || sbarKind === "WARNING";
   const lines = new Map<number, string[]>();
   const titles = new Map<number, string>();
+  /** By window: the fields named by a label of their own (LookResult). */
+  const named = new Map<number, string[]>();
+  const nameKept = (modal: number, sid: string) => {
+    if (!named.has(modal)) named.set(modal, []);
+    named.get(modal)!.push(sid);
+  };
   const out = (modal: number, line: string) => {
     if (!lines.has(modal)) lines.set(modal, []);
     lines.get(modal)!.push(line);
@@ -308,7 +352,7 @@ export function extractLook(limits: {
     const cb = td.querySelector("[data-ls*=\"Type:'GuiCheckBox'\"],[ct^='C']");
     if (cb && /lsCheckBox/.test((cb as HTMLElement).className))
       return checkedOf(cb) ? "X" : "";
-    const t = norm((td as HTMLElement).innerText);
+    const t = shownText(td);
     if (t) return t;
     // An icon (status light, PO history): its tooltip.
     const icon = td.querySelector("img[title],img[alt],[title]");
@@ -359,14 +403,16 @@ export function extractLook(limits: {
             colTitle = headTitle(th);
           }
         }
-        const lab = nameOf(el, sid) || (tip ? "" : colTitle);
+        const inTable = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid);
+        const lab = nameOf(el, sid) || (inTable ? (tip ? "" : colTitle) : besideName(el));
+        if (lab && !inTable) nameKept(modal, sid);
         const described = describedBy.get(el.id);
         const ro = fieldLocked(el);
         // A password is never written out, whatever type SAP gives the field.
         const secret =
           type === "GuiPasswordField" ||
           (h as HTMLInputElement).type === "password";
-        const val = secret ? (h.value ? "***" : "") : norm(drawnAsText ? h.innerText : (h.value ?? ""));
+        const val = secret ? (h.value ? "***" : "") : drawnAsText ? shownText(h) : norm(h.value ?? "");
         // A required entry: Web GUI marks the field or its label (aria-required, a --required class); SAP GUI draws a "?" in it.
         const lbl = labelEl.get(el.id);
         const required =
@@ -381,7 +427,12 @@ export function extractLook(limits: {
       }
       case "GuiLabel": {
         const forId = unesc(/^\{1:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "");
-        const t = norm(h.innerText) || prop(ls, 3);
+        // A text in a cell of a table control scrolled out sideways is not on the screen.
+        const tblL = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
+        if (tblL && !inView(el, tblL.getBoundingClientRect())) break;
+        // A blank text with S/4HANA's placeholder in it ("Empty") shows nothing.
+        if (h.matches(PLACEHOLDER)) break;
+        const t = shownText(h) || prop(ls, 3);
         // A label whose field is on screen is shown on the field's line.
         const target = forId ? document.getElementById(forId) : null;
         if (
@@ -423,12 +474,14 @@ export function extractLook(limits: {
         const tblC = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
         if (tblC && !inView(el, tblC.getBoundingClientRect())) break;
         const lab = nameOf(el, sid) || tip;
+        if (nameOf(el, sid)) nameKept(modal, sid);
         // S/4HANA 2025 keeps the field name in key 3 (VBAK-LIFSKSAPMV45A), not the selected key.
         const k3 = prop(ls, 3);
         // S/4HANA 2025: key 3 names the field (VBAK-LIFSKSAPMV45A), key 4 holds
         // the selected key, the input shows the text, and the list box is the
         // element named by aria-controls.
-        const s4 = /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3);
+        // Key 3 may also be the list box's own id (PA_LANGURSICFTREE_ei, /SAPMP/SCOPESAPLMEGUI): the input controls it.
+        const s4 = /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3) || (!!k3 && h.getAttribute("aria-controls") === k3);
         const lb = document.getElementById(
           s4 ? (h.getAttribute("aria-controls") ?? "") : prop(ls, 2),
         );
@@ -467,7 +520,20 @@ export function extractLook(limits: {
       case "GuiDropDownButton": {
         // The Menu and System buttons of the toolbar have no scripting id (the menu bar line stands for them).
         if (sid.endsWith("/") || /\/\[\d+\]$/.test(sid)) break;
-        const t = norm(h.innerText) || prop(ls, 4) || prop(ls, 0);
+        // A button in a cell of a table control (SE16N's Option and More, FB50's Status): on the screen only when
+        // its column is, and named, when it shows an icon only, by the icon's tooltip. With no name of its own it
+        // is marked with its column's title: the title says what the column holds, not what the button does,
+        // so the guard judges such a button as unknown (assess.ts, ICON_CELL).
+        const tblB = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid) ? el.closest("[data-ls*=\"Type:'GuiTableControl'\"]") : null;
+        if (tblB && !inView(el, tblB.getBoundingClientRect())) break;
+        let t = norm(h.innerText) || prop(ls, 4) || prop(ls, 0);
+        if (!t && !tip && tblB) {
+          const c = el.closest("td[lsmatrixcolindex]")?.getAttribute("lsmatrixcolindex");
+          const th = c ? Array.from(tblB.querySelectorAll("th[lsmatrixcolindex]")).find((x) => x.getAttribute("lsmatrixcolindex") === c) : undefined;
+          t = norm(el.querySelector("img[title]")?.getAttribute("title"));
+          const col = headTitle(th);
+          if (!t && col) t = `(icon only; column "${col}")`;
+        }
         if (!t && !tip) break;
         // "Back" with tooltip "Back (F3)": one name, with its key.
         const name = tip && (!t || tip.startsWith(t)) ? tip : t;
@@ -499,18 +565,29 @@ export function extractLook(limits: {
         out(modal, `${sid}  command-field`);
         break;
       case "GuiTextEdit": {
-        // The lines of the text, with "\n" between them (a backslash and an n: the view has one line per control).
+        // Web GUI keeps the whole text in the page (SE38's source: some 1,250 lines), so every line can be read.
         const raw = (h as HTMLTextAreaElement).value ?? h.innerText ?? "";
-        const v =
-          (h as HTMLInputElement).type === "password"
-            ? "***"
-            : raw
-                .split(/\r\n?|\n/)
-                .map((x) => norm(x))
-                .join("\\n")
-                .replace(/(\\n)+$/, "")
-                .slice(0, 2000);
-        out(modal, `${sid}  text-editor  "${v}"`);
+        const ro = (h as HTMLTextAreaElement).readOnly === true || el.getAttribute("aria-readonly") === "true" || /--readonly\b|Ro\b/.test(typeof h.className === "string" ? h.className : "");
+        const state = ro ? "  (read-only)" : "";
+        if ((h as HTMLInputElement).type === "password") {
+          out(modal, `${sid}  text-editor  "***"${state}`);
+          break;
+        }
+        // Its lines as the editor shows them: indents kept, blanks at the end of a line and at the end of the text gone.
+        const all = raw.split(/\r\n?|\n/).map((x) => x.replace(/[\t\u00a0]/g, " ").replace(/\s+$/, ""));
+        while (all.length && !all[all.length - 1]) all.pop();
+        const quoted = all.map((x) => norm(x)).join("\\n");
+        // A short text (a note) on one line, "\n" between its lines (a backslash and an n).
+        if (quoted.length <= 2000) {
+          out(modal, `${sid}  text-editor  "${quoted}"${state}`);
+          break;
+        }
+        // A long one (a program's source): its line count, then each line under it, numbered from 1 as the
+        // editor's gutter numbers them. The lines are indented: none of them is a control line of the view.
+        const MAX_LINES = 3000;
+        out(modal, `${sid}  text-editor  ${all.length} lines${state}`);
+        all.slice(0, MAX_LINES).forEach((x, i) => out(modal, `  line ${i + 1}: ${x.slice(0, 255)}`));
+        if (all.length > MAX_LINES) out(modal, `  ... ${all.length - MAX_LINES} more lines: the view reads the first ${MAX_LINES} only`);
         break;
       }
       case "GuiHtmlViewer":
@@ -523,6 +600,10 @@ export function extractLook(limits: {
             ?.split(",")
             .map((x) => unesc(x.replace(/^'|'$/g, ""))) ?? [];
         const byName = new Map<string, string>();
+        // The columns whose header is in the table's box: on the screen, whether their cells show a value or
+        // not (a column of blank texts, of icon buttons). The others are scrolled out sideways.
+        const tbox0 = el.getBoundingClientRect();
+        const onScreen: number[] = [];
         for (const th of Array.from(
           el.querySelectorAll("th[data-ls*='GuiTableColumn']"),
         )) {
@@ -532,6 +613,17 @@ export function extractLook(limits: {
               name,
               headTitle(th) || prop(th.getAttribute("data-ls") ?? "", 7),
             );
+          const at = name ? cols.indexOf(name) : -1;
+          if (at >= 0 && visible(th) && inView(th, tbox0) && !onScreen.includes(at)) onScreen.push(at);
+        }
+        onScreen.sort((a, b) => a - b);
+        // "0-12" or "0-2,20-30" (fixed columns, then the part scrolled to).
+        const ranges: string[] = [];
+        for (let i = 0; i < onScreen.length; i++) {
+          let j = i;
+          while (j + 1 < onScreen.length && onScreen[j + 1] === (onScreen[j] ?? 0) + 1) j++;
+          ranges.push(i === j ? `${onScreen[i]}` : `${onScreen[i]}-${onScreen[j]}`);
+          i = j;
         }
         const s = scrollInfo(el.id);
         // The table's title sits in a title row above the column headers.
@@ -556,7 +648,7 @@ export function extractLook(limits: {
           : "";
         out(
           modal,
-          `${sid}  table  rows ${Number.isNaN(s.total) ? "?" : s.total} (visible ${Number.isNaN(s.visible) ? "?" : s.visible}${s.first ? `, first ${s.first}` : ""})${cap ? ` "${cap}"` : ""}${selection}; columns: ${cols.map((c) => byName.get(c) ?? "").join(" | ")}`,
+          `${sid}  table  rows ${Number.isNaN(s.total) ? "?" : s.total} (visible ${Number.isNaN(s.visible) ? "?" : s.visible}${s.first ? `, first ${s.first}` : ""})${cap ? ` "${cap}"` : ""}${selection}${ranges.length ? `; columns on screen: ${ranges.join(",")}` : ""}; columns: ${cols.map((c) => byName.get(c) ?? "").join(" | ")}`,
         );
         // Cells come after, as their own controls (inputs, checkboxes; display cells here).
         const box = el.getBoundingClientRect();
@@ -570,7 +662,7 @@ export function extractLook(limits: {
             !inView(td, box)
           )
             continue;
-          const t = norm((td as HTMLElement).innerText);
+          const t = shownText(td);
           if (t)
             out(
               ci.modal,
@@ -705,14 +797,14 @@ export function extractLook(limits: {
           let text: string;
           if (columns >= 0) {
             const vals: string[] = [];
-            for (let c = 0; c <= columns; c++) vals.push(row.cells.get(c) ? norm((row.cells.get(c) as HTMLElement).innerText) : "");
+            for (let c = 0; c <= columns; c++) vals.push(row.cells.get(c) ? shownText(row.cells.get(c) as Element) : "");
             while (vals.length > 1 && !vals[vals.length - 1]) vals.pop();
             text = vals.join(" | ");
           } else
             text = [
               ...new Set(
                 cells
-                  .map(([, td]) => norm((td as HTMLElement).innerText))
+                  .map(([, td]) => shownText(td))
                   .filter(Boolean),
               ),
             ].join(" | ");
@@ -916,7 +1008,7 @@ export function extractLook(limits: {
       }
     // The entries below the top menus are not on this line: the view of the menu bar alone lists them all.
     if (names.length) {
-      out(0, `wnd[0]/mbar  menubar  ${names.join(", ")}  (its menus and their entries: look id "mbar"; one menu whole: id "menu[N]")`);
+      out(0, `wnd[0]/mbar  menubar  ${names.join(", ")}  (its menus and their entries: sap_look with id "mbar"; one menu whole: id "menu[N]")`);
       mbarShown = true;
     }
     break;
@@ -927,7 +1019,7 @@ export function extractLook(limits: {
     const tops = Array.from(document.querySelectorAll("tr[ct^='POMN']")).filter((tr) => /^wnd\[0\]\/mbar\/menu\[\d+\]$/.test(tr.id));
     const names = tops.map((tr) => `${prop(tr.getAttribute("data-ls") ?? "", 1) || norm(tr.textContent)} {${tr.id.slice("wnd[0]/mbar/".length)}}`);
     // While the menu is open its rows are in the view as "menu" lines (below).
-    if (names.length && !tops.some((tr) => visible(tr) && inView(tr))) out(0, `wnd[0]/mbar  menubar  ${names.join(", ")}  (its menus and their entries: look id "mbar"; one menu whole: id "menu[N]")`);
+    if (names.length && !tops.some((tr) => visible(tr) && inView(tr))) out(0, `wnd[0]/mbar  menubar  ${names.join(", ")}  (its menus and their entries: sap_look with id "mbar"; one menu whole: id "menu[N]")`);
   }
   // Open popup menus: rows whose DOM id is the scripting id.
   // A closed menu stays in the page, moved far above the window (top -9999 px): only rows in the window are open.
@@ -982,6 +1074,7 @@ export function extractLook(limits: {
       id: `wnd[${k}]`,
       title: titles.get(k) ?? "",
       lines: lines.get(k)!,
+      ...(named.has(k) ? { named: named.get(k)! } : {}),
     }));
   const system = Array.from(document.querySelectorAll("#msgarea [ct='TV']"))
     .filter((x) => !x.closest("[id='wnd[0]/sbar_msg']"))
@@ -2086,7 +2179,7 @@ export function comboEntries(sid: string): { key: string; text: string }[] | str
   if (!el) return `${sid} is not a dropdown on this screen`;
   const ls = el.getAttribute("data-ls") ?? "";
   // S/4HANA 2025 names the list box in aria-controls; ECC in key 2.
-  const s4 = /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(prop(ls, 3));
+  const s4 = /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(prop(ls, 3)) || (!!prop(ls, 3) && el.getAttribute("aria-controls") === prop(ls, 3));
   const lb = document.getElementById(s4 ? (el.getAttribute("aria-controls") ?? "") : prop(ls, 2));
   const out: { key: string; text: string }[] = [];
   for (const it of Array.from(lb?.querySelectorAll("[ct='LIB_I'],[data-itemkey]") ?? [])) {

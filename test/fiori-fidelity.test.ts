@@ -1,0 +1,240 @@
+/**
+ * What the Fiori reader shows of controls a screen-fidelity audit found missing
+ * or wrong. Synthetic controls (test/fiori-fixtures.ts): no SAP data.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { normalizeAction } from "../src/core/action.js";
+import { FioriDriver, focusIn } from "../src/fiori/driver.js";
+import { assessAction } from "../src/fiori/risk.js";
+import { ui5Control, ui5Logon, ui5Look } from "../src/fiori/ui5.js";
+import { FakeControl, FakeEl, installPage, marked, removePage } from "./fiori-fixtures.js";
+
+afterAll(removePage);
+
+describe("value help: a field with a value-help icon says (f4)", () => {
+  const page = () => {
+    const withHelp = new FakeControl({ type: "sap.m.Input", id: "app--Plant", isA: ["sap.m.InputBase"], props: { value: "1010", editable: true }, parts: ["vhi"] });
+    const without = new FakeControl({ type: "sap.m.Input", id: "app--Note", isA: ["sap.m.InputBase"], props: { value: "x", editable: true } });
+    installPage([withHelp, without]);
+    return [withHelp, without];
+  };
+  test("the marker is on the field with the icon only, in compact and in full", () => {
+    page();
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines).toContain('Input #Plant "1010" (f4)');
+    expect(lines).toContain('Input #Note "x"');
+    expect(ui5Look({ compact: false })).toContain('sap.m.Input id=app--Plant value="1010" (f4)');
+  });
+  test("an icon that is not drawn (a read-only field) gives no marker", () => {
+    const [withHelp] = page();
+    withHelp!.part.vhi!.getBoundingClientRect = () => ({ width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0 });
+    expect(ui5Look({ compact: true })).not.toContain("(f4)");
+  });
+  test("f4 on the handle the view shows marks the icon; f4 is judged a read", () => {
+    const controls = page();
+    expect(ui5Control({ handle: "Plant", op: "f4" })).toMatchObject({ status: "TARGET", note: "value help of Input #Plant" });
+    expect(marked(controls)).toBe("app--Plant-vhi");
+    const facts = ui5Control({ handle: "Plant", op: "facts" }).facts;
+    expect(assessAction({ do: "f4", id: "Plant" }, facts).risk).toBe("read");
+  });
+});
+
+describe("a header item whose ariaLabelledBy is a string property", () => {
+  test("is read, not printed as a JS error; the number in red says (error)", () => {
+    // sap.m.HeaderContainerItemContainer has a string property ariaLabelledBy (often ""), not the association.
+    const item = new FakeControl({ type: "sap.m.HeaderContainerItemContainer", id: "__container2", props: { position: 1 }, methods: { getAriaLabelledBy: () => "" } });
+    const named = new FakeControl({ type: "sap.m.HeaderContainerItemContainer", id: "__container3", props: { position: 2 }, methods: { getAriaLabelledBy: () => "app--lblA app--lblB" } });
+    const lblA = new FakeControl({ type: "sap.m.Text", id: "app--lblA", props: { text: "Open" }, hidden: true });
+    const lblB = new FakeControl({ type: "sap.m.Text", id: "app--lblB", props: { text: "Amount" }, hidden: true });
+    const num = new FakeControl({ type: "sap.m.ObjectNumber", id: "app--Balance", isA: ["sap.m.ObjectNumber"], parent: item, props: { number: "0.00", unit: "USD", state: "Error" } });
+    const amount = new FakeControl({ type: "sap.m.ObjectNumber", id: "app--Open", isA: ["sap.m.ObjectNumber"], parent: named, props: { number: "5.00", state: "None" }, methods: { getAriaLabelledBy: () => ["app--lblA"] } });
+    installPage([item, num, named, amount, lblA, lblB]);
+    const view = ui5Look({ compact: true });
+    expect(view).not.toContain("not read");
+    expect(view).toContain('ObjectNumber #Balance number="0.00" unit="USD" (error)');
+    expect(view).toContain('ObjectNumber #Open "Open": number="5.00"');
+    expect(view).toContain('HeaderContainerItemContainer #__container3 "Open Amount":');
+  });
+});
+
+describe("compact size: tokenizers, the shell bar, app component prefixes", () => {
+  test("a tokenizer has no line of its own; its tokens keep theirs, the full view keeps it", () => {
+    // As real tokenizers print: a tooltip and a tokenDelete handler (main printed `Tokenizer #__tokenizer0 tooltip="Selected"`).
+    const real = { tooltip: "Selected", handlers: { tokenDelete: ["onDel"] } };
+    const multi = new FakeControl({ type: "sap.m.MultiInput", id: "app--Plant", isA: ["sap.m.InputBase", "sap.m.MultiInput"], props: { value: "" } });
+    const tok = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer0", isA: ["sap.m.Tokenizer"], parent: multi, ...real, methods: { getTokens: () => [] } });
+    const lone = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer1", isA: ["sap.m.Tokenizer"], ...real, methods: { getTokens: () => [] } });
+    const multi2 = new FakeControl({ type: "sap.m.MultiInput", id: "app--Org", isA: ["sap.m.InputBase", "sap.m.MultiInput"], props: { value: "" } });
+    const token = new FakeControl({ type: "sap.m.Token", id: "__token1", props: { text: "1710" } });
+    const tok2 = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer2", isA: ["sap.m.Tokenizer"], parent: multi2, ...real, methods: { getTokens: () => [token] } });
+    token.spec.parent = tok2;
+    // A tokenizer of its own with tokens: it keeps its line.
+    const token3 = new FakeControl({ type: "sap.m.Token", id: "__token3", props: { text: "2000" } });
+    const tok3 = new FakeControl({ type: "sap.m.Tokenizer", id: "__tokenizer3", isA: ["sap.m.Tokenizer"], ...real, methods: { getTokens: () => [token3] } });
+    token3.spec.parent = tok3;
+    installPage([multi, tok, lone, multi2, tok2, token, tok3, token3]);
+    const view = ui5Look({ compact: true });
+    for (const id of ["__tokenizer0", "__tokenizer1", "__tokenizer2"]) expect(view).not.toContain(`Tokenizer #${id}`);
+    expect(view).toContain("Tokenizer #__tokenizer3");
+    expect(view).toContain('Token #__token1 "1710"');
+    expect(ui5Look({ compact: false })).toContain("sap.m.Tokenizer id=__tokenizer0");
+  });
+
+  test("the shell bar is one line; each id on it still resolves", () => {
+    const bar = new FakeControl({ type: "sap.ushell.gen.ui5.webcomponents-fiori.dist.ShellBar", id: "__component0---ShellBarView--shellBar" });
+    const help = new FakeEl("help-btn", "button");
+    help.setAttribute("data-ui5-stable", "help");
+    help.setAttribute("tooltip", "Help");
+    Object.assign(bar.dom as object, { shadowRoot: { querySelectorAll: () => [help] } });
+    const back = new FakeControl({ type: "sap.m.Button", id: "backBtn", isA: ["sap.m.Button"], parent: bar, tooltip: "Back", handlers: { press: ["p"] } });
+    const avatar = new FakeControl({ type: "sap.ushell.gen.ui5.webcomponents.dist.Avatar", id: "userActionsMenuHeaderButton", parent: bar, tooltip: "Profile of Test User", handlers: { press: ["p"] } });
+    const title = new FakeControl({ type: "sap.ushell.ui.shell.ShellAppTitle", id: "shellAppTitle", parent: bar, props: { text: "Manage Things", title: "Manage Things" }, tooltip: "Navigation menu" });
+    const save = new FakeControl({ type: "sap.m.Button", id: "app--Save", isA: ["sap.m.Button"], props: { text: "Save" } });
+    installPage([bar, back, avatar, title, save]);
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines[1]).toBe('SHELL #shellbar:help "Help" | #backBtn "Back" | #userActionsMenuHeaderButton "Profile of Test User" | #shellAppTitle "Manage Things" tooltip="Navigation menu"');
+    expect(lines[2]).toBe('Button #Save "Save"');
+    for (const id of ["backBtn", "userActionsMenuHeaderButton", "shellAppTitle"]) expect(ui5Control({ handle: id, op: "facts" }).facts?.id).toBe(id);
+    // The guard judges the facts of the control the handle names: the same as before the fold.
+    expect(ui5Control({ handle: "#backBtn", op: "facts" }).facts).toMatchObject({ id: "backBtn", type: "sap.m.Button", handlers: ["p"] });
+    const full = ui5Look({ compact: false });
+    expect(full).toContain("sap.ushell.ShellBarButton id=shellbar:help");
+    expect(full).toContain("sap.m.Button id=backBtn");
+  });
+
+  test('an app component prefix in a handle is written "~", and the handle resolves to the same control', () => {
+    const P = "application-Proc-displayOverviewPage-component---";
+    // Ids as an overview page's list cards make them: the prefix twice, the last part the same on every card.
+    const mk = (card: string, row: number, cell = "listItem2row2column") =>
+      new FakeControl({ type: "sap.m.ObjectStatus", id: `${P}${card}--${cell}-${P}${card}--ovpList-${row}`, isA: ["sap.m.ObjectStatus"], props: { text: `${card}/${cell}/${row}` } });
+    const a0 = mk("card03Original_Tab1", 0);
+    const a1 = mk("card03Original_Tab1", 1);
+    const b0 = mk("card04Original_Tab1", 0);
+    const a0b = mk("card03Original_Tab1", 0, "listItem3row2column");
+    const a1b = mk("card03Original_Tab1", 1, "listItem3row2column");
+    const hiddenTwin = new FakeControl({ type: "sap.m.ObjectStatus", id: `application-Other-display-component---card03Original_Tab1--listItem2row2column-application-Other-display-component---card03Original_Tab1--ovpList-0`, isA: ["sap.m.ObjectStatus"], props: { text: "x" }, hidden: true });
+    installPage([a0, a1, b0, a0b, a1b, hiddenTwin]);
+    const view = ui5Look({ compact: true });
+    expect(view).toContain('ObjectStatus #listItem2row2column-~card03Original_Tab1--ovpList-0 "card03Original_Tab1/listItem2row2column/0"');
+    expect(view).not.toContain("application-");
+    for (const c of [a0, a1, a0b, a1b]) {
+      const h = /#(\S+) "/.exec(view.split("\n").find((l) => l.includes(String(c.props.text)))!)![1]!;
+      expect(h).toContain("~");
+      expect(ui5Control({ handle: h, op: "facts" }).facts?.id).toBe(c.getId());
+      expect(ui5Control({ handle: `#${h}`, op: "click" }).status).toBe("TARGET");
+      expect(ui5Look({ compact: true, id: h })).toContain(String(c.props.text));
+    }
+    // The full view keeps every full id.
+    expect(ui5Look({ compact: false })).toContain(`id=${a0.getId()}`);
+  });
+});
+
+describe("a responsive table's columns: the ones drawn, the ones under each row, none drawn nowhere", () => {
+  // Business Partner and City drawn; Street popped in under each row; Role neither drawn nor popped in (hiddenInPopin).
+  const col = (id: string, title: string, how: "shown" | "popin" | "hidden") => ({
+    getId: () => `app--${id}`,
+    getVisible: () => true,
+    getHeader: () => ({ getText: () => title }),
+    isHidden: () => how !== "shown",
+    isPopin: () => how === "popin",
+  });
+  const cols = [col("BP", "Business Partner", "shown"), col("Street", "Street", "popin"), col("City", "City", "shown"), col("Role", "Role", "hidden")];
+  const cell = (t: string) => ({ getDomRef: () => Object.assign(new FakeEl(`c-${t}`, "input"), { value: t, type: "text" }) });
+  const page = (rows: string[][]) => {
+    const table = new FakeControl({ type: "sap.m.Table", id: "app--table", isA: ["sap.m.Table", "sap.m.ListBase"], props: { text: "" }, methods: { getColumns: () => cols, getMode: () => "None", getItems: () => items } as never });
+    const items = rows.map(
+      (r, i) => new FakeControl({ type: "sap.m.ColumnListItem", id: `app--table-row${i}`, isA: ["sap.m.ColumnListItem", "sap.m.ListItemBase"], parent: table, methods: { getCells: () => r.map(cell), getType: () => "Inactive" } as never }),
+    );
+    installPage([table, ...items]);
+  };
+  test("an empty table lists the drawn columns, and the pop-in ones as such (audit: Street and Role on an empty table)", () => {
+    page([]);
+    expect(ui5Look({ compact: true })).toContain("Table #table columns: Business Partner | City; under each row: Street");
+  });
+  test("a row's cells follow that order; a read by column finds the pop-in one and not the hidden one", () => {
+    page([["1000", "Main St 1", "Berlin", "Customer"]]);
+    expect(ui5Look({ compact: true })).toContain("row: 1000 | Berlin | Main St 1");
+    const r = ui5Look({ compact: true, id: "table", cols: ["Street", "Role"] });
+    expect(r).toContain('NOTE no column "role"; the columns are: Business Partner | City | Street.');
+    expect(r).toContain("row 0 #table-row0: Main St 1");
+  });
+});
+
+describe("a table's search field is in the compact view", () => {
+  test("empty, with UI5's own placeholder on its input", () => {
+    const sf = new FakeControl({ type: "sap.m.SearchField", id: "app--Table::Toolbar::SearchField", isA: ["sap.m.SearchField"], props: { value: "" }, handlers: { search: ["onSearch"] } });
+    const inp = new FakeEl("app--Table::Toolbar::SearchField-I", "input");
+    inp.setAttribute("placeholder", "Search");
+    (sf.dom as FakeEl).querySelector = (() => inp) as never;
+    installPage([sf]);
+    expect(ui5Look({ compact: true })).toContain('SearchField #SearchField placeholder="Search"');
+    expect(ui5Control({ handle: "SearchField", op: "facts" }).facts).toMatchObject({ search: true, searchHandlers: ["onSearch"] });
+  });
+});
+
+describe("a Web Dynpro app in the launchpad: one honest line, and keys into it are not judged blind", () => {
+  test("the view says the frame is there and is not read", () => {
+    const box = new FakeControl({
+      type: "sap.ushell.appIntegration.IframeApplicationContainer",
+      id: "__container1",
+      props: { applicationType: "WDA", currentAppUrl: "/sap/bc/webdynpro/sap/Z_WDA_DEMO?sap-client=001" },
+    });
+    const web = new FakeControl({ type: "sap.ushell.appIntegration.IframeApplicationContainer", id: "__container2", props: { applicationType: "TR", currentAppUrl: "/sap/bc/gui/sap/its/webgui?~transaction=SU3" } });
+    installPage([box, web]);
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines).toContain("FRAME Web Dynpro app Z_WDA_DEMO: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.");
+    expect(lines.filter((l) => l.startsWith("FRAME"))).toHaveLength(1);
+    expect(ui5Look({ compact: false })).toContain("FRAME Web Dynpro app Z_WDA_DEMO");
+  });
+  test("Enter, Space, Delete and Backspace with the focus in such a frame are refused under writes off; Tab is not", () => {
+    for (const key of ["Enter", "Space", "Delete", "Backspace"]) {
+      const a = assessAction({ do: "key", key }, undefined, { unreadFocus: true });
+      expect([key, a.risk]).toEqual([key, "commit"]);
+      expect(a.reason).toContain("a frame this server does not read");
+    }
+    expect(assessAction({ do: "key", key: "Tab" }, undefined, { unreadFocus: true }).risk).toBe("read");
+    expect(assessAction({ do: "key", key: "Enter" }, undefined, {}).risk).toBe("navigate");
+  });
+  test("focusIn: the frame whose iframe has the focus; one that cannot say counts as focused", async () => {
+    const frame = (active: boolean | "throws") => ({
+      frameElement: async () => ({
+        evaluate: async () => {
+          if (active === "throws") throw new Error("detached");
+          return active;
+        },
+      }),
+    });
+    expect(await focusIn([])).toBe(false);
+    expect(await focusIn([frame(false) as never])).toBe(false);
+    expect(await focusIn([frame(false) as never, frame(true) as never])).toBe(true);
+    expect(await focusIn([frame("throws") as never])).toBe(true);
+  });
+});
+
+describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () => {
+  // Web Dynpro draws with Lightspeed too: its frame has [lsdata], as a Web GUI frame has.
+  const tab = (focusInWda: boolean) => {
+    const frame = (url: string, kind: string, focused: boolean) => ({
+      isDetached: () => false,
+      url: () => url,
+      evaluate: async (fn: (...a: unknown[]) => unknown) => {
+        if (fn === (ui5Logon as unknown)) return false;
+        if (fn === (ui5Control as unknown)) return kind === "ui5" ? { status: "FACTS", note: "", language: "en-US" } : { status: "NOUI5", note: "" };
+        return kind;
+      },
+      frameElement: async () => ({ evaluate: async (f: (n: unknown) => unknown) => (String(f).includes("activeElement") ? focused : true) }),
+      waitForLoadState: async () => {},
+    });
+    const frames = [frame("https://host/sap/bc/ui2/flp", "ui5", false), frame("https://host/sap/bc/webdynpro/sap/Z_INBOX?sap-client=001", "webgui", focusInWda)];
+    const page = { frames: () => frames, mainFrame: () => frames[0], url: () => "https://host/sap/bc/ui2/flp#Inbox-show", waitForTimeout: async () => {}, waitForLoadState: async () => {} };
+    return { id: "T1", title: "Inbox", url: page.url(), page } as never;
+  };
+  const drive = (focused: boolean) => new FioriDriver(tab(focused), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
+  test("Enter with the focus in it is judged commit; Tab is a read; with the focus elsewhere Enter is a key", async () => {
+    const enter = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
+    expect(enter.risk).toBe("commit");
+    expect(enter.reason).toContain("a frame this server does not read");
+    expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
+    expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
+  });
+});

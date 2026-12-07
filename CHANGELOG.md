@@ -36,6 +36,23 @@ change the tools or the view format.
   selection buttons without their function code. With a toolbar or HTML
   control docked beside a main window, Enter after Tab is now rated a
   write.
+- The Fiori view: `(f4)` on fields with a value help; `(error)`,
+  `(warning)`, `(success)` or `(information)` on an ObjectNumber or
+  ObjectStatus; header items named by a string `ariaLabelledBy`. The
+  compact view folds tokenizers into their field, shows the launchpad's
+  shell bar as one `SHELL` line, shortens long app ids to `~` handles,
+  lists a responsive table's drawn columns with pop-in columns under their
+  row, and shows a table's search field.
+- The Web GUI view: table controls give `columns on screen: ...` and list
+  their button cells (an icon button with no name of its own shows as
+  `(icon only; column "...")` and is always rated a write); a long text
+  editor gives `N lines`, its read-only state and `  line N:` rows, read
+  with `rows`; names and values come from what the screen shows, not from
+  tooltips, list-box ids or placeholders such as "Empty"; a radio button
+  names the field right after it on its row; a text before a field with a
+  label of its own no longer renames it.
+- On every surface, a dropdown with up to 12 entries lists them in the
+  compact view; a longer one shows its count.
 
 ### Added
 

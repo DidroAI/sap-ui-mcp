@@ -68,11 +68,15 @@ export interface FakeSpec {
   tooltip?: string;
   /** Not rendered. */
   hidden?: boolean;
+  /** Parts the control renders with an id of their own ("<id>-<part>"): "vhi", its value-help icon. */
+  parts?: string[];
 }
 
 export class FakeControl {
   [k: string]: unknown;
   dom: FakeEl | null;
+  /** The rendered parts, by suffix. */
+  part: Record<string, FakeEl> = {};
   props: Props;
   sParentAggregationName: string | undefined;
   mEventRegistry: Record<string, { fFunction: { name: string } }[]> = {};
@@ -81,6 +85,7 @@ export class FakeControl {
     this.props = { ...(spec.props ?? {}) };
     this.dom = spec.hidden ? null : new FakeEl(spec.id, /Input|Field/.test(spec.type) ? "input" : "div");
     this.dom?.setAttribute("data-sap-ui", spec.id);
+    for (const p of spec.parts ?? []) if (this.dom) this.part[p] = Object.assign(new FakeEl(`${spec.id}-${p}`), { parentElement: this.dom });
     this.sParentAggregationName = spec.aggregation;
     for (const [ev, names] of Object.entries(spec.handlers ?? {})) this.mEventRegistry[ev] = names.map((name) => ({ fFunction: { name } }));
     for (const [n, f] of Object.entries(spec.methods ?? {})) this[n] = f;
@@ -104,8 +109,8 @@ export class FakeControl {
   getParent() {
     return this.spec.parent ?? null;
   }
-  getDomRef() {
-    return this.dom;
+  getDomRef(suffix?: string) {
+    return suffix ? (this.part[suffix] ?? null) : this.dom;
   }
   getFocusDomRef() {
     return this.dom;
@@ -171,4 +176,10 @@ export function removePage(): void {
 }
 
 /** The element the last ui5Control call marked for the driver. */
-export const marked = (controls: FakeControl[]): string | undefined => controls.find((c) => c.dom?.hasAttribute("data-sap-mcp-target"))?.getId();
+export const marked = (controls: FakeControl[]): string | undefined => {
+  for (const c of controls) {
+    if (c.dom?.hasAttribute("data-sap-mcp-target")) return c.getId();
+    for (const p of Object.values(c.part)) if (p.hasAttribute("data-sap-mcp-target")) return p.id;
+  }
+  return undefined;
+};

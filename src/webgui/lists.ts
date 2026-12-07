@@ -200,7 +200,8 @@ async function comboKey(loc: Locator): Promise<string> {
       const ls = e.getAttribute("data-ls") ?? "";
       const k = (n: number) => (new RegExp(`[{,]${n}:'((?:[^'\\\\]|\\\\.)*)'`).exec(ls)?.[1] ?? "").replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1");
       const k3 = k(3);
-      return /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3) ? k(4) : k3;
+      // S/4HANA: key 3 names the field (VBAK-LIFSKSAPMV45A) or the list box the input controls (PA_LANGURSICFTREE_ei).
+      return /^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3) || (!!k3 && e.getAttribute("aria-controls") === k3) ? k(4) : k3;
     })
     .catch(() => "");
 }
@@ -219,7 +220,8 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
     .evaluate((e) => {
       const ls = e.getAttribute("data-ls") ?? "";
       const k3 = /[{,]3:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "";
-      if (/^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3) && e.getAttribute("aria-controls")) return e.getAttribute("aria-controls") ?? "";
+      const controls = e.getAttribute("aria-controls");
+      if ((/^[A-Z0-9_/]+-[A-Z0-9_]+/.test(k3) || (!!k3 && controls === k3)) && controls) return controls;
       const k2 = /[{,]2:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "";
       return k2.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1") || e.getAttribute("aria-controls") || "";
     })

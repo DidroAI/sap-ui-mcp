@@ -210,8 +210,14 @@ describe("compact: repeated buttons", () => {
 
 describe("compact: dropdowns", () => {
   const line = 'wnd[0]/usr/cmbZHDR-BLOCK  dropdown  Delivery block = "01" Credit limit  3 options: :No block, 01:Credit limit, 02:Political reasons';
-  test("the current entry and how many entries there are", () => {
-    expect(compact(line)).toBe('cmbZHDR-BLOCK  dropdown  Delivery block = "01" Credit limit  (3 options)');
+  test("the current entry and its entries, when there are few", () => {
+    expect(compact(line)).toBe('cmbZHDR-BLOCK  dropdown  Delivery block = "01" Credit limit  3 options: :No block, 01:Credit limit, 02:Political reasons');
+  });
+  test("more than 12 entries, or a list the reader cut: how many there are", () => {
+    const list = (n: number) => Array.from({ length: n }, (_, i) => `${i}:Type ${i}`).join(", ");
+    expect(compact(`wnd[1]/usr/cmbZ-SUBC  dropdown  Type = ""   (edit)  12 options: ${list(12)}`)).toBe(`cmbZ-SUBC  dropdown  Type = ""   (edit)  12 options: ${list(12)}`);
+    expect(compact(`wnd[1]/usr/cmbZ-SUBC  dropdown  Type = ""   (edit)  13 options: ${list(13)}`)).toBe('cmbZ-SUBC  dropdown  Type = ""   (edit)  (13 options)');
+    expect(compact(`wnd[1]/usr/cmbZ-SUBC  dropdown  Type = ""   (edit)  10 options: ${list(5)}, ...`)).toBe('cmbZ-SUBC  dropdown  Type = ""   (edit)  (10 options)');
   });
   test("a dropdown without entries, and the entries on request, stay as the full view has them", () => {
     expect(compact('wnd[0]/usr/cmbZ  dropdown  Usage = "" ')).toBe('cmbZ  dropdown  Usage = "" ');
@@ -437,5 +443,24 @@ describe("compact: what costs much and says little (P9)", () => {
     const out = compact(screen, { maxChars: 0 });
     expect(out).toContain("WINDOW wnd[1]");
     expect(performance.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe("compact: the columns a table control's reader says are on screen (Web GUI)", () => {
+  const T = "wnd[0]/usr/tblZT";
+  const view = (range: string, cells: string[]) =>
+    ["TRANSACTION ZT  PROGRAM ZT  SCREEN 1", 'WINDOW wnd[0]  "T"', `${T}  table  rows 2 (visible 2); columns on screen: ${range}; columns: Status | Account | Text | Amount | Segment | Cost object`, ...cells].join("\n");
+  test("a column on screen with no value in its cells is listed, not called scrolled out", () => {
+    const out = compact(view("0-3", [`${T}/btnZ-STATE[0,0]  button  Status`, `${T}/ctxtZ-ACCT[1,0]  field  Account = "400"  (edit)`, `${T}/txtZ-AMT[3,0]  field  Amount = "10"  (edit)`]));
+    expect(out).toContain('  columns: 0 Status=btnZ-STATE, 1 Account=ctxtZ-ACCT, 2 Text, 3 Amount=txtZ-AMT; 2 more to the right (scroll "to":"right"): Segment, Cost object');
+    expect(out).toContain("tblZT  table  rows 2 (visible 2)  (cell id:");
+    expect(out).not.toContain("columns on screen");
+  });
+  test("fixed columns, then the part scrolled to: the ones between are to the left", () => {
+    const out = compact(view("0,4-5", [`${T}/btnZ-STATE[0,0]  button  Status`, `${T}/ctxtZ-COST[5,0]  field  Cost object = "C1"  (edit)`]));
+    expect(out).toContain('  columns: 0 Status=btnZ-STATE, 4 Segment, 5 Cost object=ctxtZ-COST; 3 more to the left (scroll "to":"left"): Account, Text, Amount');
+  });
+  test("no cell drawn: the columns on screen still say which are scrolled out", () => {
+    expect(compact(view("0-1", []))).toContain('  columns: 0 Status, 1 Account; 4 more to the right (scroll "to":"right"): Text, Amount, Segment, Cost object');
   });
 });

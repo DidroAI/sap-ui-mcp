@@ -22,6 +22,10 @@
  *   Number" before Street and House Number) names the first only where that
  *   field's own text says nothing like it; its line goes either way.
  * - A label with the field's own text is dropped.
+ * - A field SAP names with a label of its own (`named`, from the page) keeps
+ *   its name: the text before it is something else, such as the name of the
+ *   value of the field above (CS03: plant 1200, then its name "Dresden", then
+ *   BOM Usage). That text keeps its line.
  */
 
 const LABEL = /^(\S+) {2}label {2}(.+)$/;
@@ -36,7 +40,13 @@ const nameOf = (id: string) => last(id).replace(/^(ctxt|txt|cmb|pwd)/, "");
 /** A table cell (…[col,row]) is not a field a label stands in front of. */
 const isCell = (id: string) => /\[\d+,\d+\]$/.test(id);
 
-const words = (s: string) => s.toLowerCase().split(/[^a-z0-9äöüß]+/).filter((w) => w.length > 1);
+/** Words that say nothing about what a text names ("Maximum no. of hits" and "Row Index of Internal Tables" share only "of"). */
+const STOP = new Set(["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "für", "mit"]);
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^a-z0-9äöüß]+/)
+    .filter((w) => w.length > 2 && !STOP.has(w));
 /** Do two texts say something alike: a word in common, or words that start the same (Valid / Validity)? */
 function alike(a: string, b: string): boolean {
   const x = words(a);
@@ -52,7 +62,7 @@ function relabel(line: string, label: string): string {
 }
 
 /** The lines of one window with each label that stands apart from its field merged into that field's line. */
-export function mergeLabels(lines: string[]): string[] {
+export function mergeLabels(lines: string[], named: ReadonlySet<string> = new Set()): string[] {
   const out = [...lines];
   const gone = new Set<number>();
   const fieldAt = (i: number) => {
@@ -93,6 +103,7 @@ export function mergeLabels(lines: string[]): string[] {
       gone.add(i);
       continue;
     }
+    if (named.has(f[1] ?? "")) continue;
     // A label in front of several fields: the first keeps a text of its own that says what it is.
     const next = fieldAt(i + 2);
     const shared = !!next && parent(next[1] ?? "") === parent(l[1] ?? "");

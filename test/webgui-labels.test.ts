@@ -57,3 +57,20 @@ describe("labels drawn apart from their field (S/4HANA Web GUI)", () => {
     expect(mergeLabels(lines)).toEqual(lines);
   });
 });
+
+describe("a text before a field SAP names with a label of its own (CS03, MM03, FD03 on ECC)", () => {
+  const lines = [
+    'wnd[0]/usr/ctxtZBOM-WERKS  field  Plant = "1200"  (edit)',
+    "wnd[0]/usr/txtZBOM-WTEXT  label  Plantville",
+    'wnd[0]/usr/ctxtZBOM-STLAN  field  Usage = ""  (edit)  required',
+  ];
+  test("the field keeps its name and the text keeps its line", () => {
+    expect(mergeLabels(lines, new Set(["wnd[0]/usr/ctxtZBOM-WERKS", "wnd[0]/usr/ctxtZBOM-STLAN"]))).toEqual(lines);
+  });
+  test("without the page's word that the field is named, the text is taken for its label (S/4HANA's case)", () => {
+    expect(mergeLabels(lines)).toEqual([lines[0] ?? "", 'wnd[0]/usr/ctxtZBOM-STLAN  field  Plantville = ""  (edit)  required']);
+  });
+  test("a label with the named field's own text still goes", () => {
+    expect(mergeLabels(["wnd[0]/usr/lblX-T  label  Title", 'wnd[0]/usr/txtX-T  field  Title = "Mr"  (edit)'], new Set(["wnd[0]/usr/txtX-T"]))).toEqual(['wnd[0]/usr/txtX-T  field  Title = "Mr"  (edit)']);
+  });
+});

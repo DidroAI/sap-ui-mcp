@@ -74,7 +74,7 @@ const EXPECTED = [
   "wnd[0]/usr/cntlHTML/shellcont/shell/html[3]  button  Approve all",
   "wnd[0]/usr/cntlHTML/shellcont/shell/html[4]  link  Show details",
   "wnd[0]/sbar  status  E: Order type ZZ is not defined",
-  'wnd[0]/mbar  menubar  Order {menu[0]}, Edit {menu[1]}  (its menus and their entries: look id "mbar"; one menu whole: id "menu[N]")',
+  'wnd[0]/mbar  menubar  Order {menu[0]}, Edit {menu[1]}  (its menus and their entries: sap_look with id "mbar"; one menu whole: id "menu[N]")',
   'WINDOW wnd[1]  "Exit Order Processing"',
   "wnd[1]/usr/txtSPOP-TEXTLINE1  label  Do you wish to save your data first?",
   "wnd[1]/usr/btnSPOP-OPTION1  button  Yes",

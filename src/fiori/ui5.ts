@@ -181,7 +181,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
     // SmartField / mdc Field: the label points at the wrapper, the input is inside.
     for (let p = c.getParent?.(), i = 0; !l && p && i < 3; p = p.getParent?.(), i++) l = labelOf.get(p.getId?.());
     if (!l) {
-      const ids: string[] = c.getAriaLabelledBy?.() ?? [];
+      // An association (ids), or a string property of the same name (sap.m.HeaderContainerItemContainer: "" or
+      // ids with spaces). The audit of 2026-12-04 found "[not read: ... .map is not a function]" for the string.
+      const aria: unknown = c.getAriaLabelledBy?.();
+      const ids: string[] = Array.isArray(aria) ? aria : typeof aria === "string" ? aria.split(/\s+/).filter(Boolean) : [];
       const t = ids.map((id) => byId(id)?.getText?.()).filter(Boolean);
       if (t.length) l = norm(t.join(" "));
     }
@@ -235,6 +238,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (g("enabled") === false) s.push("(disabled)");
     if (g("editable") === false && (isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox"))) s.push("(read-only)");
     if (g("required") === true) s.push("(required)");
+    // A number or a status in colour (a balance in red): its state is what the colour says.
+    if ((isA(c, "sap.m.ObjectNumber") || isA(c, "sap.m.ObjectStatus")) && /^(Error|Warning|Success|Information)$/.test(String(g("state") ?? ""))) s.push(`(${String(g("state")).toLowerCase()})`);
     const vs = g("valueState");
     if (vs && vs !== "None") s.push(`(${String(vs).toLowerCase()}${norm(g("valueStateText")) ? `: ${norm(g("valueStateText"))}` : ""})`);
     if (g("selected") === true && !s.some((x) => /checked|selected/.test(x))) s.push("(selected)");
@@ -266,6 +271,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
 
   // ---- walk the visible controls in document order
   let doms = Array.from(document.querySelectorAll("[data-sap-ui]"));
+  /**
+   * An id with the app component's prefix ("application-<object>-<action>-component---") written as "~": the
+   * compact handle of a control no tail of whose id is unique (the rows of an overview page's cards).
+   */
+  const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
   /** With id: the control read alone. */
   let root: C = null;
   if (opts.id) {
@@ -274,7 +284,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (!root) {
       const hits = allControls.filter((x) => {
         const id: string = x.getId();
-        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`);
+        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
       });
       root = hits.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? hits[0];
     }
@@ -283,6 +293,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
     doms = [rd, ...Array.from(rd.querySelectorAll("[data-sap-ui]"))];
   }
   const shown = new Map<Element, number>(); // emitted DOM element -> depth
+  /** Compact: the launchpad's shell bar (its buttons, the back button, the app title) as one line, where the bar is. */
+  const shell: string[] = [];
+  let shellAt = -1;
+  const shellBarOf = (c: C) => /webcomponents.*\.ShellBar$/.test(typeName(c.getParent?.() ?? c)) && (isA(c, "sap.m.Button") || /(Avatar|ShellAppTitle)$/.test(typeName(c)));
   const shownField = new Set<Element>();
   const lines: string[] = [];
   // Compact id: the shortest tail of the id (cut at "--" or "::") that no other control's id ends with, or
@@ -310,13 +324,22 @@ export function ui5Look(opts: Ui5LookOptions): string {
       return false;
     }
   };
+  /** Controls with their ids squeezed, made once when a handle needs them. */
+  let squeezed: [C, string][] | null = null;
+  const squeezedOwners = (h: string): C[] => {
+    squeezed ??= allControls.map((x): [C, string] => [x, squeeze(String(x.getId?.() ?? ""))]);
+    return squeezed.filter(([, s]) => s === h || s.endsWith(`--${h}`) || s.endsWith(`::${h}`)).map(([x]) => x);
+  };
+  /** A handle names this control alone, or alone among those on screen (ui5Control picks the one on screen). */
+  const names = (owners: C[], id: string) => owners.length === 1 || (owners.filter(onScreen).length === 1 && owners.filter(onScreen)[0].getId() === id);
   const handleOf = (id: string) => {
     if (!opts.compact) return id;
-    for (const t of tails(id)) {
-      const owners = tailOwners.get(t) ?? [];
-      if (owners.length === 1) return t;
-      const shownOwners = owners.filter(onScreen);
-      if (shownOwners.length === 1 && shownOwners[0].getId() === id) return t;
+    // The shortest tail that names it. An app component's prefix in it ("application-<object>-<action>-component---",
+    // up to 55 characters, on the rows of an overview page's cards) is written "~" where the handle stays unique.
+    for (const t of [...tails(id), id]) {
+      const sq = squeeze(t);
+      if (sq !== t && names(squeezedOwners(sq), id)) return sq;
+      if (t !== id && names(tailOwners.get(t) ?? [], id)) return t;
     }
     return id;
   };
@@ -358,10 +381,35 @@ export function ui5Look(opts: Ui5LookOptions): string {
    * The cells of a table row, one per column the header shows: a responsive table's row holds a cell for
    * each column, also for one that is hidden (live 2026-11-23: 11 cells under 10 titles, every value shifted).
    */
+  /**
+   * The columns of a responsive table in the order a row's line gives its cells: the ones drawn in the header, then
+   * the ones UI5 moved under each row (pop-in, Column.isPopin()). A column too wide for the screen that UI5 does not
+   * pop in (Column.isHidden(), hiddenInPopin) is drawn nowhere: left out (audit 2026-12-04: Street and Role listed
+   * on an empty table that showed 4 columns). Indexes are those of getColumns(), which a row's cells follow.
+   */
+  const mColumns = (tbl: C): { i: number; col: C; popin: boolean }[] => {
+    const out: { i: number; col: C; popin: boolean }[] = [];
+    (tbl?.getColumns?.() ?? []).forEach((col: C, i: number) => {
+      if (col.getVisible?.() === false) return;
+      let hidden = false;
+      let popin = false;
+      try {
+        hidden = col.isHidden?.() === true;
+        popin = hidden && col.isPopin?.() === true;
+      } catch {
+        hidden = false;
+      }
+      if (!hidden || popin) out.push({ i, col, popin });
+    });
+    return [...out.filter((x) => !x.popin), ...out.filter((x) => x.popin)];
+  };
+  const mTitle = (x: C) => norm(x.getHeader?.()?.getText?.() ?? x.getHeader?.()?.getDomRef?.()?.innerText ?? "");
   const rowCells = (c: C): C[] | null => {
     if (isA(c, "sap.m.ColumnListItem")) {
-      const cols: C[] = c.getParent?.()?.getColumns?.() ?? [];
-      return (c.getCells?.() ?? []).filter((_x: C, i: number) => !cols[i] || cols[i].getVisible?.() !== false);
+      const tbl = c.getParent?.();
+      const cells: C[] = c.getCells?.() ?? [];
+      if (!(tbl?.getColumns?.() ?? []).length) return cells;
+      return mColumns(tbl).map((x) => cells[x.i]);
     }
     if (isA(c, "sap.ui.table.Row")) return c.getCells?.() ?? [];
     return null;
@@ -405,8 +453,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const tableHead = (c: C): string => {
     try {
       if (isA(c, "sap.m.Table")) {
-        const cols = (c.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false);
-        return cols.map((x: C) => norm(x.getHeader?.()?.getText?.() ?? x.getHeader?.()?.getDomRef?.()?.innerText ?? "")).join(" | ");
+        const cols = mColumns(c);
+        const under = cols.filter((x) => x.popin).map((x) => mTitle(x.col));
+        return `${cols.filter((x) => !x.popin).map((x) => mTitle(x.col)).join(" | ")}${under.length ? `; under each row: ${under.join(" | ")}` : ""}`;
       }
       if (isA(c, "sap.ui.table.Table")) {
         const cols = (c.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false);
@@ -517,12 +566,18 @@ export function ui5Look(opts: Ui5LookOptions): string {
       // The launchpad's shell bar is a web component: its search, notification and other buttons are drawn
       // inside it, not as controls. They get a line each, under an id of their own ("shellbar:<name>").
       if (/webcomponents.*\.ShellBar$/.test(t) && (el as C).shadowRoot) {
+        if (opts.compact && shellAt < 0) {
+          shellAt = lines.length;
+          lines.push("");
+        }
         for (const b of Array.from((el as C).shadowRoot.querySelectorAll("[data-ui5-stable].ui5-shellbar-button")) as Element[]) {
           const name = b.getAttribute("data-ui5-stable") ?? "";
           // The profile button is the avatar's line; a custom item has a generated name, so its text names it.
           if (!name || name === "profile" || !(b.getBoundingClientRect().width > 0)) continue;
           const tip = norm(b.getAttribute("tooltip") ?? b.getAttribute("accessible-name") ?? b.getAttribute("title") ?? "");
-          lines.push(`${opts.compact ? "ShellBarButton #" : "sap.ushell.ShellBarButton id="}shellbar:${/-stable-dom-ref$/.test(name) ? tip.toLowerCase().replace(/[^a-z0-9]+/g, "-") : name}${opts.compact ? ` "${tip}"` : ` text="${tip}"`}`);
+          const id = `shellbar:${/-stable-dom-ref$/.test(name) ? tip.toLowerCase().replace(/[^a-z0-9]+/g, "-") : name}`;
+          if (opts.compact) shell.push(`#${id} "${tip}"`);
+          else lines.push(`sap.ushell.ShellBarButton id=${id} text="${tip}"`);
         }
       }
       // A Web Dynpro app in the launchpad runs in an iframe without UI5: nothing in it is read or acted on. Said
@@ -600,6 +655,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
           }
         }
         if (labelIds.has(c.getId())) return; // printed on its field's line
+        // A tokenizer adds nothing to its field's line, and its tokens have lines of their own; one without tokens
+        // shows nothing at all (audit 2026-12-04: 173 tokenizer lines on 37 apps, all without text of their own).
+        if (isA(c, "sap.m.Tokenizer") && ((Array.isArray(c.getTokens?.()) && !c.getTokens().length) || isA(c.getParent?.(), "sap.m.MultiInput") || isA(c.getParent?.(), "sap.m.MultiComboBox"))) return;
         if (/-(selectMulti|selectSingle|imgNav|imgDel)$/.test(c.getId())) return; // part of the row line
         // A launchpad tile is one line: the tile's, with its header and subheader. Not its wrapper, not its texts again.
         if (/VizInstance/.test(t) && el.querySelector(".sapMGT")) return;
@@ -615,7 +673,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (/-internalBtn$/.test(c.getId()) && isA(c.getParent?.(), "sap.m.MenuButton") && (pr.text || pr.tooltip || c.getParent().getTooltip_AsString?.())) return;
         // Column headers are on the table's line already.
         if (el.closest("th, .sapMListTblHeaderCell, .sapUiTableColHdrCnt") && !isA(c, "sap.m.CheckBox") && !isA(c, "sap.m.Button")) return;
-        const field = isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox") || isA(c, "sap.m.Switch") || isA(c, "sap.m.DynamicDateRange");
+        // A search field is a field: empty, with its placeholder from UI5's texts, it has no property to show
+        // (audit 2026-12-04: a table's search on 5 apps was in the full view only).
+        const field = isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox") || isA(c, "sap.m.Switch") || isA(c, "sap.m.DynamicDateRange") || isA(c, "sap.m.SearchField");
         // A field inside a field (DynamicDateRange's input, a SmartField's inner input) is the same field.
         if (field) {
           let outer = false;
@@ -628,6 +688,17 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
       shown.set(el, depth);
       const h = handleOf(c.getId());
+      if (opts.compact && shellBarOf(c)) {
+        // On the shell bar's line: its id, what it says (its text, else its tooltip) and its state.
+        const said = String(pr.text ?? pr.title ?? pr.tooltip ?? "");
+        const tip = pr.tooltip && said !== pr.tooltip ? ` tooltip="${pr.tooltip}"` : "";
+        shell.push([`#${h}${said ? ` "${said}"` : ""}${tip}`, ...st].join(" "));
+        if (shellAt < 0) {
+          shellAt = lines.length;
+          lines.push("");
+        }
+        return;
+      }
       const bits: string[] = [];
       bits.push(opts.compact ? short(t) : t);
       bits.push(opts.compact ? `#${h}` : `id=${c.getId()}`);
@@ -645,6 +716,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
           .map(([, v]) => String(v));
         if (others.some((v) => v && tip.includes(v)) || (others.length > 0 && tip.length > 60)) delete shownProps.tooltip;
       }
+      // A search field's placeholder from UI5's own texts ("Search") is on its input only.
+      if (shownProps.placeholder === undefined && shownProps.value === undefined && isA(c, "sap.m.SearchField")) {
+        const ph = norm((el.querySelector("input") as HTMLInputElement | null)?.getAttribute?.("placeholder") ?? "");
+        if (ph) shownProps.placeholder = ph;
+      }
       // A field whose value is not a text property (a date range): what its input shows.
       if (shownProps.value === undefined && isA(c, "sap.m.DynamicDateRange")) {
         const inp = el.querySelector("input") as HTMLInputElement | null;
@@ -657,6 +733,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
       if (opts.compact && !pr.text && !pr.title && !pr.tooltip && typeof c.getIcon?.() === "string" && c.getIcon() && inter)
         bits.push(`icon=${String(c.getIcon()).replace("sap-icon://", "")}`);
       bits.push(...st);
+      // A field with a value-help icon: "(f4)" says that {"do":"f4"} opens its value help (the icon itself is layout).
+      if (isA(c, "sap.m.InputBase") || isA(c, "sap.m.DynamicDateRange")) {
+        const vhi: Element | null = c.getDomRef?.("vhi") ?? el.querySelector?.("[id$='-vhi']") ?? null;
+        if (vhi && visible(vhi)) bits.push("(f4)");
+      }
       // Tokens a field holds but does not show (folded behind "1 more"): the shown ones have lines of their own.
       if (typeof c.getTokens === "function" && isA(c, "sap.m.MultiInput")) {
         const hiddenTokens = (c.getTokens() as C[]).filter((t) => !visible(t.getDomRef?.())).map((t) => `"${norm(t.getText?.())}"`);
@@ -735,16 +816,15 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const notes: string[] = [];
     // The columns: their titles, and which cells of a row they are.
     let titles: string[] = [];
-    if (responsive || grid) {
-      const all: C[] = (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false);
-      titles = all.map((x: C) => norm(responsive ? (x.getHeader?.()?.getText?.() ?? x.getHeader?.()?.getDomRef?.()?.innerText ?? "") : (x.getLabel?.()?.getText?.() ?? x.getMultiLabels?.()?.[0]?.getText?.() ?? "")));
-    }
+    // The columns of a responsive table in its rows' order (mColumns); a grid table's visible ones.
+    const tableCols: C[] = responsive ? mColumns(t).map((x) => x.col) : grid ? (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false) : [];
+    titles = tableCols.map((x: C) => (responsive ? mTitle(x) : norm(x.getLabel?.()?.getText?.() ?? x.getMultiLabels?.()?.[0]?.getText?.() ?? "")));
     let keep = titles.map((_x, i) => i);
     if (opts.cols?.length) {
       if (!titles.length) notes.push(`NOTE ${short(typeName(t))} #${handleOf(t.getId())} has no columns: "cols" was not used.`);
       else {
         const want = opts.cols.map((x) => norm(x).toLowerCase()).filter(Boolean);
-        const colIds: string[] = (t.getColumns?.() ?? []).filter((x: C) => x.getVisible?.() !== false).map((x: C) => String(x.getId?.() ?? "").toLowerCase());
+        const colIds: string[] = tableCols.map((x: C) => String(x.getId?.() ?? "").toLowerCase());
         const hit = (w: string) => titles.findIndex((x, i) => x.toLowerCase() === w || colIds[i]?.endsWith(`-${w}`) || colIds[i]?.endsWith(`::${w}`) || colIds[i]?.endsWith(`--${w}`));
         const found = want.map(hit);
         const missing = want.filter((_w, i) => (found[i] ?? -1) < 0);
@@ -801,6 +881,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
       lines.push(`${who} [not read: ${norm((e as Error)?.message ?? e).slice(0, 120)}]`);
     }
+  }
+  if (shellAt >= 0) {
+    if (shell.length) lines[shellAt] = `SHELL ${shell.join(" | ")}`;
+    else lines.splice(shellAt, 1);
   }
   // Message toasts are plain DOM, not controls.
   for (const t of Array.from(document.querySelectorAll(".sapMMessageToast"))) if (visible(t)) lines.push(`TOAST "${norm((t as HTMLElement).innerText)}"`);
@@ -1292,9 +1376,11 @@ export function ui5Control(a: ControlRequest): ControlResult {
   else {
     c = all.find((x) => x.getId() === h);
     if (!c) {
+      // "~" in a handle of the view stands for the app component's prefix (ui5Look's squeeze).
+      const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
       const hits = all.filter((x) => {
         const id: string = x.getId();
-        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`);
+        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
       });
       const vis = hits.filter(shownNow);
       c = (vis.length ? vis : hits)[0];
@@ -1378,6 +1464,18 @@ export function ui5Control(a: ControlRequest): ControlResult {
         return yid === tail || yid.endsWith(`--${tail}`) || yid.endsWith(`::${tail}`);
       });
       if (owners.length === 1 || (owners.filter(shownNow).length === 1 && shownNow(x))) return tail;
+    }
+    const squeeze = (y: string) => y.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+    const sq = squeeze(id);
+    if (sq !== id) {
+      const sqAll = all.map((y): [C, string] => [y, squeeze(String(y.getId()))]);
+      const sqParts = sq.split(/(--|::)/);
+      for (let k = sqParts.length - 1; k >= 0; k -= 2) {
+        const tail = sqParts.slice(k).join("");
+        if (!tail.includes("~")) continue;
+        const owners = sqAll.filter(([, s]) => s === tail || s.endsWith(`--${tail}`) || s.endsWith(`::${tail}`)).map(([y]) => y);
+        if (owners.length === 1 || (owners.filter(shownNow).length === 1 && shownNow(x))) return tail;
+      }
     }
     return id;
   };

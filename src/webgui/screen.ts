@@ -396,7 +396,7 @@ async function read(session: WebGuiSession, ended: boolean): Promise<ScreenRead>
   for (const w of r.windows) {
     out.push(`WINDOW ${w.id}  "${w.title}"`);
     // S/4HANA's button names carry screen-reader noise and "((Ctrl+F2))" (labels.ts); labels drawn apart from their field go into its line (field-labels.ts).
-    for (const l of mergeLabels(w.lines.map(buttonLine))) {
+    for (const l of mergeLabels(w.lines.map(buttonLine), new Set(w.named ?? []))) {
       out.push(l);
       if (l.endsWith("  html-viewer")) {
         const v = viewers.find((x) => l.startsWith(`${x.sid}  `));
