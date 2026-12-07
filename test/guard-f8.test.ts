@@ -16,6 +16,7 @@ import { assess } from "../src/sapgui/assess.js";
 import type { Control, Screen } from "../src/sapgui/facts.js";
 import { assessDiag, resolveTarget } from "../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../src/webgui/assess.js";
+import { mergeLabels } from "../src/webgui/field-labels.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const F8 = normalizeAction({ do: "key", key: 8 });
@@ -45,19 +46,26 @@ function diag(f8?: { text: string; tip: string }, selection = false, n = 8): Dia
     session: { language: "E", tcode: "ZPAY" },
     windows: [
       {
-        index: 0, modal: false, title: "Customer Line Items", program: "ZPAYRUN", dynpro: "1000", guiStatus: selection ? "%_00" : "", guiStatusProgram: selection ? "RSSYSTDB" : "", size: { rows: 17, cols: 124 }, menus: [], toolbar: keys, keys: [], tabstrips: [], tables: [], controls: [], containers: [], elements: [],
+        index: 0, modal: false, title: "Customer Line Items", program: "ZPAYRUN", dynpro: "1000", guiStatus: selection ? "%_00" : "", guiStatusProgram: selection ? "RSSYSTDB" : "", size: { rows: 17, cols: 124 }, menus: [], toolbar: keys, keys: [], keysRead: true, tabstrips: [], tables: [], controls: [], containers: [], elements: [],
       } as unknown as DiagWindow,
     ],
   } as DiagScreen;
 }
 
+/**
+ * The same screen as Web GUI's view shows it: built as the reader builds it, the select-option's label merged into
+ * its field's line by mergeLabels (src/webgui/screen.ts), so its "%_APP_%" id is gone from the view. A selection
+ * screen is screen 1000; another screen of the report is 0100.
+ */
 const WEB = (text: string | undefined, selection = false, n = 8) =>
   [
-    "TRANSACTION ZPAY  PROGRAM ZPAYRUN  SCREEN 1000  SYSTEM XYZ (100) host",
+    `TRANSACTION ZPAY  PROGRAM ZPAYRUN  SCREEN ${selection ? "1000" : "0100"}  SYSTEM XYZ (100) host`,
     'WINDOW wnd[0]  "Customer Line Items"',
-    "wnd[0]/tbar[0]/okcd  command-field",
-    ...(text !== undefined ? [`wnd[0]/tbar[1]/btn[${n}]  button  ${text}`] : []),
-    ...(selection ? [`wnd[0]/usr/txt${SELECT_OPTION}  label  Customer`] : []),
+    ...mergeLabels([
+      "wnd[0]/tbar[0]/okcd  command-field",
+      ...(text !== undefined ? [`wnd[0]/tbar[1]/btn[${n}]  button  ${text}`] : []),
+      ...(selection ? [`wnd[0]/usr/txt${SELECT_OPTION}  label  Customer`, 'wnd[0]/usr/ctxtS_KUNNR-LOW  field  = ""  (edit)', 'wnd[0]/usr/ctxtS_KUNNR-HIGH  field  = ""  (edit)', "wnd[0]/usr/btn%_S_KUNNR_%_APP_%-VALU_PUSH  button  Multiple selection"] : []),
+    ]),
   ].join("\n");
 
 /** The key (F8, or `n`) pressed, and its button pressed, as SAP GUI (scripting), DIAG and Web GUI rate them. */
@@ -123,7 +131,7 @@ describe("F8 decides only where the words say no more than Execute", () => {
       ["com", assess(com(), F8)],
       ["web", webAssess(F8, WEB(undefined), [], { language: "EN" })],
       // DIAG with no key read at all: a missing F8 proves nothing.
-      ["diag", assessDiag({ ...diag(), windows: [{ ...diag().windows[0], toolbar: [], keys: [] } as DiagWindow] }, F8)],
+      ["diag", assessDiag({ ...diag(), windows: [{ ...diag().windows[0], toolbar: [], keys: [], keysRead: false } as DiagWindow] }, F8)],
     ];
     for (const [surface, r] of none) expect([surface, r.risk, decide(off, F8, r).run]).toEqual([surface, "commit", false]);
     // On a selection screen F8 with no button is still Execute.
@@ -134,9 +142,33 @@ describe("F8 decides only where the words say no more than Execute", () => {
     ] as [string, Assessment][])
       expect([surface, r.risk]).toEqual([surface, "navigate"]);
   });
+  test("Web GUI: a selection screen of parameters only, its labels merged into their fields, still trusts F8 with no words", () => {
+    const view = [
+      "TRANSACTION ZPAY  PROGRAM ZPAYRUN  SCREEN 1000  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Customer Line Items"',
+      ...mergeLabels(["wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[1]/btn[8]  button  ", "wnd[0]/usr/txt%_P_BUKRS_%_APP_%-TEXT  label  Company Code", 'wnd[0]/usr/ctxtP_BUKRS  field  = ""  (edit)']),
+    ].join("\n");
+    // The label's id is gone from the view: only the screen (1000, with Execute's btn[8]) says it is a selection screen.
+    expect(view).not.toContain("%_APP_%");
+    for (const action of [F8, normalizeAction({ do: "press", id: "wnd[0]/tbar[1]/btn[8]" })]) expect([action.do, webAssess(action, view, [], { language: "EN" }).risk]).toEqual([action.do, "navigate"]);
+    // The same on another screen of the report: unknown, a write.
+    expect(webAssess(F8, view.replace("SCREEN 1000", "SCREEN 0100"), [], { language: "EN" }).risk).toBe("commit");
+  });
   test("DIAG: an F8 the screen's active keys do not list runs nothing", () => {
     const r = assessDiag(diag(), F8);
     expect([r.risk, r.reason]).toEqual(["navigate", "key 8: F8 is not active on this screen"]);
+  });
+  test("DIAG: a missing F8 proves nothing unless the function keys were read whole and nothing was lost since", () => {
+    const w = diag().windows[0] as DiagWindow;
+    for (const [why, screen] of [
+      // Only the toolbar read, or the key list cut short by the budget or a damaged entry (classic.ts menu()).
+      ["keys not read whole", { ...diag(), windows: [{ ...w, keysRead: false }] }],
+      ["a message lost", { ...diag(), damaged: true }],
+      ["menu entries over the budget", { ...diag(), unread: ["menu entries (2 times)"] }],
+    ] as [string, DiagScreen][]) {
+      const r = assessDiag(screen, F8);
+      expect([why, r.risk, decide(off, F8, r).run]).toEqual([why, "commit", false]);
+    }
   });
   test("a safe word on F8 still decides by itself", () => {
     for (const [surface, action, r] of ratings("Display Material", "Display Material   (F8)")) expect([surface, decide(off, action, r).run]).toEqual([surface, true]);

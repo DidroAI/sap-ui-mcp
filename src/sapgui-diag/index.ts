@@ -346,8 +346,9 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
     if (k && safeWord(lang, k.text, k.tooltip)) return { risk: "navigate", reason: named };
     // DIAG reads every key the screen's status has active: one not among them runs nothing (SAP says the function
-    // cannot be chosen). Only when the keys were read: without them, a missing key proves nothing.
-    if (!k && n === 8 && w.toolbar.length + w.keys.length > 0) return { risk: "navigate", reason: `${how}: F8 is not active on this screen` };
+    // cannot be chosen). Only when the function keys were read whole and nothing was lost since: a list cut short by
+    // the budget or a damaged entry, or a screen read after a loss, proves nothing by a missing key.
+    if (!k && n === 8 && w.keysRead && !s.damaged && !s.unread?.some((u) => u.startsWith("menu entries"))) return { risk: "navigate", reason: `${how}: F8 is not active on this screen` };
     // F8 and F2 are the program's own keys: they decide only where the words say no more than their own names, and F8
     // with no words only on a selection screen (core/safe-text.ts ownKeyDecides); "Process (F8)" is judged by its words.
     if (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(w), k?.text, k?.tooltip)) return { risk: "navigate", reason: named };

@@ -415,9 +415,15 @@ function isSelectionScreen(scene: Scene): boolean {
   return scene.dynpro === "1000" && main.controls.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]");
 }
 
-/** A generated selection screen, by its ids: the window holds a parameter's or a select-option's label (SELECTION_SCREEN_ID). */
-function selectionMarked(w: ViewWindow | undefined): boolean {
-  return !!w?.controls.some((c) => SELECTION_SCREEN_ID.test(c.id));
+/**
+ * A generated selection screen, by its ids: the window holds a parameter's or a select-option's label or button
+ * (SELECTION_SCREEN_ID), or it is the main window of screen 1000 with Execute's btn[8]. The view merges a
+ * select-option's label into its field's line (field-labels.ts mergeLabels), so the label's id is often gone.
+ */
+function selectionMarked(scene: Scene | undefined, w: ViewWindow | undefined): boolean {
+  if (!w) return false;
+  if (w.controls.some((c) => SELECTION_SCREEN_ID.test(c.id))) return true;
+  return w.number === 0 && scene?.dynpro === "1000" && w.controls.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]");
 }
 
 /**
@@ -652,7 +658,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // The key the button is bound to, by its id (btn[8]) or its shortcut: it decides only where the words do not (keyDecides).
   const byId = key !== undefined && SAFE_VKEYS.has(key) ? keyNameOf(key) : undefined;
   const systemBar = !!control && /^wnd\[\d+\]\/tbar\[0\]\//.test(control.id);
-  const selection = !!control && selectionMarked(win);
+  const selection = !!control && selectionMarked(scene, win);
   if ((byId && keyDecides(byId, text, safe, ctx, systemBar, selection)) || (sc && keyDecides(sc, text, safe, ctx, false, selection))) return NAVIGATE;
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS:
   // VA0x's schedule lines and item conditions, ME2xN's item selection), in any mode.
@@ -709,7 +715,7 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
   }
   const safe = safeText(ctx.language, entry.text);
   if (safe === true) return NAVIGATE;
-  if (key && keyDecides(key, entry.text, safe, ctx, true, !!scene && selectionMarked(scene.windows.find((w) => w.number === 0)))) return NAVIGATE;
+  if (key && keyDecides(key, entry.text, safe, ctx, true, !!scene && selectionMarked(scene, scene.windows.find((w) => w.number === 0)))) return NAVIGATE;
   // "Settings > Layout > Change...": an entry of a list's layout menu changes how the list looks (layoutMenu).
   const parents = menus.filter((m) => entry.sid.startsWith(`${m.sid}/`)).map((m) => m.text);
   if (layoutMenu(ctx.language, ...parents) && !actWord(entry.text)) return navigate(`menu entry ${quote(entry.text)} is in the layout menu`);
@@ -895,7 +901,7 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
   // F8 without a button or menu entry the view shows is Execute only on a selection screen (selectionMarked), and a
   // write there too where the report updates (updateRun). Elsewhere the program may bind anything to it unseen.
   if (name === "F8") {
-    if (!selectionMarked(windows.find((w) => w.number === top))) return commit(`${what} has no button or menu entry on this screen, so what it does is unknown`);
+    if (!selectionMarked(scene, windows.find((w) => w.number === top))) return commit(`${what} has no button or menu entry on this screen, so what it does is unknown`);
     const writes = top === 0 ? updateRun(scene, ctx) : undefined;
     if (writes) return commit(`${what}: ${writes}`);
   }

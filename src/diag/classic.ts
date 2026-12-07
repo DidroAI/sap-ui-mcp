@@ -107,6 +107,8 @@ export interface WindowState {
   menus: DiagMenuEntry[];
   toolbar: DiagKey[];
   keys: DiagKey[];
+  /** The function keys (sub-id 04) were read whole (DiagWindow.keysRead). */
+  keysRead?: boolean;
   elements: DiagElement[];
   tabstrips: DiagTabstrip[];
   tables: DiagTable[];
@@ -562,6 +564,7 @@ export class ClassicState {
       w.menus = before.menus;
       w.toolbar = before.toolbar;
       w.keys = before.keys;
+      if (before.keysRead) w.keysRead = true;
       w.guiStatus = before.guiStatus;
       w.guiStatusProgram = before.guiStatusProgram;
     }
@@ -838,7 +841,13 @@ export class ClassicState {
       return { vkey: e.vkey, key: keyName(e.vkey), text: keep(it.text), tooltip: keep(e.info.trim() || it.tooltip || ""), icon: keep(it.icon ?? ""), enabled: (e.flags & 0x02) !== 0 };
     });
     if (sid === 0x03) w.toolbar = keys;
-    else if (sid === 0x04) w.keys = keys;
+    else if (sid === 0x04) {
+      w.keys = keys;
+      // Every entry read (the entries fill the item exactly): a key not among them is not active. Cut short by the
+      // budget or a damaged entry, a missing key proves nothing.
+      if (i === v.length) w.keysRead = true;
+      else delete w.keysRead;
+    }
   }
 
   /**
