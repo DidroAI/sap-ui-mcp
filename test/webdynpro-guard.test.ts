@@ -151,6 +151,15 @@ describe("Web Dynpro guard: presses by text", () => {
     expect(a).toEqual({ risk: "commit", reason: 'button "Tracking" is not known to be safe', resolved: unknownBtn.sid });
     expect(runsOff(ovp, { do: "press", id: unknownBtn.sid })).toBe(false);
   });
+  test('"No" counts only as a whole label: "Non-Validating Action" is not known to be safe', () => {
+    // Live, S/4 FPM_TEST_OVP 2026-12-06: both pressed with writes off, because "Non" read as French "no".
+    for (const label of ["Non-Validating Action", "Apply (Non-Validating)"]) {
+      const b = btn("ztest.main:v.b_apply", label);
+      const p = pageOf(win("main", "", b));
+      expect(judge(p, { do: "press", id: b.sid })).toEqual({ risk: "commit", reason: `button "${label}" is not known to be safe` });
+      expect(runsOff(p, { do: "press", id: b.sid })).toBe(false);
+    }
+  });
   test("safe words count only in a language the word table covers", () => {
     const de = btn("ztest.main:v.b_show", "Anzeigen");
     const p = pageOf(win("main", "", de));
