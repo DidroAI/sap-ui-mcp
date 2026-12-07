@@ -36,6 +36,29 @@ change the tools or the view format.
 
 ### Changed
 
+- `SAP_WRITE=off`: the button that switches a screen between display and
+  change mode ("Switch Between Display and Change" in BP, "Display/Change",
+  "Display <-> Edit") is navigate on SAP GUI, Web GUI and DIAG when its
+  words say nothing else and no popup is open. It saves nothing: to change
+  mode SAP takes the lock, and leaving change mode with unsaved input brings
+  SAP's save popup, judged on its own (Yes is a write). On SAP GUI
+  scripting, a refused view button of a screen in change mode ("Change ..."
+  title, Save on offer) says to switch to display mode first.
+- Fiori: `sap_act` with `app` and no `do`, with a look, or beside `actions`
+  opens the app first (only in a Fiori or Web Dynpro tab; an app already on
+  screen is not opened again). `select`, `press`, `click`, `dblclick` and
+  `check` with a table's id and `row` are judged and act on that row. After
+  a key that opened SAPUI5's "Scan a Barcode" dialog, the dialog is closed
+  when that runs none of the app's code, and the answer says so.
+- Web GUI: `click` on a checkbox or dropdown names the action to use
+  (`check`, `combo`).
+- Scroll and read answers changed wording: "moved X to rows a to b of N",
+  "X is already there", "X did not move ... not row K" with the status-bar
+  message that holds the screen, "(the end)" on the last row; a read names
+  the rows it did not read and why, and "the control has no rows". SAP GUI
+  reads the position back after the roundtrip. Web GUI reads every row a
+  grid drew, also below the page's view and past 120 rows of a grid with no
+  scrollbar.
 - DIAG: the menu line ends `(every entry: sap_look with id "mbar")`.
 - Recorder and replay: in DIAG, the command field is `okcd`; a toolbar
   control is known by its shell number (`shell 102`, the container's name

@@ -96,6 +96,50 @@ describe("SAP GUI (scripting): BP's display/change switch with writes off", () =
       expect(seen.run).toBe(false);
       expect(seen.refused).toContain("switch to display mode first");
       expect(seen.refused).not.toContain("left for the user");
+      // Leaving change mode may bring SAP's save popup: its No would discard the user's own input.
+      expect(seen.refused).toContain("If SAP asks whether to save, Cancel and tell the user: do not answer No");
+    }
+  });
+  test("no switch is offered on a screen already in display mode, or one the switch would not make a display screen", () => {
+    // ME22N in display mode: the title names no mode, Save is greyed. Switching would take the lock and change nothing.
+    const me22n = (save: boolean): Screen => {
+      const title = "Standard PO 4500000061 Created by X";
+      const controls: Control[] = [
+        { id: "wnd[0]", type: "GuiMainWindow", name: "wnd[0]", text: title, tip: "", changeable: false },
+        btn("wnd[0]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)", save),
+        btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)"),
+        btn("wnd[0]/tbar[1]/btn[6]", "", "Display <-> Change   (Ctrl+F1)"),
+        btn("wnd[0]/tbar[1]/btn[9]", "Personal Setting", "Personal Setting"),
+      ];
+      return { transaction: "ME22N", program: "SAPLMEGUI", screen: "0014", language: "EN", activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title, controls }] };
+    };
+    for (const save of [false, true]) {
+      const { assessment, verdict } = rate(me22n(save), { do: "press", id: "wnd[0]/tbar[1]/btn[9]" });
+      expect(assessment.risk).toBe("commit");
+      expect(assessment.reason).not.toContain("change mode");
+      expect([save, (verdict as { refused?: string }).refused?.includes("switch to display mode")]).toEqual([save, false]);
+    }
+    // BP in display mode: the view button reads, and a function that is refused is not sent to the switch.
+    expect(rate(bp("display"), { do: "press", id: "wnd[0]/tbar[1]/btn[26]" }).verdict.run).toBe(true);
+    // A "Change" title with Save greyed (nothing to save yet): no hint either.
+    const greyed = bp("change");
+    greyed.windows[0]!.controls[1] = btn("wnd[0]/tbar[0]/btn[11]", "", "Save   (Ctrl+S)", false);
+    expect((rate(greyed, { do: "press", id: "wnd[0]/tbar[1]/btn[26]" }).verdict as { refused?: string }).refused).not.toContain("switch to display mode");
+  });
+  test("a switch-named button on a popup, or the main switch while a popup is open, stays a write", () => {
+    const s = bp("change");
+    s.windows.push({
+      id: "wnd[1]",
+      title: "Information",
+      controls: [
+        { id: "wnd[1]/usr/txtMESSTXT1", type: "GuiTextField", name: "MESSTXT1", text: "Partner is being processed", changeable: false },
+        btn("wnd[1]/usr/btnSWITCH", "", SWITCH),
+      ],
+    });
+    s.activeWindow = "wnd[1]";
+    for (const id of ["wnd[1]/usr/btnSWITCH", "wnd[0]/tbar[1]/btn[6]"]) {
+      const { assessment, verdict } = rate(s, { do: "press", id });
+      expect([id, assessment.risk, verdict.run]).toEqual([id, "commit", false]);
     }
   });
   test("a function that acts is refused in both modes, with no way around it offered", () => {
@@ -152,6 +196,23 @@ describe("Web GUI and DIAG judge the switch alike", () => {
     expect(decide(off, F6, webAssess(F6, WEB("change"), [], { language: "EN" })).run).toBe(true);
     expect(decide(off, normalizeAction({ do: "press", id: "wnd[0]/tbar[1]/btn[6]" }), webAssess(normalizeAction({ do: "press", id: "wnd[0]/tbar[1]/btn[6]" }), WEB("change"), [], { language: "EN" })).run).toBe(true);
     expect(decide(off, F6, assessDiag(diag("change"), F6)).run).toBe(true);
+  });
+  test("not on a popup, nor the main switch while a popup is open", () => {
+    // Web GUI reads most switch names as display words (safeText, before this rule); "Visualiser <-> Modifier" only
+    // this rule lets through, so it is the one that shows the gate.
+    const FR = "Visualiser <-> Modifier";
+    const main = normalizeAction({ do: "press", id: "wnd[0]/tbar[1]/btn[6]" });
+    expect(webAssess(main, WEB("change", FR), [], { language: "FR" }).risk).toBe("navigate");
+    const view = `${WEB("change", FR)}\nWINDOW wnd[1]  "Information"\nwnd[1]/usr/btnSWITCH  button  ${FR}`;
+    for (const id of ["wnd[1]/usr/btnSWITCH", "wnd[0]/tbar[1]/btn[6]"]) {
+      const a = normalizeAction({ do: "press", id });
+      const assessment = webAssess(a, view, [], { language: "FR" });
+      expect([id, assessment.risk, decide(off, a, assessment).run]).toEqual([id, "commit", false]);
+    }
+    const d = diag("change");
+    d.windows[0]!.modal = true;
+    expect(assessDiag(d, F6).risk).toBe("commit");
+    expect(decide(off, F6, assessDiag(d, F6)).run).toBe(false);
   });
   test("a label with more than the switch is refused", () => {
     for (const label of ["Change   (F6)", "Switch Between Display and Change and Save   (F6)"]) {

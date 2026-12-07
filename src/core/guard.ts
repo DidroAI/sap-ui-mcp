@@ -224,7 +224,8 @@ export function commandFieldRefusal(action: Action): string | undefined {
   if (action.do === "okcode" || !isCommandField(action.id)) return undefined;
   // The agent's own command as the example, when it typed one (FIN-01: told "/nVA03", it ran /nVA03).
   const typed = typeof action.value === "string" && !/[\r\n]/.test(action.value) ? action.value.trim().slice(0, 40) : "";
-  const own = !typed ? "/n<transaction>" : /^[A-Za-z0-9_]+$/.test(typed) ? `/n${typed}` : typed;
+  // Only a command (/n, /o, /*) or a bare transaction code: "=SAVE" or "/h" echoed would be refused again.
+  const own = /^\/[nNoO*]/.test(typed) ? typed : /^[A-Za-z0-9_]+$/.test(typed) ? `/n${typed}` : "/n<transaction>";
   return `"${action.do}" on the command field is not allowed. To run a command, use {"do":"okcode","value":${JSON.stringify(own)}}.`;
 }
 

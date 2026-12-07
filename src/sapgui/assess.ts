@@ -30,7 +30,7 @@
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actsIn, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
@@ -331,16 +331,33 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (twin && displayButton(screen, twin)) return { risk: "navigate", reason: `${named} repeats the button of a screen that only displays` };
   // A view button of a screen in change mode that has the display/change switch (BP's "Company Code"): in display mode
   // the transaction's buttons read (displayButton). The refusal says so, in place of "do not look for another way".
+  // Only where the screen is in change mode and the switch makes it a display screen: Save on offer and a title that
+  // names change ("Change Organization"). On ME22N in display mode ("Standard PO ...", Save greyed) switching would
+  // take the lock and the button would still be refused.
   const toggle = /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(b.id) && !actWord(b.text, b.tip) ? modeSwitch(screen) : undefined;
   if (toggle && toggle.id !== b.id)
-    return { ...notSafe(`${named} on a screen in change mode`), instead: `To read, switch to display mode first (button "${shown(toggle)}", ${toggle.id.replace(/^wnd\[0\]\/tbar\[1\]\//, "")}) and press it there; nothing is saved.` };
+    return {
+      ...notSafe(`${named} on a screen in change mode`),
+      instead: `To read, switch to display mode first (button "${shown(toggle)}", ${toggle.id.replace(/^wnd\[0\]\/tbar\[1\]\//, "")}) and press it there; nothing is saved. If SAP asks whether to save, Cancel and tell the user: do not answer No to input you did not type.`,
+    };
   return notSafe(named);
 }
 
-/** The display/change switch of the main window's application toolbar (core/safe-text.ts switchesMode), with no popup open. */
+/**
+ * The display/change switch of the main window's application toolbar (core/safe-text.ts switchesMode), with no popup
+ * open, on a screen in change mode: Save on offer and a title that names change (core/words.ts changeTitle).
+ */
 function modeSwitch(screen: Screen): Control | undefined {
   if (screen.activeWindow !== "wnd[0]") return undefined;
-  return screen.windows.find((w) => w.id === "wnd[0]")?.controls.find((c) => c.type === "GuiButton" && /^wnd\[0\]\/tbar\[1\]\/btn\[\d+\]$/.test(c.id) && switchesMode(c.text, c.tip));
+  const main = screen.windows.find((w) => w.id === "wnd[0]");
+  if (!main || !changeTitle(screen.language, main.title)) return undefined;
+  const saves = main.controls.some((c) => {
+    if (c.type !== "GuiButton" || c.changeable === false) return false;
+    const key = buttonKey(c.id) ?? tooltipKey(c);
+    return key !== undefined && SAVE_VKEYS.has(key);
+  });
+  if (!saves) return undefined;
+  return main.controls.find((c) => c.type === "GuiButton" && /^wnd\[0\]\/tbar\[1\]\/btn\[\d+\]$/.test(c.id) && switchesMode(c.text, c.tip));
 }
 
 function assessMenu(screen: Screen, m: Control | undefined): Assessment {

@@ -322,7 +322,15 @@ describe("set on the command field", () => {
     const fb50 = commandFieldRefusal(normalizeAction({ do: "set", id: "okcd", value: "FB50" }));
     expect(fb50).toContain('{"do":"okcode","value":"/nFB50"}');
     expect(fb50).not.toContain("VA03");
-    expect(commandFieldRefusal(normalizeAction({ do: "set", id: "okcd", value: "=SAVE" }))).toContain('{"do":"okcode","value":"=SAVE"}');
+    // (normalizeAction makes a set of "/nVA03" an okcode; a command that reaches here is echoed.)
+    expect(commandFieldRefusal({ do: "set", id: "okcd", value: "/nVA03" } as Action)).toContain('{"do":"okcode","value":"/nVA03"}');
+    expect(commandFieldRefusal({ do: "set", id: "okcd", value: "/oFB03" } as Action)).toContain('{"do":"okcode","value":"/oFB03"}');
+    // A function code is no example: with writes off "=SAVE" would be refused a second time.
+    for (const value of ["=SAVE", "=BU", "/h", "%sc"]) {
+      const r = commandFieldRefusal(normalizeAction({ do: "set", id: "okcd", value }));
+      expect([value, r?.includes(JSON.stringify(value))]).toEqual([value, false]);
+      expect(r).toContain('"/n<transaction>"');
+    }
     expect(commandFieldRefusal(normalizeAction({ do: "focus", id: "okcd" }))).toContain('"/n<transaction>"');
     // Line breaks never make a command.
     expect(normalizeAction({ do: "set", id: "okcd", value: "/nFB50\n/nex" }).do).toBe("set");
@@ -467,6 +475,16 @@ describe("ALV's totals: only ALV's own function names, not a report's button on 
     expect(guiRisk(sapList("ZSALES"), { do: "press", id: "wnd[0]/tbar[1]/btn[19]" })).toBe("navigate");
     const d = diagList("ZSALES");
     d.windows[0]!.toolbar[1] = { ...d.windows[0]!.toolbar[1]!, text: "Add Up", tooltip: "Add Up (Shift+F7)" };
+    expect(assessDiag(d, normalizeAction({ do: "key", key: 19 })).risk).toBe("commit");
+  });
+  test("ALV's own words off ALV's own programs stay a write, on every surface", () => {
+    expect(guiRisk(sapList("ZSALES", "ZPROG"), { do: "press", id: "wnd[0]/tbar[1]/btn[19]" })).toBe("commit");
+    expect(web({ do: "press", id: "wnd[0]/tbar[1]/btn[19]" }, mb51("ZSALES", "ZPROG")).risk).toBe("commit");
+    expect(assessDiag(diagList("ZSALES", "ZPROG"), normalizeAction({ do: "key", key: 19 })).risk).toBe("commit");
+  });
+  test("DIAG: ALV's totals on a modal window are not the list's", () => {
+    const d = diagList();
+    d.windows[0]!.modal = true;
     expect(assessDiag(d, normalizeAction({ do: "key", key: 19 })).risk).toBe("commit");
   });
   test("DIAG: only keys of the application toolbar count, not a function key alone", () => {

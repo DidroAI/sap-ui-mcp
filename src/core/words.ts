@@ -737,6 +737,11 @@ export function displayTitle(language: string | undefined | null, title: string 
   return DISPLAY_TITLE_RE.test(t) && !CHANGE_TITLE_RE.test(t) && !commitWord(t);
 }
 
+/** Does a window title say that the screen changes an object ("Change Organization: 17300031")? Covered languages only. */
+export function changeTitle(language: string | undefined | null, title: string | undefined): boolean {
+  return languageCovered(language) && CHANGE_TITLE_RE.test(clean(title));
+}
+
 /**
  * Transactions that open an object to display it, in every logon language: their screens are display
  * screens whatever the title says (ME23N titles a purchase order "Standard PO 4500000061 Created by ...").
