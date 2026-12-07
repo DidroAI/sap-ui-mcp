@@ -49,10 +49,10 @@ const KEY_NAME: Record<string, string> = { eingabe: "enter", entrée: "enter", i
 export function labelKey(text: string | undefined): string | undefined {
   const m = SHORTCUT.exec(clean(text));
   if (!m) return undefined;
-  const parts = m[0].replace(/[()]/g, "").trim().toLowerCase().split(/\s*\+\s*/);
+  const parts = m[0].replace(/[()\s]/g, "").toLowerCase().split("+");
   const key = parts.pop() ?? "";
   const mods = [...new Set(parts.map((p) => MODIFIER_NAME[p] ?? p))].sort((a, b) => ["ctrl", "shift", "alt"].indexOf(a) - ["ctrl", "shift", "alt"].indexOf(b));
-  const k = KEY_NAME[key] ?? key.replace(/\s+/g, "");
+  const k = KEY_NAME[key] ?? key;
   const name = /^bild/.test(k) ? (/[↑]|auf|hoch/.test(k) ? "pageup" : "pagedown") : k;
   return [...mods.map((x) => x[0]!.toUpperCase() + x.slice(1)), name.length === 1 || /^f\d/.test(name) ? name.toUpperCase() : name[0]!.toUpperCase() + name.slice(1)].join("+");
 }
