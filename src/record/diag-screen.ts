@@ -252,13 +252,14 @@ export function parseDiagView(text: string): ParsedScreen {
             // A value or a tick typed and not sent yet keeps its note in `rest`; the value is what the cell holds.
             const cell = raw.replace(/ \((?:typed|ticked), sent with the next Enter\)$/, "");
             const input = /^\[.*\]$/.test(cell);
-            const box = cell === "[x]";
+            // A tick note marks a checkbox, ticked or unticked by the user (`[ ] (ticked, ...)`).
+            const box = cell === "[x]" || raw.endsWith("(ticked, sent with the next Enter)");
             add({
               id: `${col.name}[${index}]`,
               type: box ? "checkbox" : "field",
               rest: `${raw}${input && !box ? "" : " (read-only)"}`,
               label: `${col.title || col.name}, row ${index + 1}`,
-              value: box ? "true" : input ? cell.slice(1, -1) : cell,
+              value: box ? String(cell === "[x]") : input ? cell.slice(1, -1) : cell,
               window: table.window,
             });
           }

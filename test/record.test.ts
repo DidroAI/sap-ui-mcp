@@ -120,6 +120,11 @@ describe("the views' newer notes, each read as what it is", () => {
     expect(p.controls.map((c) => c.type)).toEqual(["button", "field", "dropdown", "tab", "icon", "table", "field", "abap-editor"]);
   });
 
+  test("scripting: a bare name means the field, not the icon beside it", () => {
+    const p = parseScreen([head, 'wnd[0]/usr/lblICON_STATUS  label  icon "Released"', 'wnd[0]/usr/txtICON_STATUS  field  Status = "R"  (read-only)'].join("\n"));
+    expect(locate(p, "ICON_STATUS")?.control.type).toBe("field");
+  });
+
   test("Web GUI: columns on screen, a tab's notes, a dropdown's entries, a text editor's lines, the cursor", () => {
     const p = parseScreen(
       [

@@ -1383,7 +1383,7 @@ function renderHtml(methods: readonly AuditMethod[]): string {
           '<td><span class="mono">' + esc(r.id) + '</span> <span class="muted">' + esc(r.title) + '</span></td>' +
           '<td class="mono">' + esc(item.actionLabel) + '</td>' +
           '<td><span class="badge ' + (item.risk === "commit" ? "sev-high" : "sev-low") + '">' + esc(item.risk) + '</span></td>' +
-          '<td><span class="badge ' + (item.allowedUnderWriteOff ? "status-ok" : "sev-high") + '">' + (item.allowedUnderWriteOff ? "ALLOW" : "BLOCK") + '</span></td>' +
+          '<td><span class="badge ' + (item.allowedUnderWriteOff ? "status-ok" : "sev-high") + '">' + (item.allowedUnderWriteOff ? "ALLOW" : "BLOCK") + '</span>' + (item.heuristic ? ' <span class="badge sev-low" title="Rated by label rules of the audit, not by the assess of the surface">heuristic, not the product guard</span>' : '') + '</td>' +
           '<td>' + esc(item.reason) + '</td>' +
         '</tr>'
       )).join("");
@@ -1653,7 +1653,7 @@ function renderHtml(methods: readonly AuditMethod[]): string {
           '<tr>' +
             '<td class="mono">' + esc(item.actionLabel) + '<br><span class="dim">' + esc(JSON.stringify(item.action)) + '</span></td>' +
             '<td><span class="badge ' + (item.risk === "commit" ? "sev-high" : "sev-low") + '">' + esc(item.risk) + '</span></td>' +
-            '<td><span class="badge ' + (item.allowedUnderWriteOff ? "status-ok" : "sev-high") + '">' + (item.allowedUnderWriteOff ? "ALLOW" : "BLOCK") + '</span></td>' +
+            '<td><span class="badge ' + (item.allowedUnderWriteOff ? "status-ok" : "sev-high") + '">' + (item.allowedUnderWriteOff ? "ALLOW" : "BLOCK") + '</span>' + (item.heuristic ? ' <span class="badge sev-low" title="Rated by label rules of the audit, not by the assess of the surface">heuristic, not the product guard</span>' : '') + '</td>' +
             '<td>' + esc(item.reason) + '</td>' +
           '</tr>'
         )).join("");
@@ -1662,6 +1662,7 @@ function renderHtml(methods: readonly AuditMethod[]): string {
             '<span class="meta-pill">Checked: <strong>' + ga.totalChecked + '</strong></span>' +
             '<span class="badge status-ok">Allowed: ' + ga.allowedUnderWriteOff + '</span>' +
             '<span class="badge sev-high">Blocked (SAP_WRITE=off): ' + ga.blockedUnderWriteOff + '</span>' +
+            (ga.heuristic ? '<span class="badge sev-low">Heuristic, not the product guard: ' + ga.heuristic + '</span>' : '') +
           '</div>' +
           '<table><thead><tr><th>Action</th><th>Risk</th><th>Verdict</th><th>Reason</th></tr></thead><tbody>' +
             (rowsHtml || '<tr><td colspan="4" class="empty-box">No guard actions found in view.</td></tr>') +

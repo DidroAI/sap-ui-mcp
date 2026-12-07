@@ -17,7 +17,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { normalizeAction } from "../../../src/core/action.js";
 import type { Driver } from "../../../src/core/types.js";
 import { DiagDecoder } from "../../../src/diag/decoder.js";
 import { sapguiSurface } from "../../../src/sapgui/index.js";
@@ -27,6 +26,7 @@ import { sapguiDiagSurface } from "../../../src/sapgui-diag/index.js";
 import { diagPort } from "../../../src/sapgui-diag/port.js";
 import { routerAddress, RouterLink } from "../../../src/sapgui-diag/shared.js";
 import { assertSafeAction, CLASSIC_CORPUS } from "./corpus.js";
+import { guardedAct } from "./guarded.js";
 import { parseRawComOutput, sanitizeDiagScreen, SAPGUI_RAW_COM_PS } from "./raw-extractors.js";
 import { captureIsReusable, classicReadiness, dismissFirstUsePopups, popupValuesFromEnv } from "./screen-state.js";
 import type { AuditAction, AuditMethod, CaptureReadiness, ClassicScreenSpec, ScreenRecord } from "./types.js";
@@ -96,7 +96,7 @@ function runRawComDump(psScriptPath: string, rawSessionId: string): Promise<{ js
 function pickDismissAction(view: string): AuditAction {
   const popupBlock = view.split(/^WINDOW wnd\[[1-9]/m).slice(1).join("\n");
   const text = popupBlock || view;
-  const asksSave = /do you want to save|save.*first|save.*changes|save data/i.test(text);
+  const asksSave = /do you want to (?:save|post)|\bpost\b|save.*first|save.*changes|save data/i.test(text);
   const asksCancelOrLose = /cancel editing|data will be lost|exit without saving|unsaved data|leave.*without/i.test(text);
 
   const btns: { id: string; label: string }[] = [];
@@ -126,14 +126,14 @@ async function resetSapguiToEasyAccess(driver: Driver): Promise<void> {
     if (/^WINDOW wnd\[[1-9]/m.test(view)) {
       const dismiss = pickDismissAction(view);
       assertSafeAction(dismiss);
-      await withTimeout(driver.act(normalizeAction(dismiss)), 12_000, "dismiss popup").catch(() => "");
+      await withTimeout(guardedAct(driver, dismiss), 12_000, "dismiss popup").catch(() => "");
       await sleep(300);
       continue;
     }
     if (/^TRANSACTION\s+(?:SESSION_MANAGER|SMEN)\b/m.test(view) || /^WINDOW wnd\[0\]\s+"SAP Easy Access/m.test(view)) {
       return;
     }
-    await withTimeout(driver.act(normalizeAction({ do: "okcode", value: "/n" })), 15_000, "okcode /n").catch(() => "");
+    await withTimeout(guardedAct(driver, { do: "okcode", value: "/n" }), 15_000, "okcode /n").catch(() => "");
     await sleep(400);
   }
 }
@@ -387,7 +387,7 @@ async function main() {
         for (const step of spec.steps) {
           assertSafeAction(step, { cancelsAfter: spec.cancelsAfter === true });
           try {
-            await withTimeout(scriptDriver.act(normalizeAction(step)), 25_000, `${spec.id} ${JSON.stringify(step)}`);
+            await withTimeout(guardedAct(scriptDriver, step), 25_000, `${spec.id} ${JSON.stringify(step)}`);
           } catch (e) {
             stepWarnings.push(`${JSON.stringify(step)} -> ${(e as Error).message.split("\n")[0]}`);
           }
@@ -397,7 +397,7 @@ async function main() {
         if (!spec.popupExpected) {
           const cleared = await dismissFirstUsePopups(scriptDriver, popupValues, {
             look: () => withTimeout(scriptDriver.look({ compact: true }), 15_000, `${spec.id} popup look`),
-            act: (a) => withTimeout(scriptDriver.act(normalizeAction(a)), 15_000, `${spec.id} popup ${JSON.stringify(a)}`),
+            act: (a) => withTimeout(guardedAct(scriptDriver, a), 15_000, `${spec.id} popup ${JSON.stringify(a)}`),
           });
           dismissed = cleared.dismissed;
           stepWarnings.push(...cleared.warnings);
@@ -540,7 +540,7 @@ async function main() {
       if (spec.cleanup?.length) {
         for (const step of spec.cleanup) {
           assertSafeAction(step, { cancelsAfter: true });
-          await withTimeout(scriptDriver.act(normalizeAction(step)), 12_000, `${spec.id} cleanup`).catch(() => "");
+          await withTimeout(guardedAct(scriptDriver, step), 12_000, `${spec.id} cleanup`).catch(() => "");
           await sleep(250);
         }
       }

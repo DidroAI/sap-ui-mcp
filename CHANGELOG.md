@@ -8,6 +8,16 @@ change the tools or the view format.
 
 ### Changed
 
+- DIAG: the menu line ends `(every entry: sap_look with id "mbar")`.
+- Recorder and replay: in DIAG, the command field is `okcd`; a toolbar
+  control is known by its shell number (`shell 102`, the container's name
+  is its label); an HTML control is `html-viewer`; a control with no place
+  on the screen (a value help's hit list) is read, and a popup holding one
+  stops the replay instead of pressing Enter; tab, tree node and table cell
+  notes (`(selected)`, `(typed, sent with the next Enter)`, `(ticked, ...)`)
+  are not part of the value. In SAP GUI, an icon is an `icon`, not a label.
+  A recording that names a toolbar by its container, or an `html` target,
+  may need to be recorded again.
 - `SAP_WRITE=off`, F8: F8 counts as Execute only where its button says
   Execute (or nothing, or Execute and the report it runs), F8's name in
   SAP's own tools (SE16N "Online", SM12 "List", SE37 "Test/Execute", SE51

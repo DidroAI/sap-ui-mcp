@@ -13,9 +13,9 @@
  * value typed into the popup's own field. "Save as User Parameters" is never
  * pressed.
  */
-import { normalizeAction } from "../../../src/core/action.js";
 import type { Driver } from "../../../src/core/types.js";
 import { assertSafeAction } from "./corpus.js";
+import { guardedAct } from "./guarded.js";
 import type { AuditAction, AuditMethod, ClassicScreenSpec, ScreenRecord } from "./types.js";
 
 export interface Popup {
@@ -173,7 +173,7 @@ export async function dismissFirstUsePopups(
 ): Promise<{ dismissed: string[]; view: string; warnings: string[] }> {
   const dismissed: string[] = [];
   const warnings: string[] = [];
-  const act = opts.act ?? ((a: AuditAction) => driver.act(normalizeAction(a)));
+  const act = opts.act ?? ((a: AuditAction) => guardedAct(driver, a));
   let view = await opts.look().catch(() => "");
   for (let round = 0; round < (opts.max ?? 4); round++) {
     const popup = topPopup(view);

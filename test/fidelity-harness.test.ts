@@ -2,7 +2,7 @@
 // were miscalibrated on the first run, the first-use popup handling, and the
 // rule that decides whether --skip-existing may keep an earlier capture.
 import { describe, expect, test } from "bun:test";
-import { detectEmptyShell, detectRawOrphanText } from "./dev/fidelity/analyze.js";
+import { auditViewGuard, detectEmptyShell, detectRawOrphanText } from "./dev/fidelity/analyze.js";
 import { assertSafeAction, CLASSIC_CORPUS, FIORI_CORPUS, S4_WEBGUI_CORPUS } from "./dev/fidelity/corpus.js";
 import {
   captureIsReusable,
@@ -12,6 +12,8 @@ import {
   type PopupValues,
 } from "./dev/fidelity/screen-state.js";
 import type { ScreenRecord } from "./dev/fidelity/types.js";
+import { AUDIT_POLICY, guardedAct } from "./dev/fidelity/guarded.js";
+import type { Assessment, Driver } from "../src/core/types.js";
 
 const VALUES: PopupValues = { controllingArea: "1000", companyCode: "1000" };
 
@@ -171,4 +173,35 @@ describe("EMPTY_SHELL", () => {
     expect(detectEmptyShell("", empty, undefined, "sapgui")).toContain("no text");
     expect(detectEmptyShell("", filled, undefined, "sapgui")).toBeUndefined();
   });
+});
+
+describe("the runners act through the product guard", () => {
+  const fake = (assessment: Assessment) => {
+    const acts: unknown[] = [];
+    const driver = { assess: async () => assessment, act: async (a: unknown) => (acts.push(a), "done") } as unknown as Driver;
+    return { driver, acts };
+  };
+
+  test("an action the surface rates commit is refused with writes off, and nothing is sent", async () => {
+    const { driver, acts } = fake({ risk: "commit", reason: '"Post" {BU} is a commit function code' });
+    await expect(guardedAct(driver, { do: "okcode", value: "=BU" })).rejects.toThrow("may write to SAP");
+    expect(acts).toEqual([]);
+  });
+
+  test("whatever SAP_WRITE says, the audit policy is writes off", () => {
+    expect(AUDIT_POLICY.write).toBe("off");
+  });
+
+  test("a navigation runs, on the control the guard judged", async () => {
+    const { driver, acts } = fake({ risk: "navigate", reason: "Back", resolved: "wnd[0]/tbar[0]/btn[3]" });
+    expect(await guardedAct(driver, { do: "press", id: "btn[3]" })).toBe("done");
+    expect(acts).toEqual([{ do: "press", id: "wnd[0]/tbar[0]/btn[3]" }]);
+  });
+});
+
+test("the guard audit marks the rows its own label rules rated: heuristic, not the product guard", () => {
+  const diag = auditViewGuard("diag", 'TRANSACTION ZA03  PROGRAM SAPMZA03  SCREEN 100\nWINDOW 0  "Display Order"  area 20x100\nkeys: Back (F3) | Post (Ctrl+S)');
+  expect(diag.sample.length).toBeGreaterThan(0);
+  expect(diag.sample.every((e) => e.heuristic)).toBe(true);
+  expect(diag.heuristic).toBe(diag.totalChecked);
 });

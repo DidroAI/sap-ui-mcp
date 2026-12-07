@@ -260,6 +260,16 @@ describe("the DIAG view as the recorder reads it", () => {
       const c = (id: string) => locate(p, id)?.control;
       expect([c("value-help")?.type, c("value-help")?.window, c("value-help[1].BEZEI")?.value]).toEqual(["grid", "wnd[1]", "Returns"]);
       expect(c("GRID1[1]")).toBeUndefined();
+      // A popup that holds a control is not one Enter answers: the replay stops there.
+      expect(detour(p)?.kind).toBe("stop");
+    });
+
+    test("a popup with a Continue key and only a value help's hit list or an HTML control stops the replay", () => {
+      const popup = 'WINDOW 1 popup  "Order Type (2 Entries)"  SAPLSDH4 0100  area 6x30';
+      const hits = parse(main, popup, "toolbar: Continue (Enter)", "grid value-help (shell 12)  2 rows, 2 columns: AUART=SaTy | BEZEI=Description", "  row 0: OR | Standard Order");
+      expect(detour(hits)?.kind).toBe("stop");
+      const html = parse(main, 'WINDOW 1 popup  "Help"  SAPLSPO1 0100  area 6x50', "toolbar: Continue (Enter)", 'r1  html HELP (shell 104)  "Read this"');
+      expect(detour(html)?.kind).toBe("stop");
     });
 
     test("a table head's edge titles and its count of empty columns are not columns; a typed cell keeps its value", () => {
@@ -273,6 +283,23 @@ describe("the DIAG view as the recorder reads it", () => {
       expect([c("ACGL_ITEM-HKONT[0]")?.value, c("ACGL_ITEM-HKONT[0]")?.rest]).toEqual(["400000", "[400000] (typed, sent with the next Enter)"]);
       expect(p.controls.filter((x) => x.id.endsWith("[1]")).map((x) => x.id)).toEqual(["ACGL_ITEM-HKONT[1]", "ACGL_ITEM-WRBTR[1]"]);
       expect(locate(p, "TABLE")?.control.rest).toBe('"0 Items"  12 rows (1 with data on show), 6 columns: G/L acct ACGL_ITEM-HKONT | Amount ACGL_ITEM-WRBTR | right of the edge, open: Order, Fund | (1 more, empty and read-only in the rows on show); columns: G/L acct | Amount');
+    });
+
+    test("a head that ends with its count of empty columns: only the real columns; a tick note makes a checkbox", () => {
+      const p = parse(
+        main,
+        'r11  table T "Items"  3 rows (2 with data on show), 4 columns: Item ZT-ITEM | Ok ZT-OK | (2 more, empty and read-only in the rows on show)',
+        "  row 0 r12: Item=[10]; Ok=[ ] (ticked, sent with the next Enter)",
+        "  row 1 r13: Item=[20]; Ok=[x] (ticked, sent with the next Enter)",
+        "  (1 empty row below, from r14, open for input)",
+      );
+      expect(p.controls.filter((x) => x.id.endsWith("[0]")).map((x) => x.id)).toEqual(["ZT-ITEM[0]", "ZT-OK[0]"]);
+      expect(p.controls.filter((x) => x.id.endsWith("[2]")).map((x) => x.id)).toEqual(["ZT-ITEM[2]", "ZT-OK[2]"]);
+      expect(locate(p, "T")?.control.rest).toEndWith("; columns: Item | Ok");
+      const c = (id: string) => locate(p, id)?.control;
+      expect([c("ZT-OK[0]")?.type, c("ZT-OK[0]")?.value]).toEqual(["checkbox", "false"]);
+      expect([c("ZT-OK[1]")?.type, c("ZT-OK[1]")?.value]).toEqual(["checkbox", "true"]);
+      expect([c("ZT-ITEM[0]")?.type, c("ZT-ITEM[0]")?.value]).toEqual(["field", "10"]);
     });
 
     test("the same, from the view itself: the legend and the command field", () => {

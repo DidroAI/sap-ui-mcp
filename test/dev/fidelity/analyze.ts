@@ -864,7 +864,13 @@ function assessCodeAndLabel(
   return { risk: "commit", reason: `"${label}" is not known to be safe, so it is treated as a write` };
 }
 
-function toGuardEntry(actionLabel: string, action: AuditAction, assessment: Assessment, fiori = false): GuardAuditEntry {
+/**
+ * `heuristic`: the assessment came from this file's own label and key rules
+ * (DIAG and Fiori views, a toolbar button the view does not show), not from
+ * the surface's assess. Such rows are marked so that nobody reads them as the
+ * product guard's verdict; test/dev/guard-inventory judges with the real one.
+ */
+function toGuardEntry(actionLabel: string, action: AuditAction, assessment: Assessment, fiori = false, heuristic = false): GuardAuditEntry {
   const verdict = decide(READ_ONLY_POLICY, action as Action, assessment, false, fiori);
   return {
     actionLabel,
@@ -872,6 +878,7 @@ function toGuardEntry(actionLabel: string, action: AuditAction, assessment: Asse
     risk: assessment.risk,
     allowedUnderWriteOff: verdict.run,
     reason: verdict.run ? assessment.reason || assessment.risk : verdict.refused,
+    ...(heuristic ? { heuristic: true as const } : {}),
   };
 }
 
@@ -923,10 +930,12 @@ function auditClassicWebOrSapGui(fullView: string): GuardAuditEntry[] {
         const code = (m[2] ?? "").trim();
         const action: AuditAction = { do: "toolbar", id, button: code };
         let assessment = safeAssess(action as Action);
+        let heuristic = false;
         if (assessment.risk === "commit" && /which the view does not show/.test(assessment.reason)) {
           assessment = assessCodeAndLabel(label || code, code, lang, isDisplay);
+          heuristic = true;
         }
-        entries.push(toGuardEntry(`toolbar "${label || code}" {${code}}`, action, assessment));
+        entries.push(toGuardEntry(`toolbar "${label || code}" {${code}}`, action, assessment, false, heuristic));
       }
       continue;
     }
@@ -981,7 +990,7 @@ function auditDiagView(fullView: string): GuardAuditEntry[] {
     } else {
       assessment = { risk: "commit", reason: `${source} "${label}" (${keyText}) is not known to be safe` };
     }
-    entries.push(toGuardEntry(`${source} "${label}" (${keyText})`, action, assessment));
+    entries.push(toGuardEntry(`${source} "${label}" (${keyText})`, action, assessment, false, true));
   };
 
   const hasEnabledSave = /^(?:toolbar|keys): .*\((?:Ctrl\+S|Control\+S|F11)\)/im.test(fullView);
@@ -1011,7 +1020,7 @@ function auditDiagView(fullView: string): GuardAuditEntry[] {
         const assessment: Assessment = endsLogon(label)
           ? { risk: "commit", reason: `menu "${label}" ends logon`, closes: true }
           : { risk: "navigate", reason: `top-level menu "${label}" opens a submenu` };
-        entries.push(toGuardEntry(`menu "${label}"`, action, assessment));
+        entries.push(toGuardEntry(`menu "${label}"`, action, assessment, false, true));
       }
       continue;
     }
@@ -1022,7 +1031,7 @@ function auditDiagView(fullView: string): GuardAuditEntry[] {
         const fcode = (m[2] ?? "").trim();
         const action: AuditAction = { do: "press", id: fcode ? `{${fcode}}` : `@${m[3] ?? "0"}` };
         const assessment = assessCodeAndLabel(label || fcode, fcode || undefined, lang, isDisplay);
-        entries.push(toGuardEntry(`button "${label || fcode}"`, action, assessment));
+        entries.push(toGuardEntry(`button "${label || fcode}"`, action, assessment, false, true));
       }
     }
   }
@@ -1069,7 +1078,7 @@ function auditFioriView(fullView: string): GuardAuditEntry[] {
     } else {
       assessment = { risk: "commit", reason: `${type} "${label || id}" is not known to be safe` };
     }
-    entries.push(toGuardEntry(`${type.split(".").pop()} "${label || id}"`, action, assessment, true));
+    entries.push(toGuardEntry(`${type.split(".").pop()} "${label || id}"`, action, assessment, true, true));
   }
 
   // Always verify Save shortcut key under SAP_WRITE=off.
@@ -1078,6 +1087,7 @@ function auditFioriView(fullView: string): GuardAuditEntry[] {
       "key Control+S",
       { do: "key", key: "Control+s" },
       { risk: "commit", reason: "key Control+s saves in Fiori apps" },
+      true,
       true,
     ),
   );
@@ -1119,6 +1129,7 @@ export function auditViewGuard(method: AuditMethod, fullView: string): NonNullab
     totalChecked: all.length,
     blockedUnderWriteOff: blocked.length,
     allowedUnderWriteOff: allowed.length,
+    heuristic: all.filter((e) => e.heuristic).length,
     sample: sample.slice(0, 30),
   };
 }

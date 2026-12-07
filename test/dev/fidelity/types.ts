@@ -81,6 +81,8 @@ export interface GuardAuditEntry {
   risk: "read" | "navigate" | "commit";
   allowedUnderWriteOff: boolean;
   reason: string;
+  /** Rated by this file's own label and key rules, not by the surface's assess: a heuristic, not the product guard. */
+  heuristic?: true;
 }
 
 export interface CaptureMetrics {
@@ -143,6 +145,8 @@ export interface ScreenRecord {
     totalChecked: number;
     blockedUnderWriteOff: number;
     allowedUnderWriteOff: number;
+    /** Entries rated by a heuristic, not by the product guard (see GuardAuditEntry.heuristic). */
+    heuristic?: number;
     sample: GuardAuditEntry[];
   };
   /** Absent on captures made before readiness was recorded; `--skip-existing` retakes those. */

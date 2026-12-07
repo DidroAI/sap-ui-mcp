@@ -17,11 +17,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { normalizeAction } from "../../../src/core/action.js";
 import type { Driver, SessionInfo } from "../../../src/core/types.js";
 import { fioriSurface } from "../../../src/fiori/index.js";
 import { webguiSurface } from "../../../src/webgui/index.js";
 import { assertSafeAction, CLASSIC_CORPUS, FIORI_CORPUS, S4_WEBGUI_CORPUS } from "./corpus.js";
+import { guardedAct } from "./guarded.js";
 import { extractFioriRaw, extractWebguiRaw, findWebguiFrame } from "./raw-extractors.js";
 import { captureIsReusable, classicReadiness, dismissFirstUsePopups, popupValuesFromEnv } from "./screen-state.js";
 import type { AuditAction, AuditMethod, CaptureReadiness, ClassicScreenSpec, FioriScreenSpec, ScreenRecord } from "./types.js";
@@ -76,7 +76,7 @@ function findMatchingPage(browser: Browser, method: "webgui" | "fiori"): Page {
 function pickDismissAction(view: string): AuditAction {
   const popupBlock = view.split(/^WINDOW wnd\[[1-9]/m).slice(1).join("\n");
   const text = popupBlock || view;
-  const asksSave = /do you want to save|save.*first|save.*changes|save data/i.test(text);
+  const asksSave = /do you want to (?:save|post)|\bpost\b|save.*first|save.*changes|save data/i.test(text);
   const asksCancelOrLose = /cancel editing|data will be lost|exit without saving|unsaved data|leave.*without/i.test(text);
 
   // Extract popup buttons like: SPOP-OPTION2  button  "No"
@@ -108,14 +108,14 @@ async function resetWebguiToEasyAccess(driver: Driver): Promise<void> {
     if (/^WINDOW wnd\[[1-9]/m.test(view)) {
       const dismiss = pickDismissAction(view);
       assertSafeAction(dismiss);
-      await withTimeout(driver.act(normalizeAction(dismiss)), 12_000, "dismiss popup").catch(() => "");
+      await withTimeout(guardedAct(driver, dismiss), 12_000, "dismiss popup").catch(() => "");
       await sleep(300);
       continue;
     }
     if (/^TRANSACTION\s+(?:SESSION_MANAGER|SMEN)\b/m.test(view) || /^WINDOW wnd\[0\]\s+"SAP Easy Access/m.test(view)) {
       return;
     }
-    await withTimeout(driver.act(normalizeAction({ do: "okcode", value: "/n" })), 15_000, "okcode /n").catch(() => "");
+    await withTimeout(guardedAct(driver, { do: "okcode", value: "/n" }), 15_000, "okcode /n").catch(() => "");
     await sleep(400);
   }
 }
@@ -390,7 +390,7 @@ async function runWebgui(outDir: string, specs: ClassicScreenSpec[], systemLabel
         for (const step of spec.steps) {
           assertSafeAction(step, { cancelsAfter: spec.cancelsAfter === true });
           try {
-            await withTimeout(driver.act(normalizeAction(step)), 25_000, `${spec.id} ${JSON.stringify(step)}`);
+            await withTimeout(guardedAct(driver, step), 25_000, `${spec.id} ${JSON.stringify(step)}`);
           } catch (e) {
             stepWarnings.push(`${JSON.stringify(step)} -> ${(e as Error).message.split("\n")[0]}`);
           }
@@ -399,7 +399,7 @@ async function runWebgui(outDir: string, specs: ClassicScreenSpec[], systemLabel
         if (!spec.popupExpected) {
           const cleared = await dismissFirstUsePopups(driver, popupValues, {
             look: () => withTimeout(driver.look({ compact: true }), 15_000, `${spec.id} popup look`),
-            act: (a) => withTimeout(driver.act(normalizeAction(a)), 15_000, `${spec.id} popup ${JSON.stringify(a)}`),
+            act: (a) => withTimeout(guardedAct(driver, a), 15_000, `${spec.id} popup ${JSON.stringify(a)}`),
           });
           dismissed = cleared.dismissed;
           stepWarnings.push(...cleared.warnings);
@@ -453,7 +453,7 @@ async function runWebgui(outDir: string, specs: ClassicScreenSpec[], systemLabel
       if (spec.cleanup?.length) {
         for (const step of spec.cleanup) {
           assertSafeAction(step, { cancelsAfter: true });
-          await withTimeout(driver.act(normalizeAction(step)), 12_000, `${spec.id} cleanup`).catch(() => "");
+          await withTimeout(guardedAct(driver, step), 12_000, `${spec.id} cleanup`).catch(() => "");
           await sleep(250);
         }
       }
@@ -552,7 +552,7 @@ async function runFiori(outDir: string, specs: FioriScreenSpec[], systemLabel: s
           for (const step of spec.steps) {
             assertSafeAction(step, { cancelsAfter: !!spec.cleanup?.length });
             try {
-              await withTimeout(driver.act(normalizeAction(step)), 25_000, `${spec.id} ${JSON.stringify(step)}`);
+              await withTimeout(guardedAct(driver, step), 25_000, `${spec.id} ${JSON.stringify(step)}`);
             } catch (e) {
               stepWarnings.push(`${JSON.stringify(step)} -> ${(e as Error).message.split("\n")[0]}`);
             }
@@ -610,7 +610,7 @@ async function runFiori(outDir: string, specs: FioriScreenSpec[], systemLabel: s
       if (spec.cleanup?.length) {
         for (const step of spec.cleanup) {
           assertSafeAction(step, { cancelsAfter: true });
-          await withTimeout(driver.act(normalizeAction(step)), 12_000, `${spec.id} cleanup`).catch(() => "");
+          await withTimeout(guardedAct(driver, step), 12_000, `${spec.id} cleanup`).catch(() => "");
           await sleep(400);
         }
       }

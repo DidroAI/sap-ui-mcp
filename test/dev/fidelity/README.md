@@ -17,12 +17,15 @@ yourself before a run.
 | `corpus.ts` | The screens: 130 ECC classic, 20 S/4 Web GUI, 65 Fiori apps. Each step passes `assertSafeAction` (no save, post, delete, activate or log-off). |
 | `capture.ts` | Web GUI and Fiori runner (Playwright over CDP). |
 | `capture-win.ts` | SAP GUI Scripting and DIAG runner, both on the same SAP GUI window (Windows). |
+| `guarded.ts` | Runs each action as `sap_act` does: assess, `decide` with writes off, act. |
 | `screen-state.ts` | First-use popups, readiness (is this the target?), the `--skip-existing` rule. |
 | `raw-extractors.ts` | Raw dumps: Web GUI DOM, UI5 registry, SAP GUI COM tree, DIAG decoder output. Passwords are masked. |
-| `analyze.ts` | Token counts, anomaly detectors, guard audit, `manifest.json`. |
+| `analyze.ts` | Token counts, anomaly detectors, guard audit, `manifest.json`. Rows marked `heuristic` (DIAG, Fiori, a toolbar button the view does not show) are rated by the audit's own label rules, not by the product guard; `../guard-inventory` judges with the real `assess` and `decide`. |
 | `report.ts`, `bundle-standalone.ts` | HTML report; the same as one self-contained file. |
 
-Every runner sets `SAP_WRITE=off`.
+Every step, popup answer and cleanup passes `assertSafeAction`, then the
+product guard under `SAP_WRITE=off` (`guarded.ts`: assess on the surface,
+`decide`, act on the control judged). A step the guard refuses is not sent.
 
 ## Running
 
