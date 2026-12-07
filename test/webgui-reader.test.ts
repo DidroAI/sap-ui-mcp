@@ -266,6 +266,19 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     expect(await page.evaluate(() => (window as unknown as { pressed: number }).pressed)).toBe(1);
   });
 
+  test('"click" on a tab selects it: the same answer and page as "select"', async () => {
+    const f = page.mainFrame();
+    const tabs = () => page.evaluate(() => Array.from(document.querySelectorAll("span[lsdata*='GuiTab']")).map((t) => t.getAttribute("aria-selected")));
+    const before = await tabs();
+    const selected = await webguiActInFrame(f, { do: "select", id: "tabpT\\02" });
+    const after = await tabs();
+    await page.evaluate((b) => {
+      Array.from(document.querySelectorAll("span[lsdata*='GuiTab']")).forEach((t, i) => (b[i] === null ? t.removeAttribute("aria-selected") : t.setAttribute("aria-selected", b[i] as string)));
+    }, before);
+    expect(await webguiActInFrame(f, { do: "click", id: "tabpT\\02" })).toBe(selected);
+    expect(await tabs()).toEqual(after);
+  });
+
   test("Enter and Space are assessed against the control that has the focus", async () => {
     const f = page.mainFrame();
     await page.locator("#B1").focus(); // "Delete item"

@@ -172,6 +172,16 @@ describe.skipIf(!exe)("Web GUI reader: control states as Web GUI draws them, in 
     expect(full).toContain("wnd[0]/usr/radSBBST  radio  [x] Special stock");
   });
 
+  test('"click" on a radio button selects it: the same answer and page as "select"', async () => {
+    const state = () => page.evaluate(() => [document.getElementById("R1")?.className, document.getElementById("R2")?.className]);
+    const selected = await act({ do: "select", id: "radLGBST" });
+    const after = await state();
+    await page.setContent(PAGE);
+    expect(await act({ do: "click", id: "radLGBST" })).toBe(selected);
+    expect(await state()).toEqual(after);
+    await page.setContent(PAGE);
+  });
+
   test("check: refused on a greyed box, says so when nothing changes, and when SAP puts the box back", async () => {
     expect(await fullView()).toContain("wnd[0]/usr/chkMARA-KZEFF  checkbox  [ ] Assign values  (read-only)");
     expect(await refusal(act({ do: "check", id: "chkMARA-KZEFF", value: true }))).toContain("greyed out (read-only)");
