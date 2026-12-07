@@ -1,7 +1,7 @@
 /**
  * SAP GUI sends the cells of a table control typed into with its request (item 09/09: per cell its line on
- * show, its column, both 1-based, and its text). In FB50's captured requests the D/C cell went out blank
- * right after a choice in it (2026-11-25): the choice had not reached the cell. The decoder reads these
+ * show, its column, both 1-based, and its text). In FB50 the D/C cell went out blank right after a
+ * choice in it: the choice had not reached the cell. Synthetic requests (./build.ts). The decoder reads these
  * cells: the table holds what SAP GUI sent, and the driver can tell "SAP GUI did not have it" from "SAP
  * did not take it".
  */
