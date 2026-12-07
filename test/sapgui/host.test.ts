@@ -32,6 +32,20 @@ describe("sapgui host process", () => {
     host.close();
   });
 
+  test("abort gives up the call in flight with its error, and the next one gets a new host", async () => {
+    const host = new PsHost(process.env, launch);
+    const first = await host.request<Pong>("ping");
+    const stuck = host.request("stuck");
+    const queued = host.request<Pong>("ping");
+    await new Promise((r) => setTimeout(r, 50));
+    host.abort(new Error("stopped at a breakpoint"));
+    await expect(stuck).rejects.toThrow("stopped at a breakpoint");
+    expect((await queued).pid).not.toBe(first.pid);
+    host.abort(new Error("nothing in flight"));
+    expect((await host.request<Pong>("ping")).echo).toBeNull();
+    host.close();
+  });
+
   test("a call that never answers times out, and the next one works", async () => {
     const host = new PsHost(process.env, launch);
     await expect(host.request("hang", {}, 300)).rejects.toThrow("did not answer");

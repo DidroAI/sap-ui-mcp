@@ -565,6 +565,18 @@ change the tools or the view format.
 - Web GUI: rows of a table control below the bottom of the page are read:
   the page is moved to show them. A cell a look showed with the page moved
   is judged as that cell, not as unknown.
+- SAP GUI scripting: a session stopped in the ABAP Debugger no longer
+  stops the server. SAP GUI answers no scripting call about such a session,
+  and every tool waited on it: `sap_sessions` said "No SAP session found"
+  after a minute, and the action that hit the breakpoint waited 180 s and
+  then called it a long-running report. Sessions are now read with a time
+  limit. The action that stops at a breakpoint returns in a few seconds and
+  says where it stopped (program, screen, line); `sap_sessions` lists the
+  debugger and the stopped session; a look or action on the stopped
+  session says so at once. The agent can read the debugger with `sap_look`
+  (source, call stack, variables) but not act in it: you continue (F8) or
+  exit it. `/h` is now said as "starts the ABAP Debugger" when writes are
+  off.
 
 ## 0.6.2 (2026-12-04)
 

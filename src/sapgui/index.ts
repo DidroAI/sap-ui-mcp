@@ -26,7 +26,7 @@ import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
 import { assess, toolbarEntry } from "./assess.js";
-import type { Control, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
+import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
@@ -69,6 +69,10 @@ export interface SapguiOptions {
   platform?: string;
   /** Default: the PowerShell host. Tests pass a fake. */
   transport?: Transport;
+  /** The host that watches an action for a breakpoint. Default: a second PowerShell host. Tests pass a fake. */
+  watchTransport?: Transport;
+  /** When the watch first asks, then how often, in ms. Default: 2000, 3000. */
+  watchMs?: { first: number; every: number };
 }
 
 /** The main window's place, as the last read with no popup open saw it: see mainScreen. */
@@ -121,15 +125,44 @@ export function sapguiIdentity(screen: Screen, info: SessionInfo, main?: { progr
   return { ...(system ? { system } : {}), ...(client ? { client } : {}), ...(user ? { user } : {}), ...(main ?? {}) };
 }
 
+/** The program the ABAP Debugger's own session runs (the new debugger, of SAP NetWeaver 7.0 and later). */
+export const DEBUGGER_PROGRAM = "RSTPDAMAIN";
+
+/** Where the debugged program stopped: "SAPMV45A screen 0102, line 19 (PAI)". */
+export function stoppedAt(d: DebuggerFacts | undefined): string {
+  if (!d?.program) return "";
+  return `${d.program}${d.screen ? ` screen ${d.screen}` : ""}${d.line ? `, line ${d.line}` : ""}${d.event ? ` (${d.event})` : ""}`;
+}
+
+/** What the agent is told about a session that waits in the ABAP Debugger; `debuggerId` without the prefix. */
+export function stoppedText(debuggerId: string, at: string, first: boolean): string {
+  const where = debuggerId ? `the ABAP Debugger (session ${PREFIX}${debuggerId})${at ? `, at ${at}` : ""}` : "the ABAP Debugger, or another SAP GUI window that holds it";
+  return `${first ? "The step stopped at a breakpoint: this session" : "This session"} waits in ${where}, and SAP GUI answers nothing about it until the debugger lets it go. ${debuggerId ? `Read the debugger with sap_look and session "${PREFIX}${debuggerId}". ` : ""}The agent does not drive the debugger: tell the user what you found; they continue (F8) or exit it. Do not retry this session until then.`;
+}
+
+/** The ABAP Debugger's own screen refuses every action: in it a person may change values and skip code. */
+export const IN_DEBUGGER =
+  "This is the ABAP Debugger: the agent only reads it (sap_look). Changing a value, a jump or a step here changes what the stopped program does, so the debugger is the user's: tell them what you see, and that they continue (F8) or exit it.";
+
 function sessionInfo(s: SessionFacts, where: string): SessionInfo {
   const info: SessionInfo = { id: PREFIX + s.id, surface: "sapgui", where };
   if (s.system) info.system = s.system;
   if (s.client) info.client = s.client;
   if (s.user) info.user = s.user;
   if (s.transaction) info.transaction = s.transaction;
-  const title = s.busy ? "(busy)" : s.windows?.[0]?.title;
+  const at = stoppedAt(s.debugger);
+  const title = s.debugger ? `ABAP Debugger${s.debugger.session ? ` of session ${s.debugger.session}` : ""}${at ? `, stopped at ${at}` : ""}` : s.busy ? "(busy)" : s.windows?.[0]?.title;
   if (title) info.title = title;
   return info;
+}
+
+/**
+ * The debugger that holds a connection's stopped session: one whose debugged session answers no call (an
+ * answering session with its number is not stopped).
+ */
+export function holdingDebugger(con: SessionsFacts["connections"][number]): SessionFacts | undefined {
+  if (!con.stopped?.length) return undefined;
+  return con.sessions.find((s) => s.debugger && !con.sessions.some((o) => !o.debugger && s.debugger?.session !== undefined && o.sessionNumber === s.debugger.session));
 }
 
 /** What the host's failure means for the model. */
@@ -147,6 +180,10 @@ function explain(e: unknown): Error {
       return new ActionError(LOGON_REFUSAL);
     case "PASSWORD":
       return new ActionError(`${e.message}: this server never types a password. Type it yourself.`);
+    case "STOPPED": {
+      const [id = "", , at = ""] = e.message.split("|");
+      return new ActionError(stoppedText(id.trim(), at.trim(), false));
+    }
     case "BUSY":
       return new ActionError('SAP GUI is still busy with the last step. Look again in a moment (sap_look); a long step can be given more time with "timeout" (seconds).');
     case "NOT_FOUND":
@@ -210,9 +247,59 @@ class SapguiDriver implements Driver {
   constructor(
     info: SessionInfo,
     private host: Transport,
+    /** A second host, asked while an action waits: did it stop at a breakpoint? (Not given: not watched.) */
+    private watch?: () => Transport,
+    /** When the watch first asks, then how often (tests make it short). */
+    private watchMs: { first: number; every: number } = { first: 2000, every: 3000 },
   ) {
     this.info = info;
     this.sid = info.id.slice(PREFIX.length);
+  }
+
+  /**
+   * The action's request, watched: a step that stops at a breakpoint never returns from SAP GUI (the call waits
+   * until the debugger lets the session go), and no other call answers about that session meanwhile. A second
+   * host reads the sessions on threads with a time limit; once this session does not answer and an ABAP
+   * Debugger holds it, the stuck host is stopped and the agent is told.
+   */
+  private async watched<T>(request: Promise<T>): Promise<T> {
+    const watch = this.watch;
+    if (!watch) return request;
+    let timer: NodeJS.Timeout | undefined;
+    let over = false;
+    const pause = (ms: number) =>
+      new Promise<void>((r) => {
+        timer = setTimeout(r, ms);
+        timer.unref?.();
+      });
+    const watcher = async (): Promise<never> => {
+      await pause(this.watchMs.first);
+      while (!over) {
+        const why = await this.heldByDebugger(watch()).catch(() => undefined);
+        if (why !== undefined && !over) {
+          const e = new ActionError(why);
+          this.host.abort?.(e);
+          throw e;
+        }
+        await pause(this.watchMs.every);
+      }
+      return new Promise<never>(() => {});
+    };
+    try {
+      return await Promise.race([request, watcher()]);
+    } finally {
+      over = true;
+      clearTimeout(timer);
+    }
+  }
+
+  /** What to tell the agent when this session waits in the ABAP Debugger; undefined while it answers. */
+  private async heldByDebugger(side: Transport): Promise<string | undefined> {
+    const facts = await side.request<SessionsFacts>("sessions", {}, 20_000);
+    const con = facts.connections.find((c) => this.sid.startsWith(`${c.id}/`));
+    if (!con || con.sessions.some((s) => s.id === this.sid)) return undefined;
+    const dbg = holdingDebugger(con);
+    return dbg ? stoppedText(dbg.id, stoppedAt(dbg.debugger), true) : undefined;
   }
 
   private async ask<T>(op: string, params: Record<string, unknown> = {}, timeoutMs = READ_TIMEOUT_MS): Promise<T> {
@@ -348,6 +435,7 @@ class SapguiDriver implements Driver {
     // A read of the last moment serves (the server reads the screen after every action of a batch, then judges the next).
     const screen = await this.screen(true);
     if (isLogonScreen(screen.program, screen.screen)) throw new ActionError(LOGON_REFUSAL);
+    if (screen.program.toUpperCase() === DEBUGGER_PROGRAM) throw new ActionError(IN_DEBUGGER);
     // Tab and Space have no virtual key: they are judged as what they become (a focus, a tick, a row selection).
     if (action.do === "key" && localKey(action.key ?? action.value)) {
       const instead = this.keyAction(screen, action);
@@ -389,6 +477,7 @@ class SapguiDriver implements Driver {
     // Never on the logon screen: not a key, not a field, not a button.
     const now = await this.screen(true);
     if (isLogonScreen(now.program, now.screen)) throw new ActionError(LOGON_REFUSAL);
+    if (now.program.toUpperCase() === DEBUGGER_PROGRAM) throw new ActionError(IN_DEBUGGER);
     if (doing === "okcode") {
       if (typeof action.value !== "string") throw new ActionError('okcode needs "value", e.g. {"do":"okcode","value":"/nVA03"}');
       return this.run({ do: "okcode", value: action.value }, `okcode ${action.value}`, timeoutMs);
@@ -596,7 +685,7 @@ class SapguiDriver implements Driver {
     const local = prior && Date.now() - prior.at < FRESH_MS ? typed(prior.screen, action) : undefined;
     // Another screen may follow: a tree's paging belongs to the screen it was asked on.
     if (!local) this.treeFrom = {};
-    await this.ask("act", { action }, timeoutMs);
+    await this.watched(this.ask("act", { action }, timeoutMs));
     // Typing into a field or moving the cursor stays in SAP GUI: the screen is the one read, with that change.
     if (local) this.last = { at: Date.now(), screen: local, typed: true };
     return note;
@@ -707,10 +796,30 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
   return out;
 }
 
+/**
+ * The ids of a connection's sessions that answer nothing: those the host read before they stopped, then, for the
+ * ones it never read (it was started again since), the ids discovery saw there earlier that are gone now.
+ */
+export function stoppedIds(con: SessionsFacts["connections"][number], seen: Set<string>): string[] {
+  const stopped = con.stopped ?? [];
+  const known = stopped.flatMap((s) => (s.id ? [s.id] : []));
+  const answering = new Set(con.sessions.map((s) => s.id));
+  const unread = stopped.length - known.length;
+  const before = [...seen].filter((id) => id.startsWith(`${con.id}/`) && !answering.has(id) && !known.includes(id));
+  // Seen ids of sessions closed since are no longer listed once nothing is stopped.
+  if (!stopped.length) for (const id of before) seen.delete(id);
+  return [...known, ...before.slice(0, unread)];
+}
+
 export function sapguiSurface(env: Record<string, string | undefined>, options: SapguiOptions = {}): Surface {
   const windows = (options.platform ?? process.platform) === "win32";
   let host = options.transport;
   const transport = (): Transport => (host ??= new PsHost(env));
+  // The second host that watches an action for a breakpoint: started on the first action that takes a while.
+  let side = options.watchTransport;
+  const watch = (): Transport => (side ??= new PsHost(env));
+  // Every session id discovery has seen: a host started after a session stopped cannot read that session's id.
+  const seen = new Set<string>();
   return {
     name: "sapgui",
     async discover() {
@@ -726,23 +835,31 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
         throw e;
       }
       // Connections are open, yet scripting sees no session: the SAP system does not allow it.
-      const visible = facts.connections.reduce((n, c) => n + c.sessions.length, 0);
+      const visible = facts.connections.reduce((n, c) => n + c.sessions.length + (c.stopped?.length ?? 0), 0);
       if (!visible && facts.connections.length) throw new Error(SCRIPTING_OFF);
       const out: SessionInfo[] = [];
-      for (const con of facts.connections)
+      for (const con of facts.connections) {
         con.sessions.forEach((s, i) => {
           const n = s.sessionNumber || i + 1;
           // A connection opened by connection string has no description: name it by its system.
           const name = con.description || (s.system ? `${s.system}${s.client ? ` (${s.client})` : ""}` : con.id);
           out.push(sessionInfo(s, `SAP GUI ${name}, session ${n}`));
         });
+        // A session stopped in the ABAP Debugger answers nothing: listed by the id it had, so the agent knows why.
+        const dbg = holdingDebugger(con);
+        for (const id of stoppedIds(con, seen)) {
+          const name = con.description || con.id;
+          out.push({ id: PREFIX + id, surface: "sapgui", where: `SAP GUI ${name}`, title: dbg ? `(stopped in the ABAP Debugger, session ${PREFIX}${dbg.id})` : "(does not answer)" });
+        }
+      }
+      for (const s of out) seen.add(s.id.slice(PREFIX.length));
       // The session the user is in comes first: the registry makes the first one active.
       const active = PREFIX + facts.active;
       return [...out.filter((s) => s.id === active), ...out.filter((s) => s.id !== active)];
     },
     async open(session) {
       if (!windows) throw new Error("SAP GUI for Windows needs Windows.");
-      return new SapguiDriver(session, transport());
+      return new SapguiDriver(session, transport(), watch, options.watchMs);
     },
     async doctor() {
       if (!windows)
@@ -750,7 +867,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
       return doctor(transport(), () => powershellPolicy(env));
     },
     async close() {
-      await host?.close();
+      await Promise.all([host?.close(), side?.close()]);
     },
   };
 }

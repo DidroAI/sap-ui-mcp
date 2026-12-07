@@ -15,6 +15,8 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $env:SAPGUI_MCP_FAKE_WORLD) { $env:SAPGUI_MCP_FAKE_WORLD = Join-Path $PSScriptRoot 'fixtures\world.json' }
 $script:fake = $null
+# The fake lives on this thread: the shipped host's reads on threads of their own (Start-Read) are switched off.
+$script:moniker = $null
 
 function Get-SapGui {
   if ($null -eq $script:fake) {

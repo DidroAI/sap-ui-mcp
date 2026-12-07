@@ -156,6 +156,15 @@ export class PsHost implements Transport {
     child.stdin.write(job.line);
   }
 
+  abort(e: Error): void {
+    const c = this.current;
+    if (!c) return;
+    const child = this.child;
+    this.child = undefined;
+    child?.kill();
+    this.finish((j) => j.reject(e));
+  }
+
   /** An idle host does not keep the server's process alive. */
   private idle(yes: boolean): void {
     const c = this.child;
