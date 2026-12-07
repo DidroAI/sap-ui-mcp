@@ -151,5 +151,9 @@ describe("a popup's question over a field with no name of its own", () => {
     test(`${name} is a commit, the question a label or a field's name`, () => {
       expect(assessAction(action, raw.join("\n"), [], { language: "EN" }).risk).toBe("commit");
       expect(assessAction(action, merged, [], { language: "EN" }).risk).toBe("commit");
+      // A fullwidth question mark (as Japanese and Chinese popups write it) or fullwidth letters: the view is folded
+      // (core/words.ts visible) before the question is looked for, so it still ends in "?".
+      for (const view of [merged.replace("?", "？"), merged.replace("Do you want to post the document?", "Ｄｏ ｙｏｕ ｗａｎｔ ｔｏ ｐｏｓｔ？")])
+        expect([view.split("\n")[4], assessAction(action, view, [], { language: "EN" }).risk]).toEqual([view.split("\n")[4], "commit"]);
     });
 });

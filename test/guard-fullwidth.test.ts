@@ -87,4 +87,14 @@ describe("fullwidth and compatibility letters do not hide a word", () => {
       expect([id, t?.kind === "key" ? t.key.vkey : undefined]).toEqual([id, vkey]);
     }
   });
+  test("Fiori: a question whose fullwidth mark is folded still asks, also run straight on into more text", () => {
+    // NFKC folds "？" to "?" and "⁇" to "??": the question must still be read where the folded mark runs on into
+    // Japanese or Chinese text with no space, as these languages write it.
+    for (const text of ["伝票を転記しますか？転記後は変更できません。", "要过账凭证吗？过账后无法更改。", "Assign order 4711 to supplier 100⁇", "Assign it⁈ Then it is final."]) {
+      const facts: ControlFacts = { type: "sap.m.Button", id: "__mbox-btn-0", text: "OK", buttonType: "Emphasized", dialog: { type: "sap.m.Dialog", title: "", text } };
+      const r = fioriAssess({ do: "press", id: "__mbox-btn-0" }, facts, { language: "ja" });
+      expect([text, r.risk, r.reason]).toEqual([text, "commit", expect.stringContaining("confirms a question")]);
+      expect([text, decide(off, normalizeAction({ do: "press", id: "__mbox-btn-0" }), r).run]).toEqual([text, false]);
+    }
+  });
 });

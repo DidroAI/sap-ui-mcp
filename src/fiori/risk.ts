@@ -273,14 +273,15 @@ const runsScript = (f: ControlFacts) => {
 const appOf = (href: string | undefined) => (href?.includes("#") ? intentOf(href.slice(href.indexOf("#"))) : undefined);
 /**
  * A question mark that ends a sentence, in any script: ? ？ ¿ ؟ ՞ ፧ ‽ ⸮ and the Greek one (U+037E). Not the "?" of
- * an address in an error's details ("…/A_SalesOrder?$filter=…"). In a language the word table does not cover,
+ * an address in an error's details ("…/A_SalesOrder?$filter=…"). A fullwidth "？" folded to "?" (assessAction folds
+ * the facts) may run straight on into Chinese or Japanese text, or "⁇" become "??". In a language the word table does not cover,
  * also ";", which Greek writes for it.
  */
-const QUESTION = /\?(?=[\s"'”’»)\]]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u;
+const QUESTION = /\?(?=[\s"'”’»)\]?!\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u;
 const QUESTION_SEMICOLON = /;(?=[\s"'”’»)\]]|$)/u;
 const QUESTION_ICON = /^(sys-help-2|question-mark|message-question)$/;
 const asksIn = (ctx: RuleContext, s: string) => QUESTION.test(s) || (!languageCovered(ctx.language) && QUESTION_SEMICOLON.test(s));
-const sentences = (s: string) => s.split(/(?<=[.!?;。！？؟՞፧‽⸮\u037e⁇⁈⁉﹖])\s+|(?<=[。！？])/u);
+const sentences = (s: string) => s.split(/(?<=[.!?;。！？؟՞፧‽⸮\u037e⁇⁈⁉﹖])\s+|(?<=[。！？])|(?<=[!?])(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/u);
 const CLOSERS = new Set(['"', "'", "”", "’", "»", ")", "]"]);
 const STOPS = new Set([".", "!", "?", ";", "。", "！", "？", "؟", "՞", "፧", "‽", "⸮", "\u037e", "…"]);
 /** Does a sentence end with its punctuation? The labels of a dialog's buttons, last in its text, have none. */

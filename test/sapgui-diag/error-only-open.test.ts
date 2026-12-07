@@ -150,7 +150,10 @@ describe("typed at the cursor only where the cursor is known to be", () => {
     expect(caretOf(f)?.y).toBe(at.y);
   });
   test("in a subscreen that scrolls on its own, where SAP GUI shows the row is not known: no row checked", async () => {
-    const f = fakeDriver(withError(taxes([0])));
+    // The rows on show inside the window (as in the test above), so only the subscreen's own scroll leaves the row unknown.
+    const w = taxes([0]);
+    const t = w.tables[0] as DiagTable;
+    const f = fakeDriver(withError({ ...w, tables: [{ ...t, rows: t.rows.map((r) => ({ ...r, row: r.row - 12 })) }] } as DiagWindow));
     await f.d.act({ do: "set", id: "ZTAX-CLASS[0]", value: "1" });
     expect(caretOf(f)?.y).toBeUndefined();
   });
