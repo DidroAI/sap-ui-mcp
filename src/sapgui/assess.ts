@@ -30,7 +30,7 @@
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actsIn, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
@@ -98,8 +98,10 @@ function buttonKey(id: string): number | undefined {
 
 /** The function key a button's tooltip names: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11. */
 function tooltipKey(b: Control): number | undefined {
-  const m = /\(([^()]+)\)\s*$/.exec(clean(b.tip) || clean(b.text));
-  return m?.[1] ? vkeyNumber(m[1]) : undefined;
+  // In parentheses, or a combination after a space as ME2xN's item area gives it ("Expand Items Ctrl+F3").
+  const m = /(?:\(([^()]+)\)|\s((?:(?:ctrl|shift)\s*\+\s*)+\S+))\s*$/i.exec(clean(b.tip) || clean(b.text));
+  const k = m?.[1] ?? m?.[2];
+  return k ? vkeyNumber(k) : undefined;
 }
 
 /** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
@@ -111,10 +113,10 @@ function hitList(w: Screen["windows"][number]): boolean {
   return !usrButton && w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || (c.type === "GuiShell" && c.sub === "GridView"));
 }
 
-/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog or a hit list. */
+/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a hit list or the choice of a selection option. */
 function enterNamesHold(screen: Screen, win: string): boolean {
   const w = screen.windows.find((x) => x.id === win);
-  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || hitList(w));
+  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w));
 }
 
 /** The question of the active popup, when it asks whether to save, post, delete... */

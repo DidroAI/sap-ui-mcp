@@ -10,8 +10,8 @@
  * - "Close" leaves the screen alone only when every other word names a part
  *   of the screen ("Close", "Close Dialog", "Fenster schließen"). "Close
  *   Order", "Close Task and Show Next" act on what they name.
- * - Only a key in parentheses is taken off a label ("Display   (F7)"). Other
- *   text in parentheses is read with the rest: a tooltip there counts.
+ * - Only a key at its end is taken off a label ("Display   (F7)", "Expand Items
+ *   Ctrl+F3"). Other text in parentheses is read with the rest: a tooltip there counts.
  */
 import { actWord, plainText, SAFE_WORDS, safeMeaning, safeWord, visible } from "./words.js";
 
@@ -24,9 +24,15 @@ const wordsOf = (...means: string[]) =>
     .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
     .map((w) => escapeRe(w).replace(/ /g, "\\s+"));
 
-/** A key in parentheses at the end of a label: "(F8)", "(Ctrl+S)", "(Shift+F3)", "(Enter)", "(Strg+Bild↑)": only keys, never other words. */
-const SHORTCUT =
-  /\(\s*(?:(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\s*\+\s*)*(?:f\d{1,2}|enter|eingabe|entrée|intro|esc|escape|page\s*up|page\s*down|bild\s*(?:↑|↓|auf|ab|hoch|runter)|pos1|home|end|entf|del|tab|[a-z0-9])\s*\)\s*$/iu;
+/** A modifier of a key combination: "Ctrl+", "Shift+", "Strg+". */
+const MODIFIER = "(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\\s*\\+\\s*";
+const KEY = "(?:f\\d{1,2}|enter|eingabe|entrée|intro|esc|escape|page\\s*up|page\\s*down|bild\\s*(?:↑|↓|auf|ab|hoch|runter)|pos1|home|end|entf|del|tab|[a-z0-9])";
+/**
+ * A key at the end of a label: in parentheses, "(F8)", "(Ctrl+S)", "(Shift+F3)", "(Enter)", "(Strg+Bild↑)"; or
+ * without them, a combination with a modifier after a space, as ME2xN's item area buttons give it ("Expand Items
+ * Ctrl+F3", gate 2026-12-07 P3: "F3" was read as a word beside the safe one). Only keys, never other words.
+ */
+const SHORTCUT = new RegExp(`(?:\\(\\s*(?:${MODIFIER})*${KEY}\\s*\\)|(?<=\\s)(?:${MODIFIER})+${KEY})\\s*$`, "iu");
 
 /** A label without the key it names at its end: "Display   (F7)" -> "Display". Any other parentheses stay. */
 export const withoutShortcut = (text: string | undefined) => clean(text).replace(SHORTCUT, "").trim();
