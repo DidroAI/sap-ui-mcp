@@ -161,10 +161,147 @@ function Get-Engine {
   , $eng
 }
 
+# ---- sessions that do not answer -------------------------------------------------
+# A session stopped in the ABAP Debugger answers no scripting call, not even its Id, for as long as it is
+# stopped; the debugger's own session does the same while the program runs (live, 2026-12-07). A call to
+# such a session waits forever, and this host answers one request at a time: so a session is first read on
+# a thread of its own, with a time limit, and one that does not answer is never called on this thread.
+
+# The name the threads bind, as Get-SapGui does. (test/sapgui/fake-host.ps1 replaces it with its fake.)
+$script:moniker = 'SAPGUI'
+$script:pool = $null
+# Reads still waiting on a session that does not answer, by key: that key is not read again until it ends.
+$script:stuck = @{}
+# The session id last read at each place ("0/1": connection 0, its second session): a stopped session's id cannot be read.
+$script:known = @{}
+$READ_MS = 1500
+
+# Run on a thread of the pool: one session, by id, by place ($c, $s), or the active one ($c -lt 0).
+$READ_SESSION = {
+  param([string]$moniker, [int]$c, [int]$s, [string]$sid)
+  $ErrorActionPreference = 'Stop'
+  $COM = [System.__ComObject]
+  # Not $F: PowerShell's names ignore case, and $f below is the session's facts.
+  $HOW = [System.Reflection.BindingFlags]::GetProperty -bor [System.Reflection.BindingFlags]::InvokeMethod
+  function G($o, [string]$n, $a) { $r = $COM.InvokeMember($n, $HOW, $null, $o, $a); if ($r -is [System.DBNull]) { return , $null }; , $r }
+  function T($o, [string]$n, $a) { try { $r = G $o $n $a; , $r } catch { , $null } }
+  $rot = [System.Runtime.InteropServices.Marshal]::BindToMoniker($moniker)
+  $eng = G $rot 'GetScriptingEngine'
+  if ($sid) { $ses = G $eng 'FindById' @($sid, $false) }
+  elseif ($c -lt 0) { $ses = G $eng 'ActiveSession' }
+  else { $ses = G (G (G (G $eng 'Children') 'ElementAt' @($c)) 'Children') 'ElementAt' @($s) }
+  if ($null -eq $ses) { return @{ none = $true } }
+  $f = @{ id = [string](G $ses 'Id'); busy = [bool](G $ses 'Busy') }
+  if ($f.busy) { return $f }
+  $info = G $ses 'Info'
+  $f.program = [string](T $info 'Program')
+  $f.sessionNumber = [int](T $info 'SessionNumber')
+  # The ABAP Debugger: its title names the session it debugs, "ABAP Debugger(1) ..."; its screen, where that one stopped.
+  if ($f.program -eq 'RSTPDAMAIN') {
+    $d = @{}
+    $w = T (T $ses 'Children') 'ElementAt' @(0)
+    if ([string](T $w 'Text') -match '\((\d+)\)') { $d.session = [int]$Matches[1] }
+    $at = 'wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:0502/txtDYNPRO_INFO-'
+    foreach ($k in @(@('program', 'PROGRAM'), @('screen', 'DYNPNR'), @('line', 'DYNPLINE'), @('event', 'DYNPEVENT'))) {
+      # The parentheses: in PowerShell the comma binds before "+".
+      $o = T $ses 'FindById' @(($at + $k[1]), $false)
+      if ($null -ne $o) { $v = ([string](T $o 'Text')).Trim(); if ($v) { $d[$k[0]] = $v } }
+    }
+    $f.debugger = $d
+  }
+  $f
+}
+
+# Starts a read on a thread; $null when the last read of that key still waits (the session still does not answer).
+function Start-Read([string]$key, [int]$c, [int]$s, [string]$sid) {
+  # No name to bind (the test fake, which lives on this thread only): every read is said to have failed.
+  if (-not $script:moniker) { return @{ off = $true } }
+  $old = $script:stuck[$key]
+  if ($null -ne $old) {
+    if (-not $old.handle.IsCompleted) { return $null }
+    try { [void]$old.ps.EndInvoke($old.handle) } catch { }
+    $old.ps.Dispose()
+    $script:stuck.Remove($key)
+  }
+  if ($null -eq $script:pool) {
+    # STA, as this thread: SAP GUI's scripting object answers DISP_E_UNKNOWNNAME to a thread of the multithreaded apartment.
+    $p = [RunspaceFactory]::CreateRunspacePool(1, 16)
+    $p.ApartmentState = [System.Threading.ApartmentState]::STA
+    $p.Open()
+    $script:pool = $p
+  }
+  $ps = [PowerShell]::Create()
+  $ps.RunspacePool = $script:pool
+  [void]$ps.AddScript($READ_SESSION).AddArgument($script:moniker).AddArgument($c).AddArgument($s).AddArgument($sid)
+  @{ key = $key; ps = $ps; handle = $ps.BeginInvoke() }
+}
+
+# The read's answer; $null when it did not end by the deadline (it is kept: its key does not answer until it ends);
+# @{ failed = $true } when it threw.
+function End-Read($job, [DateTime]$deadline) {
+  if ($null -eq $job) { return $null }
+  if ($job['off']) { return @{ failed = $true } }
+  $left = [int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+  if (-not $job.handle.AsyncWaitHandle.WaitOne($left)) { $script:stuck[$job.key] = $job; return $null }
+  $out = $null
+  try { $out = $job.ps.EndInvoke($job.handle) } catch { } finally { $job.ps.Dispose() }
+  if ($null -eq $out -or $out.Count -eq 0) { return @{ failed = $true } }
+  # .PSObject.BaseObject, not .BaseObject: on a hashtable that reads its key "BaseObject" ($null).
+  $r = $out[0].PSObject.BaseObject
+  , $r
+}
+
+# Every session of every connection, each read on its own thread: @{ c; s; facts } with facts $null where it does not answer.
+function Read-Places($eng) {
+  $jobs = New-List
+  $c = 0
+  foreach ($con in (Items (T $eng 'Children'))) {
+    $n = 0
+    $kids = T $con 'Children'
+    if ($null -ne $kids) { $n = [int](T $kids 'Count') }
+    for ($s = 0; $s -lt $n; $s++) { [void]$jobs.Add(@{ c = $c; s = $s; job = (Start-Read "place:$c/$s" $c $s '') }) }
+    $c++
+  }
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($READ_MS)
+  foreach ($j in $jobs) {
+    $j.facts = End-Read $j.job $deadline
+    if ($null -ne $j.facts -and $j.facts.id) { $script:known["$($j.c)/$($j.s)"] = $j.facts.id }
+  }
+  , $jobs
+}
+
+# Why a session that did not answer cannot be used: "STOPPED: <debugger id>|<its number>|<where it stopped>",
+# the debugger's part empty when no debugger is open.
+function Stopped-Error($places) {
+  foreach ($p in $places) {
+    $d = $null
+    if ($null -ne $p.facts) { $d = $p.facts['debugger'] }
+    if ($null -eq $d) { continue }
+    $at = ''
+    if ($d['program']) { $at = [string]$d['program'] }
+    if ($d['screen']) { $at += " screen $($d['screen'])" }
+    if ($d['line']) { $at += ", line $($d['line'])" }
+    if ($d['event']) { $at += " ($($d['event']))" }
+    return "STOPPED: $($p.facts.id)|$($p.facts.sessionNumber)|$at"
+  }
+  'STOPPED: ||'
+}
+
 function Get-Session($eng, [string]$sid) {
-  $s = T $eng 'FindById' @($sid, $false)
-  if ($null -eq $s) { throw "NO_SESSION: session $sid is closed" }
-  , $s
+  $r = End-Read (Start-Read "id:$sid" 0 0 $sid) ([DateTime]::UtcNow.AddMilliseconds($READ_MS))
+  # A read that threw says nothing about the session: it is reached as before, on this thread.
+  if ($null -ne $r -and ($r['failed'] -or -not $r['none'])) {
+    $s = T $eng 'FindById' @($sid, $false)
+    if ($null -ne $s) { return , $s }
+  }
+  # Not found, or no answer: a session stopped in the debugger may be either. It is not called here.
+  $places = Read-Places $eng
+  if (@($places | Where-Object { $null -ne $_.facts -and $_.facts.id -eq $sid }).Count) {
+    $s = T $eng 'FindById' @($sid, $false)
+    if ($null -ne $s) { return , $s }
+  }
+  if ($null -eq $r -or @($places | Where-Object { $null -eq $_.facts }).Count) { throw (Stopped-Error $places) }
+  throw "NO_SESSION: session $sid is closed"
 }
 
 # SAP GUI answers no call while a session is busy (a long roundtrip): wait a little, then say so.
@@ -210,20 +347,48 @@ function Session-Facts($ses) {
 
 function Op-Sessions {
   $eng = Get-Engine
+  # The active session may be one that does not answer: its id is read on a thread too.
+  $act = Start-Read 'active' -1 0 ''
+  $places = Read-Places $eng
   $active = ''
-  $as = T $eng 'ActiveSession'
-  if ($null -ne $as) { $active = [string](T $as 'Id') }
+  $a = End-Read $act ([DateTime]::UtcNow.AddMilliseconds(200))
+  if ($null -ne $a -and $a['id']) { $active = [string]$a['id'] }
+  elseif ($null -ne $a -and $a['failed']) {
+    $as = T $eng 'ActiveSession'
+    if ($null -ne $as) { $active = [string](T $as 'Id') }
+  }
   $cons = New-List
+  $c = 0
   foreach ($con in (Items (T $eng 'Children'))) {
-    $c = @{
+    $co = @{
       id = [string](T $con 'Id')
       description = [string](T $con 'Description')
       disabledByServer = [bool](T $con 'DisabledByServer')
     }
     $sessions = New-List
-    foreach ($ses in (Items (T $con 'Children'))) { [void]$sessions.Add((Session-Facts $ses)) }
-    $c.sessions = $sessions
-    [void]$cons.Add($c)
+    $stopped = New-List
+    foreach ($p in @($places | Where-Object { $_.c -eq $c })) {
+      if ($null -eq $p.facts) {
+        # It does not answer: said with the id it had when it last did, if this host read it then.
+        $st = @{}
+        $was = $script:known["$c/$($p.s)"]
+        if ($was) { $st.id = $was }
+        [void]$stopped.Add($st)
+        continue
+      }
+      $ses = $null
+      if (-not $p.facts['failed'] -and -not $p.facts['none']) { $ses = T $eng 'FindById' @($p.facts.id, $false) }
+      # A read that threw, as on a SAP GUI without these threads: the session is read here, as before.
+      if ($null -eq $ses -and $p.facts['failed']) { $ses = T (T $con 'Children') 'ElementAt' @($p.s) }
+      if ($null -eq $ses) { continue }
+      $f = Session-Facts $ses
+      if ($null -ne $p.facts['debugger']) { $f.debugger = $p.facts['debugger'] }
+      [void]$sessions.Add($f)
+    }
+    $co.sessions = $sessions
+    if ($stopped.Count) { $co.stopped = $stopped }
+    [void]$cons.Add($co)
+    $c++
   }
   @{ active = $active; connections = $cons }
 }

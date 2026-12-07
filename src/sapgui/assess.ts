@@ -30,7 +30,7 @@
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actsIn, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
@@ -535,6 +535,7 @@ function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string
     default:
       // On SAP Easy Access a plain word is a transaction code.
       if (!k.code.startsWith("/") && /^[A-Z0-9_]+$/.test(k.code) && MENU_PROGRAMS.has(screen.program.toUpperCase())) return { risk: "navigate", reason: how };
+      if (debuggerCommand(k.code)) return commit(`${how} ${debuggerCommand(k.code)}`);
       return commit(`${how} (a command or function code that the server cannot classify)`);
   }
 }

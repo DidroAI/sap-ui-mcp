@@ -112,12 +112,31 @@ export interface SessionFacts {
   language?: string;
   activeWindow?: string;
   windows?: { id: string; title: string }[];
+  /** This session is the ABAP Debugger: the session it debugs and where that one stopped. */
+  debugger?: DebuggerFacts;
+}
+
+export interface DebuggerFacts {
+  /** The number of the session it debugs (its title, "ABAP Debugger(1)"). */
+  session?: number;
+  program?: string;
+  screen?: string;
+  line?: string;
+  /** "PAI", "PBO", ... */
+  event?: string;
 }
 
 export interface SessionsFacts {
   /** Id of the session the user is in, or "". */
   active: string;
-  connections: { id: string; description: string; disabledByServer: boolean; sessions: SessionFacts[] }[];
+  connections: {
+    id: string;
+    description: string;
+    disabledByServer: boolean;
+    sessions: SessionFacts[];
+    /** Sessions that answer no scripting call (stopped in the ABAP Debugger): the id when the host read it before. */
+    stopped?: { id?: string }[];
+  }[];
 }
 
 export interface DoctorLocal {
@@ -138,4 +157,6 @@ export interface Transport {
   request<T>(op: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
   /** Stops the host. A promise, when it waits for the process to end. */
   close(): void | Promise<void>;
+  /** Gives up the request in flight with this error and stops the host (it is stuck in a call that does not return). */
+  abort?(e: Error): void;
 }

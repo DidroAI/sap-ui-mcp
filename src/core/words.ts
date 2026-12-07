@@ -1221,6 +1221,14 @@ export function isLogonScreen(program: string | undefined, screen: string | numb
 
 export const LOGON_REFUSAL = "This server never logs on; log on yourself, then ask again";
 
+/**
+ * Why a command that starts the ABAP Debugger ("/h", "/hs" for system programs too) is judged as a write: in
+ * the debugger a person may change values, jump over code and end the program, so it is never a plain read.
+ */
+export function debuggerCommand(code: string): string | undefined {
+  return /^\/hs?$/i.test(code.trim()) ? "starts the ABAP Debugger, where values can be changed and code skipped" : undefined;
+}
+
 export const CLOSES_SESSIONS = "closes SAP sessions; unsaved data is lost";
 
 /** What starts a transaction in the command field: "/n", "/o", "/*", or "*" with parameters ("*SE38 RS38M-PROGRAMM=Z"), and the spaces after it. */
