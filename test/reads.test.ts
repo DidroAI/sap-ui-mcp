@@ -171,6 +171,24 @@ describe("the guard and read steps (AGENTS.md: a read never changes a write verd
     expect(r.text).toContain('--- 2. sap_look {"id":"tblZPROGITEMS","rows":"0-1"}');
     expect(surface.acts().map((a) => a.do)).toEqual(["key"]);
   });
+  test("a read that fails after a screen change keeps the screen change as the reason the batch stopped", async () => {
+    const { s, surface, call } = await setup("on");
+    await call("sap_look");
+    s.onAct = (a, x) => {
+      if (a.do === "key") {
+        x.view = screen().replace("SCREEN 100", "SCREEN 200").replace(/^ctxtZHDR-TYPE.*\n/m, "");
+        s.lookId = (o) => {
+          throw new Error(`No control "${o.id}" on this screen.`);
+        };
+      }
+    };
+    const r = await call("sap_act", { actions: [{ do: "key", key: 0 }, { do: "look", id: "tblZPROGITEMS", rows: "0-1" }, { do: "set", id: "ctxtZHDR-TYPE", value: "TA" }] });
+    const head = r.text.split("\n")[0] ?? "";
+    expect(head).toStartWith("Ran 1 of 3 actions. Stopped: after action 1, the screen changed");
+    expect(head).toContain('step 2 (sap_look {"id":"tblZPROGITEMS","rows":"0-1"}) could not read');
+    expect(head).toEndWith("Action 3 did not run.");
+    expect(surface.acts().map((a) => a.do)).toEqual(["key"]);
+  });
 });
 
 describe("scroll and set answers hold what the agent would look for", () => {
@@ -204,6 +222,10 @@ describe("scroll and set answers hold what the agent would look for", () => {
     expect(cellReadBack({ do: "set", id: "tblZPROGITEMS", row: 2, col: "ZITM-MATNR" }, screen(), after)).toBe("");
     expect(cellReadBack({ do: "set", id: "tblZPROGITEMS", row: 2, col: "ZITM-MATNR" }, screen(), after.replace("row 2 r13", "row 12 r13"))).toStartWith("read back:");
     expect(cellReadBack({ do: "set", id: "tblZPROGITEMS", row: 2, col: "ZITM-MATNR" }, screen(), after.replace("tblZPROGITEMS", "tblOTHER"))).toStartWith("read back:");
+    // A second table that shows its own row 2: not the row of the table the set wrote.
+    const two = "CHANGED 2 of 9 lines\n~ r11  table tblZPROGITEMS \"Items\"  13 rows\n    row 10 r13: Material=M-10\n~ r20  table tblOTHER \"Other\"  4 rows\n    row 2 r22: Text=x";
+    expect(cellReadBack({ do: "set", id: "tblZPROGITEMS", row: 2, col: "ZITM-MATNR" }, screen(), two)).toStartWith("read back:");
+    expect(cellReadBack({ do: "set", id: "tblZPROGITEMS", row: 2, col: "ZITM-MATNR" }, screen(), two.replace("row 10 r13", "row 2 r13"))).toBe("");
   });
 });
 

@@ -108,6 +108,17 @@ describe("Tab and Shift+Tab", () => {
     await f.d.act({ do: "set", id: "F1", value: "x" });
     expect((await f.d.assess(enter)).risk).not.toBe("commit");
   });
+  test("Enter after Tab on a screen with a grid, tree or toolbar control is a write: its buttons are not in the read", () => {
+    const enter = { do: "key", key: 0 };
+    for (const kind of ["grid", "tree", "toolbar"]) {
+      const withControl = { ...s, windows: [{ ...w, controls: [{ id: 7, kind, type: "SAPGUI.GridViewCtrl.1", container: "CC_ITEMS" }] }] } as unknown as DiagScreen;
+      // Before any Tab, the cursor is not in the control.
+      expect(assessDiag(withControl, enter, undefined).risk).not.toBe("commit");
+      const r = assessDiag(withControl, enter, undefined, { tabbed: true });
+      expect(r).toMatchObject({ risk: "commit", reason: expect.stringContaining(`after Tab, with the cursor maybe in the ${kind} control CC_ITEMS`) });
+      expect(decide(off, enter, r).run).toBe(false);
+    }
+  });
   test("Tab is never a commit, even on a screen with Save", () => {
     const r = assessDiag(s, { do: "key", key: "Tab" }, undefined, { tabbed: true });
     expect(r.risk).toBe("navigate");

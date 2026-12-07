@@ -149,6 +149,27 @@ describe("SAP GUI scripting: the driver judges the near id's control and acts on
     await d.act(asJudged(a, r));
     expect(acts).toEqual([expect.objectContaining({ do: "set", id: "wnd[0]/usr/txtRF05L-BELNR" })]);
   });
+  test("a table column's field name with a row: judged and acted on that row's cell, not row 0", async () => {
+    const TC = "wnd[0]/usr/tblZTC";
+    const cells = [0, 1, 2, 3].map((r) => ({ id: `${TC}/ctxtZITEM-MATNR[1,${r}]`, type: "GuiCTextField", name: "ZITEM-MATNR", text: "", changeable: true }));
+    const table = { id: TC, type: "GuiTableControl", name: "ZTC", rowCount: 4, visibleRowCount: 4, firstRow: 0, columns: ["Item", "Material"] };
+    const w = screen.windows[0];
+    if (!w) throw new Error("no window");
+    const before = w.controls;
+    w.controls = [...before, table, ...cells] as typeof before;
+    try {
+      const { acts, driver } = open();
+      const d = await driver;
+      const a = { do: "set", id: "ZITEM-MATNR", row: 2, value: "X" };
+      const r = await d.assess(a);
+      expect(r.resolved).toBeUndefined();
+      expect(decide(off, a, r)).toEqual({ run: true });
+      await d.act(asJudged(a, r));
+      expect(acts).toEqual([expect.objectContaining({ do: "set", id: `${TC}/ctxtZITEM-MATNR[1,2]` })]);
+    } finally {
+      w.controls = before;
+    }
+  });
   test("a field's type before the Save button's name: no such control, with the closest ids, nothing pressed", async () => {
     const { acts, driver } = open();
     const d = await driver;

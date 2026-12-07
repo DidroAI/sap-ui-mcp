@@ -282,7 +282,9 @@ class SapguiDriver implements Driver {
     const target = await this.target(screen, action);
     const rated = assess(screen, action, target);
     // An id written nearly right (ctxtX for txtX, MS_MATNR for MS_MATNR-LOW): the guard judged that control, the act goes to it.
-    return target && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
+    // Not a table column named with a row: act sends it to that row's cell, not to the cell the column was found by.
+    const column = action.row !== undefined && !!cellParts(target?.id ?? "");
+    return target && !column && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
   }
 
   /**

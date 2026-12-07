@@ -226,8 +226,17 @@ export function cellReadBack(action: { do: string; id?: unknown; row?: unknown; 
  */
 function showsRow(shown: string, id: string, line: string): boolean {
   const label = /^ {2}(row \d+(?: r\d+)?)\b/.exec(line)?.[1];
-  if (!label || !new RegExp(`(?:^|\\s)${escape(id)}(?:\\s|$)`, "m").test(shown)) return false;
-  return shown.split("\n").some((l) => new RegExp(`^\\s+${escape(label)}(?:[ :(]|$)`).test(l));
+  if (!label) return false;
+  const named = new RegExp(`(?:^|\\s)${escape(id)}(?:\\s|$)`);
+  const row = new RegExp(`^\\s+${escape(label)}(?:[ :(]|$)`);
+  const lines = shown.split("\n");
+  const indent = (l: string) => /^\s*/.exec(l)?.[0].length ?? 0;
+  // Only a row line inside that control's block: the lines indented under the line that names it.
+  return lines.some((l, i) => {
+    if (!named.test(l)) return false;
+    for (let j = i + 1; j < lines.length && indent(lines[j] ?? "") > indent(l); j++) if (row.test(lines[j] ?? "")) return true;
+    return false;
+  });
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

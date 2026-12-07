@@ -216,6 +216,33 @@ change the tools or the view format.
   it`; an action's answer that gives the whole screen starts with `This is
   the whole screen.`. The `sap_act` and `sap_look` descriptions, the server
   instructions and the skills say when a look is worth a call.
+- Ids written nearly right (SAP-56): `ctxtX` for `txtX`, or `MS_MATNR`
+  for `MS_MATNR-LOW`, reaches that control when exactly one control
+  matches. The guard judges that control and the act goes to it; the
+  answer says `(you wrote …)`. When several controls match, the id is
+  refused with the list. A table column's field name with `row` still
+  reaches that row's cell.
+- Network reader (SAP-55): SAP GUI's session window is maximized once,
+  before the first transaction opened in it, so that fewer fields sit
+  under its edge. `SAP_DIAG_MAXIMIZE=off` keeps the window's size. Tab and
+  Shift+Tab are keys that run under `SAP_WRITE=off`; an Enter after them
+  is judged as pressing any push button the cursor may be on, and as a
+  write when the window has a grid, tree or toolbar control.
+- Reads in one call (SAP-58): a step `{"do":"look","id":…,"rows":…}` in
+  `sap_act`'s `actions` answers as `sap_look`, and a failed read keeps the
+  reason the batch stopped. A scroll's answer lists the rows it brought
+  into view, and a `set` on a table cell is read back when the answer does
+  not show its row. A read lists every row up to 120 and gives the exact
+  call past that. `rows` is tolerant: a reversed range is turned round, a
+  range over 200 rows is cut with a note, and `rows` or `cols` without an
+  id read the only table of the screen.
+- Guard: `Adopt (Enter)` in ALV's Change Layout dialog (Web GUI ECC) now
+  runs under `SAP_WRITE=off`, as Enter. `Adopt` on a button not bound to
+  Enter stays a write. A refusal of an action the server could not
+  classify now ends `Tell the user which step was refused`.
+- Web GUI: rows of a table control below the bottom of the page are read:
+  the page is moved to show them. A cell a look showed with the page moved
+  is judged as that cell, not as unknown.
 
 ## 0.6.2 (2026-12-04)
 

@@ -316,6 +316,10 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
       }
       const cellButton = w.tables.find((t) => t.rows.some((r) => r.cells.some((c) => c && !c.hidden && (c.kind === "button" || c.kind === "other"))));
       if (cellButton) return commit(`${how} after Tab, with the cursor maybe on a button in the table ${cellButton.name}, is treated as a write`);
+      // Tab may also reach a grid, a tree or a toolbar control (an editable ALV's Delete Row or Save): their buttons are not
+      // in the read, so Enter there is never rated safer.
+      const control = w.controls.find((c) => c.kind === "grid" || c.kind === "tree" || c.kind === "toolbar" || c.kind === "html" || c.kind === "other");
+      if (control) return commit(`${how} after Tab, with the cursor maybe in the ${control.kind} control ${control.container ?? control.id}, is treated as a write`);
     }
     const means = k ? safeWord(lang, k.text) : undefined;
     // A popup that asks to log off, whatever its title: Enter and every key but No, Cancel, Back or Exit log off (one it

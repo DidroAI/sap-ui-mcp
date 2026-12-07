@@ -56,7 +56,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
   }
   if (screen.facts?.logon) throw new ActionError(LOGON_REFUSAL);
   try {
-    const view = screen.text;
+    let view = screen.text;
     const { menus, focus } = await guardFacts(session, action.do === "key" || action.do === "okcode");
     const facts = screen.facts ?? (await session.frame.evaluate(extractFacts));
     // Enter on a question popup is never sent, with writing on or off: the answer lists the popup's answers.
@@ -68,8 +68,21 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     // The control the action will act on, resolved as `act` resolves it: the guard judges that one.
     // A menu entry is named by its path, also while another menu is open (the open rows are controls of the view,
     // and "menu[5]/menu[3]" would be read as the handle of the open "menu[3]").
-    const resolved = action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
-    const verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
+    let resolved = action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
+    let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
+    // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved):
+    // judged on the view with those rows read too, as the look read them.
+    const cell = /^(.+)\/[^/]+\[\d+,(\d+)\]$/.exec(String(action.id ?? "").trim());
+    const table = cell?.[1] ? resolveIn(view, cell[1]) : undefined;
+    if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && table && view.split("\n").some((l) => l.startsWith(`${table}  table  `))) {
+      // The row is brought into the page's view and the table's cells read again, added to the ones read before.
+      const wider = (await tableIntoView(session, table, Number(cell?.[2]))) ? mergeTable(view, await look(session), table) : view;
+      if (wider !== view) {
+        view = wider;
+        resolved = { ...action, id: resolveIn(view, String(action.id)) };
+        verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
+      }
+    }
     // A control the view does not list may still exist in the page (markControl looks wider).
     // Only when the page has none either is it "no such control" rather than "may write".
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && action.id) {

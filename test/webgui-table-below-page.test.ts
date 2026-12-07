@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { BrowserContext, Frame, Page } from "playwright-core";
 import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../src/webgui/index.js";
-import { view } from "../src/webgui/reader.js";
+import { assess, view } from "../src/webgui/reader.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -104,6 +104,15 @@ function suite(name: string, all: boolean, more: (ctx: { frame: () => Frame }) =
       const y = await p.evaluate(() => window.scrollY);
       expect(rowsOf(await view(session(), { compact: true })).length).toBeGreaterThanOrEqual(6);
       expect(await p.evaluate(() => window.scrollY)).toBe(y);
+    });
+
+    test("after a look moved the page, a cell above the page's view is judged as that cell, not as unknown", async () => {
+      await view(session(), { compact: true });
+      const above = await p.evaluate(() => (document.querySelector("#ROWS tr")?.getBoundingClientRect().bottom ?? 0) <= 0);
+      expect(above).toBe(true);
+      const r = await assess(session(), { do: "dblclick", id: `${T}/ctxtZKNVI-ALAND[0,0]` });
+      expect(r.reason).not.toContain("not on the screen the server read");
+      expect(r.risk).not.toBe("commit");
     });
 
     more({ frame });

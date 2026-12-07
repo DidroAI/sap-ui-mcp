@@ -1241,7 +1241,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             lines.push(`${n}. ${asked} could not read: ${why}`);
             // The actions after it were written for what it would have shown: they do not run, nor the reads before them.
             if (steps.slice(i + 1).some((x) => !x.read)) {
-              end = { why: "read", text: `step ${n} (${asked}) could not read: ${why}`, error: false, next: n + 1 };
+              // A stop held from the action before it stays the reason: the read most often fails because of it.
+              const failed = `step ${n} (${asked}) could not read: ${why}`;
+              end = held ? { ...held, text: `${held.text}; ${failed}` } : { why: "read", text: failed, error: false, next: n + 1 };
               break;
             }
           }
