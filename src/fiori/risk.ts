@@ -254,7 +254,21 @@ const smartLinkOwn = (f: ControlFacts, h: string) => f.type === "sap.ui.comp.nav
  * An address a link goes to; "javascript:" is none, the press handler does the work. Read as the browser reads
  * it: without tabs and line breaks, and without the spaces and control characters it starts with ("java\tscript:").
  */
-const address = (f: ControlFacts) => (f.href && !/^javascript:/i.test(f.href.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, "")) ? f.href : undefined);
+const address = (f: ControlFacts) => (f.href && !/^javascript:/i.test(hrefRead(f.href)) ? f.href : undefined);
+/** The href as the browser reads it: without tabs and line breaks, and without the spaces and control characters it starts with. */
+const hrefRead = (href: string) => href.replace(/[\t\n\r]/g, "").replace(/^[\u0000-\u0020]+/, "");
+/** A "javascript:" address that does something: anything but "javascript:", "javascript:;", "javascript:void(0)". */
+const runsScript = (f: ControlFacts) => {
+  const h = f.href ? hrefRead(f.href) : "";
+  if (!/^javascript:/i.test(h)) return false;
+  let body = h.slice("javascript:".length);
+  try {
+    body = decodeURIComponent(body);
+  } catch {
+    return true;
+  }
+  return !/^\s*(?:void\s*\(?\s*0?\s*\)?)?\s*;?\s*$/i.test(body);
+};
 /** The launchpad app an address opens ("#SalesOrder-create", "https://host/sap/bc/ui2/flp#SalesOrder-display?..."). */
 const appOf = (href: string | undefined) => (href?.includes("#") ? intentOf(href.slice(href.indexOf("#"))) : undefined);
 /**
@@ -412,9 +426,15 @@ export const RULES: Rule[] = [
   { name: "launchpad entry that only opens something (id)", risk: "navigate", when: (f) => ID_SHELL.test(f.id) && !endsLogon(f.text) },
   // A link or a tile whose address SAP reads as a function to run ("#Shell-startGUI?sap-ui2-tcode=*VA02%20DYNP_OKCODE=SICH").
   { name: "address carries a function code or does not decode", risk: "commit", when: (f) => !!address(f) && !!runsFunction(address(f) ?? "") },
+  // A "javascript:" address runs its script on the click, whatever the handlers say ("javascript:approve(4711)");
+  // only one that does nothing ("javascript:void(0)") leaves the press to the handlers.
+  { name: "address runs a script", risk: "commit", when: (f) => runsScript(f) },
   // A row or a tile whose press handler, or its list's or table's, is named for a write ("onApproveItem",
   // "onReleaseOrder"): a press or a select runs it.
   { name: "row or tile whose press handler writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && (f.handlers ?? []).some(handlerWrites) },
+  // Choosing an entry of a SelectDialog confirms the dialog, and its confirm handler runs: in a dialog named for a write
+  // or an act ("Assign Processor", "Release To"), that is the write. A value list ("Select Currency") only picks.
+  { name: "entry of a select dialog that writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && !!f.dialog && /SelectDialog$/.test(kindOf(f.dialog)) && !f.inValueHelp && (!!commitText(`${f.dialog.title} ${f.dialog.text}`) || !!actWord(f.dialog.title)) },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
   { name: "field", risk: "navigate", when: (f) => isField(f) },
   { name: "button that only opens its menu", risk: "navigate", when: (f) => f.menuOnly === true },
