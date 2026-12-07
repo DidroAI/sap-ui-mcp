@@ -1230,11 +1230,13 @@ export function debuggerCommand(code: string): string | undefined {
 }
 
 /**
- * What the agent is told when writes are off and it sent /h: not the hand-off of a write for the user to save
- * (there is none: nothing was typed), but what /h does and who may do it.
+ * What the agent is told when writes are off and it sent /h or /hs: not the hand-off of a write for the user to
+ * save (there is none: nothing was typed), but what the command does and who may do it.
  */
-export const DEBUGGER_REFUSAL =
-  "/h was not sent: it switches on the ABAP Debugger for this session, where values can be changed and code skipped, and writes are off. If debugging is needed, ask the user to switch it on (/h) and run the step; you may then read the debugger (sap_look).";
+export function debuggerCommandRefusal(code: string): string {
+  const c = code.trim().toLowerCase();
+  return `${c} was not sent: it switches on the ABAP Debugger for this session, where values can be changed and code skipped, and writes are off. If debugging is needed, ask the user to switch it on (${c}) and run the step; you may then read the debugger (sap_look).`;
+}
 
 export const CLOSES_SESSIONS = "closes SAP sessions; unsaved data is lost";
 

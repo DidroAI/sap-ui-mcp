@@ -29,7 +29,7 @@
 import { menuSid, resolveId } from "../core/ids.js";
 import { namesEnter, namesF2, namesF8, SELECTION_SCREEN_ID, switchesMode } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, debuggerCommand, DEBUGGER_REFUSAL, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -972,7 +972,7 @@ function assessOkcode(value: string, view: string, scene: Scene, ctx: AssessCont
     default:
       // On SAP Easy Access a plain word is a transaction code.
       if (!k.code.startsWith("/") && /^[A-Z0-9_.]+$/.test(k.code) && MENU_PROGRAMS.has(programOf(view).toUpperCase())) return NAVIGATE;
-      if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: DEBUGGER_REFUSAL };
+      if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
       return commit(`${how} (a command or function code that the server cannot classify)`);
   }
 }

@@ -1,12 +1,12 @@
 // The agent steps through the ABAP Debugger (live, ECC, 2026-12-07): F5, F6, F7, F8, Exit with the program
 // running on, tabs, scroll, a variable name to display; nothing else, whatever SAP_WRITE says.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { type Action, ActionError } from "../../src/core/types.js";
 import { assessDebugger, debuggerPosition, sourceAround } from "../../src/sapgui/debugger.js";
 import type { Control, Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
+import { OWN_MS, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
 import { screen as fixture } from "./fixtures.js";
 
 const VA03 = "/app/con[0]/ses[0]";
@@ -121,6 +121,7 @@ async function stoppedByAgent(act: (action: Record<string, unknown>) => Promise<
   const main = host(async (op, p) => {
     if (op === "screen") return p.session === VA03 ? fixture("va03") : screenOf();
     if (op === "describe") return { found: true, control: menu(String(p.control)) };
+    if (op === "info") return { id: p.session, busy: false, sessionNumber: p.session === VA03 ? 1 : 2 };
     if (op === "act" && p.session === VA03) return never();
     if (op === "act") return act(p.action as Record<string, unknown>);
     if (op === "sessions") return side();
@@ -239,12 +240,12 @@ describe("ABAP Debugger: the allowlist (assess, decide)", () => {
     expect(refused({ do: "set", id: `${VARS}/txtDYNP_VARS-WA_QUICK_VAR_LINE_1-VARNAME[1,0]`, value: "lo_order->save( )" })).toContain("not a variable name");
   });
 
-  test("Enter is refused while a value is open for change (it would put the new value into the program)", () => {
+  test("Enter and the steps are refused while a value is open for change (the roundtrip would put the new value into the program)", () => {
     const open = text(`${VARS}/txtDYNP_VARS-WA_QUICK_VAR_LINE_2-VARVALUE[3,1]`, "0000005000", true);
     expect(refused({ do: "key", key: 0 }, [open])).toContain("VARVALUE[3,1] holds input");
     expect(refused({ do: "press", id: "wnd[0]/tbar[0]/btn[0]" }, [open])).toContain("holds input");
-    // A step is not an Enter: it runs the program on and leaves the input where it is.
-    expect(judged({ do: "key", key: 5 }, true, [open]).risk).toBe("navigate");
+    // A step is a roundtrip too: refused on the agent's own stop, under on and off alike.
+    for (const action of [{ do: "key", key: 5 }, { do: "key", key: 8 }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }] as Action[]) expect(refused(action, [open])).toContain("holds input");
   });
 
   test("a popup of the debugger is the user's", () => {
@@ -308,6 +309,7 @@ describe("ABAP Debugger: stepping", () => {
     const main = host(async (op, p) => {
       if (op === "screen" && p.session === DBG && stopped) throw new HostError("STOPPED: ||");
       if (op === "screen") return p.session === VA03 ? fixture("va03") : debuggerScreen();
+      if (op === "info") return { id: p.session, busy: false, sessionNumber: p.session === VA03 ? 1 : 2 };
       if (op === "act") return never();
       return {};
     });
@@ -356,6 +358,7 @@ describe("ABAP Debugger: stepping", () => {
     let facts: SessionsFacts = held();
     const main = host(async (op, p) => {
       if (op === "sessions") return facts;
+      if (op === "info") return { id: p.session, busy: false, sessionNumber: p.session === VA03 ? 1 : 2 };
       if (op === "screen") return p.session === VA03 ? fixture("va03") : debuggerScreen();
       if (op === "act" && p.session === VA03) return never();
       return { done: true };
@@ -368,6 +371,124 @@ describe("ABAP Debugger: stepping", () => {
     const con = held().connections[0] as SessionsFacts["connections"][number];
     facts = { active: VA03, connections: [{ ...con, sessions: [...con.sessions, { id: VA03, busy: false, sessionNumber: 1 }], stopped: [] }] };
     await s.discover();
+    expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("commit");
+  });
+});
+
+describe("ABAP Debugger: which stop is the agent's", () => {
+  // Two sessions of one connection stopped at once: the user's (number 1, in "ABAP Debugger(1)") and the agent's
+  // (number 2, in "ABAP Debugger(2)"). Only the debugger whose title names the agent's session is the agent's.
+  const USER = "/app/con[0]/ses[0]";
+  const AGENT = "/app/con[0]/ses[1]";
+  const UDBG = "/app/con[0]/ses[2]";
+  const ADBG = "/app/con[0]/ses[3]";
+  const titled = (n: number): Screen => ({ ...debuggerScreen(), windows: [{ ...(debuggerScreen().windows[0] as Screen["windows"][number]), title: `ABAP Debugger(${n})  (Exclusive)` }] });
+  const both: SessionsFacts = {
+    active: UDBG,
+    connections: [
+      {
+        id: "/app/con[0]",
+        description: "ECC",
+        disabledByServer: false,
+        // The user's debugger comes first: the one a "first match" would take.
+        sessions: [
+          { id: UDBG, busy: false, transaction: "S000", program: "RSTPDAMAIN", sessionNumber: 3, debugger: { session: 1, program: "SAPMV45A", line: "5" } },
+          { id: ADBG, busy: false, transaction: "S000", program: "RSTPDAMAIN", sessionNumber: 4, debugger: { session: 2, program: "SAPMV45A", line: "9" } },
+        ],
+        stopped: [{ id: USER }, { id: AGENT }],
+      },
+    ],
+  };
+  const surface = (number: number | undefined) => {
+    const main = host(async (op, p) => {
+      if (op === "screen") return p.session === AGENT ? fixture("va03") : titled(p.session === UDBG ? 1 : 2);
+      if (op === "info") return { id: p.session, busy: false, ...(number === undefined ? {} : { sessionNumber: number }) };
+      if (op === "act" && p.session === AGENT) return never();
+      if (op === "sessions") return both;
+      return { done: true };
+    });
+    return { main, s: sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: host(async () => both).t, watchMs: { first: 5, every: 5 } }) };
+  };
+
+  test("the agent's stop is the debugger that names its session, never the user's stopped one", async () => {
+    const { s } = surface(2);
+    const e = await (await s.open({ id: `sapgui:${AGENT}`, surface: "sapgui", where: "t" })).act({ do: "key", key: 0 }).catch((x: unknown) => x);
+    expect((e as Error).message).toStartWith("The step stopped at a breakpoint");
+    expect((e as Error).message).toContain(`sapgui:${ADBG}`);
+    expect((e as Error).message).not.toContain(`sapgui:${UDBG}`);
+    const theirs = await s.open({ id: `sapgui:${UDBG}`, surface: "sapgui", where: "t" });
+    const mine = await s.open({ id: `sapgui:${ADBG}`, surface: "sapgui", where: "t" });
+    for (const key of [5, 8]) {
+      const a = await theirs.assess({ do: "key", key });
+      expect(a.risk).toBe("commit");
+      expect(decide(OFF, { do: "key", key }, a).run).toBe(false);
+      expect((await mine.assess({ do: "key", key })).risk).toBe("navigate");
+    }
+    // The sessions list names each stopped session's own debugger.
+    const list = await s.discover();
+    expect(list.find((x) => x.id === `sapgui:${AGENT}`)?.title).toContain(ADBG);
+  });
+
+  test("with the session's number not known, the stop is said but no debugger becomes the agent's", async () => {
+    const { s } = surface(undefined);
+    const e = await (await s.open({ id: `sapgui:${AGENT}`, surface: "sapgui", where: "t" })).act({ do: "key", key: 0 }).catch((x: unknown) => x);
+    expect((e as Error).message).toContain("waits in the ABAP Debugger");
+    expect((e as Error).message).toContain("Tell the user");
+    for (const id of [UDBG, ADBG]) expect((await (await s.open({ id: `sapgui:${id}`, surface: "sapgui", where: "t" })).assess({ do: "key", key: 8 })).risk).toBe("commit");
+  });
+});
+
+describe("ABAP Debugger: the agent's stop ends when the server loses sight of it", () => {
+  test("not seen for longer than OWN_MS: the user may have moved it on and stopped there again", async () => {
+    const { dbg } = await stoppedByAgent(async () => ({ done: true }), () => held());
+    await dbg.look({ compact: true });
+    expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("navigate");
+    setSystemTime(new Date(Date.now() + OWN_MS + 1000));
+    try {
+      const a = await dbg.assess({ do: "key", key: 8 });
+      expect(a.risk).toBe("commit");
+      expect(decide(OFF, { do: "key", key: 8 }, a).run).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("seen at a place the agent did not step to: it moved without the agent", async () => {
+    let line = 19;
+    const { dbg } = await stoppedByAgent(async () => ({ done: true }), () => held(String(line)), () => debuggerScreen(line));
+    await dbg.look({ compact: true });
+    expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("navigate");
+    line = 25;
+    await dbg.look({ compact: true });
+    expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("commit");
+  });
+
+  test("the agent's own steps keep it, wherever they go", async () => {
+    let line = 19;
+    const { dbg } = await stoppedByAgent(
+      async () => {
+        line += 1;
+        return { done: true };
+      },
+      () => held(String(line)),
+      () => debuggerScreen(line),
+    );
+    await dbg.look({ compact: true });
+    for (let i = 0; i < 3; i++) await dbg.act({ do: "key", key: 5 });
+    await dbg.look({ compact: true });
+    expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("navigate");
+  });
+
+  test("a debugger that answers nothing (its program runs on) ends the stop: a later stop there is the user's", async () => {
+    let running = false;
+    const { dbg } = await stoppedByAgent(async () => ({ done: true }), () => held(), () => {
+      if (running) throw new HostError(`STOPPED: ${DBG}|2|`);
+      return debuggerScreen();
+    });
+    await dbg.look({ compact: true });
+    running = true;
+    await dbg.look({ compact: true }).catch(() => {});
+    running = false;
     expect((await dbg.assess({ do: "key", key: 8 })).risk).toBe("commit");
   });
 });

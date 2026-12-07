@@ -596,7 +596,14 @@ change the tools or the view format.
   step answers with the place and the source rows, and `sap_sessions`
   says "Classic ABAP Debugger, stopped at ...". Changing a value (its
   value fields, Change content), breakpoints, Exit and the command field
-  are refused; Enter is refused once a value field was typed into.
+  are refused; Enter and the steps are refused once a value field was
+  typed into.
+- SAP GUI scripting: a stop is the agent's only when the debugger's title
+  names the agent's own session (two sessions stopped at once no longer
+  mix up the user's debugger with the agent's), and only while the server
+  keeps sight of it: a stop that moved to a place the agent did not step
+  to, a debugger that stopped answering, or a stop not seen for 60 seconds
+  is the user's again. `/hs` is refused as `/hs`, not as `/h`.
 
 ## 0.6.2 (2026-12-04)
 

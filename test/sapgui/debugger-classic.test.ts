@@ -1,12 +1,12 @@
 // The classic ABAP Debugger (/hset debugger=classic, live, ECC, 2026-12-07): program SAPMSSY3 in the debugged
 // session's own window, which answers scripting while the program is stopped. The same allowlist as the new
 // debugger where the keys are the same; its own fields for the place, the source and the variables.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { type Action, ActionError } from "../../src/core/types.js";
 import { assessDebugger, debuggerPosition, isDebugger, sourceAround } from "../../src/sapgui/debugger.js";
 import type { Control, Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { holdingDebugger, sapguiSurface } from "../../src/sapgui/index.js";
+import { holdingDebugger, OWN_MS, sapguiSurface } from "../../src/sapgui/index.js";
 import { screen as fixture } from "./fixtures.js";
 
 const VA03 = "/app/con[0]/ses[0]";
@@ -215,5 +215,80 @@ describe("classic ABAP Debugger: stepping", () => {
     const list = await sapguiSurface({}, { platform: "win32", transport: main.t }).discover();
     expect(list.find((x) => x.id === `sapgui:${VA03}`)?.title).toBe("Classic ABAP Debugger, stopped at SAPMV45A include MV45AI0V_VBAK-VBELN_ERM, line 16 (MODULE (PAI) VBAK-VBELN_ERM)");
     expect(list.find((x) => x.id === "sapgui:/app/con[0]/ses[1]")?.title).toBe("(does not answer)");
+  });
+});
+
+describe("classic ABAP Debugger: review fixes", () => {
+  test("a step is refused while a value field holds typed input (or is not known to be untouched)", () => {
+    for (const value of [{ text: "0000005001", modified: true }, { text: "0000005000" }])
+      for (const action of [{ do: "key", key: 5 }, { do: "key", key: 8 }, { do: "press", id: "wnd[0]/tbar[1]/btn[8]" }] as Action[])
+        expect(refusal(action, classic("131", { value }))).toContain("holds input");
+    expect(judged({ do: "key", key: 5 }, classic("131", { value: { text: "0000005000", modified: false } })).risk).toBe("navigate");
+  });
+
+  test("its texts name its own fields, not the new debugger's tabs and Variables table", () => {
+    const theirs = judged({ do: "key", key: 8 }, classic("131"), false);
+    expect(theirs.instead).toContain("ABDBG-VNAME1");
+    expect(theirs.instead).not.toContain("Variables table");
+    const refused = refusal({ do: "press", id: "wnd[0]/usr/btnB_BREAKPOINTS" });
+    expect(refused).toContain("classic ABAP Debugger");
+    expect(refused).toContain("ABDBG-VNAME1");
+    expect(refused).not.toContain("tabs");
+    expect(refused).not.toContain("Exit (Application continues running)");
+  });
+
+  /** The agent's Enter in VA03 stops in the classic debugger at line 16; `shown` is what the window shows next. */
+  async function stopped() {
+    const state = { shown: fixture("va03") as Screen };
+    const main = host(
+      () => state.shown,
+      (a) => {
+        if (a.do === "key" && a.key === 0 && state.shown.program !== "SAPMSSY3") state.shown = classic("131", { first: 15, current: 1 });
+      },
+    );
+    const d = await sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: host(() => state.shown, () => {}).t }).open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
+    await d.look({ compact: true });
+    await d.act({ do: "key", key: 0 });
+    return { d, state };
+  }
+
+  test("the agent's own stop is said once, with what it may do there", async () => {
+    const { d } = await stopped();
+    const first = await d.look({ compact: true });
+    expect(first).toStartWith("The step stopped at a breakpoint: this session shows the classic ABAP Debugger, at SAPMV45A include MV45AI0V_VBAK-VBELN_ERM, line 16");
+    expect(first).toContain("F5 step");
+    expect(await d.look({ compact: true })).not.toContain("The step stopped at a breakpoint");
+    expect((await d.assess({ do: "key", key: 8 })).risk).toBe("navigate");
+  });
+
+  test("a stop at a place the agent did not step to is the user's", async () => {
+    const { d, state } = await stopped();
+    await d.look({ compact: true });
+    // The user pressed F5 twice in their window.
+    state.shown = classic("131", { first: 15, current: 3 });
+    await d.look({ compact: true });
+    expect((await d.assess({ do: "key", key: 8 })).risk).toBe("commit");
+  });
+
+  test("the same place, not seen for longer than OWN_MS (the user moved it on, then their Save stopped there again): the user's", async () => {
+    const { d } = await stopped();
+    await d.look({ compact: true });
+    setSystemTime(new Date(Date.now() + OWN_MS + 1000));
+    try {
+      await d.look({ compact: true });
+      const a = await d.assess({ do: "key", key: 8 });
+      expect(a.risk).toBe("commit");
+      expect(decide(OFF, { do: "key", key: 8 }, a).run).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("the source scrolled so the arrow is out of view: still the agent's stop", async () => {
+    const { d, state } = await stopped();
+    await d.look({ compact: true });
+    state.shown = classic("131", { first: 40, current: 99 });
+    await d.look({ compact: true });
+    expect((await d.assess({ do: "key", key: 5 })).risk).toBe("navigate");
   });
 });

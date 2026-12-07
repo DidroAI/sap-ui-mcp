@@ -4,7 +4,9 @@ import { describe, expect, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError } from "../../src/core/types.js";
 import { normalizeAction } from "../../src/core/action.js";
-import { DEBUGGER_REFUSAL, debuggerCommand } from "../../src/core/words.js";
+import { debuggerCommand, debuggerCommandRefusal } from "../../src/core/words.js";
+import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
+import { assessDiag } from "../../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
@@ -21,7 +23,21 @@ const WEB_VA03 = [
   'wnd[0]/usr/ctxtVBAK-VBELN  field  Order = "5000"  (edit)',
 ].join("\n");
 
+/** VA03's initial screen as DIAG reads it. */
+const DIAG_VA03 = {
+  mode: 0,
+  step: 1,
+  session: { language: "E", tcode: "VA03" },
+  windows: [
+    {
+      index: 0, modal: false, title: "Display Sales Order: Initial Screen", program: "SAPMV45A", dynpro: "0102", guiStatus: "", guiStatusProgram: "", size: { rows: 17, cols: 124 }, menus: [], toolbar: [], keys: [], tabstrips: [], tables: [], controls: [], containers: [], elements: [],
+    } as unknown as DiagWindow,
+  ],
+} as unknown as DiagScreen;
+
 const VA03 = "/app/con[0]/ses[0]";
+/** VA03's session as the host says it: number 1, what the debugger's title "ABAP Debugger(1)" names. */
+const VA03_INFO = { id: VA03, busy: false, transaction: "VA03", program: "SAPMV45A", sessionNumber: 1 };
 const DBG = "/app/con[0]/ses[1]";
 const AT = { session: 1, program: "SAPMV45A", screen: "0102", line: "19", event: "PAI" };
 
@@ -115,7 +131,7 @@ describe("ABAP Debugger", () => {
   });
 
   test("an action that stops at a breakpoint is given up and said, not waited on for minutes", async () => {
-    const main = host(async (op) => (op === "screen" ? screen("va03") : never()));
+    const main = host(async (op) => (op === "screen" ? screen("va03") : op === "info" ? VA03_INFO : never()));
     const side = host(async () => HELD);
     const s = sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: side.t, watchMs: { first: 10, every: 10 } });
     const driver = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
@@ -130,7 +146,7 @@ describe("ABAP Debugger", () => {
 
   test("a long step whose session answers is waited on", async () => {
     let finish: (v: unknown) => void = () => {};
-    const main = host(async (op) => (op === "screen" ? screen("va03") : new Promise((r) => (finish = r))));
+    const main = host(async (op) => (op === "screen" ? screen("va03") : op === "info" ? VA03_INFO : new Promise((r) => (finish = r))));
     const side = host(async () => ANSWERS);
     const s = sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: side.t, watchMs: { first: 5, every: 5 } });
     const driver = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
@@ -162,24 +178,27 @@ describe("ABAP Debugger", () => {
     expect(v.run ? "" : v.refused).toContain("switches on the ABAP Debugger");
   });
 
-  test("/h with writes off: a refusal of its own (what /h does, ask the user), never the hand-off of a document to save", () => {
+  test("/h and /hs with writes off: a refusal of its own (what it does, ask the user), never the hand-off of a document to save; SAP GUI, Web GUI, DIAG", () => {
     const off = policyFromEnv({ SAP_WRITE: "off" });
-    const action = { do: "okcode", value: "/h" } as const;
-    const web = webAssess(normalizeAction(action), WEB_VA03, [], { language: "EN" });
-    for (const a of [assess(screen("va03"), action, undefined), web, assess(screen("va03"), { do: "okcode", value: "/hs" }, undefined)]) {
-      expect(a.risk).toBe("commit");
-      expect(a.refusal).toBe(DEBUGGER_REFUSAL);
-      for (const visible of [undefined, "window", "tab"] as const)
-        for (const again of [false, true]) {
-          const v = decide(off, action, a, again, false, visible);
-          const text = v.run ? "" : v.refused;
-          expect(text).toStartWith("/h was not sent: it switches on the ABAP Debugger");
-          expect(text).toContain("ask the user");
-          expect(text).toContain("writes are off");
-          expect(text).not.toContain("locked");
-          expect(text).not.toContain("save");
-        }
-      expect(decide(policyFromEnv({ SAP_WRITE: "on" }), action, a).run).toBe(true);
+    for (const code of ["/h", "/hs"]) {
+      const action = { do: "okcode", value: code } as const;
+      const web = webAssess(normalizeAction(action), WEB_VA03, [], { language: "EN" });
+      for (const [surface, a] of [["sapgui", assess(screen("va03"), action, undefined)], ["webgui", web], ["diag", assessDiag(DIAG_VA03, action)]] as const) {
+        expect(`${surface} ${a.risk}`).toBe(`${surface} commit`);
+        expect(a.refusal).toBe(debuggerCommandRefusal(code));
+        for (const visible of [undefined, "window", "tab"] as const)
+          for (const again of [false, true]) {
+            const v = decide(off, action, a, again, false, visible);
+            const text = v.run ? "" : v.refused;
+            expect(text).toStartWith(`${code} was not sent: it switches on the ABAP Debugger`);
+            expect(text).toContain(`switch it on (${code})`);
+            expect(text).toContain("ask the user");
+            expect(text).toContain("writes are off");
+            expect(text).not.toContain("locked");
+            expect(text).not.toContain("save");
+          }
+        expect(decide(policyFromEnv({ SAP_WRITE: "on" }), action, a).run).toBe(true);
+      }
     }
     // Another command the server cannot classify keeps the general refusal.
     const other = assess(screen("va03"), { do: "okcode", value: "/hx" }, undefined);

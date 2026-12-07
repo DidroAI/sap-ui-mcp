@@ -63,11 +63,19 @@ const CLASSIC_VALUE = /^ABDBG-V\d+VALUE$/i;
 const CLASSIC_VIEW = /\/btn(B_POSI|PLUSBUTTON|MINUSBUTTON|B_LEFT|B_RIGHT|B_VNL|B_VNP)$/i;
 
 export const DEBUGGER_ALLOWED =
-  'In the ABAP Debugger the agent steps and reads: keys F5 (step), F6 (step over), F7 (return), F8 (continue) or their buttons; menu Debugger > Exit (Application continues running), which runs to the end and closes the debugger; tabs; scroll; a variable name in a Variables table\'s "Variable" column (classic debugger: a field name, ABDBG-VNAME1), then Enter.';
+  'In the ABAP Debugger the agent steps and reads: keys F5 (step), F6 (step over), F7 (return), F8 (continue) or their buttons; menu Debugger > Exit (Application continues running), which runs to the end and closes the debugger; tabs; scroll; a variable name in a Variables table\'s "Variable" column, then Enter.';
+export const CLASSIC_ALLOWED =
+  "In the classic ABAP Debugger the agent steps and reads: keys F5 (step), F6 (step over), F7 (return), F8 (continue) or their buttons; a field name in ABDBG-VNAME1 to 4, then Enter; the buttons that move the source or the field rows (B_POSI, PLUSBUTTON, MINUSBUTTON, B_LEFT, B_RIGHT, B_VNL, B_VNP).";
+const allowed = (classic: boolean) => (classic ? CLASSIC_ALLOWED : DEBUGGER_ALLOWED);
 
 /** Why an action is refused in the debugger: what it is, and what the agent may do instead. */
-export function debuggerRefusal(what: string): string {
-  return `${what} is refused in the ABAP Debugger: changing a value, a jump, breakpoints, watchpoints, scripts and ending the program change what the stopped step saves. ${DEBUGGER_ALLOWED} Tell the user anything else you need.`;
+export function debuggerRefusal(what: string, classic = false): string {
+  return `${what} is refused in the ABAP Debugger: changing a value, a jump, breakpoints, watchpoints, scripts and ending the program change what the stopped step saves. ${allowed(classic)} Tell the user anything else you need.`;
+}
+
+/** What the agent is told when its own step stops in the classic debugger, in the session's own window. */
+export function classicStopText(at: string): string {
+  return `The step stopped at a breakpoint: this session shows the classic ABAP Debugger${at ? `, at ${at}` : ""}. Keys F5 step, F6 step over, F7 return, F8 continue; a field name in ABDBG-VNAME1, then Enter, shows its value.`;
 }
 
 /** Where the debugger stands, from its screen: the ABAP code (program, include, line, event) or a screen's flow logic. */
@@ -202,29 +210,36 @@ function setField(screen: Screen, action: Action, target: Control | undefined): 
  * allowlist. `own`: the server sent the step that stopped here (it judged that step), so moving it on is that step.
  */
 export function assessDebugger(screen: Screen, action: Action, target: Control | undefined, own: boolean): Assessment {
-  if (screen.activeWindow && screen.activeWindow !== "wnd[0]") throw new ActionError(`A popup of the ABAP Debugger is open: the user answers it. ${DEBUGGER_ALLOWED}`);
+  const classic = isClassicDebugger(screen);
+  const refuse = (what: string) => new ActionError(debuggerRefusal(what, classic));
+  if (screen.activeWindow && screen.activeWindow !== "wnd[0]") throw new ActionError(`A popup of the ABAP Debugger is open: the user answers it. ${allowed(classic)}`);
   const move = debuggerMove(action, target);
   if (move) {
+    // A step is a roundtrip too: it would carry typed input into the stopped program, as Enter would.
+    const change = pendingChange(screen);
+    if (change) throw new ActionError(`${moveName(move)} is refused here: ${change.id} holds input, and the step would put it into the stopped program. The user clears or confirms it in their SAP window.`);
     const reason = `${moveName(move)} in the ABAP Debugger`;
     if (own) return { risk: "navigate", reason: `${reason}, of the step this server sent` };
     // Not the server's step: what it does is unknown (the user may have pressed Save before the breakpoint).
     return {
       risk: "commit",
       reason: `${reason} runs on a step this server did not send (the user's, or one from before it started), so it is not known to be safe`,
-      instead: "The user steps or continues it in their SAP window; you may read the debugger (sap_look, its tabs, a variable name in the Variables table).",
+      instead: classic
+        ? "The user steps or continues it in their SAP window; you may read the debugger (sap_look, a field name in ABDBG-VNAME1, then Enter)."
+        : "The user steps or continues it in their SAP window; you may read the debugger (sap_look, its tabs, a variable name in the Variables table).",
     };
   }
   const k = action.do === "key" ? vkeyNumber(action.key ?? action.value) : undefined;
   const isEnter = k === 0 || ((action.do === "press" || action.do === "click") && target?.type === "GuiButton" && /\(Enter\)\s*$/i.test((target.tip ?? "").trim()));
   if (isEnter) {
     const change = pendingChange(screen);
-    if (change) throw new ActionError(`Enter is refused here: ${change.id} holds input, and Enter would put it into the stopped program. ${DEBUGGER_ALLOWED}`);
+    if (change) throw new ActionError(`Enter is refused here: ${change.id} holds input, and Enter would put it into the stopped program. ${allowed(classic)}`);
     return { risk: "read", reason: "Enter in the ABAP Debugger: it displays the variables named" };
   }
   if (action.do === "key") {
     const local = localKey(action.key ?? action.value);
     if (local === "tab" || local === "backtab") return { risk: "read", reason: "Tab moves the cursor" };
-    throw new ActionError(debuggerRefusal(`Key ${String(action.key ?? action.value)}`));
+    throw refuse(`Key ${String(action.key ?? action.value)}`);
   }
   switch (action.do) {
     case "scroll":
@@ -235,20 +250,20 @@ export function assessDebugger(screen: Screen, action: Action, target: Control |
     case "press":
     case "click":
       // The classic debugger's buttons that only move what is shown (source rows, field rows, back to the statement).
-      if (target?.type === "GuiButton" && isClassicDebugger(screen) && CLASSIC_VIEW.test(target.id)) return { risk: "read", reason: `button "${(target.tip || target.text || target.id).trim()}" of the classic ABAP Debugger` };
+      if (target?.type === "GuiButton" && classic && CLASSIC_VIEW.test(target.id)) return { risk: "read", reason: `button "${(target.tip || target.text || target.id).trim()}" of the classic ABAP Debugger` };
       if (target?.type === "GuiTab") {
-        if (/TAB_SCRIPT$/i.test(target.id) || /^script$/i.test((target.text ?? "").trim())) throw new ActionError(debuggerRefusal("The Script tab"));
+        if (/TAB_SCRIPT$/i.test(target.id) || /^script$/i.test((target.text ?? "").trim())) throw refuse("The Script tab");
         return { risk: "read", reason: `tab "${target.text ?? target.id}" of the ABAP Debugger` };
       }
-      throw new ActionError(debuggerRefusal(target ? `${target.type === "GuiMenu" ? "Menu entry" : target.type === "GuiButton" ? "Button" : target.type} "${(target.text || target.tip || target.id).trim()}"` : `"${action.do}"`));
+      throw refuse(target ? `${target.type === "GuiMenu" ? "Menu entry" : target.type === "GuiButton" ? "Button" : target.type} "${(target.text || target.tip || target.id).trim()}"` : `"${action.do}"`);
     case "set": {
       const field = setField(screen, action, target);
-      if (!field || !NAME_FIELD.test(field)) throw new ActionError(debuggerRefusal(`Typing into ${field ?? String(action.id)}`));
+      if (!field || !NAME_FIELD.test(field)) throw refuse(`Typing into ${field ?? String(action.id)}`);
       const value = String(action.value ?? "").trim();
-      if (!VARIABLE.test(value)) throw new ActionError(`"${value}" is not a variable name (no spaces, no method calls): the Variable column displays a name such as VBAK-VBELN, LT_ITEMS[1]-MATNR or <FS>.`);
+      if (!VARIABLE.test(value)) throw new ActionError(`"${value}" is not a variable name (no spaces, no method calls): ${classic ? "ABDBG-VNAME1" : "the Variable column"} displays a name such as VBAK-VBELN, LT_ITEMS[1]-MATNR or <FS>.`);
       return { risk: "read", reason: `a variable name for the ABAP Debugger to display (${field})` };
     }
     default:
-      throw new ActionError(debuggerRefusal(`"${action.do}"`));
+      throw refuse(`"${action.do}"`);
   }
 }

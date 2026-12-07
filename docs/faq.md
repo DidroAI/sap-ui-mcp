@@ -435,13 +435,18 @@ says: changing a value, Goto Statement, breakpoints and watchpoints, the
 Script tab, Exit Debugger and Application, the command field. Stepping
 only runs on the step the server already judged. A stop the agent did not
 cause (your own step, or one from before the server started) is yours:
-with `SAP_WRITE=off` the agent may read it but not move it on. With
-`SAP_WRITE=off`, `/h` is refused: you switch debugging on yourself.
+with `SAP_WRITE=off` the agent may read it but not move it on. The
+agent's own stop also becomes yours once it moves to a place the agent
+did not step to, once the debugger stops answering (it runs on), or once
+the server has not seen it for 60 seconds: you may have moved it on and
+stopped there again. With `SAP_WRITE=off`, `/h` and `/hs` are refused:
+you switch debugging on yourself.
 
 The classic debugger (`/hset debugger=classic`) takes over the debugged
 session's own window, which keeps answering: the same steps and reads
 are allowed there, and a field name typed into its Field names column,
-then Enter, displays the value.
+then Enter, displays the value. A step or Enter is refused while one of
+its value fields holds a value you typed.
 
 After F8 runs a program to its end, SAP GUI leaves the debugger window
 open and idle; it answers nothing and closes when the debugged session

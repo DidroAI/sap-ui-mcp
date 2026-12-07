@@ -721,9 +721,10 @@ function Walk($o, $list) {
       if ([bool](T $o 'Required')) { $n.required = $true }
     }
     # The classic ABAP Debugger: the arrow that marks the current statement (ABDBG-ACTUAL[r,0]), and whether a
-    # value field holds a value typed since the last roundtrip.
+    # value field holds a value typed since the last roundtrip. A Modified that cannot be read is left out: the
+    # server then takes the field as typed into (debugger.ts pendingChange), not as untouched.
     if ($n.id -match 'ABDBG-ACTUAL\[') { $ic = [string](T $o 'IconName'); if ($ic) { $n.icon = $ic } }
-    elseif ($nm -match '^ABDBG-V\d+VALUE$') { $n.modified = [bool](T $o 'Modified') }
+    elseif ($nm -match '^ABDBG-V\d+VALUE$') { $md = T $o 'Modified'; if ($null -ne $md) { $n.modified = [bool]$md } }
     # A field has no children: not asked (a failed COM call costs as much as a read).
     return
   }
