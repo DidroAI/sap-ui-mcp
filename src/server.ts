@@ -35,6 +35,7 @@ import { registerRecordTools } from "./record/tools.js";
 import { panelRecorder } from "./record/panel.js";
 import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
+import { namesSid } from "./webdynpro/ids.js";
 import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
 
 export const SERVER_NAME = "sap-ui-automation";
@@ -58,11 +59,14 @@ export function writeRule(policy: Policy): string {
  * user's words, and where to start. Routing between the tools follows.
  */
 function instructions(policy: Policy, systems = false, logon?: string): string {
-  return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI and Fiori in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
+  return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI, Fiori and Web Dynpro in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
 When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it); otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks (more table rows or columns, a menu, an id not listed). Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
 Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
+
+/** How to leave a Web Dynpro app the transaction lists refuse: it has no command field. */
+const WDA_WAY_OUT = 'Open an app the lists allow with {"do":"open","app":"/NS/APP"}, or ask the user to close the tab.';
 
 /**
  * The first line of sap_look's answer when the screen is the one the last
@@ -100,15 +104,15 @@ function originOf(s: SessionInfo): string | undefined {
  */
 export const userSees = (s: SessionInfo, headless: boolean): "window" | "tab" | undefined => (s.surface === "sapgui" ? "window" : headless ? undefined : "tab");
 
-/** A session that is SAP's logon page as far as the list can tell: Web GUI with no system shown yet, or a Fiori tab that asks for a password. */
-const onLogonPage = (s: SessionInfo): boolean => (s.surface === "webgui" && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
+/** A session that is SAP's logon page as far as the list can tell: a Web GUI or Web Dynpro tab with no system shown yet, or a Fiori tab that asks for a password. */
+const onLogonPage = (s: SessionInfo): boolean => ((s.surface === "webgui" || s.surface === "webdynpro") && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
 
 export function sessionLine(s: SessionInfo, i: number, active: boolean): string {
   const sys = [s.system && `${s.system}${s.client ? ` (${s.client})` : ""}`, s.user].filter(Boolean).join(" ");
   const origin = originOf(s);
   // A tab whose system SAP does not show yet (loading, a popup, not logged on) is not one to work in yet.
   // Fiori: some launchpads never name their system, so only Web GUI, whose status bar always does.
-  const unverified = !s.system && s.surface === "webgui" ? "  (not verified: SAP shows no system yet; call sap_sessions again before using it)" : "";
+  const unverified = !s.system && (s.surface === "webgui" || s.surface === "webdynpro") ? "  (not verified: SAP shows no system yet; call sap_sessions again before using it)" : "";
   return `${i + 1}. ${active ? "* " : "  "}${s.surface.padEnd(6)} ${sys.padEnd(22)} ${(s.transaction ?? "").padEnd(8)} "${s.title ?? ""}"  [${s.where}]${origin ? `  origin=${origin}` : ""}  id=${s.id}${unverified}`;
 }
 
@@ -161,10 +165,13 @@ class NotRun extends ActionError {
  * a status message or a popup the agent has not answered: SAP keeps the
  * fields closed until then.
  */
-export function withNextStep(message: string): string {
-  if (/\b(is read-only|greyed out|does not scroll)\b/.test(message) && !/status bar|popup/i.test(message))
-    return `${message}\nNext: read the status bar and any popup (WINDOW wnd[1]) in the screen below and answer them first: SAP keeps fields closed until a warning is accepted with Enter or a popup is answered. A field that stays closed cannot be changed on this screen.`;
-  return message;
+export function withNextStep(message: string, surface?: string): string {
+  if (!/\b(is read-only|greyed out|does not scroll)\b/.test(message) || /status bar|popup/i.test(message)) return message;
+  // Web Dynpro's greyed-out refusal already says where to look.
+  if (surface === "webdynpro" && /Look at the screen/.test(message)) return message;
+  // Web Dynpro has no status bar and no wnd[1]: its messages and popups are lines of its own view.
+  if (surface === "webdynpro") return `${message}\nNext: read MESSAGES and any popup WINDOW in the screen below and answer the popup first. Otherwise the app does not offer it in this state.`;
+  return `${message}\nNext: read the status bar and any popup (WINDOW wnd[1]) in the screen below and answer them first: SAP keeps fields closed until a warning is accepted with Enter or a popup is answered. A field that stays closed cannot be changed on this screen.`;
 }
 
 /**
@@ -185,9 +192,9 @@ const actionFields = {
   col: z.string().optional().describe("Column ID for a table or grid cell."),
   how: z.string().optional().describe("grid: double, select or cell. tree: double, select, expand or collapse."),
   node: z.string().optional().describe("Tree node key."),
-  button: z.string().optional().describe("Toolbar button ID."),
+  button: z.string().optional().describe("Toolbar button ID; Web Dynpro: a menu entry's text."),
   to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row, next, prev, first, last, left or right. An ABAP editor scrolls to its line number from 1."),
-  app: z.string().optional().describe("Fiori launchpad intent for open, such as #SalesOrder-manage."),
+  app: z.string().optional().describe("open: a Fiori intent (#SalesOrder-manage) or a Web Dynpro app (/SCMTMS/FRE_ORDER)."),
   timeout: z.number().optional().describe("Action timeout in seconds (default 180)."),
 };
 /**
@@ -363,7 +370,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       name: SERVER_NAME,
       version: SERVER_VERSION,
       title: "SAP UI MCP",
-      description: "See and drive the SAP screens open on this machine (SAP GUI for Windows, Web GUI, Fiori), with guardrails on writes",
+      description: "See and drive the SAP screens open on this machine (SAP GUI for Windows, Web GUI, Fiori, Web Dynpro), with guardrails on writes",
       websiteUrl: "https://github.com/DidroAI/sap-ui-mcp",
     },
     { instructions: instructions(policy, !!systems, logon) });
@@ -633,7 +640,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           for (let i = 0; i < 20; i++) {
             const { sessions } = await registry.discover();
             info = sessions.find((s) => s.id === id);
-            if (info && (info.system || info.surface !== "webgui")) break;
+            if (info && (info.system || (info.surface !== "webgui" && info.surface !== "webdynpro"))) break;
             await new Promise((res) => setTimeout(res, pollMs ?? 500));
           }
           if (!info) {
@@ -645,7 +652,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           const shows = [info.system && `${info.system}${info.client ? ` (${info.client})` : ""}`, info.user].filter(Boolean).join(" ");
           const differs = (r.client && info.client && info.client !== r.client) || (r.user && info.user && info.user.toUpperCase() !== r.user.toUpperCase());
           const verified = !info.system
-            ? info.surface === "webgui"
+            ? info.surface === "webgui" || info.surface === "webdynpro"
               ? "not verified yet: SAP shows no system, client or user in the tab (still loading, or a popup): call sap_sessions before using it"
               : "the launchpad names no system (some do not): sap_look shows where it is"
             : differs
@@ -663,7 +670,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     {
       title: "Switch the active SAP session",
       description: 'Use to switch the default SAP session for subsequent calls. Returns the newly selected screen.',
-      inputSchema: { session: z.string().describe("number, id, system, transaction or sapgui|webgui|fiori") },
+      inputSchema: { session: z.string().describe("number, id, system, transaction or sapgui|webgui|webdynpro|fiori") },
       // Read-only for SAP: it changes only which session this server's other tools use by default, then reads that session's screen.
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -810,8 +817,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return `${note}\n(timing: ${total} ms in the server: ${phases.map(([k, v]) => `${k} ${v}`).join(", ")}${driver ? `; the action ${driver}` : ""})`;
   }
 
-  /** Leaves a transaction the agent may not work in, and says how that went. */
-  async function leave(d: Driver): Promise<string> {
+  /** Leaves a transaction the agent may not work in, and says how that went. A Web Dynpro tab has no /n: the agent opens another app. */
+  async function leave(d: Driver, surface?: string): Promise<string> {
+    if (surface === "webdynpro") return `A Web Dynpro tab has no /n: ${WDA_WAY_OUT}`;
     try {
       await d.act(normalizeAction({ do: "okcode", value: "/n" }));
       return "The server left it with /n; input that was not saved there is gone.";
@@ -921,6 +929,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   async function openRequestedSession(ref: string | undefined, transaction: string): Promise<CallToolResult> {
     const source = await registry.target(ref);
     if (source.surface === "fiori") return fail("For another Fiori session, open a second launchpad tab or use sap_logon with newSession:true in extension mode.");
+    if (source.surface === "webdynpro") return fail("A Web Dynpro tab runs one app and has no transactions: for a transaction, use a Web GUI or SAP GUI session (sap_sessions lists them).");
     if (source.surface === "webgui") {
       const tab = await queue.run(source.id, "open Web GUI tab", async () => {
         const { driver, info } = await attach(source.id);
@@ -961,9 +970,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return withAnyData(await run(source.id, { do: "okcode", value: "/o" + transaction }, true));
   }
 
+  /**
+   * A Web Dynpro handle the agent wrote for the stable id the act ran with (the judge gives the id whole): what the
+   * agent wrote is right, and it is what the code line and the note keep.
+   */
+  const handleOfActed = (acted: unknown, wrote: unknown): boolean => typeof acted === "string" && typeof wrote === "string" && acted !== wrote && !acted.startsWith("wnd[") && namesSid(acted, wrote);
+  /** The action as the agent's code repeats it: with the Web Dynpro handle it wrote, not the stable id whole. */
+  const asWritten = (acted: NormalizedAction, wrote: unknown): NormalizedAction => (handleOfActed(acted.id, wrote) ? ({ ...acted, id: wrote as string } as NormalizedAction) : acted);
   /** The note of an act on an id written nearly right says what it was read as: "set txtX (you wrote ctxtX)". */
   const youWrote = (note: string, acted: unknown, wrote: unknown): string => {
-    if (wrote === undefined || acted === wrote) return note;
+    if (wrote === undefined || acted === wrote || handleOfActed(acted, wrote)) return note;
     const nl = note.indexOf("\n");
     const line = ` (you wrote ${String(wrote)})`;
     return nl < 0 ? `${note}${line}` : `${note.slice(0, nl)}${line}${note.slice(nl)}`;
@@ -996,7 +1012,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const done = youWrote(shortNote(note), action.id, wrote);
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
-    const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
+    const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote))}` : "";
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
     const after = await d.refresh().catch(() => undefined);
     if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) {
@@ -1005,7 +1021,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     const landed = after && sessionRefusal(policy, after);
     if (landed) {
-      const left = await leave(d);
+      const left = await leave(d, after.surface);
       entry.outcome = { error: `${landed}. ${left}` };
       const screen = await d
         .look({ compact: true })
@@ -1043,10 +1059,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // The transaction the session is in counts too, however it was opened.
       const here = sessionRefusal(policy, facts);
       if (here && !leavesTransaction(policy, action))
-        return `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
+        return facts.surface === "webdynpro"
+          ? `this tab runs an app the agent may not work in: ${here}. ${WDA_WAY_OUT}`
+          : `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
       // Opening an app by its intent is the Fiori launchpad's: said here, as the refusal of an action that cannot run.
-      if (action.do === "open" && facts.surface !== "fiori")
-        throw new ActionError('open works in a Fiori launchpad tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
+      if (action.do === "open" && facts.surface !== "fiori" && facts.surface !== "webdynpro")
+        throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
       return undefined;
     };
     let refused = refusal(info);
@@ -1066,7 +1084,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       }
     }
     const assessment = await driver.assess(action);
-    const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori", userSees(info, headless));
+    const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
     // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
     if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
     return { driver, info, assessment, verdict, screen };
@@ -1078,9 +1096,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * here, and the agent gets the screen it is really on in the same answer.
    */
   async function failedOn(ref: string | undefined, e: unknown): Promise<CallToolResult> {
-    const message = withLogon(withNextStep((e as Error).message));
+    let message = withLogon(withNextStep((e as Error).message));
     try {
       const { driver, info } = await attach(ref);
+      if (info.surface === "webdynpro") message = withLogon(withNextStep((e as Error).message, info.surface));
       const now = await driver.look({ compact: true });
       const last = views.last(info.id);
       // Compared as the driver reads it: the view given last may say its menu or columns as listed before.
@@ -1398,12 +1417,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
         lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : ""}`);
-        codes.push(codeOf(acting));
+        codes.push(codeOf(asWritten(acting, s.action.id)));
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);
         const landed = info && sessionRefusal(policy, info);
         if (landed) {
-          recorded.entry.outcome = { error: `${landed}. ${await leave(driver)}` };
+          recorded.entry.outcome = { error: `${landed}. ${await leave(driver, info.surface)}` };
           end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in: ${recorded.entry.outcome.error}`, error: true, next: n + 1 };
           view = undefined;
           break;

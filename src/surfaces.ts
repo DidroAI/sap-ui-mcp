@@ -4,6 +4,7 @@ import { fioriSurface } from "./fiori/index.js";
 import { sapguiSurface } from "./sapgui/index.js";
 import { sapguiDiagSurface } from "./sapgui-diag/index.js";
 import { diagNotStarted, type SessionProbe } from "./sapgui-diag/remote-session.js";
+import { webdynproSurface } from "./webdynpro/index.js";
 import { webguiSurface } from "./webgui/index.js";
 
 /**
@@ -20,7 +21,7 @@ export { diagNotStarted } from "./sapgui-diag/remote-session.js";
  * a Remote Desktop or Citrix session (asked of Windows, `session` in tests), unless SAP_DIAG_PORT is set.
  */
 export function surfacesFromEnv(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform, o: { session?: SessionProbe } = {}): Surface[] {
-  const all: SurfaceName[] = platform === "win32" ? ["sapgui", "webgui", "fiori"] : ["webgui", "fiori"];
+  const all: SurfaceName[] = platform === "win32" ? ["sapgui", "webgui", "webdynpro", "fiori"] : ["webgui", "webdynpro", "fiori"];
   // Any case, spaces and empty entries ignored, each once: "WebGUI, fiori," is webgui and fiori.
   const named = [...new Set((env.SAP_SURFACES ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))] as SurfaceName[];
   const wanted = named.length ? named : all;
@@ -33,8 +34,9 @@ export function surfacesFromEnv(env: Record<string, string | undefined> = proces
       if (method === "diag" || (method === "auto" && !diagNotStarted(env, { platform, ...o }))) out.push(sapguiDiagSurface(env));
     }
     else if (n === "webgui") out.push(webguiSurface(env));
+    else if (n === "webdynpro") out.push(webdynproSurface(env));
     else if (n === "fiori") out.push(fioriSurface(env));
-    else throw new Error(`Unknown surface "${n}" in SAP_SURFACES (sapgui, webgui, fiori)`);
+    else throw new Error(`Unknown surface "${n}" in SAP_SURFACES (sapgui, webgui, webdynpro, fiori)`);
   }
   return out;
 }

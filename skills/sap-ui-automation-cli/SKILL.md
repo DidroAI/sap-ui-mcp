@@ -72,7 +72,7 @@ sap-ui-automation look --id <id> [--rows 100-150] [--cols VBELN,NETWR]   one con
 sap-ui-automation look --id mbar | --id 'menu[2]'   the menus and their entries; one menu whole
 sap-ui-automation act '<json>' [--full]          one action (below); '[...]' one screen's actions (20 at most)
 sap-ui-automation okcode /nVA03                same as act okcode: starts a transaction (no Enter after it)
-sap-ui-automation open '#Intent-action'        same as act open: a Fiori launchpad app
+sap-ui-automation open '#Intent-action'        same as act open: a Fiori launchpad app (or a Web Dynpro app by name)
 sap-ui-automation new-session VA03 [--session <source-id>]   open another SAP session on a transaction; it becomes the active one
 sap-ui-automation screenshot                     a PNG (charts, HTML panels the text cannot show)
 sap-ui-automation record start "<name>" | assert '<json>' | stop | list | status   a repeatable test
@@ -109,6 +109,7 @@ Everything else is JSON:
 {"do":"set","id":"<abap editor>","row":12,"value":"WRITE 'hi'."}   replace line 12; an editor counts from 1
 {"do":"scroll","id":"<abap editor>","to":12}        an ABAP editor line, from 1
 {"do":"open","app":"#SalesOrder-manage"}            Fiori: a launchpad app by its intent
+{"do":"open","app":"/SCMTMS/FRE_ORDER"}             Web Dynpro: an app by its name
 ```
 
 ## How SAP screens behave

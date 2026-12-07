@@ -136,8 +136,8 @@ Presses a button.
 
 - `btn[N]` in a toolbar is function key N: `press` on it and `key` N do the
   same.
-- `click` is the same as `press` on SAP GUI for Windows (scripting) and on
-  Fiori. The network reader takes it as a click at the control. Web GUI
+- `click` is the same as `press` on SAP GUI for Windows (scripting), on
+  Fiori and on Web Dynpro. The network reader takes it as a click at the control. Web GUI
   takes `click` on a button as `press`, and on a tab or a radio button as
   `select`; on anything else, use `press`.
 - On Web GUI, `press` on `wnd[N]/close` closes a popup that has no button
@@ -344,8 +344,8 @@ Moves a grid, table control, tree, list or ABAP editor.
 
 ### open
 
-Fiori only. Opens a launchpad app by its intent: the part of the app's
-address after `#`, with parameters if needed.
+Fiori and Web Dynpro. On Fiori, opens a launchpad app by its intent: the
+part of the app's address after `#`, with parameters if needed.
 
 ```json
 {"do": "open", "app": "#SalesOrder-manage"}
@@ -361,28 +361,37 @@ address after `#`, with parameters if needed.
   `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write.
 - When the user may not open the app, the answer holds the launchpad's
   error popup.
+- On a Web Dynpro tab, opens an application by its name at its first
+  screen, with `config` for its configuration:
+  `{"do": "open", "app": "/SCMTMS/FRE_ORDER", "config": "/SCMTMS/FRE_ORDER_CFG"}`.
+  The server builds the address on the tab's own host, with its client
+  and language; an address, a path or a parameter is refused. Navigation
+  for the guard; the transaction lists judge the application. Inside a
+  launchpad it is refused: use the intent.
 - On any other surface it is refused: open a transaction with `okcode`.
 
 ## Support by surface
 
-| Verb | SAP GUI, scripting | SAP GUI, network reader (`diag`) | Web GUI | Fiori |
-| --- | --- | --- | --- | --- |
-| `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs |
-| `press` | buttons | buttons, toolbar keys | yes | yes |
-| `click` | as `press` | yes | no: use `press` | as `press` |
-| `key` | yes | yes | yes | its own key list |
-| `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes |
-| `check` | yes | checkboxes, radio buttons | yes, also rows | yes |
-| `combo` | yes | cached value list by key or text (types when uncached) | yes | yes |
-| `okcode` | yes | yes | yes | in a Web GUI app inside the launchpad; elsewhere `/n<intent>` opens that app and `/n` the home page |
-| `f4` | yes | fields | fields, dropdowns | yes |
-| `focus` | yes | fields, grid rows, tree nodes | yes | no |
-| `dblclick` | yes (F2) | yes | yes | yes |
-| `tree` | yes | yes | yes | in a Web GUI app inside the launchpad |
-| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed |
-| `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad |
-| `scroll` | up and down, and an ABAP editor by line | up and down | up, down, sideways | tables and the page |
-| `open` | no | no | no | yes |
+| Verb | SAP GUI, scripting | SAP GUI, network reader (`diag`) | Web GUI | Fiori | Web Dynpro |
+| --- | --- | --- | --- | --- | --- |
+| `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs | fields, dropdowns, checkboxes |
+| `press` | buttons | buttons, toolbar keys | yes | yes | buttons, links; a menu entry with `button`; a tab or step by `value` |
+| `click` | as `press` | yes | no: use `press` | as `press` | as `press` |
+| `key` | yes | yes | yes | its own key list | its own key list, and a button's hotkey |
+| `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes | tabs and roadmap steps by `value`, radio buttons, rows |
+| `check` | yes | checkboxes, radio buttons | yes, also rows | yes | yes |
+| `combo` | yes | cached value list by key or text (types when uncached) | yes | yes | yes |
+| `okcode` | yes | yes | yes | in a Web GUI app inside the launchpad; elsewhere `/n<intent>` opens that app and `/n` the home page | no |
+| `f4` | yes | fields | fields, dropdowns | yes | fields |
+| `focus` | yes | fields, grid rows, tree nodes | yes | no | no |
+| `dblclick` | yes (F2) | yes | yes | yes | buttons and links |
+| `tree` | yes | yes | yes | in a Web GUI app inside the launchpad | by `row`: expand, collapse, select |
+| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
+| `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
+| `scroll` | up and down, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
+| `open` | no | no | no | yes | yes, by the application's name |
+
+Web Dynpro's verbs are explained in [Web Dynpro](../guides/web-dynpro.md#actions).
 
 Fiori hands `okcode`, `tree`, `grid` and `toolbar` to the Web GUI screen
 when a Web GUI app is open inside the launchpad. Without one, an `okcode`

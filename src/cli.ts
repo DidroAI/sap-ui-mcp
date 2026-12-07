@@ -91,7 +91,7 @@ Environment:
   SAP_ALLOW_SYSTEMS=ABA/800,S4H only these systems (and clients)
   SAP_ALLOW_TCODES / SAP_BLOCK_TCODES   transactions the agent may / may not open or work in
   SAP_ALLOW_ORIGINS=https://myhost:44300  only browser tabs of these origins (comma list)
-  SAP_SURFACES=sapgui,webgui,fiori      which kinds of session to look for
+  SAP_SURFACES=webgui,webdynpro,fiori   which kinds of session to look for (also sapgui)
   SAP_BROWSER=launch|attach|extension   launch (default): the server starts Chrome (else Edge, Chromium or Brave) with a
                                         profile of its own (the SAP window) and works only there. attach: your running
                                         Chrome or Edge that allows remote debugging (chrome://inspect/#remote-debugging,

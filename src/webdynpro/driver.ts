@@ -1,0 +1,338 @@
+/**
+ * The Web Dynpro driver: one Web Dynpro ABAP frame, the main frame of its own
+ * tab or a frame the Fiori driver hands in (a Web Dynpro app inside the
+ * launchpad).
+ *
+ * The view reads the screen's controls (page.ts, view.ts); actions find
+ * their control by its id in the view and run as a person's clicks and keys
+ * (act.ts), then wait for Web Dynpro's round trip (idle.ts). The judge
+ * (assess.ts, risk.ts) rates each action on the screen read just before; it
+ * resolves the action's id to the control's whole stable id (`resolved`), so
+ * the action runs on the control judged.
+ */
+import type { Frame, Page } from "playwright-core";
+import { stillOwned } from "../browser/chrome.js";
+import { isWebdynproUrl, tabWhere } from "../browser/classify.js";
+import { screenshotTab, within } from "../browser/tab.js";
+import { ROW_CAP } from "../core/reads.js";
+import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
+import { LOGON_REFUSAL } from "../core/words.js";
+import { cookieIdentity } from "../webgui/screen.js";
+import { wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
+import { loadingShown, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
+import { WDA_NAME } from "../core/action.js";
+import { assessWda, OPEN_HELP_WDA } from "./assess.js";
+import { extractWdaFacts, type WdaFacts } from "./facts.js";
+import { extractWda, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
+import { wdaControlView, wdaFind, wdaView } from "./view.js";
+
+type Env = Record<string, string | undefined>;
+
+/** A tab Chrome has frozen or discarded never answers: discovery must not wait for it. */
+const FACTS_TIMEOUT_MS = 3000;
+
+/** A screen of Web Dynpro reads in some 15 ms (a freight order); a page that does not answer in this time is not read. */
+const READ_TIMEOUT_MS = 10_000;
+
+/** What the frame says about itself and its screen, in one round trip; undefined parts when it does not answer in time. */
+export async function wdaRead(frame: Frame): Promise<{ facts?: WdaFacts; page?: WdaPage; loading?: boolean }> {
+  const expr = `(() => { const facts = (${extractWdaFacts})(); let page; try { page = facts.logon ? undefined : (${extractWda})({ rows: ${Number(ROW_CAP)} }); } catch (e) { page = undefined; } let loading = false; try { loading = (${loadingShown})(); } catch (e) {} return { facts, page, loading }; })()`;
+  return within(
+    Promise.resolve().then(() => frame.evaluate(expr) as Promise<{ facts?: WdaFacts; page?: WdaPage; loading?: boolean }>),
+    READ_TIMEOUT_MS,
+    {},
+  ).catch(() => ({}));
+}
+
+/** What the frame says about itself; undefined when it does not answer in time. */
+export function wdaFacts(frame: Frame): Promise<WdaFacts | undefined> {
+  return within<WdaFacts | undefined>(
+    Promise.resolve().then(() => frame.evaluate(extractWdaFacts)),
+    FACTS_TIMEOUT_MS,
+    undefined,
+  );
+}
+
+/**
+ * Runs in the page: the DOM ids of the focused element and the elements around it, the innermost first; and whether
+ * the focused element is a button, a link or a menu entry (Enter and Space press it).
+ */
+export function focusChain(): { ids: string[]; press: boolean } {
+  const ids: string[] = [];
+  const a = document.activeElement;
+  for (let e: Element | null = a; e && ids.length < 40; e = e.parentElement) if (e.id) ids.push(e.id);
+  const press = !!a && a.matches("a, button, [role=button], [role=link], [role^=menuitem], [ct=B], [ct=LN], [ct=LNC]");
+  return { ids, press };
+}
+
+/** "S4H (300)" from SAP's session cookie of the frame's address; "" when it does not tell. */
+async function systemOf(frame: Frame, f: WdaFacts | undefined): Promise<{ system?: string; client?: string }> {
+  const c = await Promise.resolve()
+    .then(() => cookieIdentity(frame.page(), frame.url()))
+    .catch(() => ({}) as { system?: string; client?: string });
+  // The cookie names a logon of this host; the address's client, when it has one, is the one this page runs in.
+  if (f?.client && c.client && c.client !== f.client) return { client: f.client };
+  return { ...c, ...(f?.client ? { client: f.client } : {}) };
+}
+
+/** The screen of a frame just read, or an ActionError that says why there is none. */
+async function readPage(frame: Frame): Promise<WdaPage> {
+  const { facts: f, page } = await wdaRead(frame);
+  if (f?.logon) throw new ActionError(LOGON_REFUSAL);
+  if (!page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
+  return page;
+}
+
+/**
+ * The screen of a Web Dynpro frame as text (compact by default); null if the frame is not Web Dynpro. With
+ * `options.id`, that control alone, with all its rows and entries; with `rows` too, those rows, scrolled to.
+ */
+export async function webdynproLookInFrame(frame: Frame, options: Partial<LookOptions> = {}): Promise<string | null> {
+  const { facts: f, page, loading } = await wdaRead(frame);
+  if (!f || (!f.wda && !f.logon && !isWebdynproUrl(frame.url()))) return null;
+  if (f.logon && options.id) throw new ActionError(LOGON_REFUSAL);
+  if (options.id) {
+    if (!page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
+    if (options.rows) return lookRows(frame, page, options.id, options.rows);
+    return wdaControlView(page, options.id);
+  }
+  const id = await systemOf(frame, f);
+  // While Web Dynpro works on a step the screen is from before it: the view says so, and the guard waits or refuses.
+  const busy = !f.logon && (!!loading || wdaInFlight(frame));
+  return wdaView(f, page, { compact: options.compact ?? true, system: id.system ? `${id.system}${id.client ? ` (${id.client})` : ""}` : "", busy });
+}
+
+/** The most scrolls one read of rows makes. */
+const ROW_PAGES = 60;
+
+/**
+ * Rows `from` to `to` of a table or tree: those the page holds, and for the others the table is scrolled to them
+ * (Web Dynpro holds only some rows in the page and fetches the others as the table scrolls).
+ */
+async function lookRows(frame: Frame, page: WdaPage, ident: string, rows: { from: number; to: number }): Promise<string> {
+  let t = wdaFind(page, ident);
+  if (!t.c.table) return wdaControlView(page, ident, rows);
+  const got = new Map<number, WdaRow>();
+  const take = (c: WdaControl) => {
+    for (const r of c.table?.rows ?? []) if (r.index >= rows.from && r.index <= rows.to) got.set(r.index, r);
+  };
+  take(t.c);
+  const end = Math.min(rows.to, t.c.table.total - 1);
+  let scrolled = "";
+  for (let n = 0; n < ROW_PAGES; n++) {
+    let missing: number | undefined;
+    for (let i = rows.from; i <= end; i++)
+      if (!got.has(i)) {
+        missing = i;
+        break;
+      }
+    if (missing === undefined) break;
+    const before = [...got.keys()].length;
+    scrolled = await wdaScrollTo(frame, t, missing);
+    t = wdaFind(await readPage(frame), t.c.sid || t.id);
+    take(t.c);
+    if (got.size === before) break;
+  }
+  const table = t.c.table ?? { cols: [], rows: [], total: 0, first: 0, visible: 0, tree: false };
+  const all: WdaControl = { ...t.c, table: { ...table, rows: [...got.values()].sort((a, b) => a.index - b.index) } };
+  const view = wdaControlView({ windows: [{ name: "main", title: "", controls: [all] }], ms: 0 }, all.sid || t.id, rows);
+  return scrolled ? `${view}\n  (${scrolled.replace(/^scroll \S+: /, "the table is scrolled now: ")})` : view;
+}
+
+/** The application a Web Dynpro frame runs ("/SCMTMS/FRE_ORDER"); undefined when it does not say. */
+export async function webdynproAppInFrame(frame: Frame): Promise<string | undefined> {
+  return (await wdaFacts(frame))?.app || undefined;
+}
+
+/** Does the id name a control of this frame's screen (one or several)? False when the frame does not read. */
+export async function webdynproHas(frame: Frame, id: string): Promise<boolean> {
+  const { page } = await wdaRead(frame);
+  if (!page) return false;
+  try {
+    wdaFind(page, id);
+    return true;
+  } catch (e) {
+    return /names \d+ controls/.test((e as Error).message);
+  }
+}
+
+/** What the judge read under a place id ("popup1/btn[0]"): a control without a stable id is found again by its place only. */
+export interface JudgedPlace {
+  kind: string;
+  label: string;
+  window: string;
+}
+/** The place ids judged last on each frame, with what they named: the act checks it acts on that control. */
+const judgedPlaces = new WeakMap<Frame, Map<string, JudgedPlace>>();
+
+/** Why the control a place id names now is not the one judged under it; undefined when it is. Pure. */
+export function placeChanged(judged: JudgedPlace, now: JudgedPlace): string | undefined {
+  if (judged.kind === now.kind && judged.label === now.label && judged.window === now.window) return undefined;
+  return `it was ${judged.kind} "${judged.label}" when judged and is ${now.kind} "${now.label}" now`;
+}
+
+/** Remembers what a place id named when judged (a control with a stable id is found by it, and needs nothing). */
+function rememberPlace(frame: Frame, page: WdaPage | undefined, action: Action): void {
+  const known = judgedPlaces.get(frame) ?? new Map<string, JudgedPlace>();
+  judgedPlaces.set(frame, known);
+  if (!page || typeof action.id !== "string") return;
+  try {
+    const { c, id, window } = wdaFind(page, action.id);
+    if (c.sid) known.delete(id);
+    else known.set(id.toLowerCase(), { kind: c.kind, label: c.label, window });
+  } catch {
+    // The judge said why already.
+  }
+}
+
+/**
+ * Classifies an action on a Web Dynpro frame: read, navigate or commit. Refuses on a logon page. An action on a
+ * control finds it first (an ActionError when the id names none or several) and gives its whole stable id, or its
+ * place id, as `resolved`: the server acts with that id, on the control judged.
+ */
+export async function webdynproAssessInFrame(frame: Frame, action: Action, options: { unreadFloor?: boolean } = {}): Promise<Assessment> {
+  const { facts: f, page } = await wdaRead(frame);
+  if (f?.logon) throw new ActionError(LOGON_REFUSAL);
+  const ctx = { language: f?.language, app: f?.app, title: f?.title, ...(options.unreadFloor ? { unreadFloor: true } : {}) };
+  if (action.do === "key") {
+    const f = await within<{ ids?: unknown; press?: unknown } | undefined>(
+      Promise.resolve().then(() => frame.evaluate(focusChain)),
+      FACTS_TIMEOUT_MS,
+      undefined,
+    ).catch(() => undefined);
+    const focus = Array.isArray(f?.ids) ? f.ids.filter((x): x is string => typeof x === "string") : [];
+    return assessWda(action, page, { ...ctx, focus, focusPress: f?.press === false ? false : undefined });
+  }
+  if (action.id && !page) throw new ActionError("The Web Dynpro screen could not be read (still loading?). Look again in a moment.");
+  const a = assessWda(action, page, ctx);
+  rememberPlace(frame, page, action);
+  return a;
+}
+
+/** How long an app opened in the tab may take to show its first screen. */
+const OPEN_MS = 60_000;
+
+/**
+ * The address of a Web Dynpro application on the host of `at`: /sap/bc/webdynpro/<namespace>/<name> ("sap" for an
+ * application without a namespace), with the client and language of the tab and the configuration. Built from names
+ * only (WDA_NAME): the agent gives no path and no parameter of its own.
+ */
+export function wdaAppUrl(at: string, app: string, f: { client?: string | undefined; language?: string | undefined; config?: string | undefined }): string {
+  const name = app.trim();
+  if (!WDA_NAME.test(name) || (f.config !== undefined && !WDA_NAME.test(f.config))) throw new ActionError(OPEN_HELP_WDA);
+  const m = /^\/([^/]+)\/(.+)$/.exec(name);
+  const [ns, short] = m ? [m[1] as string, m[2] as string] : ["sap", name];
+  const u = new URL(`/sap/bc/webdynpro/${ns.toLowerCase()}/${short.toLowerCase()}`, new URL(at).origin);
+  if (f.client && /^\d{3}$/.test(f.client)) u.searchParams.set("sap-client", f.client);
+  if (f.language && /^[A-Za-z0-9]{1,2}$/.test(f.language)) u.searchParams.set("sap-language", f.language.toUpperCase());
+  if (f.config) u.searchParams.set("sap-wd-configid", f.config.toUpperCase());
+  return u.href;
+}
+
+/** Opens an application in the tab, on the host it is on, and waits until its first screen reads. */
+async function wdaOpen(page: Page, action: Action, client: string | undefined): Promise<string> {
+  const f = await wdaFacts(page.mainFrame());
+  const app = String(action.app ?? "").toUpperCase();
+  const url = wdaAppUrl(page.url(), app, { client: f?.client || client, language: f?.language, ...(typeof action.config === "string" ? { config: action.config } : {}) });
+  const frame = page.mainFrame();
+  const mark = wdaMark(frame);
+  await page.goto(url, { waitUntil: "load", timeout: OPEN_MS });
+  // The page comes as a frame of the app, which fetches its first screen in round trips of its own: done when the
+  // tab is quiet and a control reads.
+  const until = Date.now() + OPEN_MS;
+  for (;;) {
+    const idle = await wdaIdle(frame, mark, Math.max(1000, until - Date.now()));
+    const { facts, page: screen } = await wdaRead(frame);
+    if (facts?.logon) return `opened ${app}: SAP asks for a logon (${LOGON_REFUSAL})`;
+    if (facts?.wda && screen?.windows.some((w) => w.controls.length)) return `opened ${facts.app || app}${facts.title ? ` "${facts.title}"` : ""}`;
+    if (idle !== "idle" || Date.now() > until) return `opened ${url}; its first screen has not come yet: look again in a moment`;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+/** Runs an action on a Web Dynpro frame: a key to the focused element, or an action on the control its id names. */
+export async function webdynproActInFrame(frame: Frame, action: Action): Promise<string> {
+  if (action.do === "key") {
+    if ((await wdaFacts(frame))?.logon) throw new ActionError(LOGON_REFUSAL);
+    return wdaKey(frame, action);
+  }
+  if (action.do === "open") throw new ActionError("In a launchpad, open apps with the launchpad's intents; open works on a Web Dynpro tab of its own.");
+  if (["okcode", "grid", "toolbar", "focus"].includes(action.do))
+    throw new ActionError(`"${action.do}" does not work in a Web Dynpro app. Use press, set, select, check, combo, f4, tree, scroll or key, with ids from sap_look.`);
+  if (!action.id) throw new ActionError(`"${action.do}" needs the id of a control from sap_look.`);
+  const page = await readPage(frame);
+  // A place id names whatever is at that place now: the act runs only if that is still the control judged.
+  const judged = judgedPlaces.get(frame)?.get(String(action.id).trim().toLowerCase());
+  if (judged) {
+    const { c, id, window } = wdaFind(page, String(action.id));
+    const changed = placeChanged(judged, { kind: c.kind, label: c.label, window });
+    if (changed) throw new ActionError(`${id}: the screen changed under it (${changed}), so nothing was done. Look again.`);
+  }
+  return wdaActOn(frame, page, action);
+}
+
+/** The session line of a Web Dynpro tab. */
+export async function describeWda(page: Page, id: string, f: WdaFacts | undefined): Promise<SessionInfo> {
+  const url = new URL(page.url());
+  const who = f?.logon ? {} : await systemOf(page.mainFrame(), f);
+  const client = who.client || f?.client || undefined;
+  const title = f?.title || (await page.title().catch(() => ""));
+  return {
+    id,
+    surface: "webdynpro",
+    ...(who.system ? { system: who.system } : {}),
+    ...(client ? { client } : {}),
+    ...(f?.app ? { transaction: f.app } : {}),
+    ...(title ? { title } : {}),
+    where: tabWhere(title, page.url()),
+    url: `${url.origin}${url.pathname}`,
+  };
+}
+
+export class WebDynproDriver implements Driver {
+  constructor(
+    public info: SessionInfo,
+    private readonly page: Page,
+    private readonly env: Env,
+  ) {}
+
+  /** The tab is open, its browser connected, and it is still a Web Dynpro tab. */
+  valid(): Promise<boolean> {
+    return stillOwned(this.page, "webdynpro", this.env);
+  }
+
+  private get frame(): Frame {
+    if (this.page.isClosed()) throw new Error(`${this.info.where} was closed. Call sap_sessions to list the open sessions.`);
+    return this.page.mainFrame();
+  }
+
+  async refresh(): Promise<SessionInfo> {
+    const f = await wdaFacts(this.frame);
+    if (!isWebdynproUrl(this.page.url()) && !f?.wda) throw new Error(`${this.info.where} is no longer a Web Dynpro session. Call sap_sessions to list the open sessions.`);
+    this.info = await describeWda(this.page, this.info.id, f);
+    return this.info;
+  }
+
+  async look(options: LookOptions): Promise<string> {
+    const r = await webdynproLookInFrame(this.frame, options);
+    if (r === null) throw new ActionError(`${this.info.where} does not answer as a Web Dynpro page (still loading?). Look again in a moment, or call sap_sessions.`);
+    return r;
+  }
+
+  assess(action: Action): Promise<Assessment> {
+    return webdynproAssessInFrame(this.frame, action);
+  }
+
+  act(action: Action): Promise<string> {
+    // Opening an application is this tab's: in a launchpad frame, the launchpad opens apps.
+    if (action.do === "open") return wdaOpen(this.page, action, this.info.client);
+    return webdynproActInFrame(this.frame, action);
+  }
+
+  screenshot(): Promise<Buffer> {
+    return screenshotTab(this.page);
+  }
+
+  /** Nothing to release: the tab is the user's, and the Chrome connection is shared with the other surfaces. */
+  async close(): Promise<void> {}
+}

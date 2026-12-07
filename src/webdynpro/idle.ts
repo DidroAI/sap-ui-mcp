@@ -1,0 +1,129 @@
+/**
+ * When a Web Dynpro screen is done after an action.
+ *
+ * Web Dynpro answers an event (a click, a value that changed) with a POST
+ * from its frame and shows its busy indicator (`#ur-loading`) while it
+ * waits; some events wait in its queue a moment before they leave. An
+ * action is over when, after the request had time to start, no request of
+ * the frame (or of a frame inside it) is in flight, the busy indicator is
+ * hidden, and nothing has moved for a quiet period. Other frames of the tab
+ * are left out: a Fiori launchpad around a Web Dynpro app keeps its own
+ * connections open and is never quiet.
+ */
+import type { Frame, Page, Request } from "playwright-core";
+
+/** How long a request may take to leave after a click or a key: Web Dynpro's queue holds some events a moment. */
+export const LEAD_MS = 400;
+/** How long nothing must move before the screen counts as done. */
+export const QUIET_MS = 150;
+/** How long an action waits for its round trip before it says the app is still working. */
+export const IDLE_TIMEOUT_MS = 60_000;
+const POLL_MS = 25;
+
+interface Traffic {
+  /** Requests in flight, with the frame that made them. */
+  inflight: Map<Request, Frame | null>;
+  /** When each frame last started or ended a request (also for the frames around it). */
+  last: WeakMap<Frame, number>;
+  /** How many requests each frame (with the frames inside it) started. */
+  started: WeakMap<Frame, number>;
+}
+const trafficOf = new WeakMap<Page, Traffic>();
+
+const frameOf = (r: Request): Frame | null => {
+  try {
+    return r.frame();
+  } catch {
+    // A request without a frame (a service worker).
+    return null;
+  }
+};
+
+/** The frame and the frames around it. */
+function* upFrom(f: Frame | null): Generator<Frame> {
+  for (let x = f; x; x = x.parentFrame()) yield x;
+}
+
+/** Counts the page's requests by frame, from the first use on. */
+export function watchWda(page: Page): Traffic {
+  const known = trafficOf.get(page);
+  if (known) return known;
+  const t: Traffic = { inflight: new Map(), last: new WeakMap(), started: new WeakMap() };
+  const touch = (f: Frame | null, start: boolean) => {
+    const now = Date.now();
+    for (const x of upFrom(f)) {
+      t.last.set(x, now);
+      if (start) t.started.set(x, (t.started.get(x) ?? 0) + 1);
+    }
+  };
+  page.on("request", (r) => {
+    const f = frameOf(r);
+    t.inflight.set(r, f);
+    touch(f, true);
+  });
+  const done = (r: Request) => {
+    const f = t.inflight.get(r) ?? frameOf(r);
+    t.inflight.delete(r);
+    touch(f, false);
+  };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  trafficOf.set(page, t);
+  return t;
+}
+
+/** Requests in flight from the frame or a frame inside it. */
+function inflight(t: Traffic, frame: Frame): number {
+  let n = 0;
+  for (const f of t.inflight.values()) for (const x of upFrom(f)) if (x === frame) n++;
+  return n;
+}
+
+/** Has the frame (or a frame inside it) a request in flight? Counted from the page's first use (watchWda). */
+export function wdaInFlight(frame: Frame): boolean {
+  try {
+    return inflight(watchWda(frame.page()), frame) > 0;
+  } catch {
+    // A frame without a page that reports its requests: its busy indicator alone tells.
+    return false;
+  }
+}
+
+/** Runs in the page: is Web Dynpro's busy indicator (`#ur-loading`) on show? */
+export function loadingShown(): boolean {
+  const e = document.getElementById("ur-loading");
+  if (!e) return false;
+  const s = getComputedStyle(e);
+  return s.display !== "none" && s.visibility !== "hidden";
+}
+
+/** Is Web Dynpro's busy indicator on show? False when the frame does not answer (it is being replaced). */
+async function busy(frame: Frame): Promise<boolean> {
+  return frame.evaluate(loadingShown).catch(() => false);
+}
+
+/** A mark to wait from: what the frame had started before the action. */
+export function wdaMark(frame: Frame): number {
+  return watchWda(frame.page()).started.get(frame) ?? 0;
+}
+
+/**
+ * Waits until the frame is done after an action that began at `mark` (wdaMark before the action): "idle", or
+ * the words that say it is still working after `timeoutMs`.
+ */
+export async function wdaIdle(frame: Frame, mark: number, timeoutMs = IDLE_TIMEOUT_MS, leadMs = LEAD_MS): Promise<string> {
+  const t = watchWda(frame.page());
+  const t0 = Date.now();
+  // The request may leave a moment after the click: wait for it, or for the busy indicator, as long as the lead.
+  while (Date.now() - t0 < leadMs) {
+    if ((t.started.get(frame) ?? 0) > mark || (await busy(frame))) break;
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+  for (;;) {
+    if (frame.isDetached()) return "idle";
+    const quiet = inflight(t, frame) === 0 && Date.now() - (t.last.get(frame) ?? 0) >= QUIET_MS;
+    if (quiet && !(await busy(frame))) return "idle";
+    if (Date.now() - t0 >= timeoutMs) return `Web Dynpro is still working after ${Math.round(timeoutMs / 1000)} s: look again in a moment`;
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+}

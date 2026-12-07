@@ -13,6 +13,7 @@
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tailHandle } from "../core/ids.js";
+import { wdaHandles } from "../webdynpro/ids.js";
 import { codeOf } from "../sdk/code.js";
 import type { NormalizedAction } from "../core/action.js";
 import type { Action, Driver, ObservedStep, PersonWatcher, SessionInfo } from "../core/types.js";
@@ -21,7 +22,7 @@ import { captureValue, evaluate } from "./checks.js";
 import { atomicWrite, NotRegularFile, readRegular } from "./files.js";
 import { type Capture, type Check, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable } from "./format.js";
 import { detour } from "./replay.js";
-import { type Control, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
+import { type Control, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
 
 export interface RecorderOptions {
   /** Where recordings are written and read (SAP_RECORD_DIR). */
@@ -66,6 +67,17 @@ export interface CaptureInput {
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
+
+/**
+ * The shortest id that names a control on this screen alone, when it is shorter than its id: a tail of a SAP GUI
+ * path, a handle of a Web Dynpro stable id (a place id such as popup1/btn[0] has none).
+ */
+export function handleOn(screen: ParsedScreen, id: string): string | undefined {
+  if (screen.surface !== "webdynpro") return tailHandle(screen.controls.map((c) => c.id), id);
+  if (!id || /\[\d+\]$/.test(id)) return undefined;
+  const h = wdaHandles(screen.controls.map((c) => c.id).filter((x) => x && !/\[\d+\]$/.test(x))).get(id);
+  return h && h !== id ? h : undefined;
+}
 
 /** The screen as it is, once the step before it is over: never one from before that step. */
 async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
@@ -280,10 +292,13 @@ export class Recorder {
     await this.save();
     this.notify(this.test, "on");
     const t = screen.transaction;
-    const clean = !t || HOME.has(t.toUpperCase()) ? `Begin with {"do":"okcode","value":"/n<transaction>"} so the replay starts clean.` : `The session is in ${t}: if the first step is not an okcode, the replay will start with /n${t}. Begin with {"do":"okcode","value":"/n<transaction>"} so the test does not depend on that.`;
+    const clean =
+      screen.surface === "webdynpro"
+        ? `A replay opens ${t ?? "the app"} fresh before the first step ({"do":"open","app":"${t ?? "<app>"}"}), so record from its first screen.`
+        : !t || HOME.has(t.toUpperCase()) ? `Begin with {"do":"okcode","value":"/n<transaction>"} so the replay starts clean.` : `The session is in ${t}: if the first step is not an okcode, the replay will start with /n${t}. Begin with {"do":"okcode","value":"/n<transaction>"} so the test does not depend on that.`;
     // A popup open now is not in the recording: a replay cancels it before its first step, so a first step that answers it would find nothing.
-    const popup = screen.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id)).at(-1);
-    const open = popup ? ` A popup is open ("${popup.title}"): a replay closes any popup before its first step, so answering this one as the first step cannot be replayed. Close it, then start the test with an okcode.` : "";
+    const popup = screen.windows.filter((w) => isPopupId(w.id)).at(-1);
+    const open = popup ? ` A popup is open ("${popup.title}"): a replay closes any popup before its first step, so answering this one as the first step cannot be replayed. Close it${screen.surface === "webdynpro" ? "" : ", then start the test with an okcode"}.` : "";
     return `Recording "${name}" on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Every sap_act that works is now a step. ${clean}${open}`;
   }
 
@@ -337,19 +352,23 @@ export class Recorder {
     // "do" first: the file is read by people.
     const { do: verb, ...rest } = action;
     const step: Step = { action: { do: verb, ...rest } };
+    const wda = before?.surface === "webdynpro";
     step.at = at.toISOString();
     if (ms !== undefined) step.ms = ms;
     const found = before && action.id ? locate(before, String(action.id)) : undefined;
     if (found && before) {
-      const handle = tailHandle(before.controls.map((c) => c.id), found.control.id);
+      const handle = handleOn(before, found.control.id);
       step.target = { id: found.control.id, type: found.control.type, ...(found.control.label ? { label: found.control.label } : {}), ...(handle ? { handle } : {}) };
+      // Web Dynpro: the action keeps the handle, as the agent reads it; the stable id whole is the target's, and a
+      // replay finds the control by it first (replay.ts).
+      if (wda && step.action) step.action.id = handle ?? found.control.id;
     }
     if (this.group) step.group = this.group;
     if (risk) step.risk = risk;
     if (before) {
       step.on = refOf(before);
       // The popup the step was done on: on the DIAG method its ids do not name the window (replay.ts `confirming`).
-      const popup = before.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id)).at(-1);
+      const popup = before.windows.filter((w) => isPopupId(w.id)).at(-1);
       if (popup) {
         step.on.popup = popup.id;
         // A popup that only informs: what a replay may skip when SAP does not show it (replay.ts `confirming`).
@@ -563,7 +582,7 @@ export class Recorder {
       c.id = found.control.id;
       c.type = found.control.type;
       if (found.control.label) c.label = found.control.label;
-      const handle = tailHandle(screen.controls.map((x) => x.id), c.id);
+      const handle = handleOn(screen, c.id);
       if (handle) c.handle = handle;
       // "This field, as it is now."
       if (!given.length) c.value = found.control.value;
@@ -593,7 +612,7 @@ export class Recorder {
       if (!found) throw new Error(`No control ${input.id} on this screen.`);
       c.id = found.control.id;
       if (found.control.label) c.label = found.control.label;
-      const handle = tailHandle(screen.controls.map((x) => x.id), c.id);
+      const handle = handleOn(screen, c.id);
       if (handle) c.handle = handle;
     }
     const got = captureValue(screen, c);

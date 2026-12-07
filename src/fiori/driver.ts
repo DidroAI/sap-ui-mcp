@@ -4,7 +4,8 @@
  *
  * - look: the UI5 reader in every frame with UI5; a Web GUI app the launchpad
  *   shows in an iframe is read by the Web GUI reader and added below a
- *   `WEBGUI FRAME` line.
+ *   `WEBGUI FRAME` line; a Web Dynpro app, by the Web Dynpro driver below a
+ *   `WEBDYNPRO FRAME` line, and a key with the focus in it is judged there.
  * - act: the control is found by its UI5 id, then clicked or typed into with
  *   real input events on its DOM element; only dropdown entries and scrolling
  *   go through the control's API. An id that no UI5 frame knows goes to the
@@ -13,17 +14,19 @@
  */
 import type { Frame, Page } from "playwright-core";
 import type { ChromeTab } from "../browser/chrome.js";
-import { isWebguiUrl } from "../browser/classify.js";
+import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { screenshotTab, within } from "../browser/tab.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { startGuiTcodes } from "../core/guard.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiTransactionInFrame } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
+import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { assessAction, intentOf, keyOf } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
+export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
 /** Actions only SAP GUI screens have: they go to the Web GUI frame. */
 const WEBGUI_ONLY = new Set(["okcode", "tree", "grid", "toolbar"]);
 /** Shared action names -> what the UI5 reader does with the control. */
@@ -203,7 +206,7 @@ export async function pageInfo(page: Page): Promise<Ui5Info> {
  * The session line of a tab, from what the page says and its URL. `gui`: the transaction the shown Web GUI frame
  * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
  */
-export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string): SessionInfo {
+export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string): SessionInfo {
   const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `browser tab ${n}`, title: i.title || tab.title };
   let client = i.client;
   try {
@@ -221,6 +224,7 @@ export function sessionOf(tab: { id: string; title: string; url: string }, n: nu
   const hash = tab.url.indexOf("#");
   const started = gui ?? (/^shell-startgui$/i.test(i.intent ?? "") && hash >= 0 ? startGuiTcodes(tab.url.slice(hash))?.[0] : undefined);
   if (started) s.gui = started;
+  if (wda) s.wda = wda;
   return s;
 }
 
@@ -301,8 +305,21 @@ export class FioriDriver implements Driver {
 
   async refresh(): Promise<SessionInfo> {
     const i = await pageInfo(this.page);
-    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction());
+    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication());
     return this.info;
+  }
+
+  /** The application the Web Dynpro app on screen runs (sessionOf's `wda`): the first shown Web Dynpro frame that names one. Never throws. */
+  private async wdaApplication(): Promise<string | undefined> {
+    try {
+      for (const f of (await this.frames()).webdynpro) {
+        const a = await webdynproAppInFrame(f);
+        if (a) return a;
+      }
+    } catch {
+      /* the frames changed while read */
+    }
+    return undefined;
   }
 
   /**
@@ -341,10 +358,12 @@ export class FioriDriver implements Driver {
 
   // ---- frames
 
-  private async frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; unread: Frame[] }> {
+  private async frames(): Promise<{ ui5: Frame[]; webgui: Frame[]; webdynpro: Frame[]; unread: Frame[] }> {
     const ui5: Frame[] = [];
     const webguiFrames: Frame[] = [];
-    /** Drawn frames that are neither (a Web Dynpro app in the launchpad, another non-UI5 page) or did not answer. Nothing in them is read or acted on. */
+    /** Drawn frames of a Web Dynpro app in the launchpad: read and judged by the Web Dynpro driver. */
+    const webdynpro: Frame[] = [];
+    /** Drawn frames that are none of these (a BSP or any other page in the launchpad) or did not answer. Nothing in them is read or acted on. */
     const unread: Frame[] = [];
     let silent = 0;
     for (const f of this.page.frames()) {
@@ -353,9 +372,14 @@ export class FioriDriver implements Driver {
       const kind = await within(
         f.evaluate(() => {
           const w = window as unknown as { sap?: { ui?: { getCore?: unknown } } };
-          // Web GUI's own markers, as classify.ts readSigns: [lsdata] alone is Lightspeed, which Web Dynpro draws with too.
+          // SAP GUI for HTML: Lightspeed ([lsdata]) with Web GUI's own system information or command field, as
+          // classify.ts readSigns. Web Dynpro draws with Lightspeed too: its own hidden fields, and none of Web GUI's.
+          // Lightspeed alone is drawn by BSP (HTMLB) and others too: such a frame is not read.
           if (w.sap?.ui?.getCore) return "ui5";
-          return document.querySelector("[lsdata]") && (document.getElementById("ToolbarOkCode") || document.querySelector("[id^='sysInfoAreaMenuItemSAPITS_']")) ? "webgui" : "";
+          if (!document.querySelector("[lsdata]")) return "";
+          const gui = !!document.querySelector("[id^='sysInfoAreaMenuItemSAPITS_']") || !!document.getElementById("ToolbarOkCode");
+          if (gui) return "webgui";
+          return document.getElementById("fesrAppName") || document.getElementById("sap-wd-secure-id") ? "webdynpro" : "";
         }).catch(() => ""),
         5000,
         "silent",
@@ -363,17 +387,17 @@ export class FioriDriver implements Driver {
       if (kind === "silent") silent++;
       // Web Dynpro ABAP draws with Lightspeed too ([lsdata]), but it is no SAP GUI screen: the Web GUI reader would
       // find none in it and its judge would rate a key there blind (live 2026-12-05: Enter in the MDG inbox, navigate).
-      if (!top && /\/sap\/bc\/webdynpro\//i.test(f.url())) {
-        if (await frameShown(f)) unread.push(f);
+      if (!top && !isWebguiUrl(f.url()) && (isWebdynproUrl(f.url()) || kind === "webdynpro")) {
+        if (await frameShown(f)) webdynpro.push(f);
       } else if (!top && (isWebguiUrl(f.url()) || kind === "webgui")) {
         // The launchpad keeps the frame of a Web GUI app it left, hidden: that screen is not on screen, and no key may go to it.
         if (await frameShown(f)) webguiFrames.push(f);
       } else if (kind === "ui5") ui5.push(f);
-      // Neither UI5 nor Web GUI, or silent (a Web Dynpro app mid round trip at another address): what a key does there is not known.
+      // Neither UI5, Web GUI nor Web Dynpro, or silent (a Web Dynpro app mid round trip at another address): what a key does there is not known.
       else if (!top && (kind === "" || kind === "silent") && (await frameShown(f))) unread.push(f);
     }
     this.silentFrames = silent;
-    return { ui5, webgui: webguiFrames, unread };
+    return { ui5, webgui: webguiFrames, webdynpro, unread };
   }
 
   // ---- idle
@@ -417,7 +441,7 @@ export class FioriDriver implements Driver {
     // Right after an action the page was already waited for.
     if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000));
     const info = await this.refresh();
-    const { ui5, webgui: wf } = await this.frames();
+    const { ui5, webgui: wf, webdynpro: wd } = await this.frames();
     const head = [
       "FIORI",
       info.transaction ?? "",
@@ -436,6 +460,9 @@ export class FioriDriver implements Driver {
     // The home page while the address names an app that has not opened: the header names the page shown.
     if (info.transaction && parts.some((x) => /^PAGE .*\(#Shell-home, the launchpad home: /.test(x))) parts[0] = head.replace(/^FIORI {2}\S+/, "FIORI  Shell-home");
     if (options.id) {
+      // One control of a Web Dynpro app in the launchpad: read there, with its rows scrolled to.
+      if (parts.length === 1)
+        for (const f of wd) if (await webdynproHas(f, options.id)) return (await webdynproLookInFrame(f, { id: options.id, ...(options.rows ? { rows: options.rows } : {}) })) ?? "";
       // One control: its lines only, also the part of it below the fold.
       if (parts.length === 1) throw new ActionError(`No control "${options.id}" on this Fiori screen (a control of a Web GUI app inside the launchpad is read with the whole screen). Take the id from sap_look: the text after # in the compact view.`);
       return parts.join("\n");
@@ -447,6 +474,10 @@ export class FioriDriver implements Driver {
     for (const f of wf) {
       const r = await webguiLookInFrame(f, options.compact).catch((e: Error) => `[Web GUI frame error] ${e.message.split("\n")[0]}`);
       if (r) parts.push(`${WEBGUI_MARK} (SAP GUI for HTML inside the launchpad; its ids are SAP GUI scripting ids, its actions those of Web GUI)\n${r.replace(/\s+$/, "")}`);
+    }
+    for (const f of wd) {
+      const r = await webdynproLookInFrame(f, { compact: options.compact }).catch((e: Error) => `[Web Dynpro frame error] ${e.message.split("\n")[0]}`);
+      if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
     return parts.join("\n");
   }
@@ -472,6 +503,22 @@ export class FioriDriver implements Driver {
       return { frame: f, result };
     }
     return miss;
+  }
+
+  /**
+   * Does this action belong to a Web Dynpro frame? An action on a control does when the frame's view has its id; a
+   * key but Back, when the focus is in the frame (a frame that cannot say counts as focused). The same answer for the judge
+   * and the act: both ask here first.
+   */
+  private async toWebdynpro(action: Action, wd: Frame[]): Promise<Frame | undefined> {
+    if (action.do === "open") return undefined;
+    if (action.id) {
+      for (const f of wd) if (await webdynproHas(f, action.id)) return f;
+      return undefined;
+    }
+    // Back is no key into the frame: it is the launchpad's back button, as with the focus in a frame not read.
+    if (action.do === "key" && keyOf(action)?.name !== "back") for (const f of wd) if (await focusIn([f])) return f;
+    return undefined;
   }
 
   /**
@@ -519,7 +566,11 @@ export class FioriDriver implements Driver {
       if (!intentOf(action.app)) throw new ActionError(OPEN_HELP);
       return assessAction(action, undefined);
     }
-    const { ui5, webgui: wf, unread } = await this.frames();
+    const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
+    // An id of a Web Dynpro app's view, or a key with the focus in its frame: judged by the Web Dynpro rules. A key its
+    // reader does not place on a control it read is judged as in a frame this server does not read (`unreadFloor`).
+    const wdf = await this.toWebdynpro(action, wd);
+    if (wdf) return webdynproAssessInFrame(wdf, action, { unreadFloor: true });
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) return webguiAssessInFrame(frame, action);
     // A key the surface does not have fails here, before the guard judges it.
@@ -600,7 +651,13 @@ export class FioriDriver implements Driver {
 
   private async act1(action: Action): Promise<string> {
     if (action.do === "open") return this.open(action);
-    const { ui5, webgui: wf } = await this.frames();
+    const { ui5, webgui: wf, webdynpro: wd } = await this.frames();
+    const wdf = await this.toWebdynpro(action, wd);
+    if (wdf) {
+      const note = await webdynproActInFrame(wdf, action);
+      await this.idle();
+      return note;
+    }
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) {
       const note = await webguiActInFrame(frame, action);

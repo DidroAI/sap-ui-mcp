@@ -6,6 +6,34 @@ change the tools or the view format.
 
 ## Unreleased
 
+### Added
+
+- Web Dynpro ABAP and FPM apps (SAP TM, MDG, SRM): read and act, guarded.
+  A Chrome tab at a `/sap/bc/webdynpro/` address is a session of its own
+  (`webdynpro`, on by default in `SAP_SURFACES` and in the Docker image),
+  its transaction the application (`/SCMTMS/FRE_ORDER`). The view prints
+  its buttons with hotkeys and menus, fields, tabs, tables and trees,
+  popups and messages in the usual line format, with handles of Web
+  Dynpro's stable ids (`popup1/btn[0]` for a popup button that has none;
+  ids of one rendering, `WD0736`, are refused). `press` (with `button` for
+  a menu entry), `set`, `select`, `check`, `combo`, `f4`, `tree`, `scroll`,
+  `key` and `open` (an application by its name) run on it and wait for its
+  round trip. The guard fails closed: Edit, Save, SAP TM's planning and
+  charges functions, the page footer's Save, Yes and OK on a popup that
+  asks, emphasized buttons, Enter in a form field and anything unknown are
+  writes; FPM's own search, help and export functions, value helps,
+  Cancel and No are not. On an initial screen not for display, picking in
+  a value help (a row, its OK, a value link) is a write: SAP TM opens the
+  object picked for editing. A Web Dynpro app inside the launchpad is read and
+  judged by the same rules, and the transaction lists check its
+  application too; a key there whose control its reader does not see (the
+  focus on none it reads) is refused under writes off, but Tab, Shift+Tab
+  and Back. Recording, replay, the SDK (`sap.open(app)`) and the
+  `sap-ts` export cover it; see [Web Dynpro](docs/guides/web-dynpro.md).
+  Tabs of Edge and other Chromium browsers are classified the same way.
+- `doctor`: the browser block is headed `Browser: Web GUI, Fiori, Web Dynpro`
+  and names the Web Dynpro tabs it finds.
+
 ### Changed
 
 - DIAG: the menu line ends `(every entry: sap_look with id "mbar")`.
@@ -397,11 +425,10 @@ change the tools or the view format.
   the MDG inbox, a TM freight order) was taken for SAP GUI for HTML, as
   both draw with Lightspeed, and keys into it were judged blind: with
   `SAP_WRITE=off`, Enter and F8 with the focus in the app reached SAP, and
-  the answer said nothing was sent. Its frame is now one the server does
-  not read: the view says so in one line (`FRAME Web Dynpro app <name>:
-  not read ...`), nothing in it gets an id, and with the focus in it every
-  key but Tab and Shift+Tab is judged a write. Web GUI says "Nothing was
-  sent to SAP" only when no frame of the page sent a request.
+  the answer said nothing was sent. Its frame is no longer taken for Web
+  GUI: it is read and judged as a Web Dynpro app (see Added: Web Dynpro).
+  Web GUI says "Nothing was sent to SAP" only when no frame of the page
+  sent a request.
 - Answers: an action's answer no longer sends the agent to look again. The
   diff header says `every other line is unchanged` and `NO CHANGE` says the
   screen is `exactly as in your last view`, where both said `sap_look shows

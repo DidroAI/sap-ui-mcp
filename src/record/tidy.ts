@@ -33,7 +33,7 @@
  * included when the test writes and the policy lets it: run it on a test
  * system or a fake.
  */
-import { actionText, type NormalizedAction } from "../core/action.js";
+import { actionText, type NormalizedAction, WDA_NAME } from "../core/action.js";
 import type { Policy } from "../core/guard.js";
 import type { Driver } from "../core/types.js";
 import type { Sap } from "../sdk/session.js";
@@ -72,7 +72,7 @@ interface Item {
 }
 
 const TRACE_ONLY = ["screen", "shot", "code"] as const;
-const isOpen = (s: Step) => s.action?.do === "okcode" && /^\/n\S/i.test(String(s.action.value ?? ""));
+const isOpen = (s: Step) => (s.action?.do === "okcode" && /^\/n\S/i.test(String(s.action.value ?? ""))) || (s.action?.do === "open" && WDA_NAME.test(String(s.action.app ?? "")));
 const marked = (s: Step) => !!(s.expect?.length || s.capture?.length || s.note);
 const sameScreen = (a: ScreenRefT | undefined, b: ScreenRefT | undefined) => !!a && !!b && a.program === b.program && a.screen === b.screen && a.transaction === b.transaction;
 const text = (s: Step) => (s.action ? actionText(s.action as NormalizedAction) : "(check only)");
@@ -154,7 +154,7 @@ export function tidy(original: SapTest, options: TidyOptions = {}): TidyResult {
       const seg = items.slice(i, j);
       const head = (seg[0] as Item).s;
       const dead = j < items.length && isOpen(head) && !seg.some((x) => x.s.risk === "commit" || marked(x.s) || keep.has(x.n));
-      if (dead) drop("abandoned", seg, `a visit to ${String(head.action?.value)} where nothing was saved, checked, captured or noted before the next /n`);
+      if (dead) drop("abandoned", seg, `a visit to ${String(head.action?.value ?? head.action?.app)} where nothing was saved, checked, captured or noted before the next /n`);
       else out.push(...seg);
       i = j;
     }

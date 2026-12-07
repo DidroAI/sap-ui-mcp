@@ -20,7 +20,7 @@ import { installSkills, readIfThere, type SkillTarget } from "./skills.js";
 
 type Env = Record<string, string | undefined>;
 type WriteMode = "off" | "on";
-const SURFACES: SurfaceName[] = ["sapgui", "webgui", "fiori"];
+const SURFACES: SurfaceName[] = ["sapgui", "webgui", "webdynpro", "fiori"];
 const WRITES: WriteMode[] = ["off", "on"];
 
 export interface InitAnswers {

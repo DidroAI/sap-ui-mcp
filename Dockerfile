@@ -34,7 +34,7 @@ LABEL org.opencontainers.image.title="SAP UI MCP" \
 # SAP_WRITE is not set: as on any machine, writes are on unless -e SAP_WRITE=off.
 ENV NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    SAP_SURFACES=webgui,fiori \
+    SAP_SURFACES=webgui,webdynpro,fiori \
     SAP_CHROME_HEADLESS=on
 
 WORKDIR /app

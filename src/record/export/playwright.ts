@@ -249,6 +249,7 @@ function captureLines(c: Capture, fiori: boolean): string[] {
 }
 
 export function exportPlaywright(test: SapTest, options: PlaywrightOptions = {}): string {
+  if (test.recorded.surface === "webdynpro") throw new Error("a Web Dynpro recording cannot be exported for Playwright yet: export it as sap-ts, which runs on the same guard");
   refuseUnmapped(test);
   const fiori = test.recorded.surface === "fiori";
   const psap = options.flavor === "playwright-sap";

@@ -180,6 +180,7 @@ harness and raw results are not public yet.
 | --- | --- | --- | --- | --- |
 | Web GUI | ✓ | ✓ | ✓ | Chrome or Edge, through the extension or a window the server opens |
 | Fiori | ✓ | ✓ | ✓ | Chrome or Edge, the same ways |
+| Web Dynpro (SAP TM, MDG, FPM apps) | ✓ | ✓ | ✓ | Chrome or Edge, the same ways |
 | SAP GUI for Windows | ✓ | – | – | SAP GUI scripting; the network reader (experimental) where scripting is not available |
 | SAP GUI for Java | – | – | – | not supported |
 
@@ -222,6 +223,7 @@ read them offline.
 [Getting started](docs/getting-started/index.md) ·
 [Tutorial](docs/getting-started/tutorial.md) ·
 [Chrome and Edge: Web GUI and Fiori](docs/guides/chrome.md) ·
+[Web Dynpro](docs/guides/web-dynpro.md) ·
 [Docker](docs/guides/docker.md) ·
 [SAP GUI for Windows](docs/guides/sap-gui-windows.md) ·
 [Reusable workflows](docs/guides/workflows.md) ·

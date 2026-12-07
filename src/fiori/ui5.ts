@@ -580,8 +580,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
           else lines.push(`sap.ushell.ShellBarButton id=${id} text="${tip}"`);
         }
       }
-      // A Web Dynpro app in the launchpad runs in an iframe without UI5: nothing in it is read or acted on. Said
-      // in one line, so the screen is not taken for an empty one (audit 2026-12-04: the MDG inbox showed nothing).
+      // A Web Dynpro app in the launchpad runs in an iframe without UI5: the driver reads it below a WEBDYNPRO FRAME
+      // line. Said here in one line, so the screen is not taken for an empty one (audit 2026-12-04: the MDG inbox).
       if (/IframeApplicationContainer$/.test(t)) {
         let url = "";
         try {
@@ -597,7 +597,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
         }
         if (kind === "WDA" || /\/sap\/bc\/webdynpro\//i.test(url)) {
           const app = /\/webdynpro\/(?:[^/?]+\/)?([^/?]+)/i.exec(url)?.[1] ?? "";
-          lines.push(`FRAME Web Dynpro app${app ? ` ${app}` : ""}: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.`);
+          lines.push(`FRAME Web Dynpro app${app ? ` ${app}` : ""}: see WEBDYNPRO FRAME below`);
           return;
         }
       }

@@ -217,7 +217,7 @@ describe("act", () => {
     expect((await run(["okcode", "/nZT02"])).code).toBe(0);
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nZT02" }]);
     // open reaches sap_act, which says where it works (this fake session is a Web GUI tab).
-    expect((await run(["open", "#SalesOrder-manage"])).err).toContain("open works in a Fiori launchpad tab only");
+    expect((await run(["open", "#SalesOrder-manage"])).err).toContain("open works in a Fiori launchpad or Web Dynpro tab only");
     expect((await run(["okcode"])).code).toBe(2);
     expect((await run(["open", "a", "b"])).code).toBe(2);
   });

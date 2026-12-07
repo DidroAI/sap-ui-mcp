@@ -192,6 +192,14 @@ describe("the transaction a session is in", () => {
     expect(sessionRefusal(allow, { transaction: "Shell-startGUI", gui: "SESSION_MANAGER" })).toBeUndefined();
     expect(sessionRefusal(policyFromEnv({ SAP_ALLOW_TCODES: "VA03" }), { transaction: "Shell-startGUI", gui: "VA03" })).toContain("SHELL-STARTGUI is not in SAP_ALLOW_TCODES");
   });
+  test("a launchpad tab: the app of a Web Dynpro frame in it is checked too (SAP-61)", () => {
+    const block = policyFromEnv({ SAP_BLOCK_TCODES: "/ZTEST/ORDER" });
+    expect(sessionRefusal(block, { transaction: "Shell-startWDA", wda: "/ztest/order" })).toBe("transaction /ZTEST/ORDER (the Web Dynpro app in this launchpad tab) is blocked (SAP_BLOCK_TCODES)");
+    expect(sessionRefusal(block, { transaction: "Shell-startWDA", wda: "/ZTEST/OTHER" })).toBeUndefined();
+    const allow = policyFromEnv({ SAP_ALLOW_TCODES: "Shell-startWDA,/ZTEST/OTHER" });
+    expect(sessionRefusal(allow, { transaction: "Shell-startWDA", wda: "/ZTEST/ORDER" })).toBe("transaction /ZTEST/ORDER (the Web Dynpro app in this launchpad tab) is not in SAP_ALLOW_TCODES");
+    expect(sessionRefusal(allow, { transaction: "Shell-startWDA", wda: "/ZTEST/OTHER" })).toBeUndefined();
+  });
   test("what leaves a transaction", () => {
     const p = policyFromEnv({ SAP_BLOCK_TCODES: "SE38" });
     expect(leavesTransaction(p, { do: "okcode", value: "/n" })).toBe(true);

@@ -49,6 +49,20 @@ without a button are one `keys  keys` line. Its full view keeps one line per
 screen row (`r3  label  NAME@col="value"`). The ids of both views, and SAP
 names alone (`VBAK-VBELN`, `{HEAD}`), name the same element.
 
+A Web Dynpro app is printed in the same line format. Its header names the
+application, and its windows are `main` and the popups (`popup1`...):
+
+```
+WEBDYNPRO /ZTEST/ORDER  SYSTEM ZTS (100)
+WINDOW main  "Display Test Order 4711"
+fpm_ca_toolbar_element_id_2  button  Edit  (Ctrl+E)
+panel_stack_1_col_1_row_1  tabs  [General Data] | Items | Notes
+fgl2_20ac4711.1  field  Carrier = ""  (edit, required, f4)
+MESSAGES  E: Enter a carrier
+```
+
+See [Web Dynpro](../guides/web-dynpro.md#the-view).
+
 ### States
 
 | State | SAP GUI scripting, Web GUI, network reader (compact) | Network reader, full view | Fiori |
@@ -207,6 +221,9 @@ Limits of long lists:
   by scrolling the tree first.
 - On Fiori, `sap_look` with an `id` reads that one control whole (also the
   part of a table below the fold); with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
+- On Web Dynpro, a table or tree shows the rows the page has drawn;
+  `sap_look` with its `id` and `rows` scrolls it there to read others, and
+  leaves it scrolled.
 - On SAP GUI for Windows (scripting), long lists were run on SAP GUI 8.00
   against ECC 6.0: an ALV grid of 162 rows and a classic list of 501 lines
   ([SAP GUI for Windows](../guides/sap-gui-windows.md#limits)).

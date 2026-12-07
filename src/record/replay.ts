@@ -27,7 +27,7 @@ import { vkeyNumber } from "../sapgui/keys.js";
 import { captureValue, evaluate } from "./checks.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
-import { type Control, locate, type ParsedScreen, readSettled } from "./screen.js";
+import { type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled } from "./screen.js";
 
 export interface ReplayOptions {
   /** Values for the test's variables; the file's defaults fill the rest. */
@@ -207,10 +207,10 @@ export const OPTIONAL_SCREENS: { what: string; is: (s: ParsedScreen) => boolean;
   },
 ];
 
-const topWindowOf = (s: ParsedScreen) => s.windows.filter((w) => /^wnd\[\d+\]$/.test(w.id)).at(-1);
+const topWindowOf = (s: ParsedScreen) => s.windows.filter((w) => isWindowId(w.id)).at(-1);
 export const popupOf = (s: ParsedScreen) => {
   const w = topWindowOf(s);
-  return w && w.id !== "wnd[0]" ? w : undefined;
+  return w && isPopupId(w.id) ? w : undefined;
 };
 /** The action that presses a button: by its id, or on the DIAG method a function key or toolbar button by its key. */
 export const pressOf = (c: Control): NormalizedAction => (c.vkey !== undefined && !c.id.startsWith("wnd[") ? normalizeAction({ do: "key", key: c.vkey }) : normalizeAction({ do: "press", id: c.id }));
@@ -350,7 +350,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   const dynpro = (s: string) => s === "sapgui" || s === "webgui";
   const sameIds = info.surface === test.recorded.surface || (dynpro(info.surface) && dynpro(test.recorded.surface) && test.recorded.method !== "diag");
   if (!sameIds) {
-    const on = test.recorded.surface === "fiori" ? "a Fiori" : test.recorded.method === "diag" ? "a SAP GUI (DIAG)" : "a SAP GUI or Web GUI";
+    const on = test.recorded.surface === "fiori" ? "a Fiori" : test.recorded.surface === "webdynpro" ? "a Web Dynpro" : test.recorded.method === "diag" ? "a SAP GUI (DIAG)" : "a SAP GUI or Web GUI";
     return finish(`the test was recorded on ${test.recorded.surface}${test.recorded.method === "diag" ? " through DIAG" : ""}; this session is ${info.surface}, whose controls have other ids. Replay it on ${on} session`);
   }
   // SAP GUI read by scripting and by the DIAG method name controls differently (wnd[0]/usr/ctxtVBAK-VBELN, VBAK-VBELN).
@@ -363,6 +363,16 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   const readNow = () => read(driver, options.pollMs);
   const cleanStart = async (at: ParsedScreen): Promise<ParsedScreen> => {
     let screen = at;
+    // Web Dynpro: the recording's application, opened fresh at its first screen (what is open in the tab is dropped).
+    if (info.surface === "webdynpro") {
+      if (test.steps[0]?.action?.do === "open") return screen;
+      const app = test.start.transaction;
+      if (!app) throw new Abort("the recording does not say which Web Dynpro application it started in: record it again from the application's first screen");
+      await guarded(driver, policy, normalizeAction({ do: "open", app, ...(test.start.program ? { config: test.start.program } : {}) }));
+      screen = await readNow();
+      if ((screen.transaction ?? "").toUpperCase() !== app.toUpperCase()) throw new Abort(`opening ${app} led to ${screen.transaction ?? "no Web Dynpro application"}${screen.title ? ` "${screen.title}"` : ""}`);
+      return screen;
+    }
     // A popup left open blocks the command field: an Information popup is confirmed, any other is cancelled
     // (Cancel never saves; the /n that follows drops unsaved input, as every replay start does).
     for (let i = 0; i < MAX_DETOURS && popupOf(screen) && info.surface !== "fiori"; i++) {
@@ -443,15 +453,22 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       }
       if (step.action) {
         let action = actionWith(step.action, vars);
+        // As the report shows it: a Web Dynpro step with its recorded handle, not the stable id it runs with.
+        const written = action;
         // The screen may have moved the control: find it by its field name before giving up on the id.
         if (runs && action.id && step.target) {
           const found = locate(screen, step.target.id) ?? locate(screen, action.id);
-          if (found && found.by !== "exact") {
+          // Web Dynpro: the recorded handle, read through the stable id it stood for when that control is on the screen.
+          if (screen.surface === "webdynpro" && found) {
+            if (found.control.id !== step.target.id && found.control.id.toLowerCase() !== step.target.id.toLowerCase())
+              r.warnings.push(`${step.target.id} is not on the screen: ${String(action.id)} names ${found.control.id} now`);
+            if (found.control.id !== action.id) action = normalizeAction({ ...action, id: found.control.id });
+          } else if (found && found.by !== "exact") {
             r.warnings.push(`${step.target.id} was found as ${found.control.id} (same field name)`);
             action = normalizeAction({ ...action, id: found.control.id });
           }
         }
-        r.action = actionText(action);
+        r.action = actionText(screen.surface === "webdynpro" ? written : action);
         // The recording confirmed an Information popup here that SAP did not show this time: nothing to answer.
         const confirms = confirming(step, diag);
         // On the DIAG method a popup is named by its place only (wnd[1]): the one on show must be the one recorded.
@@ -586,7 +603,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     }
     options.onStep?.(r);
   }
-  if (failed && (options.leaveOnFailure ?? true) && info.surface !== "fiori")
+  if (failed && (options.leaveOnFailure ?? true) && info.surface !== "fiori" && info.surface !== "webdynpro")
     await guarded(driver, policy, normalizeAction({ do: "okcode", value: "/n" })).catch(() => {});
   return finish();
 }

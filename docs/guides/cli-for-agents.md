@@ -40,7 +40,7 @@ With no arguments, `sap-ui-automation` serves MCP over stdio.
 | `sap-ui-automation act '[<json>, ...]' [--full]` | runs one screen's actions in one call | `sap_act` with `actions` |
 | `sap-ui-automation act set <id> <value>`, `press <id>`, `key <n>`, `okcode <cmd>`, `select <id>`, `check <id> [true\|false]`, `combo <id> [key]`, `f4 <id>`, `dblclick <id>`, `scroll <id> <to>`, `open <intent>` | shorthand for one action | `sap_act` |
 | `sap-ui-automation okcode <cmd>` | same as `act okcode <cmd>`: it submits, no Enter after it | `sap_act` |
-| `sap-ui-automation open <intent>` | same as `act open <intent>`: a Fiori app, e.g. `'#SalesOrder-manage'` | `sap_act` |
+| `sap-ui-automation open <intent>` | same as `act open <intent>`: a Fiori app, e.g. `'#SalesOrder-manage'`, or a Web Dynpro app by its name, e.g. `/SCMTMS/FRE_ORDER` | `sap_act` |
 | `sap-ui-automation screenshot` | writes a PNG of the window or tab | `sap_screenshot` |
 | `sap-ui-automation record <op> ['<json>']` | `start <name>`, `assert '{"check":"status","contains":"saved"}'`, `stop`, `list`, ... | `sap_record` |
 | `sap-ui-automation record start --person [name]` | records what the user does by hand in the Web GUI tab, until `record stop` ([Record a person](record-a-person.md)) | `sap_record` with `watch` |

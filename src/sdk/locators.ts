@@ -4,7 +4,7 @@
  * across actions, and `expect` can poll it until a condition holds.
  */
 import type { Action } from "../core/types.js";
-import { type Control, locate, type ParsedScreen } from "../record/screen.js";
+import { type Control, isWindowId, locate, type ParsedScreen } from "../record/screen.js";
 import type { Sap } from "./session.js";
 
 /** What a control looks like now; `found` false when it is not on the screen. */
@@ -213,7 +213,11 @@ export function parseGrid(text: string, id: string): GridState {
     total = f.total ?? Number.NaN;
   } else {
     const at = head.indexOf("columns: ");
-    const cols = at < 0 ? [] : head.slice(at + "columns: ".length).split(" | ").map((c) => c.trim());
+    // Web Dynpro names the columns empty in every row drawn after the others ("; empty: Note, Weight"): they have no cells.
+    const listed = at < 0 ? "" : head.slice(at + "columns: ".length);
+    const empty = listed.indexOf("; empty: ");
+    const named = empty < 0 ? listed : listed.slice(0, empty);
+    const cols = named ? named.split(" | ").map((c) => c.trim()) : [];
     columns = cols.map((c) => c.split("=")[0] ?? c);
     titles = cols.map((c) => c.split("=").slice(1).join("=") || c);
   }
@@ -234,7 +238,14 @@ export function parseGrid(text: string, id: string): GridState {
       }
       // Two columns with one title are written "Description [col 4]=...": matched by number.
       cells = titles.map((t, i) => named.get(`${t} [col ${numbers[i]}]`) ?? named.get(t) ?? "");
-    } else cells = body.split(" | ").map((c) => c.trim());
+    } else {
+      // Web Dynpro: a selected row ends with "  (selected)"; a tree row's first cell starts with [+] or [-].
+      cells = body
+        .replace(/ {2}\(selected\)$/, "")
+        .split(" | ")
+        .map((c) => c.trim());
+      if (cells[0]) cells[0] = cells[0].replace(/^\[[+-]\] /, "");
+    }
     rows.push({ n: Number(m[1]), cells, text: body });
   }
   return { found: true, id, columns, titles, ...(Number.isNaN(total) ? {} : { total }), rows, text };
@@ -343,7 +354,7 @@ export function findButton(screen: ParsedScreen, label: string): { control?: Con
   const want = label.trim();
   const low = want.toLowerCase();
   const buttons = screen.controls.filter((c) => c.type === "button");
-  const top = screen.windows.filter((w) => /^wnd\[\d+\]$/.test(w.id)).at(-1)?.id;
+  const top = screen.windows.filter((w) => isWindowId(w.id)).at(-1)?.id;
   const rules: ((c: Control) => boolean)[] = [
     (c) => c.label.trim() === want,
     (c) => bareLabel(c.label) === want,

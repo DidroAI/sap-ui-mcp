@@ -1,12 +1,12 @@
 /**
  * The contract every SAP surface implements. A surface (SAP GUI for Windows,
- * Web GUI, Fiori) discovers the sessions the user already has open, and a
+ * Web GUI, Web Dynpro, Fiori) discovers the sessions the user already has open, and a
  * driver reads and acts on one of them. The MCP server only talks to these
  * types, so a new surface (or a second method for one, e.g. SAP GUI without
  * scripting) plugs in without touching the server.
  */
 
-export type SurfaceName = "sapgui" | "webgui" | "fiori";
+export type SurfaceName = "sapgui" | "webgui" | "webdynpro" | "fiori";
 
 /** One SAP session the user has open, as discovery found it. */
 export interface SessionInfo {
@@ -19,11 +19,13 @@ export interface SessionInfo {
   system?: string;
   client?: string;
   user?: string;
-  /** Transaction code shown on screen, e.g. "VA03". */
+  /** Transaction code shown on screen, e.g. "VA03"; Web Dynpro: the application ("/SCMTMS/FRE_ORDER"). */
   transaction?: string;
   /** Fiori: the transaction a Web GUI app inside the launchpad runs ("SE38" under #Shell-startGUI); the lists check it too. */
   gui?: string;
-  /** Window or tab title. */
+  /** Fiori: the application a Web Dynpro app inside the launchpad runs ("/SCMTMS/FRE_ORDER" under #Shell-startWDA); the lists check it too. */
+  wda?: string;
+  /** Window or tab title; Web Dynpro: the page header's title. */
   title?: string;
   /** SAP GUI: how the server reads it, when not by SAP GUI scripting ("diag": the DIAG method). */
   method?: string;

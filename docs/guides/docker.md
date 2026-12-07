@@ -307,7 +307,7 @@ docker run -i --rm --init -e SAP_WRITE=off ... ghcr.io/didroai/sap-ui-mcp
 Every other setting of [Configuration](../reference/configuration.md) is
 passed the same way, with `-e`: `SAP_ALLOW_SYSTEMS`, `SAP_ALLOW_TCODES`,
 `SAP_BLOCK_TCODES`, `SAP_ALLOW_ORIGINS` and the rest. The image sets
-`SAP_SURFACES=webgui,fiori` and `SAP_CHROME_HEADLESS=on`.
+`SAP_SURFACES=webgui,webdynpro,fiori` and `SAP_CHROME_HEADLESS=on`.
 
 ## Files and volumes
 

@@ -5,7 +5,7 @@
 import { systemAllowed, type Policy } from "./guard.js";
 import { type Driver, NotOpenYet, type SessionInfo, type Surface, type SurfaceName } from "./types.js";
 
-const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "fiori"] satisfies SurfaceName[];
+const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "webdynpro", "fiori"] satisfies SurfaceName[];
 
 /** A Web GUI tab and a Fiori tab can carry the same id (the Chrome target): the surface is part of the key. */
 /** A surface and the way it is read ("sapgui (diag)"): SAP GUI can be read two ways at once, and each fails on its own. */
@@ -112,7 +112,7 @@ export class Registry {
     if (n !== undefined && this.last[n - 1]) return this.last[n - 1];
     const exact = this.last.find((s) => s.id.toLowerCase() === r);
     if (exact) return exact;
-    if (n !== undefined || this.surfaces_.has(r) || /^(?:chrome|sapgui|webgui|fiori):/.test(r)) return undefined;
+    if (n !== undefined || this.surfaces_.has(r) || /^(?:chrome|sapgui|webgui|webdynpro|fiori):/.test(r)) return undefined;
     if (SURFACE_NAMES.includes(r)) {
       const of = this.last.filter((s) => s.surface === r);
       return of.find((s) => s.id === this.active) ?? of[0];
