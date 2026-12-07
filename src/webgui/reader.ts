@@ -284,6 +284,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
           const block = controlBlock(screen, sid);
           return block === undefined ? undefined : { block, screen };
         },
+        stuck: () => !!unscrolled,
       },
       options.id,
       options.rows.from,

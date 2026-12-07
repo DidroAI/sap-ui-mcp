@@ -35,6 +35,8 @@ export interface RowSource {
    * control is gone.
    */
   block(): Promise<{ block: string; screen: string } | undefined>;
+  /** True when scrollTo moved nothing (a warning in the status bar, no scrollbar object): only what is on show was read. */
+  stuck?(): boolean;
 }
 
 export interface Row {
@@ -559,10 +561,13 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   }
   // The head says where the table is now.
   if (table) page = { ...page, head: page.head.replace(/; row 0 here is row \d+ of the table\)$/, ")").replace(/(\(visible [^()]*?)(?:, first \d+)?\)/, (_m, v: string) => `${v}${at ? `, first ${at}` : ""})`) };
+  // Nothing scrolled: what is not on show was not read, and is not said to be blank, missing or scrolled to.
+  const stuck = source.stuck?.() ?? false;
   let said = "";
   if (cols?.length) {
     const only = onlyColumns({ ...page, rows: [...got.values()] }, cols);
-    if (only.said) said = ` ${only.said}.`;
+    const miss = stuck && only.said ? /no column (.+?)(?: in this \w+, so|:)/.exec(only.said)?.[1] : undefined;
+    if (only.said) said = miss ? ` Column ${miss} is not on show: not read.` : ` ${only.said}.`;
     page = only;
     got.clear();
     for (const r of only.rows) got.set(r.n, r);
@@ -583,6 +588,21 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
       ? ` Rows ${lastFilled + 1} to ${end} hold nothing: SAP counts ${page.total} rows in this table, blank lines included.`
       : "";
   const unit = page.kind === "editor" ? "lines" : "rows";
+  if (stuck) {
+    const last = Math.min(to, (page.total ?? to + 1) - 1);
+    const out: string[] = [];
+    for (let n = from, a = -1; n <= last + 1; n++) {
+      const missing = n <= last && !got.has(n);
+      if (missing && a < 0) a = n;
+      if (!missing && a >= 0) {
+        out.push(a === n - 1 ? `${a}` : `${a} to ${n - 1}`);
+        a = -1;
+      }
+    }
+    const notShown = out.length ? ` ${unit === "rows" ? "Rows" : "Lines"} ${out.join(", ")} are not on show: not read.` : "";
+    const head = rows.length ? `${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};` : "";
+    return [...page.frame, page.head, ...page.titles, ...(table ? foldEmpty(rows) : rows.map((r) => r.text)), `  (${`${head}${notShown}${where}${skipped}${said}`.trim()})`].join("\n");
+  }
   const note = rows.length
     ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};${scrolledTo}${blank}${where}${skipped}${said})`
     : table && page.total !== undefined && from < page.total
