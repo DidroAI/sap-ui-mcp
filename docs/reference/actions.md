@@ -332,7 +332,7 @@ Moves a grid, table control, tree, list or ABAP editor.
 | a whole number | that row, counted from 0. An ABAP editor uses its line number from 1 |
 | `next`, `prev` | one page down or up (also `down`, `up`, `previous`) |
 | `first`, `last` | the top or the end (also `top`, `bottom`, `start`, `end`) |
-| `right`, `left`, `rightmost`, `leftmost` | a table control's columns, sideways. Web GUI only |
+| `right`, `left`, `rightmost`, `leftmost` | a table control's columns, sideways. Web GUI and SAP GUI for Windows |
 
 - Without `to`: `next`.
 - Without `id`: the one control of the screen that scrolls; if there are
@@ -388,7 +388,7 @@ part of the app's address after `#`, with parameters if needed.
 | `tree` | yes | yes | yes | in a Web GUI app inside the launchpad | by `row`: expand, collapse, select |
 | `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
 | `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
-| `scroll` | up and down, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
+| `scroll` | up, down, a table control sideways, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
 | `open` | no | no | no | yes | yes, by the application's name |
 
 Web Dynpro's verbs are explained in [Web Dynpro](../guides/web-dynpro.md#actions).

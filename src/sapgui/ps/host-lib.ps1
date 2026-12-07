@@ -644,7 +644,8 @@ function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
     elseif ($to -eq 'prev') { $t = $pos - $page }
     elseif ($to -eq 'first') { $t = 0 }
     elseif ($to -eq 'last') { $t = $max }
-    else { $t = [int]$to }
+    elseif ($to -match '^\s*-?\d+\s*$') { $t = [int]$to }
+    else { throw "BAD_SCROLL: scroll `"to`" is a row number counted from 0, or next, prev, first or last; not `"$to`"" }
   }
   elseif ($null -ne $to) { $t = [int]$to }
   else { $t = $pos + $page }
@@ -732,13 +733,24 @@ function Op-Act($req) {
       $res.from = $pos; $res.first = $first; $res.visible = $page; $res.total = $rc
     }
     else {
-      $sb = T $o 'VerticalScrollbar'
-      if ($null -eq $sb) { throw "NO_SCROLL: $id does not scroll" }
+      # Sideways (right, left, rightmost, leftmost): the horizontal scrollbar, which counts the table's columns
+      # that scroll (a recorded script sets horizontalScrollbar.position); the words are the vertical ones there.
+      $to = $a['to']
+      $bar = 'VerticalScrollbar'
+      if ($to -is [string]) {
+        $side = @{ right = 'next'; left = 'prev'; leftmost = 'first'; rightmost = 'last' }[[string]$to]
+        if ($null -ne $side) { $bar = 'HorizontalScrollbar'; $to = $side; $res.sideways = $true }
+      }
+      $sb = T $o $bar
+      if ($null -eq $sb) {
+        if ($bar -eq 'HorizontalScrollbar') { throw "NO_SCROLL: $id does not scroll sideways" }
+        throw "NO_SCROLL: $id does not scroll"
+      }
       $pos = [int](T $sb 'Position')
       $max = [int](T $sb 'Maximum')
       $page = [int](T $sb 'PageSize')
       if ($page -lt 1) { $page = 1 }
-      $target = Scroll-Target $a['to'] $pos $page $max
+      $target = Scroll-Target $to $pos $page $max
       $first = $pos
       if ($target -ne $pos) {
         # Scrolling is a roundtrip: the table is found again, and its position read back.
@@ -747,7 +759,7 @@ function Op-Act($req) {
         Wait-Ready $ses
         $o = G $ses 'FindById' @($id)
         $first = $target
-        $nsb = T $o 'VerticalScrollbar'
+        $nsb = T $o $bar
         if ($null -ne $nsb) { $first = [int](T $nsb 'Position') }
       }
       $res.from = $pos; $res.first = $first; $res.visible = $page; $res.total = $max + $page
