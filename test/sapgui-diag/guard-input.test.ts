@@ -487,7 +487,7 @@ describe("recheck: a box ticked and not sent is held back like a typed value", (
     const f = fake(screen());
     await f.d.act({ do: "check", id: "ZHDR-FLAG" });
     expect(acts(f)).toEqual(["click"]);
-    expect(await f.d.look({ compact: true })).toContain("[x] Flag ZHDR-FLAG@20 (ticked, sent with the next Enter)");
+    expect(await f.d.look({ compact: true })).toContain("chkZHDR-FLAG  checkbox  [x] Flag  (ticked, sent with the next Enter)");
     await expect(f.d.act({ do: "scroll", id: "TC_ITEMS", to: "next" })).rejects.toThrow("ZHDR-FLAG ticked) has not reached SAP yet");
     expect(await f.d.look({ compact: true, id: "TC_ITEMS", rows: { from: 20, to: 25 } })).toContain("not reached SAP yet, and scrolling would send them");
     expect(acts(f)).toEqual(["click"]);
@@ -510,7 +510,7 @@ describe("live 2026-11-20: ids an agent wrote the scripting way", () => {
   });
   test("an id that names nothing is said so with the closest ids, not refused as a write", async () => {
     const f = fake(screen());
-    await expect(f.d.assess({ do: "select", id: "ZHDR-NOTX" })).rejects.toThrow('No control "ZHDR-NOTX" on this screen (closest: ZHDR-NOTE');
+    await expect(f.d.assess({ do: "select", id: "ZHDR-NOTX" })).rejects.toThrow('No control "ZHDR-NOTX" on this screen (closest: txtZHDR-NOTE');
     await expect(f.d.assess({ do: "dblclick", id: "lbl[9,40]" })).resolves.toMatchObject({ risk: "navigate" });
     expect(acts(f)).toEqual([]);
   });

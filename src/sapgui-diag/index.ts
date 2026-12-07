@@ -30,10 +30,11 @@
 import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance } from "../core/ids.js";
+import { containerOf } from "../core/reads.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { ownKeyDecides, SELECTION_SCREEN_ID, safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, visible } from "../core/words.js";
-import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
+import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
 import type { Transport } from "../sapgui/facts.js";
@@ -282,6 +283,17 @@ function keyOf(w: DiagWindow, n: number): DiagKey | undefined {
 }
 
 /**
+ * The table, grid, tree or list an action with `row` or `node` goes to, or undefined. A dropdown is never one: act
+ * ignores `row` on it (combo and set choose its entry, and its function code goes to SAP), so the action is judged
+ * on the dropdown as without `row`.
+ */
+export function rowControl(s: DiagScreen, action: Action): Named | undefined {
+  if (action.row === undefined && action.node === undefined) return undefined;
+  const n = namedControl(s, action.id);
+  return n && n.kind !== "dropdown" ? n : undefined;
+}
+
+/**
  * A main screen that only displays: its title says so (core/words.ts displayScreen) and it offers no Save. The
  * scripting surface's rule (sapgui/assess.ts isDisplayScreen): its buttons move to other views.
  */
@@ -293,8 +305,22 @@ function displayOnly(s: DiagScreen): boolean {
   return keys.length > 0 && !keys.some((k) => SAVE_VKEYS.has(k.vkey) && k.enabled);
 }
 
-export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: DiagContext = {}): Assessment {
+/**
+ * The target set and combo act on: the dropdown namedControl gives (the act path: planCombo), when it gives one that
+ * is not the element found for the id. Judged as that dropdown, never as what the id found in front of it.
+ */
+function actedOn(s: DiagScreen, action: Action, found: Target | undefined): Target | undefined {
+  if (action.do !== "set" && action.do !== "combo") return found;
+  const n = namedControl(s, action.id);
+  if (n?.kind !== "dropdown" || n.cell) return found;
+  const e = n.element;
+  if (found?.kind === "element" && (found.element === e || (found.element.kind === "dropdown" && found.element.row === e.row && found.element.col === e.col))) return found;
+  return { kind: "element", element: e, window: n.window, row: e.row, col: e.col, what: `dropdown ${e.name || `@${e.row},${e.col}`}` };
+}
+
+export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: DiagContext = {}): Assessment {
   const w = active(s);
+  const target = actedOn(s, action, found);
   const lang = s.session.language;
   const shows = !w.modal && displayOnly(s);
   // SAP Easy Access (and the older start menus): Shift+F3 logs off there, whatever the logon language calls it.
@@ -385,7 +411,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
   };
   // The input decides, not the verb: focus, f4, set, check, click, press... all start with a mouse click at the
   // target (plan.ts planPlain), and a click on a push button, a toolbar key or a box with a function code presses it.
-  const onRowOrNode = (action.row !== undefined || action.node !== undefined) && !!namedControl(s, action.id);
+  const onRowOrNode = !!rowControl(s, action);
   // A double-click that reaches SAP as F2 (plan.ts) is judged as F2 first, as {"do":"key","key":2} is: SAP GUI takes
   // one on a field, a button, a table cell or a list line as F2, and a grid's row is opened with F2 (by "press" on
   // GRID[n] too: planPlain). A value help's hit list (a grid with no place of its own) takes the value help's Enter,
@@ -486,7 +512,7 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     case "dblclick":
     case "select": {
       // A row of a table control or a grid, a tree node by "node": selecting or opening it navigates.
-      const n = action.row !== undefined || action.node !== undefined ? namedControl(s, action.id) : undefined;
+      const n = rowControl(s, action);
       if (n) {
         if (action.do === "dblclick" && commitQuestion(s)) return commit("a double-click on a popup that asks to save");
         return { risk: "navigate", reason: `${action.do} on a ${n.kind === "tree" && action.node !== undefined ? "tree node" : "row"}` };
@@ -576,7 +602,9 @@ function lookup(w: DiagWindow, raw: string, action: Action, ci: boolean): Found 
   }
   const cell = /^(.+)\[(\d+)\]$/.exec(raw);
   if (cell) {
-    const [, name = "", n = ""] = cell;
+    const [, given = "", n = ""] = cell;
+    // A grid's row by its scripting id, as the compact view writes the grid: cntlRESULT_LIST/shell[3].
+    const name = containerOf(given);
     const index = Number(n);
     // a grid row: the grid's container name and the row number of the view
     const grid = w.controls.find((c) => c.grid && ((c.container !== undefined && same(c.container, name, ci)) || String(c.id) === name || (!c.area && same(name, "value-help", ci))));
@@ -624,6 +652,21 @@ function lookup(w: DiagWindow, raw: string, action: Action, ci: boolean): Found 
 }
 
 /**
+ * The SAP name with slashes (`/SCWM/FIELD`) of a scripting id that has one (`ctxt/SCWM/FIELD`, also in a whole path
+ * `wnd[0]/usr/ctxt/SCWM/FIELD`), and its type: a tab's (`tabp/SCWM/TAB`) is its function code.
+ */
+export function slashedName(id: string): { type: string; name: string } | undefined {
+  const m = /(?:^|\/)(ctxt|txt|lbl|chk|rad|cmb|btn|pwd|box|tabp)(\/[^/]+\/.+)$/.exec(id.trim());
+  return m ? { type: m[1] as string, name: m[2] as string } : undefined;
+}
+
+/** A scripting path (`wnd[0]/usr/txtX`) of a window other than `w`. */
+export const otherWindow = (w: { index: number }, id: string): boolean => {
+  const m = /^\s*wnd\[(\d+)\]/i.exec(id);
+  return !!m && Number(m[1]) !== w.index;
+};
+
+/**
  * What an action's id means on the screen, by the rule every surface uses
  * (core/ids.ts `resolveId`): the id as the view writes it, then an id
  * written nearly right when it then means one thing only:
@@ -643,8 +686,15 @@ export function findTarget(s: DiagScreen, action: Action): Found {
   const w = active(s);
   const raw = String(action.id ?? action.name ?? "").trim();
   if (!raw) return { none: true };
+  // A whole scripting path names its window: another window's (one behind the popup) is not this one's element of
+  // the same name. Nothing here; noTargetText says where it is.
+  if (otherWindow(w, raw)) return { none: true };
   const exact = lookup(w, raw, action, false);
   if (!("none" in exact)) return exact;
+  // A scripting id of a name with slashes in it (`ctxt/SCWM/FIELD`, as the compact view writes it, also in a whole
+  // path): that name and nothing else. Its last part (`FIELD`) may be another element of the screen.
+  const slashed = slashedName(raw);
+  if (slashed) return lookup(w, slashed.type === "tabp" ? `{${slashed.name}}` : slashed.name, action, true);
   const last = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
   // A scripting type prefix (ctxt, txt, chk, btn...): lower case before SAP's upper-case name, or one of the known ones.
   const bare = /^[a-z]+[A-Z%<*]/.test(last) ? last.replace(/^[a-z]+/, "") : last.replace(/^(?:ctxt|txt|lbl|chk|rad|cmb|btn|tbl|pwd)(?=.)/i, "");
@@ -707,6 +757,9 @@ export function findTarget(s: DiagScreen, action: Action): Found {
     if ("several" in from) return from;
     if ("target" in from && from.target.kind === "element" && from.target.element.kind !== "button" && from.target.element.kind !== "label") return from;
   }
+  // An id of a line that holds several (`Sales {tabpT\01}`, `Back {btn[3]}`) copied with its braces: the id in them.
+  const inner = /^\{([a-z]+[A-Z%*\[/].*)\}$/.exec(raw)?.[1];
+  if (inner) return findTarget(s, { ...action, id: inner });
   return { none: true };
 }
 
@@ -722,6 +775,9 @@ export function nearId(s: DiagScreen, action: Action, target: Target | undefined
   const w = active(s);
   const raw = action.id.trim();
   if (!("none" in lookup(w, raw, action, false))) return undefined;
+  // The id the compact view writes for it (`ctxtVBAK-VBELN`, `tabpT\01`): written right, acted on as written.
+  if (target.kind === "element" && same(elementId(w, target.element), raw, false)) return undefined;
+  if (target.kind === "tab" && w.tabstrips.some((ts) => ts.tabs.some((t) => t.row === target.row && t.col === target.col && same(tabId(t), raw, false)))) return undefined;
   let id: string | undefined;
   if (target.kind === "element" && target.element.name) id = target.element.name;
   else if (target.kind === "tab") {
@@ -840,22 +896,60 @@ export function resolveTarget(s: DiagScreen, action: Action): Target | undefined
   return "target" in f ? f.target : undefined;
 }
 
-/** The ids the active window offers, as the view writes them: what a refused id is compared with. */
+/** The ids the active window offers, as the compact view writes them (`ctxtVBAK-VBELN`, `tabpT\01`, `btn[3]`): what a refused id is compared with. */
 export function idsOf(s: DiagScreen): string[] {
   const w = active(s);
   const out: string[] = [];
-  for (const e of w.elements) if (!e.hidden && e.name && e.kind !== "label" && e.kind !== "group") out.push(e.name);
-  for (const e of w.elements) if (!e.hidden && e.fcode) out.push(`{${e.fcode}}`);
-  for (const t of w.tabstrips) for (const tab of t.tabs) if (tab.fcode) out.push(`{${tab.fcode}}`);
+  for (const e of w.elements) if (!e.hidden && e.kind !== "label" && (e.kind !== "group" || e.name)) out.push(elementId(w, e));
+  for (const t of w.tabstrips) for (const tab of t.tabs) if (tab.fcode || tab.id) out.push(tabId(tab));
+  for (const k of w.toolbar) if (k.enabled) out.push(`btn[${k.vkey}]`);
   for (const t of w.tables) for (const c of t.columns) out.push(`${c.name}[0]`);
   for (const c of w.controls) if (c.grid) out.push(`${c.container ?? (c.area ? String(c.id) : "value-help")}[0]`);
   for (const k of [...w.toolbar, ...w.keys]) if (k.enabled && k.text) out.push(clean(k.text));
   return [...new Set(out)];
 }
 
+/**
+ * The refusal for an id of a window behind the popup in front (the compact view shows the main window's values, and
+ * the elements of a popup behind another): the window it is in, and the popup with its buttons. Undefined when no
+ * window behind has it.
+ */
+function behindPopupText(s: DiagScreen, ident: string, doing: string): string | undefined {
+  if (s.windows.length < 2 || !ident.trim()) return undefined;
+  const front = active(s);
+  for (let i = s.windows.length - 2; i >= 0; i--) {
+    const w = s.windows[i] as DiagWindow;
+    let found: Found;
+    try {
+      found = findTarget({ ...s, windows: s.windows.slice(0, i + 1) }, { do: doing, id: ident } as Action);
+    } catch {
+      continue;
+    }
+    if ("none" in found) continue;
+    // Its keys first (Continue, Cancel: what answers it), not Help, Possible Entries or New GUI window; then its own buttons, one per text.
+    const keys = [...front.toolbar, ...front.keys].filter((k) => k.enabled && (k.text || k.tooltip) && ![1, 4, 74].includes(k.vkey));
+    const said = new Map<string, string>();
+    for (const k of keys) if (!said.has(`btn[${k.vkey}]`)) said.set(`btn[${k.vkey}]`, clean(k.text || k.tooltip));
+    const texts = new Set(said.values());
+    for (const e of front.elements.filter((x) => x.kind === "button" && x.input && !x.hidden)) {
+      const text = clean(e.text || e.tooltip);
+      if (!texts.has(text)) said.set(elementId(front, e), text);
+      texts.add(text);
+    }
+    const buttons = [...said].map(([id, text]) => `${id} "${text}"`);
+    const its = buttons.length ? ` (its buttons: ${buttons.slice(0, 8).join(", ")}${buttons.length > 8 ? ", ..." : ""})` : "";
+    return `"${ident.trim()}" is in wnd[${w.index}] "${clean(w.title)}", behind the popup wnd[${front.index}] "${clean(front.title)}"${its}: actions go to the popup until it closes, so nothing was done. Answer or close the popup first.`;
+  }
+  return undefined;
+}
+
 /** The refusal for an id that means nothing on the screen, with the closest ids the screen has. */
-export function noTargetText(s: DiagScreen, ident: string): string {
-  const want = ident.trim().replace(/^.*\//, "");
+export function noTargetText(s: DiagScreen, ident: string, doing = "press"): string {
+  // An id of a window behind the popup: said so, with the popup, not the popup's ids closest to it.
+  const behind = behindPopupText(s, ident, doing);
+  if (behind) return behind;
+  // A scripting path's last part; a name with slashes (`ctxt/SCWM/FIELD`) whole.
+  const want = ident.trim().replace(slashedName(ident) ? /^.*\/(?=(?:ctxt|txt|lbl|chk|rad|cmb|btn|pwd|box|tabp)\/[^/]+\/[^/]+$)/ : /^.*\//, "");
   // btn[N] is function key N: a key the screen does not have is said with the keys it has.
   if (/^btn\[\d+\]$/i.test(want)) {
     const has = [...active(s).toolbar, ...active(s).keys].filter((k) => k.enabled && k.vkey !== undefined);
@@ -886,7 +980,7 @@ export function noTargetText(s: DiagScreen, ident: string): string {
   const code = /^\{.+\}$/.test(ident.trim()) && keys.length
     ? ` Toolbar buttons and function keys cannot be named by a function code: SAP's traffic does not carry one for them. Press them by key ({"do":"key","key":3}) or by text ({"do":"press","id":"Back"}); this screen has ${keys.slice(0, 12).map((k) => `${k.key} "${clean(k.text || k.tooltip)}"`).join(", ")}${keys.length > 12 ? ", ..." : ""}. A function code can also go through the command field: {"do":"okcode","value":"<code>"}.`
     : "";
-  return `No control "${ident}" on this screen${close.length ? ` (closest: ${close.join(", ")})` : ""}. Use a field name, {FCODE} of a button or tab, FIELD[n] or @row,col from sap_look (the screen may have changed).${code}`;
+  return `No control "${ident}" on this screen${close.length ? ` (closest: ${close.join(", ")})` : ""}. Use an id from sap_look (ctxtNAME, btnNAME, tabpCODE, FIELD[n], @row,col; the screen may have changed).${code}`;
 }
 
 /** The refusal for a button, a key, a tree node or a menu entry SAP shows greyed out: SAP would do nothing with it. */
@@ -1251,8 +1345,8 @@ export class DiagDriver implements Driver {
     const action = tableCell(s, given);
     const target = resolveTarget(s, action);
     // An id that names nothing here is said as such, with the closest ids, not refused as a write the guard cannot see.
-    if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do) && !((action.row !== undefined || action.node !== undefined) && namedControl(s, action.id)))
-      throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? "")));
+    if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do) && !rowControl(s, action))
+      throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? ""), action.do));
     // A toolbar control's buttons are read only: said as such, not refused as a write.
     const bar = action.do === "toolbar" && !namedControl(s, action.id) ? toolbarControl(s, action.id) : undefined;
     if (bar) throw new ActionError(readOnlyToolbar(bar));
@@ -1260,7 +1354,7 @@ export class DiagDriver implements Driver {
     const grey = greyedRefusal(s, action, target);
     if (grey) throw new ActionError(grey);
     // focus, f4, set or check where their first click would press, tick or open something: refused.
-    const misuse = target && !((action.row !== undefined || action.node !== undefined) && namedControl(s, action.id)) ? plainMisuse(action, target) : undefined;
+    const misuse = target && !rowControl(s, action) ? plainMisuse(action, target) : undefined;
     if (misuse) throw new ActionError(misuse);
     // A key the input host cannot type: refused here, before the guard rates it.
     const vkey = action.do === "key" ? vkeyNumber(action.key ?? action.value) : target?.kind === "key" ? target.key.vkey : undefined;
@@ -1771,7 +1865,7 @@ export class DiagDriver implements Driver {
         }
         // check: the box's state as on show, a tick of this step included, decides whether it is clicked.
         const target = resolveTarget(action.do === "check" ? withTyped(s, this.typed()) : s, action);
-        if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do)) throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? "")));
+        if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do)) throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? ""), action.do));
         // The field SAP put the cursor on, scrolled out of view by SAP's count (SAP GUI scrolls to the cursor, MD-01's country
         // after "Fill out all required entry fields"): typed where the cursor is, with no click, while nothing was input since.
         const atCursor =

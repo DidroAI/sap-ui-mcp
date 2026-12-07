@@ -50,9 +50,27 @@ export function esc(s: unknown): string {
     .replace(EDGES, "");
 }
 
-/** One toolbar's buttons, as the view prints them: text or tip, then the id to press. */
+/** One toolbar's buttons, as the view prints them: text or tip, then the id to press; one SAP greys out says so, as on Web GUI. */
 function toolbarText(buttons: NonNullable<Control["buttons"]>): string {
-  return buttons.map((b) => `${esc(b.text) || esc(b.tip)} {${b.id}}${b.type === "Menu" ? " (menu)" : b.type === "ButtonAndMenu" ? " (also a menu)" : ""}`).join(", ");
+  return buttons
+    .map((b) => `${esc(b.text) || esc(b.tip)} {${b.id}}${b.type === "Menu" ? " (menu)" : b.type === "ButtonAndMenu" ? " (also a menu)" : ""}${b.disabled ? " (greyed out)" : ""}`)
+    .join(", ");
+}
+
+/**
+ * The buttons the view names by their tooltip because it starts with the text they show ("Hold Document
+ * (F5)" for "Hold"): that text, by id, for the compact view (core/compact.ts `shown`).
+ */
+export function shownTexts(s: Screen): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const w of s.windows)
+    for (const c of w.controls) {
+      if (c.type !== "GuiButton") continue;
+      const text = esc(c.text);
+      const tip = esc(c.tip);
+      if (text && tip !== text && tip.startsWith(text)) out[c.id] = text;
+    }
+  return out;
 }
 
 /**
@@ -68,6 +86,9 @@ function columnCells(text: string, items: string[]): string {
   return cells.join(" | ");
 }
 
+/** A field's label, else its tooltip; " = " in it (SM59's "1: not secure = ...") is written ": ", so that the line's own ` = "value"` stays the only one. */
+const named = (label: string | undefined, tip: string): string => (esc(label) || tip).replace(/ = /g, ": ");
+
 function shellLines(c: Control): string[] {
   if (c.error !== undefined) return [`${c.id}  shell error ${esc(c.error)}`];
   const out: string[] = [];
@@ -75,8 +96,12 @@ function shellLines(c: Control): string[] {
     const g = c.grid;
     const first = g.first ?? 0;
     out.push(`${c.id}  grid  ${g.rowCount} rows; columns: ${g.cols.map((col, i) => `${col}=${esc(g.titles[i])}`).join(" | ")}`);
-    g.rows.forEach((cells, r) => out.push(`  row ${first + r}: ${cells.map(esc).join(" | ")}`));
-    if (g.rowCount > g.rows.length) out.push(`  ... ${g.rowCount - g.rows.length} more rows (shown: ${first} to ${first + g.rows.length - 1}; scroll for the others)`);
+    // An ALV grid fetches its rows as they are scrolled to: SAP GUI gives the ones it has not loaded as blank (SE16N's
+    // 25 hits, rows 13 to 24). Blank rows at the end of a grid with data were not read, and are said as such.
+    let read = g.rows.length;
+    if (g.rows.some((cells) => cells.some(Boolean))) while (read > 0 && (g.rows[read - 1] ?? []).every((x) => !x)) read--;
+    g.rows.slice(0, read).forEach((cells, r) => out.push(`  row ${first + r}: ${cells.map(esc).join(" | ")}`));
+    if (g.rowCount > read) out.push(`  ... ${g.rowCount - read} more rows (shown: ${first} to ${first + read - 1}; scroll for the others)`);
     // The id is the grid: {"do":"toolbar","button":"..."} presses one of these.
     if (c.buttons?.length) out.push(`${c.id}  toolbar  ${toolbarText(c.buttons)}`);
   } else if (c.sub === "Tree" && c.tree) {
@@ -133,12 +158,14 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
     return [`${id}  list  ${c.scroll.maximum + c.scroll.pageSize} rows (visible ${c.scroll.pageSize}${c.scroll.position ? `, first ${c.scroll.position}` : ""}; scroll for the others, or read them in one call: sap_look with this id and "rows")`];
   if (t === "GuiMenubar") return [`${id}  menubar  ${(c.menus ?? []).map((m, i) => `${esc(m)} {menu[${i}]}`).join(", ")}`];
   if (SKIP.has(t)) return [];
+  // A read-only field that shows an icon (FB50's balance light): its tooltip says what it shows, as for a label.
+  if ((t === "GuiTextField" || t === "GuiCTextField") && c.icon && !text && c.changeable === false && tip) return [`${id}  label  icon "${tip}"`];
   if (t === "GuiTextField" || t === "GuiCTextField" || t === "GuiPasswordField") {
     const value = t === "GuiPasswordField" ? "" : text;
     // SAP GUI draws a field with a value help as a GuiCTextField (its F4 button): "(f4)", as the DIAG and Fiori views
     // say it. A table control's cells are left unmarked: the compact view folds them into rows.
     const f4 = t === "GuiCTextField" && !CELL.test(id) ? `  ${F4}` : "";
-    return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}${f4}`];
+    return [`${id}  field  ${named(c.label, tip)} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}${f4}`];
   }
   // A value shown as text, named by the label before it (forAgent gives it that label).
   if (t === "GuiLabel") {
@@ -154,7 +181,7 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
     const all = c.entries ?? [];
     const options = all.slice(0, 30).map(([k, v]) => `${esc(k)}:${esc(v)}`);
     const state = c.changeable === undefined ? "" : `  (${c.changeable ? "edit" : "read-only"})`;
-    return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}${state}${c.required ? "  required" : ""}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
+    return [`${id}  dropdown  ${named(c.label, tip)} = "${esc(c.key)}" ${text}${state}${c.required ? "  required" : ""}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
   }
   if (t === "GuiButton") {
     // "Back" with tooltip "Back   (F3)": one name, with its key, as the Web GUI view writes it (not "Back  (Back   (F3))").
@@ -292,8 +319,9 @@ export function forAgent(s: Screen): Screen {
           const k = KIND.exec(last(c.id));
           const field = k?.[1] === "lbl" ? fields.get(`${c.id.slice(0, c.id.lastIndexOf("/") + 1)}${k[2]}`) : undefined;
           const text = esc(c.text);
-          if (field && !esc(field.label) && text) {
-            // The field had no left label of its own: it takes this one's text, and the label's line goes.
+          if (field && text && esc(field.label) !== text) {
+            // The field's own label (lbl<NAME>, SAP draws it for that field) names it, whatever LeftLabel gave it (SE16N:
+            // "Maximum no. of hits", not "Runtime" of the row above's group); the label's line goes.
             field.label = text;
             labels.add(text);
             continue;
@@ -383,12 +411,56 @@ function offScreenColumns(controls: Control[]): Map<string, number[]> {
   return out;
 }
 
+/** A selection screen's criterion a control belongs to: "SO_V01" for SO_V01-LOW, %_SO_V01_%_APP_%-TO_TEXT; else "". */
+const criterion = (name: string) => /^%_(.+)_%_APP_%-[A-Z_]+$/.exec(name)?.[1] ?? /^(.+)-(LOW|HIGH)$/.exec(name)?.[1] ?? "";
+
+/**
+ * The window's controls with each field's LeftLabel kept only where it names that field, as the Web GUI reader
+ * names it (webgui/page.ts rowName). SAP GUI gives a field with no label of its own the nearest label left of it
+ * on its row, whatever it belongs to:
+ *
+ * - a selection screen's text of another criterion: KSB1's second column (the unit right of "Value TranCurr
+ *   [__] to [__]") is not "to". It goes: the field keeps its tooltip, if any.
+ * - the label of another field on its row, for a field that takes input: FB70's tax code right of "Tax Amount
+ *   [____]" takes its tooltip, the words of what it takes, when it has one. A read-only field keeps it: the
+ *   description of the field before it (MM03: Material [M-08] [Flatscreen ...]).
+ *
+ * Copies: the screen read stays as it was.
+ */
+function ownLabels(controls: Control[]): Control[] {
+  // A text's criteria by the text: "to" (TO_TEXT) names no field but its own criterion's; a criterion's name names
+  // no field of another criterion (a field of none, a description such as KSB1's layout name, keeps it).
+  const texts = new Map<string, { to: boolean; of: string }[]>();
+  const fields = new Set<string>();
+  const labels = new Map<string, string>();
+  for (const c of controls) {
+    const sel = /^%_.+_%_APP_%-(TO_)?TEXT$/.exec(c.name);
+    if (sel && esc(c.text)) texts.set(esc(c.text), [...(texts.get(esc(c.text)) ?? []), { to: !!sel[1], of: criterion(c.name) }]);
+    const k = KIND.exec(last(c.id));
+    if (!k) continue;
+    if (k[1] === "lbl") labels.set(`${parentOf(c.id)}/${k[2]}`, esc(c.text));
+    else fields.add(`${parentOf(c.id)}/${k[2]}`);
+  }
+  return controls.map((c) => {
+    const label = esc(c.label);
+    if (!label || !(INPUTS.has(c.type) || c.type === "GuiPasswordField")) return c;
+    const of = texts.get(label);
+    const own = criterion(c.name);
+    if (of && !of.some((x) => x.of === own) && of.some((x) => x.to || own)) return { ...c, label: "" };
+    const k = KIND.exec(last(c.id));
+    const home = parentOf(c.id);
+    if (c.changeable !== true || !esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
+    for (const [field, text] of labels) if (text === label && fields.has(field) && field !== `${home}/${k[2]}` && parentOf(field) === home) return { ...c, label: "" };
+    return c;
+  });
+}
+
 export function fullView(s: Screen): string {
   const out = [`TRANSACTION ${s.transaction}  PROGRAM ${s.program}  SCREEN ${s.screen}`];
   for (const w of s.windows) {
     out.push(`WINDOW ${w.id}  "${esc(w.title)}"`);
     const off = offScreenColumns(w.controls);
-    for (const c of forTabs(w.controls)) out.push(...controlLines(c, off.get(c.id)));
+    for (const c of forTabs(ownLabels(w.controls))) out.push(...controlLines(c, off.get(c.id)));
   }
   return out.join("\n");
 }

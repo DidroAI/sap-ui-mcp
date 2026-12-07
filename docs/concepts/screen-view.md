@@ -11,10 +11,10 @@ line per control, with SAP's own id, its type, the label next to it, its
 value and its state.
 
 ```
-TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)
+TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "Create Sales Order: Initial Screen"
 okcd  command-field
-btn[3]  button  Back (F3)
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 btn[8]  button  Create with Reference (F8)
 ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  (f4)
 boxTEXT  group  Organizational Data
@@ -26,25 +26,42 @@ mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, ...
 
 (Web GUI, transaction VA01.) SAP's messages appear as a `sbar  status`
 line. Checkbox states, tree nodes, ALV grid cells, table controls and
-popups, with what is behind them, are all part of the view. An ALV grid's
-own toolbar buttons are on the next line of that grid, each as text `{id}`.
+popups, with what is behind them, are all part of the view. The standard
+toolbar (the buttons SAP offers), each tab strip and each control's own
+toolbar (an ALV grid's, Services for Object) are one line, each item as
+`Text {id}`: the id in braces is the one to press or select. A button is
+named by the text the screen shows, then its tooltip when that adds words,
+then its key: `Hold: Hold Document (F5)`. A field is named by its own
+label, else by its tooltip; a read-only field with neither of its own
+(a description) by the label on its row. Under a popup, the header
+names the main window's program and screen (SAP GUI scripting: when it has
+read that window before).
 An ABAP editor is an `abap-editor` line, then its visible source as
 `line N:` with N from 1 (a Web GUI text editor of several lines too). A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
 explained in [Ids and handles](ids.md).
 
+The network reader (DIAG) writes its compact view in the same lines, with
+ids as SAP GUI scripting names them (`ctxtVBAK-VBELN`, `btnBT_HEAD`,
+`tabpT\01`, `cntlGRID1/shell`, `tblSAPMV45ATCTRL_U_ERF_AUFTRAG`), or
+`@row,col` for an element without a name of its own; a read-only text right
+before a field is that field's label. Function keys
+without a button are one `keys  keys` line. Its full view keeps one line per
+screen row (`r3  label  NAME@col="value"`). The ids of both views, and SAP
+names alone (`VBAK-VBELN`, `{HEAD}`), name the same element.
+
 ### States
 
-| State | SAP GUI scripting, Web GUI | Network reader | Fiori |
+| State | SAP GUI scripting, Web GUI, network reader (compact) | Network reader, full view | Fiori |
 | --- | --- | --- | --- |
 | takes input | `(edit)` | `NAME@col=[value]` | no mark |
 | read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
 | must be filled | `required` | `(required)` | `(required)` |
 | has a value help (`{"do":"f4"}`) | `(f4)`, not on table or list cells | `(f4)` | `(f4)` |
-| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)` | `(greyed out)` | `(disabled)` |
+| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)`; in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)` |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
-| an icon | `label  icon "<tooltip>"` | compact: its quick info as text | |
-| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI) | compact: `right of the edge, open: <titles>` | |
-| dropdown entries | `N options: K:Text, ...` | `sap_look` with its id | |
+| an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
+| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | |
+| dropdown entries | `N options: K:Text, ...` (network reader: the current key only; SAP does not send the texts) | `sap_look` with its id | |
 
 The network reader marks fewer fields: only those SAP's screen data flags
 for a value help. A field without `(f4)` there can still have one.
@@ -104,10 +121,11 @@ compact view leaves out.
   longer than 60% of the whole view, or longer than the view it would
   replace, is not used).
 - An action's answer does not give again what the agent was given on a
-  visit to a screen while it stays the same. On the network reader (DIAG), a
-  table's or a grid's columns and a window's menu, keys and toolbar say
-  `as listed before` (`columns as before` in a diff) when they are the ones
-  given last; another screen, or other ones in between, and they come whole.
+  visit to a screen while it stays the same. A window's menu bar, standard
+  toolbar and `keys` line, and on the network reader (DIAG) a table's or a
+  grid's columns, say `as listed before` (`columns as before` in a diff) when
+  they are the ones given last; another screen, or other ones in between, and
+  they come whole.
   On Web GUI and SAP GUI scripting, a table's or grid's columns and a list's
   row hint are said once per visit. `sap_look`, `"full": true` and
   `SAP_VIEW=full` give the network reader's screen whole, and the CLI's
@@ -142,13 +160,17 @@ Nothing the screen shows is left out without a way to get it:
 | In the compact view | To get the rest |
 | --- | --- |
 | Buttons that differ only by their field (`Multiple selection` on a selection screen) share a line: `btn%_S{VBELN,AUART}_%_APP_%-VALU_PUSH` | one id per name in braces: `btn%_SVBELN_%_APP_%-VALU_PUSH` |
+| The standard toolbar, a tab strip, a control's toolbar: one line each, `Text {id}`; a greyed-out button of the standard toolbar is left out | `full: true` gives a line per button or tab |
+| An empty read-only text field that only names what another field holds (no label of its own, or that of a field with a value or input) is left out | `full: true` |
+| A table control's legend names the columns that hold a value in the rows shown, take input or hold buttons, with their ids; the others by title only | `sap_look` with the table's `id`, or `full: true` |
 | A dropdown shows its current entry and, with up to 12 entries, the entries; a longer one their number: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
 | A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |
 | A grid names the columns that are empty in every row shown once, with their titles | `full: true` gives every cell |
-| Behind a popup, the main window keeps values, checked boxes, the selected tab and the status bar | `full: true`; buttons and menus there cannot be used until the popup closes |
+| Behind a popup, the main window keeps values (5 read-only ones at most), checked boxes, the selected tab and the status bar; a popup behind the popup in front keeps its elements, not its keys | `full: true`; nothing behind the popup in front can be used until it closes |
 | A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |
 | The menu bar is one line with the menus' names | Web GUI (and the `diag` method): `sap_look` with `id: "mbar"` lists every entry with its id |
+| Network reader: the function keys without a button, the first 12, on one `keys` line | `full: true` lists every key |
 
 ## Long lists
 

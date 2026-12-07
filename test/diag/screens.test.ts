@@ -4,6 +4,7 @@
  * and dropdowns with function codes, as SAP sends them.
  */
 import { describe, expect, test } from "bun:test";
+import { ClassicState } from "../../src/diag/classic.js";
 import { DiagDecoder } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
@@ -104,6 +105,30 @@ describe("other screens", () => {
     const [s] = replay(stockSelection());
     expect(s?.windows[0]?.elements.find((e) => e.name === "PA_HSQ")).toMatchObject({ kind: "radio", checked: true, text: "Hierarchical Representation", fcode: "ALVV" });
     expect(s?.windows[0]?.elements.find((e) => e.name === "PA_FLT")).toMatchObject({ kind: "radio", checked: false, text: "Non-Hierarchical Representation" });
+  });
+
+  test("MB52: a box's text length does not count its function code: the text read ends where the next element starts", () => {
+    // The texts read from the elements' bodies: "=ALVV" and 40 characters, the width shown and the length SAP sends.
+    // Read with the code counted in, the text was 40 bytes ("=ALVV" and 35), 5 short of the element's end.
+    const proto = ClassicState.prototype as unknown as { text(b: Uint8Array): string };
+    const text = proto.text;
+    const read: { text: string; after: number[] }[] = [];
+    proto.text = function (b: Uint8Array) {
+      const t = text.call(this, b);
+      if (t.startsWith("=ALVV")) read.push({ text: t, after: [...new Uint8Array(b.buffer, b.byteOffset + b.length, 2)] });
+      return t;
+    };
+    try {
+      replay(stockSelection());
+    } finally {
+      proto.text = text;
+    }
+    expect(read.map((r) => r.text.trimEnd())).toEqual(["=ALVVHierarchical Representation", "=ALVVNon-Hierarchical Representation"]);
+    for (const r of read) {
+      expect(r.text.length).toBe(5 + 40);
+      // The next element's header (00 13, the field name that follows), not the box's blanks.
+      expect(r.after).toEqual([0x00, 0x13]);
+    }
   });
 
   test("MMBE: the stock tree shows its closed levels, and a key is taken without SAP's leading blanks", () => {

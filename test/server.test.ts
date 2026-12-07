@@ -756,6 +756,20 @@ describe("the extension's side panel", () => {
     expect(labelOn(view, "wnd[0]/tbar[0]/btn[11]")).toBe("Save (Ctrl+S)");
     expect(labelOn(view, "btn[3]")).toBe("");
     expect(labelOn(undefined, "x")).toBe("");
+    // A button or a tab of a line that holds several: its text before its id.
+    const folded = "tbar[0]  toolbar  Back {btn[3]} (F3), Cancel {btn[12]} (F12)\ntabsHEAD  tabs  Sales {tabpT\\01} (selected), Shipping, Billing {tabpT\\02}";
+    expect(labelOn(folded, "btn[12]")).toBe("Cancel");
+    expect(labelOn(folded, "wnd[0]/tbar[0]/btn[3]")).toBe("Back");
+    expect(labelOn(folded, "tabpT\\02")).toBe("Shipping, Billing");
+    // A whole id names the toolbar and the window too: another toolbar's or a popup's button is not Back nor Cancel.
+    expect(labelOn(folded, "wnd[0]/tbar[1]/btn[3]")).toBe("");
+    expect(labelOn(folded, "tbar[1]/btn[3]")).toBe("");
+    expect(labelOn(folded, "wnd[1]/tbar[0]/btn[12]")).toBe("");
+    expect(labelOn(folded, "wnd[0]/usr/tabsHEAD/tabpT\\01")).toBe("Sales");
+    const popup = `WINDOW wnd[0]  "Main"\n${folded}\nWINDOW wnd[1]  "Popup"\nwnd[1]/tbar[0]  toolbar  Continue {wnd[1]/tbar[0]/btn[0]} (Enter)`;
+    expect(labelOn(popup, "wnd[1]/tbar[0]/btn[12]")).toBe("");
+    expect(labelOn(popup, "wnd[0]/tbar[0]/btn[12]")).toBe("Cancel");
+    expect(labelOn(popup, "wnd[1]/tbar[0]/btn[0]")).toBe("Continue");
   });
 
   test("the panel hears the agent's name and policy, then each step: ran or refused", async () => {

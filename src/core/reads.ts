@@ -100,6 +100,13 @@ export function lookCall(id: string, from: number, to: number): string {
   return `sap_look ${JSON.stringify({ id, rows: from === end ? String(from) : `${from}-${end}` })}`;
 }
 
+/**
+ * The container a scripting id of a custom control names (`cntlRESULT_LIST/shell`, a tree in a docking container
+ * `cntlG_CUSTOM_MAIN/shellcont[1]/shell`, also in a whole path `wnd[0]/usr/cntlGRID1/shell`): `RESULT_LIST`. DIAG
+ * names its grids and trees by container; any other id is given back as it is.
+ */
+export const containerOf = (id: string): string => /(?:^|\/)cntl([^/]+)\/(?:shellcont\[\d+\]\/)?shell$/i.exec(id.trim())?.[1] ?? id;
+
 /** A control of a view that has rows: its id as an action takes it, its kind, and the line its head is on. */
 export interface RowControl {
   id: string;
@@ -140,7 +147,8 @@ export function rowControl(view: string, id: string): RowControl | undefined {
   const want = id.trim().toLowerCase();
   if (!want) return undefined;
   const all = rowControls(view);
-  return all.find((c) => c.id.toLowerCase() === want) ?? all.find((c) => c.id.toLowerCase().endsWith(`/${want}`) || want.endsWith(`/${c.id.toLowerCase()}`));
+  const bare = containerOf(want).toLowerCase();
+  return all.find((c) => c.id.toLowerCase() === want) ?? all.find((c) => c.id.toLowerCase().endsWith(`/${want}`) || want.endsWith(`/${c.id.toLowerCase()}`)) ?? all.find((c) => containerOf(c.id).toLowerCase() === bare);
 }
 
 /** The row lines of a control of a view (`  row N...`), with their numbers. */

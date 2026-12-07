@@ -249,6 +249,8 @@ export async function lookRead(session: WebGuiSession, ended = false): Promise<S
   }
   if (!r.ended) {
     session.view = { at: Date.now(), text: r.text };
+    if (r.facts) session.identity = identityOf(r.facts);
+    session.shown = r.shown ?? {};
     session.unsaved.seen(r.text);
     // The user's date format, for an ISO date typed later (reader.ts "set").
     const date = dateFormatOf(r.text);
@@ -300,6 +302,11 @@ export async function menuLines(session: WebGuiSession, under?: string): Promise
   return out.join("\n");
 }
 
+/** The system, client and user a Web GUI page names, for the compact view's header. */
+export function identityOf(f: PageFacts): { system?: string; client?: string; user?: string } {
+  return { ...(f.system ? { system: f.system } : {}), ...(f.client ? { client: f.client } : {}), ...(f.user ? { user: f.user } : {}) };
+}
+
 export interface ScreenRead {
   /** The full view; "" when the session has ended. */
   text: string;
@@ -309,6 +316,8 @@ export interface ScreenRead {
   facts: PageFacts | undefined;
   /** Web GUI's lock after the read: true while a step runs; undefined when this Web GUI does not say. */
   locked: boolean | undefined;
+  /** The text of each button the view names by its tooltip (LookResult.shown), for the compact view. */
+  shown?: Record<string, string>;
 }
 
 interface Snapshot {
@@ -409,7 +418,7 @@ async function read(session: WebGuiSession, ended: boolean): Promise<ScreenRead>
       }
     }
   }
-  return { text: out.join("\n"), ended: "", facts, locked: s.locked };
+  return { text: out.join("\n"), ended: "", facts, locked: s.locked, shown: r.shown ?? {} };
 }
 
 /**

@@ -16,6 +16,7 @@
 import { pickColumns } from "../core/reads.js";
 import { type LookOptions, ActionError } from "../core/types.js";
 import { type DiagControl, type DiagList, type DiagScreen, type DiagTable, type DiagTableRow, type DiagWindow, diagView } from "../diag/index.js";
+import { containerOf } from "../core/reads.js";
 import { activeWindow, type Named, namedControl, position, scrollables, shownNodes } from "./plan.js";
 
 export interface RowSource {
@@ -106,7 +107,7 @@ function keepTable(t: DiagTable, cols: string[] | undefined): DiagTable {
  */
 function plainControl(s: DiagScreen, id: string): { window: DiagWindow; control: DiagControl } | undefined {
   const w = activeWindow(s);
-  const want = lower(id).replace(/^shell\s+/, "");
+  const want = lower(containerOf(id)).replace(/^shell\s+/, "");
   if (!want) return undefined;
   const plain = w.controls.filter((c) => !c.grid && !c.tree && (c.kind === "html" || c.kind === "toolbar" || c.kind === "grid" || c.kind === "tree"));
   const hit = plain.find((c) => want === String(c.id) || (!!c.container && want === lower(c.container))) ?? (plain.filter((c) => c.kind === want).length === 1 ? plain.find((c) => c.kind === want) : undefined);

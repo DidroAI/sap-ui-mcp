@@ -78,8 +78,8 @@ describe("a typed value before and after the step that sends it", () => {
     expect(note).toStartWith('set VBAK-AUART = "or" (typed, sent with the next Enter)');
     await d.act({ do: "set", id: "KUAGV-KUNNR", value: "1000" });
     const before = await d.look({ compact: true });
-    expect(before).toContain("r2  Order Type  VBAK-AUART@20=[or] (typed, sent with the next Enter)");
-    expect(before).toContain("KUAGV-KUNNR@20=[1000] (typed, sent with the next Enter)");
+    expect(before).toContain('txtVBAK-AUART  field  Order Type = "or"  (edit)  (typed, sent with the next Enter)');
+    expect(before).toContain('txtKUAGV-KUNNR  field  Sold-to = "1000"  (edit)  (typed, sent with the next Enter)');
     expect(sent.map((a) => a.do)).toEqual(["set", "set"]);
 
     const after = await d.act({ do: "key", key: 0 });

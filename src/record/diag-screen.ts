@@ -1,7 +1,8 @@
 /**
- * Reads the text view of the DIAG method (SAP_GUI_METHOD=diag, src/diag/view.ts)
- * into the same ParsedScreen the recorder and the replay read from SAP GUI
- * scripting and Web GUI views.
+ * Reads the full text view of the DIAG method (SAP_GUI_METHOD=diag,
+ * src/diag/view.ts), the one the recorder and the replay read, into the same
+ * ParsedScreen they read from SAP GUI scripting and Web GUI views. DIAG's
+ * compact view is in the grammar of those (see isDiagView).
  *
  * Controls get the ids the DIAG method's actions take
  * (src/sapgui-diag/index.ts `resolveTarget`), so a recorded step and a check
@@ -29,7 +30,11 @@ import { keyName } from "../diag/text.js";
 import { DAMAGED_NOTE } from "../diag/view.js";
 import type { Control, ParsedScreen } from "./screen.js";
 
-/** Lines of the DIAG view start their windows with `WINDOW <n>`; scripting and Web GUI with `WINDOW wnd[<n>]`. */
+/**
+ * Lines of the DIAG full view start their windows with `WINDOW <n>`; scripting and Web GUI with `WINDOW wnd[<n>]`,
+ * and so does DIAG's compact view (since 2026-12-06): it is in their grammar, with ids DIAG's actions take too
+ * (`ctxtVBAK-VBELN`, `btnBT_HEAD`, `@3,25`), and screen.ts reads it as theirs.
+ */
 export const isDiagView = (text: string): boolean => /^WINDOW \d+(?: popup)? {2}"/m.test(text);
 
 const VKEYS = new Map<string, number>();

@@ -103,10 +103,14 @@ export const LISTED = "as listed before";
  * on a line of 2,000 characters.
  */
 export function diagColumns(line: string): { head: string; legend: string; control: string } | undefined {
-  const kind = /^(?:r\d+ {2})?(table|grid) (?=\S)/.exec(line);
-  if (!kind) return undefined;
+  // The compact view's table control, in the grammar of the other surfaces: `tblSAPMV45ATCTRL  table  rows 2 (...), 109 columns: ...`.
+  const tbl = /^(\S+) {2}table {2}/.exec(line);
+  const kind = tbl ? undefined : /^(?:r\d+ {2})?(table|grid) (?=\S)/.exec(line);
+  if (!kind && !tbl) return undefined;
   const at = line.indexOf(" columns: ");
   if (at < 0 || !/, \d+$/.test(line.slice(0, at))) return undefined;
+  if (tbl) return { head: line.slice(0, at + 10), legend: line.slice(at + 10), control: `table ${tbl[1]}` };
+  if (!kind) return undefined;
   const rest = line.slice(kind[0].length);
   const name = kind[1] === "table" ? rest.split(" ", 1)[0] : rest.split("  ", 1)[0];
   return { head: line.slice(0, at + 10), legend: line.slice(at + 10), control: `${kind[1]} ${name}` };

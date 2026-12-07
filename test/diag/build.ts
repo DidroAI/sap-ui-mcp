@@ -126,11 +126,19 @@ export const elem = {
     return element(115, row, col, disabled ? PROTECTED : 0, cat([padded.length, 1], u16(19 + padded.length + 1), u16(19), padded, [0], `=${fcode}`, [0, 0]));
   },
   check: (row: number, col: number, text: string, checked: boolean, readOnly = false): Buffer => element(128, row, col, readOnly ? PROTECTED : 0, cat([checked ? 0x58 : 0x20], u16(text.length), [0, 0, 0, 0, 0], u16(text.length), text)),
-  /** A radio button; with `fcode`, choosing it sends a request: the code's length at bytes 5 and 7, the text after "=CODE". */
+  /** A radio button; with `fcode`, choosing it sends a request: the code's length at bytes 5 and 7, the text after "=CODE", its length not counting the code. */
   radio: (row: number, col: number, text: string, checked: boolean, fcode = ""): Buffer => {
     const code = fcode ? `=${fcode}` : "";
     const raw = `${code}${text}`;
-    return element(129, row, col, 0, cat([checked ? 0x58 : 0x20], u16(text.length), [0, 0, code.length, 0, code.length], u16(raw.length), raw));
+    return element(129, row, col, 0, cat([checked ? 0x58 : 0x20], u16(text.length), [0, 0, code.length, 0, code.length], u16(text.length), raw));
+  },
+  /**
+   * A radio button (a checkbox with `check`) as SAP sends one with a function code: the code's length at bytes 5
+   * and 7, the text's length (not counting the code) at 8, then "=" and the code, then the text padded to `width`.
+   */
+  boxWithCode: (row: number, col: number, text: string, fcode: string, width: number, o: { checked?: boolean; check?: boolean } = {}): Buffer => {
+    const code = `=${fcode}`;
+    return element(o.check ? 128 : 129, row, col, 0, cat([o.checked ? 0x58 : 0x20], u16(width), [0, 0, code.length, 0, code.length], u16(width), code, text.padEnd(width)));
   },
   frame: (row: number, col: number, rows: number, cols: number, text: string): Buffer => element(127, row, col, PROTECTED, cat(u16(rows), u16(cols), text)),
   /** A dropdown; with `fcode`, choosing an entry sends a request: the code's length at byte 7, "=CODE" between the list's id and the key. */

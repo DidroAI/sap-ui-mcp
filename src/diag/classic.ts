@@ -1196,13 +1196,16 @@ export class ClassicState {
       // The state ("X" or blank), the width shown (2 bytes), 5 bytes that are 0 in every capture (not read),
       // the length of the text (2 bytes), the text: 58 00 04 00 00 00 00 00 00 04 "Done" is a ticked "Done".
       // A box with a function code (it sends a request when ticked) has the code's length at bytes 5 and 7, and the
-      // text starts with it: 58 00 1e 00 00 03 00 03 00 1e "=C1Batch" is a ticked "Batch" with function code C1.
+      // text starts with it, the length not counting it: 58 00 1e 00 00 03 00 03 00 1e "=C1" then 30 characters of
+      // text ("Batch" and blanks) is a ticked "Batch" with function code C1. Read with the code counted in, SE11's
+      // "=CHANGE_RADIO" took 13 of 18: "Datab" for "Database table".
       el.kind = etype === EL.checkbox ? "checkbox" : "radio";
       el.checked = body[0] === 0x58;
       const length = body.length >= 10 ? body.readUInt16BE(8) : 0;
-      let raw = this.text(body.subarray(10, 10 + length));
       const codeLength = body[5] ?? 0;
-      if (codeLength > 1 && raw.startsWith("=")) {
+      const coded = codeLength > 1 && body[10] === 0x3d;
+      let raw = this.text(body.subarray(10, 10 + length + (coded ? codeLength : 0)));
+      if (coded && raw.startsWith("=")) {
         el.fcode = raw.slice(1, codeLength).trim();
         raw = raw.slice(codeLength);
       }

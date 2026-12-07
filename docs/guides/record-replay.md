@@ -153,7 +153,8 @@ Every flag: [CLI commands](../reference/cli.md#replay). Every parameter:
 
 The first failing step stops the run; the steps after it are reported as
 skipped. The result names the step, the phase it failed in, the reason,
-and shows the screen there in the compact view:
+and shows the screen there in the compact view (without the logon user
+of its header, as the screens a trace keeps):
 
 | Phase | Means | Look at |
 | --- | --- | --- |

@@ -192,6 +192,50 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- DIAG (network reader), compact view: the lines of SAP GUI scripting and
+  Web GUI, one control per line, `ctxtVBAK-VBELN  field  Order = "5000"
+  (read-only)  (f4)`, in place of a line per screen row. Ids as scripting
+  names them (`btnBT_HEAD`, `chkVBAK-AUTLF`, `tabpT\01`), `@row,col` for an
+  element with no name of its own; the ids written before (`VBAK-VBELN`,
+  `{HEAD}`, `{T\01}`) still name the same element, so recorded workflows run
+  as before. `WINDOW wnd[N]`; the menu bar as `mbar  menubar`; the standard
+  toolbar on one line; application toolbar keys as `btn[N]  button` lines;
+  the keys with no button on one `keys` line; a read-only text right before
+  a field is its label; a dropdown shows its key, never its list's internal
+  id; an icon is `icon "<quick info>"`; a popup's keys are `btn[N]` under
+  its `WINDOW` line; a button shows its function code only when it goes by
+  its place; a greyed-out button and a window behind a popup are said as on
+  the other surfaces. The header no longer says MODE, and the `fields` line
+  is gone. The full view is unchanged. A name with slashes
+  (`ctxt/SCWM/FIELD`) names that element, never one named by its last part.
+  An unknown id is answered with the closest ids as the view writes them.
+- Every surface: a window's menu bar, standard toolbar and keys line say
+  `as listed before` in an action's answer when given unchanged on the same
+  visit to a screen; the activity line and the ledger still name the button
+  pressed there.
+- SAP GUI scripting and Web GUI, compact view: the header names the system,
+  client and user as on DIAG; the standard toolbar (the buttons SAP offers),
+  each tab strip and each control's toolbar are one line, `Text {id}`; an
+  empty read-only text field that only names another field's value is left
+  out; a table's legend names the columns that are empty and read-only in
+  the rows shown by title only; a control's dropdown button says `(menu)`
+  and Cancel is `(F12)` on Web GUI too. The full view is unchanged. A
+  recording's screens and a run's failure screen leave the header's user
+  out.
+- SAP GUI scripting and Web GUI, compact view: a button is named by the text
+  it shows, then its tooltip when that adds words, then its key
+  (`Hold: Hold Document (F5)`), as on DIAG. SAP GUI scripting: the header
+  names the logon user from the screen read, and under a popup the main
+  window's program and screen when it read that window before; a read-only
+  field that shows an icon is `label  icon "<tooltip>"`, and a control
+  toolbar's greyed-out button says `(greyed out)`, as on Web GUI.
+- Web GUI: a read-only field with no label of its own is named by the
+  label SAP shows on its row (MM03's description field: Material), as SAP
+  GUI scripting names it, not by its dictionary text. A field that takes
+  input keeps its tooltip (FB70's Tax Code), and so does one whose tooltip
+  asks a question. SAP GUI scripting: a field that takes input and whose
+  left label is another field's is named by its tooltip when it has one; a
+  selection screen's text of another criterion ("to") names no field.
 - SAP GUI scripting and Web GUI: a field with a value help ends in `(f4)`,
   as on DIAG and Fiori (`{"do":"f4"}` opens it); not on table or list cells.
 - `sap_act` with `actions`: a warning (W) that an Enter raised on its own
@@ -275,6 +319,18 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- DIAG: a checkbox or radio button with a function code shows its whole
+  text: "Database table", not "Datab" (SE11, PA20, SE09). Its text was cut
+  by the code's length. The compact view shortens the main window behind a
+  popup as the other surfaces do (its values, ticked boxes, selected tab),
+  and a popup behind the popup in front keeps its elements. An id of a
+  window behind the popup is refused with the popup and its buttons.
+- Compact view, every surface: a popup behind the popup in front leaves
+  out its keys (they take nothing until it closes), a table's rows behind a
+  popup go with the table's line, and "1 more line behind the popup".
+- Guard, DIAG: an action on a dropdown with `row` is judged as on the
+  dropdown: with a function code, choosing an entry is a write, as it is
+  without `row` (it was rated as selecting a table row).
 - Guard: F8 and F2 count as Execute and Choose only where every word of
   their button or key is that name or what it names; other words decide
   ("Process (F2)", "Settle Item (F2)" are writes). F8 with no button is

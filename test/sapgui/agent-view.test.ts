@@ -83,7 +83,8 @@ describe("sapgui: the agent's view leaves out what SAP GUI adds around the trans
   test("the compact view is shorter by those lines", () => {
     // The main window alone: behind a popup, the compact view keeps little of it anyway.
     const main: Screen = { ...fb50, windows: fb50.windows.slice(0, 1) };
-    expect(compact(fullView(forAgent(main))).split("\n").length).toBeLessThanOrEqual(compact(fullView(main)).split("\n").length - 8);
+    // Without the folds of the chrome (SAP GUI's own buttons are in the standard toolbar's line there).
+    expect(compact(fullView(forAgent(main)), { chrome: false }).split("\n").length).toBeLessThanOrEqual(compact(fullView(main), { chrome: false }).split("\n").length - 8);
   });
 });
 
