@@ -14,8 +14,10 @@ import { sapguiSurface } from "../../src/sapgui/index.js";
 const TABLE = "wnd[0]/usr/tblZPOTC_ITEMS";
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 const EDITOR = "wnd[0]/usr/cntlTEXT/shellcont/shell";
+const LIST = "wnd[0]/usr";
 
-function world() {
+/** `list`: the screen is a classic list shorter than one page (no `scroll`), wide or not. */
+function world(list?: "wide" | "narrow") {
   const state = { col: 0 };
   const sent: unknown[] = [];
   const screen = (): Screen => ({
@@ -28,7 +30,7 @@ function world() {
       {
         id: "wnd[0]",
         title: "Synthetic order",
-        controls: [
+        controls: list ? [{ id: LIST, type: "GuiUserArea", name: "usr" }, { id: "wnd[0]/usr/lbl[0,1]", type: "GuiLabel", name: "lbl[0,1]", text: "Doc" }] : [
           { id: TABLE, type: "GuiTableControl", name: "ZPOTC_ITEMS", rowCount: 3, visibleRowCount: 3, firstRow: 0, columns: ["Item"] },
           { id: `${TABLE}/txtZPO-ITEM[0,0]`, type: "GuiTextField", name: "ZPO-ITEM", text: "10", changeable: false },
           { id: "wnd[0]/usr/cntlGRID1", type: "GuiCustomControl", name: "GRID1" },
@@ -51,6 +53,8 @@ function world() {
           state.col = Math.max(0, Math.min(to, 30));
           return { done: true, sideways: true, from, first: state.col, visible: 15, total: 45 } as T;
         }
+        if (a.do === "scroll" && a.id === LIST && list === "wide") return { done: true, sideways: true, from: 0, first: 1, visible: 80, total: 200 } as T;
+        if (a.do === "scroll" && a.id === LIST) throw new HostError(`NO_SCROLL: ${LIST} does not scroll sideways`);
         throw new HostError("UNEXPECTED: not played");
       }
       throw new HostError(`UNKNOWN_OP: ${op}`);
@@ -81,6 +85,25 @@ describe("sapgui: a table control scrolls sideways", () => {
     const d = await w.open();
     expect(await d.act({ do: "scroll", id: "cntlGRID1/shell", to: "right" })).toContain("nothing to scroll sideways: the view reads every column");
     await expect(d.act({ do: "scroll", id: "cntlTEXT/shell", to: "left" })).rejects.toThrow("does not scroll sideways");
+    expect(w.sent).toEqual([]);
+  });
+});
+
+describe("sapgui: a list shorter than one page scrolls sideways (no vertical scrollbar to move)", () => {
+  test("a wide list is moved by the host", async () => {
+    const w = world("wide");
+    const d = await w.open();
+    expect(await d.act({ do: "scroll", id: LIST, to: "right" })).toBe(`scrolled ${LIST} sideways: the view lists the columns on screen now`);
+    expect(w.sent).toEqual([{ do: "scroll", id: LIST, to: "right" }]);
+  });
+  test("a narrow one: the host says it does not scroll sideways", async () => {
+    const d = await world("narrow").open();
+    await expect(d.act({ do: "scroll", id: LIST, to: "right" })).rejects.toThrow("does not scroll sideways");
+  });
+  test("down still needs a vertical scrollbar", async () => {
+    const w = world("wide");
+    const d = await w.open();
+    await expect(d.act({ do: "scroll", id: LIST, to: "next" })).rejects.toThrow("does not scroll");
     expect(w.sent).toEqual([]);
   });
 });

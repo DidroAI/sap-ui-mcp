@@ -2,7 +2,9 @@
  * SAP GUI for Windows: a toolbar button behind "More (Alt+F12)" (gate 2026-12-07 P7: XD01's "Company Code Data",
  * BP's "Sales and Distribution" could not be pressed by their label). SAP GUI takes such buttons out of the
  * toolbar's children, but FindById finds each by its number and Press presses it (live, S/4 VA05, 2026-12-07).
- * The host reads them (ps/host-lib.ps1 More-Buttons); here a host plays that read. No SAP GUI and no SAP data.
+ * The host reads them (ps/host-lib.ps1 More-Buttons); here a host plays that read, so the JS blocks guard the view
+ * (the "behind More" note), the lookup and the guard; the source checks of host-lib.ps1 guard the read itself.
+ * No SAP GUI and no SAP data.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -61,7 +63,9 @@ describe("sapgui: a toolbar button behind More", () => {
   test("is in the view, and found by its label", async () => {
     const d = await world().open();
     const view = await d.look({ compact: true });
-    expect(view).toContain("btn[26]  button  Sales and Distribution");
+    expect(view).toContain('btn[26]  button  Sales and Distribution  (behind "More")');
+    expect(view).toContain("btn[17]  button  Open BP (Shift+F5)\n");
+    expect(view).toContain(`btn[44]  button  Post Document (Ctrl+Shift+F8)  (behind "More")`);
     expect(view).not.toContain("btnvhmore");
     expect(findButton(parseScreen(await d.look({ compact: false })), "Sales and Distribution").control?.id).toBe("wnd[0]/tbar[1]/btn[26]");
   });

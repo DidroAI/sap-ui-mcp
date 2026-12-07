@@ -11,11 +11,11 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
-import { safeText, withoutShortcut } from "../src/core/safe-text.js";
+import { labelKey, safeText, withoutShortcut } from "../src/core/safe-text.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import { optionDialog } from "../src/core/words.js";
 import type { DiagKey, DiagScreen, DiagWindow } from "../src/diag/index.js";
-import { assessDiag } from "../src/sapgui-diag/index.js";
+import { assessDiag, resolveTarget } from "../src/sapgui-diag/index.js";
 import { assess } from "../src/sapgui/assess.js";
 import type { Control, Screen } from "../src/sapgui/facts.js";
 import { resolve } from "../src/sapgui/resolve.js";
@@ -237,5 +237,70 @@ describe("Change Layout runs with writes off; saving a layout stays a write (REP
     expect(guiRuns(dialog, { do: "press", id: "wnd[1]/tbar[0]/btn[0]" })).toBe(true);
     expect(guiRuns(dialog, { do: "key", key: 0 })).toBe(true);
     expect(gui(dialog, { do: "press", id: "wnd[1]/tbar[0]/btn[11]" }).risk).toBe("commit");
+  });
+});
+
+// ---- A Save key at the end of a label, in every language SHORTCUT reads (review of #111) -------------
+
+describe("a Save key at the end of a label is Save, with or without parentheses, in each language", () => {
+  const ID = "wnd[0]/usr/subSUB0:SAPLMEGUI:0010/subSUB1:SAPLMEVIEWS:4001/btnDYN_4000-BUTTON";
+  const me23n = (language: string, text: string, tip = "", id = ID): Screen => ({
+    transaction: "ME23N",
+    program: "SAPLMEGUI",
+    screen: "0014",
+    language,
+    activeWindow: "wnd[0]",
+    windows: [{ id: "wnd[0]", title: "Normalbestellung 4500000001", controls: [btn("wnd[0]/tbar[0]/btn[3]", "", "Zurück   (F3)"), btn(id, text, tip)] }],
+  });
+  const SAVES: [string, string, string][] = [
+    ["DE", "Anzeigen Strg+S", ""],
+    ["DE", "", "Anzeigen Strg+S"],
+    ["DE", "Anzeigen", "Anzeigen Strg+S"],
+    ["DE", "Anzeigen (Strg+S)", ""],
+    ["DE", "Anzeigen Control+S", ""],
+    ["EN", "Display Ctrl+S", "Display"],
+    ["EN", "Display", "Display Ctrl+S"],
+  ];
+  test("SAP GUI: a body button", () => {
+    for (const [lang, text, tip] of SAVES) expect([text, tip, gui(me23n(lang, text, tip), { do: "press", id: ID }).risk]).toEqual([text, tip, "commit"]);
+  });
+  test("SAP GUI: an application toolbar button (\"Weiter Strg+S\")", () => {
+    const id = "wnd[0]/tbar[1]/btn[40]";
+    expect(gui(me23n("DE", "Weiter Strg+S", "", id), { do: "press", id }).risk).toBe("commit");
+    expect(guiRuns(me23n("DE", "Anzeigen Strg+F3", "", id), { do: "press", id })).toBe(true);
+  });
+  test("SAP GUI: another key after a space still runs", () => {
+    expect(guiRuns(me23n("DE", "Positionen aufklappen Strg+F3"), { do: "press", id: ID })).toBe(true);
+    expect(guiRuns(me23n("DE", "Anzeigen Umsch+F3"), { do: "press", id: ID })).toBe(true);
+  });
+  test("Web GUI", () => {
+    const view = (label: string) => lines("TRANSACTION ME23N  PROGRAM SAPLMEGUI  SCREEN 14  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Standard PO 4500000001"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[0]/btn[3]  button  Back (F3)", `${ID}  button  ${label}`);
+    expect(web(view("Display Ctrl+S"), { do: "press", id: ID }).risk).toBe("commit");
+    expect(web(view("Anzeigen Strg+S"), { do: "press", id: ID }, "DE").risk).toBe("commit");
+    expect(web(view("Afficher Maj+Ctrl+S"), { do: "press", id: ID }, "FR").risk).not.toBe("read");
+    expect(webRuns(view("Display Ctrl+F3"), { do: "press", id: ID })).toBe(true);
+  });
+  test("DIAG: a button in the body", () => {
+    const d = (text: string, tooltip = ""): DiagScreen =>
+      ({
+        mode: 0,
+        step: 1,
+        session: { language: "D", tcode: "ME23N" },
+        windows: [
+          {
+            index: 0, modal: false, title: "Normalbestellung 4500000001", program: "SAPLMEGUI", dynpro: "0014", guiStatus: "", guiStatusProgram: "", size: { rows: 17, cols: 124 }, menus: [], toolbar: [], keys: [], tabstrips: [], tables: [], controls: [], containers: [],
+            elements: [{ kind: "button", name: "DYN_4000-BUTTON", text, tooltip, fcode: "ZX", row: 1, col: 1, width: 20, input: true, hidden: false, path: [], etype: 115 }],
+          },
+        ] as unknown as DiagWindow[],
+      }) as DiagScreen;
+    const p = normalizeAction({ do: "press", id: "{ZX}" });
+    const risk = (s: DiagScreen) => assessDiag(s, p, resolveTarget(s, p)).risk;
+    expect(risk(d("Anzeigen Strg+S"))).toBe("commit");
+    expect(risk(d("Anzeigen", "Anzeigen Strg+S"))).toBe("commit");
+    expect(risk(d("Anzeigen (Strg+S)"))).toBe("commit");
+    expect(risk(d("Positionen aufklappen Strg+F3"))).toBe("navigate");
+  });
+  test("labelKey: the key withoutShortcut takes off, in SAP's English", () => {
+    expect(["Anzeigen Strg+S", "Display (Ctrl+S)", "Anzeigen Umsch+F3", "Back   (F3)", "Afficher Maj+F3", "Expand Items Ctrl+F3", "Display", "Copy+Paste"].map(labelKey)).toEqual(["Ctrl+S", "Ctrl+S", "Shift+F3", "F3", "Shift+F3", "Ctrl+F3", undefined, undefined]);
   });
 });

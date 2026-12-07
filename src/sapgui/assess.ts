@@ -29,7 +29,7 @@
  * The tables are in core/words.ts, shared with the other surfaces.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actsIn, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
+import { actsIn, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
 import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
@@ -96,12 +96,14 @@ function buttonKey(id: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** The function key a button's tooltip names: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11. */
+/**
+ * The function key a button's tooltip or text names at its end: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11,
+ * "Anzeigen Strg+S" -> 11 (core/safe-text.ts labelKey, the parser that takes the key off the words). Both are read:
+ * a Save key in either wins.
+ */
 function tooltipKey(b: Control): number | undefined {
-  // In parentheses, or a combination after a space as ME2xN's item area gives it ("Expand Items Ctrl+F3").
-  const m = /(?:\(([^()]+)\)|\s((?:(?:ctrl|shift)\s*\+\s*)+\S+))\s*$/i.exec(clean(b.tip) || clean(b.text));
-  const k = m?.[1] ?? m?.[2];
-  return k ? vkeyNumber(k) : undefined;
+  const keys = [b.tip, b.text].map((t) => vkeyNumber(labelKey(t)));
+  return keys.find((k) => k !== undefined && SAVE_VKEYS.has(k)) ?? keys.find((k) => k !== undefined);
 }
 
 /** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */

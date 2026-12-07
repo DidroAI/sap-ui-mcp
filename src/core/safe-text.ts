@@ -37,6 +37,29 @@ const SHORTCUT = new RegExp(`(?:\\(\\s*(?:${MODIFIER})*${KEY}\\s*\\)|(?<=\\s)(?:
 /** A label without the key it names at its end: "Display   (F7)" -> "Display". Any other parentheses stay. */
 export const withoutShortcut = (text: string | undefined) => clean(text).replace(SHORTCUT, "").trim();
 
+/** The modifiers SHORTCUT knows, in SAP's English: "Strg" is Ctrl, "Umsch", "Maj" and "Mayús" are Shift. */
+const MODIFIER_NAME: Record<string, string> = { ctrl: "ctrl", strg: "ctrl", control: "ctrl", shift: "shift", umsch: "shift", umschalt: "shift", maj: "shift", mayús: "shift", mayus: "shift", alt: "alt" };
+const KEY_NAME: Record<string, string> = { eingabe: "enter", entrée: "enter", intro: "enter", esc: "escape", pos1: "home", entf: "del" };
+
+/**
+ * The key a label names at its end, the one withoutShortcut takes off, in SAP's English: "Anzeigen Strg+S" ->
+ * "Ctrl+S", "Display   (Umsch+F3)" -> "Shift+F3", "Back (F3)" -> "F3". One parser for both, so a key taken off
+ * a label is always read as its key (a Save key is Save in every language).
+ */
+export function labelKey(text: string | undefined): string | undefined {
+  const m = SHORTCUT.exec(clean(text));
+  if (!m) return undefined;
+  const parts = m[0].replace(/[()]/g, "").trim().toLowerCase().split(/\s*\+\s*/);
+  const key = parts.pop() ?? "";
+  const mods = [...new Set(parts.map((p) => MODIFIER_NAME[p] ?? p))].sort((a, b) => ["ctrl", "shift", "alt"].indexOf(a) - ["ctrl", "shift", "alt"].indexOf(b));
+  const k = KEY_NAME[key] ?? key.replace(/\s+/g, "");
+  const name = /^bild/.test(k) ? (/[↑]|auf|hoch/.test(k) ? "pageup" : "pagedown") : k;
+  return [...mods.map((x) => x[0]!.toUpperCase() + x.slice(1)), name.length === 1 || /^f\d/.test(name) ? name.toUpperCase() : name[0]!.toUpperCase() + name.slice(1)].join("+");
+}
+
+/** Does the key at the end of a label save ("... Ctrl+S", "... (Strg+S)")? Its words then cannot make it safe. */
+export const labelSaves = (text: string | undefined): boolean => labelKey(text) === "Ctrl+S";
+
 const PREVIEW_WORDS = wordsOf("preview", "print preview");
 /**
  * A preview with the words that say what it previews: up to two words before
@@ -260,6 +283,7 @@ function closesView(text: string): boolean {
 export function safeText(language: string | undefined | null, text: string | undefined): true | string | undefined {
   const t = withoutShortcut(text);
   if (!t) return undefined;
+  if (labelSaves(text) && safeMeaning(language, t)) return `its key ${labelKey(text)} is Save`;
   // SAP's "&" may mark a mnemonic ("Ca&ncel") or join two functions ("Details&Assign"): every reading is
   // judged, and a reason from any of them wins.
   const judged = (t.includes("&") ? [plainText(t), t.replace(/&/g, " ")] : [t]).map((r) => safeReading(language, clean(r)));

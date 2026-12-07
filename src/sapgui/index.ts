@@ -312,7 +312,8 @@ class SapguiDriver implements Driver {
       this.last = undefined;
       return `scrolled ${id}: nodes ${first} to ${Math.min(first + page, t.shown) - 1} of ${t.shown}`;
     }
-    const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && target.scroll);
+    // A list's `scroll` says only that its vertical scrollbar moves: a short, wide list still scrolls sideways (the host answers when it cannot).
+    const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && (target.scroll || sideways));
     if (!scrolls) throw new ActionError(`${id} does not scroll: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     this.last = undefined;
     const r = await this.ask<{ from?: number; first?: number; visible?: number; total?: number }>("act", { action: { do: "scroll", id, to } }, timeoutMs);

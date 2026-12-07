@@ -173,7 +173,7 @@ export function keyName(k: string): string {
     .replace(/\s+/g, "")
     .replace(/[+-]/g, "_")
     .replace(/CONTROL|STRG/g, "CTRL")
-    .replace(/UMSCHALT|UMSCH/g, "SHIFT")
+    .replace(/UMSCHALT|UMSCH|MAYÚS|MAYUS|MAJ/g, "SHIFT")
     .replace(/^ESC$/, "ESCAPE")
     .replace(/^RETURN$/, "ENTER");
 }

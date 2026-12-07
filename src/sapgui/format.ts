@@ -34,6 +34,8 @@ const SKIP = new Set([
 
 /** A button SAP shows greyed out: the Web GUI reader's words (webgui/page.ts), so that both views say it alike. */
 export const GREYED_BUTTON = "(greyed out: SAP does not offer it now)";
+/** A toolbar button SAP GUI put behind "More": the note says why it is not on screen. */
+export const MORE_BUTTON = '(behind "More")';
 
 /** What marks a field with a value help (F4): {"do":"f4"} opens it. The DIAG, Web GUI and Fiori views write the same. */
 export const F4 = "(f4)";
@@ -187,7 +189,8 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
   if (t === "GuiButton") {
     // "Back" with tooltip "Back   (F3)": one name, with its key, as the Web GUI view writes it (not "Back  (Back   (F3))").
     const name = tip && (!text || tip.startsWith(text)) ? tip : text;
-    return [`${id}  button  ${name}${text && tip && !tip.startsWith(text) ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}`];
+    // Behind the toolbar's "More (Alt+F12)" (facts.ts `more`): not drawn, still pressed by its id.
+    return [`${id}  button  ${name}${text && tip && !tip.startsWith(text) ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}${c.more ? `  ${MORE_BUTTON}` : ""}`];
   }
   // A tab that shows an icon only is named by its tooltip; forTabs marks the open one.
   if (t === "GuiTab") return [`${id}  tab  ${text || tip}${c.selected ? " (selected)" : ""}`];

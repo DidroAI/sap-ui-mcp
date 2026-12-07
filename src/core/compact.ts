@@ -739,7 +739,7 @@ const KEY = String.raw`(?:(?:Ctrl|Shift|Alt)\+)*(?:F\d{1,2}|Enter|Escape|Esc)|(?
 const SPACED_KEY = new RegExp(String.raw`\s+\((${KEY})\)(?=\)|$| {2})`, "g");
 const KEY_END = new RegExp(String.raw`\s*\((${KEY})\)$`);
 /** The reader's notes after a button's name. */
-const BUTTON_NOTE = /^\((?:behind ">>"|greyed out\b.*)\)$/;
+const BUTTON_NOTE = /^\((?:behind (?:">>"|"More")|greyed out\b.*)\)$/;
 const wordsOf = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /**
