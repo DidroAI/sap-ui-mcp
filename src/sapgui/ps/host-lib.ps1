@@ -235,6 +235,8 @@ function Op-Info($req) {
 
 # ---- screen ---------------------------------------------------------------------
 
+# The session a screen read walks (Op-Screen): More-Buttons finds the buttons behind a toolbar's "More" in it.
+$script:ses = $null
 $SKIP = @{}
 foreach ($t in 'GuiUserArea', 'GuiSimpleContainer', 'GuiScrollContainer', 'GuiCustomControl', 'GuiContainerShell',
   'GuiSplitterContainer', 'GuiDockShell', 'GuiTitlebar', 'GuiMenubar', 'GuiTabStrip', 'GuiMenu', 'GuiOkCodeField') { $SKIP[$t] = $true }
@@ -579,6 +581,27 @@ function Walk($o, $list) {
   if ($null -eq $kids) { return }
   $count = [int](T $kids 'Count')
   for ($i = 0; $i -lt $count; $i++) { Walk (G $kids 'ElementAt' @($i)) $list }
+  if ($t -eq 'GuiToolbar') { More-Buttons $id $list }
+}
+
+# The buttons SAP GUI puts behind a toolbar's "More (Alt+F12)" (btnvhmore) when the window is too narrow: they
+# leave the toolbar's children, but FindById still finds each by its key number, and Press presses it (live, S/4
+# VA05, 2026-12-07: "Select All (F5)" behind More, pressed by id, selected the grid's rows). Read and marked "more".
+function More-Buttons([string]$bar, $list) {
+  if ($null -eq $script:ses -or $null -eq (T $script:ses 'FindById' @("$bar/btnvhmore", $false))) { return }
+  $seen = @{}
+  foreach ($x in $list) { $seen[[string]$x.id] = $true }
+  for ($v = 0; $v -lt 100; $v++) {
+    $bid = "$bar/btn[$v]"
+    if ($seen.ContainsKey($bid)) { continue }
+    $b = T $script:ses 'FindById' @($bid, $false)
+    if ($null -eq $b) { continue }
+    $n = @{ id = $bid; type = 'GuiButton'; name = "btn[$v]"; more = $true }
+    $n.text = [string](T $b 'Text')
+    $n.tip = [string](T $b 'Tooltip')
+    $n.changeable = [bool](T $b 'Changeable')
+    [void]$list.Add($n)
+  }
 }
 
 function Op-Screen($req) {
@@ -592,6 +615,7 @@ function Op-Screen($req) {
   $script:treeFrom = $null
   if ($req.ContainsKey('treeFrom')) { $script:treeFrom = $req['treeFrom'] }
   $script:prefix = [string](T $ses 'Id') + '/'
+  $script:ses = $ses
   $info = T $ses 'Info'
   $res = @{
     transaction = [string](T $info 'Transaction')
