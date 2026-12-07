@@ -138,7 +138,9 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
       // The first try waits 3 s, not 10: a list that opens meanwhile covers the control for good.
       await session.roundtrip(() => marked(session).click(attempt === 0 ? { timeout: 3000 } : {}), sure ? SURE_START_MS : 1200);
     } catch (e) {
-      if (attempt > 0) throw e;
+      // An ActionError comes from the wait after the click: the click reached SAP (the step still runs, failed
+      // on the network, or the session ended). Clicking again would send it twice.
+      if (attempt > 0 || e instanceof ActionError) throw e;
       // It opened after the look: closed, and the click made once more with the full wait, which also outlasts
       // a list Web GUI hides late. Any other hold-up gets the full wait too.
       if (listCovers(e)) await closeListOver(session);

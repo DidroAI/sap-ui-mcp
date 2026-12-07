@@ -435,6 +435,10 @@ With `SAP_WRITE=off` a non-exclusive debugger (the classic one, or no
 runs to the end, the idle debugger window stays open until the debugged
 session leaves its transaction (`/n`).
 
+In Web GUI the agent only reads a debugger screen (new or classic), and
+does not step it; you do. Not every system stops Web GUI in the debugger after `/h`: if the
+next step answers as usual, it did not.
+
 ### Why was an id refused?
 
 An id that names several controls is refused with the list of them; the

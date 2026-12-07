@@ -8,7 +8,8 @@ import { ROW_CAP } from "../core/compact.js";
 import { names, resolveId, severalText, shortIds } from "../core/ids.js";
 import { dateFormatOf } from "../core/notation.js";
 import { ActionError } from "../core/types.js";
-import { LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
+import { isDebuggerScreen, LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
+import { WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import type { FocusFacts } from "./assess.js";
 import { evalLs } from "./controls.js";
 import { mergeLabels } from "./field-labels.js";
@@ -103,9 +104,9 @@ function clientPopupLines(pops: ClientPopup[]): string[] {
  * the logoff page (see loggedOff). A part that cannot be read says "" or false.
  */
 const BEFORE_ACT = `(() => {
-  const out = { ended: "", logon: false, screen: false };
+  const out = { ended: "", logon: false, screen: false, program: "", title: "" };
   try { out.ended = (${extractEnded})(); } catch {}
-  try { out.logon = (${extractFacts})().logon === true; } catch {}
+  try { const f = (${extractFacts})(); out.logon = f.logon === true; out.program = f.program || ""; out.title = f.title || ""; } catch {}
   try { out.screen = !!document.querySelector("#ToolbarOkCode, [lsdata], [data-ls]"); } catch {}
   return out;
 })()`;
@@ -116,10 +117,14 @@ const BEFORE_ACT = `(() => {
  * tab is not on the logoff page.
  */
 export async function checkBeforeAct(session: WebGuiSession): Promise<void> {
-  const before = await session.frame.evaluate<{ ended: string; logon: boolean; screen: boolean }>(BEFORE_ACT).catch(() => ({ ended: "", logon: false, screen: false }));
+  const before = await session.frame
+    .evaluate<{ ended: string; logon: boolean; screen: boolean; program?: string; title?: string }>(BEFORE_ACT)
+    .catch(() => ({ ended: "", logon: false, screen: false, program: "", title: "" }));
   // A session that has ended takes nothing more: said at once, not after a wait.
   if (before.ended) throw new ActionError(endedText(before.ended));
   if (before.logon) throw new ActionError(LOGON_REFUSAL);
+  // The ABAP Debugger is read, never driven (debugger.ts).
+  if (isDebuggerScreen(before.program, before.title)) throw new ActionError(WEBGUI_IN_DEBUGGER);
   // A Web GUI screen in this frame is not the logoff page; else every frame of the tab is looked at.
   if (!before.screen && (await loggedOff(session))) throw new ActionError(LOGGED_OFF);
 }

@@ -585,6 +585,12 @@ change the tools or the view format.
   stays where the agent's step left it and was seen within 60 s. With
   writes off a non-exclusive debugger (implicit commits) is only read.
   Tested on ECC only, not on S/4.
+- Web GUI: the ABAP Debugger (new, or classic in the same tab) is
+  read-only for the agent, unlike SAP GUI: every action on its screen is
+  refused, with writes on or off; you step it. A press whose wait ends
+  with an error (still working, network, session ended) is no longer
+  clicked a second time. `/h` notes that Web GUI may not stop in the
+  debugger.
 
 ## 0.6.2 (2026-12-04)
 

@@ -12,6 +12,7 @@
  * agent only reads it.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
+import { CLASSIC_DEBUGGER_PROGRAM, isDebuggerScreen } from "../core/words.js";
 import type { Control, DebuggerFacts, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { cellParts, localKey, tableColumn, tableOfColumn, tableCells } from "./table.js";
@@ -19,14 +20,11 @@ import { cellParts, localKey, tableColumn, tableOfColumn, tableCells } from "./t
 /** How long a stop stays the agent's without the server seeing it (index.ts OWN_MS), in seconds. */
 export const OWN_SECONDS = 60;
 
-/** The program the ABAP Debugger's own session runs (the new debugger, of SAP NetWeaver 7.0 and later). */
-export const DEBUGGER_PROGRAM = "RSTPDAMAIN";
+// The debugger's programs, new (RSTPDAMAIN) and classic (SAPMSSY3), are shared with Web GUI (core/words.ts).
+export { CLASSIC_DEBUGGER_PROGRAM as CLASSIC_PROGRAM, DEBUGGER_PROGRAM } from "../core/words.js";
 
-/** The classic ABAP Debugger's program (/hset debugger=classic): it takes over the debugged session's window. */
-export const CLASSIC_PROGRAM = "SAPMSSY3";
-
-export const isClassicDebugger = (screen: Pick<Screen, "program">): boolean => screen.program.toUpperCase() === CLASSIC_PROGRAM;
-export const isDebugger = (screen: Pick<Screen, "program">): boolean => screen.program.toUpperCase() === DEBUGGER_PROGRAM || isClassicDebugger(screen);
+export const isClassicDebugger = (screen: Pick<Screen, "program">): boolean => screen.program.trim().toUpperCase() === CLASSIC_DEBUGGER_PROGRAM;
+export const isDebugger = (screen: Pick<Screen, "program">): boolean => isDebuggerScreen(screen.program);
 
 /** A move of the stopped program: Single Step (F5), Execute (F6), Return (F7), Continue (F8), or Exit with the program running on. */
 export type DebuggerMove = "step" | "over" | "return" | "continue" | "exit";
