@@ -173,7 +173,7 @@ change the tools or the view format.
   columns out of view by title. A column asked for with no value in a row
   is said empty (`Cost center=""`).
 - Web GUI: a long read of a grid waits for the rows it scrolled to (it ended
-  short); a classic list's line names the one read of all its rows, and a
+  short); a classic list's line names the read of all its rows (200 at a time), and a
   read to the list's end says which row is its last line with anything in it.
 - A read of `wnd[N]` answers with the screen, of `sbar` with the status line.
 - Instructions: when the task names the transaction, start with its okcode,

@@ -57,7 +57,7 @@
  */
 import { shortIds } from "./ids.js";
 import { decimalOf, numbersLine } from "./notation.js";
-import { lookCall, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
+import { lookCall, MAX_READ_ROWS, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
 
 export { ROW_CAP, STUB_ROWS, VIEW_BUDGET };
 
@@ -144,7 +144,9 @@ function listRest(text: string, id: string, fixed: number | undefined, first: nu
   const visible = Number(/^\d+ rows \(visible (\d+)/.exec(text)?.[1] ?? NaN);
   if (fixed === undefined || Number.isNaN(total) || Number.isNaN(visible) || !text.includes("; scroll for the others)")) return text;
   if (first === 0 && visible >= total) return text;
-  return text.replace("; scroll for the others)", `; all of them in one read: ${lookCall(id, 0, total - 1)})`);
+  // A read takes at most MAX_READ_ROWS rows: a longer list is read in parts, and says so.
+  const how = total <= MAX_READ_ROWS ? "all of them in one read" : `read them from row 0, ${MAX_READ_ROWS} at a time`;
+  return text.replace("; scroll for the others)", `; ${how}: ${lookCall(id, 0, total - 1)})`);
 }
 
 /** Is this line of the screen behind a popup worth keeping? */

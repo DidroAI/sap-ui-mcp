@@ -101,7 +101,7 @@ describe.skipIf(!exe)("Web GUI reader: lists, dropdowns and handles, in a browse
     expect(c).toContain("btn[2]  button  Choose (F2)");
     const at = c.findIndex((l) => l.startsWith("usr  list  "));
     expect(c.slice(at, at + 5)).toEqual([
-      'usr  list  201 rows (visible 3, below 1 title rows; all of them in one read: sap_look {"id":"usr","rows":"0-199"})  (rows numbered in the whole list below its 1 title row: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N+1] now, col in braces; rows without braces have their cells in columns 1,3,9; a checkbox is chk[col,...])',
+      'usr  list  201 rows (visible 3, below 1 title rows; read them from row 0, 200 at a time: sap_look {"id":"usr","rows":"0-199"})  (rows numbered in the whole list below its 1 title row: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N+1] now, col in braces; rows without braces have their cells in columns 1,3,9; a checkbox is chk[col,...])',
       "  title 0: Type {3} | Name {9}",
       "  row 0: [ ] | T0 | Name 0",
       "  row 1: [x] | T1 | Name 1",
@@ -116,7 +116,7 @@ describe.skipIf(!exe)("Web GUI reader: lists, dropdowns and handles, in a browse
     expect(await page.evaluate(() => (window as unknown as { scrolls: number[] }).scrolls)).toEqual([51]);
     const c = await compactView();
     expect(c).toContain("  row 50: [ ] | T50 | Name 50");
-    expect(c.find((l) => l.startsWith("usr  list  "))).toContain('201 rows (visible 3, first 50, below 1 title rows; all of them in one read: sap_look {"id":"usr","rows":"0-199"})');
+    expect(c.find((l) => l.startsWith("usr  list  "))).toContain('201 rows (visible 3, first 50, below 1 title rows; read them from row 0, 200 at a time: sap_look {"id":"usr","rows":"0-199"})');
     expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "next" })).toBe("scrolled wnd[0]/usr: rows 53 to 55 of 201");
     expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "last" })).toBe("scrolled wnd[0]/usr: rows 198 to 200 of 201");
     expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "next" })).toBe("wnd[0]/usr is already there: rows 198 to 200 of 201");
