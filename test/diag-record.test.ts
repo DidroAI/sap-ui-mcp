@@ -135,6 +135,24 @@ describe("the DIAG view as the recorder reads it", () => {
     expect(detour(p)?.kind).toBe("stop");
   });
 
+  test("a toolbar control and an HTML page in an area are one control each, by their container", () => {
+    const p = parseScreen(
+      [
+        "TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)  USER T  MODE 0",
+        'WINDOW 0  "Stock"  area 20x100',
+        "r2  toolbar BOX (shell 102): Open all | Totals (menu)  (read only)",
+        'r3  html HELP (shell 103)  "Some help"',
+        "toolbar (shell 105): Close  (read only)",
+      ].join("\n"),
+    );
+    const c = (id: string) => locate(p, id)?.control;
+    expect([c("BOX")?.type, c("BOX")?.rest]).toEqual(["toolbar", "Open all | Totals (menu)  (read only)"]);
+    expect([c("HELP")?.type, c("HELP")?.value]).toEqual(["html", "Some help"]);
+    // A docked one has no row: no control, as a docked "control" line never was one.
+    expect(c("shell 105")).toBeUndefined();
+    expect(p.controls.filter((x) => x.type === "label")).toEqual([]);
+  });
+
   test("hostile long lines are read in linear time (CodeQL js/polynomial-redos), and tabs, tables and keys still parse", () => {
     const n = 100_000;
     const head = "TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM XYZ (100)  USER T  MODE 0";

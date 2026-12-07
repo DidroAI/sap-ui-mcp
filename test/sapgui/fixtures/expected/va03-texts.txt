@@ -8,7 +8,8 @@ wnd[0]/tbar[0]/btn[11]  button  Save   (Ctrl+S)
 wnd[0]/tbar[0]/btn[3]  button  Back   (F3)
 wnd[0]/tbar[0]/btn[15]  button  Exit   (Shift+F3)
 wnd[0]/tbar[0]/btn[12]  button  Cancel   (F12)
-wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\08  tab  Texts
+wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\08  tab  Texts (selected)
+wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\01  tab  Sales
 wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\08/cntlSPLITTER_CONTAINER/shellcont/shell  shell Splitter
 wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\08/cntlSPLITTER_CONTAINER/shellcont/shell/shellcont[0]/shell  tree  4 nodes shown
   [-] Header texts  {node 1}
@@ -17,4 +18,3 @@ wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\08/cntlSPLITTER_CONTAINER/shellcont/shel
   [+] Other  {node 4}
 wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\08/cntlSPLITTER_CONTAINER/shellcont/shell/shellcont[1]/shell  toolbar  Delete text {TB_DELETE}, Detail {TB_DETAIL}
 wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\08/cntlSPLITTER_CONTAINER/shellcont/shell/shellcont[1]/shell[1]  text-editor  "Deliver to gate 1. Ring twice."
-wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\01  tab  Sales

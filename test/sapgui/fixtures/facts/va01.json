@@ -129,6 +129,7 @@
      "id": "wnd[0]/usr/ctxtVBAK-AUART",
      "label": "Order Type",
      "name": "VBAK-AUART",
+     "required": true,
      "text": "OR",
      "tip": "Sales Document Type",
      "type": "GuiCTextField"

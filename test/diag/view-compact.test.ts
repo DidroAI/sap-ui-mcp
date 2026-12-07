@@ -8,6 +8,8 @@
  * - the function keys every screen has (Help, Possible Entries, Find, Print, the page keys, New GUI Window),
  *   and on SAP Easy Access every key: the command field is what is used there;
  * - a selection screen's texts (%_SAUART_%_APP_%-TEXT) as plain text: they are labels;
+ * - function keys after the first 12, greyed out keys, a window behind a popup, a multiple selection button's
+ *   generated function code (view-hints.test.ts);
  * - an icon with a quick info (@5D\QRelease possible@) as its text.
  * A grid's rows read by range say which rows they are, not "49 more rows (22 sent so far)".
  */

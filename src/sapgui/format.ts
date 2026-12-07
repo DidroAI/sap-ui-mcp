@@ -31,6 +31,12 @@ const SKIP = new Set([
   "GuiMenu",
 ]);
 
+/** A button SAP shows greyed out: the Web GUI reader's words (webgui/page.ts), so that both views say it alike. */
+export const GREYED_BUTTON = "(greyed out: SAP does not offer it now)";
+
+/** An HTML viewer's line: what it shows is not in the view. */
+export const HTML_UNREAD = "(its content cannot be read through SAP GUI scripting)";
+
 const BLANK = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+";
 const EDGES = new RegExp(`^${BLANK}|${BLANK}$`, "g");
 
@@ -46,6 +52,19 @@ function toolbarText(buttons: NonNullable<Control["buttons"]>): string {
   return buttons.map((b) => `${esc(b.text) || esc(b.tip)} {${b.id}}${b.type === "Menu" ? " (menu)" : b.type === "ButtonAndMenu" ? " (also a menu)" : ""}`).join(", ");
 }
 
+/**
+ * A node of a column tree as one value per column, in the columns' order; blanks at the end are left out. The
+ * first column holds the node's text (SAP GUI gives it as both); a node whose text is not in its columns has
+ * it in front.
+ */
+function columnCells(text: string, items: string[]): string {
+  const cells = [...items];
+  if (!cells[0] && text) cells[0] = text;
+  else if (text && !cells.includes(text)) cells.unshift(text);
+  while (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
+  return cells.join(" | ");
+}
+
 function shellLines(c: Control): string[] {
   if (c.error !== undefined) return [`${c.id}  shell error ${esc(c.error)}`];
   const out: string[] = [];
@@ -58,13 +77,21 @@ function shellLines(c: Control): string[] {
     // The id is the grid: {"do":"toolbar","button":"..."} presses one of these.
     if (c.buttons?.length) out.push(`${c.id}  toolbar  ${toolbarText(c.buttons)}`);
   } else if (c.sub === "Tree" && c.tree) {
-    const heads = c.tree.headers.map(esc).filter(Boolean);
+    // A column with no title keeps its place: the values under it stay under their own titles.
+    const heads = c.tree.headers.map(esc);
+    const titled = heads.some(Boolean);
     // A tree longer than the host reads at once says which part this is.
     const part = c.tree.nodes.length < c.tree.shown ? ` (${c.tree.nodes.length} listed, first ${c.tree.first ?? 0}; scroll for the others)` : "";
-    out.push(`${c.id}  tree  ${c.tree.shown} nodes shown${part}${heads.length ? `; columns: ${heads.join(" | ")}` : ""}`);
+    out.push(`${c.id}  tree  ${c.tree.shown} nodes shown${part}${titled ? `; columns: ${heads.join(" | ")}` : ""}`);
     for (const n of c.tree.nodes) {
-      // Column trees keep more text in item columns; the same text twice is shown once.
-      const text = n.items ? [...new Set([esc(n.text), ...n.items.map(esc)].filter(Boolean))].join(" | ") : esc(n.text);
+      // A column tree: one value per column, a blank one too (VA03's document flow: a delivery has no value or
+      // currency, and its date went under "Ref. value"). The first column is the node's text.
+      // Items that do not match the titles (SPRO: 8 items, the text in the last, under one title) are its texts.
+      const text = !n.items?.length
+        ? esc(n.text)
+        : titled && n.items.length === heads.length
+          ? columnCells(esc(n.text), n.items.map(esc))
+          : [...new Set([esc(n.text), ...n.items.map(esc)].filter(Boolean))].join(" | ");
       const state = n.folder ? (n.expanded ? "[-] " : "[+] ") : "";
       out.push(`  ${"  ".repeat(n.depth)}${state}${text}  {node ${esc(n.key)}}`);
     }
@@ -82,7 +109,8 @@ function shellLines(c: Control): string[] {
     e.lines.forEach((line, i) => out.push(`  line ${e.first + i}: ${String(line).replace(/\n/g, " ")}`));
     if (e.lineCount > to) out.push(`  ... ${e.lineCount - to} more lines (shown: ${from} to ${to}; scroll for the others)`);
   } else if (c.sub === "HTMLViewer") {
-    out.push(`${c.id}  html-viewer`);
+    // SAP GUI scripting gives no way into the page (ME23N's help pane): said, so that an empty line is not read as an empty page.
+    out.push(`${c.id}  html-viewer  ${HTML_UNREAD}`);
   } else {
     out.push(`${c.id}  shell ${c.sub ?? ""}`);
   }
@@ -90,7 +118,7 @@ function shellLines(c: Control): string[] {
 }
 
 /** The lines one control gives: none for a container, several for a grid or a tree. */
-export function controlLines(c: Control): string[] {
+export function controlLines(c: Control, offScreen: number[] = []): string[] {
   const t = c.type;
   if (t === "GuiShell") return shellLines(c);
   const id = c.id;
@@ -104,26 +132,40 @@ export function controlLines(c: Control): string[] {
   if (SKIP.has(t)) return [];
   if (t === "GuiTextField" || t === "GuiCTextField" || t === "GuiPasswordField") {
     const value = t === "GuiPasswordField" ? "" : text;
-    return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})`];
+    return [`${id}  field  ${esc(c.label) || tip} = "${value}"  (${c.changeable ? "edit" : "read-only"})${c.required ? "  required" : ""}`];
   }
   // A value shown as text, named by the label before it (forAgent gives it that label).
-  if (t === "GuiLabel") return text ? [`${id}  label  ${c.label && esc(c.label) !== text ? `${esc(c.label)}: ` : ""}${text}`] : [];
-  if (t === "GuiCheckBox") return [`${id}  checkbox  [${c.selected ? "x" : " "}] ${text || tip}`];
-  if (t === "GuiRadioButton") return [`${id}  radio  [${c.selected ? "x" : " "}] ${text || tip}`];
+  if (t === "GuiLabel") {
+    // An icon (SM35's status column, a traffic light) has no text: its tooltip says what it shows, as in the Web GUI view.
+    if (!text) return tip ? [`${id}  label  icon "${tip}"`] : [];
+    return [`${id}  label  ${c.label && esc(c.label) !== text ? `${esc(c.label)}: ` : ""}${text}`];
+  }
+  // What SAP shows greyed out, as the Web GUI reader says it: a box or a dropdown is read-only, a button is not offered.
+  const locked = c.changeable === false ? "  (read-only)" : "";
+  if (t === "GuiCheckBox") return [`${id}  checkbox  [${c.selected ? "x" : " "}] ${text || tip}${locked}`];
+  if (t === "GuiRadioButton") return [`${id}  radio  [${c.selected ? "x" : " "}] ${text || tip}${locked}`];
   if (t === "GuiComboBox") {
     const all = c.entries ?? [];
     const options = all.slice(0, 30).map(([k, v]) => `${esc(k)}:${esc(v)}`);
-    return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
+    const state = c.changeable === undefined ? "" : `  (${c.changeable ? "edit" : "read-only"})`;
+    return [`${id}  dropdown  ${esc(c.label) || tip} = "${esc(c.key)}" ${text}${state}${c.required ? "  required" : ""}  ${all.length} options: ${options.join(", ")}${all.length > 30 ? ", ..." : ""}`];
   }
-  if (t === "GuiButton") return [`${id}  button  ${text || tip}${text && tip && tip !== text ? `  (${tip})` : ""}`];
-  if (t === "GuiTab") return [`${id}  tab  ${text}`];
+  if (t === "GuiButton") {
+    // "Back" with tooltip "Back   (F3)": one name, with its key, as the Web GUI view writes it (not "Back  (Back   (F3))").
+    const name = tip && (!text || tip.startsWith(text)) ? tip : text;
+    return [`${id}  button  ${name}${text && tip && !tip.startsWith(text) ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}`];
+  }
+  // A tab that shows an icon only is named by its tooltip; forTabs marks the open one.
+  if (t === "GuiTab") return [`${id}  tab  ${text || tip}${c.selected ? " (selected)" : ""}`];
   if (t === "GuiStatusbar") {
     const type = esc(c.messageType);
     return text ? [`${id}  status  ${type ? `${type}: ` : ""}${text}`] : [];
   }
   if (t === "GuiBox") return text ? [`${id}  group  ${text}`] : [];
   if (t === "GuiTableControl")
-    return [`${id}  table  rows ${c.rowCount ?? "None"} (visible ${c.visibleRowCount ?? "None"}${c.firstRow ? `, first ${c.firstRow}` : ""}); columns: ${(c.columns ?? []).map(esc).join(" | ")}`];
+    return [
+      `${id}  table  rows ${c.rowCount ?? "None"} (visible ${c.visibleRowCount ?? "None"}${c.firstRow ? `, first ${c.firstRow}` : ""})${offScreen.length ? `; off screen: columns ${ranges(offScreen)}` : ""}; columns: ${(c.columns ?? []).map(esc).join(" | ")}`,
+    ];
 
   if (t === "GuiOkCodeField") return [`${id}  command-field`];
   return text ? [`${id}  ${t.slice(3).toLowerCase()}  ${text}`] : [];
@@ -153,6 +195,52 @@ const GUI_BUTTONS = /^wnd\[\d+\]\/tbar\[0\]\/btn\[(418|419|446)\]$/;
 /** The prefix of a screen element's id that says its kind: "lbl", "ctxt", "txt", ... */
 const KIND = /^(lbl|ctxt|txt|cmb|chk|rad|pwd)(.+)$/;
 const last = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+/** The container a control is in (a tab's strip): its parent's id. */
+const parentOf = (id: string) => id.slice(0, id.lastIndexOf("/"));
+
+/** What the user types into: a field or a dropdown. */
+const INPUTS = new Set(["GuiTextField", "GuiCTextField", "GuiComboBox"]);
+
+/**
+ * Names the fields the user types into that have no label and no tooltip
+ * (SAP GUI gives no LeftLabel there) by the text right before them in their
+ * container: a label ("From" in SM37), or a read-only text in the cell before
+ * the input (a popup that asks for one value: "Controlling Area"; a text
+ * field only with letters and a text-like name, never a value). Only a
+ * text no other field has as its label, not a label that by its name belongs
+ * to another field, and nothing else in between but icons: else the field
+ * stays unnamed rather than misnamed. Not in a table control (its columns
+ * name its cells) or a classic list. Gives the texts that became a label:
+ * their lines go.
+ */
+/** A read-only text field that reads as a caption, not a value (a document number, an amount): letters, and a text-like name. */
+const caption = (x: Control, text: string) => /\p{L}/u.test(text) && /TXT|TEXT/i.test(KIND.exec(last(x.id))?.[2] ?? last(x.id));
+
+function neighbourLabels(all: Control[], fields: Map<string, Control>, labels: Set<string>): Set<Control> {
+  const taken = new Set<Control>();
+  all.forEach((f, i) => {
+    if (!INPUTS.has(f.type) || f.changeable !== true || esc(f.label) || esc(f.tip)) return;
+    const home = parentOf(f.id);
+    // A table control's columns name its cells; a classic list's cells are its own lines.
+    if (/\/tbl[^/]*$/.test(home) || LIST_CELL.test(last(f.id))) return;
+    for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+      const x = all[j];
+      if (!x || parentOf(x.id) !== home || LIST_CELL.test(last(x.id))) return;
+      const text = esc(x.text);
+      // An icon (no text) is passed over.
+      if (x.type === "GuiLabel" && !text) continue;
+      const k = KIND.exec(last(x.id));
+      const owner = x.type === "GuiLabel" && k?.[1] === "lbl" ? fields.get(`${home}/${k[2]}`) : undefined;
+      const isText = x.type === "GuiLabel" ? !owner || owner === f : x.type === "GuiTextField" && x.changeable === false && caption(x, text);
+      if (text && isText && !labels.has(text) && !taken.has(x)) {
+        f.label = text;
+        taken.add(x);
+      }
+      return;
+    }
+  });
+  return taken;
+}
 
 /**
  * The screen as the agent's (compact) view shows it, without what SAP GUI
@@ -184,8 +272,10 @@ export function forAgent(s: Screen): Screen {
         if (k && k[1] !== "lbl") fields.set(`${c.id.slice(0, c.id.lastIndexOf("/") + 1)}${k[2]}`, c);
         if (c.label) labels.add(esc(c.label));
       }
+      const taken = neighbourLabels(all, fields, new Set(labels));
       const controls: Control[] = [];
       for (const c of all) {
+        if (taken.has(c)) continue;
         if (c.type === "GuiMainWindow" || c.type === "GuiModalWindow" || c.type === "GuiFrameWindow" || c.type === "GuiStatusPane") continue;
         if (c.type === "GuiButton" && (GUI_BUTTONS.test(c.id) || last(c.id) === "btnvhmore" || (w.id === "wnd[0]" && c.id === "wnd[0]/tbar[0]/btn[0]"))) continue;
         // A selection screen's texts are fields of their own: "txt%_MS_MATNR_%_APP_%-TEXT" = "Material" before the field
@@ -211,11 +301,88 @@ export function forAgent(s: Screen): Screen {
   };
 }
 
+/**
+ * A window's controls with each tab strip's tabs together, the open one
+ * marked `selected`. SAP GUI walks a strip's tabs in order and the open tab's
+ * body under it, so the tabs after the open one came after its body (SU01: 2
+ * tabs, the body, 9 tabs). The open tab is the one the host names
+ * (GuiTabStrip.SelectedTab), else the one that has controls under it: SAP GUI
+ * holds the body of the open tab only (every strip of the 130 screens of the
+ * fidelity audit, 2026-12-04). Copies: the screen read stays as it was.
+ */
+function forTabs(controls: Control[]): Control[] {
+  const strips = new Map<string, Control[]>();
+  for (const c of controls) {
+    if (c.type !== "GuiTab") continue;
+    const strip = parentOf(c.id);
+    strips.set(strip, [...(strips.get(strip) ?? []), c]);
+  }
+  if (!strips.size) return controls;
+  const named = new Map(controls.filter((c) => c.type === "GuiTabStrip" && c.selectedTab).map((c) => [c.id, c.selectedTab]));
+  const open = new Map<string, string | undefined>();
+  for (const [strip, tabs] of strips) {
+    const said = named.get(strip);
+    open.set(strip, said && tabs.some((t) => t.id === said) ? said : tabs.find((t) => t.selected || controls.some((x) => x.id.startsWith(`${t.id}/`)))?.id);
+  }
+  const out: Control[] = [];
+  const done = new Set<string>();
+  for (const c of controls) {
+    if (c.type !== "GuiTab") {
+      out.push(c);
+      continue;
+    }
+    const strip = parentOf(c.id);
+    if (done.has(strip)) continue;
+    done.add(strip);
+    for (const t of strips.get(strip) ?? []) out.push({ ...t, selected: t.id === open.get(strip) });
+  }
+  return out;
+}
+
+/** "3,5,16-102": numbers in order, runs as ranges. */
+function ranges(xs: number[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    let j = i;
+    while (j + 1 < xs.length && xs[j + 1] === (xs[j] ?? 0) + 1) j++;
+    out.push(j > i ? `${xs[i]}-${xs[j]}` : String(xs[i]));
+    i = j;
+  }
+  return out.join(",");
+}
+
+const CELL = /\[(\d+),(\d+)\]$/;
+
+/**
+ * The columns of each table control that are outside its frame on the screen.
+ * SAP GUI gives a cell for every column, also those scrolled out of view to
+ * the right (VA03's items: 103 columns, some 15 on screen); where the host
+ * gives the place of the table and of its first row's cells, a column whose
+ * cell lies wholly outside the table's frame is off screen. None when it does
+ * not give them.
+ */
+function offScreenColumns(controls: Control[]): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  for (const t of controls) {
+    if (t.type !== "GuiTableControl" || t.left === undefined || !t.width) continue;
+    const right = t.left + t.width;
+    const off: number[] = [];
+    for (const x of controls) {
+      const m = CELL.exec(x.id);
+      if (!m || m[2] !== "0" || parentOf(x.id) !== t.id || x.left === undefined || x.width === undefined) continue;
+      if (x.left >= right || x.left + x.width <= t.left) off.push(Number(m[1]));
+    }
+    if (off.length) out.set(t.id, [...new Set(off)].sort((a, b) => a - b));
+  }
+  return out;
+}
+
 export function fullView(s: Screen): string {
   const out = [`TRANSACTION ${s.transaction}  PROGRAM ${s.program}  SCREEN ${s.screen}`];
   for (const w of s.windows) {
     out.push(`WINDOW ${w.id}  "${esc(w.title)}"`);
-    for (const c of w.controls) out.push(...controlLines(c));
+    const off = offScreenColumns(w.controls);
+    for (const c of forTabs(w.controls)) out.push(...controlLines(c, off.get(c.id)));
   }
   return out.join("\n");
 }

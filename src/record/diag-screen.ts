@@ -332,6 +332,13 @@ export function parseDiagView(text: string): ParsedScreen {
       add({ id: te[1] ?? `shell ${te[2]}`, type: "textedit", rest: `${te[3] ? "(read-only) " : ""}${te[4]}`, label: "", value: unquote(te[4] ?? ""), window });
       continue;
     }
+    // A toolbar control ("toolbar BOX (shell 102): Open all | ...") or an HTML page ("html BOX (shell 103)  \"...\"").
+    const shell = /^(toolbar|html) (?:(\S+) )?\(shell (\d+)\):? ?(.*)$/.exec(body);
+    if (shell) {
+      const rest = (shell[4] ?? "").trim();
+      add({ id: shell[2] ?? `shell ${shell[3]}`, type: shell[1] ?? "html", rest, label: "", value: shell[1] === "html" && /^"/.test(rest) ? unquote(/^"((?:[^"\\]|\\.)*)"/.exec(rest)?.[1] ?? "") : "", window });
+      continue;
+    }
     const ctl = /^control (?:(\S+) )?\(shell (\d+)\) {2}(.*)$/.exec(body);
     if (ctl) {
       add({ id: ctl[1] ?? `shell ${ctl[2]}`, type: "control", rest: ctl[3] ?? "", label: "", value: "", window });

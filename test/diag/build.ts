@@ -329,10 +329,23 @@ export class Queue {
       });
       return b;
     });
-    const inner = rfcCall("DP_PUT_CLIENT_TABLE45A", { DESURL: url.padEnd(80), SUBTYPE: "X-R3TABLE" }, [
-      { name: "DATAASC", rowLength: offset, rows: data, packed: true },
-      { name: "FORMAT", rowLength: 80, rows: format },
-    ]);
+    this.inner(
+      rfcCall("DP_PUT_CLIENT_TABLE45A", { DESURL: url.padEnd(80), SUBTYPE: "X-R3TABLE" }, [
+        { name: "DATAASC", rowLength: offset, rows: data, packed: true },
+        { name: "FORMAT", rowLength: 80, rows: format },
+      ]),
+    );
+  }
+  /** A document of the data provider under `url` (an HTML page, as ME23N's help sends it: whole in DATASTR, no FORMAT). */
+  document(url: string, text: string): void {
+    this.inner(rfcCall("DP_PUT_CLIENT_TABLE45A", { DATASTR: text.padEnd(256), DESURL: url.padEnd(256), SUBTYPE: "html", TYPE: "text" }, [{ name: "DATAASC", rowLength: 512, rows: [] }]));
+  }
+  /** An image of the data provider under `url`: bytes in DATABIN. */
+  image(url: string): void {
+    this.inner(rfcCall("DP_PUT_CLIENT_TABLE45A", { DESURL: url.padEnd(256), SUBTYPE: "gif" }, [{ name: "DATABIN", rowLength: 255, rows: [Buffer.alloc(255, 7)] }]));
+  }
+  /** Any inner call, cut into queue rows. */
+  inner(inner: Buffer): void {
     this.messages++;
     const size = 1853 - 68;
     for (let i = 0, part = 1; i < inner.length; i += size, part++) {

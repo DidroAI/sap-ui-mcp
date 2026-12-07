@@ -39,7 +39,7 @@ import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } fro
 import type { Transport } from "../sapgui/facts.js";
 import { tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
-import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
+import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { Hop, Tap } from "./router.js";
@@ -844,6 +844,9 @@ export function noTargetText(s: DiagScreen, ident: string): string {
     const list = [...new Map(has.map((k) => [k.vkey, `btn[${k.vkey}] "${clean(k.text || k.tooltip) || k.key}"`])).values()];
     return `No key "${want}" on this screen (btn[N] is function key N)${list.length ? `. It has: ${list.slice(0, 15).join(", ")}${list.length > 15 ? ", ..." : ""}` : ""}. Press one of these, or a button by its text.`;
   }
+  // A toolbar control's button by its text or code: read only, never a target.
+  const bar = toolbarControlOf(s, want);
+  if (bar) return readOnlyToolbar(bar, want);
   const close = idsOf(s)
     .map((id) => ({ id, d: distance(id, want) / Math.max(id.length, want.length, 1) }))
     .sort((a, b) => a.d - b.d)
@@ -1176,6 +1179,9 @@ export class DiagDriver implements Driver {
     // An id that names nothing here is said as such, with the closest ids, not refused as a write the guard cannot see.
     if (!target && /^(set|focus|check|click|dblclick|press|select|f4)$/.test(action.do) && !((action.row !== undefined || action.node !== undefined) && namedControl(s, action.id)))
       throw new ActionError(noTargetText(s, String(action.id ?? action.name ?? "")));
+    // A toolbar control's buttons are read only: said as such, not refused as a write.
+    const bar = action.do === "toolbar" && !namedControl(s, action.id) ? toolbarControl(s, action.id) : undefined;
+    if (bar) throw new ActionError(readOnlyToolbar(bar));
     // Something SAP greys out is refused here, in assess: before the guard rates it.
     const grey = greyedRefusal(s, action, target);
     if (grey) throw new ActionError(grey);

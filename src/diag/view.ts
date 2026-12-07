@@ -11,10 +11,14 @@
  *   label text                      a label
  *   NAME@17="value"                 a read-only field: SAP field name, column, value ("" when empty)
  *   NAME@17=[value]                 a field the user can type in ((required) when it must be filled)
+ *   NAME@17=[value] (f4)            a field with a value help (F4)
  *   [x] text NAME@1                 a checkbox, (o) a radio button; (read-only) when it cannot be changed
  *   NAME@17=dropdown [key]          a dropdown: the selected key
  *   <text>{FCODE}@70                a push button and its function code
  *   -- text --                      a group box
+ *
+ * The main window's command field is an `okcd  command-field` line while
+ * no popup is open ({"do":"okcode"} types into it).
  *
  * What SAP shows greyed out is kept and marked "(greyed out)": a push
  * button, a tree node, a top menu; keys and toolbar buttons are listed on a
@@ -22,14 +26,20 @@
  * (the surface marks it, `typed`) shows as `NAME@17=[value] (typed, sent
  * with the next Enter)`.
  *
+ * A `fields` line under the header says how fields read, when the view has one.
+ *
  * Row and column are character cells from the top left of the window's
  * screen area: what an action needs to place the cursor. Tabs give their
  * function code, a table control its columns (title and SAP field name)
  * and one line per row with the cells that hold something (a column a row
  * line does not name is empty there, or unchecked), a list one line
  * per list row, a grid its columns and rows, a tree its nodes on show, a
- * text editor its text. Long row sets are cut with a line that says how
+ * text editor its text, a toolbar control its buttons, an HTML control its
+ * text without the markup. Long row sets are cut with a line that says how
  * many rows are left out.
+ *
+ * The compact view says of a window behind a popup only its WINDOW line and
+ * that it is blocked: actions go to the popup until it closes.
  *
  * Left out, and in the model: read-only fields with no content and no SAP name, hidden
  * elements, tooltips of fields, the entries below the menu bar (`menuView`
@@ -54,8 +64,10 @@ export interface DiagViewOptions {
   /**
    * The compact view (default false): a grid's columns by one title, its empty columns by id only; a table
    * control's open columns right of the edge by title only; no keys every screen has, none on SAP Easy
-   * Access; a selection screen's texts as plain text; an icon's quick info as text. The full view and a look
-   * by id keep all of it.
+   * Access, the first 12 of the others, no greyed out keys; a window behind a popup by its title only; a
+   * multiple selection button by its place, without its generated function code; a selection screen's texts
+   * as plain text; an icon's quick info as text; an HTML page's first 400 characters; no picture. The full
+   * view and a look by id keep all of it.
    */
   compact?: boolean;
 }
@@ -70,11 +82,19 @@ const iconText = (s: string): string => s.replace(/@[0-9A-Z]{2}\\Q([^@]*)@/g, "$
 const GENERIC_VKEYS = new Set([1, 4, 71, 74, 80, 81, 82, 83, 84, 86]);
 const genericKey = (k: DiagKey): boolean => GENERIC_VKEYS.has(k.vkey) || k.vkey > 86;
 
+/** The most function keys the compact view lists (the others: `sap_look` full). */
+const KEYS_SHOWN = 12;
+
+/** A selection screen's multiple selection button (%_SAUART_%_APP_%-VALU_PUSH, function code %000 or longer). */
+const multipleSelection = (e: DiagElement): boolean => e.kind === "button" && (e.fcode ?? "").startsWith("%") && (/_%_APP_%-VALU_PUSH$/.test(e.name) || one(e.text || e.tooltip || "") === "Multiple selection");
+
 /** A selection screen's text of a parameter or a select option (%_SAUART_%_APP_%-TEXT): a label. */
 const selectionText = (e: DiagElement): boolean => e.kind === "field" && !e.input && e.name.startsWith("%_") && /_%_APP_%-/.test(e.name);
 
 /** What marks something SAP shows greyed out: it takes no click on this screen. */
 export const GREYED = "(greyed out)";
+/** What marks a field SAP gives a value help (F4) to: {"do":"f4"} opens it. */
+export const F4 = "(f4)";
 /** What marks a value typed in SAP GUI that SAP has not received yet. */
 export const TYPED = "(typed, sent with the next Enter)";
 
@@ -98,6 +118,9 @@ function elementText(e: DiagElement, compact = false): string {
     case "group":
       return e.text ? `-- ${one(e.text)} --` : "";
     case "button":
+      // Compact: a selection screen's multiple selection button by its place (@row,col names it), without its
+      // generated function code (%00212000001154945 on COOIS).
+      if (compact && multipleSelection(e)) return `<${one(e.text || e.tooltip || "Multiple selection")}>${at}${e.input ? "" : ` ${GREYED}`}`;
       // A push button that takes no input is one SAP greys out.
       return `<${one(e.text || e.tooltip || e.name)}>${e.fcode ? `{${e.fcode}}` : ""}${at}${e.input ? "" : ` ${GREYED}`}`;
     case "checkbox":
@@ -109,8 +132,8 @@ function elementText(e: DiagElement, compact = false): string {
       return `${e.name}${at}=dropdown ${e.input ? `[${e.key ?? ""}]` : quote(e.key ?? "")}${e.typed ? ` ${TYPED}` : ""}`;
     case "field":
       // An empty read-only field with a SAP name is kept (`NAME@17=""`): a check can say it is empty.
-      if (!e.input && !e.text) return e.name ? `${e.name}${at}=""` : "";
-      return `${e.name}${at}=${e.input ? `[${one(e.text)}]` : quote(e.text)}${e.typed ? ` ${TYPED}` : e.required ? " (required)" : ""}`;
+      if (!e.input && !e.text) return e.name ? `${e.name}${at}=""${e.valueHelp ? ` ${F4}` : ""}` : "";
+      return `${e.name}${at}=${e.input ? `[${one(e.text)}]` : quote(e.text)}${e.valueHelp ? ` ${F4}` : ""}${e.typed ? ` ${TYPED}` : e.required ? " (required)" : ""}`;
     default:
       return e.text ? `${e.name}${at} ${one(e.text)}` : "";
   }
@@ -232,6 +255,9 @@ function treeTexts(n: { text: string; items: Record<string, string> }, headers: 
   return parts.filter(Boolean).join(" | ");
 }
 
+/** The most characters of an HTML page's text the compact view shows. */
+const HTML_COMPACT = 400;
+
 /** The most nodes of a tree shown whole, closed folders included. */
 const WHOLE_TREE = 40;
 
@@ -288,12 +314,33 @@ function controlLines(c: DiagControl, maxRows: number, compact = false, stubRows
   }
   if (c.kind === "text") return [`${where}text-editor ${id}${c.readOnly ? " (read-only)" : ""}  ${quote(c.text ?? "")}`];
   if (c.kind === "container" || c.kind === "splitter") return [];
-  return [`${where}control ${id}  ${c.type}`];
+  if (c.buttons) {
+    // A toolbar control: its buttons by text (the quick info when it has none). Read only: no action presses them.
+    const shown = c.buttons.map((b) => {
+      const text = one(b.text || b.tooltip || b.fcode);
+      const tip = !compact && b.text && b.tooltip && b.tooltip !== b.text ? `: ${one(b.tooltip)}` : "";
+      return `${b.checked ? "[x] " : ""}${text}${tip}${b.menu ? " (menu)" : ""}${b.enabled ? "" : ` ${GREYED}`}`;
+    });
+    return shown.length ? [`${where}toolbar ${id}: ${shown.join(" | ")}  (read only)`] : [];
+  }
+  if (c.kind === "html") {
+    // The text the page shows; nothing when it shows none (an empty header).
+    const text = one(c.text ?? "");
+    if (!text) return [];
+    const shown = compact && text.length > HTML_COMPACT ? text.slice(0, HTML_COMPACT) : text;
+    const more = shown.length < text.length ? `  (${text.length - shown.length} characters more: sap_look full=true shows them)` : "";
+    return [`${where}html ${id}  ${quote(shown)}${more}`];
+  }
+  // A picture (a logo) in the compact view says nothing; another control says that its content is not read.
+  if (c.kind === "picture") return compact ? [] : [`${where}control ${id}  ${c.type}`];
+  return [`${where}control ${id}  ${c.type}  (its content is not read: sap_screenshot shows it)`];
 }
 
 function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>): string[] {
   const place = w.position ? `  at r${w.position.row} c${w.position.col}` : "";
   const out = [`WINDOW ${w.index}${w.modal ? " popup" : ""}  ${quote(w.title)}${w.index > 0 ? `  ${w.program} ${w.dynpro}` : ""}${place}  area ${w.size.rows}x${w.size.cols}`];
+  // The main window's command field, as the other surfaces name it: {"do":"okcode"} types into it. A popup has none.
+  if (o.chrome && top && w.index === 0) out.push("okcd  command-field");
   if (o.chrome) {
     if (w.menus.length) out.push(`menu: ${w.menus.map((m) => `${one(m.text)}${m.enabled ? "" : ` ${GREYED}`}`).join(" | ")}${w.index === 0 ? '  (every entry: sap_look id "mbar")' : ""}`);
     // SAP Easy Access: the command field is what is used there, not its keys.
@@ -304,11 +351,15 @@ function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>):
       const toolbar = w.toolbar.filter((k) => k.enabled);
       const onToolbar = new Set(toolbar.map((k) => k.vkey));
       const keys = w.keys.filter((k) => k.enabled && !onToolbar.has(k.vkey) && !(o.compact && genericKey(k)));
-      if (keys.length) out.push(`keys: ${keys.map(keyText).join(" | ")}`);
+      // Compact: the first keys only (by key number: F-keys first, Ctrl+Shift last); every key is still pressed by key or text.
+      const shown = o.compact && keys.length > KEYS_SHOWN ? keys.slice(0, KEYS_SHOWN) : keys;
+      if (shown.length) out.push(`keys: ${shown.map(keyText).join(" | ")}`);
+      if (shown.length < keys.length) out.push(`(${keys.length - shown.length} more keys: sap_look full=true lists them)`);
       if (toolbar.length) out.push(`toolbar: ${toolbar.map(keyText).join(" | ")}`);
-      // Greyed out: on the screen, and taking no click. Said, so that "not here" and "not now" differ.
+      // Greyed out: on the screen, and taking no click. Said, so that "not here" and "not now" differ; in the full view
+      // only (pressing one is refused with that reason).
       const offered = new Set([...toolbar, ...keys].map((k) => k.vkey));
-      const grey = [...w.toolbar, ...w.keys].filter((k, i, all) => !k.enabled && !offered.has(k.vkey) && (k.text || k.tooltip) && all.findIndex((x) => x.vkey === k.vkey) === i);
+      const grey = o.compact ? [] : [...w.toolbar, ...w.keys].filter((k, i, all) => !k.enabled && !offered.has(k.vkey) && (k.text || k.tooltip) && all.findIndex((x) => x.vkey === k.vkey) === i);
       if (grey.length) out.push(`greyed out (SAP does not offer it on this screen): ${grey.map(keyText).join(" | ")}`);
     } else out.push("(behind the popup: its keys and toolbar are left out)");
   }
@@ -364,6 +415,9 @@ export function diagView(s: DiagScreen, options: DiagViewOptions = {}): string {
   return render(s, options);
 }
 
+/** A field as elementText writes it, input or read-only. */
+const FIELD_SHOWN = /@\d+=(\[|")/;
+
 function render(s: DiagScreen, options: DiagViewOptions): string {
   const maxRows = options.maxRows ?? ROW_CAP;
   const o: Required<DiagViewOptions> = { maxRows, stubRows: options.stubRows ?? maxRows, chrome: options.chrome ?? true, compact: options.compact ?? false };
@@ -371,9 +425,18 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
   const head = [`TRANSACTION ${s.session.tcode ?? ""}`, `PROGRAM ${main?.program ?? ""}`, `SCREEN ${main?.dynpro.replace(/^0+(?=\d)/, "") ?? ""}`, `SYSTEM ${s.session.system ?? ""}${s.session.client ? ` (${s.session.client})` : ""}`, ...(s.session.user ? [`USER ${s.session.user}`] : []), `MODE ${s.mode}`];
   const out = [head.join("  ")];
   if (s.message?.text) out.push(statusLine(s.message));
+  const body: string[] = [];
   s.windows.forEach((w, i) => {
-    out.push(...windowLines(w, i === s.windows.length - 1, o));
+    const top = i === s.windows.length - 1;
+    const lines = windowLines(w, top, o);
+    // Compact: a window behind a popup takes no input until the popup closes (actions go to the popup), so only
+    // its title is said; the full view keeps it whole.
+    if (!top && o.compact && lines.length > 2) body.push(lines[0] as string, `(blocked by the popup: ${lines.length - 1} lines not shown; sap_look full=true shows them)`);
+    else body.push(...lines);
   });
+  // How to read a field, once, when the view shows one: the notation is this reader's own.
+  if (o.chrome && body.some((l) => FIELD_SHOWN.test(l))) out.push(`fields  =[v] takes input, ="v" read-only${body.some((l) => l.includes(` ${F4}`)) ? `, ${F4} value help` : ""}`);
+  out.push(...body);
   out.push(...decoderNotes(s));
   return out.join("\n");
 }

@@ -88,7 +88,7 @@ describe("diagView", () => {
   const lines = view([message(SCREEN, { compress: true })]);
 
   test("header, window, status, menus, keys and toolbar", () => {
-    expect(lines.slice(0, 6)).toEqual(["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)  USER TESTER  MODE 0", "sbar  status  S: Order 4711 saved", 'WINDOW 0  "Synthetic Order: Overview"  area 20x100', 'menu: Order | Edit  (every entry: sap_look id "mbar")', "keys: Back (F3)", "toolbar: Copy: Copy the order (F8)"]);
+    expect(lines.slice(0, 7)).toEqual(["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)  USER TESTER  MODE 0", "sbar  status  S: Order 4711 saved", 'fields  =[v] takes input, ="v" read-only', 'WINDOW 0  "Synthetic Order: Overview"  area 20x100', "okcd  command-field", 'menu: Order | Edit  (every entry: sap_look id "mbar")', "keys: Back (F3)"]);
   });
 
   test("one line per screen row: labels, fields by SAP name and column, their state", () => {
@@ -129,6 +129,7 @@ describe("diagView", () => {
     const popup = [windowStart({ index: 1, row: 3, col: 24, rows: 12, cols: 34 }), areaSize(12, 34), sessionInfo(0x0d, "ZPOPUP".padEnd(40)), sessionInfo(0x0e, "0120"), keys(4, [[12, "Cancel"]]), title("Order Type (40 Entries)"), ...listHead(41), ...cells, END];
     const out = view([message([...screenHead(), menus(1, [[[1], "Order"]]), keys(4, [[3, "Back"]]), RESET, elementList(elem.label(2, 1, "Order Type"), elem.field(2, 20, "", { width: 4 }), elem.name(2, 20, "ZHDR-TYPE")), ...popup])]);
     expect(out.slice(1)).toEqual([
+      'fields  =[v] takes input, ="v" read-only',
       'WINDOW 0  "Synthetic Order: Overview"  area 20x100',
       'menu: Order  (every entry: sap_look id "mbar")',
       "(behind the popup: its keys and toolbar are left out)",

@@ -392,6 +392,9 @@ function Shell-Facts($o, $n) {
       # Column trees keep more text in item columns; simple trees have no column names.
       $colNames = $null
       try { $cn = G $o 'GetColumnNames'; if ($null -ne $cn) { $colNames = Strings $cn } } catch { $colNames = $null }
+      # A list tree (tree type 1, SU53's "User Name  DIDRO_BENCH") has no column names: a node's items are
+      # numbered from 1, the first its text. Only asked when the tree has no columns (one call per tree).
+      $listTree = $null -eq $colNames -and [int](T $o 'GetTreeType') -eq 1
       $heads = New-List
       if ($null -ne $colNames) {
         try { foreach ($c in $colNames) { [void]$heads.Add([string](G $o 'GetColumnTitleFromName' @($c))) } } catch { }
@@ -417,6 +420,13 @@ function Shell-Facts($o, $n) {
             $items = New-List
             foreach ($c in $colNames) { [void]$items.Add([string](G $o 'GetItemText' @($k, $c))) }
           } catch { $items = $null }
+        }
+        elseif ($listTree) {
+          $ic = T $o 'GetListTreeNodeItemCount' @($k)
+          if ($null -ne $ic -and [int]$ic -gt 1) {
+            $items = New-List
+            for ($i = 1; $i -le [int]$ic; $i++) { [void]$items.Add([string](T $o 'GetItemText' @($k, [string]$i))) }
+          }
         }
         $nd.items = $items
         try {
@@ -458,9 +468,15 @@ $CELL_ID = [regex]'/(txt|ctxt|pwd|chk|rad|cmb|btn|lbl)([^/\[]+)\[\d+,\d+\]$'
 function Walk($o, $list) {
   $id = Rel ([string](T $o 'Id'))
   $cm = $CELL_ID.Match($id)
-  if ($cm.Success -and $id.Contains('/tbl')) { $t = $CELL_TYPES[$cm.Groups[1].Value]; $nm = $cm.Groups[2].Value }
+  $cell = $cm.Success -and $id.Contains('/tbl')
+  if ($cell) { $t = $CELL_TYPES[$cm.Groups[1].Value]; $nm = $cm.Groups[2].Value }
   else { $t = [string](T $o 'Type'); $nm = [string](T $o 'Name') }
   $n = @{ id = $id; type = $t; name = $nm }
+  # A table control and its first row's cells say where they are: the view tells the columns scrolled out of view.
+  if ($t -eq 'GuiTableControl' -or ($cell -and $id.EndsWith(',0]'))) {
+    $sl = T $o 'ScreenLeft'; $sw = T $o 'Width'
+    if ($null -ne $sl -and $null -ne $sw) { $n.left = [int]$sl; $n.width = [int]$sw }
+  }
   [void]$list.Add($n)
   if ($t -eq 'GuiShell') { Shell-Facts $o $n }
   elseif ($t -eq 'GuiUserArea') {
@@ -473,6 +489,11 @@ function Walk($o, $list) {
       }
     }
   }
+  elseif ($t -eq 'GuiTabStrip') {
+    # The open tab: the view marks it. Its children (the tabs) are walked below.
+    $st = T $o 'SelectedTab'
+    if ($null -ne $st) { $sid = [string](T $st 'Id'); if ($sid) { $n.selectedTab = Rel $sid } }
+  }
   elseif ($SKIP.ContainsKey($t)) { }
   elseif ($t -eq 'GuiTextField' -or $t -eq 'GuiCTextField' -or $t -eq 'GuiPasswordField') {
     # A password field's content is never read.
@@ -484,6 +505,8 @@ function Walk($o, $list) {
       $n.tip = [string](T $o 'Tooltip')
       $lab = T $o 'LeftLabel'
       if ($null -ne $lab) { $n.label = [string](T $lab 'Text') }
+      # A field the user must fill (SAP GUI draws a tick or a "?" in it); said only when it is one.
+      if ([bool](T $o 'Required')) { $n.required = $true }
     }
     # A field has no children: not asked (a failed COM call costs as much as a read).
     return
@@ -501,6 +524,7 @@ function Walk($o, $list) {
     $n.changeable = [bool](T $o 'Changeable')
     $lab = T $o 'LeftLabel'
     if ($null -ne $lab) { $n.label = [string](T $lab 'Text') }
+    if (-not $n.id.EndsWith(']') -and [bool](T $o 'Required')) { $n.required = $true }
     $entries = New-List
     try {
       foreach ($e in (Items (G $o 'Entries'))) { [void]$entries.Add(@([string](G $e 'Key'), [string](G $e 'Value'))) }

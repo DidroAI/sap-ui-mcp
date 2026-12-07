@@ -169,7 +169,7 @@ describe("sapgui: a range of rows", () => {
 describe("sapgui: dropdown entries on request", () => {
   test("the view gives the current entry and the count", async () => {
     const d = await world().open();
-    expect(await d.look({ compact: true })).toContain('cmbZHDR-COUNTRY  dropdown  Country = "C1" Country 1  (40 options)');
+    expect(await d.look({ compact: true })).toContain('cmbZHDR-COUNTRY  dropdown  Country = "C1" Country 1  (edit)  (40 options)');
     // The full view lists the first thirty and says there are more.
     expect((await d.look({ compact: false })).split("\n").find((l) => l.includes("cmbZHDR-COUNTRY"))).toMatch(/ {2}40 options: C0:Country 0, .*C29:Country 29, \.\.\.$/);
   });
@@ -186,7 +186,7 @@ describe("sapgui: dropdown entries on request", () => {
   test("sap_look with the dropdown's id gives every entry", async () => {
     const d = await world().open();
     const out = await d.look({ compact: true, id: "cmbZHDR-COUNTRY" });
-    expect(out.split("\n")[2]).toMatch(/^cmbZHDR-COUNTRY {2}dropdown {2}Country = "C1" Country 1 {2}40 options: C0:Country 0, .*C39:Country 39$/);
+    expect(out.split("\n")[2]).toMatch(/^cmbZHDR-COUNTRY {2}dropdown {2}Country = "C1" Country 1 {2}\(edit\) {2}40 options: C0:Country 0, .*C39:Country 39$/);
   });
 });
 

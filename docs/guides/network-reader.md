@@ -140,9 +140,22 @@ view](../concepts/screen-view.md)):
 
 - the status bar as an `sbar` line (an error or warning comes first in an
   answer);
+- the command field as `okcd  command-field` while no popup is open: it
+  takes `{"do":"okcode"}`;
 - what SAP greys out, marked `(greyed out)`;
 - every menu entry, with `sap_look` and `id "mbar"`;
-- empty read-only fields as `NAME@col=""`.
+- controls: a grid, a tree (its folders open as SAP GUI shows them), a text
+  editor, a toolbar control's buttons by text (`toolbar BOX (shell 107):
+  Expand subtree | Find`, pressed with `{"do":"toolbar"}` on the grid or
+  tree in the same container), an HTML page's text (`html`, cut at 400
+  characters in the compact view). An ABAP editor's source is not read yet:
+  its line says so, and `sap_screenshot` shows it;
+- a window behind a popup by its `WINDOW` line only, marked blocked: actions
+  go to the popup until it closes (`sap_look` with `full: true` shows it
+  whole);
+- a field that takes input as `NAME@col=[value]`, a read-only one as
+  `NAME@col="value"` (`""` when empty), and `(f4)` after a field SAP gives a
+  value help; a `fields` line under the header says so.
 
 A value typed with `set` reaches SAP (and so the reader) only with the next
 Enter or function key: until then the view shows it marked `(typed, sent
@@ -404,7 +417,11 @@ logon go on.
 - **The compact view leaves things out** that the full view (`full`) and a
   look by id keep: a grid's other column titles and the ids of its empty
   columns, the SAP names of a table's open columns right of its edge, the
-  function keys every screen has, and all keys on SAP Easy Access.
+  function keys every screen has, all keys on SAP Easy Access, the keys
+  after the first 12 (a line says how many), what SAP greys out (pressing
+  it is refused with that reason), and a selection screen's generated
+  function code of a multiple selection button (`<Multiple selection>@78`:
+  the button is pressed by its place, `@row,col`).
 - **Popups SAP GUI draws itself** (some termination messages) are not in
   the traffic: an action refused with "a popup is open" says so; close it
   with Enter.

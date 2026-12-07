@@ -15,6 +15,8 @@ export interface Control {
   tip?: string;
   changeable?: boolean;
   selected?: boolean;
+  /** A field or dropdown the user must fill (not read for a table control's cells). */
+  required?: boolean;
   /** Text of the label to the left of a field or dropdown. */
   label?: string;
   /** Dropdown: selected key, and every entry as [key, text]. */
@@ -25,11 +27,19 @@ export interface Control {
   /** Table control. */
   rowCount?: number | null;
   visibleRowCount?: number | null;
+  /**
+   * Table control, and the cells of its first row: the place on the screen (ScreenLeft, Width, in pixels),
+   * which tells the columns scrolled out of view.
+   */
+  left?: number;
+  width?: number;
   /** Table control: the row its first line shows (its scrollbar's position). */
   firstRow?: number;
   columns?: string[];
   /** User area that scrolls (a classic list): its vertical scrollbar. */
   scroll?: { position: number; maximum: number; pageSize: number };
+  /** Tab strip: the id of its open tab (GuiTabStrip.SelectedTab), when SAP GUI gives it. */
+  selectedTab?: string;
   /** Menu bar: the menus' names. */
   menus?: string[];
   /** GuiShell: GridView, Tree, TextEdit, Toolbar, AbapEditor, HTMLViewer, ... */

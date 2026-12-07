@@ -8,10 +8,10 @@ wnd[0]/tbar[0]/btn[11]  button  Save   (Ctrl+S)
 wnd[0]/tbar[0]/btn[3]  button  Back   (F3)
 wnd[0]/tbar[0]/btn[15]  button  Exit   (Shift+F3)
 wnd[0]/tbar[0]/btn[12]  button  Cancel   (F12)
-wnd[0]/tbar[1]/btn[8]  button  Create with Reference  (Create with Reference   (F8))
+wnd[0]/tbar[1]/btn[8]  button  Create with Reference   (F8)
 wnd[0]/tbar[1]/btn[5]  button  Sales
 wnd[0]/usr/lblVBAK-AUART  label  Order Type
-wnd[0]/usr/ctxtVBAK-AUART  field  Order Type = "OR"  (edit)
+wnd[0]/usr/ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  required
 wnd[0]/usr/txtTVAKT-BEZEI  field   = "Standard Order"  (read-only)
 wnd[0]/usr/boxORG  group  Organizational Data
 wnd[0]/usr/lblVBAK-VKORG  label  Sales Organization
