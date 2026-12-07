@@ -213,7 +213,7 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
     "commit",
     "address carries a function code or does not decode",
   ],
-  ["link whose javascript: address a tab splits", { type: "sap.m.Link", id: "__link28", text: "Delete", href: "java\tscript:del()#SalesOrder-x" }, "commit", "text says it writes"],
+  ["link whose javascript: address a tab splits", { type: "sap.m.Link", id: "__link28", text: "Delete", href: "java\tscript:del()#SalesOrder-x" }, "commit", "address runs a script"],
   // review round 2, F3: a table's Export is a split menu button; exporting reads
   [
     "V4 table Export (a split menu button)",

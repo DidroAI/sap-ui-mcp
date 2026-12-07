@@ -5,7 +5,8 @@
  * button, a menu entry, a function key or a function code is a commit unless
  * it is known to be safe. "Known safe" is one of:
  * - its id: a toolbar button `btn[N]` is bound to function key N, and Enter,
- *   F1 to F4, F12, Shift+F3, find and paging never write (SAFE_VKEYS);
+ *   F1 to F4, F12, Shift+F3, find and paging never write (SAFE_VKEYS); F8
+ *   (Execute) only where its words say no more than Execute (f8Decides);
  * - its function code (SAFE_CODES: Back, Exit, and the standard functions of
  *   ALV lists such as sort, filter, find, details);
  * - its text or tooltip, when the session's logon language is covered by the
@@ -27,7 +28,7 @@
  * The tables are in core/words.ts, shared with the other surfaces.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
+import { actsIn, f8Decides, safeTexts, withoutShortcut } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
@@ -280,7 +281,10 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (key !== undefined && SAFE_VKEYS.has(key)) {
     // F8 is Execute, which runs the selection; any other word that acts beside a safe key ("Print" on F8, "Copy" on F2) is held back.
     const act = actsIn([b.text, b.tip].map(withoutShortcut).join(" ").replace(EXECUTE_RE, " "));
-    return act ? outweighed(named, `"${act}" names a function that acts beyond the screen`) : { risk: "navigate", reason: named };
+    if (act) return outweighed(named, `"${act}" names a function that acts beyond the screen`);
+    // F8 is the program's own key: it decides only where the words say no more than Execute (core/safe-text.ts f8Decides).
+    // "Settle (F8)" is judged by its words below, as any button.
+    if (key !== 8 || f8Decides(b.text, b.tip)) return { risk: "navigate", reason: named };
   }
   if (safe === true) return { risk: "navigate", reason: named };
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS).

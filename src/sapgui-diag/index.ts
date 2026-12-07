@@ -31,7 +31,7 @@ import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { safeTexts } from "../core/safe-text.js";
+import { f8Decides, safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
@@ -338,7 +338,10 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     // A key's words decide before the key: "Close Period" on F8 is no Execute (core/safe-text.ts).
     const outweighs = k ? safeTexts(lang, k.text, k.tooltip) : undefined;
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
-    if (SAFE_VKEYS.has(n) || (k && safeWord(lang, k.text, k.tooltip))) return { risk: "navigate", reason: named };
+    if (k && safeWord(lang, k.text, k.tooltip)) return { risk: "navigate", reason: named };
+    // F8 is the program's own key: it decides only where its words say no more than Execute (core/safe-text.ts
+    // f8Decides); "Process (F8)" is judged by its words.
+    if (SAFE_VKEYS.has(n) && (n !== 8 || f8Decides(k?.text, k?.tooltip))) return { risk: "navigate", reason: named };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     return commit(`${named} is not known to be safe, so it is treated as a write`);
   };
@@ -1120,7 +1123,9 @@ export class DiagDriver implements Driver {
 
   async look(options: LookOptions): Promise<string> {
     // SAP's answer to the last step was lost or unreadable: any look (whole, by id, the menus) takes the last screen read as the state.
-    const recovered = this.conn.traffic.recover(this.mode)
+    // Not a look kept for the server's bookkeeping (the recorder's): the agent's next look or action must still see it.
+    const lost = options.keep ? this.conn.traffic.troubled(this.mode) : this.conn.traffic.recover(this.mode);
+    const recovered = lost
       ? "\nNOTE SAP's answer to the last step was lost or could not be read on the connection: this is the last screen read whole, and actions now go on from it. The session state is not known for sure: if SAP GUI shows another screen, press Enter in SAP GUI once and look again."
       : "";
     if (options.id?.trim().toLowerCase() === "mbar") return menuView(this.screen()) + recovered;

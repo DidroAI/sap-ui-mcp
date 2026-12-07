@@ -27,6 +27,7 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
+import { namesF8 } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, CLOSES_SESSIONS, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -562,18 +563,13 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
 }
 
 /**
- * The names SAP gives the function of a safe key that are not safe words themselves:
- * "Execute (F8)", "Change (F8)" (XD03's initial popup), "Copy (Enter)" (a hit list), "Adopt (Enter)"
- * (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on other releases).
+ * The names SAP gives the function of a safe key that are not safe words themselves: "Copy (Enter)" (a
+ * hit list), "Adopt (Enter)" (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on
+ * other releases). F8's own names ("Execute", "Execute Report") are shared by every surface (namesF8).
  */
 const KEY_NAMES: Record<string, string[]> = {
   ENTER: ["copy", "adopt", "übernehmen", "copier", "reprendre", "copiar", "aceptar"],
-  F8: ["execute", "ausführen", "exécuter", "ejecutar", "change", "ändern", "modifier", "modificar"],
 };
-/** "Execute" on F8 and what it runs, a program or a report: "Programm ausführen (F8)", "Execute  (Execute report (F8))". */
-const EXECUTES = new Set(["execute", "ausführen", "exécuter", "ejecutar"]);
-const PROGRAM_WORDS = new Set(["program", "programm", "programme", "programa", "report", "bericht", "rapport", "informe"]);
-const runsProgram = (words: string[]): boolean => words.some((w) => EXECUTES.has(w)) && words.every((w) => EXECUTES.has(w) || PROGRAM_WORDS.has(w));
 /** The keys SAP keeps for the system toolbar's Back, Exit and Cancel, in every program's status. */
 const LEAVE_KEYS = new Set(["F3", "F12", "SHIFT_F3"]);
 
@@ -588,7 +584,7 @@ function keyDecides(key: string, text: string, safe: string | undefined, ctx: As
   if (!SAFE_KEYS.has(key) || safe) return false;
   const words = bareText(text);
   if (!/[\p{L}\p{N}]/u.test(words) || KEY_NAMES[key]?.includes(words)) return true;
-  if (key === "F8" && runsProgram(words.split(" "))) return true;
+  if (key === "F8" && namesF8(words)) return true;
   return !languageCovered(ctx.language) && standard && LEAVE_KEYS.has(key) && !actsIn(text);
 }
 const keyNameOf = (n: number): string | undefined => {
@@ -674,12 +670,25 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   return safe ? outweighed(named, safe) : notSafe(named);
 }
 
+/** A submenu named for what each of its entries runs: issue output, run in the background, (re)generate, restart. */
+const SUBMENU_RUNS = /(?<![\p{L}\p{N}])(?:issue|background|hintergrund|arrière-plan|fondo|(?:re-?)?generat\p{L}*|(?:re)?generier\p{L}*|restart\p{L}*|neustart\p{L}*)(?![\p{L}\p{N}])/iu;
+
 function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, scene?: Scene): Assessment {
-  // An entry with entries below it only opens its submenu.
-  if (menus.some((m) => m.sid.startsWith(`${entry.sid}/`))) return NAVIGATE;
+  // A menu of the menu bar only opens.
+  if (/^wnd\[\d+\]\/mbar\/menu\[\d+\]$/.test(entry.sid)) return NAVIGATE;
   const key = entry.key ? keyName(entry.key) : "";
   if (key && SAVE_KEYS.has(key)) return commit(`menu entry ${quote(entry.text)}`);
   if (endsLogon(entry.text)) return closes(`menu entry ${quote(entry.text)}`);
+  // An entry with entries below it only opens its submenu, unless it is named for what each of its entries does: a
+  // write alone ("Delete", whose entries delete this or that), or SUBMENU_RUNS ("Issue Output To", "Background",
+  // "Generate Version", "Restart After Error"). It is then judged as they are. A submenu named for more than that
+  // ("Block/Delete", "Create (special)", "Assign contract", "Jobs") groups reads too.
+  if (menus.some((m) => m.sid.startsWith(`${entry.sid}/`))) {
+    const alone = /^\p{L}+$/u.test(entry.text.replace(/\.\.\.|…/g, "").trim()) && commitWord(entry.text);
+    if (alone) return commit(`menu entry ${quote(entry.text)}`);
+    const runs = SUBMENU_RUNS.exec(entry.text)?.[0];
+    return runs ? commit(`menu entry ${quote(entry.text)} opens functions that ${runs.toLowerCase()}, so it is treated as a write`) : NAVIGATE;
+  }
   if (commitWord(entry.text)) return commit(`menu entry ${quote(entry.text)}`);
   // Execute on the selection screen of a report that updates (updateRun).
   if (key === "F8" && scene) {

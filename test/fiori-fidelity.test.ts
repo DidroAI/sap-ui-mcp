@@ -235,6 +235,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
     expect(enter.risk).toBe("commit");
     expect(enter.reason).toContain("a frame this server does not read");
     expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
+    for (const key of ["Escape", "ArrowDown", "Space"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "commit"]);
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");
   });
 });

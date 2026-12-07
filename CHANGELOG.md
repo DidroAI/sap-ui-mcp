@@ -8,6 +8,16 @@ change the tools or the view format.
 
 ### Changed
 
+- `SAP_WRITE=off`, F8: F8 counts as Execute only where its button says
+  Execute (or nothing, or Execute and the report it runs), F8's name in
+  SAP's own tools (SE16N "Online", SM12 "List", SE37 "Test/Execute", SE51
+  "Test"), or Change/Edit alone or with MD04's "Element" or FS00's "cost
+  element". Any other words decide by themselves, so "Settle (F8)",
+  "Execute Payment Run", "Change Price (F8)" and DIAG's SM35 "Process" are
+  refused. In Web GUI, "Online", "List", "Test", "Change Element" and "Edit
+  cost element" on F8 now run. In SAP GUI and DIAG, Execute is also known
+  in Italian, Dutch, Japanese and other languages; in a language none of the
+  tables cover, F8 with words that are not known to be safe is refused.
 - `SAP_WRITE=off`: the agent prepares, you save. A write refused on a
   screen you can see (your SAP GUI window, by scripting or the network
   reader, a tab in your Chrome or in a SAP window that shows) is left for
@@ -193,6 +203,20 @@ change the tools or the view format.
 
 ### Fixed
 
+- `SAP_WRITE=off`: soft hyphens and zero-width characters no longer hide
+  a word that writes ("Save" with a soft hyphen inside).
+- `SAP_WRITE=off`: abbreviations read as the words they stand for when
+  checking for a write ("Inv. Cancel", "Rev. Document", "Del. Item",
+  "Storn."). An abbreviation never makes a label safe: "Canc." and "Disp."
+  stay unknown.
+- Web GUI, `SAP_WRITE=off`: a menu entry that writes is refused on display
+  screens too, and so is a submenu named for a write (Delete, Issue Output,
+  Background, Generate).
+- Fiori, `SAP_WRITE=off`: a link whose `javascript:` address does something
+  (`javascript:approve(4711)`) is a write, and so is choosing an entry of a
+  SelectDialog named for a write or an act ("Assign Processor").
+- DIAG recordings: the recorder's own looks no longer use up the "SAP's
+  answer was lost" note; the agent's next look or action still sees it.
 - Web GUI: a read with `rows` or `cols` scrolls nothing while the status
   bar shows a warning (a scroll would confirm it), and where Web GUI gives
   no scrollbar object it reads what is on show instead of failing; the
