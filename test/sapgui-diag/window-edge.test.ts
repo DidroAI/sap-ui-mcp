@@ -224,3 +224,57 @@ describe("the session window is maximized once", () => {
     for (const v of [undefined, "", "on"]) expect(maximizeOff({ SAP_DIAG_MAXIMIZE: v })).toBe(false);
   });
 });
+
+describe("after an error, a table column closed in every line on show", () => {
+  // XD01's taxes after "Check tax classification; maintenance is incomplete" (MD-01, 2026-12-05): SAP keeps open only
+  // the line its message is about, a seventh country, not on show; the six on show are closed.
+  const t = {
+    name: "TCTRL_STEUERN",
+    program: "SAPMF02D",
+    title: "",
+    row: 16,
+    col: 1,
+    width: 80,
+    height: 8,
+    columns: [{ index: 0, position: 0, name: "KNVI-ALAND", title: "Country", width: 3, col: 2, visible: true }, { index: 1, position: 1, name: "KNVI-TAXKD", title: "Tax classification", width: 1, col: 40, visible: true }],
+    rows: ["AR", "CN", "DE", "FR", "GB", "HK"].map((c, i) => ({ index: i, row: 17 + i, empty: false, cells: [cell(0, c, "field", false), cell(1, "", "field", false)] })),
+    totalRows: 8,
+    visibleRows: 6,
+    path: [],
+  } as unknown as DiagTable;
+  const w = win({ title: "Create Customer: Sales Area Data", size: { rows: 20, cols: 156 }, tables: [t] } as Partial<DiagWindow>);
+  const msg = { type: "E", text: "Check tax classification; maintenance is incomplete", id: "F2", number: "269" };
+  test("the refusal says the open line may be one not on show, and how to get there", () => {
+    const s = { ...screen([w]), message: msg } as DiagScreen;
+    const a = { do: "set", id: "KNVI-TAXKD[2]", value: "1" };
+    expect(() => planPlain(s, a, resolveTarget(s, a), geo)).toThrow('No line of TCTRL_STEUERN on show takes input in this column: the line SAP\'s message is about may be one not on show (lines 6 to 7). Scroll the table there ({"do":"scroll","id":"TCTRL_STEUERN","to":6}) and set it.');
+  });
+  test("not without an error, nor when a line on show is open", () => {
+    const a = { do: "set", id: "KNVI-TAXKD[2]", value: "1" };
+    const s = screen([w]);
+    expect(() => planPlain(s, a, resolveTarget(s, a), geo)).not.toThrow("No line of");
+    const open = { ...t, rows: t.rows.map((r) => (r.index === 0 ? { ...r, cells: [r.cells[0], cell(1, "")] } : r)) } as DiagTable;
+    const s2 = { ...screen([{ ...w, tables: [open] } as DiagWindow]), message: msg } as DiagScreen;
+    expect(() => planPlain(s2, a, resolveTarget(s2, a), geo)).not.toThrow("No line of");
+  });
+});
+
+describe("a field under the edge of a screen laid out to the window (ME51N)", () => {
+  // P2P-01, 2026-12-05: the tracking number at row 24 of a 20-row window; SAP sent no scroll, the wheel and Enter did
+  // nothing (three turns); collapsing the header brought it up.
+  const keys = [{ vkey: 26, key: "Ctrl+F2", text: "Expand Header", tooltip: "", icon: "", enabled: true }, { vkey: 29, key: "Ctrl+F5", text: "Collapse Header", tooltip: "", icon: "", enabled: true }];
+  const w = win({ title: "Create Purchase Requisition", size: { rows: 20, cols: 118 }, keys, elements: [el({ name: "MEREQ3328-AFNAM", row: 24, col: 20 }), el({ name: "MEREQ3328-BEDNR", row: 24, col: 54 })] } as Partial<DiagWindow>);
+  test("the refusal says to collapse the header, by its key", () => {
+    expect(() => plan(w, { do: "set", id: "MEREQ3328-BEDNR", value: "T1" })).toThrow('Collapse the header ({"do":"key","key":"Ctrl+F5"}): what lies under it moves up; then act on it.');
+  });
+  test("without such a key, the scroll as before", () => {
+    expect(() => plan({ ...w, keys: [] } as DiagWindow, { do: "set", id: "MEREQ3328-BEDNR", value: "T1" })).toThrow('Scroll the screen down ({"do":"scroll","id":"screen","to":"next"})');
+  });
+});
+
+describe("the scroll a refusal asks for", () => {
+  test("says the order: the scroll, Enter, then the action, in one call (REP-01 sent Enter first)", () => {
+    const w = win({ title: "List of Sales Orders", size: { rows: 20, cols: 156 }, scroll: { rows: 29, cols: 156, firstRow: 0, firstCol: 0, visibleRows: 20, visibleCols: 156 }, elements: [el({ name: "SVKORG-LOW", row: 19, col: 34 })] } as Partial<DiagWindow>);
+    expect(() => plan(w, { do: "set", id: "SVKORG-LOW", value: "1000" })).toThrow('send Enter, then act on it. In this order, in one sap_act: the scroll, Enter, then the action again.');
+  });
+});

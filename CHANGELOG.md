@@ -53,6 +53,18 @@ change the tools or the view format.
   label of its own no longer renames it.
 - On every surface, a dropdown with up to 12 entries lists them in the
   compact view; a longer one shows its count.
+- DIAG guard: a dropdown chosen with the arrows, or set to its blank
+  entry, is left with Tab, and the Enter after it is judged as after Tab
+  (as pressing the riskiest button), so `SAP_WRITE=off` refuses it when
+  that button may write. Where the Tabs end with a field's caret, Enter is
+  a plain Enter again.
+- DIAG: `set`, `combo`, `check` and `click` in a subscreen that scrolls on
+  its own (XD01's address tab, its sales area data) turn the mouse wheel to
+  it themselves; `scroll` `screen` there turns nothing. This needs Windows'
+  wheel at 3 lines per notch (the default), else nothing is done
+  (`WHEEL_LINES`).
+- The server's instructions: start with `/n<transaction>` only on a
+  session the agent opened or one with no unsaved input.
 
 ### Added
 
@@ -181,6 +193,14 @@ change the tools or the view format.
 
 ### Fixed
 
+- Web GUI: a read with `rows` or `cols` scrolls nothing while the status
+  bar shows a warning (a scroll would confirm it), and where Web GUI gives
+  no scrollbar object it reads what is on show instead of failing; the
+  answer names the rows and columns not read.
+- DIAG: a dropdown whose click brought no caret into it gets no key
+  (`NOT_DROPDOWN`); a table cell closed after an error, and a field under
+  the window's edge on ME51N/ME21N, get a refusal that says how to reach
+  them.
 - Fiori: a press, select or click on a table or list row is judged with
   what its list or table runs: the list's `itemPress` and
   `selectionChange`, the grid table's `cellClick`, `rowSelectionChange`

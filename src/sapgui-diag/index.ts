@@ -33,13 +33,13 @@ import { distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { safeTexts } from "../core/safe-text.js";
 import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton } from "../core/words.js";
-import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
+import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, menuView, statusLine } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
 import type { Transport } from "../sapgui/facts.js";
 import { tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
-import { type ComboEntry, type ComboHow, type Geometry, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
+import { type ComboEntry, type ComboHow, type Geometry, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { Hop, Tap } from "./router.js";
@@ -310,16 +310,18 @@ export function assessDiag(s: DiagScreen, action: Action, target?: Target, ctx: 
     if (pressed?.risk === "commit") return pressed;
     // After Tab, SAP GUI's cursor may be on any push button: Enter is judged as pressing the riskiest of them.
     if (n === 0 && cursor && ctx.tabbed) {
+      // A field set by a click puts the cursor in it: Enter is a plain Enter again.
+      const UNTIL = "; a set of a field by a click first makes it a plain Enter";
       for (const e of w.elements.filter(pushes)) {
         const a = assessButton(e, `${how} after Tab, with the cursor maybe on the button `);
-        if (a.risk === "commit") return a;
+        if (a.risk === "commit") return { ...a, reason: a.reason + UNTIL };
       }
       const cellButton = w.tables.find((t) => t.rows.some((r) => r.cells.some((c) => c && !c.hidden && (c.kind === "button" || c.kind === "other"))));
-      if (cellButton) return commit(`${how} after Tab, with the cursor maybe on a button in the table ${cellButton.name}, is treated as a write`);
+      if (cellButton) return commit(`${how} after Tab, with the cursor maybe on a button in the table ${cellButton.name}, is treated as a write${UNTIL}`);
       // Tab may also reach a grid, a tree or a toolbar control (an editable ALV's Delete Row or Save): their buttons are not
       // in the read, so Enter there is never rated safer.
       const control = w.controls.find((c) => c.kind === "grid" || c.kind === "tree" || c.kind === "toolbar" || c.kind === "html" || c.kind === "other");
-      if (control) return commit(`${how} after Tab, with the cursor maybe in the ${control.kind} control ${control.container ?? control.id}, is treated as a write`);
+      if (control) return commit(`${how} after Tab, with the cursor maybe in the ${control.kind} control ${control.container ?? control.id}, is treated as a write${UNTIL}`);
     }
     const means = k ? safeWord(lang, k.text) : undefined;
     // A popup that asks to log off, whatever its title: Enter and every key but No, Cancel, Back or Exit log off (one it
@@ -1295,8 +1297,8 @@ export class DiagDriver implements Driver {
   }
 
   /** Sends one input to the host. */
-  private async send(session: number | undefined, main: boolean, step: Step): Promise<void> {
-    await this.host.request("act", { session, main, action: step }, READ_TIMEOUT_MS).catch((e) => {
+  private async send(session: number | undefined, main: boolean, step: Step): Promise<{ caret?: boolean } | undefined> {
+    return await this.host.request<{ caret?: boolean } | undefined>("act", { session, main, action: step }, READ_TIMEOUT_MS).catch((e) => {
       throw e instanceof HostError ? (e.code === "NOT_INPUT" ? new NotInput(e.message) : new ActionError(e.message)) : e;
     });
   }
@@ -1313,18 +1315,22 @@ export class DiagDriver implements Driver {
     const tIn = Date.now();
     // More SAP GUI windows for this session than the traffic has: a window SAP GUI draws itself is on top, and a click goes to it.
     this.onTop = main && wins.length > 1 ? (wins[wins.length - 1]?.title ?? "") : undefined;
-    const isTab = (x: Step) => x.do === "vk" && x.vk === VK.TAB;
+    // A dropdown chosen with the arrows (or cleared) is left with Tab too (ps/input-lib.ps1), maybe onto a push button.
+    const isTab = (x: Step) => (x.do === "vk" && x.vk === VK.TAB) || (x.do === "combo" && (x.how === "arrows" || x.how === "clear"));
     // A field reached with Tab under such a window: the Tabs would go to it, and the typing after them too.
     if (this.onTop !== undefined && plan.steps.some(isTab) && plan.steps.some((x) => x.do === "type"))
       throw new ActionError(`Another window is on top of the SAP GUI window${this.onTop ? ` ("${clean(this.onTop)}")` : ""}: this field is reached with Tab, which would go to that window. Nothing was done. Next: see it with sap_screenshot and close it in SAP GUI, then set the field again.`);
     // Input goes out from here (a click that brought no text cursor too): SAP's cursor may have moved since.
     const at = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
     if (plan.steps.length) this.lastInput = at;
+    // A dropdown with a function code sends its choice to SAP before its Tab: the Tab may land on SAP's next screen.
+    let fcodeTab = false;
     for (const [i, step] of plan.steps.entries()) {
       if (i === 0) this.stillJudged();
+      const before = this.tabSent;
       if (isTab(step)) this.tabSent = at;
       if (i === plan.steps.length - 1) last = traffic.mark();
-      await this.send(session, main, step).catch(async (e: unknown) => {
+      const r = await this.send(session, main, step).catch(async (e: unknown) => {
         // SAP GUI shows a popup the traffic did not describe (a message SAP GUI draws itself, such as a termination): say what to do.
         if (main && e instanceof ActionError && /a popup is open/.test(e.message))
           throw new ActionError(`${e.message}. SAP GUI shows a popup this reader did not get from the traffic (a message SAP GUI draws itself): see it with sap_screenshot, and close it with Enter ({"do":"key","key":0}) or Cancel (key 12).`);
@@ -1336,7 +1342,14 @@ export class DiagDriver implements Driver {
           if (e2 instanceof NotInput) throw new NotInput(`${first.message}; aimed again once, ${Math.abs(again.rows)} row${Math.abs(again.rows) === 1 ? "" : "s"} ${again.rows > 0 ? "up" : "down"}, it missed again`, e2.caret);
           throw e2;
         });
+        return undefined;
       });
+      if (step.do === "combo" && isTab(step)) {
+        // The host Tabs on until a field has the caret: there, Enter is a plain Enter again. Its report is not trusted
+        // where the choice went to SAP first (its next screen may have come after the check).
+        if (step.fcode) fcodeTab = true;
+        else if (r?.caret === true) this.tabSent = before;
+      }
     }
     // Every input of the plan was sent: what it typed is kept as typed (keepTyped staged it).
     this.commitTyped();
@@ -1353,6 +1366,8 @@ export class DiagDriver implements Driver {
       const miss = waitNote(r, { ...o, requestMs: reqMs }, plan.answer === "yes");
       if (miss) note += `; ${miss}`;
     }
+    // Judged against the screen the plan left on show (the step count moved with SAP's answer).
+    if (fcodeTab) this.tabSent = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
     const after = this.conn.decoder.screen(this.mode);
     if (answered && after) {
       for (const check of this.later.splice(0)) {
@@ -1423,6 +1438,11 @@ export class DiagDriver implements Driver {
     for (let page = 0; page < 60; page++) {
       const plan = planPage(n, target, this.geometry(s, wins));
       if (!plan) break;
+      // Its first page key starts with a click into the table: not into a scroll area the wheel moved in this step.
+      const step0 = this.conn.steps.get(this.mode) ?? 0;
+      const moved = this.wheeled && this.wheeled.step === step0 && this.wheeled.mode === this.mode ? this.wheeled.areas : [];
+      const refusal = n.kind === "table" ? movedAreaRefusal(moved, spotOf(undefined, n), plan, n.id) : undefined;
+      if (refusal) throw new ActionError(refusal);
       const before = position(n)?.first;
       const said = await this.run(s, plan, wins, o, t0);
       s = this.screen();
@@ -1587,7 +1607,7 @@ export class DiagDriver implements Driver {
     if (action.do === "scroll" && (/^(screen|usr|wnd\[0\](\/usr)?)$/i.test(String(action.id ?? "")) || ((action.id === undefined || action.id === "") && !scrollables(s).length && (screenScrolls(active(s)) || active(s).elements.some((e) => e.scrolledOut && !e.hidden))))) {
       const wins = await this.windows(s);
       const plan = planScreenScroll(active(s), action.to, this.geometry(s, wins));
-      this.screenMoved = { step: step0, mode: this.mode, why: "wheel" };
+      if (plan.steps.length) this.screenMoved = { step: step0, mode: this.mode, why: "wheel" };
       return this.run(s, plan, wins, waitOptions(action, this.shared.env, MAX_TIMEOUT_MS), t0);
     }
     if (action.do === "scroll") {
@@ -1684,6 +1704,21 @@ export class DiagDriver implements Driver {
         if (action.do === "check" && plan.answer === "no" && plan.steps.length && (target?.kind === "element" || target?.kind === "cell")) this.keepTicked(target, s);
       }
     }
+    // A scroll area the wheel moved earlier in this step: a click there not after the wheel to its top lands rows off.
+    // A plan that turns the wheel there moves it: recorded before it runs (a step after the wheel may fail).
+    {
+      let t: Target | undefined;
+      try {
+        t = resolveTarget(s, action);
+      } catch {
+        t = undefined;
+      }
+      const spot = spotOf(t?.kind === "element" || t?.kind === "cell" || t?.kind === "tab" || t?.kind === "list" || t?.kind === "node" || t?.kind === "gridrow" ? t : undefined, named);
+      const moved = this.wheeled && this.wheeled.step === step0 && this.wheeled.mode === this.mode ? this.wheeled.areas : [];
+      const refusal = movedAreaRefusal(moved, spot, plan, t?.what ?? String(action.id ?? "it"));
+      if (refusal) throw new ActionError(refusal);
+      if (spot?.scroll && plan.steps.some((x) => x.do === "wheel")) this.wheeled = { step: step0, mode: this.mode, areas: [...moved, spot.scroll] };
+    }
     const before = this.conn.steps.get(this.mode) ?? 0;
     if (plan.sideways || plan.tabbed) {
       if (plan.sideways) this.sideways = { table: plan.sideways, step: before, mode: this.mode };
@@ -1727,6 +1762,9 @@ export class DiagDriver implements Driver {
   private inputSince(step: number): boolean {
     return !!this.lastInput && this.lastInput.mode === this.mode && this.lastInput.step === step;
   }
+
+  /** The scroll areas the wheel moved in this step (set, combo, click in a subscreen that scrolls on its own): known again with SAP's next screen. */
+  private wheeled: { step: number; mode: number; areas: DiagElementScroll[] } | undefined;
 
   /** The step at which SAP GUI's screen was scrolled with the wheel: its fields' places are known again with the next screen. */
   private screenMoved: { step: number; mode: number; why: "wheel" | "tab" } | undefined;

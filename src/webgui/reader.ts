@@ -32,8 +32,8 @@ import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLin
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
-import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
-import { behindPopup, cancelAsked, closedByMessage, popupName, terminationIn, topPopup, transactionOf } from "./popups.js";
+import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
+import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
 import { checkBeforeAct, focusOf, freshView, guardFacts, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
@@ -253,12 +253,26 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
     // A text editor holds all its lines in the page: they are read from the view, numbered from 1.
     if (kindIn(full, sid) === "text-editor") return editorLines(before, full, options.rows.from, options.rows.to);
     const grid = kindIn(full, sid) === "grid";
+    // A scroll is a request to SAP with what was typed: under a warning it would confirm it. Read what is on show then.
+    // Without access to the scrollbar object, likewise (no throw).
+    let unscrolled = statusMessage(full)?.type === "W" ? `  (not scrolled: the status bar shows a warning, which a scroll would send to SAP as confirmed; only what is on show was read)` : "";
+    const noBar = (e: unknown) => {
+      if (!(e instanceof NoScrollbar)) throw e;
+      unscrolled = `  (not scrolled: this Web GUI does not let the server move ${options.id} to a row; only what is on show was read. Scroll it with {"do":"scroll","id":"${options.id}","to":"next"})`;
+    };
     // Columns asked for by name that are scrolled out sideways: brought into view first (they stay there).
-    if (options.cols?.length && kindIn(full, sid) === "table") await columnsIntoView(session, full, sid, options.cols);
-    return readRows(
+    if (!unscrolled && options.cols?.length && kindIn(full, sid) === "table") await columnsIntoView(session, full, sid, options.cols).catch(noBar);
+    const answer = await readRows(
       {
         scrollTo: async (row) => {
-          const sc = await scrollTo(session, sid, row);
+          if (unscrolled) return;
+          let sc: Awaited<ReturnType<typeof scrollTo>>;
+          try {
+            sc = await scrollTo(session, sid, row);
+          } catch (e) {
+            noBar(e);
+            return;
+          }
           // The rows SAP shows are read only where the page shows them (shortTables): the row is brought there.
           await tableIntoView(session, sid, typeof sc === "string" ? row : row - sc.first);
           // A grid draws the rows it scrolled to a moment after the scroll's request: read before, a long
@@ -270,6 +284,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
           const block = controlBlock(screen, sid);
           return block === undefined ? undefined : { block, screen };
         },
+        stuck: () => !!unscrolled,
       },
       options.id,
       options.rows.from,
@@ -278,6 +293,7 @@ export async function view(session: WebGuiSession, options: LookOptions): Promis
       // The control as the screen showed it: a table control goes back there, and rows the range skips are said.
       { block: before, screen: full },
     );
+    return unscrolled ? `${answer}\n${unscrolled}` : answer;
   }
   let block = controlBlock(full, sid);
   if (!block) throw noControlLook(options.id);

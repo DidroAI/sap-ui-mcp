@@ -14,12 +14,14 @@ export interface Fake {
   typed: Map<number, unknown[]>;
   log: Record<string, unknown>[];
   traffic: Traffic;
+  /** The connection's step count, by mode (SAP's next screen moves it). */
+  steps: Map<number, number>;
   show(s: DiagScreen): void;
 }
 
 export interface FakeHost {
   /** Called with each input step the driver sends; throw to fail it as the input host would (new HostError("NOT_INPUT: ...")). */
-  act?(action: Record<string, unknown>): void;
+  act?(action: Record<string, unknown>): Record<string, unknown> | void;
   /** Titles of SAP GUI windows over the session's that the traffic does not describe. */
   onTop?: string[];
 }
@@ -36,13 +38,13 @@ export function fakeDriver(s: DiagScreen, entries: { key: string; value: string 
       if (op === "windows") return { windows: [{ hwnd: 1, kind: "session", title, foreground: true }] } as T;
       if (op === "area") return { windows: [{ hwnd: 1, kind: "session", title, area: AREA, controls: [] }, ...(fake.onTop ?? []).map((t, i) => ({ hwnd: 2 + i, kind: "popup", title: t, area: AREA, controls: [] }))] } as T;
       if (op === "valueset") return { entries } as T;
-      if (op === "act") fake.act?.(params.action as Record<string, unknown>);
+      if (op === "act") return (fake.act?.(params.action as Record<string, unknown>) ?? {}) as T;
       return {} as T;
     },
     close() {},
   };
   const d = new DiagDriver({ id: "sapgui:diag:0:0", surface: "sapgui" } as never, conn as never, 0, host as never, { bound: new Map(), live: () => true, env: { SAP_DIAG_REQUEST_MS: "50" } });
-  return { d, log, traffic, typed: conn.typed, show: (x) => (current = x) };
+  return { d, log, traffic, typed: conn.typed, steps: conn.steps, show: (x) => (current = x) };
 }
 
 /** The inputs sent to SAP GUI, by their kind ("set", "click", "vk", "combo"...). */

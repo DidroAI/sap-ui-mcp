@@ -169,6 +169,8 @@ export interface DiagElement {
   hidden: boolean;
   /** Outside the visible part of a subscreen that scrolls: on the screen only after scrolling there. */
   scrolledOut?: boolean;
+  /** In a subscreen that scrolls on its own (XD01's address tab): its area and where SAP last said it was scrolled to. */
+  scroll?: DiagElementScroll;
   /** Has value help (F4). */
   valueHelp?: boolean;
   /** An input field the user has to fill (the server sends "?" as its content). */
@@ -187,6 +189,23 @@ export interface DiagElement {
   etype: number;
   /** Typed in SAP GUI and not yet sent to SAP: set by the surface on a copy of the screen, never by the decoder. */
   typed?: boolean;
+}
+
+/**
+ * A subscreen that scrolls on its own, as SAP last described it. SAP GUI may show it scrolled elsewhere: it scrolls by
+ * itself to the field that gets the cursor, and the wheel scrolls it too, both unknown to SAP until the next request.
+ */
+export interface DiagElementScroll {
+  /** Its area's first row and the row after its last, on the screen. */
+  top: number;
+  bottom: number;
+  /** Its area's first column and the column after its last (left when its width is not known). */
+  left: number;
+  right: number;
+  /** The first row of its content on show, as SAP said: an element's row with nothing scrolled is its row plus this. */
+  by: number;
+  /** Rows of its content. */
+  rows: number;
 }
 
 export interface DiagTab {
@@ -257,6 +276,8 @@ export interface DiagTableRow {
 }
 
 export interface DiagTable extends DiagArea {
+  /** In a subscreen that scrolls on its own (XD01's taxes, on its billing tab): as DiagElement.scroll. */
+  scroll?: DiagElementScroll;
   name: string;
   program: string;
   title: string;

@@ -18,7 +18,7 @@
  * in the notes.
  */
 import { Budget, OVER } from "./budget.js";
-import type { DiagArea, DiagContainer, DiagElement, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTableRow, DiagTabstrip } from "./screen.js";
+import type { DiagArea, DiagContainer, DiagElement, DiagElementScroll, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTableRow, DiagTabstrip } from "./screen.js";
 import { bagTooltip, clean, cstringAt, cstrings, decode, iconText, keep, keyName } from "./text.js";
 import { type DiagItem, hasId, ID, ITEM, itemKey, UNREAD_IDS } from "./wire.js";
 
@@ -70,6 +70,8 @@ interface Level extends DiagArea {
   /** Where its content is scrolled to, when it is larger than its area. */
   firstRow?: number;
   firstCol?: number;
+  /** Rows of its content, when it scrolls (the scroll item's first number). */
+  rows?: number;
 }
 
 /**
@@ -248,13 +250,14 @@ export class ClassicState {
   }
 
   /** Absolute origin of the innermost container, and the rectangle its content is cut to (end exclusive). */
-  private origin(): { row: number; col: number; top: number; left: number; bottom: number; right: number } {
+  private origin(): { row: number; col: number; top: number; left: number; bottom: number; right: number; scroll?: DiagElementScroll } {
     let row = 0;
     let col = 0;
     let top = 0;
     let left = 0;
     let bottom = Number.MAX_SAFE_INTEGER;
     let right = Number.MAX_SAFE_INTEGER;
+    let scroll: DiagElementScroll | undefined;
     for (const l of this.path) {
       row += l.row;
       col += l.col;
@@ -262,10 +265,12 @@ export class ClassicState {
       left = Math.max(left, col);
       if (l.height) bottom = Math.min(bottom, row + l.height);
       if (l.width) right = Math.min(right, col + l.width);
+      // The innermost area that scrolls on its own and is taller than it shows.
+      if (l.kind !== "table" && l.kind !== "control" && l.firstRow !== undefined && l.height && (l.rows ?? 0) > l.height) scroll = { top: row, bottom: row + l.height, left: col, right: col + (l.width || 0), by: l.firstRow, rows: l.rows as number };
       row -= l.firstRow ?? 0;
       col -= l.firstCol ?? 0;
     }
-    return { row, col, top, left, bottom, right };
+    return { row, col, top, left, bottom, right, ...(scroll ? { scroll } : {}) };
   }
 
   /** The names of the chain: one array for all that is placed in it while it stays the same. */
@@ -696,6 +701,7 @@ export class ClassicState {
           // A subscreen or tab page larger than its area scrolls on its own.
           level.firstRow = i32(4);
           level.firstCol = i32(5);
+          level.rows = i32(0);
         }
         return;
       }
@@ -1019,6 +1025,7 @@ export class ClassicState {
       if ((attr & BIT.valueHelp) !== 0) el.valueHelp = true;
       this.origins.set(el, o.row);
       if (el.row < o.top || el.row >= o.bottom || el.col < o.left || el.col >= o.right) el.scrolledOut = true;
+      if (o.scroll) el.scroll = o.scroll;
       this.element(el, a, body);
       // Its texts are parts of the element's bytes, made into texts of their own to be kept.
       for (const [k, x] of Object.entries(el)) if (typeof x === "string") (el as unknown as Record<string, string>)[k] = keep(x);
@@ -1092,6 +1099,8 @@ export class ClassicState {
         const out = x.row < o.top || x.row >= o.bottom || x.col < o.left || x.col >= o.right;
         if (out) x.scrolledOut = true;
         else delete x.scrolledOut;
+        if (o.scroll) x.scroll = o.scroll;
+        else delete x.scroll;
         here.push(x);
       }
       // Their places changed.
@@ -1287,7 +1296,7 @@ export class ClassicState {
       this.build = undefined;
       return;
     }
-    const table: DiagTable = { name: clean(decode(v.subarray(100, 130), false)).trim() || (level?.name ?? ""), program: clean(decode(v.subarray(60, 100), false)).trim(), title: "", row: o.row, col: o.col, width: level?.width || u16(6), height: level?.height || u16(8), columns: [], rows: [], totalRows: u16(13), visibleRows: u16(15), path: this.names().slice(0, -1) };
+    const table: DiagTable = { name: clean(decode(v.subarray(100, 130), false)).trim() || (level?.name ?? ""), program: clean(decode(v.subarray(60, 100), false)).trim(), title: "", row: o.row, col: o.col, width: level?.width || u16(6), height: level?.height || u16(8), columns: [], rows: [], totalRows: u16(13), visibleRows: u16(15), path: this.names().slice(0, -1) , ...(o.scroll ? { scroll: o.scroll } : {}) };
     const orderAt = u16(17) || 131;
     const widthsAt = u16(29) || orderAt + 2 * count + 2 * (count + 2);
     // A table without a title (ME23N's items) has 0 at 48: its column titles start right after the widths.

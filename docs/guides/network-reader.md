@@ -225,9 +225,10 @@ function code can still go through the command field with `okcode`.
   the blank entry. With no cached list it types the text it was given
   (`SAP_DIAG_COMBO=type` types it always);
 - `scroll` up and down (table controls, lists, grids, and with id `screen`
-  a screen taller than SAP GUI's window, or a subscreen that scrolls on its
-  own, such as XD01's address tab: the wheel turns over the part of it on
-  show; send Enter after it);
+  a screen taller than SAP GUI's window: send Enter after it). Over a
+  subscreen that scrolls on its own, such as XD01's address tab, `scroll`
+  `screen` turns nothing when `set`, `combo`, `check` and `click` reach
+  every element there by themselves (see below);
 - `tree`, `grid`;
 - `toolbar`: the screen's toolbar by text or a known ALV function code
   such as `&SORT_ASC`; a grid's own toolbar by a button's whole name;
@@ -398,13 +399,17 @@ logon go on.
   VA01 and ME21N only. Across a wide table control a click drifts to the
   right (ME21N draws its columns a little wider than their characters), so
   far cells are reached with Tab from the first column.
-- **A subscreen that scrolls on its own** (XD01's address tab): after the
-  wheel and Enter, SAP GUI may scroll it again to the field with the cursor,
-  so the rows the view gives can be off. A `set` into a field scrolled out
-  of view is reached with Tab from the field on show before it when only
-  input fields lie between (XD01's country), or typed where SAP put the
-  cursor; otherwise it is refused (XD01's language, a dropdown further
-  down, is not reached yet).
+- **A subscreen that scrolls on its own** (XD01's address tab, its sales
+  area data): SAP GUI may scroll it by itself, so the rows the view gives
+  can be off. `set`, `combo`, `check` and `click` there first turn the
+  mouse wheel up to the subscreen's top, then down by whole notches, and
+  act at the row that brings; a `set` still checks the caret on that row
+  before it types. Near the content's end, where the wheel may stop a row
+  short, a click or a dropdown is refused, and a `set` goes only where a
+  click a row off would change nothing. This needs Windows' mouse wheel at
+  3 lines per notch (the default): otherwise nothing is done
+  (`WHEEL_LINES`). A dropdown whose click brought no caret between its
+  edges gets no key (`NOT_DROPDOWN`).
 - **Tab pages SAP GUI switches itself** (MIGO's item detail: Transfer
   Posting, Material, Quantity, Where) come all at once, and the view lays
   their fields over each other on the same rows.

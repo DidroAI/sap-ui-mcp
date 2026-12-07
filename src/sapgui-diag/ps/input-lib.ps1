@@ -173,6 +173,9 @@ public static class SapScreen {
     }
     System.Threading.Thread.Sleep(40);
   }
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, ref uint value, uint ini);
+  /** Lines a notch of the mouse wheel scrolls (SPI_GETWHEELSCROLLLINES); 0xFFFFFFFF: a page. */
+  public static uint WheelLines() { uint v = 0; if (!SystemParametersInfo(0x68, 0, ref v, 0)) return 0; return v; }
   /** The mouse wheel at a point, n notches (negative: down). */
   public static void Wheel(int x, int y, int n) {
     SetCursorPos(x, y); System.Threading.Thread.Sleep(50);
@@ -495,6 +498,7 @@ function Op-Act($req) {
   if ($req['main']) { $wins = @($wins[0]) }
   $top = [IntPtr]$wins[$wins.Count - 1].hwnd
   $a = $req['action']
+  $caret = $null
   $do = [string]$a['do']
   if (-not [SapScreen]::Foreground($top)) { throw 'NO_FOREGROUND: Windows did not let this window come to the front' }
   [SapScreen]::LeaveMenu($top)
@@ -574,13 +578,28 @@ function Op-Act($req) {
     [SapScreen]::Type([string]$a['value'])
   }
   elseif ($do -eq 'type') { [SapScreen]::Type([string]$a['value']) }
-  elseif ($do -eq 'wheel') { $p = Point $a; [SapScreen]::Wheel($p[0], $p[1], [int]$a['notches']) }
+  elseif ($do -eq 'wheel') {
+    $p = Point $a
+    # "lines": the rows a notch must scroll for the plan's rows to hold (a subscreen that scrolls on its own). Checked before any notch.
+    if ($null -ne $a['lines']) {
+      $l = [SapScreen]::WheelLines()
+      if ($l -ne [uint32][int]$a['lines']) { throw ('WHEEL_LINES: the mouse wheel of this Windows scrolls ' + $(if ($l -eq [uint32]::MaxValue) { 'a page' } else { "$l lines" }) + ' per notch, not ' + [int]$a['lines'] + ': where a field of this part of the screen would come is not known, so nothing was done. Set the wheel to ' + [int]$a['lines'] + ' lines (Windows mouse settings), or ask the user to fill it in SAP GUI') }
+    }
+    [SapScreen]::Wheel($p[0], $p[1], [int]$a['notches'])
+  }
   elseif ($do -eq 'combo') {
     # A dropdown in one go, with no other window brought forward between its keys (that closes an open list):
     # the click opens the list, then the entry by its text (type) or by its place (arrows: Home, Down n), Enter.
     $p = Point $a
     [SapScreen]::Click($p[0], $p[1], $false)
     Start-Sleep -Milliseconds 350
+    # "left", "right": the dropdown's edges. A dropdown that has the focus has a caret; none between its edges on the
+    # click's row, the click hit nothing that takes input (a label, a button, empty space): no key is sent. An input field
+    # at the click point is not told apart from the dropdown (its caret is there too): the plan clicks only where the
+    # wheel brings the dropdown for sure.
+    if ($null -ne $a['left'] -and $null -ne $a['right'] -and -not [SapScreen]::CaretIn($top, [int]$a['left'], [int]$a['right'], $p[1], 16)) {
+      throw ('NOT_DROPDOWN: the click did not put the cursor into the dropdown: nothing was chosen or typed (caret at ' + [SapScreen]::CaretPos($top) + '). Look at the screen (sap_look), then choose again')
+    }
     if ($a['how'] -eq 'clear') {
       # The blank entry: the dropdown's text selected and deleted.
       [SapScreen]::Key(0x24, $false, $false, $false)
@@ -589,15 +608,20 @@ function Op-Act($req) {
       Start-Sleep -Milliseconds 200
       [SapScreen]::Key(0x09, $false, $false, $false)
       Start-Sleep -Milliseconds 150
+      for ($i = 0; $i -lt 3 -and -not [SapScreen]::HasCaret($top); $i++) { [SapScreen]::Key(0x09, $false, $false, $false); Start-Sleep -Milliseconds 150 }
+      $caret = [SapScreen]::HasCaret($top)
     } elseif ($a['how'] -eq 'arrows') {
       # The click gives the dropdown the focus and leaves its list closed (VA01, 2026-11-26): Home and Down change the
       # entry on show at once, and no Enter is needed (one would go to SAP).
       [SapScreen]::Key(0x24, $false, $false, $false)
       for ($i = 0; $i -lt [int]$a['index']; $i++) { Start-Sleep -Milliseconds 40; [SapScreen]::Key(0x28, $false, $false, $false) }
       Start-Sleep -Milliseconds 200
-      # The focus leaves it with Tab: an Enter on a dropdown that has the focus stays in SAP GUI.
+      # The focus leaves it with Tab: an Enter on a dropdown that has the focus stays in SAP GUI. On to a field (a caret):
+      # an Enter with the focus on a push button presses it (XD01's "Other communication..." beside the language).
       [SapScreen]::Key(0x09, $false, $false, $false)
       Start-Sleep -Milliseconds 150
+      for ($i = 0; $i -lt 3 -and -not [SapScreen]::HasCaret($top); $i++) { [SapScreen]::Key(0x09, $false, $false, $false); Start-Sleep -Milliseconds 150 }
+      $caret = [SapScreen]::HasCaret($top)
     } else {
       [SapScreen]::Type([string]$a['value'])
       # The list takes the typed text a moment after the keys: Enter too soon takes the entry before.
@@ -608,7 +632,8 @@ function Op-Act($req) {
   }
   else { throw "UNKNOWN_ACTION: $do" }
   Start-Sleep -Milliseconds ([int]$(if ($null -ne $a['settle']) { $a['settle'] } else { 600 }))
-  @{ done = $true }
+  # "caret": after a dropdown left with Tab, whether a field has the caret (else the focus may be on a push button).
+  if ($null -ne $caret) { @{ done = $true; caret = $caret } } else { @{ done = $true } }
 }
 
 # ---- loop -----------------------------------------------------------------------
