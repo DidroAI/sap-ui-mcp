@@ -129,7 +129,8 @@ function control(id: string, type: string, rest: string, window: string): Contro
     label = unquote(/^"((?:[^"\\]|\\.)*)"/.exec(rest)?.[1] ?? "");
   } else if (type === "tabs" || type === "roadmap") {
     // Web Dynpro: "General | [Items] | Notes", the one on show in brackets.
-    value = /(?:^| [|>] )\[([^\]]*)\](?= [|>] |$)/.exec(rest)?.[1] ?? "";
+    const shown = rest.split(/ [|>] /).find((part) => part.startsWith("[") && part.endsWith("]") && !part.slice(1, -1).includes("]"));
+    value = shown?.slice(1, -1) ?? "";
     label = "";
   }
   return { id, type, rest, label, value, window };

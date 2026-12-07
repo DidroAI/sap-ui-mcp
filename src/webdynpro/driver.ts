@@ -36,7 +36,7 @@ const READ_TIMEOUT_MS = 10_000;
 
 /** What the frame says about itself and its screen, in one round trip; undefined parts when it does not answer in time. */
 export async function wdaRead(frame: Frame): Promise<{ facts?: WdaFacts; page?: WdaPage; loading?: boolean }> {
-  const expr = `(() => { const facts = (${extractWdaFacts})(); let page; try { page = facts.logon ? undefined : (${extractWda})(${JSON.stringify({ rows: ROW_CAP })}); } catch (e) { page = undefined; } let loading = false; try { loading = (${loadingShown})(); } catch (e) {} return { facts, page, loading }; })()`;
+  const expr = `(() => { const facts = (${extractWdaFacts})(); let page; try { page = facts.logon ? undefined : (${extractWda})({ rows: ${Number(ROW_CAP)} }); } catch (e) { page = undefined; } let loading = false; try { loading = (${loadingShown})(); } catch (e) {} return { facts, page, loading }; })()`;
   return within(
     Promise.resolve().then(() => frame.evaluate(expr) as Promise<{ facts?: WdaFacts; page?: WdaPage; loading?: boolean }>),
     READ_TIMEOUT_MS,

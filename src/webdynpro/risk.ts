@@ -83,7 +83,7 @@ export const SEARCH_SID = /(?:^|[._:])(?:wd_select_options|fpm_search_uibb|powl|
 
 /** The page footer's main toolbar of an FPM page (Save, Cancel...), and an application's activation functions (Save of an OIF). */
 const FOOTER_MAIN = /^fpm_ca_footer_toolbar_main_/;
-const ACTIVATION = /^fpm_ca_toolbar_activation_|_cfg_activation_functions_\d+$/;
+const ACTIVATION = /^(?:fpm_ca_toolbar_activation_.*|.*_cfg_activation_functions_\d+)$/;
 
 /**
  * FPM's own functions by the last segment of their stable id, the same in every app and language. Whole segments:

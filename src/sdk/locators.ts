@@ -214,7 +214,9 @@ export function parseGrid(text: string, id: string): GridState {
   } else {
     const at = head.indexOf("columns: ");
     // Web Dynpro names the columns empty in every row drawn after the others ("; empty: Note, Weight"): they have no cells.
-    const named = at < 0 ? "" : head.slice(at + "columns: ".length).replace(/; empty: .*$/, "");
+    const listed = at < 0 ? "" : head.slice(at + "columns: ".length);
+    const empty = listed.indexOf("; empty: ");
+    const named = empty < 0 ? listed : listed.slice(0, empty);
     const cols = named ? named.split(" | ").map((c) => c.trim()) : [];
     columns = cols.map((c) => c.split("=")[0] ?? c);
     titles = cols.map((c) => c.split("=").slice(1).join("=") || c);
