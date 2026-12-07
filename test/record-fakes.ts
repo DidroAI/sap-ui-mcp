@@ -61,6 +61,10 @@ export class FakeSap implements Surface {
   private enterWarned = 0;
   /** The guard's view of Enter while a warning shows: a write (as Enter after Save's warning saves). */
   enterOnWarningWrites = false;
+  /** ZA01: the screen a warning of `enterWarnings` comes on (another one than 100: the Enter also moved). */
+  enterWarningScreen: string | undefined;
+  /** ZA01: the transaction the Enter after the last of `enterWarnings` goes on to (a call transaction). */
+  afterWarnings: string | undefined;
 
   constructor(name: SurfaceName = "webgui", system = "ABA") {
     this.name = name;
@@ -172,7 +176,10 @@ export class FakeSap implements Surface {
       if (this.transaction === "ZA01" && this.screen === "500") this.screen = "200";
       else if (this.transaction === "ZA01" && this.screen === "100") {
         if (!this.fields["ctxtZORD-KUNNR"]) this.status = "E: Fill in all required fields";
-        else if (this.enterWarned < this.enterWarnings.length) this.status = `W: ${this.enterWarnings[this.enterWarned++]}`;
+        else if (this.enterWarned < this.enterWarnings.length) {
+          this.status = `W: ${this.enterWarnings[this.enterWarned++]}`;
+          if (this.enterWarningScreen) this.screen = this.enterWarningScreen;
+        } else if (this.enterWarned && this.afterWarnings) this.transaction = this.afterWarnings;
         else if (Number(this.fields["txtZORD-MENGE"] ?? 0) > this.available) this.screen = "500";
         else this.screen = "200";
       } else if (this.transaction === "ZA03" && this.screen === "100") {

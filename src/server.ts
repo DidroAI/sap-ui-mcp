@@ -1181,9 +1181,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * recorded as an action of its own. It stops at anything else: a warning that was there before the
    * agent's Enter (Save may have raised it: its Enter would save), another screen or a popup, an error, the
    * same warning again, and an Enter the guard does not let run or judges a write. `view`: the screen after
-   * the agent's Enter (compact). Returns the screen now and the warnings accepted.
+   * the agent's Enter (compact). Returns the screen now and the warnings accepted; `landed`, when an accepted
+   * Enter led to a transaction the agent may not work in (the server has left it, as after any action).
    */
-  async function acceptWarnings(d: Driver, session: string, before: ParsedScreen, view: string): Promise<{ view: string; accepted: string[] }> {
+  async function acceptWarnings(d: Driver, session: string, before: ParsedScreen, view: string): Promise<{ view: string; accepted: string[]; landed?: string }> {
     const accepted: string[] = [];
     if (before.status?.type === "W") return { view, accepted };
     // One more read than Enters: the screen can still change after its first read (Web GUI draws late), and an
@@ -1203,6 +1204,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (!r) break;
       tell(j.info, enter, "ran");
       accepted.push(st.text);
+      const info = await d.refresh().catch(() => undefined);
+      const landed = info && sessionRefusal(policy, info);
+      if (landed) {
+        r.entry.outcome = { error: `${landed}. ${await leave(d)}` };
+        return { view, accepted, landed: r.entry.outcome.error };
+      }
       view = await settled(d);
       r.entry.outcome = screenOf(view);
     }
@@ -1384,6 +1391,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         recorded.entry.outcome = screenOf(view);
         if (isEnter(acting) && !s.expect?.status) {
           const w = await acceptWarnings(driver, id, before, view);
+          if (w.landed) {
+            const warnings = w.accepted.map((x) => `"W: ${x}"`).join(", then ");
+            end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in, after Enter accepted SAP's warning ${warnings}: ${w.landed}`, error: true, next: n + 1 };
+            view = undefined;
+            break;
+          }
           if (w.accepted.length) {
             view = w.view;
             warned.push(...w.accepted);

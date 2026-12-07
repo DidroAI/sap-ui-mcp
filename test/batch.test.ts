@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { idOn, lostAnswer, MAX_BATCH, parseBatch, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "../src/batch.js";
+import { idOn, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "../src/batch.js";
 import { normalizeAction } from "../src/core/action.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface } from "../src/core/types.js";
@@ -182,6 +182,68 @@ describe("sap_act with actions: several actions, one answer", () => {
     const n = sap.acts.length;
     await batch([ENTER]);
     expect(sap.acts.length).toBe(n + 1);
+  });
+
+  test("a second warning the agent's Enter raised after Save's warning is not accepted by the server", async () => {
+    const { sap, call, batch } = await setup({ SAP_WRITE: "on" });
+    sap.enterWarnings = ["Check credit limit"];
+    await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    await batch([CUSTOMER]);
+    // A warning in the status bar before the agent's Enter, and one after it on the same screen.
+    sap.status = "W: Delivery date is in the past";
+    const n = sap.acts.length;
+    const r = await batch([ENTER]);
+    expect(sap.acts.length).toBe(n + 1);
+    expect(r.text).toContain("W: Check credit limit");
+  });
+
+  test("the same warning again is accepted once; the batch stops on it", async () => {
+    const { sap, call, batch } = await setup();
+    sap.enterWarnings = ["Check credit limit", "Check credit limit"];
+    await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    const r = await batch([CUSTOMER, ENTER, QUANTITY]);
+    expect(dos(sap)).toEqual(["okcode", "set", "key 0", "key 0"]);
+    expect(r.text.split("\n")[0]).toContain("the status bar shows W: Check credit limit. Action 3 did not run.");
+  });
+
+  test(`at most ${MAX_WARNINGS} warnings are accepted after one Enter; the batch stops on the next`, async () => {
+    const { sap, call, batch } = await setup();
+    sap.enterWarnings = ["W1", "W2", "W3", "W4"];
+    await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    const r = await batch([CUSTOMER, ENTER, QUANTITY]);
+    expect(dos(sap)).toEqual(["okcode", "set", "key 0", "key 0", "key 0", "key 0"]);
+    expect(r.text).toContain('(SAP warned "W: W1", then "W: W2", then "W: W3": Enter accepted each)');
+    expect(r.text.split("\n")[0]).toContain("the status bar shows W: W4. Action 3 did not run.");
+  });
+
+  test("an Enter whose expect names a status keeps its warning: the server sends no Enter", async () => {
+    const { sap, call, batch } = await setup();
+    sap.enterWarnings = ["Check credit limit"];
+    await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    await batch([CUSTOMER, { ...ENTER, expect: { status: "W" } }]);
+    expect(dos(sap)).toEqual(["okcode", "set", "key 0"]);
+    expect(sap.status).toBe("W: Check credit limit");
+  });
+
+  test("a warning that comes with another screen is not accepted", async () => {
+    const { sap, call, batch } = await setup();
+    sap.enterWarnings = ["Check credit limit"];
+    sap.enterWarningScreen = "200";
+    await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    await batch([CUSTOMER, ENTER]);
+    expect(dos(sap)).toEqual(["okcode", "set", "key 0"]);
+  });
+
+  test("an accepted warning that leads to a transaction the agent may not work in: the server leaves it, the batch stops and says why", async () => {
+    const { sap, call, batch } = await setup({ SAP_ALLOW_TCODES: "ZA01" });
+    sap.enterWarnings = ["Check credit limit"];
+    sap.afterWarnings = "ZA03";
+    await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+    const r = await batch([CUSTOMER, ENTER, QUANTITY]);
+    expect(r.error).toBe(true);
+    expect(r.text).toContain('action 2 led to a transaction the agent may not work in, after Enter accepted SAP\'s warning "W: Check credit limit": transaction ZA03 is not in SAP_ALLOW_TCODES. The server left it with /n');
+    expect(dos(sap)).toEqual(["okcode", "set", "key 0", "key 0", "okcode"]);
+    expect(sap.transaction).toBe("SMEN");
   });
 
   test("a write after warnings the batch accepted does not run: the agent reads them first", async () => {
