@@ -351,12 +351,23 @@ export async function tableCellScrolled(session: WebGuiSession, view: string, si
   }
 }
 
-/** The columns of table control `sid` that have cells in the full view `view`. */
-const drawnColumns = (view: string, sid: string): number[] =>
-  view.split("\n").flatMap((l) => {
+/**
+ * The columns of table control `sid` on the screen in the full view `view`: from its line's "columns on
+ * screen: 0-2,20-30" (headers in view, so a column blank in every row counts too), else from its cells.
+ */
+export const drawnColumns = (view: string, sid: string): number[] => {
+  const line = view.split("\n").find((l) => l.startsWith(`${sid}  table  `));
+  const ranges = line && /; columns on screen: ([\d,-]+)/.exec(line)?.[1];
+  if (ranges)
+    return ranges.split(",").flatMap((r) => {
+      const [a, b = a] = r.split("-").map(Number);
+      return a === undefined || b === undefined ? [] : Array.from({ length: b - a + 1 }, (_, i) => a + i);
+    });
+  return view.split("\n").flatMap((l) => {
     const m = TABLE_CELL.exec(l);
     return m && m[1] === sid ? [Number(m[4])] : [];
   });
+};
 
 /**
  * Brings the columns `cols` names (numbers, titles or field names, as "col" takes them) of table control
@@ -380,7 +391,8 @@ export async function columnsIntoView(session: WebGuiSession, view: string, sid:
     if (!shown.length || !out.length) break;
     // The rightmost column asked for that is out of view: the fixed columns on the left stay in view.
     const target = Math.max(...out);
-    const r = await scrollTo(session, sid, target > Math.max(...shown) ? "right" : "left");
+    // Nothing to scroll sideways, or no way to: the read goes on with the columns it has.
+    const r = await scrollTo(session, sid, target > Math.max(...shown) ? "right" : "left").catch(() => "");
     if (typeof r === "string" || r.first === r.from) break;
     moved = true;
     now = await look(session);

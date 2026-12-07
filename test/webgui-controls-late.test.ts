@@ -228,6 +228,8 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
       th.setAttribute("lsmatrixcolindex", "2");
       th.setAttribute("lsdata", "{17:{ModalNo:0,SID:'wnd[0]/usr/tblZTC_ITEMS/colZV-WERKS',Type:'GuiTableColumn'}}");
       th.textContent = "Plnt";
+      // Scrolled out: Web GUI draws its header only once the table has moved right.
+      th.style.display = "none";
       t.querySelector("tr")?.appendChild(th);
       // Ctrl+A in a cell of a table control selects all its rows, as in Web GUI.
       t.addEventListener("keydown", (e) => {
@@ -243,6 +245,7 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
       w.UCF_Scrollbar.prototype.scrollToPosition = function (n: number) {
         orig.call(this, n);
         if (n <= 0 || document.getElementById("PLANT0")) return;
+        th.style.display = "";
         t.querySelectorAll("tr").forEach((tr, i) => {
           if (i === 0) return;
           tr.querySelector("input")?.closest("td")?.remove();
@@ -268,6 +271,35 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
     expect(got).toContain("Plnt");
     expect(await page.locator("#PLANT0").count()).toBe(1);
+  });
+
+  test('a read with "cols" naming a column on screen whose cells are all blank reads it where it is, with no sideways bar', async () => {
+    await open();
+    await page.evaluate(() => {
+      document.getElementById("tbl1_hscroll")?.remove();
+      const t = document.getElementById("tbl1") as HTMLElement;
+      t.setAttribute("lsdata", (t.getAttribute("lsdata") ?? "").replace("ColumnIds:['ZV-POSNR']", "ColumnIds:['ZV-POSNR','ZV-KOSTL']"));
+      const th = document.createElement("th");
+      th.setAttribute("lsmatrixrowindex", "0");
+      th.setAttribute("lsmatrixcolindex", "2");
+      th.setAttribute("lsdata", "{17:{ModalNo:0,SID:'wnd[0]/usr/tblZTC_ITEMS/colZV-KOSTL',Type:'GuiTableColumn'}}");
+      th.textContent = "Cost center";
+      t.querySelector("tr")?.appendChild(th);
+      t.querySelectorAll("tr").forEach((tr, i) => {
+        if (i === 0) return;
+        const td = document.createElement("td");
+        // A display cell with no text: the reader lists no line for it.
+        td.setAttribute("lsmatrixrowindex", String(i));
+        td.setAttribute("lsmatrixcolindex", "2");
+        td.setAttribute("lsdata", `{7:{ModalNo:0,SID:'wnd[0]/usr/tblZTC_ITEMS/txtZV-KOSTL[1,${i - 1}]',Type:'SAPTABLECSCELL'}}`);
+        td.innerHTML = "<span></span>";
+        tr.appendChild(td);
+      });
+    });
+    expect((await fullView()).find((l) => l.startsWith("wnd[0]/usr/tblZTC_ITEMS  table"))).toContain("columns on screen: 0-1");
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Cost center"] });
+    expect(got).toContain("Cost center");
+    expect((await inPage<number[] | undefined>("window.scrolls")) ?? []).toEqual([]);
   });
 
   test("the rows of a dropdown button's menu are named by their scripting id, judged and pressed", async () => {
