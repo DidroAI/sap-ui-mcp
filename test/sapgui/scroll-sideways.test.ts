@@ -99,6 +99,11 @@ describe("host-lib.ps1: sideways by the horizontal scrollbar, never a word cast 
     expect(scroll).toContain("$bar = 'HorizontalScrollbar'; $to = $side");
     expect(scroll).toContain("$sb = T $o $bar");
     expect(scroll).toContain("$target = Scroll-Target $to $pos $page $max");
+    // A table control's sideways page is its scrolling columns on screen, not the scrollbar's PageSize of 1.
+    expect(scroll.indexOf("$page = [Math]::Max($page, (Columns-OnScreen $o))")).toBeLessThan(scroll.indexOf("$target = Scroll-Target $to"));
+    const cols = lib.slice(lib.indexOf("function Columns-OnScreen"), lib.indexOf("function Scroll-Target"));
+    expect(cols).toContain("if ([bool](T $cols[$c] 'Fixed')) { continue }");
+    expect(cols).toContain("[int]$cl -ge [int]$tl -and ([int]$cl + [int]$cw) -le $right");
     // Read back on the same scrollbar after the roundtrip.
     const after = scroll.slice(scroll.indexOf("S $sb 'Position' $target"));
     expect(after.indexOf("$nsb = T $o $bar")).toBeGreaterThan(after.indexOf("$o = G $ses 'FindById' @($id)"));

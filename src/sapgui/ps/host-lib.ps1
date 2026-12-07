@@ -636,6 +636,27 @@ function Op-Describe($req) {
 
 # ---- act --------------------------------------------------------------------------
 
+# A table control's sideways page: its columns that scroll (not Fixed) wholly inside its frame now. Its horizontal
+# scrollbar counts those columns and says a page is 1 (live, ME23N's items, S/4, 2026-12-07: 4 fixed columns, 43
+# that scroll, Maximum 42, PageSize 1), so "right" would move one column at a time.
+function Columns-OnScreen($o) {
+  $n = 0
+  try {
+    $tl = T $o 'ScreenLeft'; $tw = T $o 'Width'
+    if ($null -eq $tl -or $null -eq $tw) { return 1 }
+    $right = [int]$tl + [int]$tw
+    $cols = Items (G $o 'Columns')
+    for ($c = 0; $c -lt $cols.Count; $c++) {
+      if ([bool](T $cols[$c] 'Fixed')) { continue }
+      $cell = T $o 'GetCell' @(0, $c)
+      if ($null -eq $cell) { continue }
+      $cl = T $cell 'ScreenLeft'; $cw = T $cell 'Width'
+      if ($null -ne $cl -and $null -ne $cw -and [int]$cl -ge [int]$tl -and ([int]$cl + [int]$cw) -le $right) { $n++ }
+    }
+  } catch { }
+  [Math]::Max(1, $n)
+}
+
 # Where a scroll goes: a row counted from 0, or next, prev, first, last; kept between 0 and $max.
 function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
   $t = $pos
@@ -750,6 +771,7 @@ function Op-Act($req) {
       $max = [int](T $sb 'Maximum')
       $page = [int](T $sb 'PageSize')
       if ($page -lt 1) { $page = 1 }
+      if ($bar -eq 'HorizontalScrollbar' -and [string](T $o 'Type') -eq 'GuiTableControl') { $page = [Math]::Max($page, (Columns-OnScreen $o)) }
       $target = Scroll-Target $to $pos $page $max
       $first = $pos
       if ($target -ne $pos) {
