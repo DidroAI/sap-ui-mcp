@@ -215,9 +215,19 @@ export function cellReadBack(action: { do: string; id?: unknown; row?: unknown; 
   const c = rowControl(view, id);
   if (!c) return "";
   const line = rowLines(view, c).find((r) => r.n === row);
-  if (!line || shown.includes(line.text.trim())) return "";
+  if (!line || shown.includes(line.text.trim()) || showsRow(shown, c.id, line.text)) return "";
   const value = col ? cellOf(view, c, line.text, col) : undefined;
   return `read back: ${c.id} ${value ?? line.text.trim()}`;
+}
+
+/**
+ * Whether the answer already shows that row of control `id`, read after a later step: a batch's set is read back from
+ * the view after it ("[476000] (typed, sent with the next Enter)"), and the answer's row after its Enter differs.
+ */
+function showsRow(shown: string, id: string, line: string): boolean {
+  const label = /^ {2}(row \d+(?: r\d+)?)\b/.exec(line)?.[1];
+  if (!label || !new RegExp(`(?:^|\\s)${escape(id)}(?:\\s|$)`, "m").test(shown)) return false;
+  return shown.split("\n").some((l) => new RegExp(`^\\s+${escape(label)}(?:[ :(]|$)`).test(l));
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
