@@ -20,7 +20,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import type { Driver, SessionInfo } from "../../../src/core/types.js";
 import { fioriSurface } from "../../../src/fiori/index.js";
 import { webguiSurface } from "../../../src/webgui/index.js";
-import { assertSafeAction, CLASSIC_CORPUS, FIORI_CORPUS, S4_WEBGUI_CORPUS } from "./corpus.js";
+import { assertSafeAction, CLASSIC_CORPUS, FIORI_CORPUS, onlyFilter, S4_WEBGUI_CORPUS } from "./corpus.js";
 import { guardedAct } from "./guarded.js";
 import { extractFioriRaw, extractWebguiRaw, findWebguiFrame } from "./raw-extractors.js";
 import { captureIsReusable, classicReadiness, dismissFirstUsePopups, popupValuesFromEnv } from "./screen-state.js";
@@ -57,9 +57,9 @@ function parseArgs(argv: string[]) {
   const corpus = get("--corpus");
   const skipExisting = argv.includes("--skip-existing");
   if ((method !== "webgui" && method !== "fiori") || !out) {
-    throw new Error("Usage: capture.ts --method webgui|fiori --out <dir> [--corpus classic|s4-webgui] [--only <regex>] [--limit N] [--system ecc|s4] [--skip-existing]");
+    throw new Error("Usage: capture.ts --method webgui|fiori --out <dir> [--corpus classic|s4-webgui] [--only <word|word>] [--limit N] [--system ecc|s4] [--skip-existing]");
   }
-  return { method, out: resolve(out), corpus, only: only ? new RegExp(only, "i") : undefined, limit, system, skipExisting };
+  return { method, out: resolve(out), corpus, only: only ? onlyFilter(only) : undefined, limit, system, skipExisting };
 }
 
 function findMatchingPage(browser: Browser, method: "webgui" | "fiori"): Page {

@@ -41,7 +41,7 @@ From the repository root.
 | HTML report (finalizes too) | `bun test/dev/fidelity/report.ts ~/sap-audit/run1` |
 | One-file HTML | `bun test/dev/fidelity/bundle-standalone.ts ~/sap-audit/run1 ~/sap-audit/run1.html` (WebP with `ffmpeg`, else PNG) |
 
-Runner options: `--only <regex>` (id, tcode, app or domain), `--limit N`,
+Runner options: `--only <word|word>` (part of the id, tcode, app or domain), `--limit N`,
 `--system <label>` (written to `meta.json`), `--skip-existing`.
 
 Environment:

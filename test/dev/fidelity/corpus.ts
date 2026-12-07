@@ -1905,3 +1905,12 @@ for (const spec of FIORI_CORPUS) {
     assertSafeAction(step);
   }
 }
+
+/**
+ * `--only VA03|ME23N`: keeps a screen whose id, tcode, app or domain holds one
+ * of the `|`-separated words, case ignored. Plain text, not a regex.
+ */
+export function onlyFilter(arg: string): { test: (s: string) => boolean } {
+  const words = arg.toLowerCase().split("|").filter(Boolean);
+  return { test: (s: string) => words.some((w) => s.toLowerCase().includes(w)) };
+}

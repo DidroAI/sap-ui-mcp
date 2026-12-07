@@ -153,7 +153,9 @@ export function parseScreen(text: string): ParsedScreen {
     const c = control(id, type, more.join("  "), window);
     // `rows 12 (visible 8)  "caption"; columns on screen: 1-5; off screen: columns 6-9; columns: A | B`: the titles are the last part.
     if (type === "table") {
-      const titles = /(?:^|; )columns: (.*)$/.exec(c.rest)?.[1];
+      // The first `columns: ` at the start or after `; ` (a scan, not a regex: no backtracking on long heads).
+      const k = c.rest.startsWith("columns: ") ? -2 : c.rest.indexOf("; columns: ");
+      const titles = k === -1 ? undefined : c.rest.slice(k + 11);
       columns.set(id, titles ? titles.split(" | ").map((x) => x.trim()) : []);
     }
     // A table cell has no label of its own: it is its column's title and its row.

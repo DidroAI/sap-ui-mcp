@@ -25,7 +25,7 @@ import { healthOf } from "../../../src/sapgui-diag/hub.js";
 import { sapguiDiagSurface } from "../../../src/sapgui-diag/index.js";
 import { diagPort } from "../../../src/sapgui-diag/port.js";
 import { routerAddress, RouterLink } from "../../../src/sapgui-diag/shared.js";
-import { assertSafeAction, CLASSIC_CORPUS } from "./corpus.js";
+import { assertSafeAction, CLASSIC_CORPUS, onlyFilter } from "./corpus.js";
 import { guardedAct } from "./guarded.js";
 import { parseRawComOutput, sanitizeDiagScreen, SAPGUI_RAW_COM_PS } from "./raw-extractors.js";
 import { captureIsReusable, classicReadiness, dismissFirstUsePopups, popupValuesFromEnv } from "./screen-state.js";
@@ -61,9 +61,9 @@ function parseArgs(argv: string[]) {
   const system = get("--system") ?? "";
   const skipExisting = argv.includes("--skip-existing");
   if (!out) {
-    throw new Error("Usage: capture-win.mjs --out <dir> [--only <regex>] [--limit N] [--host-script <path>] [--system <label>] [--skip-existing]");
+    throw new Error("Usage: capture-win.mjs --out <dir> [--only <word|word>] [--limit N] [--host-script <path>] [--system <label>] [--skip-existing]");
   }
-  return { out: resolve(out), only: only ? new RegExp(only, "i") : undefined, limit, hostScript, system, skipExisting };
+  return { out: resolve(out), only: only ? onlyFilter(only) : undefined, limit, hostScript, system, skipExisting };
 }
 
 function runRawComDump(psScriptPath: string, rawSessionId: string): Promise<{ json: Record<string, unknown>; nodeCount: number }> {

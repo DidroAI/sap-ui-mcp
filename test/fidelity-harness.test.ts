@@ -3,7 +3,7 @@
 // rule that decides whether --skip-existing may keep an earlier capture.
 import { describe, expect, test } from "bun:test";
 import { auditViewGuard, detectEmptyShell, detectRawOrphanText } from "./dev/fidelity/analyze.js";
-import { assertSafeAction, CLASSIC_CORPUS, FIORI_CORPUS, S4_WEBGUI_CORPUS } from "./dev/fidelity/corpus.js";
+import { assertSafeAction, CLASSIC_CORPUS, FIORI_CORPUS, onlyFilter, S4_WEBGUI_CORPUS } from "./dev/fidelity/corpus.js";
 import {
   captureIsReusable,
   classicReadiness,
@@ -204,4 +204,10 @@ test("the guard audit marks the rows its own label rules rated: heuristic, not t
   expect(diag.sample.length).toBeGreaterThan(0);
   expect(diag.sample.every((e) => e.heuristic)).toBe(true);
   expect(diag.heuristic).toBe(diag.totalChecked);
+});
+
+test("--only keeps a screen whose id, tcode or domain holds one of its words, case ignored; it is not a regex", () => {
+  const f = onlyFilter("va03|ME23N");
+  expect(["VA03", "me23n-item", "MM03"].map((s) => f.test(s))).toEqual([true, true, false]);
+  expect(onlyFilter("(a+)+$").test("aaaa")).toBe(false);
 });
