@@ -82,16 +82,25 @@ const withoutShownRecords = (text: string): string => {
  * So F8 decides for the button or key bound to it only where the words say no more than F8's own name:
  * - none, or Execute and what it runs: "Execute", "Execute Report", "Execute Transaction" (SUIM), "Test/Execute" (SE37),
  *   "Online" (SE16N), "List" (SM12), "Test" (SE51);
- * - Change or Edit and what it names, with no word that acts: "Change (F8)" (XD03's initial popup), "Change
- *   Element" (MD04), "Edit cost element" (FS00) switch to change mode; Save is a step of its own. Not a program
- *   or a report ("Change Report (F8)" is development).
+ * - Change or Edit alone, or with an object known to switch to change mode (CHANGE_MODES): "Change (F8)" (XD03's
+ *   initial popup), "Change Element" (MD04), "Edit cost element" (FS00); Save is a step of its own. Any other
+ *   object decides by itself ("Change Price", "Change Password": a write).
+ * On SAP GUI and DIAG, Execute is also known in it, nl, ja and other languages SAP ships (EXECUTES_ELSEWHERE);
+ * in a language none of these name, F8 with words decides by them, and words not known to be safe are a write.
  * Any other words decide by themselves (a safe word, or else a write), on every surface. A commit word is judged
  * before the key everywhere ("Change Status", "Release"). The system toolbar's keys (Enter, Back, Exit, Cancel,
  * paging, find) are SAP's own and still decide by the key.
  */
-const EXECUTES = new Set(["execute", "ausführen", "exécuter", "ejecutar", "test", "testen", "tester", "probar", "online", "list", "liste", "lista"]);
+const EXECUTES = new Set("execute|ausführen|exécuter|ejecutar|test|testen|tester|probar|online|list|liste|lista".split("|"));
+/**
+ * Execute in logon languages the word tables do not cover. SAP GUI and DIAG ran F8 there before the rule
+ * above, so they still do (f8Decides); Web GUI, which judges such a language by Back, Exit and Cancel only, does not.
+ */
+const EXECUTES_ELSEWHERE = new Set("esegui|eseguire|uitvoeren|wykonaj|spustit|provést|végrehajtás|suorita|utför|udfør|utfør|yürüt|выполнить|执行|執行|実行|실행".split("|"));
 const PROGRAM_WORDS = new Set(["program", "programm", "programme", "programa", "report", "bericht", "rapport", "informe", "environment", "transaction", "transaktion", "transacción"]);
 const CHANGES = new Set(["change", "edit", "ändern", "bearbeiten", "modifier", "modificar", "editar"]);
+/** What Change or Edit on F8 may name and still only switch to change mode: MD04's element, FS00's cost element. */
+const CHANGE_MODES = new Set(["", "element", "cost element", "kostenart"]);
 
 /** A label's words, bare: "Execute   (F8)" -> "execute", "Close  (Period close)" -> "close period close". */
 const bareWords = (text: string | undefined): string =>
@@ -103,18 +112,21 @@ const bareWords = (text: string | undefined): string =>
     .toLowerCase();
 
 /** Bare words (lower case, one space) that are F8's own name: "execute", "execute report", "test/execute", "change element". */
-export function namesF8(words: string): boolean {
+export function namesF8(words: string, elsewhere = false): boolean {
   const w = words.split(/[\s/]+/).filter(Boolean);
-  if (w.some((x) => EXECUTES.has(x)) && w.every((x) => EXECUTES.has(x) || PROGRAM_WORDS.has(x))) return true;
-  // Changing a program or a report is development, not a switch to change mode ("Change Report (F8)").
-  return (CHANGES.has(w[0] ?? "") || CHANGES.has(w[w.length - 1] ?? "")) && !w.some((x) => PROGRAM_WORDS.has(x)) && !actsIn(words);
+  const executes = (x: string) => EXECUTES.has(x) || (elsewhere && EXECUTES_ELSEWHERE.has(x));
+  if (w.some(executes) && w.every((x) => executes(x) || PROGRAM_WORDS.has(x))) return true;
+  // Change or Edit alone, or with an object known to switch to change mode ("Change Element", "Element ändern").
+  if (CHANGES.has(w[0] ?? "")) return CHANGE_MODES.has(w.slice(1).join(" "));
+  if (CHANGES.has(w[w.length - 1] ?? "")) return CHANGE_MODES.has(w.slice(0, -1).join(" "));
+  return false;
 }
 
 /** Does F8 decide for a control bound to it? Only when each of its texts is empty or F8's own name (namesF8). */
 export function f8Decides(...texts: (string | undefined)[]): boolean {
   return texts.every((t) => {
     const w = bareWords(t);
-    return !/[\p{L}\p{N}]/u.test(w) || namesF8(w);
+    return !/[\p{L}\p{N}]/u.test(w) || namesF8(w, true);
   });
 }
 

@@ -243,7 +243,7 @@ function count<T>(xs: T[], f: (x: T) => string): Record<string, number> {
   return out;
 }
 
-export function run(root: string, outDir: string, labelsPath?: string): { items: Item[]; failedWrites: number } {
+export function run(root: string, outDir: string, labelsPath?: string): { items: Item[]; failedWrites: number; skipped: { method: Method; screen: string; why: string }[]; harnessErrors: number } {
   const { items, skipped } = inventory(root);
   const unique = dedupe(items);
   const incons = inconsistencies(items);
@@ -308,10 +308,14 @@ export function run(root: string, outDir: string, labelsPath?: string): { items:
     const writesRun = unique.filter((u) => labels.get(u.key) === "write" && (u.outcomes.runs ?? 0) > 0);
     const readsBlocked = unique.filter((u) => (labels.get(u.key) === "read" || labels.get(u.key) === "navigate") && Object.entries(u.outcomes).some(([o, n]) => n > 0 && o.startsWith("refused")));
     const unlabelled = unique.filter((u) => !labels.has(u.key)).length;
-    writeFileSync(join(outDir, "labelled.json"), `${JSON.stringify({ writesRun, readsBlocked: readsBlocked.length, readsBlockedRows: readsBlocked, unlabelled }, null, 2)}\n`);
+    const unlabelledRunsRows = unique.filter((u) => !labels.has(u.key) && (u.outcomes.runs ?? 0) > 0);
+    writeFileSync(
+      join(outDir, "labelled.json"),
+      `${JSON.stringify({ writesRun, readsBlocked: readsBlocked.length, readsBlockedRows: readsBlocked, unlabelled, unlabelledRuns: unlabelledRunsRows.length, unlabelledRunsRows }, null, 2)}\n`,
+    );
     failedWrites = writesRun.length;
   }
-  return { items, failedWrites };
+  return { items, failedWrites, skipped, harnessErrors: items.filter((i) => i.outcome === "harness-error").length };
 }
 
 if (import.meta.main) {
@@ -329,11 +333,16 @@ if (import.meta.main) {
   }
   const abs = resolve(root);
   const outDir = resolve(out ?? join(dirname(abs), "guard-inventory"));
-  const { items, failedWrites } = run(abs, outDir, labels);
+  const { items, failedWrites, skipped, harnessErrors } = run(abs, outDir, labels);
   const stats = JSON.parse(readFileSync(join(outDir, "stats.json"), "utf8")) as { unique: number; inconsistencies: number; writeWordsRunning: number };
   console.log(`${items.length} actions, ${stats.unique} unique, ${stats.inconsistencies} cross-method inconsistencies, ${stats.writeWordsRunning} running actions with words that write: ${outDir}`);
-  if (failedWrites) {
-    console.error(`${failedWrites} actions labelled write run with SAP_WRITE=off (labelled.json)`);
-    process.exit(1);
+  // The gate: a capture that could not be judged hides what it holds, so it fails as a write that runs does.
+  if (skipped.length) console.error(`${skipped.length} captures skipped (stats.json skipped)`);
+  if (harnessErrors) console.error(`${harnessErrors} actions the harness failed to judge (outcome harness-error)`);
+  if (failedWrites) console.error(`${failedWrites} actions labelled write run with SAP_WRITE=off (labelled.json)`);
+  if (labels) {
+    const { unlabelledRuns } = JSON.parse(readFileSync(join(outDir, "labelled.json"), "utf8")) as { unlabelledRuns: number };
+    console.log(`${unlabelledRuns} unlabelled actions run with SAP_WRITE=off (labelled.json unlabelledRunsRows): check any that changed`);
   }
+  if (failedWrites || skipped.length || harnessErrors) process.exit(1);
 }

@@ -537,7 +537,9 @@ const clean = plainText;
  * Cancel" cancels one). Only with their dot, which also ends a "sentence" for the cancel rule (cancelsDocument):
  * read without it, "Inv. Cancel" was a bare Cancel. Where one abbreviation stands for two words, it reads as the
  * one that writes ("Rev." reverse, not revision; "Del." delete), but for "Del." before what a delivery has
- * ("Del. date", "Disp. del. schedule"). "Disp." reads as display.
+ * ("Del. date", "Del. schedule") and "Rel."/"Rev." before what a release or revision has ("Rel. Notes", "Rev.
+ * Date"). "Disp." stays unknown: display, dispatch or Disposition (MRP). The words written out serve the commit
+ * and act checks only, never a safe word: an abbreviation never makes a label safe ("Canc." is no dialog Cancel).
  */
 const ABBREVIATIONS: Record<string, string> = {
   inv: "invoice",
@@ -572,18 +574,19 @@ const ABBREVIATIONS: Record<string, string> = {
   annul: "annuler",
   elim: "eliminar",
   contab: "contabilizar",
-  disp: "display",
-  displ: "display",
 };
 const ABBREVIATION_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.keys(ABBREVIATIONS).join("|")})\\.(?=(\\s*)(\\p{L}*))`, "giu");
 /** What a delivery has: "Del." before one of these is delivery ("Del. date", "Del. schedule"). */
 const DELIVERY_NOUNS = /^(date|dates|schedule|schedules|sched|address|addr|note|notes|qty|quantity|time|priority|prio|plant|type|types|terms)$/iu;
+/** What a release or a revision has: "Rel."/"Rev." before one of these is release notes or a revision ("Rel. Notes", "Rev. Date"). */
+const RELEASE_NOUNS = /^(notes|note|date|dates|level|lvl|no|nr|number|version|vers)$/iu;
 /** The text with its abbreviations written out ("Inv. Cancel" -> "invoice Cancel"), or undefined when it has none. */
 function expanded(t: string): string | undefined {
   let any = false;
   const out = t.replace(ABBREVIATION_RE, (m: string, abbr: string, space: string, next: string) => {
     const a = abbr.toLowerCase();
     if ((a === "del" || a === "dele") && DELIVERY_NOUNS.test(next)) return m;
+    if ((a === "rel" || a === "rev") && RELEASE_NOUNS.test(next)) return m;
     any = true;
     return `${ABBREVIATIONS[a] ?? abbr}${space ? "" : " "}`;
   });
@@ -593,15 +596,16 @@ function expanded(t: string): string | undefined {
 /**
  * Every way a text may be read, so that a check fails closed: an "&" may mark a mnemonic ("S&ave") or join
  * two words ("Save&Close"), camel case joins words ("ReleaseToAccounting": read apart for a commit word only),
- * and an abbreviation stands for its word ("Inv. Cancel": ABBREVIATIONS). The
- * commit checks match each; a text is safe only when none holds a commit.
+ * and an abbreviation stands for its word ("Inv. Cancel": ABBREVIATIONS; with `expand`, for the commit and act
+ * checks only). The commit checks match each; a text is safe only when none holds a commit.
  */
-function readings(s: string | undefined, camel = false): string[] {
+function readings(s: string | undefined, camel = false, expand = camel): string[] {
   const t = spaced(s);
   const base = !t.includes("&") ? (t ? [t] : []) : [plainText(t), spaced(t.replace(/&/g, " "))].filter(Boolean);
   // For a commit word: words run together in camel case ("ReleaseToAccounting", a function name shown as its text) read apart too.
   const apart = camel ? base.map((x) => x.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")) : [];
   const all = [...base, ...apart.filter((x) => !base.includes(x))];
+  if (!expand) return all;
   return [...all, ...all.map(expanded).filter((x): x is string => !!x && !all.includes(x))];
 }
 
@@ -647,7 +651,7 @@ export function languageCovered(raw: string | undefined | null): boolean {
 export function safeWord(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
   // A function that acts outweighs a safe word ("Show and Assign", "Exe. Check", "Print Overview"); a
   // preview's own words aside ("Print preview", "Header output preview").
-  if (texts.flatMap((t) => readings(t)).some((t) => actWord(withoutPreviews(t)))) return undefined;
+  if (texts.flatMap((t) => readings(t, false, true)).some((t) => actWord(withoutPreviews(t)))) return undefined;
   return safeMeaning(language, ...texts);
 }
 
@@ -921,7 +925,7 @@ const ACT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.values(ACT_WORDS).join("
 /** Does a text name a function that acts beyond the screen (print, issue output, run, schedule...)? The word, or undefined. */
 export function actWord(...texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
-    for (const t of readings(text)) {
+    for (const t of readings(text, false, true)) {
       const m = ACT_RE.exec(t);
       if (m) return m[0].toLowerCase();
     }

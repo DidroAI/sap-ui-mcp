@@ -186,7 +186,8 @@ has no Save, the transaction's own buttons and menu entries count as
 navigate (item conditions, schedule lines, a list of orders). SAP offers no
 way to save there. Still commits: anything named with a commit word, functions
 that act beyond the screen (print, issue output, start, execute...),
-"Close" with a word that is not a part of the screen ("Close Order"), the
+"Close" with a word that is not a part of the screen ("Close Order"), a
+submenu named for a write (Delete, Issue Output, Background, Generate), the
 System and Help menus, and the toolbar buttons of grids and trees.
 
 ### HTML viewers (Web GUI)
@@ -201,7 +202,9 @@ id. The refusal names the toolbar button to press instead.
 ### Execute (F8)
 
 Execute counts as navigate on purpose. It runs reports and lists (VA05,
-ME2N...), which read. In Web GUI, Execute on a selection screen is a commit
+ME2N...), which read. F8 counts as Execute only where its button says
+Execute (or nothing, or Execute and the report it runs); other words decide
+by themselves ("Settle (F8)" is a write). In Web GUI, Execute on a selection screen is a commit
 when the screen shows that the report updates: a "Test Run" box that is not
 ticked (tick it, and the report runs without writing), an "Update Run"
 choice that is selected, or a title that names what the report does and not

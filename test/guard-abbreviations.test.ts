@@ -65,9 +65,28 @@ describe("abbreviations stand for their words", () => {
       ["Inv.Cancel", "cancel a document"],
     ])
       expect([t, commitWord(t)]).toEqual([t, means]);
-    // "Del." before what a delivery has is delivery; "Disp." is display.
+    // "Del." before what a delivery has is delivery; "Rel."/"Rev." before what a release or revision has.
     expect(commitWord("Del. date")).toBeUndefined();
-    expect(safeWord("EN", "Disp. del. schedule")).toBe("display");
+    expect(commitWord("Rel. Notes")).toBeUndefined();
+    expect(commitWord("Rev. Date")).toBeUndefined();
+  });
+  test("an abbreviation never makes a label safe: \"Canc.\", \"Disp.\" stay unknown", () => {
+    for (const [lang, t] of [
+      ["EN", "Canc."],
+      ["EN", "Cncl."],
+      ["EN", "Disp."],
+      ["EN", "Displ."],
+      ["EN", "Disp. Settle Order"],
+      ["EN", "Disp. Shipment"],
+      ["EN", "Disp. Goods"],
+      ["EN", "Disp. del. schedule"],
+      ["DE", "Disp.-Lauf"],
+      ["DE", "Disp. Einzelplanung"],
+      ["DE", "Disp. Gesamtplanung"],
+    ])
+      expect([t, safeWord(lang, t)]).toEqual([t, undefined]);
+    for (const text of ["Canc.", "Disp.", "Disp. Goods", "Disp. Shipment"])
+      for (const [surface, r] of ratings(text)) if (surface !== "fiori") expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, false]);
   });
   test("an abbreviated write is a write on every surface: refused under off", () => {
     for (const text of ["Inv. Cancel", "Canc. Invoice", "Rev. Document", "Del. Item", "Rel. Order", "Appr.", "Pst. Doc.", "Storn.", "Lösch."])

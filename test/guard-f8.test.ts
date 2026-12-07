@@ -57,6 +57,7 @@ function ratings(text: string, tip: string): [string, Action, Assessment][] {
     ["diag key", F8, assessDiag(d, F8)],
     ["diag press", dpress, assessDiag(d, dpress, resolveTarget(d, dpress))],
     ["web key", F8, webAssess(F8, WEB(tip || `${text}   (F8)`), [], { language: "EN" })],
+    ["web press", press, webAssess(press, WEB(tip || `${text}   (F8)`), [], { language: "EN" })],
   ];
 }
 
@@ -104,6 +105,20 @@ describe("F8 decides only where the words say no more than Execute", () => {
       ["Change Status", "Change Status   (F8)"],
     ] as [string, string][])
       for (const [surface, action, r] of ratings(text, tip)) expect([text, surface, decide(off, action, r).run]).toEqual([text, surface, false]);
+  });
+  test("Change or Edit with any other object is not F8's name: a write, refused under off (Web GUI too)", () => {
+    for (const text of ["Change Prices", "Change Price", "Change Password", "Change Approver", "Price Change", "Edit Conditions", "Change User", "Edit Approval"])
+      for (const [surface, action, r] of ratings(text, `${text}   (F8)`)) {
+        expect([text, surface, r.risk]).toEqual([text, surface, "commit"]);
+        expect([text, surface, decide(off, action, r).run]).toEqual([text, surface, false]);
+      }
+  });
+  test("Execute in other logon languages SAP ships still runs; F8 words in none of the tables are a write", () => {
+    for (const tip of ["Esegui   (F8)", "Uitvoeren   (F8)", "実行   (F8)"])
+      for (const [surface, action, r] of ratings("", tip)) if (!surface.startsWith("web")) expect([tip, surface, decide(off, action, r).run]).toEqual([tip, surface, true]);
+    for (const [surface, action, r] of ratings("", "Izvrši   (F8)")) if (!surface.startsWith("web")) expect([surface, decide(off, action, r).run]).toEqual([surface, false]);
+    // Web GUI judges a language it does not cover by Back, Exit and Cancel only, as on main: "実行" stays a write there.
+    expect(webAssess(F8, WEB("実行   (F8)"), [], { language: "JA" }).risk).toBe("commit");
   });
   test("the system toolbar's keys still decide by the key (Back with no words)", () => {
     const s = com();
