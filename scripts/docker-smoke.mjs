@@ -162,7 +162,7 @@ if (process.platform === "linux") {
     }
     check("the made-up Web GUI page is a session", sessions.text.includes("webgui") && sessions.text.includes("VA03"), sessions.text);
     const look = await b.call("sap_look");
-    check("sap_look reads it", look.text.includes("btn[11]  button  Save") && look.text.includes("4711"), look.text);
+    check("sap_look reads it", look.text.includes("Save {btn[11]}") && look.text.includes("4711"), look.text);
     const save = await b.call("sap_act", { actions: [{ do: "press", id: "wnd[0]/tbar[0]/btn[11]" }] });
     await sleep(1000);
     check("Save is refused under SAP_WRITE=off, and never reaches the page", /refused/i.test(save.text) && clicks === 0, `${save.text}\nclicks: ${clicks}`);

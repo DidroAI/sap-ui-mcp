@@ -848,8 +848,9 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
     // A tab strip: one line, the open tab marked.
     if (kind === "tab" && /^tabs/.test(lastSegment(parent))) {
       const [name = "", ...notes] = text.split("  ");
-      const selected = /\s*\(selected\)$/.test(name);
-      add(i, `${window}|${parent}`, `${handleOf(parent)}  tabs  `, `${name.replace(/\s*\(selected\)$/, "")} {${short(id)}}${selected ? " (selected)" : ""}${notes.length ? ` ${notes.join(" ")}` : ""}`);
+      const selected = name.endsWith("(selected)");
+      const shown = selected ? name.slice(0, -"(selected)".length).trimEnd() : name;
+      add(i, `${window}|${parent}`, `${handleOf(parent)}  tabs  `, `${shown} {${short(id)}}${selected ? " (selected)" : ""}${notes.length ? ` ${notes.join(" ")}` : ""}`);
       return;
     }
     // An empty read-only text field that only describes another (the name next to a key, with no label of its

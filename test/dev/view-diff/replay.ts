@@ -12,7 +12,7 @@
  * sheet, so what depends on layout (rows on screen, label next to a field)
  * can differ from the live page: diff.ts reports which views are replays.
  *
- *   bun test/dev/view-diff/replay.ts <captureDir> <outDir> [--only <regex>] [--methods sapgui,diag,webgui]
+ *   bun test/dev/view-diff/replay.ts <captureDir> <outDir> [--only <word|word>] [--methods sapgui,diag,webgui]
  *
  * Writes <outDir>/<method>/<screen>.{full,compact}.txt. Keep <outDir> outside the repository.
  * verdicts.ts reuses the readers below (sapguiViews, diagViews, webguiReplayer).
@@ -25,6 +25,7 @@ import type { DiagScreen } from "../../../src/diag/screen.js";
 import { forAgent, fullView, listsOnly, shownTexts } from "../../../src/sapgui/format.js";
 import { sapguiIdentity } from "../../../src/sapgui/index.js";
 import type { Screen } from "../../../src/sapgui/facts.js";
+import { onlyFilter } from "../fidelity/corpus.js";
 
 export interface Views {
   full: string;
@@ -84,14 +85,14 @@ if (import.meta.main) {
   const methods = (flag("--methods") ?? "sapgui,diag,webgui").split(",");
   const [capture = "", out = ""] = args;
   if (!capture || !out) {
-    console.error("usage: bun test/dev/view-diff/replay.ts <captureDir> <outDir> [--only <regex>] [--methods sapgui,diag,webgui]");
+    console.error("usage: bun test/dev/view-diff/replay.ts <captureDir> <outDir> [--only <word|word>] [--methods sapgui,diag,webgui]");
     process.exit(2);
   }
 
   const screens = (method: string) =>
     existsSync(join(capture, method))
       ? readdirSync(join(capture, method))
-          .filter((s) => !only || new RegExp(only).test(s))
+          .filter((s) => !only || onlyFilter(only).test(s))
           .sort()
       : [];
 

@@ -12,8 +12,8 @@
  *   included): what it resolves to (W: menuSid/resolveIn and findControl on the full view; S: resolveStrict;
  *   D: tableCell + resolveTarget), and the verdict of pressing it.
  *
- *   bun test/dev/view-diff/verdicts.ts <captureDir> --out <verdicts.json> [--views <dir>] [--only <regex>]
- *   bun test/dev/view-diff/verdicts.ts <captureDir> --compare <baseline verdicts.json> [--out <verdicts.json>] [--only <regex>]
+ *   bun test/dev/view-diff/verdicts.ts <captureDir> --out <verdicts.json> [--views <dir>] [--only <word|word>]
+ *   bun test/dev/view-diff/verdicts.ts <captureDir> --compare <baseline verdicts.json> [--out <verdicts.json>] [--only <word|word>]
  *
  * SAP_TEST_CHROME must name a Chrome or Chromium (the W replay). --compare prints every verdict or resolved
  * target that changed, appeared or went away against the baseline, and exits 1 if there is any. --views also
@@ -26,6 +26,7 @@ import type { Action } from "../../../src/core/types.js";
 import type { DiagScreen } from "../../../src/diag/index.js";
 import type { Screen } from "../../../src/sapgui/facts.js";
 import { listsOnly } from "../../../src/sapgui/format.js";
+import { onlyFilter } from "../fidelity/corpus.js";
 import { resolveStrict } from "../../../src/sapgui/resolve.js";
 import { idsOf, resolveTarget, type Target, tableCell } from "../../../src/sapgui-diag/index.js";
 import { namedControl } from "../../../src/sapgui-diag/plan.js";
@@ -235,7 +236,7 @@ function diagRecord(screen: string, s: DiagScreen, views: Views, keys: number[],
   return { verdicts: itemMap(items), ids };
 }
 
-export async function record(captures: string, only?: RegExp, viewsOut?: string): Promise<VerdictFile> {
+export async function record(captures: string, only?: { test: (s: string) => boolean }, viewsOut?: string): Promise<VerdictFile> {
   const exe = process.env.SAP_TEST_CHROME;
   if (!exe) throw new Error("SAP_TEST_CHROME must name a Chrome or Chromium: the Web GUI views are replayed in it");
   const list = (m: string) => (existsSync(join(captures, m)) ? readdirSync(join(captures, m)).filter((d) => !d.startsWith("s4-") && existsSync(join(captures, m, d, "raw.json"))) : []);
@@ -322,10 +323,10 @@ if (import.meta.main) {
   const only = opt("--only");
   const [captures] = args;
   if (!captures || (!outPath && !basePath)) {
-    console.error("usage: bun test/dev/view-diff/verdicts.ts <captureDir> (--out <verdicts.json> | --compare <baseline.json> [--out <file>]) [--views <dir>] [--only <regex>]");
+    console.error("usage: bun test/dev/view-diff/verdicts.ts <captureDir> (--out <verdicts.json> | --compare <baseline.json> [--out <file>]) [--views <dir>] [--only <word|word>]");
     process.exit(2);
   }
-  const now = await record(captures, only ? new RegExp(only) : undefined, views);
+  const now = await record(captures, only ? onlyFilter(only) : undefined, views);
   const count = (f: VerdictFile, part: "verdicts" | "ids" | "controls") => Object.values(f.screens).reduce((n, r) => n + Object.values(r).reduce((k, m) => k + Object.keys(m?.[part] ?? {}).length, 0), 0);
   const summary = `${now.meta.screens} screens: ${count(now, "verdicts")} verdicts, ${count(now, "ids")} ids, ${count(now, "controls")} W controls`;
   if (outPath) {
@@ -337,7 +338,7 @@ if (import.meta.main) {
     process.exit(0);
   }
   const base = JSON.parse(readFileSync(basePath, "utf8")) as VerdictFile;
-  if (only) base.screens = Object.fromEntries(Object.entries(base.screens).filter(([x]) => new RegExp(only).test(x)));
+  if (only) base.screens = Object.fromEntries(Object.entries(base.screens).filter(([x]) => onlyFilter(only).test(x)));
   const diffs = compare(base, now);
   for (const d of diffs) console.log(`${d.path}\n    was: ${d.was ?? "(absent)"}\n    now: ${d.now ?? "(absent)"}`);
   console.log(`${summary}; ${diffs.length} changed against ${basePath}`);
