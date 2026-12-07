@@ -33,8 +33,32 @@ change the tools or the view format.
   Tabs of Edge and other Chromium browsers are classified the same way.
 - `doctor`: the browser block is headed `Browser: Web GUI, Fiori, Web Dynpro`
   and names the Web Dynpro tabs it finds.
+- Fiori: `focus` puts the focus on a control's input, a read. `open` with an
+  app's title, or with an intent the launchpad cannot open, opens nothing and
+  names the apps of that title or with those words, each with its `open`. A
+  `set` on a filter that is not in the filter bar adds it to the bar first;
+  date ranges are set as one value. A grid table (`sap.ui.table`) reads rows
+  by range, up to 120 per read: rows off screen are scrolled to and read, and
+  the table goes back; those rows carry no id (scroll to one, then act on it
+  with `{"id":<table>,"row":n}`). An analytical table's total row is said as
+  such and not counted; a plain table's row fixed at the bottom is a row.
+  The full view of a Fiori page past the view budget is cut at a line, with a
+  `NOTE` that names the control the cut falls in and the ids after it, each
+  read whole with `sap_look` `id`.
 
 ### Changed
+
+- `SAP_WRITE=off` on Fiori: a button whose text is Scan (or Barcode) and whose
+  press handlers are all named for scanning only (`onScan`,
+  `onClickScanningButton`) opens the barcode scanner and runs. A handler with
+  any other word (`onScanReceive`, `onScanGoodsReceipt`), with no name, or a
+  Scan button in a dialog is still a write.
+- The diff header counts the lines of the new view and the gone ones apart:
+  `CHANGED 15 of 18 lines (30 gone)`. A Fiori page where more than half the
+  lines changed comes whole. A whole Fiori view after one with the same
+  launchpad shell bar says `SHELL as before`.
+- Fiori waits for a change typed into a draft that the app has not sent yet
+  before it reads; changes the app holds until Save are waited for once.
 
 - `SAP_WRITE=off`: the button that switches a screen between display and
   change mode ("Switch Between Display and Change" in BP, "Display/Change",

@@ -202,7 +202,7 @@ describe("ui5Look: FILTERS, the values a list report's filter bar holds", () => 
     const sup = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SFBMultiInput", id: "listReportFilter-filterItemControl_BASIC-Supplier", isA: ["sap.m.MultiInput", "sap.m.InputBase"], parent: bar, props: { value: "" }, methods: { getTokens: () => [], getValue: () => "" } });
     installPage([bar, po, sup], { title: "Manage Purchase Orders", hash: "#PurchaseOrder-manage&/" });
     const lines = ui5Look({ compact: true }).split("\n");
-    expect(lines[1]).toBe('FILTERS Purchase Order "=4500000509"  (set in the filter bar, maybe from before: they apply with Go)');
+    expect(lines[1]).toBe('FILTERS Purchase Order "=4500000509"  (set in the filter bar, maybe from before: they apply with Go; set "" clears one)');
   });
 });
 

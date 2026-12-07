@@ -285,10 +285,10 @@ describe("F7: answers on one page are its changes; a popup comes without the pag
     const views = new Views();
     views.present("s", live("019"), true);
     const answer = views.present("s", live("020"));
-    expect(answer).toStartWith('CHANGED 45 of 65 lines on "4500000001 (Standard PO) - Purchase Order" (same screen');
+    expect(answer).toStartWith('CHANGED 20 of 65 lines (25 gone) on "4500000001 (Standard PO) - Purchase Order" (same screen');
     expect(answer).toContain('~ IconTabFilter #ItemsFacet::Section-anchor "Items" (selected)');
     expect(answer).toMatch(/^- \d+ lines left the view \(scrolled away or closed\): #/m);
-    expect(answer.length).toBeLessThan(live("020").length * 0.4);
+    expect(answer.length).toBeLessThan(live("020").length * 0.41);
   });
   test("another page is the whole view", () => {
     const views = new Views();

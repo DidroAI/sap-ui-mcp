@@ -37,6 +37,7 @@
  * Cancel delete a draft or leave it: they stay allowed.
  */
 import { decodeRounds } from "../core/guard.js";
+import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
 import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
@@ -399,6 +400,22 @@ const safeDialog = (f: ControlFacts, ctx: RuleContext) => {
   if (!d || d.buttons?.length !== 1) return false;
   return TELLS_ICON.test(d.icon ?? "") || (d.type === "sap.m.MessageBox" && !d.icon);
 };
+/** A barcode scanner button's text. */
+const SCAN_TEXT = /^(scan|scan barcode|barcode|scannen|barcode scannen)$/i;
+/** The only words a scan handler's name may hold: a word it lacks ("onScanReceive", "onScanGoodsReceipt") may post. */
+const SCAN_HANDLER_WORD = /^(on|handle|scan|scanning|scanner|barcode|qr|code|button|btn|press|pressed|click|clicked|open|dialog)$/;
+/** Press handlers, all named, each for scanning and nothing else ("onClickScanningButton", "onScan"): an allow-list. */
+const scanOnly = (f: ControlFacts) => {
+  const hs = (f.handlers ?? []).filter((h) => h !== "");
+  return (
+    hs.length > 0 &&
+    hs.every((h) => {
+      const words = handlerWords(h);
+      return h !== ANONYMOUS && words.some((w) => /^scan(ning|ner)?$/.test(w)) && words.every((w) => SCAN_HANDLER_WORD.test(w)) && !namedWrites(h);
+    })
+  );
+};
+
 /** What a refusal of a dialog's button tells the agent to do instead. */
 const DIALOG_HINT = "if you only want it gone, press its Cancel or Close, or key Escape";
 
@@ -474,6 +491,10 @@ export const RULES: Rule[] = [
       BUTTON_LIKE.test(f.type) && !/Link$/.test(f.type) && !!f.dialog && DIALOG_LIKE.test(f.dialog.type) && (!f.dialog.buttons || f.dialog.buttons.includes(f.text) || STRONG_TYPE.test(f.buttonType ?? "")) && !declines(f, ctx) && !safeDialog(f, ctx),
   },
   { name: "button of a filter bar or value help", risk: "read", when: (f) => isButton(f) && (!!f.inFilterBar || !!f.inValueHelp) },
+  // "Scan" beside a field opens the barcode scanner, which scans into the field; the driver closes it when it runs no
+  // app code. Only with press handlers all named for scanning and for nothing that writes (bench 2026-12-07, INV-01:
+  // set's Tab put the focus on it, and Enter was refused in every run).
+  { name: "opens the barcode scanner", risk: "navigate", when: (f) => isButton(f) && !f.dialog && SCAN_TEXT.test(f.text.trim()) && scanOnly(f) },
   { name: "text says it does not write", risk: "navigate", when: (f, ctx) => (isButton(f) || isPressable(f)) && safeText(f, ctx) },
   { name: "emphasized button of a footer toolbar", risk: "commit", when: (f) => isButton(f) && !!f.inFooter && STRONG_TYPE.test(f.buttonType ?? "") },
   { name: "emphasized button of a dialog", risk: "commit", when: (f) => isButton(f) && !!f.dialog && DIALOG_LIKE.test(f.dialog.type) && STRONG_TYPE.test(f.buttonType ?? "") },
@@ -688,7 +709,7 @@ function fieldRuns(f: ControlFacts, enter: boolean): string | undefined {
  * control. A whole line pasted from sap_look ("navpopover.SmartLink #__link0-__clone1") is named with the
  * id it holds; a text with spaces is told apart from an id.
  */
-export function noControl(id: string): ActionError {
+export function noControl(id: string, close: string[] = []): ActionError {
   const want = id.trim();
   const pasted = /^[\w.$:-]+\s+#(\S+)$/.exec(want)?.[1];
   const hint = pasted
@@ -696,7 +717,54 @@ export function noControl(id: string): ActionError {
     : /\s/.test(want)
       ? " An id has no spaces: it is the text after # on the control's line, not the text the control shows."
       : "";
-  return new ActionError(`No control "${want}" on this screen.${hint} Take the id from sap_look (the text after # in the compact view); the screen may have changed.`);
+  return new ActionError(`No control "${want}" on this screen${closestText(close)}.${hint} Take the id from sap_look (the text after # in the compact view); the screen may have changed.`);
+}
+
+/** The ids of a compact Fiori view (the text after #), each with its control's type when the line names one. */
+export function viewHandles(view: string): { id: string; type: string }[] {
+  const out: { id: string; type: string }[] = [];
+  for (const line of view.split("\n")) {
+    if (/^(PAGE|FIORI|FILTERS|DRAFT|SCROLL) /.test(line)) continue;
+    for (const m of line.matchAll(/(?:^|\s)(?:([\w.]+) )?#([^\s"]+)/g)) {
+      const id = (m[2] ?? "").replace(/[:;,)]+$/, "");
+      if (id) out.push({ id, type: m[1] && !/^\d+$/.test(m[1]) ? m[1] : "" });
+    }
+  }
+  return out;
+}
+
+/**
+ * The `n` ids of a Fiori view closest to `want`, for the refusal of an id that names nothing: first those that end
+ * with it at a "-", ":" or "." ("__clone19" for ":ColumnListItem-__clone19"), then those that hold it, then those it
+ * holds ("responsiveTable" for "responsiveTable-0"), then by edits of the last part; rows and shorter ids first. With the
+ * control's type: ":ColumnListItem-__clone19 (ColumnListItem)".
+ */
+export function closestFioriIds(handles: { id: string; type: string }[], want: string, n = 4): string[] {
+  const w = want.trim().replace(/^#/, "").replace(/^:+/, "").toLowerCase();
+  if (!w) return [];
+  // A row before the controls in it: a "__cloneN" names a row and each of its cells.
+  const rowFirst = (h: { type: string }) => (/(ListItem|Row)$/.test(h.type) ? 0 : 1);
+  const lastPart = (x: string) => x.slice(Math.max(x.lastIndexOf("-"), x.lastIndexOf(":"), x.lastIndexOf(".")) + 1);
+  const seen = new Set<string>();
+  return handles
+    .filter((h) => !seen.has(h.id) && !!seen.add(h.id))
+    .map((h) => {
+      const id = h.id.toLowerCase().replace(/^:+/, "");
+      const at = id.length - w.length - 1;
+      const a = lastPart(id);
+      const b = lastPart(w);
+      const edits = Math.min(distance(id, w) / Math.max(id.length, w.length, 1), 0.05 + distance(a, b) / Math.max(a.length, b.length, 1));
+      let d = edits;
+      if (id === w) d = 0;
+      else if (id.endsWith(w) && at >= 0 && /[-:.~]/.test(id.charAt(at))) d = Math.min(d, 0.02);
+      else if (w.length >= 3 && id.includes(w)) d = Math.min(d, 0.1);
+      else if (id.length >= 4 && w.includes(id)) d = Math.min(d, 0.2);
+      return { h, d };
+    })
+    .filter((x) => x.d <= 0.5)
+    .sort((a, b) => a.d - b.d || rowFirst(a.h) - rowFirst(b.h) || a.h.id.length - b.h.id.length)
+    .slice(0, n)
+    .map((x) => `${x.h.id}${x.h.type ? ` (${x.h.type})` : ""}`);
 }
 
 /**

@@ -147,6 +147,15 @@ compact view leaves out.
 - The `NUMBERS` line the server adds to an answer that shows an amount is
   whole the first time in a session, then the notation alone
   (`NUMBERS 1.234,56  (decimal comma)`) while it stays the same.
+- The header counts the changed lines of the new view against its lines;
+  lines that are gone are counted apart: `CHANGED 15 of 18 lines (30 gone)`.
+- On Fiori, a page where more than half the lines changed (a section tab, a
+  scroll) comes whole, and a whole view after one with the same launchpad
+  shell bar says `SHELL as before` in place of that line.
+- A full Fiori view past the view budget is cut at a line and ends with
+  `NOTE the full view has … characters, cut after the first …`: it names the
+  control the cut falls in and the ids after it; `sap_look` with each `id`
+  reads the rest.
 - After a popup closes, the changes are counted from the view the agent got
   before the popup, and the header says so.
 - When the status bar holds an error, a warning or a termination, that is

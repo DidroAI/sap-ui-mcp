@@ -288,6 +288,24 @@ export function ui5Look(opts: Ui5LookOptions): string {
       });
       root = hits.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? hits[0];
     }
+    if (!root) {
+      // A tail of an id cut at "-", ":" or "." ("LineItem-__clone904"), a leading ":" left out, that names one control
+      // (one of those on screen), labels left out (a filter's label has its field's name). The same rule as
+      // ui5Control's and ui5RowOf's.
+      const t = h.replace(/^:+/, "");
+      const tailHits = t.length < 4 ? [] : allControls.filter((x) => {
+        const id = String(x.getId?.() ?? "");
+        return !isA(x, "sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
+      });
+      const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
+      root = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
+    }
+    // An object-page section by its title, as the SECTIONS line names it ("Messages"): the section is read whole.
+    if (!root) {
+      const want = norm(h).replace(/\s*\(selected\)$/, "");
+      const secs = allControls.filter((x) => isA(x, "sap.uxap.ObjectPageSection") && x.getVisible?.() !== false && norm(x.getTitle?.()) === want);
+      root = secs.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? secs[0] ?? null;
+    }
     const rd: Element | null = root?.getDomRef?.() ?? null;
     if (!rd) return "";
     doms = [rd, ...Array.from(rd.querySelectorAll("[data-sap-ui]"))];
@@ -837,30 +855,58 @@ export function ui5Look(opts: Ui5LookOptions): string {
     // The rows the page holds: every loaded item of a list or responsive table; the rows a grid table draws.
     type R = { n: number; c: C };
     let held: R[] = [];
+    /** A grid table's rows fixed at its bottom (an analytical table's total row): they are not rows of the range. */
+    let bottom: R[] = [];
     if (typeof t.getItems === "function") held = (t.getItems() as C[]).filter((x) => !isA(x, "sap.m.GroupHeaderListItem")).map((c, n) => ({ n, c }));
-    else held = (t.getRows() as C[]).filter((r) => !!r.getBindingContext?.()).map((c) => ({ n: Number(c.getIndex?.() ?? 0), c }));
+    else {
+      const drawn = (t.getRows() as C[]).filter((r) => !!r.getBindingContext?.()).map((c) => ({ n: Number(c.getIndex?.() ?? 0), c }));
+      let fixed = 0;
+      try {
+        const mode = t.getRowMode?.();
+        fixed = Number((typeof mode === "object" && mode?.getFixedBottomRowCount?.()) || t.getFixedBottomRowCount?.() || 0);
+      } catch {
+        fixed = 0;
+      }
+      const analytical = isA(t, "sap.ui.table.AnalyticalTable");
+      const isBottom = (r: R, i: number) => {
+        if (i >= drawn.length - fixed) return true;
+        if (r.c.isTotalSummary?.() === true) return true;
+        // Live 2026-12-06 (REP-06): an analytical table's total row is drawn last with the last index, after a gap.
+        const prev = drawn[i - 1];
+        return analytical && i === drawn.length - 1 && i > 0 && total != null && r.n === total - 1 && !!prev && r.n > prev.n + 1;
+      };
+      for (const [i, r] of drawn.entries()) (isBottom(r, i) ? bottom : held).push(r);
+    }
+    /**
+     * The total row of an analytical table is counted in its binding's length. A plain grid table's rows fixed at the
+     * bottom are rows of its data (the last ones): said as such, and counted.
+     */
+    const sums = grid && bottom.some((r) => isA(t, "sap.ui.table.AnalyticalTable") || r.c.isTotalSummary?.() === true);
+    const rowsTotal = total != null && sums ? total - bottom.length : total;
     const from = opts.rows?.from ?? 0;
     const to = opts.rows?.to ?? from + 49;
     const inRange = held.filter((r) => r.n >= from && r.n <= to);
     const first = held[0]?.n ?? 0;
     const last = held.length ? (held[held.length - 1]?.n ?? 0) : -1;
-    if (opts.rows && (to > last || from < first)) {
-      const more = total != null && total > last + 1;
-      if (grid) notes.push(`NOTE rows ${from}-${to}: the table shows rows ${first}-${last}${total != null ? ` of ${total}` : ""}; only the rows on screen can be read. Scroll the table there ({"do":"scroll","id":"${handleOf(t.getId())}","how":"down"}), then read again.`);
+    if (opts.rows && (to > last || from < first) && !(rowsTotal != null && from >= first && last >= Math.min(to, rowsTotal - 1))) {
+      const more = rowsTotal != null && rowsTotal > last + 1;
+      if (grid) notes.push(`NOTE rows ${from}-${to}: the table shows rows ${first}-${last}${rowsTotal != null ? ` of ${rowsTotal}` : ""}; only the rows on screen can be read. Scroll the table there ({"do":"scroll","id":"${handleOf(t.getId())}","to":${Math.min(from, Math.max(0, (rowsTotal ?? from + 1) - 1))}}), then read again.`);
       else
         notes.push(
-          `NOTE rows ${from}-${to}: the page has loaded rows 0-${last}${total != null ? ` of ${total}` : ""}${more ? `; to load more, scroll to the end of the list ({"do":"scroll","id":"${handleOf(t.getId())}","how":"bottom"}) or press its "More" button, then read again` : ""}.`,
+          `NOTE rows ${from}-${to}: the page has loaded rows 0-${last}${rowsTotal != null ? ` of ${rowsTotal}` : ""}${more ? `; to load more, scroll to the end of the list ({"do":"scroll","id":"${handleOf(t.getId())}","how":"bottom"}) or press its "More" button, then read again` : ""}.`,
         );
     }
-    const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${total != null ? `${total} rows, ` : ""}${held.length} loaded${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
+    const count = rowsTotal != null ? `${rowsTotal} rows${sums ? " and a total row" : ""}, ` : "";
+    const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${count}${held.length} ${grid ? "drawn" : "loaded"}${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
     const out = [...notes, head];
-    for (const r of inRange) {
+    const line = (r: R) => {
       const cells = rowCells(r.c);
       const dom: Element | null = r.c.getDomRef?.() ?? null;
-      const txt = cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
-      out.push(`  row ${r.n} #${handleOf(r.c.getId())}: ${txt}`);
-    }
+      return cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
+    };
+    for (const r of inRange) out.push(`  row ${r.n} #${handleOf(r.c.getId())}: ${line(r)}`);
     if (!inRange.length) out.push("  (no row of these is loaded)");
+    for (const r of bottom) out.push(sums ? `  total #${handleOf(r.c.getId())}: ${line(r)}` : `  row ${r.n} (fixed at the bottom) #${handleOf(r.c.getId())}: ${line(r)}`);
     const title = norm(document.title);
     return `PAGE ${title}\n${out.join("\n")}`;
   };
@@ -969,7 +1015,49 @@ export function ui5Look(opts: Ui5LookOptions): string {
         /* a control that cannot answer is left out */
       }
     }
-    if (said.length) filters = `FILTERS ${said.slice(0, 10).join("; ")}  (set in the filter bar, maybe from before: they apply with Go)\n`;
+    if (said.length) filters = `FILTERS ${said.slice(0, 10).join("; ")}  (set in the filter bar, maybe from before: they apply with Go; set "" clears one)\n`;
+  }
+  // The filters of a smart filter bar that are not in the bar, only in "Adapt Filters": how many (the whole view), or
+  // each by label and an id that finds it (the bar read alone). A set on one puts it in the bar (ui5Control).
+  const notInBar = (fb: C, withIds = true): [string, string][] => {
+    const out: [string, string][] = [];
+    try {
+      for (const it of (fb.getAllFilterItems?.(false) ?? []) as C[]) {
+        if (it.getVisibleInFilterBar?.() !== false || it.getVisible?.() === false) continue;
+        const ctl = it.getControl?.();
+        const id = String(ctl?.getId?.() ?? "");
+        if (!id) continue;
+        // The shortest tail cut at "-", ":" or "." that names this control alone (ui5Control's rule), else the id.
+        let handle = id;
+        for (let i = withIds ? id.length - 1 : 0; i > 0; i--) {
+          if (!/[-:.]/.test(id.charAt(i - 1))) continue;
+          const t = id.slice(i);
+          if (t.length < 4 || /^[-:.]/.test(t)) continue;
+          if (allControls.filter((x) => {
+            const o = String(x.getId?.() ?? "");
+            return !isA(x, "sap.m.Label") && (o === t || (o.endsWith(t) && /[-:.]/.test(o.charAt(o.length - t.length - 1))));
+          }).length === 1) {
+            handle = t;
+            break;
+          }
+        }
+        out.push([norm(it.getLabel?.() ?? it.getName?.() ?? ""), handle]);
+      }
+    } catch {
+      /* a bar that cannot say */
+    }
+    return out;
+  };
+  let more = "";
+  if (!opts.id) {
+    for (const fb of allControls) {
+      if (!isA(fb, "sap.ui.comp.filterbar.FilterBar") || !onScreen(fb)) continue;
+      const n = notInBar(fb, false).length;
+      if (n) more += `FILTERS ${n} more in "Adapt Filters", not in the bar: sap_look {"id":"${handleOf(fb.getId())}"} lists them; a set on one puts it in the bar\n`;
+    }
+  } else if (root && isA(root, "sap.ui.comp.filterbar.FilterBar")) {
+    const hidden = notInBar(root);
+    if (hidden.length) lines.push(`NOT IN THE BAR (a set on one puts it there): ${hidden.map(([l, h]) => `${l} #${h}`).join(" | ")}`);
   }
   // The launchpad shows its home page while the address names an app that did not open (its logon expired,
   // live 2026-11-23: "PAGE Home (#PurchaseOrder-manage)"): the page is named as what it is.
@@ -981,7 +1069,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
     home = false;
   }
   const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${hash.slice(0, 120)} was asked for and has not opened` : hash.slice(0, 120);
-  return `PAGE ${title} (${where})\n${draft}${filters}${lines.join("\n")}`;
+  return `PAGE ${title} (${where})\n${draft}${filters}${more}${lines.join("\n")}`;
 }
 
 /** What the risk rule needs to know about a control (see risk.ts). */
@@ -1030,7 +1118,7 @@ export interface ControlFacts {
 export interface ControlRequest {
   /** Id from the view: full id or compact tail, with or without "#". Empty: the focused control. */
   handle: string;
-  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "scroll";
+  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll";
   value?: unknown;
   how?: string;
 }
@@ -1041,13 +1129,15 @@ export interface ControlResult {
    * TWOSTEP: marked, open it and pick the option. FOCUSENTER: marked, focus
    * it and press Enter. Others: why not.
    */
-  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "NOUI5" | "NOTFOUND" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
+  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
   note: string;
   facts?: ControlFacts;
   /** For Enter: the default button of the open dialog. */
   dialogDefault?: ControlFacts;
   /** fill: finish with Enter instead of Tab (search fields). */
   enter?: boolean;
+  /** fill: the text to type in place of the value (a range in a filter, as UI5 takes it: "a...b"). */
+  text?: string;
   /** With facts: the logon language of the page (`sap.ui.getCore().getConfiguration().getLanguage()`), e.g. "en-US". */
   language?: string;
   /** dblclick: the marked element opens what the control opens with one click (a row's navigation arrow): click it once. */
@@ -1385,6 +1475,18 @@ export function ui5Control(a: ControlRequest): ControlResult {
       const vis = hits.filter(shownNow);
       c = (vis.length ? vis : hits)[0];
     }
+    if (!c) {
+      // A tail of an id cut at "-", ":" or "." ("LineItem-__clone904" for "...UI.v1.LineItem-__clone904"), a leading ":"
+      // left out, that names one control (one of those on screen; labels left out): the same rule as ui5Look's and ui5RowOf's, so the
+      // control judged is the control acted on. A tail several controls end with ("__clone19") names none.
+      const t = h.replace(/^:+/, "");
+      const tailHits = t.length < 4 ? [] : all.filter((x) => {
+        const id = String(x.getId?.() ?? "");
+        return !isA(x, "sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
+      });
+      const tailShown = tailHits.filter(shownNow);
+      c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
+    }
     if (!c && (a.op === "facts" || a.op === "select" || a.op === "click")) c = sectionByTitle(h);
   }
   if (a.op === "facts") {
@@ -1419,6 +1521,25 @@ export function ui5Control(a: ControlRequest): ControlResult {
     let target: Element | null = null;
     if (h) {
       if (!c) return { status: "NOTFOUND", note: h };
+      // To a row, by its number (from 0): a grid table shows it first; a list or responsive table brings it into view.
+      if (/^\d+$/.test(how)) {
+        const n = Number(how);
+        let t: C = c;
+        for (let i = 0; i < 3 && t && !t.getItems && !t.getRows; i++) t = t.getTable?.() ?? t._oTable;
+        if (t && typeof t.setFirstVisibleRow === "function") {
+          const total = t.getBinding?.("rows")?.getLength?.();
+          t.setFirstVisibleRow(total != null ? Math.max(0, Math.min(n, total - 1)) : n);
+          const first = Number(t.getFirstVisibleRow?.() ?? n);
+          return { status: "DONE", note: `scrolled ${name(t)} ${t.getId()} to row ${n}: row ${first} is the first shown${total != null ? ` of ${total}` : ""}` };
+        }
+        if (t && typeof t.getItems === "function") {
+          const items: C[] = t.getItems().filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem"));
+          const it = items[n];
+          if (!it) return { status: "NOITEM", note: `${t.getId()} has ${items.length} rows loaded; row ${n} is not among them (scroll to the end of the list, "how":"bottom", to load more)` };
+          it.getDomRef?.()?.scrollIntoView?.({ block: "center" });
+          return { status: "DONE", note: `scrolled to row ${n} of ${t.getId()}` };
+        }
+      }
       const d: Element | null = c.getDomRef?.() ?? null;
       if (!d) return { status: "NODOM", note: `${name(c)} ${c.getId()} is not on screen` };
       if (how === "to" || how === "show") {
@@ -1558,12 +1679,43 @@ export function ui5Control(a: ControlRequest): ControlResult {
         return { status: "DONE", note: `${what}: removed ${tokens.length} value${tokens.length > 1 ? "s" : ""} (${tokens.map((t) => `"${text(t.getText?.())}"`).slice(0, 10).join(", ")})` };
       }
     }
+    // A filter of a smart filter bar that is not in the bar (only in "Adapt Filters"): put in the bar, then typed into
+    // (bench 2026-12-07: about 1 turn a run went to Adapt Filters, and a set on such a filter failed as "hidden").
+    const item = all.find((x) => isA(x, "sap.ui.comp.filterbar.FilterItem") && x.getControl?.() === c);
+    if (item && item.getVisibleInFilterBar?.() === false && typeof item.setVisibleInFilterBar === "function") {
+      item.setVisibleInFilterBar(true);
+      return { status: "SHOWN", note: `${what}: put in the filter bar` };
+    }
+    // A range of dates or numbers in a filter's multi-input ("01/01/2019 - 12/31/2019", "100 to 200"): typed as UI5
+    // takes a range there, "a...b", which becomes one "between" condition. Text stays as it is ("EWM17-CU01", "A - B").
+    const range = typeof a.value === "string" && !a.value.includes("...") && isA(c, "sap.m.MultiInput") && item ? /^\s*(\d[\d.,/:-]*?)\s*(?:\s-\s|\s–\s|\sto\s|\.\.|–)\s*(\d[\d.,/:-]*)\s*$/i.exec(a.value) : null;
+    const typed = range ? `${range[1]}...${range[2]}` : undefined;
+    // A filter that takes values from its value help only (a date of a smart filter bar: its input is read-only): the
+    // value goes through the filter's own check of typed values (its token validator), as a typed one would, and
+    // becomes its token. Live 2026-12-06: "01/01/2019...12/31/2019" became the "between" condition the value help makes.
+    if (item && isA(c, "sap.m.MultiInput") && c.getValueHelpOnly?.() === true && a.value != null && String(a.value).trim()) {
+      const want = typed ?? String(a.value).trim();
+      for (const v of (c._aTokenValidators ?? []) as C[]) {
+        let tok: C;
+        try {
+          tok = typeof v === "function" ? v({ text: want }) : null;
+        } catch {
+          tok = null;
+        }
+        if (!tok?.getText) continue;
+        c.addToken(tok);
+        c.fireTokenUpdate?.({ type: "added", addedTokens: [tok], removedTokens: [] });
+        return { status: "DONE", note: `${what}: added "${text(tok.getText())}"${typed ? " (a range)" : ""}` };
+      }
+      return { status: "NOTFIT", note: `${what} takes values from its value help only, and it did not take "${want}": open it with f4` };
+    }
     let d: Element | null = c.getFocusDomRef?.() ?? null;
     if (!d?.matches?.("input,textarea")) d = (c.getDomRef?.() as Element | null)?.querySelector?.("input:not([type=checkbox]):not([type=radio]),textarea") ?? null;
     if (!d) return { status: "NOTFIT", note: `${what} is not an input field` };
     if ((d as HTMLInputElement).type === "password") return { status: "NOTFIT", note: `${what} is a password field: this server never types a password. Type it yourself.` };
     const r = mark(d, what);
     if (isA(c, "sap.m.SearchField")) r.enter = true;
+    if (typed) r.text = typed;
     return r;
   }
 
@@ -1594,6 +1746,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (cur === want) return { status: "DONE", note: `${what} is already ${want ? "checked" : "unchecked"}` };
     return mark(dom, `${what} -> ${want ? "checked" : "unchecked"}`);
   }
+
+  // The focus on the control (its input), nothing pressed: what a key then lands on.
+  if (a.op === "focus") return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), what);
 
   if (a.op === "f4") {
     const vhi = c.getDomRef?.("vhi") ?? (c.getDomRef?.() as Element | null)?.querySelector?.("[id$='-vhi']");
@@ -1729,7 +1884,33 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     }
     try {
       const comps = sap.ui.require?.("sap/ui/core/Component")?.registry?.all?.() ?? {};
-      for (const c of Object.values(comps) as C[]) for (const m of Object.values(c?.oModels ?? {}) as C[]) if (m?.hasPendingRequests?.()) return "OData request";
+      for (const c of Object.values(comps) as C[])
+        for (const m of Object.values(c?.oModels ?? {}) as C[])
+          if (m?.hasPendingRequests?.()) {
+            unsent.clear();
+            return "OData request";
+          }
+      // A change typed into a draft that the app has not sent yet: Fiori elements sends it (and reads its side effects
+      // back) a moment after the field is left. Read before, a page showed checkboxes flip and flip back that nobody
+      // touched (bench 2026-12-07, MD-02 and MD-05). An app that holds its changes until Save (a deferred group) sends
+      // nothing: the same changes, unsent for PENDING_QUIET_MS, are marked on the model as held and not waited for
+      // again, by this call or a later one, until they change.
+      if (Date.now() - t0 < PENDING_CHANGES_MS)
+        for (const c of Object.values(comps) as C[])
+          for (const m of Object.values(c?.oModels ?? {}) as C[]) {
+            if (!/v2\.ODataModel$/.test(m?.getMetadata?.()?.getName?.() ?? "") || !m.hasPendingChanges?.()) continue;
+            let sig = "pending";
+            try {
+              sig = JSON.stringify(m.getPendingChanges?.() ?? null).slice(0, 4000);
+            } catch {
+              /* "pending" */
+            }
+            if (m.__sapMcpHeldChanges === sig) continue;
+            const seen = unsent.get(m);
+            if (seen?.sig !== sig) unsent.set(m, { sig, since: Date.now() });
+            if (Date.now() - (unsent.get(m)?.since ?? 0) < PENDING_QUIET_MS) return "OData change not sent yet";
+            m.__sapMcpHeldChanges = sig;
+          }
     } catch {
       /* next */
     }
@@ -1750,6 +1931,12 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   };
   /** The controls that show a busy sign now (their ids), for the note. */
   let busyIds = "";
+  /** How long changes the app has not sent are waited for (busyNow), at most. */
+  const PENDING_CHANGES_MS = 3000;
+  /** Changes unsent and the same this long, with no request, are held by the app until Save: not waited for. */
+  const PENDING_QUIET_MS = 1000;
+  /** Each model's unsent changes as last seen, and since when they are the same. */
+  const unsent = new Map<C, { sig: string; since: number }>();
   /** A busy sign that stays the same this long, with nothing else pending, is not waited for: a tile that never loads, a button kept busy. */
   const SAME_BUSY_MS = 5000;
   let sameSince = 0;

@@ -19,13 +19,16 @@ import { screenshotTab, within } from "../browser/tab.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { startGuiTcodes } from "../core/guard.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiTransactionInFrame } from "../webgui/index.js";
+import { ROW_CAP } from "../core/reads.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
-import { assessAction, intentOf, keyOf } from "./risk.js";
+import { assessAction, closestFioriIds, intentOf, keyOf, noControl, viewHandles } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
+/** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
+const GRID_SHORT = /^NOTE rows \d+-\d+: the table shows rows (\d+)-(-?\d+)(?: of (\d+))?;/m;
 export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
 /** Actions only SAP GUI screens have: they go to the Web GUI frame. */
 const WEBGUI_ONLY = new Set(["okcode", "tree", "grid", "toolbar"]);
@@ -43,6 +46,7 @@ const OPS: Record<string, ControlRequest["op"]> = {
   check: "check",
   combo: "combo",
   f4: "f4",
+  focus: "focus",
   scroll: "scroll",
 };
 
@@ -142,6 +146,16 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
     const vis = hits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
     c = (vis.length ? vis : hits)[0];
   }
+  if (!c) {
+    // A tail cut at "-", ":" or ".", a leading ":" left out, that names one control: ui5Control's rule.
+    const t = h.replace(/^:+/, "");
+    const tailHits = t.length < 4 ? [] : all.filter((x) => {
+      const id = String(x.getId?.() ?? "");
+      return !x.isA?.("sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
+    });
+    const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
+    c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
+  }
   if (!c) return null;
   // A smart or an mdc table wraps the table that holds the rows.
   for (let i = 0; i < 3 && c && !c.getItems && !c.getRows; i++) c = c.getTable?.() ?? c._oTable;
@@ -154,12 +168,86 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
   if (typeof c.getRows === "function") {
     const first: number = c.getFirstVisibleRow?.() ?? 0;
     const rows: U[] = c.getRows();
-    const r = rows[a.row - first];
-    if (!r || !r.getBindingContext?.()) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first` };
+    // By the row's own index, as the view numbers it: a row fixed at the bottom (a total row) is drawn after the
+    // others with an index of its own.
+    const byIndex = rows.find((x: U) => !!x.getBindingContext?.() && typeof x.getIndex === "function" && x.getIndex() === a.row);
+    const r = byIndex ?? (rows.some((x: U) => typeof x.getIndex === "function") ? undefined : rows[a.row - first]);
+    if (!r || !r.getBindingContext?.()) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
     return { id: r.getId() };
   }
   return { why: `${h} is not a table or a list` };
 }
+
+/** An app of the launchpad: its title (and subtitle) and the intent that opens it. */
+export interface LaunchpadApp {
+  title: string;
+  subtitle?: string;
+  intent: string;
+}
+
+/**
+ * In the page: whether the launchpad can open `hash` (its Navigation service), and else, or for a `title` that is no
+ * intent, the apps of the user's catalogs whose titles are closest (SearchableContent): the same title first, then
+ * the most words of the title or of the intent ("#CustomerLineItem-manage": customer, line, item, manage). `ok`
+ * undefined: the launchpad did not say. Runs in the browser: it uses nothing from outside itself.
+ */
+export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ ok?: boolean; apps: LaunchpadApp[] }> {
+  // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
+  const c = (window as any).sap?.ushell?.Container;
+  if (!c?.getServiceAsync) return { apps: [] };
+  let ok: boolean | undefined;
+  if (a.hash) {
+    try {
+      const nav = await c.getServiceAsync("Navigation");
+      const r = await nav.isNavigationSupported([{ target: { shellHash: a.hash } }]);
+      ok = typeof r?.[0]?.supported === "boolean" ? r[0].supported : undefined;
+    } catch {
+      ok = undefined;
+    }
+    if (ok !== false) return ok === undefined ? { apps: [] } : { ok, apps: [] };
+  }
+  const norm = (t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const words = (t: string) =>
+    t
+      .replace(/^#/, "")
+      .replace(/\?.*$/, "")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .split(/[^A-Za-z0-9]+/)
+      .map((w) => w.toLowerCase().replace(/s$/, ""))
+      .filter((w) => w.length > 1);
+  const want = a.title ? norm(a.title) : "";
+  const asked = words(a.title ?? a.hash ?? "");
+  // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
+  let list: any[] = [];
+  try {
+    const svc = await c.getServiceAsync("SearchableContent");
+    list = await svc.getApps({ includeAppsWithoutVisualizations: true });
+  } catch {
+    return ok === undefined ? { apps: [] } : { ok, apps: [] };
+  }
+  const scored: { app: LaunchpadApp; score: number }[] = [];
+  const seen = new Set<string>();
+  for (const x of list) {
+    const so = x?.target?.semanticObject;
+    const ac = x?.target?.action;
+    const intent = so && ac ? `#${so}-${ac}` : /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+/.exec(String(x?.targetURL ?? ""))?.[0];
+    const title = String(x?.title ?? "").trim();
+    if (!intent || !title || seen.has(`${title} ${intent}`)) continue;
+    seen.add(`${title} ${intent}`);
+    const have = new Set([...words(title), ...words(intent)]);
+    const hit = asked.filter((w) => have.has(w)).length;
+    // The intent's object ("Customer" of "#Customer-displayLineItems") weighs a little more than its other words.
+    const object = a.hash ? words(a.hash.replace(/-.*$/, "")) : [];
+    const bonus = object.length && object.every((w) => have.has(w)) ? 0.5 : 0;
+    const score = want && norm(title) === want ? 1000 : hit === asked.length && hit > 0 ? 100 + hit + bonus : hit >= Math.max(2, asked.length - 1) ? hit + bonus : 0;
+    if (score > 0) scored.push({ app: { title, ...(x?.subtitle ? { subtitle: String(x.subtitle) } : {}), intent }, score });
+  }
+  scored.sort((p, q) => q.score - p.score || p.app.title.length - q.app.title.length);
+  return { ...(ok === undefined ? {} : { ok }), apps: scored.slice(0, 5).map((x) => x.app) };
+}
+
+/** The apps an answer names: title, subtitle and the open action for each. */
+export const appsText = (apps: LaunchpadApp[]): string => apps.map((x) => `${x.title}${x.subtitle ? ` (${x.subtitle})` : ""}: {"do":"open","app":"${x.intent}"}`).join("; ");
 
 /** SAP's user defaults as codes (USR01-DCPFM, USR01-DATFM) as a notation; undefined when neither is known. */
 export function notationOfCodes(num: string | null, date: string | null): { sign?: "," | "."; spaced?: boolean; date?: string } | undefined {
@@ -454,9 +542,11 @@ export class FioriDriver implements Driver {
       .join("  ");
     const parts: string[] = [head];
     for (const f of ui5) {
-      const r = await f
+      let r = await f
         .evaluate(ui5Look, { compact: options.compact, ...(options.id ? { id: options.id } : {}), ...(options.id && options.rows ? { rows: options.rows } : {}), ...(options.id && options.cols?.length ? { cols: options.cols } : {}) })
         .catch((e: Error) => `[frame error] ${e.message.split("\n")[0]}`);
+      // Rows of a grid table it does not draw: scrolled to and read, as on the other surfaces.
+      if (options.id && options.rows && GRID_SHORT.test(r)) r = await this.gridRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
       if (r) parts.push(r);
     }
     // The home page while the address names an app that has not opened: the header names the page shown.
@@ -465,8 +555,22 @@ export class FioriDriver implements Driver {
       // One control of a Web Dynpro app in the launchpad: read there, with its rows scrolled to.
       if (parts.length === 1)
         for (const f of wd) if (await webdynproHas(f, options.id)) return (await webdynproLookInFrame(f, { id: options.id, ...(options.rows ? { rows: options.rows } : {}) })) ?? "";
+      // One control of a Web GUI app in the launchpad: read by the Web GUI reader, as in a Web GUI tab (rows scrolled to,
+      // columns, the menu bar). Bench 2026-12-07: 16 "No control" answers on grids and table controls in the frame.
+      if (parts.length === 1 && wf.length) {
+        let miss: unknown;
+        for (const f of wf) {
+          try {
+            return await webguiView(webguiSessionOf(f), options);
+          } catch (e) {
+            if (!(e instanceof ActionError) || !/^No control /.test(e.message)) throw e;
+            miss ??= e;
+          }
+        }
+        throw miss;
+      }
       // One control: its lines only, also the part of it below the fold.
-      if (parts.length === 1) throw new ActionError(`No control "${options.id}" on this Fiori screen (a control of a Web GUI app inside the launchpad is read with the whole screen). Take the id from sap_look: the text after # in the compact view.`);
+      if (parts.length === 1) throw await this.noControl(options.id, ui5);
       return parts.join("\n");
     }
     if (!ui5.length) {
@@ -482,6 +586,78 @@ export class FioriDriver implements Driver {
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
     return parts.join("\n");
+  }
+
+  /**
+   * The rows of a grid table (sap.ui.table: it draws only the rows on screen) from `rows.from` to `rows.to`, ROW_CAP
+   * at most: the table is scrolled to each part, read, and scrolled back to where it was. `first`: the read of the rows
+   * on screen, with its NOTE that the others are not drawn.
+   */
+  private async gridRows(f: Frame, options: LookOptions & { id: string; rows: { from: number; to: number } }, first: string): Promise<string> {
+    const shows = GRID_SHORT.exec(first);
+    const was = Number(shows?.[1] ?? 0);
+    const total = shows?.[3] !== undefined ? Number(shows[3]) : undefined;
+    const from = options.rows.from;
+    const capped = Math.min(options.rows.to, from + ROW_CAP - 1);
+    const to = total !== undefined ? Math.min(capped, total - 1) : capped;
+    const rows = new Map<number, string>();
+    const extra: string[] = [];
+    let page = "";
+    let headLine = "";
+    // Rows read after a scroll lose their id: a grid table's row ids are the slots it draws in ("rows-row0"), which
+    // hold other rows once it is scrolled back. Such a row is scrolled to, then acted on as {"id":<table>,"row":n}.
+    let scrolled = false;
+    const take = (text: string) => {
+      for (const l of text.split("\n")) {
+        const m = /^ {2}row (\d+) #/.exec(l);
+        if (m) {
+          if (!rows.has(Number(m[1]))) rows.set(Number(m[1]), scrolled ? l.replace(/^( {2}row \d+) #\S+:/, "$1:") : l);
+        }
+        else if (/^ {2}row \d+ \(fixed at the bottom\)/.test(l)) {
+          // A plain grid table's row fixed at the bottom is a row of its data: one of the range when it is in it.
+          const n = Number(/row (\d+)/.exec(l)?.[1]);
+          if (!rows.has(n)) rows.set(n, l);
+        } else if (/^ {2}total #/.test(l)) {
+          if (!extra.includes(l)) extra.push(l);
+        } else if (l.startsWith("PAGE ")) page ||= l;
+        else if (l && !l.startsWith(" ") && !l.startsWith("NOTE ")) headLine = l;
+      }
+    };
+    take(first);
+    const req = (how: number): ControlRequest => ({ handle: options.id, op: "scroll", how: String(how) });
+    let moved = false;
+    try {
+      for (let k = 0; k < 40; k++) {
+        let miss = -1;
+        for (let n = from; n <= to; n++)
+          if (!rows.has(n)) {
+            miss = n;
+            break;
+          }
+        if (miss < 0) break;
+        const r = await f.evaluate(ui5Control, req(miss)).catch((): null => null);
+        if (r?.status !== "DONE") break;
+        moved = scrolled = true;
+        await this.idle(5000);
+        const before = rows.size;
+        take(await f.evaluate(ui5Look, { compact: options.compact, id: options.id, rows: { from: miss, to }, ...(options.cols?.length ? { cols: options.cols } : {}) }).catch(() => ""));
+        if (rows.size === before) break;
+      }
+    } finally {
+      if (moved) {
+        await f.evaluate(ui5Control, req(was)).catch(() => null);
+        await this.idle(5000);
+      }
+    }
+    const got = [...rows.keys()].filter((n) => n >= from && n <= to).sort((a, b) => a - b);
+    if (!got.length) return first;
+    const lost = to - from + 1 - got.length;
+    const notes: string[] = [];
+    if (lost > 0) notes.push(`NOTE ${lost} of rows ${from}-${to} could not be read: the table did not draw them.`);
+    if (scrolled) notes.push(`NOTE rows without an id are not on screen: scroll to one first ({"do":"scroll","id":"${options.id}","to":n}), then act on it as {"id":"${options.id}","row":n}.`);
+    if (options.rows.to > to && to === capped) notes.push(`NOTE ${ROW_CAP} rows at most per read: {"id":"${options.id}","rows":"${to + 1}-${Math.min(options.rows.to, to + ROW_CAP)}"} reads on.`);
+    const headNow = headLine.replace(/, \d+ drawn/, "").replace(/; rows \d+-\d+ here\)$/, ")").replace(/\)$/, `; rows ${got[0]}-${got[got.length - 1]} here)`);
+    return [page, ...notes, headNow, ...got.map((n) => rows.get(n) as string), ...extra].filter(Boolean).join("\n");
   }
 
   /** The draft the page on screen is, if it is one (see ui5Draft); null when it is not or the page does not say. */
@@ -565,7 +741,13 @@ export class FioriDriver implements Driver {
   private async assessHere(action: Action): Promise<Assessment> {
     // Opening an app is the launchpad's, whatever app is on screen.
     if (action.do === "open") {
-      if (!intentOf(action.app)) throw new ActionError(OPEN_HELP);
+      const app = intentOf(action.app);
+      // An app's title, or an intent the launchpad cannot open (bench 2026-12-07, O2C-08: guessed intents answered
+      // with an error dialog, 17-33 turns): nothing is opened; the apps of that title or those words are named.
+      const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim() } : undefined;
+      const found = ask ? await within(this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[] }) : undefined;
+      if (!app) throw new ActionError(found?.apps.length ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that title: ${appsText(found.apps)}.` : OPEN_HELP);
+      if (found?.ok === false) throw new ActionError(`This launchpad has no app ${app} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : " Take the intent from a tile or a link, or search the launchpad."}`);
       return assessAction(action, undefined);
     }
     const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();
@@ -599,7 +781,18 @@ export class FioriDriver implements Driver {
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
     const mine = hit?.result.dialogDefault;
     const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
+    if (!hit?.result.facts && typeof action.id === "string" && action.id.trim() && action.do !== "scroll" && action.do !== "f4") throw await this.noControl(action.id, ui5);
     return assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language });
+  }
+
+  /**
+   * The refusal of an id no frame has, with the ids of the screen closest to it (bench 2026-12-07: "No control" in 23
+   * of 90 Fiori runs, mostly a part of a row's id: "__clone19" for ":ColumnListItem-__clone19").
+   */
+  private async noControl(id: string, ui5: Frame[]): Promise<ActionError> {
+    const handles: { id: string; type: string }[] = [];
+    for (const f of ui5) handles.push(...viewHandles(await within(f.evaluate(ui5Look, { compact: true }).catch(() => ""), 8000, "")));
+    return noControl(id, closestFioriIds(handles, id));
   }
 
   /**
@@ -693,18 +886,27 @@ export class FioriDriver implements Driver {
     if (onRow) return this.act1(onRow);
 
     const op = OPS[action.do];
-    if (!op) throw new ActionError(`Unknown action "${action.do}" for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, scroll or open.`);
+    if (!op) throw new ActionError(`Unknown action "${action.do}" for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, focus, scroll or open.`);
     const id = action.id ?? "";
     if (!id && op !== "scroll") throw new ActionError(`"${action.do}" needs the id of a control from sap_look.`);
     const value = op === "combo" || (op === "select" && action.value == null) ? (action.key ?? action.value) : action.value;
     // "to" is the shared word for where a scroll goes (SAP GUI, Web GUI); here it means the same as "how".
     const TO: Record<string, string> = { next: "down", prev: "up", first: "top", last: "bottom" };
-    const how = action.how ?? (op === "scroll" && typeof action.to === "string" ? TO[action.to] : undefined);
+    // A number: the row to scroll to (a table's), from 0.
+    const how = action.how ?? (op === "scroll" && typeof action.to === "string" ? (TO[action.to] ?? (/^\d+$/.test(action.to) ? action.to : undefined)) : op === "scroll" && typeof action.to === "number" ? String(action.to) : undefined);
     const req: ControlRequest = { handle: id, op, ...(value !== undefined ? { value } : {}), ...(how ? { how } : {}) };
-    const hit = await this.control(req, ui5);
-    if (!hit) throw new ActionError(`No control "${id}" on this screen. Take the id from sap_look (the text after # in the compact view).`);
-    const { frame: f, result: r } = hit;
+    let hit = await this.control(req, ui5);
+    if (!hit) throw await this.noControl(id, ui5);
     let said = "";
+    // A filter put in the filter bar first: drawn, then typed into (the same control: its id).
+    if (hit.result.status === "SHOWN") {
+      said = ` (${hit.result.note})`;
+      await this.idle();
+      hit = await this.control(req, ui5);
+      if (!hit) throw await this.noControl(id, ui5);
+      if (hit.result.status === "SHOWN") throw new ActionError(`Could not ${action.do} "${id}": it was put in the filter bar, but is not drawn there yet. Look at the screen, then set it again.`);
+    }
+    const { frame: f, result: r } = hit;
     const target = f.locator(`[${TARGET_ATTR}]`).first();
     const unmark = () => f.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
     try {
@@ -715,8 +917,9 @@ export class FioriDriver implements Driver {
           if (op === "fill") {
             // A text area has lines; an input has one, and the browser would drop the line breaks and join the words.
             const lines = await target.evaluate((e) => e.tagName === "TEXTAREA" || (e as HTMLElement).isContentEditable).catch(() => false);
-            const single = oneLine(action.value == null ? "" : String(action.value));
-            if (!lines && single.had) said = ` (${ONE_LINE_NOTE})`;
+            const single = oneLine(r.text ?? (action.value == null ? "" : String(action.value)));
+            if (!lines && single.had) said += ` (${ONE_LINE_NOTE})`;
+            if (r.text !== undefined) said += ` (typed "${r.text}": a range, as the filter takes it)`;
             await target.fill(lines ? String(action.value ?? "") : single.text, { timeout: 8000 });
             // Tab leaves the field, which is when UI5 takes the value; a search field searches on Enter.
             const key = r.enter || action.enter === true ? "Enter" : "Tab";
@@ -728,7 +931,8 @@ export class FioriDriver implements Driver {
               if ((await target.count().catch(() => 1)) > 0) throw e;
               await this.page.keyboard.press(key);
             }
-          } else if (op === "dblclick" && !r.single) await target.dblclick({ timeout: 8000 });
+          } else if (op === "focus") await target.focus({ timeout: 8000 });
+          else if (op === "dblclick" && !r.single) await target.dblclick({ timeout: 8000 });
           else await target.click({ timeout: 8000 });
           break;
         case "TWOSTEP":

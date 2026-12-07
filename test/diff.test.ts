@@ -46,12 +46,12 @@ describe("diffViews", () => {
   test("a changed line, a new line and a line that is gone", () => {
     const d = diffViews(view({ extra: ["lblOLD  label  Old"] }), view({ type: "AB", status: "E: Order type AB is not defined" }));
     expect(d.text.split("\n")).toEqual([
-      'CHANGED 3 of 16 lines on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):',
+      'CHANGED 2 of 16 lines (1 gone) on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):',
       '~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)',
       "+ sbar  status  E: Order type AB is not defined",
       "- lblOLD  label  Old",
     ]);
-    expect(d.changed).toBe(3);
+    expect([d.changed, d.gone]).toEqual([2, 1]);
   });
   test("a few rows of a control changed: its line for context, then the rows", () => {
     const d = diffViews(view(), view({ rows: ["  row 0: a | b", "  row 1: c | CHANGED", "  row 2: e | f", "  row 3: g | h"] }));
