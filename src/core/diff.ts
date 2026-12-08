@@ -107,7 +107,36 @@ const FIORI_FIELD =
 const fieldId = (line: string, fiori: boolean): string | undefined => (fiori ? FIORI_FIELD : FIELD).exec(line)?.[1];
 
 /** What a field's line holds as values: its quoted texts and its boxes, not its state ("(read-only)", "(f4)", a Fiori binding). */
-const valuesOf = (line: string): string => (withoutCtx(line).match(/"(?:[^"\\]|\\.)*"|\[[x ]\]/g) ?? []).join(" ");
+const valuesOf = (line: string): string => valueParts(withoutCtx(line)).join(" ");
+
+/**
+ * The quoted texts (with their \-escapes) and the boxes ("[x]", "[ ]") of a line, in order. A scan: a regular
+ * expression for them is slow on a line of many unclosed quotes. A quote left open ends no text, as the expression did.
+ */
+function valueParts(line: string): string[] {
+  const out: string[] = [];
+  // Once a quote is left open to the end, every later quote is too (each was escaped in that scan): boxes only.
+  let open = false;
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === "[" && (line[i + 1] === "x" || line[i + 1] === " ") && line[i + 2] === "]") {
+      out.push(line.slice(i, i + 3));
+      i += 3;
+    } else if (c === '"' && !open) {
+      let j = i + 1;
+      while (j < line.length && line[j] !== '"') j += line[j] === "\\" ? 2 : 1;
+      if (j >= line.length) {
+        open = true;
+        i++;
+        continue;
+      }
+      out.push(line.slice(i, j + 1));
+      i = j + 1;
+    } else i++;
+  }
+  return out;
+}
 
 /** A line without its `{ctx:...}` bindings; a scan, as a regular expression is slow on many unclosed "{ctx:". */
 function withoutCtx(line: string): string {
