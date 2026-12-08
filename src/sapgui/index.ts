@@ -192,6 +192,11 @@ export interface DebugStops {
   numbers?: Map<string, number>;
   /** Debuggers whose stop was the agent's until the server lost sight of it for OWN_MS: said so when refused. */
   expired?: Set<string>;
+  /**
+   * Debugger → what to say, once the agent's Exit closed its window: until the id answers again (SAP GUI reuses ids
+   * for later windows), its reads fail as for a stopped session while the program runs on.
+   */
+  exited?: Map<string, string>;
 }
 
 /** The same stop: program, include, screen and event, and the line when both say it (the classic debugger's arrow may be scrolled out of view). */
@@ -332,7 +337,7 @@ class SapguiDriver implements Driver {
     /** When the watch first asks, then how often (tests make it short). */
     private watchMs: { first: number; every: number } = { first: 2000, every: 3000 },
     /** The debugger stops this server knows of, shared with the surface's other drivers. */
-    private debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set() },
+    private debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() },
     /** SAP_WRITE=off: said in the texts of a stop (the guard decides). */
     private writesOff = false,
   ) {
@@ -367,6 +372,7 @@ class SapguiDriver implements Driver {
             this.debug.own.set(held.debugger, { held: this.sid, at: Date.now(), place: held.place });
             this.debug.idle.delete(held.debugger);
             this.debug.expired?.delete(held.debugger);
+            this.debug.exited?.delete(held.debugger);
           }
           const e = new ActionError(held.text);
           this.host.abort?.(e);
@@ -444,7 +450,10 @@ class SapguiDriver implements Driver {
       this.debug.own.delete(this.sid);
       const back = debugged ? ` Session "${PREFIX}${debugged}" answers again: read it with sap_look.` : " Call sap_sessions.";
       // The debugger's window is gone with Exit; after the last step it stays, idle, until the transaction ends.
-      if (move === "exit") return `${moveName(move)}: the debugger closed and the program runs on without it.${debugged ? ` Session "${PREFIX}${debugged}" is yours again once it is done: read it with sap_look.` : " Call sap_sessions."}`;
+      if (move === "exit") {
+        this.debug.exited?.set(this.sid, `This ABAP Debugger closed with Exit.${debugged ? ` Work in session "${PREFIX}${debugged}" once its program is done.` : " Call sap_sessions."}`);
+        return `${moveName(move)}: the debugger closed and the program runs on without it.${debugged ? ` Session "${PREFIX}${debugged}" is yours again once it is done: read it with sap_look.` : " Call sap_sessions."}`;
+      }
       this.debug.idle.set(this.sid, debugged ?? "");
       return `${moveName(move)}: the program ran to the end of its step.${back} This debugger window stays open, idle, until that session leaves its transaction (/n).`;
     }
@@ -523,10 +532,16 @@ class SapguiDriver implements Driver {
 
   private async ask<T>(op: string, params: Record<string, unknown> = {}, timeoutMs = READ_TIMEOUT_MS): Promise<T> {
     try {
-      return await this.host.request<T>(op, { session: this.sid, ...params }, timeoutMs);
+      const r = await this.host.request<T>(op, { session: this.sid, ...params }, timeoutMs);
+      // The id answers: whatever window holds it now is not the debugger an Exit closed.
+      this.debug.exited?.delete(this.sid);
+      return r;
     } catch (e) {
       // A debugger left idle once its program ended answers nothing: say that, not that it holds a session.
       if (e instanceof HostError && e.code === "STOPPED" && this.debug.idle.has(this.sid)) throw new ActionError(idleText(this.debug.idle.get(this.sid) || undefined));
+      // The debugger the agent closed with Exit, its program still running: say that, not that it holds a session.
+      const gone = this.debug.exited?.get(this.sid);
+      if (e instanceof HostError && e.code === "STOPPED" && gone) throw new ActionError(gone);
       // A debugger that answers nothing runs its program on (someone moved the stop on): that stop is over.
       if (e instanceof HostError && e.code === "STOPPED") this.debug.own.delete(this.sid);
       throw explain(e);
@@ -603,6 +618,10 @@ class SapguiDriver implements Driver {
     if (facts.sessionNumber) this.debug.numbers?.set(this.sid, facts.sessionNumber);
     this.info = sessionInfo(facts, this.info.where);
     return this.info;
+  }
+
+  closed(): string | undefined {
+    return this.debug.exited?.get(this.sid);
   }
 
   async look(options: LookOptions): Promise<string> {
@@ -1138,6 +1157,8 @@ export function forget(debug: DebugStops, con: SessionsFacts["connections"][numb
     if (inCon(dbg) && (answering(held) || (!stopped.includes(dbg) && !con.sessions.some((s) => s.id === dbg && s.debugger)))) debug.own.delete(dbg);
   }
   for (const dbg of [...debug.idle.keys()]) if (inCon(dbg) && !stopped.includes(dbg)) debug.idle.delete(dbg);
+  // A window answers at the id an Exit closed (SAP GUI reuses ids): the Exit is over.
+  for (const dbg of [...(debug.exited?.keys() ?? [])]) if (con.sessions.some((s) => s.id === dbg)) debug.exited?.delete(dbg);
 }
 
 export function sapguiSurface(env: Record<string, string | undefined>, options: SapguiOptions = {}): Surface {
@@ -1149,7 +1170,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
   const watch = (): Transport => (side ??= new PsHost(env));
   // Every session id discovery has seen: a host started after a session stopped cannot read that session's id.
   const seen = new Set<string>();
-  const debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set() };
+  const debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() };
   // For the texts of a stop only: the guard decides (core/guard.ts).
   const writesOff = (env.SAP_WRITE?.trim() || "on").toLowerCase() !== "on";
   return {
@@ -1184,7 +1205,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
           const name = con.description || con.id;
           const dbg = holdingDebugger(con, debug.numbers?.get(id));
           const idle = debug.idle.get(id);
-          const title = idle !== undefined ? `(ABAP Debugger, idle: its program ended; it closes when ${idle ? `${PREFIX}${idle}` : "the debugged session"} leaves its transaction with /n)` : dbg ? `(stopped in the ABAP Debugger, session ${PREFIX}${dbg.id})` : "(does not answer)";
+          const title = debug.exited?.has(id) ? "(ABAP Debugger closed with Exit; its program runs on)" : idle !== undefined ? `(ABAP Debugger, idle: its program ended; it closes when ${idle ? `${PREFIX}${idle}` : "the debugged session"} leaves its transaction with /n)` : dbg ? `(stopped in the ABAP Debugger, session ${PREFIX}${dbg.id})` : "(does not answer)";
           out.push({ id: PREFIX + id, surface: "sapgui", where: `SAP GUI ${name}`, title });
         }
         forget(debug, con, stopped);

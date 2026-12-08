@@ -155,6 +155,8 @@ export interface Driver {
   valid?(): Promise<boolean>;
   /** The screen as text: a header line, then one line per control. */
   look(options: LookOptions): Promise<string>;
+  /** Once an action closed this driver's own window (the ABAP Debugger's Exit): why, said instead of a screen; it is not read again. */
+  closed?(): string | undefined;
   /** Classify an action before it runs, from the current screen. The action is normalised (core/action.ts). */
   assess(action: Action): Promise<Assessment>;
   /** Run one action, the same normalised object `assess` saw; returns a one-line note of what was done. Throws ActionError when it cannot. */

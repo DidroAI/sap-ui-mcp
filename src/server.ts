@@ -1041,6 +1041,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote))}` : "";
+    // The action closed the session's own window (the ABAP Debugger's Exit): its note says what now; nothing to read,
+    // not even the header (a read that still reached the closing window would forget the Exit).
+    const gone = d.closed?.();
+    if (gone) return withData(text(`${done}${line}`), data((): ActOutput => ({ ran: 1, total: 1, stopped: { why: "closed", text: gone }, screen: {} })));
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
     const after = await d.refresh().catch(() => undefined);
     if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) {
@@ -1458,6 +1462,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
         lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
         codes.push(codeOf(asWritten(acting, s.action.id)));
+        // The action closed the session's own window (the ABAP Debugger's Exit): its answer says what now; nothing to
+        // read, not even the header (a read that still reached the closing window would forget the Exit).
+        const gone = driver.closed?.();
+        if (gone) {
+          end = { why: "closed", text: `after action ${n}, ${gone.replace(/^This/, "this")}`, error: false, next: n + 1 };
+          view = undefined;
+          break;
+        }
         // A menu entry, a favourite or a tree node can open a transaction no okcode named.
         const info = await driver.refresh().catch(() => undefined);
         const landed = info && sessionRefusal(policy, info);
@@ -1516,7 +1528,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const stopped = end ? { why: end.why, text: end.text } : undefined;
       let screen = "";
       let seen: string | undefined;
-      if (driver && id) {
+      if (driver && id && !driver.closed?.()) {
         try {
           const v = view ?? (await settled(driver));
           seen = v;
