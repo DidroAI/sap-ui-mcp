@@ -16,6 +16,8 @@ export interface FakeSession {
   broken?: string;
   /** The compact view `look` answers with; default: one line naming the transaction. */
   view?: string;
+  /** The full view `look` answers with; default: "FULL " and the transaction or view. */
+  fullView?: string;
   /** What `look` with an id answers; default: "ONE <id>" and the rows asked for. */
   lookId?: (o: LookOptions) => string;
   /** What `act` throws, to play an action that cannot run. */
@@ -73,7 +75,7 @@ export class FakeSurface implements Surface {
         log.push(options.compact && !options.id ? { op: "look" } : { op: "look", options });
         if (options.id && s.lookId) return s.lookId(options);
         if (options.id) return `ONE ${options.id}${options.rows ? ` rows ${options.rows.from}-${options.rows.to}` : ""}`;
-        if (!options.compact) return `FULL ${s.view ?? s.info.transaction ?? ""}`;
+        if (!options.compact) return s.fullView ?? `FULL ${s.view ?? s.info.transaction ?? ""}`;
         return s.view ?? `SCREEN ${s.info.transaction ?? ""}`;
       },
       assess: async (a) => {

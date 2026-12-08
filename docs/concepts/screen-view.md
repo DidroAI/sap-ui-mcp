@@ -93,13 +93,14 @@ for a value help. A field without `(f4)` there can still have one.
 | `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0. An ABAP editor's lines are counted from 1, the same numbers as `line N:`. The control is scrolled there (200 rows at most per call: a longer range is cut, with a note) |
 | `id` and `cols: "VBELN,NETWR"` | only these columns of a grid or table control, by id, title, field part (`POSNR` for `VBAP-POSNR`) or position from 0; without `rows`, the first 50 rows. A name that matches no column gives every column, with a note |
 | `rows` or `cols` without `id` | the only grid, table, tree or list of the screen; with several, the screen and their ids |
+| `query: "Payment Terms"` | only the lines that hold the text or a part of an id, in any case (`"a\|b"`: either), with the header, the status bar and the lines they sit in (a section, a form, a table above its rows). Not in the compact view: the full view, in the same call. With `full`, the full view; with `id`, that control's rows |
 
 The same reads run inside `sap_act`: a step `{"do":"look","id":"GRID1","rows":"0-60"}`
 answers as `sap_look` does, on the screen after the step before it. It is
 never judged by the guard, and changes no other step's verdict.
 
-`sap_look` with an `id` reads one control and does not count as a view of
-the screen: the next diff is still counted from the last whole view.
+`sap_look` with an `id` reads one control, and with a `query` part of the
+screen: neither counts as a view of the screen: the next diff is still counted from the last whole view.
 
 ## What an answer holds
 

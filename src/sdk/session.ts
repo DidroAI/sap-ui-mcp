@@ -22,6 +22,7 @@ import { actionText, normalizeAction, type NormalizedAction } from "../core/acti
 import { asJudged, checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
+import { queryView } from "../core/query.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
 import { detour, popupOf } from "../record/replay.js";
@@ -306,11 +307,15 @@ export class Sap {
 
   // ---- reading ----------------------------------------------------------------
 
-  /** The screen as text: compact by default (what an agent reads), `full` for every id and column. */
-  async look(options: { full?: boolean; id?: string; rows?: { from: number; to: number }; cols?: string[] } = {}): Promise<string> {
+  /**
+   * The screen as text: compact by default (what an agent reads), `full` for every id and column; `query`, only
+   * the lines that hold it ("a|b": either), with their containers.
+   */
+  async look(options: { full?: boolean; id?: string; rows?: { from: number; to: number }; cols?: string[]; query?: string } = {}): Promise<string> {
     await this.checkpoint();
     const d = await this.driver();
-    return d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}) });
+    const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}) });
+    return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true } : {}) : v;
   }
 
   /** The screen parsed: transaction, program, screen, title, status bar and every control (full view). */

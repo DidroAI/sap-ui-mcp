@@ -148,6 +148,15 @@ describe("look", () => {
     await run(["look", "--id", "cntlGRID/shell", "--rows=2-3", "--cols", "A,B"]);
     expect(surface.log.at(-1)).toEqual({ op: "look", options: { compact: true, id: "cntlGRID/shell", rows: { from: 2, to: 3 }, cols: ["A", "B"] } });
   });
+  test("--query prints the lines that hold it, with where they are", async () => {
+    const { surface, run } = setup({ SAP_WRITE: "off" });
+    surface.add({ id: "chrome:1", system: "XYZ" }, { view: SCREEN });
+    const r = await run(["look", "--query", "order type"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('QUERY "order type": 1 of');
+    expect(r.out).toContain('ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
+    expect(r.out).not.toContain("ctxtZHDR-ORG");
+  });
   test("a second look of the same screen with --diff says nothing changed", async () => {
     const { surface, run } = setup();
     surface.add({ id: "chrome:1", system: "XYZ" }, { view: SCREEN });

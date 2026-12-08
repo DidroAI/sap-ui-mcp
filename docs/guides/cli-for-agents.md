@@ -35,7 +35,7 @@ With no arguments, `sap-ui-automation` serves MCP over stdio.
 | `sap-ui-automation sessions` | lists the SAP sessions open now | `sap_sessions` |
 | `sap-ui-automation new-session VA03 --session <source-id>` | opens a second SAP GUI or Web GUI session and returns both IDs for use with `--session` | `sap_act` with `newSession` |
 | `sap-ui-automation use <ref>` | makes a session the active one | `sap_use` |
-| `sap-ui-automation look [--full] [--diff] [--id <id> [--rows 0-50] [--cols A,B]] [--print]` | writes the screen to a file and prints a few short lines (where the screen is, the status bar) and the file's path (`--print` prints the screen) | `sap_look` |
+| `sap-ui-automation look [--full] [--diff] [--id <id> [--rows 0-50] [--cols A,B]] [--query <text>] [--print]` | writes the screen to a file and prints a few short lines (where the screen is, the status bar) and the file's path (`--print` prints the screen) | `sap_look` |
 | `sap-ui-automation act '<json>' [--full]` | runs one action ([actions](../reference/actions.md)) | `sap_act` |
 | `sap-ui-automation act '[<json>, ...]' [--full]` | runs one screen's actions in one call | `sap_act` with `actions` |
 | `sap-ui-automation act set <id> <value>`, `press <id>`, `key <n>`, `okcode <cmd>`, `select <id>`, `check <id> [true\|false]`, `combo <id> [key]`, `f4 <id>`, `dblclick <id>`, `scroll <id> <to>`, `open <intent>` | shorthand for one action | `sap_act` |

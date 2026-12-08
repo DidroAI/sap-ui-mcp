@@ -71,7 +71,7 @@ fresh each time they are used, so they stay valid across actions.
 
 | Member | Returns | Does |
 | --- | --- | --- |
-| `look(options?)` | `Promise<string>` | the screen as text, compact by default (what an agent reads). `full: true` for every id and column; `id` for one control whole; with `id`, `rows: { from, to }` and `cols: string[]` |
+| `look(options?)` | `Promise<string>` | the screen as text, compact by default (what an agent reads). `full: true` for every id and column; `id` for one control whole; with `id`, `rows: { from, to }` and `cols: string[]`; `query` for only the lines that hold a text, with their containers |
 | `screen()` | `Promise<ParsedScreen>` | the screen parsed, once it has settled: `transaction`, `program`, `screen`, `title`, `status`, `windows`, `controls`, `text` |
 | `screenshot()` | `Promise<Buffer>` | a PNG of the session's window or tab |
 | `at(place)` | `Promise<boolean>` | is the session on this screen now? `"SAPMV45A/4001"` (program and screen number; leading zeros do not count) or `{ program?, screen?, transaction? }`. Only the parts given are compared. Reads once, never waits |
