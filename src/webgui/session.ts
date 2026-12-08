@@ -796,19 +796,20 @@ export class WebGuiSession {
    * input again: its page is unlocked (or, where it does not say, shows no loading sign), on two looks in a
    * row. They are then forgotten, so the next wait does not wait for them again; one that ends later is not
    * counted twice. Seen live: an icon sheet the launchpad's Web GUI frame asked for, not counted out when it
-   * ended (bench O2C-01, VF01).
+   * ended (bench O2C-01, VF01). A POST is never forgotten: a step's round trip is one, and where the page does
+   * not say it is locked, a long report looks the same as a request that lingers.
    */
   private async lingering(): Promise<boolean> {
+    if ([...this.traffic.open.keys()].every((r) => r.method() === "POST")) return false;
     for (let i = 0; i < 2; i++) {
       if (i) await this.pause(this.pollMs);
       const { locked, busy } = await this.state();
       if (!(locked === false || (locked === undefined && !busy))) return false;
     }
     if (Date.now() - this.traffic.lastChange < this.staleMs) return false;
-    if (this.traffic.inflight === 0) return true;
-    this.traffic.open.clear();
-    this.traffic.inflight = 0;
-    return true;
+    for (const r of [...this.traffic.open.keys()]) if (r.method() !== "POST") this.traffic.open.delete(r);
+    this.traffic.inflight = this.traffic.open.size;
+    return this.traffic.inflight === 0;
   }
 
   /**

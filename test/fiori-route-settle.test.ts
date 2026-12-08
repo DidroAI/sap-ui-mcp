@@ -13,7 +13,7 @@ const LIST = "https://host/sap/bc/ui2/flp#PurchaseOrder-manage";
 const DRAFT = `${LIST}&/C_PurchaseOrderTP(PurchaseOrder='',DraftUUID=guid'00000000-0000-0000-0000-000000000001',IsActiveEntity=false)`;
 
 /** A launchpad tab whose address after the click follows `route(ms since the click)`. */
-function tab(note: string, route: (ms: number) => string, popup = false): ChromeTab {
+function tab(note: string, route: (ms: number) => string, popup = false, inObjectPage = false): ChromeTab {
   let clicked = 0;
   const url = () => (clicked ? route(Date.now() - clicked) : LIST);
   const frame = {
@@ -29,6 +29,7 @@ function tab(note: string, route: (ms: number) => string, popup = false): Chrome
     waitForLoadState: async () => {},
     locator: () => ({
       first: () => ({
+        evaluate: async () => inObjectPage,
         click: async () => {
           clicked = Date.now();
         },
@@ -79,6 +80,22 @@ describe("a press that opens another route answers once the address has settled"
     const t0 = Date.now();
     await driver(t).act({ do: "press", id: "addEntry" });
     expect(Date.now() - t0).toBeLessThan(1500);
+  });
+
+  test("a table's inline creation inside an object page (a row added in place) costs no wait for a route", async () => {
+    for (const id of ["ItemsFacet::addEntry", "Items::StandardAction::Create"]) {
+      const t = tab(`Button #${id}`, () => LIST, false, true);
+      const t0 = Date.now();
+      await driver(t).act({ do: "press", id });
+      expect(Date.now() - t0).toBeLessThan(700);
+    }
+  });
+
+  test("a freestyle button named Create is no list's Create button: no wait for a route", async () => {
+    const t = tab('Button #app--Create "Create Item"', () => LIST);
+    const t0 = Date.now();
+    await driver(t).act({ do: "press", id: "app--Create" });
+    expect(Date.now() - t0).toBeLessThan(700);
   });
 
   test("the launchpad's state keys changing alone are no route", async () => {

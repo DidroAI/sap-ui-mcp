@@ -59,8 +59,11 @@ const OPEN_HELP = 'open takes the intent of a launchpad app, e.g. {"do":"open","
 
 /** A control whose press leaves the page: the launchpad's back and home buttons. */
 const LEAVES_PAGE = /(?:^|[-:])(backBtn|homeBtn|shell-header-logo)$/;
-/** A list's or table's Create button (Fiori elements): it opens a new draft's page, whose address is set in steps. */
-const CREATES = /(?:^|[-:#\s])(?:addEntry|StandardAction::Create|Create)(?:\s|$)/;
+/**
+ * A list's Create button (Fiori elements, by its id, in any logon language): it opens a new draft's page, whose address
+ * is set in steps. Not inside an object page: there it is a table's inline creation, a row added in place.
+ */
+const CREATES = /(?:^|[-:#\s])(?:addEntry|StandardAction::Create)(?:\s|$)/;
 /** How long the address must stay the same after a press for its route to count as settled. */
 const ROUTE_QUIET_MS = 700;
 /** How long a Create button's route is waited for to begin. */
@@ -983,6 +986,10 @@ export class FioriDriver implements Driver {
     const addressBefore = route(this.page.url());
     const target = f.locator(`[${TARGET_ATTR}]`).first();
     const unmark = () => f.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
+    const creates =
+      (op === "click" || op === "dblclick") &&
+      CREATES.test(`${id} ${r.note}`) &&
+      !(await target.evaluate((e) => !!e.closest(".sapUxAPObjectPageLayout"), undefined, { timeout: 1000 }).catch(() => false));
     try {
       switch (r.status) {
         case "DONE":
@@ -1066,7 +1073,7 @@ export class FioriDriver implements Driver {
       await unmark();
     }
     let idle = await this.idle();
-    if (op === "click" || op === "dblclick") idle = await this.routeSettled(addressBefore, CREATES.test(`${id} ${r.note}`), idle);
+    if (op === "click" || op === "dblclick") idle = await this.routeSettled(addressBefore, creates, idle);
     if (r.edit) idle += await this.editReady(f);
     if (r.section) idle = await this.onSection(f, r.section, idle);
     return `${action.do} ${r.note}${said}; ${idle}`;
@@ -1075,7 +1082,7 @@ export class FioriDriver implements Driver {
   /**
    * After a press that moves the app to another route (Create opens a new draft's page, and the address changes again
    * as the draft gets its keys): until the address has stayed the same for ROUTE_QUIET_MS, then idle again; at most
-   * ROUTE_MAX_MS. A Create button (`creates`) is watched ROUTE_START_MS for its route to begin, a popup ending it.
+   * ROUTE_MAX_MS. A list's Create button (`creates`) is watched ROUTE_START_MS for its route to begin, a popup ending it.
    * Gate 2026-12-08 P9: press("addEntry") answered idle after 100 ms while the draft's address still changed, and
    * the next Enter was refused as "the screen changed after it was judged" (that refusal stays).
    */

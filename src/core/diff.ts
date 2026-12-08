@@ -160,11 +160,23 @@ export function sameControl(line: string, acted: string): boolean {
   const a = line.replace(/^#/, "");
   const b = acted.replace(/^#/, "").replace(/^id=/, "");
   if (!a || !b) return false;
-  if (a === b || a.startsWith(`${b}-`) || b.startsWith(`${a}-`)) return true;
+  // A part inside it; a criterion's -HIGH field is not its name's (the resolver takes -LOW).
+  const part = (x: string, y: string) => x.startsWith(`${y}-`) && x.slice(y.length) !== "-HIGH";
+  if (a === b || part(a, b) || part(b, a)) return true;
   if (["/", "--", "::"].some((sep) => a.endsWith(`${sep}${b}`) || b.endsWith(`${sep}${a}`))) return true;
-  // A field by its SAP name (VBKD-BSTKD), the view's id with its type before it (txtVBKD-BSTKD, wnd[0]/usr/ctxtVBKD-BSTKD).
-  const typed = (id: string, name: string) => id.length > name.length && id.endsWith(name) && /^(?:.*\/)?(?:txt|ctxt|chk|rad|cmb|pwd)$/.test(id.slice(0, -name.length));
-  return typed(a, b) || typed(b, a);
+  // A SAP GUI field as the resolver takes it (src/sapgui/resolve.ts): by its SAP name (VBKD-BSTKD for txtVBKD-BSTKD),
+  // with another type before it (ctxtRF05L-BELNR for txtRF05L-BELNR), a criterion by its name (MS_MATNR, its -LOW
+  // field) or its field without the report's prefix (WERKS-LOW for MS_WERKS-LOW).
+  const x = sapName(a);
+  const y = sapName(b);
+  if (!x || !y) return false;
+  if (x === y || x === `${y}-LOW` || y === `${x}-LOW`) return true;
+  return /-(?:LOW|HIGH)$/.test(x) && /-(?:LOW|HIGH)$/.test(y) && (x.endsWith(`_${y}`) || y.endsWith(`_${x}`));
+}
+
+/** A SAP GUI field's name in an id (`wnd[0]/usr/ctxtVBKD-BSTKD`, `txtVBKD-BSTKD`, `VBKD-BSTKD`): without its path and type. */
+function sapName(id: string): string | undefined {
+  return /^(?:.*\/)?(?:txt|ctxt|chk|rad|cmb|pwd)?([A-Z0-9_%][A-Z0-9_%-]*)$/.exec(id)?.[1];
 }
 
 /** What a table's or a grid's columns become when the agent was given them last on the same visit to a screen. */

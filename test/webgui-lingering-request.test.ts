@@ -164,4 +164,18 @@ describe.skipIf(!exe)("a request of a Web GUI frame that lingers", () => {
     expect(note).toStartWith(`ERR ${GAVE_UP} 2 s.`);
     for (const r of holding.splice(0)) await r.fulfill({ body: "ok" }).catch(() => {});
   }, 20_000);
+
+  test("a step's POST is still waited for where the page does not say it is locked and shows no loading sign", async () => {
+    await open();
+    session.staleMs = 300;
+    // A Web GUI without oLS.bLocked: only the step's open POST says a report is running.
+    await frame.evaluate(() => {
+      (window as unknown as { stepUrl: string }).stepUrl = "/sap/bc/gui/sap/its/webgui/held/step";
+      delete (window as unknown as { oLS?: unknown }).oLS;
+      (window as unknown as { oLS: { n: number } }).oLS = { n: 0 };
+    });
+    const note = await failure(act(session, { do: "key", key: "Enter", timeout: 2 }));
+    expect(note).toStartWith(`ERR ${GAVE_UP} 2 s.`);
+    for (const r of holding.splice(0)) await r.fulfill({ body: "ok" }).catch(() => {});
+  }, 20_000);
 });

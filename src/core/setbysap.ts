@@ -50,7 +50,9 @@ function withinPage(action: { do: string; id?: unknown; value?: unknown; row?: u
   if (action.do === "scroll") return fiori;
   if (action.do !== "select" || action.row !== undefined || typeof action.id !== "string") return false;
   const id = action.id.replace(/^#/, "");
-  if (!fiori) return /(^|\/)tabp/.test(id) || (typeof action.value === "string" && /^tabp/.test(action.value));
+  // The tab itself, or its strip with the tab in `value`: not a control inside a tab, whose id has the tab in its path.
+  const own = id.slice(id.lastIndexOf("/") + 1);
+  if (!fiori) return /^tabp/.test(own) || (/^tabs/.test(own) && typeof action.value === "string" && /^tabp/.test(action.value));
   const sections = /^SECTIONS (.*?) {2}\(select one/m.exec(last)?.[1]?.split(" | ").map((t) => t.replace(/ \(selected\)$/, ""));
   if (sections?.includes(action.id)) return true;
   return last.split("\n").some((l) => /^\s*(?:[\w.]+\.)?(?:IconTabFilter|ObjectPageSection|ObjectPageSubSection) #/.test(l) && sameControl(/#(\S+)/.exec(l)?.[1] ?? "", id));

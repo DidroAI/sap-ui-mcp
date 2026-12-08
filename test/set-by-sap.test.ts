@@ -116,6 +116,16 @@ describe("sameControl", () => {
     expect(sameControl("txtVBKD-BSTKD", "KD-BSTKD")).toBe(false);
     expect(sameControl("lblVBKD-BSTKD", "VBKD-BSTKD")).toBe(false);
   });
+  test("ids the SAP GUI resolver takes nearly right: another type, a criterion's name, its field without the report's prefix", () => {
+    expect(sameControl("txtRF05L-BELNR", "ctxtRF05L-BELNR")).toBe(true);
+    expect(sameControl("wnd[0]/usr/txtRF05L-BELNR", "ctxtRF05L-BELNR")).toBe(true);
+    expect(sameControl("ctxtMS_MATNR-LOW", "MS_MATNR")).toBe(true);
+    expect(sameControl("ctxtMS_MATNR-LOW", "ctxtMS_MATNR")).toBe(true);
+    expect(sameControl("ctxtMS_WERKS-LOW", "WERKS-LOW")).toBe(true);
+    expect(sameControl("ctxtMS_MATNR-HIGH", "ctxtMS_MATNR")).toBe(false);
+    expect(sameControl("ctxtMS_WERKS-HIGH", "WERKS-LOW")).toBe(false);
+    expect(sameControl("txtRF05L-BELNR", "ctxtRF05L-BELNR2")).toBe(false);
+  });
   test("another control is not", () => {
     expect(sameControl("ctxtZHDR-TYPE", "ctxtZHDR-TYP")).toBe(false);
     expect(sameControl("IsAutoPO::Field-cBoxBool", "PurchasingGroup::Field-input")).toBe(false);
@@ -376,6 +386,69 @@ describe("Views: what SAP set, first seen again after a section select, a tab or
     v.present("s", tabs(1, "1010"), true);
     after(v, popup, { do: "key", key: 0 });
     expect(marked(after(v, tabs(1, "1020"), { do: "key", key: 0 }))).toHaveLength(1);
+  });
+});
+
+describe("Views: SAP GUI ids written nearly right, controls inside a tab", () => {
+  const screen = (doc: string, matnr: string, werks: string) =>
+    [
+      "TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)",
+      'WINDOW wnd[0]  "Synthetic Document"',
+      ...Array.from({ length: 8 }, (_, i) => `ctxtZHDR-F${i}  field  Field ${i} = "v${i}"  (edit)`),
+      `txtRF05L-BELNR  field  Document = "${doc}"  (edit)`,
+      `ctxtMS_MATNR-LOW  field  Material = "${matnr}"  (edit)`,
+      'ctxtMS_MATNR-HIGH  field  to = ""  (edit)',
+      `ctxtMS_WERKS-LOW  field  Plant = "${werks}"  (edit)`,
+    ].join("\n");
+
+  test("a field set by an id the resolver takes (another type, a criterion's name, without the report's prefix) is the agent's after SAP formats it", () => {
+    for (const [id, value, next] of [
+      ["ctxtRF05L-BELNR", "123", screen("0000000123", "", "")],
+      ["MS_MATNR", "abc", screen("", "ABC", "")],
+      ["WERKS-LOW", "p1", screen("", "", "P1")],
+    ] as const) {
+      const v = new Views();
+      v.present("s", screen("", "", ""), true);
+      expect(after(v, next, { do: "set", id, value }, { do: "key", key: 0 })).not.toContain(SET_BY_SAP);
+    }
+  });
+
+  test("a radio button inside a tab, selected: not a tab select, nothing it changed is marked, nothing seen before is compared", () => {
+    const P = "wnd[0]/usr/tabsTAXI/tabpT\\01/ssubSUB:SAPMV45A:4400";
+    const tab = (a: boolean, org: string) =>
+      [
+        "TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)",
+        'WINDOW wnd[0]  "Synthetic Order: Overview"',
+        ...Array.from({ length: 8 }, (_, i) => `ctxtZHDR-F${i}  field  Field ${i} = "v${i}"  (edit)`),
+        `ctxtZHDR-ORG  field  Sales Organization = "${org}"  (edit)`,
+        `${P}/radA  radio  [${a ? "x" : " "}] Option A`,
+        `${P}/radB  radio  [${a ? " " : "x"}] Option B`,
+      ].join("\n");
+    const v = new Views();
+    v.present("s", tab(false, "1000"), true);
+    expect(after(v, tab(true, "1000"), { do: "select", id: `${P}/radA` })).not.toContain(SET_BY_SAP);
+    // A press inside the tab, run as a select: what it fills is its doing.
+    const w = new Views();
+    w.present("s", tab(false, "1000"), true);
+    expect(after(w, tab(false, "1010"), { do: "select", id: `${P}/btnCOPY` })).not.toContain(SET_BY_SAP);
+    // The values were forgotten: a later Enter compares nothing seen before the select.
+    expect(after(w, tab(false, "1020"), { do: "key", key: 0 })).toContain(SET_BY_SAP);
+    const x = new Views();
+    x.present("s", tab(false, "1000"), true);
+    after(x, tab(true, "1000"), { do: "select", id: `${P}/radA` });
+    expect(after(x, tab(true, "1000"), { do: "key", key: 0 })).not.toContain(SET_BY_SAP);
+  });
+
+  test("a tab strip with the tab in value is a tab select; a value starting with tabp on another control is not", () => {
+    const v = new Views();
+    const s1 = screen("", "", "");
+    v.present("s", s1, true);
+    after(v, s1, { do: "set", id: "ctxtZHDR-F0", value: "x" }, { do: "key", key: 0 });
+    expect(after(v, screen("9", "", ""), { do: "select", id: "wnd[0]/usr/tabsTS", value: "tabpT\\02" })).toContain(SET_BY_SAP);
+    const w = new Views();
+    w.present("s", s1, true);
+    after(w, s1, { do: "set", id: "ctxtZHDR-F0", value: "x" }, { do: "key", key: 0 });
+    expect(after(w, screen("9", "", ""), { do: "select", id: "wnd[0]/usr/cmbZ-KIND", value: "tabpX" })).not.toContain(SET_BY_SAP);
   });
 });
 
