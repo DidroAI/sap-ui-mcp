@@ -381,6 +381,35 @@ describe("ABAP Debugger: stepping", () => {
     }
   });
 
+  test("sap_act with Exit when the closing window still answers one read: the Exit's answer all the same (one action, a batch)", async () => {
+    for (const args of [{ action: { do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" } }, { actions: [{ do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" }, { do: "key", key: "F5" }] }]) {
+      let exited = false;
+      let reads = 0;
+      const { s } = await stoppedByAgent(
+        async () => {
+          exited = true;
+          return { done: true };
+        },
+        () => held(),
+      );
+      const { server } = createServer({ policy: OFF, surfaces: [s], code: false });
+      const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(a), client.connect(b)]);
+      // SAP GUI closes the debugger's window a moment after Exit: the first read after it still reaches the window.
+      stoppedRead = () => exited && reads++ >= 1;
+      try {
+        const r = (await client.callTool({ name: "sap_act", arguments: { session: `sapgui:${DBG}`, ...args } })) as { isError?: boolean; content: { text?: string }[] };
+        const text = r.content.map((c) => c.text ?? "").join("\n");
+        expect(text).toContain("Exit (Application continues running): the debugger closed and the program runs on");
+        expect(text).not.toContain("waits in the ABAP Debugger");
+        expect(r.isError).not.toBe(true);
+      } finally {
+        stoppedRead = () => false;
+      }
+    }
+  });
+
   test("sap_act with Exit in a batch: the Exit's answer, and the actions after it do not run", async () => {
     let exited = false;
     const { s } = await stoppedByAgent(
