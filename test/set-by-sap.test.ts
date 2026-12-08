@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { diffViews, sameControl, SET_BY_SAP } from "../src/core/diff.js";
+import { sameControl, SET_BY_SAP, SET_BY_SAP_MEANS } from "../src/core/diff.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { Views } from "../src/core/views.js";
 import { createServer } from "../src/server.js";
@@ -35,47 +35,69 @@ const gui = (type: string, org: string, box: boolean, state = "edit") =>
     "lblZHDR-TEXT  label  Some text",
   ].join("\n");
 
-describe("diffViews: what SAP set by itself", () => {
-  test("Fiori: the field the agent set is not marked; the box SAP ticked after it is", () => {
-    const d = diffViews(fioriPage("003", false), fioriPage("001", true), "", [], { entered: ["PurchasingGroup::Field-input"] });
-    expect(d.text.split("\n").slice(1)).toEqual([
+/** A view given to `s` after the actions, as an action's answer. */
+function after(v: Views, view: string, ...actions: Parameters<Views["ran"]>[1][]): string {
+  for (const a of actions) v.ran("s", a);
+  return v.acted("s", view);
+}
+
+describe("Views: what SAP set by itself, in one answer", () => {
+  test("Fiori: the field the agent set is not marked; the box SAP ticked after it is, and the mark is explained once", () => {
+    const v = new Views();
+    v.present("s", fioriPage("003", false), true);
+    const d = after(v, fioriPage("001", true), { do: "set", id: "PurchasingGroup::Field-input", value: "001" }, { do: "key", key: "Enter" });
+    expect(d.split("\n").slice(1)).toEqual([
       '~     Input #PurchasingGroup::Field-input "Purchasing Group": "001" (f4) {ctx:/C_Plant(P=\'1\')}',
       `~     CheckBox #IsAutoPO::Field-cBoxBool "Automatic Purchase Order Allowed": [x] checked  ${SET_BY_SAP}`,
+      SET_BY_SAP_MEANS,
     ]);
   });
 
   test("Fiori: a smart field set by its wrapper's id, a field written with #: still the agent's", () => {
-    const d = diffViews(fioriPage("003", false), fioriPage("001", false), "", [], { entered: ["#PurchasingGroup::Field"] });
-    expect(d.text).not.toContain(SET_BY_SAP);
+    const v = new Views();
+    v.present("s", fioriPage("003", false), true);
+    expect(after(v, fioriPage("001", false), { do: "set", id: "#PurchasingGroup::Field" }, { do: "key", key: "Enter" })).not.toContain(SET_BY_SAP);
   });
 
   test("Fiori: a line whose state or binding changed, not its value, is not marked", () => {
+    const v = new Views();
     const before = fioriPage("003", false);
-    const after = before.replace('"Field 3": "v3" (f4)', '"Field 3": "v3" (read-only) (f4) {ctx:/C_Other(P=\'2\')}');
-    const d = diffViews(before, after, "", [], { entered: ["PurchasingGroup::Field-input"] });
-    expect(d.text).toContain('"Field 3"');
-    expect(d.text).not.toContain(SET_BY_SAP);
+    v.present("s", before, true);
+    const d = after(v, before.replace('"Field 3": "v3" (f4)', '"Field 3": "v3" (read-only) (f4) {ctx:/C_Other(P=\'2\')}'), { do: "key", key: "Enter" });
+    expect(d).toContain('"Field 3"');
+    expect(d).not.toContain(SET_BY_SAP);
   });
 
   test("SAP GUI style: a field and a box SAP changed are marked, the agent's field is not; a label is never", () => {
-    const before = gui("", "1000", false).replace("Some text", "Old");
-    const d = diffViews(before, gui("OR", "1010", true), "", [], { entered: ["wnd[0]/usr/ctxtZHDR-TYPE"] });
-    expect(d.text.split("\n").slice(1)).toEqual([
+    const v = new Views();
+    v.present("s", gui("", "1000", false).replace("Some text", "Old"), true);
+    const d = after(v, gui("OR", "1010", true), { do: "set", id: "wnd[0]/usr/ctxtZHDR-TYPE", value: "OR" }, { do: "key", key: 0 });
+    expect(d.split("\n").slice(1)).toEqual([
       '~ ctxtZHDR-TYPE  field  Order Type = "OR"  (edit)',
       `~ ctxtZHDR-ORG  field  Sales Organization = "1010"  (edit)  ${SET_BY_SAP}`,
       `~ chkZHDR-FLAG  checkbox  [x] Complete delivery  ${SET_BY_SAP}`,
       "~ lblZHDR-TEXT  label  Some text",
+      SET_BY_SAP_MEANS,
     ]);
   });
 
-  test("fields that only closed for input are not marked (folded as before)", () => {
-    const d = diffViews(gui("", "1000", false), gui("", "1000", false, "read-only"), "", [], { entered: [] });
-    expect(d.text).not.toContain(SET_BY_SAP);
-    expect(d.text).toContain("fields closed for input");
+  test("a field set by its SAP name is the agent's (a refused Save after it ran nothing); a read-only total SAP sums is not marked", () => {
+    const v = new Views();
+    const screen = (po: string, total: string) => gui("", "1000", false).replace("lblZHDR-TEXT  label  Some text", `txtVBKD-BSTKD  field  Purch. Order No. = "${po}"  (edit)\ntxtZHDR-SUM  field  Total = "${total}"  (read-only)`);
+    v.present("s", screen("", "0,00"), true);
+    // DIAG flow va02 (test/sapgui-diag/flows.ts): set by name, then Save, refused, never ran.
+    const d = after(v, screen("PO-0002", "125,40"), { do: "set", id: "VBKD-BSTKD", value: "PO-0002" }, { do: "key", key: 0 });
+    expect(d).toContain('Purch. Order No. = "PO-0002"');
+    expect(d).toContain('Total = "125,40"');
+    expect(d).not.toContain(SET_BY_SAP);
   });
 
-  test("without `entered` (the agent pressed, scrolled, or did nothing), nothing is marked", () => {
-    expect(diffViews(fioriPage("003", false), fioriPage("001", true)).text).not.toContain(SET_BY_SAP);
+  test("fields that only closed for input are not marked (folded as before)", () => {
+    const v = new Views();
+    v.present("s", gui("", "1000", false), true);
+    const d = after(v, gui("", "1000", false, "read-only"), { do: "key", key: 0 });
+    expect(d).not.toContain(SET_BY_SAP);
+    expect(d).toContain("fields closed for input");
   });
 });
 
@@ -86,6 +108,13 @@ describe("sameControl", () => {
     expect(sameControl("PurchasingGroup::Field-input", "app-x--PurchasingGroup::Field-input")).toBe(true);
     expect(sameControl("PurchasingGroup::Field-input", "PurchasingGroup::Field")).toBe(true);
     expect(sameControl("PurchasingGroup::Field", "#PurchasingGroup::Field-input")).toBe(true);
+  });
+  test("a field by its SAP name, the view's id with its type before it", () => {
+    expect(sameControl("txtVBKD-BSTKD", "VBKD-BSTKD")).toBe(true);
+    expect(sameControl("ctxtACGL_HEAD-BLDAT", "ACGL_HEAD-BLDAT")).toBe(true);
+    expect(sameControl("wnd[0]/usr/chkZHDR-FLAG", "ZHDR-FLAG")).toBe(true);
+    expect(sameControl("txtVBKD-BSTKD", "KD-BSTKD")).toBe(false);
+    expect(sameControl("lblVBKD-BSTKD", "VBKD-BSTKD")).toBe(false);
   });
   test("another control is not", () => {
     expect(sameControl("ctxtZHDR-TYPE", "ctxtZHDR-TYP")).toBe(false);
@@ -191,8 +220,208 @@ describe("sap_act on a Fiori page (fake surface)", () => {
     const r = await call("sap_act", { actions: [{ do: "set", id: "PurchasingGroup::Field-input", value: "001" }, { do: "key", key: "Enter" }] });
     expect(r.error).toBe(false);
     expect(r.text).toContain(`"Automatic Purchase Order Allowed": [x] checked  ${SET_BY_SAP}`);
-    expect(r.text.match(/\(set by SAP\)/g)).toHaveLength(1);
+    expect(r.text.match(/ {2}\(set by SAP\)$/gm)).toHaveLength(1);
+    expect(r.text).toEndWith(SET_BY_SAP_MEANS);
     // A look right after: nothing ran since, nothing changed.
     expect((await call("sap_look")).text).not.toContain(SET_BY_SAP);
+  });
+});
+
+/**
+ * MD-05 (bench 2026-12-08): the agent sees the Purchasing section (box unchecked), sets purchasing group and MRP
+ * controller with Enter; the answer shows the MRP Data section, without the box; SAP ticked it. Only selecting
+ * Purchasing again shows it: it is SAP's, marked, though first seen again after a section select.
+ */
+type Section = "Purchasing" | "MRP Data";
+const plantPage = (o: { section: Section; group: string; mrp: string; auto: boolean; title?: string }) => {
+  const purchasing = [
+    'ObjectPageSection #PurchaseProcurement::Section "Purchasing"' + (o.section === "Purchasing" ? " (selected)" : ""),
+    '  ObjectPageSubSection #PurchaseProcurement::SubSection "Purchasing"',
+    `    Input #PurchasingGroup::Field-input "Purchasing Group": "Group ${o.group} (${o.group})" (f4) {ctx:/C_Plantproc(P='1710')}`,
+    `    CheckBox #IsAutoPurOrdCreationAllowed::Field-cBoxBool "Automatic Purchase Order Allowed": ${o.auto ? "[x] checked" : "[ ] unchecked"}`,
+    '    CheckBox #IsSourceListRequired::Field-cBoxBool "Source List Required": [ ] unchecked',
+    '    Input #TaxIndicator::Field-input "Tax Indicator": (f4)',
+  ];
+  const mrp = [
+    'ObjectPageSection #MrpGenData::Section "MRP Data"' + (o.section === "MRP Data" ? " (selected)" : ""),
+    '  ObjectPageSubSection #MRPData::SubSection "MRP Data"',
+    `    Input #MRPResponsible::Field-input "MRP Controller": "Controller (${o.mrp})" (f4)`,
+    ...Array.from({ length: 14 }, (_, i) => `    Input #Lot${i}::Field-input "Lot field ${i}": "${i}"`),
+  ];
+  return [
+    "FIORI  Material-manage  system XYZ/100  user U",
+    `PAGE ${o.title ?? "Plant 1 US (1710)"} - RM15 - Plant (#Material-manage&/C_Product(Product='RM15',IsActiveEntity=false)/to)`,
+    "DRAFT this page is a draft",
+    'ObjectPageHeader #objectPageHeader objectTitle="Plant 1 US" objectSubtitle="1710"',
+    `SECTIONS General Information | ${o.section === "Purchasing" ? "Purchasing (selected) | MRP Data" : "Purchasing | MRP Data (selected)"}  (select one by its title: {"do":"select","id":"General Information"})`,
+    ...(o.section === "Purchasing" ? [...purchasing, ...mrp.slice(0, 3)] : mrp),
+    'Button #footerObjectPageBackTo "Apply"',
+  ].join("\n");
+};
+const A = plantPage({ section: "Purchasing", group: "003", mrp: "MZ1", auto: false });
+const B = plantPage({ section: "MRP Data", group: "002", mrp: "002", auto: true });
+const C = plantPage({ section: "Purchasing", group: "002", mrp: "002", auto: true });
+const setBoth = [
+  { do: "set", id: "PurchasingGroup::Field-input", value: "002" },
+  { do: "key", key: "Enter" },
+  { do: "set", id: "MRPResponsible::Field-input", value: "002" },
+  { do: "key", key: "Enter" },
+];
+const marked = (t: string) => t.split("\n").filter((l) => l.endsWith(`  ${SET_BY_SAP}`));
+
+describe("Views: what SAP set, first seen again after a section select, a tab or a scroll", () => {
+  test("MD-05: the box SAP ticked on Enter is marked when the section is selected again; the agent's fields are not", () => {
+    const v = new Views();
+    v.present("s", A, true);
+    const b = after(v, B, ...setBoth);
+    expect(marked(b)).toEqual([]);
+    const c = after(v, C, { do: "select", id: "Purchasing" });
+    expect(marked(c).map((l) => l.replace(/^[~+] /, ""))).toEqual([`    CheckBox #IsAutoPurOrdCreationAllowed::Field-cBoxBool "Automatic Purchase Order Allowed": [x] checked  ${SET_BY_SAP}`]);
+    expect(c).toContain(SET_BY_SAP_MEANS);
+    // Seen now: it is not marked again.
+    expect(after(v, B, { do: "select", id: "MRP Data" })).not.toContain(SET_BY_SAP);
+    expect(after(v, C, { do: "select", id: "Purchasing" })).not.toContain(SET_BY_SAP);
+  });
+
+  test("the same, when the answer is the whole page: the line is marked in it", () => {
+    const v = new Views();
+    v.present("s", A, true);
+    after(v, B, ...setBoth);
+    // Another page in between (the whole page is the answer), back to the same page.
+    v.ran("s", { do: "select", id: "Purchasing" });
+    const c = v.acted("s", C, true);
+    expect(c).toStartWith("This is the whole screen.");
+    expect(marked(c)).toEqual([`    CheckBox #IsAutoPurOrdCreationAllowed::Field-cBoxBool "Automatic Purchase Order Allowed": [x] checked  ${SET_BY_SAP}`]);
+  });
+
+  test("a field never seen before on the page is not marked", () => {
+    const v = new Views();
+    v.present("s", B.replace("Purchasing | MRP Data (selected)", "Purchasing | MRP Data (selected)"), true);
+    after(v, plantPage({ section: "MRP Data", group: "002", mrp: "002", auto: true }), { do: "set", id: "MRPResponsible::Field-input", value: "002" }, { do: "key", key: "Enter" });
+    expect(after(v, C, { do: "select", id: "Purchasing" })).not.toContain(SET_BY_SAP);
+  });
+
+  test("a scroll of the page keeps what was seen; a look alone, with nothing run since, marks nothing", () => {
+    const v = new Views();
+    v.present("s", A, true);
+    after(v, B, ...setBoth);
+    expect(marked(after(v, C, { do: "scroll", how: "up" } as never))).toHaveLength(1);
+    const v2 = new Views();
+    v2.present("s", A, true);
+    expect(v2.present("s", plantPage({ section: "Purchasing", group: "003", mrp: "MZ1", auto: true }))).not.toContain(SET_BY_SAP);
+  });
+
+  test("Fiori: a value that changed across section selects alone (a section loading late) is not marked", () => {
+    const v = new Views();
+    v.present("s", A, true);
+    after(v, plantPage({ section: "MRP Data", group: "003", mrp: "MZ1", auto: false }), { do: "select", id: "MRP Data" });
+    expect(after(v, plantPage({ section: "Purchasing", group: "003", mrp: "MZ1", auto: true }), { do: "select", id: "Purchasing" })).not.toContain(SET_BY_SAP);
+  });
+
+  test("a press or a click in between (Apply, a row, a button): nothing seen before it is compared, nothing marked", () => {
+    for (const between of [{ do: "press", id: "footerObjectPageBackTo" }, { do: "click", id: "__clone19" }, { do: "key", key: "F4" }, { do: "failed" }]) {
+      const v = new Views();
+      v.present("s", A, true);
+      after(v, B, ...setBoth);
+      expect(after(v, C, between, { do: "select", id: "Purchasing" })).not.toContain(SET_BY_SAP);
+    }
+  });
+
+  test("leaving the object: another page's field of the same id is not compared with this one's", () => {
+    const v = new Views();
+    v.present("s", A, true);
+    after(v, B, ...setBoth);
+    // Plant 1010 under the same ids, reached without a press (a sub-page of another plant): another PAGE line.
+    const other = plantPage({ section: "Purchasing", group: "001", mrp: "001", auto: true, title: "Plant 1 DE (1010)" });
+    expect(after(v, other, { do: "select", id: "Purchasing" })).not.toContain(SET_BY_SAP);
+  });
+
+  test("an id on two lines with two values is left out; a generated id (a table row's clone) is never marked", () => {
+    const v = new Views();
+    const dup = (x: string, y: string) => A.replace('    Input #TaxIndicator::Field-input "Tax Indicator": (f4)', `    Input #Tax::Field-input "Tax": "${x}"\n    Input #Tax::Field-input "Tax": "${y}"\n    Input #__clone7 "Qty": "${x}"`);
+    v.present("s", dup("1", "2"), true);
+    expect(after(v, dup("2", "3"), { do: "key", key: "Enter" })).not.toContain(SET_BY_SAP);
+  });
+
+  test("an entry not sent yet stays the agent's past the next view; once sent and seen, SAP's change to it is marked", () => {
+    const v = new Views();
+    v.present("s", A, true);
+    v.ran("s", { do: "check", id: "IsAutoPurOrdCreationAllowed::Field-cBoxBool", value: true });
+    v.ran("s", { do: "select", id: "MRP Data" });
+    after(v, plantPage({ section: "MRP Data", group: "003", mrp: "MZ1", auto: true }));
+    // Back on Purchasing: the box the agent ticked is its own.
+    const ticked = plantPage({ section: "Purchasing", group: "003", mrp: "MZ1", auto: true });
+    expect(after(v, ticked, { do: "select", id: "Purchasing" })).not.toContain(SET_BY_SAP);
+    // Enter sends it; SAP then clears it: SAP's.
+    after(v, ticked, { do: "key", key: "Enter" });
+    expect(marked(after(v, A, { do: "key", key: "Enter" }))).toHaveLength(1);
+  });
+
+  test("SAP GUI: a value SAP changed on Enter, seen again after a tab, is marked; after a popup and back too", () => {
+    const tabs = (tab: 1 | 2, org: string) =>
+      [
+        "TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100)",
+        'WINDOW wnd[0]  "Synthetic Order: Overview"',
+        "tabsTS  tabstrip  tabpT\\01 | tabpT\\02",
+        ...(tab === 1 ? Array.from({ length: 8 }, (_, i) => `ctxtZHDR-F${i}  field  Field ${i} = "v${i}"  (edit)`) : []),
+        ...(tab === 1 ? [`ctxtZHDR-ORG  field  Sales Organization = "${org}"  (edit)`] : ['ctxtZHDR-TYPE  field  Order Type = "OR"  (edit)']),
+      ].join("\n");
+    const v = new Views();
+    v.present("s", tabs(1, "1000"), true);
+    after(v, tabs(2, "1000"), { do: "select", id: "tabpT\\02" });
+    after(v, tabs(2, "1000"), { do: "set", id: "ctxtZHDR-TYPE", value: "OR" }, { do: "key", key: 0 });
+    expect(marked(after(v, tabs(1, "1010"), { do: "select", id: "tabpT\\01" }))).toEqual([`ctxtZHDR-ORG  field  Sales Organization = "1010"  (edit)  ${SET_BY_SAP}`]);
+    // A popup (its own screen) on Enter, answered with Enter: the screen below keeps what was seen on it.
+    const popup = "TRANSACTION ZT01  PROGRAM SAPLSPO1  SCREEN 500  SYSTEM XYZ (100)\nWINDOW wnd[1]  \"Information\"\nbtnOK  button  OK";
+    v.present("s", tabs(1, "1010"), true);
+    after(v, popup, { do: "key", key: 0 });
+    expect(marked(after(v, tabs(1, "1020"), { do: "key", key: 0 }))).toHaveLength(1);
+  });
+});
+
+describe("sap_act on a Fiori page (fake surface): MD-05", () => {
+  test("set and Enter answer the MRP section; select Purchasing: the box SAP ticked is marked and explained", async () => {
+    const fiori = new FakeSurface("fiori");
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [fiori], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    let group = "003";
+    let mrp = "MZ1";
+    let auto = false;
+    let section: Section = "Purchasing";
+    fiori.add(
+      { id: "chrome:1", system: "XYZ", transaction: "Material-manage" },
+      {
+        view: A,
+        assess: (x) => ({ risk: "navigate", reason: x.do }),
+        onAct: (x, s) => {
+          if (x.do === "set" && x.id === "PurchasingGroup::Field-input") group = String(x.value);
+          if (x.do === "set" && x.id === "MRPResponsible::Field-input") mrp = String(x.value);
+          // SAP's derivation on the purchasing group, and the page scrolls to the field last set.
+          if (x.do === "key") {
+            if (group === "002") auto = true;
+            section = mrp === "MZ1" ? "Purchasing" : "MRP Data";
+          }
+          if (x.do === "select") section = x.id as Section;
+          s.view = plantPage({ section, group, mrp, auto });
+        },
+      },
+    );
+    expect((await call("sap_look")).text).toContain("[ ] unchecked");
+    const r1 = await call("sap_act", { actions: setBoth });
+    expect(r1.error).toBe(false);
+    expect(r1.text).not.toContain("Automatic Purchase Order Allowed");
+    expect(r1.text).not.toContain(SET_BY_SAP);
+    const r2 = await call("sap_act", { actions: [{ do: "select", id: "Purchasing" }] });
+    expect(r2.error).toBe(false);
+    expect(marked(r2.text)).toHaveLength(1);
+    expect(marked(r2.text)[0]).toContain('"Automatic Purchase Order Allowed": [x] checked');
+    expect(r2.text).toContain(SET_BY_SAP_MEANS);
+    expect(r2.text).not.toContain(`"Group 002 (002)" (f4) {ctx:/C_Plantproc(P='1710')}  ${SET_BY_SAP}`);
   });
 });

@@ -136,10 +136,17 @@ compact view leaves out.
 
 - A control whose rows changed for the most part (a list that was scrolled)
   is given whole.
-- A field whose value changed though the agent did not enter it, after
-  actions that only entered values and pressed Enter, ends with
+- A field whose value differs from the last value the agent saw on the
+  same page or screen, which the agent did not enter, ends with
   `(set by SAP)`: SAP's own defaulting or derivation, not the agent's
-  doing. After a press, a scroll or a tab, changes are not marked.
+  doing. It is marked also when it first comes back into view after a
+  section select, a tab or a scroll of the page, and a line under the
+  answer says what the mark means: SAP's doing, as for any user making
+  that entry, so no reason to stop or ask unless the task is about the
+  field. Not marked: a field not seen before on the page, a read-only
+  field, the agent's own entry (also as SAP formats it on Enter), and what
+  changed after a press or a click (the values seen before it are not
+  compared).
 - The whole screen is always sent on a new transaction, a new screen or a
   new popup, and when the changes are not much shorter than it (a diff
   longer than 60% of the whole view, or longer than the view it would
