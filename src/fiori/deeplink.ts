@@ -21,7 +21,7 @@
 export type DeepLink =
   | { wait: true }
   | { route: string; set: string; keys: string }
-  | { why: string; values?: Record<string, string> };
+  | { why: string; values?: Record<string, string>; framed?: true };
 
 /**
  * The object page route of `key` in the app the launchpad shows for `intent`, read from the running app.
@@ -42,6 +42,12 @@ export async function ui5DeepLink(req: { intent: string; key: string | Record<st
     const i: C = await app?.getIntent?.();
     if (i?.semanticObject && `${i.semanticObject}-${i.action}` !== intentOf(req.intent)) return { wait: true };
     comp = app?.componentInstance;
+    // A transaction, a Web Dynpro app or a UI5 app the launchpad runs in an iframe: no page of it to read here, and
+    // no filter bar in this frame. Said at once, not waited for (a Customer-display mapped to XD03).
+    const type = typeof app?.applicationType === "string" ? app.applicationType : undefined;
+    const other = type && type !== "UI5" ? type : undefined;
+    const framed = !other && !comp && typeof document !== "undefined" && [...document.querySelectorAll("iframe")].some((f) => f.id.startsWith("application-") && f.id.includes(intentOf(req.intent)));
+    if (other || framed) return { why: `the app is a ${other ?? "framed"} app, not a Fiori elements page: enter the key on its screen`, framed: true };
   } catch {
     comp = undefined;
   }
@@ -171,7 +177,7 @@ export async function ui5DeepLink(req: { intent: string; key: string | Record<st
   const select = [...keys, ...(drafts ? ["HasDraftEntity"] : [])].join(",");
   let values: Record<string, string> = {};
   if (typeof req.key === "string") {
-    if (own.length !== 1) return asked(`${route.set} has the keys ${own.join(", ")}: name each, e.g. "key":"${own.map((k) => `${k}=...`).join(",")}"`, own[0] ? { [own[0]]: req.key } : undefined);
+    if (own.length !== 1) return asked(`${route.set} has the keys ${own.join(", ")}: name each, e.g. "key":"${own.map((k) => `${k}=...`).join(",")}"`);
     values[own[0] as string] = req.key;
   } else {
     const props: Record<string, string> = {};

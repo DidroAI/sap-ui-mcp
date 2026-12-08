@@ -19,7 +19,7 @@
  * of that until their timeout.
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { asJudged, checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
+import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
@@ -437,15 +437,18 @@ export class Sap {
       judged = view;
     }
     this.driverInfo = info;
-    const here = sessionRefusal(this.policy, info);
-    if (here && !leavesTransaction(this.policy, action)) {
+    const stay = (assessed?: Assessment) => {
+      const here = stayRefusal(this.policy, info, action, assessed);
+      if (!here) return;
       const why = `this session is in a transaction scripts may not work in: ${here}`;
       refusedOn(driver, action, why);
       throw new Refused(why);
-    }
+    };
+    stay();
     if (action.do === "open" && info.surface !== "fiori" && info.surface !== "webdynpro") throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     const assessment = rated ?? (await driver.assess(action));
+    stay(assessment);
     const verdict = decide(this.policy, action, assessment);
     if (!verdict.run) {
       refusedOn(driver, action, verdict.refused, assessment.risk);

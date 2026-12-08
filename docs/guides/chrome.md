@@ -291,7 +291,8 @@ Opening an app is navigation for the guard, and `SAP_ALLOW_TCODES` and
 `SAP_BLOCK_TCODES` are checked against the intent before it is opened. An
 intent that carries a function code for a transaction (`DYNP_OKCODE`)
 counts as a write, and so does an address that opens edit mode
-(`preferredMode=edit`). When the user may not open the app, the launchpad says
+(`preferredMode=edit`), written or added by the launchpad when it resolves
+the intent. When the user may not open the app, the launchpad says
 so in a popup, and the answer holds it.
 
 ### Working in an app

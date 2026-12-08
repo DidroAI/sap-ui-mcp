@@ -116,6 +116,9 @@ export function okcodeKind(value: unknown): Okcode {
   return { kind: "transaction", tcode: name };
 }
 
+/** An address that starts with a launchpad intent. */
+const INTENT = /^#?[A-Za-z0-9_]+-[A-Za-z0-9_]+/;
+
 /** The transaction an okcode would open (okcodeKind), or the Fiori app an open action names, if any. */
 export function tcodeOf(action: Action): string | undefined {
   // Fiori: the app an open action names, as the lists spell an intent ("#SalesOrder-manage?..." -> "SALESORDER-MANAGE").
@@ -264,6 +267,22 @@ export function leavesTransaction(policy: Policy, action: Action): boolean {
   const k = okcodeKind(action.value);
   if (k.kind === "close") return true;
   return k.kind === "transaction" && /^\/[nN*]/.test(action.value.trim()) && !listRefusal(policy, action);
+}
+
+/**
+ * Why the transaction the session is in refuses this action, or undefined. An open by an app's title or business
+ * object names no transaction until the driver resolves it: before the assessment it passes, after it (`assessment`)
+ * it is judged on the intent it resolved to (`asJudged`), as `decide` judges it. Callers check before and after assess.
+ */
+export function stayRefusal(policy: Policy, info: Pick<SessionInfo, "transaction" | "gui" | "wda"> & { surface?: string }, action: Action, assessment?: Assessment): string | undefined {
+  const here = sessionRefusal(policy, info);
+  if (!here) return undefined;
+  const a = assessment ? asJudged(action, assessment) : action;
+  if (leavesTransaction(policy, a)) return undefined;
+  // In a launchpad tab, a name that is no intent ("Customer", "Manage Questions") is a title until the driver resolves it.
+  const title = a.do === "open" && typeof a.app === "string" && !!a.app.trim() && !INTENT.test(a.app.trim()) && (info.surface === "fiori" || !tcodeOf(a));
+  if (!assessment && title) return undefined;
+  return here;
 }
 
 /** Why a transaction is refused, or undefined when allowed. */

@@ -135,6 +135,28 @@ describe("Views: the actions since the last view", () => {
     expect(v.present("s", v1)).not.toContain(SET_BY_SAP);
   });
 
+  test("set in one call, Enter in the next: the value SAP formatted is still the agent's", () => {
+    const v = new Views();
+    v.present("s", gui("", "1000", false), true);
+    v.ran("s", { do: "set", id: "ctxtZHDR-TYPE", value: "or" });
+    expect(v.acted("s", gui("or", "1000", false))).not.toContain(SET_BY_SAP);
+    v.ran("s", { do: "key", key: 0 });
+    const d = v.acted("s", gui("OR", "1010", false));
+    expect(d).toContain('~ ctxtZHDR-TYPE  field  Order Type = "OR"  (edit)\n');
+    expect(d).toContain(`Sales Organization = "1010"  (edit)  ${SET_BY_SAP}`);
+    // The Enter sent it: a later Enter that changes it again is SAP's.
+    v.ran("s", { do: "key", key: 0 });
+    expect(v.acted("s", gui("ZOR", "1010", false))).toContain(`Order Type = "ZOR"  (edit)  ${SET_BY_SAP}`);
+  });
+
+  test("set, then a look: the look marks nothing", () => {
+    const v = new Views();
+    v.present("s", gui("", "1000", false), true);
+    v.ran("s", { do: "set", id: "ctxtZHDR-TYPE", value: "OR" });
+    v.acted("s", gui("OR", "1000", false));
+    expect(v.present("s", gui("OR", "1010", false))).not.toContain(SET_BY_SAP);
+  });
+
   test("a failed action: its effects are not known, nothing is marked", () => {
     const v = new Views();
     v.present("s", v0, true);

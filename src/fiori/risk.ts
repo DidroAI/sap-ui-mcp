@@ -444,6 +444,8 @@ export const RULES: Rule[] = [
   { name: "launchpad entry that only opens something (id)", risk: "navigate", when: (f) => ID_SHELL.test(f.id) && !endsLogon(f.text) },
   // A link or a tile whose address SAP reads as a function to run ("#Shell-startGUI?sap-ui2-tcode=*VA02%20DYNP_OKCODE=SICH").
   { name: "address carries a function code or does not decode", risk: "commit", when: (f) => !!address(f) && !!runsFunction(address(f) ?? "") },
+  // A link or a tile to an address that starts the app in edit or create mode makes a draft at once, as open does.
+  { name: "address opens the app in edit mode (a draft)", risk: "commit", when: (f) => !!address(f) && !!opensEditMode(address(f) ?? "") },
   // A "javascript:" address runs its script on the click, whatever the handlers say ("javascript:approve(4711)");
   // only one that does nothing ("javascript:void(0)") leaves the press to the handlers.
   { name: "address runs a script", risk: "commit", when: (f) => runsScript(f) },
@@ -641,12 +643,21 @@ function runsFunction(app: string): string | undefined {
  * Fiori elements start an app in edit or create mode when its address says so (preferredMode=edit or create: a
  * draft is made at once), and show a draft in edit mode (IsActiveEntity=false, a DraftUUID that is not all zeros).
  */
-const EDIT_MODE = /[?&]preferredMode=(?!display(?:&|$))|[?&]mode=(?:edit|create)\b|IsActiveEntity=false|DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')/i;
+const EDIT_MODE = /[?&]preferredMode=(?!display(?:&|$))|[?&]mode=(?:edit|create)\b|[?&]change_mode=edit\b|IsActiveEntity=false|DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')/i;
 
 /** Why an address opens an app in edit mode, or undefined; read decoded as runsFunction reads it. Exported for tests. */
 export function opensEditMode(app: string): string | undefined {
   const rounds = decodeRounds(app) ?? [];
   return [app, ...rounds].some((t) => EDIT_MODE.test(t)) ? "the address opens the app in edit mode (a draft)" : undefined;
+}
+
+/**
+ * Why the address the launchpad resolved an intent to (its target mapping's URL, with the mapping's default parameters:
+ * "...?preferredMode=create", Web Dynpro's "change_mode=EDIT") starts the app writing, or undefined.
+ */
+export function targetWrites(url: string): string | undefined {
+  const why = runsFunction(url) ?? opensEditMode(url);
+  return why ? `the launchpad starts it with ${why.replace(/^the address /, "an address that ")}` : undefined;
 }
 
 /**

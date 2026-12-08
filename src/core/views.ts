@@ -75,8 +75,11 @@ export class Views {
   /**
    * Per session: the ids the agent entered values in since the view it got last, or null once it did something else
    * than enter values and press Enter (a press, a scroll): what SAP changed then is not told apart (diff.ts `entered`).
+   * `pending`: the ids entered that no Enter has sent to SAP yet; they stay entered past the next view, else a value
+   * set in one call and formatted by SAP on the Enter of the next (a date, an amount) read as SAP's. `acted`: an
+   * action ran since the view; a look alone marks nothing.
    */
-  private since = new Map<string, string[] | null>();
+  private since = new Map<string, { ids: string[]; pending: string[]; acted: boolean } | null>();
 
   /**
    * `shorten` false gives every view with its hints whole, as the CLI needs: it saves the screen to a file the
@@ -94,15 +97,24 @@ export class Views {
   ran(session: string, action: { do: string; id?: unknown; key?: unknown; value?: unknown }): void {
     const now = this.since.get(session);
     if (now === null) return;
-    const ids = now ?? [];
-    if (ENTRY.has(action.do) && typeof action.id === "string" && action.id) this.since.set(session, [...ids, action.id]);
-    else if (action.do === "key" && (action.key === 0 || action.key === "Enter")) this.since.set(session, ids);
+    const { ids, pending } = now ?? { ids: [], pending: [] };
+    if (ENTRY.has(action.do) && typeof action.id === "string" && action.id) this.since.set(session, { ids: [...ids, action.id], pending: [...pending, action.id], acted: true });
+    else if (action.do === "key" && (action.key === 0 || action.key === "Enter")) this.since.set(session, { ids, pending: [], acted: true });
     else this.since.set(session, null);
+  }
+
+  /** The ids entered since the last view, when only entries and Enter ran since (`since`). */
+  private enteredSince(session: string): string[] | undefined {
+    const now = this.since.get(session);
+    return now?.acted ? now.ids : undefined;
   }
 
   /** The agent was given this (compact) view of the session; `complete`: the view before its hints. */
   remember(session: string, view: string, complete = view, full = false): void {
-    this.since.delete(session);
+    // Entries no Enter has sent yet are still the agent's in the view after that Enter.
+    const pending = this.since.get(session)?.pending ?? [];
+    if (pending.length) this.since.set(session, { ids: pending, pending, acted: false });
+    else this.since.delete(session);
     const kept = (this.bySession.get(session) ?? []).filter((v) => !sameScreen(v.view, view));
     kept.push({ view, complete, ...(full ? { full } : {}) });
     this.bySession.set(session, kept.slice(-KEPT));
@@ -175,7 +187,7 @@ export class Views {
     // the full view's columns. Said so for the next answer too, until the view goes out whole.
     let carried = false;
     // What the agent entered since its last view (`ran`): only when that view is the one the diff counts from.
-    const entered = kept.length && sameScreen((kept[kept.length - 1] as Given).view, view) ? (this.since.get(session) ?? undefined) : undefined;
+    const entered = kept.length && sameScreen((kept[kept.length - 1] as Given).view, view) ? (this.enteredSince(session)) : undefined;
     if (!whole && this.mode === "diff") {
       for (let i = kept.length - 1; i >= 0; i--) {
         const prev = kept[i] as Given;

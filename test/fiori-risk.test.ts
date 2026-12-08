@@ -111,6 +111,12 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["smart link with onAssign", { type: "sap.ui.comp.navpopover.SmartLink", id: "__link12", text: "4711", handlers: ["onAssign"] }, "commit", "control with a press handler that is not known to be safe"],
   ["smart link with its own handler", { type: "sap.ui.comp.navpopover.SmartLink", id: "__link13", text: "4711", handlers: ["_linkPressed"] }, "navigate", "link"],
   ["link to an app with onAssign", { type: "sap.m.Link", id: "__link14", text: "4711", href: "#SalesOrder-display", handlers: ["onAssign"] }, "commit", "button that is not known to be safe"],
+  // An address that starts the app in edit or create mode (a draft), on a link or a tile, as open judges it.
+  ["link to create mode", { type: "sap.m.Link", id: "__link20", text: "Create", href: "#SalesOrder-manageSalesOrderV2?preferredMode=create" }, "commit", "address opens the app in edit mode (a draft)"],
+  ["tile to create mode", { type: "sap.m.GenericTile", id: "__tile20", text: "Create Sales Orders", href: "#SalesOrder-manageSalesOrderV2?preferredMode=create" }, "commit", "address opens the app in edit mode (a draft)"],
+  ["link to a draft", { type: "sap.m.Link", id: "__link21", text: "4711", href: "#X-manage&/C_X(ID='1',IsActiveEntity=false)" }, "commit", "address opens the app in edit mode (a draft)"],
+  ["tile to a draft", { type: "sap.m.GenericTile", id: "__tile21", text: "Draft", href: "#X-manage&/C_X(ID='1',IsActiveEntity=false)" }, "commit", "address opens the app in edit mode (a draft)"],
+  ["link to a Web Dynpro app in edit mode", { type: "sap.m.Link", id: "__link22", text: "Questions", href: "#Q-manage?change_mode=EDIT" }, "commit", "address opens the app in edit mode (a draft)"],
   ["tile whose address runs a function", { type: "sap.m.GenericTile", id: "__tile9", text: "Goods Receipt", href: "#Shell-startGUI?sap-ui2-tcode=*MIGO%20DYNP_OKCODE=POST" }, "commit", "address carries a function code or does not decode"],
   // review S9(d): OK or the emphasized button of a question that is not known to be safe
   ["emphasized OK of a question", button("OK", { buttonType: "Emphasized", ...dialog("Confirmation", "Assign order 4711 to supplier 100?", "sap.m.MessageBox") }), "commit", "confirms a question"],

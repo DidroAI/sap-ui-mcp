@@ -149,12 +149,58 @@ describe("a title or a business object resolves to the user's launchpad's intent
   });
 });
 
+describe("open is judged on the address the launchpad starts the app with", () => {
+  const driver = async (found: unknown) => {
+    const o = await openFiori(ORDER_EN, "display");
+    const run = o.world.run.bind(o.world);
+    o.world.run = (fn: (...a: unknown[]) => unknown, arg: unknown) => (fn.name === "ui5Apps" ? found : run(fn, arg));
+    return o;
+  };
+  test("a bare intent whose target mapping defaults to create mode: commit, refused with writes off", async () => {
+    const o = await driver({ ok: true, apps: [], resolved: "/sap/bc/ui5_ui5/sap/sd_sov2_mans1/index.html?preferredMode=create&sap-ushell-defaultedParameterNames=%5B%22preferredMode%22%5D" });
+    const a = normalizeAction({ do: "open", app: "#SalesOrder-manageSalesOrderV2" });
+    const r = await o.driver.assess(a);
+    expect(r.risk).toBe("commit");
+    const v = decide(off, a, r, false, "fiori");
+    expect(v.run).toBe(false);
+    expect("refused" in v && v.refused).toContain("the launchpad starts it with an address that opens the app in edit mode");
+  });
+  test("a title whose app is a Web Dynpro app in change mode: commit", async () => {
+    const o = await driver({ apps: [{ title: "Manage Questions", intent: "#SupplierEvalQuestionLibrary-manage" }], pick: "#SupplierEvalQuestionLibrary-manage", resolved: "/sap/bc/webdynpro/SRMSMC/WDA_QLB_OVP_MAIN?sap-client=100&change_mode=EDIT" });
+    const r = await o.driver.assess(normalizeAction({ do: "open", app: "Manage Questions" }));
+    expect(r).toEqual(expect.objectContaining({ risk: "commit", app: "#SupplierEvalQuestionLibrary-manage" }));
+  });
+  test("the launchpad does not say how it starts the app: commit; a display target: navigate", async () => {
+    expect((await (await driver({ apps: [], resolved: null })).driver.assess(normalizeAction({ do: "open", app: "#X-manage" }))).risk).toBe("commit");
+    expect((await (await driver({ ok: true, apps: [], resolved: "/sap/bc/ui5_ui5/sap/x/index.html?sap-client=100" })).driver.assess(normalizeAction({ do: "open", app: "#X-manage" }))).risk).toBe("navigate");
+  });
+  test("ui5Apps reads the target from the launchpad's resolution, opening nothing", async () => {
+    const asked: string[] = [];
+    page({
+      hash: "#Shell-home",
+      sap: {
+        ushell: {
+          Container: {
+            getServiceAsync: async (n: string) =>
+              n === "Navigation"
+                ? { isNavigationSupported: async () => [{ supported: true }] }
+                : { resolveHashFragment: async (h: string) => (asked.push(h), { url: `/app?preferredMode=create&for=${h}` }) },
+          },
+        },
+      },
+    });
+    expect((await ui5Apps({ hash: "#SalesOrder-manageSalesOrderV2" })).resolved).toBe("/app?preferredMode=create&for=#SalesOrder-manageSalesOrderV2");
+    expect(asked).toEqual(["#SalesOrder-manageSalesOrderV2"]);
+  });
+});
+
 /** A Fiori elements V2 app, as the launchpad runs it: router, manifest, V2 metadata and reads. */
-function v2App(o: { rows?: Record<string, Record<string, unknown>>; reads?: string[]; intent?: string } = {}) {
+function v2App(o: { rows?: Record<string, Record<string, unknown>>; reads?: string[]; intent?: string; companyKey?: boolean } = {}) {
   const reads = o.reads ?? [];
   const type = {
-    key: { propertyRef: [{ name: "BusinessPartner" }, { name: "DraftUUID" }, { name: "IsActiveEntity" }] },
+    key: { propertyRef: [...(o.companyKey ? [{ name: "CompanyCode" }] : []), { name: "BusinessPartner" }, { name: "DraftUUID" }, { name: "IsActiveEntity" }] },
     property: [
+      { name: "CompanyCode", type: "Edm.String" },
       { name: "BusinessPartner", type: "Edm.String" },
       { name: "DraftUUID", type: "Edm.Guid" },
       { name: "IsActiveEntity", type: "Edm.Boolean" },
@@ -265,9 +311,25 @@ describe("ui5DeepLink reads the route from the running app", () => {
     expect(await ui5DeepLink({ intent: "#Customer-manage", key: { IsActiveEntity: "false", BusinessPartner: "1" } })).toMatchObject({ why: "IsActiveEntity is not given: the object opens as saved, never as a draft" });
     expect(await ui5DeepLink({ intent: "#Customer-manage", key: { Customer: "none" } })).toEqual({ why: "no C_BusinessPartnerCustomer has Customer=none", values: { Customer: "none" } });
   });
+  test("V2: an entity of several own keys and one id: no filter guessed, the basic search takes it", async () => {
+    v2App({ companyKey: true });
+    const r = await ui5DeepLink({ intent: "#Customer-manage", key: "5100000383" });
+    expect(r).toEqual({ why: 'C_BusinessPartnerCustomer has the keys CompanyCode, BusinessPartner: name each, e.g. "key":"CompanyCode=...,BusinessPartner=..."' });
+  });
   test("another app still on screen: wait", async () => {
     v2App({ intent: "Supplier-manage" });
     expect(await ui5DeepLink({ intent: "#Customer-manage", key: "1" })).toEqual({ wait: true });
+  });
+  test("a transaction or Web Dynpro app the launchpad runs: said at once, not waited for", async () => {
+    for (const applicationType of ["TR", "WDA"]) {
+      page({
+        hash: "#Customer-display",
+        sap: { ushell: { Container: { getServiceAsync: async () => ({ getCurrentApplication: () => ({ applicationType, getIntent: async () => ({ semanticObject: "Customer", action: "display" }) }) }) } } },
+      });
+      const t0 = Date.now();
+      expect(await ui5DeepLink({ intent: "#Customer-display", key: "1000" })).toEqual({ why: `the app is a ${applicationType} app, not a Fiori elements page: enter the key on its screen`, framed: true });
+      expect(Date.now() - t0).toBeLessThan(500);
+    }
   });
   test("V4: the route of the manifest, its entity set from the target; one key alone", async () => {
     const binds = v4App({ SalesOrder: "5636" });
@@ -344,9 +406,113 @@ describe("the driver opens the object, and judges the address it built", () => {
       expect(said).toContain("no page for key 1 (its address was not opened (open #X-manage&/");
     }
   });
+  test("an app in a frame of its own: no wait for a filter bar, the key said not used", async () => {
+    const { o, opened } = await driver({ why: "the app is a TR app, not a Fiori elements page: enter the key on its screen", framed: true });
+    const t0 = Date.now();
+    const said = await o.driver.act(normalizeAction({ do: "open", app: "#Customer-display", key: "1000" }));
+    expect(said).toStartWith("open #Customer-display; key 1000 not used (the app is a TR app, not a Fiori elements page: enter the key on its screen); ");
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(opened).toEqual(["#Customer-display"]);
+  });
   test("no route: the list, filtered by the key", async () => {
     const { o, opened } = await driver({ why: "there is no C_X Id=2", values: { Id: "2" } });
     expect(await o.driver.act(normalizeAction({ do: "open", app: "#X-manage", key: "2" }))).toStartWith('open #X-manage; no page for key 2 (there is no C_X Id=2): the list is filtered by {"Id":"2"}; ');
     expect(opened).toEqual(["#X-manage"]);
+  });
+});
+
+describe("sap_act: open's key at the top level (fake surface)", () => {
+  const serve = async (transaction: string) => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const { createServer } = await import("../src/server.js");
+    const { FakeSurface } = await import("./fakes.js");
+    const fiori = new FakeSurface("fiori");
+    fiori.add({ id: "chrome:1", system: "XYZ", transaction }, { view: `FIORI  ${transaction}  system XYZ/100\nPAGE List` });
+    const { server } = createServer({ policy: off, surfaces: [fiori], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = async (args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    const acts = () => fiori.log.filter((l) => l.op === "act").map((l) => l.action);
+    return { call, acts };
+  };
+
+  test("{app, key} in the app on screen opens that object", async () => {
+    const { call, acts } = await serve("Customer-manage");
+    const r = await call({ app: "#Customer-manage", key: "USCU_S04" });
+    expect(r.error).toBe(false);
+    expect(acts()).toEqual([expect.objectContaining({ do: "open", app: "#Customer-manage", key: "USCU_S04" })]);
+  });
+
+  test("{app, key, actions}: the key goes with the open, the steps run after it", async () => {
+    const { call, acts } = await serve("Shell-home");
+    const r = await call({ app: "#Customer-manage", key: "USCU_S04", actions: [{ do: "press", id: "btnGo" }] });
+    expect(r.error).toBe(false);
+    expect(acts().map((a) => a?.do)).toEqual(["open", "press"]);
+    expect(acts()[0]).toEqual(expect.objectContaining({ app: "#Customer-manage", key: "USCU_S04" }));
+  });
+
+  test("an object key at the top level passes the schema", async () => {
+    const { call, acts } = await serve("Shell-home");
+    const r = await call({ do: "open", app: "#Customer-manage", key: { Customer: "USCU_S04" } });
+    expect(r.error).toBe(false);
+    expect(acts()[0]).toEqual(expect.objectContaining({ do: "open", key: { Customer: "USCU_S04" } }));
+  });
+
+  test("{app, do:key, key:Enter} in the app on screen: the key is Enter's, nothing is opened", async () => {
+    const { call, acts } = await serve("Customer-manage");
+    expect((await call({ app: "#Customer-manage", do: "key", key: "Enter" })).error).toBe(false);
+    expect(acts().map((a) => a?.do)).toEqual(["key"]);
+  });
+});
+
+describe("an open by title leaves an app the lists refuse when its intent is allowed", () => {
+  const allow = policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_TCODES: "CUSTOMER-MANAGE" });
+  const info = { transaction: "Other-app", surface: "fiori" };
+  test("stayRefusal: a title passes until assessed, then its intent is judged", async () => {
+    const { stayRefusal } = await import("../src/core/guard.js");
+    const a = normalizeAction({ do: "open", app: "Customer" });
+    expect(stayRefusal(allow, info, a)).toBeUndefined();
+    expect(stayRefusal(allow, info, a, { risk: "navigate", reason: "open", app: "#Customer-manage" })).toBeUndefined();
+    expect(stayRefusal(allow, info, a, { risk: "navigate", reason: "open", app: "#Supplier-manage" })).toContain("not in SAP_ALLOW_TCODES");
+    expect(stayRefusal(allow, info, a, { risk: "navigate", reason: "open" })).toContain("not in SAP_ALLOW_TCODES");
+    expect(stayRefusal(allow, info, normalizeAction({ do: "press", id: "x" }))).toContain("not in SAP_ALLOW_TCODES");
+  });
+
+  test("sap_act: the title of an allowed app opens it; one that resolves to nothing allowed is refused, said for Fiori", async () => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const { createServer } = await import("../src/server.js");
+    const { FakeSurface } = await import("./fakes.js");
+    const fiori = new FakeSurface("fiori");
+    fiori.add(
+      { id: "chrome:1", system: "XYZ", transaction: "Other-app" },
+      {
+        assess: (x) => (x.app === "Customer" ? { risk: "navigate", reason: "open", app: "#Customer-manage" } : { risk: "navigate", reason: "open" }),
+        onAct: (x, s) => {
+          s.info.transaction = String(x.app).slice(1);
+        },
+      },
+    );
+    const { server } = createServer({ policy: allow, surfaces: [fiori], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [x, y] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(x), client.connect(y)]);
+    const call = async (args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n") };
+    };
+    const ok = await call({ do: "open", app: "Customer" });
+    expect(ok.error).toBe(false);
+    expect(fiori.log.filter((l) => l.op === "act").map((l) => l.action?.app)).toEqual(["#Customer-manage"]);
+    fiori.sessions[0]!.info.transaction = "Other-app";
+    const no = await call({ do: "open", app: "Supplier" });
+    expect(no.error).toBe(true);
+    expect(no.text).toContain("Open an allowed app by its intent");
+    expect(fiori.log.filter((l) => l.op === "act")).toHaveLength(1);
   });
 });
