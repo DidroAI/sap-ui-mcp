@@ -309,6 +309,8 @@ class SapguiDriver implements Driver {
   private sid: string;
   /** The last screen read; `typed`: it is that read with what "set" or "focus" changed since (no read in between). */
   private last: { at: number; screen: Screen; typed?: boolean } | undefined;
+  /** Set once Exit closed this debugger's window: said instead of reading it (its program may still run, so SAP GUI answers nothing yet). */
+  private gone: string | undefined;
   /** Trees longer than the host reads at once: the node each is read from, until the screen changes. */
   private treeFrom: Record<string, number> = {};
   /** The main window as the last read with no popup open saw it: the compact view's header under a popup (mainScreen). */
@@ -444,7 +446,10 @@ class SapguiDriver implements Driver {
       this.debug.own.delete(this.sid);
       const back = debugged ? ` Session "${PREFIX}${debugged}" answers again: read it with sap_look.` : " Call sap_sessions.";
       // The debugger's window is gone with Exit; after the last step it stays, idle, until the transaction ends.
-      if (move === "exit") return `${moveName(move)}: the debugger closed and the program runs on without it.${debugged ? ` Session "${PREFIX}${debugged}" is yours again once it is done: read it with sap_look.` : " Call sap_sessions."}`;
+      if (move === "exit") {
+        this.gone = `This ABAP Debugger closed with Exit.${debugged ? ` Work in session "${PREFIX}${debugged}" once its program is done.` : " Call sap_sessions."}`;
+        return `${moveName(move)}: the debugger closed and the program runs on without it.${debugged ? ` Session "${PREFIX}${debugged}" is yours again once it is done: read it with sap_look.` : " Call sap_sessions."}`;
+      }
       this.debug.idle.set(this.sid, debugged ?? "");
       return `${moveName(move)}: the program ran to the end of its step.${back} This debugger window stays open, idle, until that session leaves its transaction (/n).`;
     }
@@ -605,7 +610,12 @@ class SapguiDriver implements Driver {
     return this.info;
   }
 
+  closed(): string | undefined {
+    return this.gone;
+  }
+
   async look(options: LookOptions): Promise<string> {
+    if (this.gone) throw new ActionError(this.gone);
     // Right after "set" or "focus" the screen is the last read with that change: SAP GUI has not gone to the server.
     // A debugger left idle once its program ended: what it is, as the answer (F8 to the end is no error).
     const screen = await this.screen(this.last?.typed === true).catch((e: unknown) => {

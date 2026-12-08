@@ -1057,6 +1057,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         .catch((e: Error) => `(the screen could not be read: ${e.message.split("\n")[0]})`);
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
+    // The action closed the session's own window (the ABAP Debugger's Exit): its note says what now; nothing to read.
+    if (d.closed?.()) return text(`${done}${line}`);
     const v = await d.look({ compact: true });
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
     const shown = withStatus(views.acted(session, v, whole), v);
@@ -1467,6 +1469,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           view = undefined;
           break;
         }
+        // The action closed the session's own window (the ABAP Debugger's Exit): its answer says what now; nothing to read.
+        const gone = driver.closed?.();
+        if (gone) {
+          end = { why: "closed", text: `after action ${n}, ${gone.replace(/^This/, "this")}`, error: false, next: n + 1 };
+          view = undefined;
+          break;
+        }
         view = await settled(driver);
         recorded.entry.outcome = screenOf(view);
         if (isEnter(acting) && !s.expect?.status) {
@@ -1516,7 +1525,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const stopped = end ? { why: end.why, text: end.text } : undefined;
       let screen = "";
       let seen: string | undefined;
-      if (driver && id) {
+      if (driver && id && !driver.closed?.()) {
         try {
           const v = view ?? (await settled(driver));
           seen = v;

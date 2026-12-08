@@ -1,12 +1,15 @@
 // The agent steps through the ABAP Debugger (live, ECC, 2026-12-07): F5, F6, F7, F8, Exit with the program
 // running on, tabs, scroll, a variable name to display; nothing else, whatever SAP_WRITE says.
 import { describe, expect, setSystemTime, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { type Action, ActionError } from "../../src/core/types.js";
 import { assessDebugger, debuggerPosition, sourceAround } from "../../src/sapgui/debugger.js";
 import type { Control, Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { OWN_MS, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
+import { createServer } from "../../src/server.js";
 import { screen as fixture } from "./fixtures.js";
 
 const VA03 = "/app/con[0]/ses[0]";
@@ -116,9 +119,13 @@ const never = () => new Promise<never>(() => {});
  * A surface whose VA03 step stopped at a breakpoint the server watched (so the stop is the agent's own), with the
  * debugger answering `screenOf()` and acts answered by `act`.
  */
+/** Set by a test: reads of the debugger's session fail as the host says it once its window closed and the program still runs. */
+let stoppedRead = () => false;
+
 async function stoppedByAgent(act: (action: Record<string, unknown>) => Promise<unknown>, side: () => SessionsFacts, screenOf: () => Screen = () => debuggerScreen()) {
   let stoppedYet = false;
   const main = host(async (op, p) => {
+    if (op === "screen" && p.session === DBG && stoppedRead()) throw new HostError("STOPPED: ||");
     if (op === "screen") return p.session === VA03 ? fixture("va03") : screenOf();
     if (op === "describe") return { found: true, control: menu(String(p.control)) };
     if (op === "info") return { id: p.session, busy: false, sessionNumber: p.session === VA03 ? 1 : 2 };
@@ -334,6 +341,65 @@ describe("ABAP Debugger: stepping", () => {
     const said = await dbg.act({ do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" });
     expect(said).toStartWith("Exit (Application continues running): the debugger closed and the program runs on");
     expect(main.acts().at(-1)).toEqual({ do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" });
+  });
+
+  test("sap_act with Exit while the program still runs: the Exit's answer, not that the session waits in the debugger (live, ECC, 2026-12-08)", async () => {
+    let exited = false;
+    const { s } = await stoppedByAgent(
+      async () => {
+        exited = true;
+        return { done: true };
+      },
+      () => held(),
+    );
+    const { server } = createServer({ policy: OFF, surfaces: [s], code: false });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    // Once Exit closed the debugger's window, a read of it fails as the host says it while the program still runs.
+    stoppedRead = () => exited;
+    try {
+      // One action, then the same in a batch (sap_act runs them on two paths).
+      const r = (await client.callTool({ name: "sap_act", arguments: { session: `sapgui:${DBG}`, action: { do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" } } })) as { isError?: boolean; content: { text?: string }[] };
+      const text = r.content.map((c) => c.text ?? "").join("\n");
+      expect(exited).toBe(true);
+      expect(text).toStartWith("Exit (Application continues running): the debugger closed and the program runs on");
+      expect(text).toContain(`sapgui:${VA03}`);
+      expect(text).not.toContain("waits in the ABAP Debugger");
+      expect(r.isError).not.toBe(true);
+      // The closed window is not read again: said so, not that it waits in the debugger.
+      const look = (await client.callTool({ name: "sap_look", arguments: { session: `sapgui:${DBG}` } })) as { content: { text?: string }[] };
+      expect(look.content.map((c) => c.text ?? "").join("\n")).toContain("This ABAP Debugger closed with Exit");
+    } finally {
+      stoppedRead = () => false;
+    }
+  });
+
+  test("sap_act with Exit in a batch: the Exit's answer, and the actions after it do not run", async () => {
+    let exited = false;
+    const { s } = await stoppedByAgent(
+      async () => {
+        exited = true;
+        return { done: true };
+      },
+      () => held(),
+    );
+    const { server } = createServer({ policy: OFF, surfaces: [s], code: false });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    stoppedRead = () => exited;
+    try {
+      const r = (await client.callTool({ name: "sap_act", arguments: { session: `sapgui:${DBG}`, actions: [{ do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" }, { do: "key", key: "F5" }] } })) as { isError?: boolean; content: { text?: string }[] };
+      const text = r.content.map((c) => c.text ?? "").join("\n");
+      expect(text).toStartWith("Ran 1 of 2 actions. Stopped: after action 1, this ABAP Debugger closed with Exit.");
+      expect(text).toContain("Exit (Application continues running): the debugger closed and the program runs on");
+      expect(text).not.toContain("waits in the ABAP Debugger");
+      expect(text).not.toContain("could not be read");
+      expect(r.isError).not.toBe(true);
+    } finally {
+      stoppedRead = () => false;
+    }
   });
 
   test("a variable name is typed, Enter displays it; refused actions never reach SAP GUI", async () => {
