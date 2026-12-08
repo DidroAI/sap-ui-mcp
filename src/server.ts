@@ -447,11 +447,15 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       note = await perform();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // What a failed action did is not known: the next diff does not say what SAP set by itself.
+      views.ran(session, { do: "failed" });
       // Some drivers discover a password field only during act. Keep its attempted input out of history and saved evidence.
       if (!message.includes(LOGON_REFUSAL) && !/never types a password|is a password field/i.test(message))
         remember(session, action, { error: message.split("\n")[0]!.slice(0, 500) });
       throw error;
     }
+    // The next diff tells apart what SAP set by itself from what the agent entered (core/views.ts `ran`).
+    views.ran(session, action);
     return { note, entry: remember(session, action, { note: "Landing screen unavailable." }) };
   }
 

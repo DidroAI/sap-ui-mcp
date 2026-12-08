@@ -65,10 +65,18 @@ interface Given {
   full?: boolean;
 }
 
+/** The actions that enter a value in the control of their id. */
+const ENTRY = new Set(["set", "check", "combo"]);
+
 export class Views {
   private bySession = new Map<string, Given[]>();
   /** Per session: the long hints given on the screen it is on (`hintsOnce`). */
   private hints = new Map<string, HintMemory>();
+  /**
+   * Per session: the ids the agent entered values in since the view it got last, or null once it did something else
+   * than enter values and press Enter (a press, a scroll): what SAP changed then is not told apart (diff.ts `entered`).
+   */
+  private since = new Map<string, string[] | null>();
 
   /**
    * `shorten` false gives every view with its hints whole, as the CLI needs: it saves the screen to a file the
@@ -79,8 +87,22 @@ export class Views {
     private readonly shorten = true,
   ) {}
 
+  /**
+   * An action ran on the session: a value entered (set, check, combo on an id) or Enter keeps the next diff telling
+   * apart what SAP set by itself; anything else stops it until the next view.
+   */
+  ran(session: string, action: { do: string; id?: unknown; key?: unknown; value?: unknown }): void {
+    const now = this.since.get(session);
+    if (now === null) return;
+    const ids = now ?? [];
+    if (ENTRY.has(action.do) && typeof action.id === "string" && action.id) this.since.set(session, [...ids, action.id]);
+    else if (action.do === "key" && (action.key === 0 || action.key === "Enter")) this.since.set(session, ids);
+    else this.since.set(session, null);
+  }
+
   /** The agent was given this (compact) view of the session; `complete`: the view before its hints. */
   remember(session: string, view: string, complete = view, full = false): void {
+    this.since.delete(session);
     const kept = (this.bySession.get(session) ?? []).filter((v) => !sameScreen(v.view, view));
     kept.push({ view, complete, ...(full ? { full } : {}) });
     this.bySession.set(session, kept.slice(-KEPT));
@@ -116,6 +138,7 @@ export class Views {
   forget(session: string): void {
     this.bySession.delete(session);
     this.hints.delete(session);
+    this.since.delete(session);
   }
 
   /**
@@ -151,6 +174,8 @@ export class Views {
     // A diff counted from the view after a full one: the compact view did not go out whole, so the agent still holds
     // the full view's columns. Said so for the next answer too, until the view goes out whole.
     let carried = false;
+    // What the agent entered since its last view (`ran`): only when that view is the one the diff counts from.
+    const entered = kept.length && sameScreen((kept[kept.length - 1] as Given).view, view) ? (this.since.get(session) ?? undefined) : undefined;
     if (!whole && this.mode === "diff") {
       for (let i = kept.length - 1; i >= 0; i--) {
         const prev = kept[i] as Given;
@@ -165,7 +190,7 @@ export class Views {
         // listed before" of the other surfaces compare as the legend they stand for: else the diff printed the
         // whole old legend as removed (VA02, ME21N, FB50, live 2026-11-25) and came out longer than the view.
         const before = diagWhole(prev.view, prev.complete);
-        const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true });
+        const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true, ...(entered ? { entered } : {}) });
         // Weighed against the whole view, before its hints (shortening it must not turn a short diff into a
         // whole view), and shorter than the view that would go out instead.
         // A Fiori page where most lines changed (a section tab, a scroll): the page whole, not a diff longer to read
