@@ -139,6 +139,12 @@ export interface LookOptions {
   /** With `rows`, for a grid or a table control: only these columns (column ids or titles). */
   cols?: string[];
   /**
+   * Without `id`: the whole page, also what is scrolled out of view, for a search (sap_look "query"). A surface
+   * whose view already holds the whole screen ignores it; Fiori marks each line drawn outside the viewport
+   * (core/query.ts OFF_SCREEN).
+   */
+  page?: boolean;
+  /**
    * A look for the server's own bookkeeping (the recorder), not one the agent reads: it takes nothing as the state.
    * On the DIAG method, a lost answer stays for the agent's next look or action to see (the guard stops on it).
    */

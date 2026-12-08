@@ -70,6 +70,12 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
   });
 });
 
+describe("DIAG flows: what the agent entered is its own", () => {
+  test("no answer marks a field \"(set by SAP)\": every value that changed was entered by the flow, or is read-only", () => {
+    expect([...answers.values()].flat().filter((m) => m.answer.includes("(set by SAP)")).map((m) => m.answer)).toEqual([]);
+  });
+});
+
 describe("DIAG flows: what the answers cost", () => {
   test("no more than measured (characters of every answer of every flow)", () => {
     // 23,597 when last measured, on the synthetic screens of test/diag/scenarios.ts: the compact view in the grammar of

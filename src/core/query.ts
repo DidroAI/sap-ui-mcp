@@ -14,6 +14,10 @@
  * - a `... N more rows` line of a control it keeps: the rows the view did not read are not "no match".
  * A line's data binding (`{ctx:...}`, `{value:...}`, on every line of a Fiori full view) is not searched, and
  * is left off a container's line.
+ *
+ * A Fiori page is searched whole, also the part scrolled away (bench 2026-12-08, MD-01: 29 of 167 searches missed a
+ * field drawn below the viewport, and the agent scrolled and searched again). Such a line ends with OFF_SCREEN's
+ * mark, and the answer says how to bring it into view in one action.
  */
 import { ActionError } from "./types.js";
 
@@ -39,8 +43,14 @@ function termsOf(query: string): string[] {
 
 const indent = (l: string): number => /^ */.exec(l)?.[0].length ?? 0;
 
-/** A line without its data binding at the end: `{ctx:/C_X(...)}`, `{value:Field ctx:...}`. */
-const unbound = (l: string): string => l.replace(/ \{[a-zA-Z]+:[^{}]*\}$/, "");
+/** The mark at the end of a line drawn outside the viewport (fiori/ui5.ts, a look with `page`): where it is. */
+export const OFF_SCREEN = / \(off screen: (above|below|aside)\)$/;
+
+/** A line without its data binding at the end: `{ctx:/C_X(...)}`, `{value:Field ctx:...}`; nor the off-screen mark. */
+const unbound = (l: string): string => l.replace(OFF_SCREEN, "").replace(/ \{[a-zA-Z]+:[^{}]*\}$/, "");
+
+/** The id a line of a view names: `#handle` (compact) or `id=...` (Fiori's full view). */
+const idOf = (l: string): string | undefined => /(?:^|\s)(?:#|id=)(\S+)/.exec(l.trim())?.[1];
 
 /** A line that says where the session is or what SAP said: kept whatever the query. */
 const isFrame = (l: string, i: number): boolean =>
@@ -59,14 +69,15 @@ export interface QueryResult {
 /**
  * The lines of `view` that hold one of the query's terms, with their frame and containers, in the view's
  * order; the first line says how many matched. With none, the frame and what to do instead (`full`: the view
- * searched was the full one already).
+ * searched was the full one already; `both`: the compact and the full one were, `view` is the compact one).
  */
-export function searchView(view: string, query: string, opts: { full?: boolean } = {}): QueryResult {
+export function searchView(view: string, query: string, opts: { full?: boolean; both?: boolean } = {}): QueryResult {
   const terms = termsOf(query);
   const lines = view.split("\n");
   const keep = new Map<number, string>();
   let found = 0;
   let counted = 0;
+  const matched: number[] = [];
   lines.forEach((l, i) => {
     if (!l.trim()) return;
     if (isFrame(l, i)) {
@@ -77,6 +88,7 @@ export function searchView(view: string, query: string, opts: { full?: boolean }
     const low = unbound(l).toLowerCase();
     if (!terms.some((t) => low.includes(t))) return;
     found++;
+    matched.push(i);
     keep.set(i, l);
     // Its containers: each line above less indented than the one before; past the two nearest, those with a title.
     let near = 0;
@@ -86,7 +98,8 @@ export function searchView(view: string, query: string, opts: { full?: boolean }
       at = indent(c);
       near++;
       if (keep.has(k)) continue;
-      const shown = unbound(c);
+      const off = OFF_SCREEN.exec(c)?.[0] ?? "";
+      const shown = unbound(c) + off;
       if (near <= 2 || shown.includes('"')) keep.set(k, shown);
     }
   });
@@ -110,10 +123,59 @@ export function searchView(view: string, query: string, opts: { full?: boolean }
   const shown = [...keep.entries()].sort((a, b) => a[0] - b[0]).map(([, l]) => l);
   if (!found) {
     const wider = opts.full ? "" : `, or {"full":true,"query":${q}} (every id)`;
-    return { found, text: `QUERY ${q}: no line of ${counted} matches. Try a shorter word or a part of an id${wider}; without "query", the whole view.\n${shown.join("\n")}` };
+    const of = opts.both ? "the compact or the full view" : `${counted}`;
+    const unloaded = unloadedSections(lines, query.trim());
+    return { found, text: `QUERY ${q}: no line of ${of} matches. Try a shorter word or a part of an id${wider}; without "query", the whole view.${unloaded}\n${shown.join("\n")}` };
   }
-  return { found, text: `QUERY ${q}: ${found} of ${counted} lines match, shown with their containers; without "query", the whole view.\n${shown.join("\n")}` };
+  const where = offScreenHint(matched.map((i) => lines[i] as string));
+  return { found, text: `QUERY ${q}: ${found} of ${counted} lines match, shown with their containers; without "query", the whole view.${where}\n${shown.join("\n")}` };
+}
+
+/** A table whose object-page section has not loaded its rows (fiori/ui5.ts tableLoad). */
+const UNLOADED = /\(rows not loaded yet\b/;
+
+/**
+ * The sections of a Fiori object page whose tables have not loaded their rows (the page loads a section when it is
+ * scrolled to or selected): a search finds nothing in them yet (live 2026-12-08, Manage Customer Master: "1710" in
+ * Sales Areas and Company Codes). Which ones, and the one call that loads one and searches again.
+ */
+function unloadedSections(lines: string[], query: string): string {
+  const titles: string[] = [];
+  /** The selected section loads as it is scrolled through: another is the one to select. */
+  const selected: string[] = [];
+  lines.forEach((l, i) => {
+    if (!UNLOADED.test(l)) return;
+    for (let k = i - 1, at = indent(l); k >= 0; k--) {
+      const c = lines[k] as string;
+      if (!c.trim() || indent(c) >= at) continue;
+      at = indent(c);
+      const t = /ObjectPageSection\b.*?(?:"|title=")([^"]+)"/.exec(c)?.[1];
+      if (t) {
+        if (!titles.includes(t)) titles.push(t);
+        if (/\(selected\)/.test(c)) selected.push(t);
+        break;
+      }
+      if (!at) break;
+    }
+  });
+  if (!titles.length) return "";
+  const call = JSON.stringify({ actions: [{ do: "select", id: titles.find((t) => !selected.includes(t)) ?? titles[0] }, { do: "look", query }] });
+  return ` The tables of ${titles.length === 1 ? "section" : "sections"} ${titles.join(", ")} have not loaded their rows yet: sap_act ${call} loads one and searches again.`;
+}
+
+/**
+ * Matches drawn outside the viewport: that they are, and the one action that brings the first into view. An action
+ * takes their ids as they are (the driver scrolls to the control it acts on).
+ */
+function offScreenHint(matched: string[]): string {
+  const off = matched.filter((l) => OFF_SCREEN.test(l));
+  if (!off.length) return "";
+  const where = [...new Set(off.map((l) => OFF_SCREEN.exec(l)?.[1]))].join(" and ");
+  const who = off.length === matched.length ? (off.length === 1 ? "It is" : "All are") : `${off.length} ${off.length === 1 ? "is" : "are"}`;
+  const id = off.map(idOf).find(Boolean);
+  const to = id ? `; {"do":"scroll","id":${JSON.stringify(id)},"how":"to"} brings ${off.length > 1 ? "the first" : "it"} into view` : "";
+  return ` ${who} off screen (${where}): actions take ${off.length > 1 ? "their ids" : "its id"} as shown${to}.`;
 }
 
 /** `searchView`'s answer. */
-export const queryView = (view: string, query: string, opts: { full?: boolean } = {}): string => searchView(view, query, opts).text;
+export const queryView = (view: string, query: string, opts: { full?: boolean; both?: boolean } = {}): string => searchView(view, query, opts).text;

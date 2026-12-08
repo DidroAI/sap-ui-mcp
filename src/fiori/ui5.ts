@@ -35,6 +35,11 @@ export interface Ui5LookOptions {
   rows?: { from: number; to: number };
   /** With id, on a table: only these columns, by title (or the tail of the column's id). */
   cols?: string[];
+  /**
+   * The whole page as drawn, also what is scrolled away (a search reads it so): each line of a control outside the
+   * viewport ends with OFF_SCREEN's mark (core/query.ts), " (off screen: above)" or " (off screen: below)".
+   */
+  page?: boolean;
 }
 
 export function ui5Look(opts: Ui5LookOptions): string {
@@ -51,20 +56,46 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const H = innerHeight;
   // One control, whole: what is rendered counts, in the viewport or not.
   const whole = !!opts.id;
+  // The whole page (a search): the same, and each line drawn outside the viewport says where it is.
+  const anywhere = whole || !!opts.page;
   /**
    * Object pages scrolled down: their title and anchor bar stay on top of the scrolled area and hide what is under
-   * them. Each such area with the line its cover ends at (objectPageClips, below).
+   * them. Each such area with the line its cover ends at, and the sections whose content is kept whole (below).
    */
-  let clips: [Element, number][] = [];
+  const clips: [Element, number, Element[]][] = [];
+  /** Under an object page's sticky title, and left out of this (compact) view: what is above was scrolled away. */
+  let coveredOut = false;
+  /**
+   * Covered by an object page's sticky title and left out. Only the compact view leaves anything out, and never
+   * a control of the selected section or of a section partly in view: gate 2026-12-08 P8, a short last section
+   * (Items, selected) lay under the title after a scroll, and the view printed its heading with its table left out,
+   * the full view too.
+   */
+  const covered = (el: Element, r: DOMRect): boolean => {
+    for (const [area, top, kept] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el) && !kept.some((k) => k.contains(el))) return true;
+    return false;
+  };
   const visible = (el: Element | null) => {
     if (!el) return false;
     const r = el.getBoundingClientRect();
     // Some containers have zero width while their content shows (NumericContent in OVP cards).
-    if (!(r.width > 0 || r.height > 0) || (!whole && !(r.bottom > 0 && r.right > 0 && r.top < H && r.left < W))) return false;
+    if (!(r.width > 0 || r.height > 0) || (!anywhere && !(r.bottom > 0 && r.right > 0 && r.top < H && r.left < W))) return false;
     // Under an object page's sticky title: hidden. Bench 2026-12-07 (MD-05): after select "Plants" the view began with
     // the two sections above it, and the agent read the page again to find the section it had selected.
-    if (!whole) for (const [area, top] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el)) return false;
+    if (!anywhere && opts.compact && covered(el, r)) {
+      coveredOut = true;
+      return false;
+    }
     return (el as C).checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false;
+  };
+  /** Where a control drawn outside the viewport is: above it (or under an object page's sticky title), below, or "". */
+  const offScreen = (el: Element): string => {
+    const r = el.getBoundingClientRect();
+    for (const [area, top] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el)) return "above";
+    if (r.bottom <= 0) return "above";
+    if (r.top >= H) return "below";
+    if (r.right <= 0 || r.left >= W) return "aside";
+    return "";
   };
   const typeName = (c: C): string => c.getMetadata().getName();
   const isA = (c: C, t: string) => {
@@ -195,7 +226,15 @@ export function ui5Look(opts: Ui5LookOptions): string {
         const r = k.getBoundingClientRect();
         if (r.width > 0 && r.height > 0 && r.top <= ar.top + 4 && r.bottom > top && r.bottom < ar.bottom) top = r.bottom;
       }
-      if (top > ar.top) clips.push([area, top]);
+      if (top <= ar.top) continue;
+      // Kept whole: the selected section, and each section not all under the title (its heading shows).
+      const selected = opl.getSelectedSection?.() ?? "";
+      const kept: Element[] = [];
+      for (const sec of opl.getSections?.() ?? []) {
+        const sd: Element | null = sec?.getDomRef?.() ?? null;
+        if (sd && (sec.getId?.() === selected || sd.getBoundingClientRect().bottom > top + 1)) kept.push(sd);
+      }
+      clips.push([area, top, kept]);
     } catch {
       /* a layout that cannot answer cuts nothing */
     }
@@ -1016,8 +1055,13 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (table !== null) return table;
   }
   for (const el of doms) {
+    const at = lines.length;
     try {
       readControl(el);
+      if (opts.page && !whole && lines.length > at) {
+        const where = offScreen(el);
+        if (where) for (let k = at; k < lines.length; k++) if (k !== shellAt) lines[k] += ` (off screen: ${where})`;
+      }
     } catch (e) {
       let who = el.id;
       try {
@@ -1070,7 +1114,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   if (best) {
     const top = Math.round(best.scrollTop);
     const end = top + best.clientHeight;
-    const more = [top > 10 ? "above" : "", end < best.scrollHeight - 10 ? "below" : ""].filter(Boolean);
+    const more = [top > 10 ? (coveredOut ? "above (the part under the page's title is left out)" : "above") : "", end < best.scrollHeight - 10 ? "below" : ""].filter(Boolean);
     if (more.length) lines.push(`SCROLL shown ${top}-${end} of ${best.scrollHeight} px, more ${more.join(" and ")}: {"do":"scroll","how":"${more.includes("below") ? "down" : "up"}"}`);
   }
   const title = norm(document.title);
@@ -2214,7 +2258,13 @@ export function ui5TablesLoading(): string[] {
           const kr = k.getBoundingClientRect();
           if (kr.width > 0 && kr.height > 0 && kr.top <= ar.top + 4 && kr.bottom > covered && kr.bottom < ar.bottom) covered = kr.bottom;
         }
-        if (r.bottom <= covered + 8) continue;
+        // Not so in the selected section or one whose heading shows: the view keeps those (ui5Look's covered).
+        const sel = opl.getSelectedSection?.() ?? "";
+        const kept = (opl.getSections?.() ?? []).some((sec: C) => {
+          const sd: Element | null = sec?.getDomRef?.() ?? null;
+          return !!sd && sd.contains(e) && (sec.getId?.() === sel || sd.getBoundingClientRect().bottom > covered + 1);
+        });
+        if (r.bottom <= covered + 8 && !kept) continue;
       }
       out.push(String(c.getId()));
     } catch {

@@ -88,26 +88,25 @@ export interface DiffOptions {
    * grid's or tree's columns are given whole, never "as before" (the full view lists columns the compact leaves out).
    */
   wholeHeads?: boolean;
-  /**
-   * The ids of the controls the agent entered a value in (set, check, combo) since the view the diff counts from, when
-   * it did nothing else but press Enter: a field whose value changed and is none of them is marked "(set by SAP)" (SAP's
-   * defaulting or derivation; bench 2026-12-08, MD-05: the agent asked about a flag Fiori set after its change). Left
-   * out (after a press, a scroll, a tab), nothing is marked.
-   */
-  entered?: readonly string[];
 }
 
 /** What marks a field SAP changed by itself, not the agent. */
 export const SET_BY_SAP = "(set by SAP)";
 
+/**
+ * What the mark means, once under an answer that has one (bench 2026-12-08, MD-02/MD-05: agents asked the user about
+ * SAP's own defaulting as an effect the task did not mention).
+ */
+export const SET_BY_SAP_MEANS = `${SET_BY_SAP}: SAP filled or changed it itself, as for anyone making this entry: not your change, nor an effect to stop or ask about. Go on unless the task is about that field.`;
+
 /** A field's id on its line: SAP GUI, Web GUI, DIAG and Web Dynpro (`id  field  ...`), or a Fiori input, box or dropdown. */
 const FIELD = /^(\S+) {2}(?:field|checkbox|radio|dropdown) {2}/;
 const FIORI_FIELD =
   /^\s*(?:[\w]+\.)*(?:Input|MultiInput|SFBMultiInput|TextArea|CheckBox|RadioButton|Switch|ComboBox|MultiComboBox|Select|SmartField|DatePicker|DateTimePicker|TimePicker|DateRangeSelection|DynamicDateRange|StepInput|MaskInput) #(\S+)/;
-const fieldId = (line: string, fiori: boolean): string | undefined => (fiori ? FIORI_FIELD : FIELD).exec(line)?.[1];
+export const fieldId = (line: string, fiori: boolean): string | undefined => (fiori ? FIORI_FIELD : FIELD).exec(line)?.[1];
 
 /** What a field's line holds as values: its quoted texts and its boxes, not its state ("(read-only)", "(f4)", a Fiori binding). */
-const valuesOf = (line: string): string => valueParts(withoutCtx(line)).join(" ");
+export const valuesOf = (line: string): string => valueParts(withoutCtx(line)).join(" ");
 
 /**
  * The quoted texts (with their \-escapes) and the boxes ("[x]", "[ ]") of a line, in order. A scan: a regular
@@ -154,23 +153,30 @@ function withoutCtx(line: string): string {
 
 /**
  * Is the control of a view's line one the agent acted on (`acted`, as it wrote the id)? The same id; a path or an app
- * prefix before it (`wnd[0]/usr/ctxtX`, `app--X`); or a part inside it or around it (a Fiori smart field `X::Field`
- * and its input `X::Field-input`).
+ * prefix before it (`wnd[0]/usr/ctxtX`, `app--X`); a field's SAP name (`X`, the view's `txtX`); or a part inside it
+ * or around it (a Fiori smart field `X::Field` and its input `X::Field-input`).
  */
 export function sameControl(line: string, acted: string): boolean {
   const a = line.replace(/^#/, "");
   const b = acted.replace(/^#/, "").replace(/^id=/, "");
   if (!a || !b) return false;
-  if (a === b || a.startsWith(`${b}-`) || b.startsWith(`${a}-`)) return true;
-  return ["/", "--", "::"].some((sep) => a.endsWith(`${sep}${b}`) || b.endsWith(`${sep}${a}`));
+  // A part inside it; a criterion's -HIGH field is not its name's (the resolver takes -LOW).
+  const part = (x: string, y: string) => x.startsWith(`${y}-`) && x.slice(y.length) !== "-HIGH";
+  if (a === b || part(a, b) || part(b, a)) return true;
+  if (["/", "--", "::"].some((sep) => a.endsWith(`${sep}${b}`) || b.endsWith(`${sep}${a}`))) return true;
+  // A SAP GUI field as the resolver takes it (src/sapgui/resolve.ts): by its SAP name (VBKD-BSTKD for txtVBKD-BSTKD),
+  // with another type before it (ctxtRF05L-BELNR for txtRF05L-BELNR), a criterion by its name (MS_MATNR, its -LOW
+  // field) or its field without the report's prefix (WERKS-LOW for MS_WERKS-LOW).
+  const x = sapName(a);
+  const y = sapName(b);
+  if (!x || !y) return false;
+  if (x === y || x === `${y}-LOW` || y === `${x}-LOW`) return true;
+  return /-(?:LOW|HIGH)$/.test(x) && /-(?:LOW|HIGH)$/.test(y) && (x.endsWith(`_${y}`) || y.endsWith(`_${x}`));
 }
 
-/** `head` marked "(set by SAP)" when it is a field whose value changed from `old` and the agent entered none of its values. */
-function bySap(old: string, head: string, o: DiffOptions, fiori: boolean): string {
-  if (!o.entered) return head;
-  const id = fieldId(head, fiori);
-  if (!id || fieldId(old, fiori) !== id || valuesOf(old) === valuesOf(head)) return head;
-  return o.entered.some((e) => sameControl(id, e)) ? head : `${head}  ${SET_BY_SAP}`;
+/** A SAP GUI field's name in an id (`wnd[0]/usr/ctxtVBKD-BSTKD`, `txtVBKD-BSTKD`, `VBKD-BSTKD`): without its path and type. */
+function sapName(id: string): string | undefined {
+  return /^(?:.*\/)?(?:txt|ctxt|chk|rad|cmb|pwd)?([A-Z0-9_%][A-Z0-9_%-]*)$/.exec(id)?.[1];
 }
 
 /** What a table's or a grid's columns become when the agent was given them last on the same visit to a screen. */
@@ -301,7 +307,6 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
   // Neither answer sends the agent to look again (bench 2026-12-04: "sap_look shows it" drew a look after most acts).
   if (prev === next) return { text: `NO CHANGE${on}${back} (${total} lines, exactly as ${names ? "you saw them before it" : "in your last view"}).`, changed: 0 };
   const before = new Map(blocks(prev).map((b) => [b.key, b]));
-  const fiori = isFioriView(next);
   const out: string[] = [];
   // Lines of the new view that are new or changed, and lines of the old one that are gone: counted apart, "of" the
   // new view's lines (bench 2026-12-07: "CHANGED 48 of 45 lines" counted the gone lines too).
@@ -325,7 +330,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
     if (rowsSame) {
       const flip = inputFlip(old.head, b.head);
       if (flip) (flip === "closed" ? closed : opened).push({ at: out.length, id: b.key });
-      out.push(`~ ${bySap(old.head, changedHead(old.head, b.head, o), o, fiori)}`);
+      out.push(`~ ${changedHead(old.head, b.head, o)}`);
       changed++;
       continue;
     }

@@ -8,6 +8,7 @@
  * popup: the changes are then counted from that view, and the header says so.
  */
 import { diagColumns, diffViews, isFioriView, LISTED, popupOver, sameScreen } from "./diff.js";
+import { markSetBySap, SetBySap } from "./setbysap.js";
 
 export type ViewMode = "diff" | "full";
 
@@ -65,21 +66,12 @@ interface Given {
   full?: boolean;
 }
 
-/** The actions that enter a value in the control of their id. */
-const ENTRY = new Set(["set", "check", "combo"]);
-
 export class Views {
   private bySession = new Map<string, Given[]>();
   /** Per session: the long hints given on the screen it is on (`hintsOnce`). */
   private hints = new Map<string, HintMemory>();
-  /**
-   * Per session: the ids the agent entered values in since the view it got last, or null once it did something else
-   * than enter values and press Enter (a press, a scroll): what SAP changed then is not told apart (diff.ts `entered`).
-   * `pending`: the ids entered that no Enter has sent to SAP yet; they stay entered past the next view, else a value
-   * set in one call and formatted by SAP on the Enter of the next (a date, an amount) read as SAP's. `acted`: an
-   * action ran since the view; a look alone marks nothing.
-   */
-  private since = new Map<string, { ids: string[]; pending: string[]; acted: boolean } | null>();
+  /** Per session: the fields' values as the agent saw them, to mark what SAP changed by itself (setbysap.ts). */
+  private bySap = new SetBySap();
 
   /**
    * `shorten` false gives every view with its hints whole, as the CLI needs: it saves the screen to a file the
@@ -90,31 +82,13 @@ export class Views {
     private readonly shorten = true,
   ) {}
 
-  /**
-   * An action ran on the session: a value entered (set, check, combo on an id) or Enter keeps the next diff telling
-   * apart what SAP set by itself; anything else stops it until the next view.
-   */
-  ran(session: string, action: { do: string; id?: unknown; key?: unknown; value?: unknown }): void {
-    const now = this.since.get(session);
-    if (now === null) return;
-    const { ids, pending } = now ?? { ids: [], pending: [] };
-    if (ENTRY.has(action.do) && typeof action.id === "string" && action.id) this.since.set(session, { ids: [...ids, action.id], pending: [...pending, action.id], acted: true });
-    else if (action.do === "key" && (action.key === 0 || action.key === "Enter")) this.since.set(session, { ids, pending: [], acted: true });
-    else this.since.set(session, null);
-  }
-
-  /** The ids entered since the last view, when only entries and Enter ran since (`since`). */
-  private enteredSince(session: string): string[] | undefined {
-    const now = this.since.get(session);
-    return now?.acted ? now.ids : undefined;
+  /** An action ran on the session (setbysap.ts: what it did tells SAP's changes from the agent's in the next views). */
+  ran(session: string, action: { do: string; id?: unknown; key?: unknown; value?: unknown; row?: unknown }): void {
+    this.bySap.ran(session, action, this.lastComplete(session));
   }
 
   /** The agent was given this (compact) view of the session; `complete`: the view before its hints. */
   remember(session: string, view: string, complete = view, full = false): void {
-    // Entries no Enter has sent yet are still the agent's in the view after that Enter.
-    const pending = this.since.get(session)?.pending ?? [];
-    if (pending.length) this.since.set(session, { ids: pending, pending, acted: false });
-    else this.since.delete(session);
     const kept = (this.bySession.get(session) ?? []).filter((v) => !sameScreen(v.view, view));
     kept.push({ view, complete, ...(full ? { full } : {}) });
     this.bySession.set(session, kept.slice(-KEPT));
@@ -150,7 +124,7 @@ export class Views {
   forget(session: string): void {
     this.bySession.delete(session);
     this.hints.delete(session);
-    this.since.delete(session);
+    this.bySap.forget(session);
   }
 
   /**
@@ -186,8 +160,9 @@ export class Views {
     // A diff counted from the view after a full one: the compact view did not go out whole, so the agent still holds
     // the full view's columns. Said so for the next answer too, until the view goes out whole.
     let carried = false;
-    // What the agent entered since its last view (`ran`): only when that view is the one the diff counts from.
-    const entered = kept.length && sameScreen((kept[kept.length - 1] as Given).view, view) ? (this.enteredSince(session)) : undefined;
+    // The fields SAP changed since the agent last saw them on this page (setbysap.ts), marked in what goes out.
+    const bySap = this.bySap.seen(session, complete);
+    let diffed = false;
     if (!whole && this.mode === "diff") {
       for (let i = kept.length - 1; i >= 0; i--) {
         const prev = kept[i] as Given;
@@ -202,7 +177,7 @@ export class Views {
         // listed before" of the other surfaces compare as the legend they stand for: else the diff printed the
         // whole old legend as removed (VA02, ME21N, FB50, live 2026-11-25) and came out longer than the view.
         const before = diagWhole(prev.view, prev.complete);
-        const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true, ...(entered ? { entered } : {}) });
+        const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true });
         // Weighed against the whole view, before its hints (shortening it must not turn a short diff into a
         // whole view), and shorter than the view that would go out instead.
         // A Fiori page where most lines changed (a section tab, a scroll): the page whole, not a diff longer to read
@@ -210,6 +185,7 @@ export class Views {
         const most = isFioriView(view) && d.total !== undefined && d.changed * 2 > d.total;
         if (!most && d.text.length <= complete.length * WORTH_IT && d.text.length < view.length) {
           answer = d.text;
+          diffed = true;
           carried = prev.full === true;
         }
         break;
@@ -226,7 +202,7 @@ export class Views {
     // The hints this view's run counted as given did not go out: they start over.
     if (carried) this.hints.delete(session);
     this.remember(session, view, complete, carried);
-    return { text: answer, whole: answer === view };
+    return { text: markSetBySap(answer, bySap, isFioriView(complete), diffed), whole: answer === view };
   }
 }
 

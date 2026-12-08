@@ -200,6 +200,55 @@ describe("the view leaves out what an object page's sticky title covers", () => 
     // Read alone (an id), the whole control counts, covered or not.
     expect(ui5Look({ compact: true, id: "espp" })).toContain("Under the title");
   });
+
+  // Gate 2026-12-08 P8: a short last section (Items, selected) lay under the title after a scroll; the view printed its
+  // heading "(selected)" with its table left out, the full view too.
+  function scrolledToEnd() {
+    const at = (el: FakeEl, top: number, bottom: number) => {
+      el.getBoundingClientRect = () => ({ width: 100, height: bottom - top, top, left: 10, bottom, right: 110 });
+      return el;
+    };
+    const holds = (el: FakeEl, kids: () => unknown[]) => {
+      (el as unknown as { contains: (e: unknown) => boolean }).contains = (e) => e === el || kids().includes(e);
+    };
+    const general = new FakeControl({ type: "sap.uxap.ObjectPageSection", id: "app--general", props: { title: "General" } });
+    const items = new FakeControl({ type: "sap.uxap.ObjectPageSection", id: "app--items", props: { title: "Items" } });
+    const opl = new FakeControl({ type: "sap.uxap.ObjectPageLayout", id: "app--objectPage", methods: { getSelectedSection: () => "app--items", getSections: () => [general, items] } });
+    general.spec.parent = opl;
+    items.spec.parent = opl;
+    const plant = new FakeControl({ type: "sap.m.Text", id: "app--plant", props: { text: "Plant 1000" } });
+    const table = new FakeControl({ type: "sap.m.Text", id: "app--itemsTable", props: { text: "Movement 601, 248 PC" } });
+    const spacer = new FakeControl({ type: "sap.m.Text", id: "app--after", props: { text: "Below the title" } });
+    const title = at(new FakeEl("app--objectPage-headerTitle"), 52, 183);
+    const area = at(new FakeEl("app--objectPage-opwrapper"), 52, 757);
+    area.classList = { contains: (c: string) => c === "sapUxAPObjectPageWrapper" };
+    holds(area, () => [general.dom, items.dom, plant.dom, table.dom, spacer.dom]);
+    holds(general.dom as FakeEl, () => [plant.dom]);
+    holds(items.dom as FakeEl, () => [table.dom]);
+    (opl.dom as unknown as { children: FakeEl[] }).children = [title, area];
+    // General and the Items table wholly under the title (52-183); the Items section ends right at its edge.
+    at(general.dom as FakeEl, -400, 90);
+    at(plant.dom as FakeEl, 60, 85);
+    at(items.dom as FakeEl, 90, 183);
+    at(table.dom as FakeEl, 120, 170);
+    at(spacer.dom as FakeEl, 300, 320);
+    installPage([opl, general, items, plant, table, spacer]);
+  }
+
+  test("the selected section's content under the title stays in the view; a section all under it does not", () => {
+    scrolledToEnd();
+    const v = ui5Look({ compact: true });
+    expect(v).toContain("Movement 601, 248 PC");
+    expect(v).toContain("Below the title");
+    expect(v).not.toContain("Plant 1000");
+  });
+
+  test("the full view leaves nothing out under the title", () => {
+    scrolledToEnd();
+    const v = ui5Look({ compact: false });
+    expect(v).toContain("Movement 601, 248 PC");
+    expect(v).toContain("Plant 1000");
+  });
 });
 
 describe("the driver waits after Edit and after a section select", () => {
