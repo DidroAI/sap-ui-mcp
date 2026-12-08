@@ -334,7 +334,7 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   const twin = mainTwin(screen, b);
   if (twin && displayButton(screen, twin)) return { risk: "navigate", reason: `${named} repeats the button of a screen that only displays` };
   // A view button of a screen in change mode that has the display/change switch (BP's "Company Code"): in display mode
-  // the transaction's buttons read (displayButton). The refusal says so, in place of "do not look for another way".
+  // the transaction's buttons read (displayButton). The refusal says so, in place of the general way round it (UNSURE).
   // Only where the screen is in change mode and the switch makes it a display screen: Save on offer and a title that
   // names change ("Change Organization"). On ME22N in display mode ("Standard PO ...", Save greyed) switching would
   // take the lock and the button would still be refused.
@@ -540,6 +540,51 @@ function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string
   }
 }
 
+/** What "select" acts on (index.ts act): a tab, a radio button, a menu entry, a context menu's entry, a table control's row. */
+export const SELECT_TYPES: ReadonlySet<string> = new Set(["GuiTab", "GuiRadioButton", "GuiMenu", "GuiContextMenu", "GuiTableRow"]);
+
+/**
+ * Why press, click or select cannot act on a control of this kind, as the driver says it (index.ts act), or undefined.
+ * A table's or grid's row ("row"), a tab strip, a button and a checkbox are acted on (as the tab, a press, a tick).
+ */
+export function kindRefusal(action: Action, target: Control): string | undefined {
+  const id = target.id;
+  const listed = target.type === "GuiTableControl" || (target.type === "GuiShell" && target.sub === "GridView");
+  if (target.type === "GuiTabStrip" || (listed && action.row !== undefined)) return undefined;
+  if (action.do === "press" || action.do === "click")
+    return target.type === "GuiButton" || target.type === "GuiTab" ? undefined : `${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`;
+  if (action.do !== "select" || target.type === "GuiButton" || target.type === "GuiCheckBox" || SELECT_TYPES.has(target.type)) return undefined;
+  if (listed) return `${id} is a ${target.type === "GuiTableControl" ? "table" : "grid"}: "select" needs "row", e.g. {"do":"select","id":"${id}","row":0}.`;
+  return `${id} is a ${target.type}, which cannot be selected: "select" takes a tab, a radio button, a menu entry, or a table or grid row with "row". Use "set" for a field, "check" for a checkbox, "dblclick" for a list entry, "focus" to put the cursor on it.`;
+}
+
+/** The last part of a control's id: `wnd[0]/usr/tabsTS/tabpT\01` -> `tabpT\01`. */
+const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+
+/**
+ * The tab of a tab strip that an action's value names ({"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}),
+ * as Web GUI's tabOfStrip finds it: by its id (whole, or its last part), its name, its title, or the start of one title.
+ * Selecting the strip with it is a click on that tab. An ActionError with the strip's tabs when the value names none.
+ */
+export function stripTab(screen: Screen, strip: Control, value: unknown): Control {
+  const tabs = allControls(screen).filter((c) => c.type === "GuiTab" && c.id.startsWith(`${strip.id}/`) && !c.id.slice(strip.id.length + 1).includes("/"));
+  const want = typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+  const low = want.toLowerCase();
+  const title = (c: Control) => clean(c.text || c.tip).toLowerCase();
+  const own = want.replace(/^\/app\/con\[\d+\]\/ses\[\d+\]\//, "");
+  const starts = low ? tabs.filter((t) => title(t).startsWith(low)) : [];
+  const hit = want
+    ? (tabs.find((t) => t.id === own || t.id.endsWith(`/${own}`) || t.name === want || tail(t.id).toLowerCase() === low) ?? tabs.find((t) => title(t) === low) ?? (starts.length === 1 ? starts[0] : undefined))
+    : undefined;
+  if (hit) return hit;
+  const first = tabs.find((t) => !t.selected && t.id !== strip.selectedTab) ?? tabs[0];
+  if (!first) throw new ActionError(`${tail(strip.id)} is a tab strip, and its tabs were not read: look at the screen again (sap_look) and select a tab by its id.`);
+  const sel = (t: Control) => t.selected || t.id === strip.selectedTab;
+  throw new ActionError(
+    `${tail(strip.id)} is a tab strip${want ? ` with no tab "${want}"` : ""}: select one of its tabs by its id, e.g. {"do":"select","id":"${tail(first.id)}"}. Tabs: ${tabs.map((t) => `${tail(t.id)} ${clean(t.text || t.tip)}${sel(t) ? " (selected)" : ""}`).join(", ")}.`,
+  );
+}
+
 /**
  * @param target the control the action's id means (resolve.ts), when it has one and it was found.
  */
@@ -586,6 +631,12 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       // Nothing to press: the driver could not find it either. Say so instead of "may write".
       if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id ?? ""), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
       if (f2?.risk === "commit") return f2;
+      // A tab strip with the tab in "value" (bench P2P-06: select tabsITEM_DETAIL, tabpTABIDT16): a click on that tab,
+      // judged as the tab, and the act goes to it (resolved). A value that names no tab is said with the strip's tabs.
+      if (target.type === "GuiTabStrip" && action.do !== "dblclick") {
+        const tab = stripTab(screen, target, action.value);
+        return { risk: "navigate", reason: `${action.do} tab "${shown(tab)}"`, resolved: tab.id };
+      }
       if (BUTTON_TYPES.has(target.type)) return assessButton(screen, target, "button ");
       if (INERT_TYPES.has(target.type)) return { risk: "navigate", reason: action.do };
       // A click on a grid's or a table's row: the driver selects the row (and puts the cursor on the cell), as "select" with "row".
@@ -593,6 +644,10 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
         return { risk: "navigate", reason: "select a row" };
       // A shell (grid, tree, HTML viewer): selecting it moves the focus. Anything else is not known.
       if (target.type === "GuiShell" && action.do !== "press" && action.do !== "click") return { risk: "navigate", reason: action.do };
+      // A kind of control the action does not work on (press on a user area, select on a container): the driver
+      // would refuse it too, so nothing can be sent. Said with what to use instead, not as a write to give up on.
+      const kind = kindRefusal(action, target);
+      if (kind) throw new ActionError(kind);
       return notSafe(`${action.do} on ${target.type} "${shown(target)}"`);
     }
     case "toolbar": {

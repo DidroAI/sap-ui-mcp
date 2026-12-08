@@ -190,7 +190,8 @@ describe("a refusal with a popup open says to close it first, never /n or Back",
     expect(refusal(save, LAYOUT)).toContain("Tell the user what you would have saved");
     const unknown = VALUES.replace("button  Check Entries (F7)", "button  Zorbit (F7)");
     const text = refusal({ do: "press", id: "wnd[2]/tbar[0]/btn[7]" }, unknown);
-    expect(text).toContain("Tell the user which step was refused");
+    expect(text).toContain("Otherwise tell the user which step was refused");
+    expect(text).not.toContain("another way");
     expect(text).toContain("close the popup");
     expect(text).not.toContain("/n");
   });

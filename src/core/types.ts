@@ -105,7 +105,7 @@ export interface Assessment {
   /**
    * For a function refused only because it is not known to be safe: the way the same function reads, when the
    * surface knows one ("switch to display mode first": a view button of BP's change screen). The refusal says it
-   * in place of "do not look for another way" (core/guard.ts `decide`).
+   * in place of the general way round it (core/guard.ts `UNSURE`, `decide`).
    */
   instead?: string;
   /**

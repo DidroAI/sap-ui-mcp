@@ -292,12 +292,13 @@ export const LEAVE_UNSAVED_FIORI =
  * there for the user, who presses the button themselves. The lock is held until they save or leave (the
  * reason for LEAVE_UNSAVED), so the text says how to release it when the user will not save.
  */
-export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab", closePopup?: string): string {
+export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab", closePopup?: string, unsure = false): string {
   const fiori = surface === true || surface === "fiori";
   const page = fiori || surface === "webdynpro";
   // With a popup open SAP takes no /n: the popup is closed first (its Cancel), then the transaction left.
   const leave = closePopup ? `: ${closePopup}, then leave without saving ({"do":"okcode","value":"/n"})` : fiori ? ' with "Discard Draft" for a draft you created, else Back' : surface === "webdynpro" ? " with the app's Cancel" : ' by leaving without saving: {"do":"okcode","value":"/n"}';
-  return `It is left for the user: they can see this ${page ? "page" : "screen"}. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP ${seenIn ?? (page ? "tab" : "window")}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
+  // Not known to write (`unsure`): the way that only reads or moves stays open (UNSURE), so it is not forbidden here.
+  return `${unsure ? "If it is the step that saves, it" : "It"} is left for the user: they can see this ${page ? "page" : "screen"}. Stay on it: do not leave, discard, retry${unsure ? "" : " or look for another way"}. Tell the user what you entered and which button to press in their SAP ${seenIn ?? (page ? "tab" : "window")}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
 }
 
 /** LEAVE_UNSAVED for a Web Dynpro app: no command field there; the app's Cancel leaves its edit mode without saving. */
@@ -317,6 +318,12 @@ export function unknownEffect(assessment: Assessment): boolean {
 
 /** A commit only because nothing says the action is safe ("is not known to be safe"), not because it saves. */
 const unclassified = (assessment: Assessment): boolean => /not known to be safe/.test(assessment.reason);
+
+/**
+ * Said for an action refused only because nothing says it is safe (bench P2P-06: a tab strip's select was refused, and
+ * "do not look for another way" stopped an agent whose tab was one press away). Every other action is judged on its own.
+ */
+export const UNSURE = "If you meant only to move or read (another tab, view or list), use the control the view shows for that (a tab, Back, Display): each action is judged on its own.";
 
 /**
  * What the server does with an assessed action under the policy. `surface`: a Fiori or Web Dynpro app (true: Fiori,
@@ -366,15 +373,16 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   // first): said in place of the handoff, which is for a write the user saves.
   if (visible && unclassified(assessment) && assessment.instead)
     return { run: false, refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${assessment.instead} Otherwise tell the user which step was refused. ${how}` };
+  const unsure = unclassified(assessment);
   if (visible && again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off: left for the user. Stay on this ${fiori || wda ? "page" : popup ? "popup" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off${unsure ? `. ${UNSURE} Otherwise it is` : ":"} left for the user. Stay on this ${fiori || wda ? "page" : popup ? "popup" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
     };
   if (visible)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${handoff(surface, visible, popup ? close : undefined)} ${how}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${unsure ? `${UNSURE} ` : ""}${handoff(surface, visible, popup ? close : undefined, unsure)} ${how}`,
     };
   // The second refusal in a session says the rule in one line: the agent has read the whole text once
   // (600 characters on every refusal, live 2026-11-23).
@@ -383,13 +391,9 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
       run: false,
       refused: popup
         ? `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user, do not retry. To go on without it, ${close}.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`
-        : `this action may write to SAP (${assessment.reason}) and writes are off. ${unclassified(assessment) && assessment.instead ? `${assessment.instead} Otherwise tell the user` : "Tell the user"}. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+        : `this action may write to SAP (${assessment.reason}) and writes are off. ${unsure ? `${assessment.instead ?? UNSURE} Otherwise tell the user` : "Tell the user"}. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
     };
-  const tell = unclassified(assessment)
-    ? assessment.instead
-      ? `${assessment.instead} Otherwise tell the user which step was refused.`
-      : "Tell the user which step was refused; do not look for another way."
-    : "Tell the user what you would have saved; do not look for another way.";
+  const tell = unsure ? `${assessment.instead ?? UNSURE} Otherwise tell the user which step was refused.` : "Tell the user what you would have saved; do not look for another way.";
   if (popup)
     return {
       run: false,
