@@ -638,14 +638,33 @@ function runsFunction(app: string): string | undefined {
 }
 
 /**
+ * Fiori elements start an app in edit or create mode when its address says so (preferredMode=edit or create: a
+ * draft is made at once), and show a draft in edit mode (IsActiveEntity=false, a DraftUUID that is not all zeros).
+ */
+const EDIT_MODE = /[?&]preferredMode=(?!display(?:&|$))|[?&]mode=(?:edit|create)\b|IsActiveEntity=false|DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')/i;
+
+/** Why an address opens an app in edit mode, or undefined; read decoded as runsFunction reads it. Exported for tests. */
+export function opensEditMode(app: string): string | undefined {
+  const rounds = decodeRounds(app) ?? [];
+  return [app, ...rounds].some((t) => EDIT_MODE.test(t)) ? "the address opens the app in edit mode (a draft)" : undefined;
+}
+
+/**
  * The launchpad intent of an open action: "#SalesOrder-manage", with or
  * without "#", with parameters ("?SalesOrder=4711") and an inner route
  * ("&/Detail/1"). Never a URL: the tab stays on the launchpad it is on.
  */
+/** An open action's key as one short text: "USCU_S04", "SalesOrder=4711,Item=10". */
+export function keyText(key: unknown): string {
+  const t = typeof key === "object" && key ? Object.entries(key).map(([k, v]) => `${k}=${String(v)}`).join(",") : String(key);
+  return t.slice(0, 80);
+}
+
 export function intentOf(app: unknown): string | undefined {
   if (typeof app !== "string") return undefined;
   const h = app.trim().replace(/^#?/, "#");
-  return /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+(?:[?&~/][^\s#]*)?$/.test(h) && !/[<>"'`\\]|\/\/|javascript:/i.test(h) ? h : undefined;
+  // "'" is allowed: OData keys in an inner route are quoted ("&/C_Customer('USCU_S04')").
+  return /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+(?:[?&~/][^\s#]*)?$/.test(h) && !/[<>"`\\]|\/\/|javascript:/i.test(h) ? h : undefined;
 }
 
 /**
@@ -817,7 +836,11 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     if (!app) return { risk: "read", reason: "open without a launchpad intent" };
     // A transaction started with a function code runs that function: not a plain navigation.
     const runs = runsFunction(app);
-    return runs ? { risk: "commit", reason: `open ${app.slice(0, 80)}: ${runs}` } : { risk: "navigate", reason: `open ${app.slice(0, 80)}` };
+    if (runs) return { risk: "commit", reason: `open ${app.slice(0, 80)}: ${runs}` };
+    // Edit mode makes a draft at once: nothing for the user to save on a page they see; said as what to do instead.
+    const edits = opensEditMode(app);
+    if (edits) return { risk: "commit", reason: `open ${app.slice(0, 80)}: ${edits}`, refusal: `open ${app.slice(0, 80)} was not run: ${edits}. Open the app in display mode: its intent without preferredMode, and "key" for one object.` };
+    return { risk: "navigate", reason: `open ${app.slice(0, 80)}${action.key !== undefined ? ` with key ${keyText(action.key)}` : ""}` };
   }
   if (d === "okcode" || d === "tree" || d === "grid" || d === "toolbar") return { risk: "read", reason: `"${d}" needs a Web GUI screen` };
   // An id the screen does not have: said as such, before any risk is judged. Nothing runs, so nothing can be written.

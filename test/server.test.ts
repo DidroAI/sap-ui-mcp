@@ -1183,8 +1183,9 @@ describe("an action's answer needs no sap_look after it", () => {
       expect(tools.find((t) => t.name === "sap_act")?.description).toContain("act on the answer; do not call sap_look.");
       expect(tools.find((t) => t.name === "sap_look")?.description).toContain("only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full)");
       expect(client.getInstructions()).toContain("sap_look only for what it lacks");
-      // Read on every call: 10,295 characters when this was set (SAP-54), the same number of tools.
-      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(10_500);
+      // Read on every call: 10,295 characters when this was set (SAP-54), the same number of tools; open's "key" (an
+      // object by its id) added 31.
+      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(10_530);
     }
   });
 });

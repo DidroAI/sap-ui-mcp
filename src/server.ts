@@ -188,7 +188,7 @@ const actionFields = {
   do: z.enum(STEP_VERBS).describe("One action. For multiple steps use actions. set types a value, key submits a key, okcode submits a transaction command, f4 opens field help."),
   id: z.string().optional().describe("Control ID from the latest screen. For a table cell use the table ID with row and col."),
   value: scalar.optional().describe("set: field text (newlines for editors). An ABAP editor with row replaces that line; without row it types at the cursor or replaces the selection. okcode: command such as /nVA03, submitted immediately. check: boolean. select: false deselects a row."),
-  key: z.union([z.number(), z.string()]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices."),
+  key: z.union([z.number(), z.string()]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value."),
   row: z.number().optional().describe("Zero-based row for set, select or grid. For an ABAP editor, the line number from 1 (line N:)."),
   col: z.string().optional().describe("Column ID for a table or grid cell."),
   how: z.string().optional().describe("grid: double, select or cell. tree: double, select, expand or collapse."),

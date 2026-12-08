@@ -352,7 +352,23 @@ part of the app's address after `#`, with parameters if needed.
 ```json
 {"do": "open", "app": "#SalesOrder-manage"}
 {"do": "open", "app": "#SalesOrder-display?SalesOrder=4711"}
+{"do": "open", "app": "#Customer-manage", "key": "USCU_S04"}
+{"do": "open", "app": "Customer", "key": {"Customer": "USCU_S04"}}
 ```
+
+- `key` opens one object of the app: its id, or its properties
+  (`"SupplierInvoice=5100000383,FiscalYear=2019"` or an object). The server
+  reads the object page's route, the key properties and their types from
+  the running app (its router, manifest and OData metadata), reads the
+  object once, and opens its page in display mode. A property that is not
+  a key finds the one object that has it. When there is no such page or
+  object, or the object has a draft, the app's list is filtered by the
+  key instead, and the answer says why.
+- `app` may also be an app's title or a business object (`"Customer"`):
+  the server looks it up in the user's own launchpad catalogs and opens
+  the one app it names (of a business object, its only app, else its
+  "manage" app, else its "display" app). Otherwise the answer lists the
+  apps that match.
 
 - Never a URL: the server sets the launchpad's hash, so the tab stays on
   its launchpad and its logon.
@@ -360,7 +376,9 @@ part of the app's address after `#`, with parameters if needed.
   checked against the intent (and, for `#Shell-startGUI?sap-ui2-tcode=...`,
   against the decoded transaction code as well). An intent that carries a
   function code or skip-first-screen parameter (`DYNP_OKCODE`, `okcode`,
-  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write.
+  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write, and
+  so does an address that opens edit mode (`preferredMode=edit` or
+  `create`, a draft's key such as `IsActiveEntity=false`).
 - When the user may not open the app, the answer holds the launchpad's
   error popup.
 - On a Web Dynpro tab, opens an application by its name at its first

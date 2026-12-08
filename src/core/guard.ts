@@ -336,7 +336,8 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   const wda = surface === "webdynpro";
   const field = commandFieldRefusal(action);
   if (field) return { run: false, refused: field };
-  const refusal = listRefusal(policy, action);
+  // An app opened by its title: the lists judge the intent it stands for (asJudged), as the act opens that one.
+  const refusal = listRefusal(policy, asJudged(action, assessment));
   if (refusal) return { run: false, refused: refusal };
   // Ending the logon is its own risk: not a write, yet it cannot be undone by the agent (every session and
   // its unsaved input is gone, and only the user can log on again). Refused unless the user allowed it.
@@ -417,9 +418,11 @@ export function mayDestroy(policy: Policy): boolean {
 /**
  * The action as the guard judged it: with the id its control was read as
  * (`Assessment.resolved`) when the action's id named that control only
- * nearly. Every caller of `decide` acts with this, so the control acted on
+ * nearly, and with the intent an app's title stood for (`Assessment.app`).
+ * Every caller of `decide` acts with this, so the control or app acted on
  * is the one judged.
  */
 export function asJudged<A extends Action>(action: A, assessment: Assessment): A {
-  return assessment.resolved && assessment.resolved !== action.id ? { ...action, id: assessment.resolved } : action;
+  const a = assessment.app && action.do === "open" && assessment.app !== action.app ? { ...action, app: assessment.app } : action;
+  return assessment.resolved && assessment.resolved !== a.id ? { ...a, id: assessment.resolved } : a;
 }

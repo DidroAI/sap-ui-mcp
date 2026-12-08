@@ -36,7 +36,9 @@
  *   {"do":"scroll","how":"down"}           down, up, top or bottom in the open popup or the page's main area; with an
  *                                          id, in the scroll area around that control ("how":"to" brings it into view).
  *                                          The view holds what the viewport shows and says when there is more.
- *   {"do":"open","app":"#SalesOrder-manage"}  open a launchpad app by its intent (with parameters: "#SalesOrder-display?SalesOrder=4711").
+ *   {"do":"open","app":"#SalesOrder-manage"}  open a launchpad app by its intent (with parameters: "#SalesOrder-display?SalesOrder=4711");
+ *                                          With "key":"4711", one object of it (deeplink.ts); a title or business object
+ *                                          ("Customer") stands for the intent the launchpad names.
  *                                          The launchpad's hash is set, as a bookmark does: the tab, its origin and the
  *                                          logon stay. Never a URL. Rated as navigation; SAP_ALLOW_TCODES and
  *                                          SAP_BLOCK_TCODES apply to the intent before it is opened.

@@ -98,6 +98,12 @@ export interface Assessment {
    */
   resolved?: string;
   /**
+   * The intent an open action named by an app's title or business object stands for, read from the user's
+   * launchpad ("Manage Customer Master" -> "#Customer-manage"). The server opens it, and the transaction lists
+   * judge it, as if the agent had written it (core/guard.ts `asJudged`, `decide`).
+   */
+  app?: string;
+  /**
    * The title of the popup (modal window) the action is judged on, when one is open. SAP takes no command
    * (not /n either) and no Back while it is, so a refusal there says to close it first (core/guard.ts `decide`).
    */

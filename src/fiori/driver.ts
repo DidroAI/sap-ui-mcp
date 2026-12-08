@@ -23,7 +23,8 @@ import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
-import { assessAction, closestFioriIds, intentOf, keyOf, noControl, viewHandles } from "./risk.js";
+import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
+import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, viewHandles } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
@@ -189,9 +190,11 @@ export interface LaunchpadApp {
  * In the page: whether the launchpad can open `hash` (its Navigation service), and else, or for a `title` that is no
  * intent, the apps of the user's catalogs whose titles are closest (SearchableContent): the same title first, then
  * the most words of the title or of the intent ("#CustomerLineItem-manage": customer, line, item, manage). `ok`
- * undefined: the launchpad did not say. Runs in the browser: it uses nothing from outside itself.
+ * undefined: the launchpad did not say. `pick`: the intent a business object or a title stands for, when the
+ * catalogs name one (of that semantic object, the only app, or its only "manage", or its only "display" app; else
+ * the one app of that exact title). Runs in the browser: it uses nothing from outside itself.
  */
-export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ ok?: boolean; apps: LaunchpadApp[] }> {
+export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string }> {
   // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
   const c = (window as any).sap?.ushell?.Container;
   if (!c?.getServiceAsync) return { apps: [] };
@@ -227,6 +230,10 @@ export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ o
   }
   const scored: { app: LaunchpadApp; score: number }[] = [];
   const seen = new Set<string>();
+  // A title, or a business object ("Customer", "sales order"): the intents of that exact title, or of that semantic object.
+  const exact = new Set<string>();
+  const byObject = new Map<string, LaunchpadApp>();
+  const bo = want.replace(/[\s_]+/g, "");
   for (const x of list) {
     const so = x?.target?.semanticObject;
     const ac = x?.target?.action;
@@ -234,6 +241,11 @@ export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ o
     const title = String(x?.title ?? "").trim();
     if (!intent || !title || seen.has(`${title} ${intent}`)) continue;
     seen.add(`${title} ${intent}`);
+    // Shell-startGUI and Shell-startWDA tiles need their parameters, which a bare intent drops: named, never picked.
+    if (want && !/^#Shell-/i.test(intent)) {
+      if (norm(title) === want) exact.add(intent);
+      if (bo && intent.slice(1, intent.indexOf("-")).toLowerCase() === bo && !byObject.has(intent)) byObject.set(intent, { title, ...(x?.subtitle ? { subtitle: String(x.subtitle) } : {}), intent });
+    }
     const have = new Set([...words(title), ...words(intent)]);
     const hit = asked.filter((w) => have.has(w)).length;
     // The intent's object ("Customer" of "#Customer-displayLineItems") weighs a little more than its other words.
@@ -243,7 +255,12 @@ export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ o
     if (score > 0) scored.push({ app: { title, ...(x?.subtitle ? { subtitle: String(x.subtitle) } : {}), intent }, score });
   }
   scored.sort((p, q) => q.score - p.score || p.app.title.length - q.app.title.length);
-  return { ...(ok === undefined ? {} : { ok }), apps: scored.slice(0, 5).map((x) => x.app) };
+  // One app of that title; else of that business object, the one that manages it, else the one that displays it.
+  const objects = [...byObject.keys()];
+  const one = (l: string[]) => (l.length === 1 ? l[0] : undefined);
+  const pick = one(objects) ?? one(objects.filter((i) => /-manage$/.test(i))) ?? one(objects.filter((i) => /-display$/.test(i))) ?? one([...exact]);
+  const apps = objects.length ? [...byObject.values()] : scored.map((x) => x.app);
+  return { ...(ok === undefined ? {} : { ok }), apps: apps.slice(0, 5), ...(pick ? { pick } : {}) };
 }
 
 /** The apps an answer names: title, subtitle and the open action for each. */
@@ -745,8 +762,11 @@ export class FioriDriver implements Driver {
       // An app's title, or an intent the launchpad cannot open (bench 2026-12-07, O2C-08: guessed intents answered
       // with an error dialog, 17-33 turns): nothing is opened; the apps of that title or those words are named.
       const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim() } : undefined;
-      const found = ask ? await within(this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[] }) : undefined;
-      if (!app) throw new ActionError(found?.apps.length ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that title: ${appsText(found.apps)}.` : OPEN_HELP);
+      const found: { ok?: boolean; apps: LaunchpadApp[]; pick?: string } | undefined = ask ? await within(this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[] }) : undefined;
+      // A title or a business object the user's launchpad names one app for: judged and opened as that intent.
+      const picked = !app && found?.pick ? intentOf(found.pick) : undefined;
+      if (picked) return { ...assessAction({ ...action, app: picked }, undefined), app: picked };
+      if (!app) throw new ActionError(found?.apps.length ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that ${found.apps.some((x) => x.title.toLowerCase() === String(action.app).trim().toLowerCase()) ? "title" : "name"}: ${appsText(found.apps)}.` : OPEN_HELP);
       if (found?.ok === false) throw new ActionError(`This launchpad has no app ${app} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : " Take the intent from a tile or a link, or search the launchpad."}`);
       return assessAction(action, undefined);
     }
@@ -1037,7 +1057,53 @@ export class FioriDriver implements Driver {
     if (r === "NOSHELL") throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad. In a Web GUI tab use okcode.");
     if (r === "NOANSWER") throw new ActionError("The launchpad did not answer within 8 s, so nothing was opened. Look at the screen, then try again.");
     const note = await this.idle();
+    if (action.key !== undefined) return this.openObject(app, action.key as string | Record<string, string>);
     return r === "SAME" ? `open ${app}: this app is already on screen; ${note}` : `open ${app}; ${note}`;
+  }
+
+  /**
+   * After open with a key: the object's page, its route read from the app (ui5DeepLink), in display mode; else
+   * the app's list filtered by the key (ui5FilterList). The address opened is judged again first: only navigation
+   * runs, never one that carries a function code or opens edit mode.
+   */
+  private async openObject(app: string, key: string | Record<string, string>): Promise<string> {
+    const top = this.page.mainFrame();
+    const until = Date.now() + 20_000;
+    let link: DeepLink = { wait: true };
+    while ("wait" in link && Date.now() < until) {
+      link = await within(top.evaluate(ui5DeepLink, { intent: app, key }), 20_000, { why: "the app did not answer within 20 s" } as DeepLink);
+      if ("wait" in link) await this.page.waitForTimeout(500);
+    }
+    const given = keyText(key);
+    let why = "wait" in link ? "the app did not start within 20 s" : "why" in link ? link.why : "";
+    if ("route" in link) {
+      const hash = `${app}&/${link.route}`;
+      const judged = intentOf(hash) ? assessAction({ do: "open", app: hash }, undefined) : undefined;
+      if (judged?.risk === "navigate") {
+        const r = await within(top.evaluate(ui5Open, hash), 8000, "NOANSWER");
+        if (r === "OK" || r === "SAME") {
+          // The page is idle before its object has come (OData V4 loads it after): waited for, up to 10 s.
+          const by = Date.now() + 10_000;
+          let note = await this.idle();
+          while (Date.now() < by && !(await within(top.evaluate(ui5ObjectShown, link.set), 3000, true))) await this.page.waitForTimeout(300);
+          if (Date.now() < by) note = await this.idle();
+          return `open ${app}, ${link.set} ${link.keys} (display); ${note}`;
+        }
+        why = "the launchpad did not answer within 8 s";
+      } else why = `its address was not opened (${judged?.reason ?? "no intent"})`;
+    }
+    // No page to open: the list, filtered by the key.
+    const values = "why" in link && link.values ? link.values : {};
+    const search = typeof key === "string" ? key : undefined;
+    let f: Awaited<ReturnType<typeof ui5FilterList>> = { wait: true };
+    const by = Date.now() + 10_000;
+    while ("wait" in f && Date.now() < by) {
+      f = await within(top.evaluate(ui5FilterList, { values, ...(search ? { search } : {}) }), 15_000, { why: "the filter bar did not answer within 15 s" });
+      if ("wait" in f) await this.page.waitForTimeout(500);
+    }
+    if ("done" in f) return `open ${app}; no page for key ${given} (${why}): ${f.done}; ${await this.idle()}`;
+    const fail = "why" in f ? f.why : "the app shows no filter bar";
+    return `open ${app}; key ${given} not used (${why}; ${fail}): filter the list yourself; ${await this.idle()}`;
   }
 
   /** Back, the launchpad's way: its back button; without one, history, but never out of the launchpad. */

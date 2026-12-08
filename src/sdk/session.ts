@@ -635,8 +635,12 @@ export class Sap {
   scroll(id: string, to: number | string, more: Partial<Action> = {}): Promise<string> {
     return this.act({ ...more, do: "scroll", id, to });
   }
-  /** Fiori: opens a launchpad app by its intent, e.g. "#SalesOrder-manage". Web Dynpro: an application by its name, "/ZNS/ZAPP", with `{ config }` its configuration. */
-  open(app: string, more: { config?: string } = {}): Promise<string> {
+  /**
+   * Fiori: opens a launchpad app by its intent, e.g. "#SalesOrder-manage", and with `{ key }` one object of it in
+   * display mode ("4711", "SalesOrder=4711" or `{ SalesOrder: "4711" }`). Web Dynpro: an application by its name,
+   * "/ZNS/ZAPP", with `{ config }` its configuration.
+   */
+  open(app: string, more: { config?: string; key?: string | Record<string, string> } = {}): Promise<string> {
     return this.act({ ...more, do: "open", app });
   }
 
