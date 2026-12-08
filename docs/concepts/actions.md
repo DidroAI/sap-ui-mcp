@@ -38,7 +38,7 @@ Every action, its arguments and examples: [Actions reference](../reference/actio
 | `dblclick` | double-clicks a list entry or a label |
 | `tree`, `grid`, `toolbar` | act on a tree node, a grid cell or row, a control's own toolbar |
 | `scroll` | moves a long list |
-| `open` | Fiori: opens a launchpad app by its intent; Web Dynpro: an application by its name |
+| `open` | Fiori: opens a launchpad app by its intent or title, or one object of it with `key`; Web Dynpro: an application by its name |
 
 ## One shape for every action
 

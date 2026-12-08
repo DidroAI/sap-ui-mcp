@@ -19,7 +19,7 @@
  * and a proposed test. No model is called here.
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { asJudged, commandFieldRefusal, decide, leavesTransaction, type Policy, sessionRefusal, systemAllowed } from "../core/guard.js";
+import { asJudged, commandFieldRefusal, decide, type Policy, sessionRefusal, stayRefusal, systemAllowed } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
@@ -137,10 +137,12 @@ async function guarded(driver: Driver, policy: Policy, action: NormalizedAction,
   if (field) throw refuse(field);
   const info = await driver.refresh();
   if (!systemAllowed(policy, info)) throw refuse(`system ${info.system ?? "(unknown)"} is outside SAP_ALLOW_SYSTEMS`);
-  const here = sessionRefusal(policy, info);
-  if (here && !leavesTransaction(policy, action)) throw refuse(here);
+  const here = stayRefusal(policy, info, action);
+  if (here) throw refuse(here);
   // `rated`: a repair's own, stricter rating of the action (a confirmation that completes a write is that write).
   const assessment = rated ?? (await driver.assess(action));
+  const stays = stayRefusal(policy, info, action, assessment);
+  if (stays) throw refuse(stays);
   const verdict = decide(policy, action, assessment);
   if (!verdict.run) throw refuse(verdict.refused, assessment.risk);
   return driver.act(asJudged(action, assessment));

@@ -17,15 +17,16 @@ import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
 import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, leavesTransaction, listRefusal, mayDestroy, type Policy, sessionRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, listRefusal, mayDestroy, type Policy, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
+import { queryView, searchView } from "./core/query.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
 import { Registry } from "./core/registry.js";
 import { names } from "./core/ids.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
-import { ActionError, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
+import { ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views, WHOLE_SCREEN } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
@@ -188,7 +189,7 @@ const actionFields = {
   do: z.enum(STEP_VERBS).describe("One action. For multiple steps use actions. set types a value, key submits a key, okcode submits a transaction command, f4 opens field help."),
   id: z.string().optional().describe("Control ID from the latest screen. For a table cell use the table ID with row and col."),
   value: scalar.optional().describe("set: field text (newlines for editors). An ABAP editor with row replaces that line; without row it types at the cursor or replaces the selection. okcode: command such as /nVA03, submitted immediately. check: boolean. select: false deselects a row."),
-  key: z.union([z.number(), z.string()]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices."),
+  key: z.union([z.number(), z.string(), z.record(z.string(), z.string())]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value."),
   row: z.number().optional().describe("Zero-based row for set, select or grid. For an ABAP editor, the line number from 1 (line N:)."),
   col: z.string().optional().describe("Column ID for a table or grid cell."),
   how: z.string().optional().describe("grid: double, select or cell. tree: double, select, expand or collapse."),
@@ -447,11 +448,15 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       note = await perform();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // What a failed action did is not known: the next diff does not say what SAP set by itself.
+      views.ran(session, { do: "failed" });
       // Some drivers discover a password field only during act. Keep its attempted input out of history and saved evidence.
       if (!message.includes(LOGON_REFUSAL) && !/never types a password|is a password field/i.test(message))
         remember(session, action, { error: message.split("\n")[0]!.slice(0, 500) });
       throw error;
     }
+    // The next diff tells apart what SAP set by itself from what the agent entered (core/views.ts `ran`).
+    views.ran(session, action);
     return { note, entry: remember(session, action, { note: "Landing screen unavailable." }) };
   }
 
@@ -699,20 +704,22 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         id: z.string().optional().describe("Control ID for a detailed view of a dropdown, grid, table, tree or list. Use mbar for menus."),
         rows: z.string().optional().describe(`With id, a zero-based range such as 120-180 (up to ${MAX_ROWS} rows).`),
         cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
+        query: z.string().optional().describe("only the lines with this text or id part, and their containers"),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       // Claude Code loads MCP tools on demand; the two every task needs are there from the start.
       _meta: ALWAYS_LOAD,
     },
-    ({ session: raw, full, diff, id, rows, cols }) =>
+    ({ session: raw, full, diff, id, rows, cols, query }) =>
       // A look at one control may scroll it (Web GUI sends SAP a request): that is the server acting, not a read.
-      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols), id ? {} : READS)).then(removedNotice),
+      answer(() => serial(raw, "sap_look", (at) => look(at, full, diff, id, rows, cols, query), id ? {} : READS)).then(removedNotice),
   );
 
-  async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined): Promise<CallToolResult> {
+  async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined, query?: string): Promise<CallToolResult> {
     const { driver, info } = await attach(ref);
-    if (id?.trim() || rows !== undefined || cols !== undefined) {
-      const r = await part(driver, info.id, { ...(id !== undefined ? { id } : {}), ...(rows !== undefined ? { rows } : {}), ...(cols !== undefined ? { cols } : {}), ...(full ? { full } : {}) });
+    // A query reads the view and answers the lines that hold it: like a read of one control, not a view of the screen.
+    if (id?.trim() || rows !== undefined || cols !== undefined || query !== undefined) {
+      const r = await part(driver, info.id, { ...(id !== undefined ? { id } : {}), ...(rows !== undefined ? { rows } : {}), ...(cols !== undefined ? { cols } : {}), ...(full ? { full } : {}), ...(query !== undefined ? { query } : {}) });
       if (r.screen === undefined) return text(r.text);
       // No table to read here: the screen, with what to send.
       return text(await said(driver, info.id, r.screen, `${r.text}\n\n${views.present(info.id, r.screen, true)}`));
@@ -745,6 +752,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   async function part(driver: Driver, session: string, a: ReadArgs): Promise<{ text: string; screen?: string }> {
     const notes: string[] = [];
     let id = a.id?.trim();
+    if (!id && a.query !== undefined && a.rows === undefined && a.cols === undefined) {
+      // The screen searched (core/query.ts): its lines that hold the query, with their containers. Not in the
+      // compact view: the full one (every id), in the same call.
+      const all = await driver.look({ compact: !a.full });
+      let hit = searchView(all, a.query, a.full ? { full: true } : {});
+      if (!hit.found && !a.full) {
+        const more = searchView(await driver.look({ compact: false }), a.query, { full: true });
+        if (more.found) hit = { ...more, text: `(not in the compact view: found in the full view)\n${more.text}` };
+      }
+      return { text: await said(driver, session, all, driver.info.surface === "fiori" ? cutFull(hit.text) : hit.text) };
+    }
     if (!id) {
       if (a.full) {
         const all = await driver.look({ compact: false });
@@ -780,7 +798,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (window) return v;
       return v.split("\n").find((l) => /^(?:wnd\[0\]\/)?sbar {2}status {2}/.test(l)) ?? "sbar  status  (empty: no message)";
     });
-    return { text: await said(driver, session, got, notes.length ? `${notes.join("\n")}\n${got}` : got) };
+    // One control searched: its line, and the rows that hold the query.
+    const shown = a.query !== undefined ? queryView(got, a.query, { full: true }) : got;
+    return { text: await said(driver, session, got, notes.length ? `${notes.join("\n")}\n${shown}` : shown) };
   }
 
   /** The screen as it is, whole, after `head`: the answer to "actions":[] and to {"do":"look"} in sap_act. */
@@ -1086,14 +1106,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   async function judge(ref: string | undefined, action: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false) {
     let { driver, info } = await attach(ref);
     // What refuses the action on this session, whatever its screen.
-    const refusal = (facts: SessionInfo): string | undefined => {
+    const refusal = (facts: SessionInfo, assessed?: Assessment): string | undefined => {
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, facts)) return changedTab;
-      // The transaction the session is in counts too, however it was opened.
-      const here = sessionRefusal(policy, facts);
-      if (here && !leavesTransaction(policy, action))
+      // The transaction the session is in counts too, however it was opened. An open by title is judged on its intent once assessed.
+      const here = stayRefusal(policy, facts, action, assessed);
+      if (here)
         return facts.surface === "webdynpro"
           ? `this tab runs an app the agent may not work in: ${here}. ${WDA_WAY_OUT}`
-          : `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
+          : facts.surface === "fiori"
+            ? `this tab is in an app the agent may not work in: ${here}. Open an allowed app by its intent ({"do":"open","app":"#Object-action"}).`
+            : `this session is in a transaction the agent may not work in: ${here}. Leave it with {"do":"okcode","value":"/n"} or open an allowed transaction with {"do":"okcode","value":"/n<transaction>"}.`;
       // Opening an app by its intent is the Fiori launchpad's: said here, as the refusal of an action that cannot run.
       if (action.do === "open" && facts.surface !== "fiori" && facts.surface !== "webdynpro")
         throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only (sap_sessions lists the tabs). On an SAP GUI or Web GUI screen, open a transaction with {"do":"okcode","value":"/n<transaction>"}.');
@@ -1116,6 +1138,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       }
     }
     const assessment = await driver.assess(action);
+    const stays = refusal(info, assessment);
+    if (stays) return { driver, info, refused: stays, screen };
     const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
     // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
     if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
@@ -1624,13 +1648,20 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops
     // it. The app on screen is not opened again: an echo inside it would leave its object or draft page.
     const where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
-    if (where === "here" && flat.do !== "open") {
+    // A "key" with no "do" is open's: {app, key} opens that object, in the app on screen too (a second object of it).
+    const opensKey = (flat.do === undefined || flat.do === "open") && flat.key !== undefined;
+    if (where === "here" && flat.do !== "open" && !opensKey) {
       // Already in it: the call runs as if "app" were not sent ({app} alone: the screen). An open the agent sent still runs.
       const { app: _app, ...rest } = flat;
       flat = rest;
     } else if (where) {
       const { app, do: d, ...rest } = flat;
-      const open = { do: "open", app };
+      // The key goes with the open, not with the steps after it.
+      const open: Record<string, unknown> = { do: "open", app };
+      if (opensKey) {
+        open.key = rest.key;
+        delete rest.key;
+      }
       if (actions !== undefined) {
         // Open, then the steps: an open plus filters in one call. A first step that opens the same app is not doubled.
         const first = Array.isArray(actions) ? (actions[0] as Record<string, unknown> | undefined) : undefined;
@@ -1671,7 +1702,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     if (isLook(one ? flat : action)) {
       // "full" is a key of the call, not of the action: with a look it asks for the full view.
       const read = readArgsOf(one ? { ...flat, ...(full === true ? { full } : {}) } : action);
-      if (read) return withAnyData(await serial(ref, "sap_look", (at) => look(at, read.full, undefined, read.id, read.rows, read.cols)));
+      if (read) return withAnyData(await serial(ref, "sap_look", (at) => look(at, read.full, undefined, read.id, read.rows, read.cols, read.query)));
       return withAnyData(await current(ref, "look is not an action: this is the screen."));
     }
     // Nothing at all (sent beside another sap_act in the same turn, live 2026-11-25): the screen, as for "actions": [].

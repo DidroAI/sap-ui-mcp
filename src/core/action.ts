@@ -13,13 +13,14 @@
  *   virtual key), or a key name in one spelling ("Enter", "Shift+Tab",
  *   "Control+s");
  * - an `okcode` action has a trimmed string `value`;
- * - an `open` action has a trimmed string `app`;
+ * - an `open` action has a trimmed string `app`, and its `key`, when given, is one id (a string) or the object's key
+ *   properties by name (a frozen object of strings, `openKey`);
  * - no string holds a carriage return or a line feed, except the `value` of
  *   a `set`: a text editor has lines. There a line break is one "\n", and
  *   none stands at either end. A surface types it into a control that has
  *   lines and writes a space in its place into a field that has one
  *   (`oneLine`), never the Enter key: "OR\n/nSE38" must not run a command;
- * - `value` and `key` are a string, a number, a boolean or absent.
+ * - `value` and `key` are a string, a number, a boolean or absent (open's `key` as above).
  * Anything else is refused with an ActionError.
  */
 import { type Action, ActionError } from "./types.js";
@@ -180,6 +181,11 @@ export function normalizeAction(input: unknown): NormalizedAction {
   for (const [k, v] of Object.entries(raw)) {
     if (k === "do" || v === undefined) continue;
     if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    // open's key may name its properties: {"Customer":"USCU_S04"} (openKey reads it).
+    if (verb === "open" && k === "key" && v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = v;
+      continue;
+    }
     if (typeof v === "string") out[k] = verb === "set" && k === "value" ? keepLines(v) : stripBreaks(v);
     else if (scalar(v)) out[k] = v;
     else throw new ActionError(`"${k}" must be a string, a number or a boolean.`);
@@ -229,12 +235,43 @@ export function normalizeAction(input: unknown): NormalizedAction {
     if (out.config !== undefined && (typeof out.config !== "string" || !WDA_NAME.test(out.config.trim())))
       throw new ActionError('open\'s "config" is the name of a Web Dynpro application configuration, e.g. "/ZNS/ZAPP_CFG".');
     if (typeof out.config === "string") out.config = out.config.trim();
+    if (out.key === null) delete out.key;
+    if (out.key !== undefined) {
+      if (/&\//.test(out.app as string))
+        throw new ActionError('open\'s "key" goes with an app alone, e.g. {"do":"open","app":"#Customer-manage","key":"USCU_S04"}: not with an address that has its own "&/" route.');
+      out.key = openKey(out.key);
+    }
   }
   if (verb === "okcode") {
     if (typeof out.value !== "string" || !out.value.trim()) throw new ActionError('okcode needs "value", a string, e.g. {"do":"okcode","value":"/nVA03"}.');
     out.value = out.value.trim();
   }
   return Object.freeze({ ...out, do: verb }) as NormalizedAction;
+}
+
+const OPEN_KEY_HELP = 'open\'s "key" is the object\'s id ("USCU_S04"), or its key properties: "SupplierInvoice=5100000383,FiscalYear=2019" or {"SupplierInvoice":"5100000383","FiscalYear":"2019"}.';
+const KEY_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,59}$/;
+
+/**
+ * open's key as one id (a string) or its properties by name (frozen, values as strings). "A=1,B=2" names them;
+ * any other text is the id. Names are OData property names; values hold no line break and at most 120 characters.
+ */
+export function openKey(key: unknown): string | Readonly<Record<string, string>> {
+  const value = (v: unknown): string => {
+    if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") throw new ActionError(OPEN_KEY_HELP);
+    const t = stripBreaks(String(v)).trim();
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+    if (!t || t.length > 120 || /[\u0000-\u001f]/.test(t)) throw new ActionError(OPEN_KEY_HELP);
+    return t;
+  };
+  if (typeof key === "string" && /^\s*[A-Za-z_][A-Za-z0-9_]*\s*=[^=,]*(?:,\s*[A-Za-z_][A-Za-z0-9_]*\s*=[^=,]*)*$/.test(key))
+    return openKey(Object.fromEntries(key.split(",").map((p) => [p.slice(0, p.indexOf("=")).trim(), p.slice(p.indexOf("=") + 1).trim()])));
+  if (key && typeof key === "object" && !Array.isArray(key)) {
+    const entries = Object.entries(key);
+    if (!entries.length || entries.length > 8 || entries.some(([k]) => !KEY_NAME.test(k) || k === "__proto__" || k === "constructor" || k === "prototype")) throw new ActionError(OPEN_KEY_HELP);
+    return Object.freeze(Object.fromEntries(entries.map(([k, v]) => [k, value(v)])));
+  }
+  return value(key);
 }
 
 /** A stable text of a normalised action, to compare two of them and to show the user. */

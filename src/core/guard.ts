@@ -116,6 +116,9 @@ export function okcodeKind(value: unknown): Okcode {
   return { kind: "transaction", tcode: name };
 }
 
+/** An address that starts with a launchpad intent. */
+const INTENT = /^#?[A-Za-z0-9_]+-[A-Za-z0-9_]+/;
+
 /** The transaction an okcode would open (okcodeKind), or the Fiori app an open action names, if any. */
 export function tcodeOf(action: Action): string | undefined {
   // Fiori: the app an open action names, as the lists spell an intent ("#SalesOrder-manage?..." -> "SALESORDER-MANAGE").
@@ -266,6 +269,22 @@ export function leavesTransaction(policy: Policy, action: Action): boolean {
   return k.kind === "transaction" && /^\/[nN*]/.test(action.value.trim()) && !listRefusal(policy, action);
 }
 
+/**
+ * Why the transaction the session is in refuses this action, or undefined. An open by an app's title or business
+ * object names no transaction until the driver resolves it: before the assessment it passes, after it (`assessment`)
+ * it is judged on the intent it resolved to (`asJudged`), as `decide` judges it. Callers check before and after assess.
+ */
+export function stayRefusal(policy: Policy, info: Pick<SessionInfo, "transaction" | "gui" | "wda"> & { surface?: string }, action: Action, assessment?: Assessment): string | undefined {
+  const here = sessionRefusal(policy, info);
+  if (!here) return undefined;
+  const a = assessment ? asJudged(action, assessment) : action;
+  if (leavesTransaction(policy, a)) return undefined;
+  // In a launchpad tab, a name that is no intent ("Customer", "Manage Questions") is a title until the driver resolves it.
+  const title = a.do === "open" && typeof a.app === "string" && !!a.app.trim() && !INTENT.test(a.app.trim()) && (info.surface === "fiori" || !tcodeOf(a));
+  if (!assessment && title) return undefined;
+  return here;
+}
+
 /** Why a transaction is refused, or undefined when allowed. */
 export function tcodeRefusal(policy: Policy, tcode: string | undefined): string | undefined {
   if (!tcode) return undefined;
@@ -336,7 +355,8 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   const wda = surface === "webdynpro";
   const field = commandFieldRefusal(action);
   if (field) return { run: false, refused: field };
-  const refusal = listRefusal(policy, action);
+  // An app opened by its title: the lists judge the intent it stands for (asJudged), as the act opens that one.
+  const refusal = listRefusal(policy, asJudged(action, assessment));
   if (refusal) return { run: false, refused: refusal };
   // Ending the logon is its own risk: not a write, yet it cannot be undone by the agent (every session and
   // its unsaved input is gone, and only the user can log on again). Refused unless the user allowed it.
@@ -417,9 +437,11 @@ export function mayDestroy(policy: Policy): boolean {
 /**
  * The action as the guard judged it: with the id its control was read as
  * (`Assessment.resolved`) when the action's id named that control only
- * nearly. Every caller of `decide` acts with this, so the control acted on
+ * nearly, and with the intent an app's title stood for (`Assessment.app`).
+ * Every caller of `decide` acts with this, so the control or app acted on
  * is the one judged.
  */
 export function asJudged<A extends Action>(action: A, assessment: Assessment): A {
-  return assessment.resolved && assessment.resolved !== action.id ? { ...action, id: assessment.resolved } : action;
+  const a = assessment.app && action.do === "open" && assessment.app !== action.app ? { ...action, app: assessment.app } : action;
+  return assessment.resolved && assessment.resolved !== a.id ? { ...a, id: assessment.resolved } : a;
 }

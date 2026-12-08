@@ -93,13 +93,14 @@ for a value help. A field without `(f4)` there can still have one.
 | `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0. An ABAP editor's lines are counted from 1, the same numbers as `line N:`. The control is scrolled there (200 rows at most per call: a longer range is cut, with a note) |
 | `id` and `cols: "VBELN,NETWR"` | only these columns of a grid or table control, by id, title, field part (`POSNR` for `VBAP-POSNR`) or position from 0; without `rows`, the first 50 rows. A name that matches no column gives every column, with a note |
 | `rows` or `cols` without `id` | the only grid, table, tree or list of the screen; with several, the screen and their ids |
+| `query: "Payment Terms"` | only the lines that hold the text or a part of an id, in any case (`"a\|b"`: either), with the header, the status bar and the lines they sit in (a section, a form, a table above its rows). Not in the compact view: the full view, in the same call. With `full`, the full view; with `id`, that control's rows |
 
 The same reads run inside `sap_act`: a step `{"do":"look","id":"GRID1","rows":"0-60"}`
 answers as `sap_look` does, on the screen after the step before it. It is
 never judged by the guard, and changes no other step's verdict.
 
-`sap_look` with an `id` reads one control and does not count as a view of
-the screen: the next diff is still counted from the last whole view.
+`sap_look` with an `id` reads one control, and with a `query` part of the
+screen: neither counts as a view of the screen: the next diff is still counted from the last whole view.
 
 ## What an answer holds
 
@@ -130,6 +131,10 @@ compact view leaves out.
 
 - A control whose rows changed for the most part (a list that was scrolled)
   is given whole.
+- A field whose value changed though the agent did not enter it, after
+  actions that only entered values and pressed Enter, ends with
+  `(set by SAP)`: SAP's own defaulting or derivation, not the agent's
+  doing. After a press, a scroll or a tab, changes are not marked.
 - The whole screen is always sent on a new transaction, a new screen or a
   new popup, and when the changes are not much shorter than it (a diff
   longer than 60% of the whole view, or longer than the view it would
@@ -230,6 +235,11 @@ Limits of long lists:
   by scrolling the tree first.
 - On Fiori, `sap_look` with an `id` reads that one control whole (also the
   part of a table below the fold); with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
+- On Fiori, a table whose rows have not come yet does not read as empty:
+  one still loading says `(loading: its rows are not read yet; look again)`,
+  and one an object page's lazy section has not bound yet says `(rows not
+  loaded yet: select its section)`, where a loaded table gives its row count.
+  A look waits up to 3 s for such tables on screen first.
 - On Web Dynpro, a table or tree shows the rows the page has drawn;
   `sap_look` with its `id` and `rows` scrolls it there to read others, and
   leaves it scrolled.

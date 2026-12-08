@@ -100,7 +100,7 @@ describe("open by an app's title, or an intent the launchpad does not have", () 
   test("an intent the launchpad opens: ok, nothing named; one it does not: the apps with its words", async () => {
     const back = launchpad({ "#Customer-manageLineItems": true });
     try {
-      expect(await ui5Apps({ hash: "#Customer-manageLineItems" })).toEqual({ ok: true, apps: [] });
+      expect(await ui5Apps({ hash: "#Customer-manageLineItems" })).toEqual({ ok: true, apps: [], resolved: null });
       const r = await ui5Apps({ hash: "#CustomerLineItem-manage" });
       expect(r.ok).toBe(false);
       expect(r.apps[0]?.intent).toBe("#Customer-manageLineItems");

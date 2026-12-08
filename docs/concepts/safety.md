@@ -246,8 +246,13 @@ its text, its press handlers and where it sits. An OData action behind a
 button is a commit. In a draft-enabled app, typing into a field saves the
 draft on the server at once: that is not counted as a commit; activating
 the draft (Save, Create) is. Opening an app is navigation; an intent that
-carries a function code for a transaction (`DYNP_OKCODE`) counts as a
-write. It fails closed there too:
+carries a function code for a transaction (`DYNP_OKCODE`), or that opens
+edit mode (`preferredMode=edit`, a draft's key), counts as a write. So
+does an intent the launchpad starts in edit or create mode by its target
+mapping's default parameters: the URL it resolves to is judged too, and an
+intent the launchpad does not resolve counts as a write. A link or tile to
+such an address counts as a write as well. An object opened by its key opens
+in display mode, and one with a draft is not opened. It fails closed there too:
 
 - `combo`, `set` and `check` on a control that is not a field are judged
   as pressing it;

@@ -41,7 +41,7 @@ import {
 } from "./daemon.js";
 
 export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the whole screen to a file; act prints its whole answer, as sap_act gives it):
-  sap-ui-automation look [--full] [--diff] [--id <id> [--rows 0-50] [--cols A,B]] [--print]
+  sap-ui-automation look [--full] [--diff] [--id <id> [--rows 0-50] [--cols A,B]] [--query <text>] [--print]
   sap-ui-automation act '<json action>' [--full]     e.g. act '{"do":"set","id":"ctxtVBAK-VBELN","value":"4711"}'
   sap-ui-automation act '[<json action>, ...]'       one screen's actions in one call, e.g. act '[{"do":"set","id":"ctxtVBAK-VKORG","value":"1000"},{"do":"key","key":0}]'
   sap-ui-automation act set <id> <value> | press <id> | key <n> | okcode <cmd> | select <id> | check <id> [true|false]
@@ -80,7 +80,7 @@ interface Parsed {
   flags: Map<string, string | true>;
 }
 
-const VALUE_FLAGS = new Set(["session", "id", "rows", "cols"]);
+const VALUE_FLAGS = new Set(["session", "id", "rows", "cols", "query"]);
 const BOOL_FLAGS = new Set(["full", "diff", "print", "person"]);
 
 function parse(argv: string[]): Parsed {
@@ -206,13 +206,14 @@ function callOf(cmd: string, p: Parsed): Call {
       return { tool: "sap_use", args: { session: ref }, kind: "screen", print, tag: cmd };
     }
     case "look": {
-      only(p, ["session", "full", "diff", "id", "rows", "cols", "print"], cmd);
-      if (p.positional.length) throw new Usage(`look takes options only (--id, --rows, --cols, --full, --diff), not "${p.positional[0]}".`);
+      only(p, ["session", "full", "diff", "id", "rows", "cols", "query", "print"], cmd);
+      if (p.positional.length) throw new Usage(`look takes options only (--id, --rows, --cols, --query, --full, --diff), not "${p.positional[0]}".`);
       const args: Record<string, unknown> = {};
-      for (const k of ["id", "rows", "cols"]) if (p.flags.has(k)) args[k] = p.flags.get(k);
+      for (const k of ["id", "rows", "cols", "query"]) if (p.flags.has(k)) args[k] = p.flags.get(k);
       if (p.flags.get("full")) args.full = true;
       if (p.flags.get("diff")) args.diff = true;
-      return { tool: "sap_look", args: withSession(args), kind: "screen", print, tag: cmd };
+      // A query's answer is the few lines it found: printed, as grep prints them.
+      return { tool: "sap_look", args: withSession(args), kind: "screen", print: print || p.flags.has("query"), tag: cmd };
     }
     case "act": {
       only(p, ["session", "full", "print"], cmd);

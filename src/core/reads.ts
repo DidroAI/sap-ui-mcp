@@ -11,12 +11,14 @@
  */
 import { ActionError } from "./types.js";
 
-/** What a read asks for: `sap_look`'s "id", "rows", "cols" and "full". */
+/** What a read asks for: `sap_look`'s "id", "rows", "cols", "full" and "query". */
 export interface ReadArgs {
   id?: string;
   rows?: string;
   cols?: string;
   full?: boolean;
+  /** Only the lines that hold this text (core/query.ts). */
+  query?: string;
 }
 
 /**
@@ -59,6 +61,8 @@ export function readArgsOf(raw: unknown): ReadArgs | undefined {
   if (rows) out.rows = rows;
   if (cols) out.cols = cols;
   if (r.full === true) out.full = true;
+  const query = typeof r.query === "string" ? r.query.trim() : undefined;
+  if (query) out.query = query;
   return Object.keys(out).length ? out : undefined;
 }
 

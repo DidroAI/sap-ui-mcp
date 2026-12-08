@@ -51,11 +51,19 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const H = innerHeight;
   // One control, whole: what is rendered counts, in the viewport or not.
   const whole = !!opts.id;
+  /**
+   * Object pages scrolled down: their title and anchor bar stay on top of the scrolled area and hide what is under
+   * them. Each such area with the line its cover ends at (objectPageClips, below).
+   */
+  let clips: [Element, number][] = [];
   const visible = (el: Element | null) => {
     if (!el) return false;
     const r = el.getBoundingClientRect();
     // Some containers have zero width while their content shows (NumericContent in OVP cards).
     if (!(r.width > 0 || r.height > 0) || (!whole && !(r.bottom > 0 && r.right > 0 && r.top < H && r.left < W))) return false;
+    // Under an object page's sticky title: hidden. Bench 2026-12-07 (MD-05): after select "Plants" the view began with
+    // the two sections above it, and the agent read the page again to find the section it had selected.
+    if (!whole) for (const [area, top] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el)) return false;
     return (el as C).checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false;
   };
   const typeName = (c: C): string => c.getMetadata().getName();
@@ -155,6 +163,43 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const labelIds = new Set<string>();
   const reg = El?.registry ?? sap.ui.getCore().mElements;
   const allControls: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
+  // The rows of the lists and tables on the page, by id, with their table and the object each shows (its path without
+  // its draft keys): a row's id the agent read stays good after the table draws its rows anew (ui5Control's redrawnRow).
+  try {
+    const rows: Record<string, [string, string]> = (w.__sapMcpRows ??= {});
+    for (const x of allControls) {
+      if (!isA(x, "sap.m.ListItemBase")) continue;
+      const path = x.getBindingContext?.()?.getPath?.();
+      const t = x.getParent?.();
+      if (!path || typeof t?.getItems !== "function") continue;
+      rows[x.getId()] = [t.getId(), String(path).replace(/,?\s*(?:DraftUUID=(?:guid)?'[^']*'|DraftUUID=[0-9a-f-]{36}|IsActiveEntity=(?:true|false))/gi, "").replace(/\(\s*,/g, "(")];
+    }
+    const ids = Object.keys(rows);
+    for (const k of ids.slice(0, Math.max(0, ids.length - 3000))) delete rows[k];
+  } catch {
+    /* rows that cannot answer are not kept */
+  }
+  // The title of an object page (and its anchor bar) is laid over the top of the page's scrolled area: what is under
+  // it is cut off. Read from the page as drawn: the layout's own parts beside that area that cover its top.
+  for (const opl of allControls) {
+    try {
+      if (!isA(opl, "sap.uxap.ObjectPageLayout")) continue;
+      const d: Element | null = opl.getDomRef?.() ?? null;
+      const area = d ? Array.from(d.children).find((k) => (k as Element).classList?.contains?.("sapUxAPObjectPageWrapper")) : undefined;
+      if (!d || !area) continue;
+      const ar = area.getBoundingClientRect();
+      if (!(ar.width > 0)) continue;
+      let top = ar.top;
+      for (const k of Array.from(d.children)) {
+        if (k === area) continue;
+        const r = k.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.top <= ar.top + 4 && r.bottom > top && r.bottom < ar.bottom) top = r.bottom;
+      }
+      if (top > ar.top) clips.push([area, top]);
+    } catch {
+      /* a layout that cannot answer cuts nothing */
+    }
+  }
   for (const c of allControls) {
     try {
       if (isA(c, "sap.m.Label") || isA(c, "sap.ui.comp.smartfield.SmartLabel")) {
@@ -510,6 +555,23 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     return "";
   };
+  /**
+   * A table still reading its rows ("loading": busy, or its OData request out), or one an object page's lazy section
+   * has not bound yet ("unloaded": no binding, no rows, no context). Both read as empty, and "No data" was taken for
+   * the answer (bench 2026-12-08, MD-02/MD-04: three other methods read Plants or Sales Areas before they loaded).
+   */
+  const tableLoad = (c: C): "loading" | "unloaded" | "" => {
+    try {
+      const b = c.getBinding?.("items") ?? c.getBinding?.("rows");
+      const p = c.getParent?.();
+      if (c.getBusy?.() === true || b?.bPendingRequest === true || ((isA(p, "sap.ui.comp.smarttable.SmartTable") || isA(p, "sap.ui.mdc.Table")) && p.getBusy?.() === true)) return "loading";
+      if (b || (typeof c.getItems === "function" && c.getItems().length) || c.getBindingContext?.()) return "";
+      for (let q = p, i = 0; q && i < 10; q = q.getParent?.(), i++) if (isA(q, "sap.uxap.ObjectPageSubSection")) return "unloaded";
+    } catch {
+      /* not known: as read */
+    }
+    return "";
+  };
   /** A table greyed out because the filter bar changed and Go was not pressed: its rows are the old ones. */
   const staleTable = (c: C, el: Element): boolean => {
     try {
@@ -601,6 +663,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
     return titles.length ? `SECTIONS ${titles.join(" | ")}  (select one by its title: {"do":"select","id":"${titles.find((t) => !t.endsWith("(selected)")) ?? titles[0]}"})` : "";
   };
+  /** The hint on an object page's Edit is said once. */
+  let editSaid = false;
   /** One control's line. A control that throws while it is read costs its own line only, never the view. */
   const readControl = (el: Element): void => {
       if (!visible(el)) return;
@@ -798,8 +862,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
       if (isTable) {
         const head = tableHead(c);
         const n = c.getBinding?.("items")?.getLength?.() ?? c.getBinding?.("rows")?.getLength?.();
+        const load = tableLoad(c);
         if (head) bits.push(`columns: ${head}`);
-        if (n != null) bits.push(`(${n} rows)`);
+        if (load === "loading") bits.push("(loading: its rows are not read yet; look again)");
+        else if (load === "unloaded") bits.push("(rows not loaded yet: select its section)");
+        else if (n != null) bits.push(`(${n} rows)`);
         if (staleTable(c, el)) bits.push("(STALE: the filters changed after these rows were read; press Go to read them again)");
       }
       // Charts: the data points behind the bars (the SVG only carries axis labels).
@@ -825,6 +892,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
               : "  (press a row to open it; its links: sap_look with the row's id)";
         }
         bits.push(`row: ${sel}${row}${hint}`);
+      }
+      // An object page's Edit: what follows it in the same call (bench 2026-12-07: a turn after each Edit only to read
+      // the ids of the fields it opened).
+      if (opts.compact && isA(c, "sap.m.Button") && /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(c.getId())) && !editSaid) {
+        editSaid = true;
+        bits.push("(after it, set/combo/check take the field ids shown here, in the same call too)");
       }
       if (popup) bits.unshift("POPUP");
       const b = binding(c);
@@ -924,6 +997,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     const count = rowsTotal != null ? `${rowsTotal} rows${sums ? " and a total row" : ""}, ` : "";
     const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${count}${held.length} ${grid ? "drawn" : "loaded"}${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
+    const load = tableLoad(t);
+    if (load) notes.unshift(`NOTE ${load === "loading" ? "the table is still loading: its rows are not read yet; read it again" : "the table's rows are not loaded yet: select its section, then read it again"}.`);
     const out = [...notes, head];
     const line = (r: R) => {
       const cells = rowCells(r.c);
@@ -1168,6 +1243,10 @@ export interface ControlResult {
   language?: string;
   /** dblclick: the marked element opens what the control opens with one click (a row's navigation arrow): click it once. */
   single?: boolean;
+  /** A press of an object page's Edit: the driver waits until the page is in edit mode. */
+  edit?: boolean;
+  /** select of an object-page section: its id, for the driver to see that the page stays there. */
+  section?: string;
 }
 
 export function ui5Control(a: ControlRequest): ControlResult {
@@ -1486,6 +1565,62 @@ export function ui5Control(a: ControlRequest): ControlResult {
     });
     return named.find((x) => shownNow(layoutOf(x))) ?? named[0] ?? null;
   };
+  /** An object's path without its draft keys: the same row in display and in edit mode. */
+  const objectPath = (p: unknown) =>
+    String(p ?? "")
+      .replace(/,?\s*(?:DraftUUID=(?:guid)?'[^']*'|DraftUUID=[0-9a-f-]{36}|IsActiveEntity=(?:true|false))/gi, "")
+      .replace(/\(\s*,/g, "(");
+  const redrawnRow = (handle: string): C => {
+    const rows = (window as C).__sapMcpRows as Record<string, [string, string]> | undefined;
+    if (!rows) return null;
+    const t = handle.replace(/^:+/, "");
+    if (t.length < 4) return null;
+    const keys = Object.keys(rows).filter((id) => id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
+    const seen = new Set(keys.map((k) => (rows[k] ?? []).join("|")));
+    const first = keys[0] ? rows[keys[0]] : undefined;
+    if (seen.size !== 1 || !first?.[1]) return null;
+    const items: C[] = byId(first[0])?.getItems?.() ?? [];
+    const now = items.filter((x) => objectPath(x.getBindingContext?.()?.getPath?.()) === first[1]);
+    return now.length === 1 ? now[0] : null;
+  };
+  const EDITABLE = ["sap.m.InputBase", "sap.m.ComboBoxBase", "sap.m.Select", "sap.m.CheckBox", "sap.m.Switch", "sap.m.DynamicDateRange", "sap.m.RadioButtonGroup"];
+  const isWrapper = (x: C) => isA(x, "sap.ui.comp.smartfield.SmartField") || isA(x, "sap.ui.mdc.field.FieldBase") || /\.(macros\.Field|FieldWrapper)$/.test(name(x));
+  /** The field a wrapper draws for input now, shown and not read-only; null in display mode. */
+  const inputOf = (x: C, depth = 0): C => {
+    if (!isWrapper(x) || depth > 2) return null;
+    const inner: C[] = [];
+    for (const get of ["getInnerControls", "getContent", "getContentEdit"]) {
+      try {
+        const v = x[get]?.();
+        inner.push(...(Array.isArray(v) ? v : v ? [v] : []));
+      } catch {
+        /* not this wrapper's */
+      }
+    }
+    try {
+      const v = x.getAggregation?.("_content");
+      inner.push(...(Array.isArray(v) ? v : v ? [v] : []));
+    } catch {
+      /* no inner content */
+    }
+    for (const k of inner) {
+      if (!k || k === x) continue;
+      const deeper = inputOf(k, depth + 1);
+      if (deeper) return deeper;
+      if (EDITABLE.some((t) => isA(k, t)) && prop(k, "editable") !== false && prop(k, "enabled") !== false) return k;
+    }
+    return null;
+  };
+  /**
+   * Said when a field is read-only because the page is shown for display: its Edit button is on screen. Bench
+   * 2026-12-07: every object-page edit spent a turn after Edit only to read the ids of the fields it opened.
+   */
+  const displayHint = (): string => {
+    const edit = all.find((x) => /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(x.getId?.() ?? "")) && isA(x, "sap.m.Button") && x.getVisible?.() !== false && x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
+    if (!edit) return "";
+    const id = String(edit.getId()).split(/--|::/).pop() ?? "edit";
+    return `: the page is in display mode. Press Edit first ({"do":"press","id":"${id}"}); this same id then takes the value, also later in the same call`;
+  };
   let c: C = null;
   // The focus in a frame of this page (the app in an iframe of the launchpad) is that frame's: nothing here has it.
   if (!h) c = /^i?frame$/i.test(document.activeElement?.tagName ?? "") ? null : controlOf(document.activeElement);
@@ -1514,6 +1649,12 @@ export function ui5Control(a: ControlRequest): ControlResult {
       c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
     }
     if (!c && (a.op === "facts" || a.op === "select" || a.op === "click")) c = sectionByTitle(h);
+    // A row the view showed that the page has drawn again (a table bound anew after Edit gives its rows new ids,
+    // "__clone904" then "__clone1375"): the row of the same table that shows the same object, if there is one alone.
+    if (!c) c = redrawnRow(h);
+    // A field's wrapper (a smart field, an mdc field) stands for the field it draws for input: the id the display
+    // view shows ("ShippingCondition::Field") takes set, combo and check once Edit ran, in the same call.
+    if (c) c = inputOf(c) ?? c;
   }
   if (a.op === "facts") {
     const dd = dialogDefault();
@@ -1631,6 +1772,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
 
   // ---- dropdown entry through the control's API
   const pick = a.value == null ? "" : String(a.value);
+  // A field's wrapper that draws no field for input: shown for display (or kept read-only by the app).
+  const wrapperReadOnly = isWrapper(c) && (prop(c, "editable") === false || prop(c, "contextEditable") === false || /^(Display|ReadOnly|Disabled)$/.test(String(prop(c, "editMode") ?? "")));
+  if (wrapperReadOnly && (a.op === "fill" || a.op === "combo" || a.op === "check" || a.op === "f4" || (a.op === "select" && pick))) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
   const listLike = isA(c, "sap.m.Select") || isA(c, "sap.m.ComboBox") || isA(c, "sap.m.MultiComboBox");
   if (a.op === "combo" || (a.op === "select" && listLike && pick)) {
     if (!listLike) {
@@ -1640,7 +1784,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (!dropdown) return { status: "NOTFIT", note: `${what} is not a dropdown: combo picks an entry of a list, and nothing was done. To press it, use {"do":"press","id":"${shortId(c)}"}.` };
       return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), what, "TWOSTEP");
     }
-    if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only` };
+    if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
     const items: C[] = (c.getSelectableItems?.() ?? c.getItems?.() ?? []).filter((x: C) => x.getEnabled?.() !== false);
     if (a.op === "combo" && !pick) {
       const list = items
@@ -1687,13 +1831,13 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     opl.scrollToSection(section.getId(), 0);
     const title = text(section.getTitle?.()) || text(top.getTitle?.());
-    return { status: "DONE", note: `section "${title}" of the object page` };
+    return { status: "DONE", note: `section "${title}" of the object page`, section: section.getId() };
   }
 
   if (a.op === "fill") {
     // A password is never typed by this server.
     if (isPassword(c)) return { status: "NOTFIT", note: `${what} is a password field: this server never types a password. Type it yourself.` };
-    if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only` };
+    if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
     // "" on a field that holds tokens (a filter's values, "=24"): the tokens go, as the user removes them one by one.
     // Typing nothing left them there (live 2026-11-20: the agent then fought with Backspace and Delete).
     if ((a.value === "" || a.value == null) && typeof c.getTokens === "function" && typeof c.removeAllTokens === "function") {
@@ -1854,7 +1998,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
     dom = quietCell(c);
     if (!dom && isA(c, "sap.m.ColumnListItem") && /Navigation|Active|Detail/.test(c.getType?.() ?? "")) return mark(c.getDomRef?.(), what, "FOCUSENTER");
   }
-  return mark(dom ?? c.getDomRef?.(), what);
+  const r = mark(dom ?? c.getDomRef?.(), what);
+  // An object page's Edit (Fiori elements' standard action): the page needs a moment to open its fields for input.
+  if (r.status === "TARGET" && a.op === "click" && isA(c, "sap.m.Button") && /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(c.getId()))) r.edit = true;
+  return r;
 }
 
 /**
@@ -1944,6 +2091,18 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     const b = Array.from(document.querySelectorAll(".sapUiLocalBusyIndicator, .sapMBusyDialog, .sapMBusyIndicator")).filter(
       (e) => (e as HTMLElement).offsetWidth > 0 && getComputedStyle(e).visibility !== "hidden" && !(e as HTMLElement).closest(".sapUiHidden"),
     );
+    // A table reading its rows is busy at once; its busy indicator shows only after a delay (1 s by default), and a
+    // V4 model has no pending-request state: read before, the table showed no rows.
+    try {
+      const El = sap.ui.require?.("sap/ui/core/Element");
+      for (const e of Array.from(document.querySelectorAll(".sapMList, .sapUiTable")) as HTMLElement[]) {
+        if (!(e.offsetWidth > 0) || b.includes(e)) continue;
+        const t: C = El?.getElementById?.(e.id) ?? sap.ui.getCore().byId?.(e.id);
+        if (t?.getBusy?.() === true || (t?.getBinding?.("items") ?? t?.getBinding?.("rows"))?.bPendingRequest === true) b.push(e);
+      }
+    } catch {
+      /* the busy indicators only */
+    }
     // With a popup open, only what is busy inside it holds the user up (a footer button stays busy behind its own popover).
     const popups = Array.from(document.querySelectorAll(".sapMDialog, .sapMPopover")).filter((e) => (e as HTMLElement).offsetWidth > 0);
     const top = popups[popups.length - 1];
@@ -1991,6 +2150,9 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   let quiet = 0;
   let last = "";
   const need = how === "waitForUI5" ? 1 : 3;
+  // A waitForUI5 that ran out used the time up: the busy state still gets its own look (a second), so that a page
+  // whose autowaiter never settles (a poll) and that shows nothing busy reads as idle, not as "not settled".
+  const deadline = Math.max(t0 + o.timeoutMs, Date.now() + 1000);
   for (;;) {
     last = busyNow();
     quiet = last ? 0 : quiet + 1;
@@ -2001,9 +2163,65 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         sameSince = Date.now();
       } else if (Date.now() - sameSince >= SAME_BUSY_MS) return `idle (${how}, ${Date.now() - t0} ms; still shown as busy and not waited for: ${busyIds || "a busy indicator"})`;
     } else sameSince = 0;
-    if (Date.now() - t0 > o.timeoutMs) return `busy: ${last === "busy control" && busyIds ? `${busyIds} is busy` : last || "not settled"} after ${Date.now() - t0} ms`;
+    if (Date.now() > deadline) return `busy: ${last === "busy control" && busyIds ? `${busyIds} is busy` : last || "not settled"} after ${Date.now() - t0} ms`;
     await new Promise((r) => setTimeout(r, 150));
   }
+}
+
+/**
+ * The tables on screen that read as empty only because their rows have not come: still loading (busy, or their OData
+ * request out), or not bound yet by an object page's lazy section. Their ids; a look waits for them briefly. With a
+ * popup open, only the tables inside it; on an object page, not the ones under its sticky title (they are not shown,
+ * and lazy loading skips them).
+ */
+export function ui5TablesLoading(): string[] {
+  const sap = (window as C).sap;
+  if (!sap?.ui?.getCore) return [];
+  const El = sap.ui.require?.("sap/ui/core/Element");
+  const isA = (c: C, t: string) => !!c && typeof c.isA === "function" && c.isA(t);
+  const popups = Array.from(document.querySelectorAll(".sapMDialog, .sapMPopover")).filter((e) => (e as HTMLElement).offsetWidth > 0);
+  const top = popups[popups.length - 1];
+  const out: string[] = [];
+  for (const e of Array.from(document.querySelectorAll(".sapMList, .sapUiTable")) as HTMLElement[]) {
+    try {
+      if (!(e.offsetWidth > 0) || (top && !top.contains(e))) continue;
+      const r = e.getBoundingClientRect();
+      if (r.bottom <= 0 || r.top >= innerHeight) continue;
+      const c: C = El?.getElementById?.(e.id) ?? sap.ui.getCore().byId?.(e.id);
+      if (!c) continue;
+      const b = c.getBinding?.("items") ?? c.getBinding?.("rows");
+      const p = c.getParent?.();
+      let opl: C = null;
+      let sub = false;
+      for (let q = p, i = 0; q && i < 14; q = q.getParent?.(), i++) {
+        if (isA(q, "sap.uxap.ObjectPageSubSection")) sub = true;
+        if (isA(q, "sap.uxap.ObjectPageLayout")) {
+          opl = q;
+          break;
+        }
+      }
+      const loading = c.getBusy?.() === true || b?.bPendingRequest === true || ((isA(p, "sap.ui.comp.smarttable.SmartTable") || isA(p, "sap.ui.mdc.Table")) && p.getBusy?.() === true);
+      const unloaded = !loading && sub && !b && !(typeof c.getItems === "function" && c.getItems().length) && !c.getBindingContext?.();
+      if (!loading && !unloaded) continue;
+      // Under the object page's sticky title and anchor bar: not on screen.
+      const root: Element | null = opl?.getDomRef?.() ?? null;
+      const area = root && !top ? Array.from(root.children).find((k) => k.classList?.contains?.("sapUxAPObjectPageWrapper")) : undefined;
+      if (root && area) {
+        const ar = area.getBoundingClientRect();
+        let covered = ar.top;
+        for (const k of Array.from(root.children)) {
+          if (k === area) continue;
+          const kr = k.getBoundingClientRect();
+          if (kr.width > 0 && kr.height > 0 && kr.top <= ar.top + 4 && kr.bottom > covered && kr.bottom < ar.bottom) covered = kr.bottom;
+        }
+        if (r.bottom <= covered + 8) continue;
+      }
+      out.push(String(c.getId()));
+    } catch {
+      /* not known: not waited for */
+    }
+  }
+  return out;
 }
 
 /**
@@ -2251,4 +2469,67 @@ export function ui5PopupOpen(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether the object page on screen is open for input: "edit" (its "ui" model says editable, as Fiori elements V2
+ * and V4 set it), "display", "popup" when a dialog or popover is open (a question Edit asks: another user's lock,
+ * unsaved changes), "none" when no object page says. Runs in the browser.
+ */
+export function ui5EditState(): "edit" | "display" | "popup" | "none" {
+  const sap = (window as C).sap;
+  if (!sap?.ui?.getCore) return "none";
+  try {
+    const im: C = sap.ui.require?.("sap/m/InstanceManager");
+    if (im && ((im.getOpenDialogs?.() ?? []).length > 0 || (im.getOpenPopovers?.() ?? []).length > 0)) return "popup";
+  } catch {
+    /* no instance manager */
+  }
+  const El = sap.ui.require?.("sap/ui/core/Element") ?? sap.ui.core?.Element;
+  const reg = El?.registry ?? sap.ui.getCore().mElements;
+  const all: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
+  let state: "edit" | "display" | "none" = "none";
+  for (const c of all) {
+    try {
+      if (!c?.isA?.("sap.uxap.ObjectPageLayout") || !(c.getDomRef?.()?.getBoundingClientRect?.().width > 0)) continue;
+      const ui = c.getModel?.("ui");
+      const v = ui?.getProperty?.("/editable") ?? ui?.getProperty?.("/isEditable");
+      if (v === true) return "edit";
+      if (v === false) state = "display";
+    } catch {
+      /* a page that cannot answer says nothing */
+    }
+  }
+  return state;
+}
+
+/**
+ * Where an object-page section is after select: "there" when its top is right below the page's sticky title (or the
+ * page cannot scroll further that way), "moved" when content drawn since (lazy loading above it) pushed it away and it
+ * was scrolled to again, "gone" when it is not on screen. Runs in the browser.
+ */
+export function ui5SectionPlace(id: string): "there" | "moved" | "gone" {
+  const sap = (window as C).sap;
+  const El = sap?.ui?.require?.("sap/ui/core/Element") ?? sap?.ui?.core?.Element;
+  const sec: C = El?.getElementById ? El.getElementById(id) : sap?.ui?.getCore?.()?.byId?.(id);
+  const d: Element | null = sec?.getDomRef?.() ?? null;
+  if (!d) return "gone";
+  let opl: C = sec;
+  for (let i = 0; opl && i < 12 && !opl.isA?.("sap.uxap.ObjectPageLayout"); i++) opl = opl.getParent?.();
+  const root: Element | null = opl?.getDomRef?.() ?? null;
+  const area = root ? Array.from(root.children).find((k) => (k as Element).classList?.contains?.("sapUxAPObjectPageWrapper")) : undefined;
+  if (!root || !area || typeof opl.scrollToSection !== "function") return "there";
+  const ar = area.getBoundingClientRect();
+  let top = ar.top;
+  for (const k of Array.from(root.children)) {
+    if (k === area) continue;
+    const r = k.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && r.top <= ar.top + 4 && r.bottom > top && r.bottom < ar.bottom) top = r.bottom;
+  }
+  const off = d.getBoundingClientRect().top - top;
+  const canDown = area.scrollTop + area.clientHeight < area.scrollHeight - 2;
+  const canUp = area.scrollTop > 2;
+  if (Math.abs(off) <= 40 || (off > 0 && !canDown) || (off < 0 && !canUp)) return "there";
+  opl.scrollToSection(id, 0);
+  return "moved";
 }

@@ -141,6 +141,7 @@ See [The screen view](../concepts/screen-view.md).
 | `id` | string | no | one control, whole: all entries of a dropdown, all rows read of a grid, table, tree or list. `"mbar"` lists every menu entry |
 | `rows` | string | no | with `id`: a range of rows counted from 0, such as `"120-180"` (also `"120"`, `"120 to 180"`, `"120..180"`). The control is scrolled there. At most 200 rows per call |
 | `cols` | string | no | with `id`, for a grid or a table control: only these columns, by id or title, comma-separated (`"VBELN,NETWR"`). Without `rows`: rows 0 to 49 |
+| `query` | string | no | only the lines that hold this text or a part of an id, in any case (`"a\|b"`: either), with the header, the status bar and the lines they sit in. Not in the compact view: the full view, in the same call. With `full`, the full view; with `id`, that control's rows |
 
 Returns: text.
 
@@ -150,6 +151,9 @@ Returns: text.
   reads the rest.
 - With `id`, only that control. What the server holds as "the screen you
   saw last" does not change.
+- With `query`, the lines found, under a `QUERY "...": 3 of 120 lines match`
+  line; none found says so, with what to try. Like `id`, it does not change
+  what the server holds as the screen you saw last.
 - `rows` or `cols` without `id` is an error.
 - On Fiori, `id` reads one control whole, including the part of a table
   below the fold; with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.

@@ -125,6 +125,13 @@ Types a value into a field.
 - On SAP GUI for Windows with the network reader, a typed value reaches SAP
   only with the next Enter or function key. Until then the view marks it
   `(typed, sent with the next Enter)`.
+- On a Fiori object page, a field's id as the display view shows it
+  (`PurchasingGroup::Field`) also takes `set`, `combo` and `check` once
+  Edit ran: Edit, the fields and a section select go in one call. Edit
+  waits until the page is in edit mode; in display mode the field is
+  refused as read-only, and the answer says to press Edit first.
+- A Fiori row id the view showed stays good after Edit draws the table
+  again: the action goes to the row of the same object.
 
 ### press, click
 
@@ -200,6 +207,11 @@ tab (its id, name or title): that tab is selected, and judged as that tab.
 {"do": "select", "id": "tabsTAXI_TABSTRIP_OVERVIEW", "value": "tabpT\\02"}
 {"do": "select", "id": "tblSAPMV45ATCTRL_U_ERF_AUFTRAG", "row": 2}
 ```
+
+- On a Fiori object page, a section by its title (`"Plants"`, from the
+  `SECTIONS` line). The page stays on it until what loads above it is
+  drawn, and the view starts at the section, so a `look` or a `set` on
+  it can follow in the same call.
 
 ### check
 
@@ -352,7 +364,23 @@ part of the app's address after `#`, with parameters if needed.
 ```json
 {"do": "open", "app": "#SalesOrder-manage"}
 {"do": "open", "app": "#SalesOrder-display?SalesOrder=4711"}
+{"do": "open", "app": "#Customer-manage", "key": "USCU_S04"}
+{"do": "open", "app": "Customer", "key": {"Customer": "USCU_S04"}}
 ```
+
+- `key` opens one object of the app: its id, or its properties
+  (`"SupplierInvoice=5100000383,FiscalYear=2019"` or an object). The server
+  reads the object page's route, the key properties and their types from
+  the running app (its router, manifest and OData metadata), reads the
+  object once, and opens its page in display mode. A property that is not
+  a key finds the one object that has it. When there is no such page or
+  object, or the object has a draft, the app's list is filtered by the
+  key instead, and the answer says why.
+- `app` may also be an app's title or a business object (`"Customer"`):
+  the server looks it up in the user's own launchpad catalogs and opens
+  the one app it names (of a business object, its only app, else its
+  "manage" app, else its "display" app). Otherwise the answer lists the
+  apps that match.
 
 - Never a URL: the server sets the launchpad's hash, so the tab stays on
   its launchpad and its logon.
@@ -360,7 +388,11 @@ part of the app's address after `#`, with parameters if needed.
   checked against the intent (and, for `#Shell-startGUI?sap-ui2-tcode=...`,
   against the decoded transaction code as well). An intent that carries a
   function code or skip-first-screen parameter (`DYNP_OKCODE`, `okcode`,
-  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write.
+  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write, and
+  so does an address that opens edit mode (`preferredMode=edit` or
+  `create`, `change_mode=EDIT`, a draft's key such as
+  `IsActiveEntity=false`), written or added by the launchpad's target
+  mapping.
 - When the user may not open the app, the answer holds the launchpad's
   error popup.
 - On a Web Dynpro tab, opens an application by its name at its first
