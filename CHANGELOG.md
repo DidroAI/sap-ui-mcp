@@ -52,6 +52,23 @@ change the tools or the view format.
 
 ### Changed
 
+- SAP GUI: `select` (or `press`) on a tab strip with a tab in `value`
+  (`{"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}`, its
+  name or title) selects that tab and is judged as that tab: navigation,
+  also with `SAP_WRITE=off`. A value that names no tab is refused with the
+  strip's tabs, as Web GUI does. `press` or `select` on a control that
+  takes neither (a user area, a container) says what to use instead,
+  not that it may write.
+- `SAP_WRITE=off`: a refusal only because nothing says the action is safe
+  no longer says "do not look for another way". It says to use the
+  control that only moves or reads (a tab, Back, Display), each judged on
+  its own; a real write still says it.
+- Web GUI: a "Server connection not available" message drawn over the
+  screen is named in the view, right below its header, and an action is
+  refused at once with what happened and what to do (ask the user to
+  reload the tab), not after "The click on the control did not go
+  through within 10 s".
+
 - `SAP_WRITE=off` on Fiori: a button whose text is Scan (or Barcode) and whose
   press handlers are all named for scanning only (`onScan`,
   `onClickScanningButton`) opens the barcode scanner and runs. A handler with
