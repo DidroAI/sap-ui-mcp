@@ -36,7 +36,7 @@ import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from
 import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
-import { checkBeforeAct, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
+import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
 export { nothingSent, vkey } from "./keys.js";
@@ -448,7 +448,13 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       gaveUpOn(session, actionLabel(a), w0);
       throw new ActionError(`${e.message} ${NO_CANCEL}`);
     }
-    throw tidy(e);
+    // A click that timed out because the connection dropped meanwhile: said as that, with what to do.
+    const err = tidy(e);
+    if (/did not go through/.test(err.message)) {
+      const lost = await connectionLost(session).catch(() => "");
+      if (lost) throw new ActionError(`${err.message.split(". ")[0]}: ${connectionText(lost)}`);
+    }
+    throw err;
   } finally {
     session.view = undefined;
     session.idleTimeoutMs = IDLE_TIMEOUT_MS;

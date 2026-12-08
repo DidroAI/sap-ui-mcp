@@ -1213,6 +1213,37 @@ export function extractClientPopups(): ClientPopup[] {
 }
 
 /**
+ * The text of a message on the page that says the connection to the server dropped ("Server connection not
+ * available"), when one is drawn; "" otherwise. Web GUI draws it over the screen with no scripting id and not as one
+ * of its popup windows (bench 2026-12-07: the view showed the old screen, and every click timed out). Found by its
+ * words, on text that is drawn: in view, not hidden, not see-through.
+ */
+export function extractConnectionLost(): string {
+  const said =
+    /server connection (?:is )?not available|connection to (?:the )?server (?:is |was |has been )?(?:lost|interrupted|not available|unavailable)|no connection to (?:the )?server|serververbindung (?:ist )?nicht verfügbar|verbindung zum server (?:ist )?(?:nicht verfügbar|unterbrochen|verloren)|connexion (?:au|avec le) serveur (?:non disponible|indisponible|interrompue|perdue)|conexión (?:con el|al) servidor no disponible/i;
+  const clean = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, " ").replace(/^ | $/g, "");
+  if (!document.body) return "";
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const t = n.nodeValue ?? "";
+    if (t.length > 400 || !said.test(t)) continue;
+    const el = n.parentElement;
+    if (!el) continue;
+    const check = (el as HTMLElement & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+    if (typeof check === "function" && !check.call(el, { opacityProperty: true, visibilityProperty: true })) continue;
+    const st = getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) continue;
+    // The message with its next lines ("Try again later"), from the nearest box that holds a little more text.
+    let box: HTMLElement = el;
+    for (let i = 0; i < 3 && box.parentElement && box.parentElement !== document.body && clean(box.parentElement.innerText).length <= 200; i++) box = box.parentElement;
+    return clean(box.innerText || t).slice(0, 200);
+  }
+  return "";
+}
+
+/**
  * Clicks button `n` of Web GUI's own dialogs, counted as extractClientPopups
  * lists them (the view names them browser/btn[n]). Answers its text, or ""
  * when there is no such button.

@@ -1,0 +1,122 @@
+/**
+ * Web GUI's "Server connection not available" message (bench 2026-12-07, Web GUI S/4: the network dropped).
+ * It is drawn over the screen without a scripting id and not as one of Web GUI's popup windows, so sap_look
+ * printed the old screen as usual and every action failed with "The click on the control did not go through
+ * within 10 s", with no reason; agents learnt of it only from a screenshot. Now the view names it right below its
+ * header, and an action is refused at once with what happened and what to do. A synthetic page; needs SAP_TEST_CHROME.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { BrowserContext, Frame, Page } from "playwright-core";
+import { ActionError } from "../src/core/types.js";
+import { webguiActInFrame, webguiSessionOf } from "../src/webgui/index.js";
+import { plainTimeout, view } from "../src/webgui/reader.js";
+import { CONNECTION_LOST, connectionLost, connectionText } from "../src/webgui/screen.js";
+import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
+
+const exe = process.env.SAP_TEST_CHROME;
+const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
+
+const SCREEN = `
+<div id="cuaheader" lsdata="{1:'SAP\\x20Easy\\x20Access'}">SAP Easy Access</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div title="Back (F3)" onclick="window.back=1" lsdata="{0:'Back',19:'F3',28:${sid("wnd[0]/tbar[0]/btn[3]", "GuiButton")}}">Back</div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'SMEN'}"></div>`;
+
+/** The message as a layer over the whole page that takes every click; not a Web GUI popup window (no ct="PW..."). */
+const OVERLAY = `
+<div id="connLayer" style="position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.3)">
+  <div role="alertdialog" style="margin:100px auto;width:300px;background:#fff">
+    <div>Server connection not available</div>
+    <div>Try again later.</div>
+  </div>
+</div>`;
+
+/** A message of the same words that is not drawn: a template, and one moved off the page. */
+const HIDDEN = `
+<div style="display:none">Server connection not available</div>
+<div style="position:absolute;left:-10000px;top:0">Server connection not available</div>
+<template><div>Server connection not available</div></template>`;
+
+const page0 = (body: string) => `<!doctype html><html lang="en"><body>${body}</body></html>`;
+
+const failure = (p: Promise<unknown>) =>
+  p.then(
+    () => "",
+    (e: unknown) => (e instanceof ActionError ? e.message : `not an ActionError: ${String(e)}`),
+  );
+
+describe("the wording", () => {
+  test("says what dropped, that nothing was sent, and what to do", () => {
+    expect(connectionText("Server connection not available Try again later.")).toBe(`Web GUI shows "Server connection not available Try again later.". ${CONNECTION_LOST}`);
+    expect(CONNECTION_LOST).toContain("Ask the user to check the network and reload the tab");
+    expect(CONNECTION_LOST).toContain("Nothing was sent.");
+  });
+  test("a click timeout without it stays as it was", () => {
+    expect(plainTimeout("locator.click: Timeout 10000ms exceeded.")).toBe("The click on the control did not go through within 10 s.");
+  });
+});
+
+describe.skipIf(!exe)("a dropped connection in the page", () => {
+  let context: BrowserContext;
+  let page: Page;
+  let f: Frame;
+  beforeAll(async () => {
+    ({ context, page } = await openTestPage());
+    f = page.mainFrame();
+    fastWebGuiFrame(f);
+  });
+  afterAll(async () => {
+    await context?.close();
+  });
+
+  test("without the message: the view has no note, and an action runs", async () => {
+    await page.setContent(page0(SCREEN + HIDDEN));
+    const s = webguiSessionOf(f);
+    expect(await connectionLost(s)).toBe("");
+    const v = await view(s, { compact: true });
+    expect(v).not.toContain("connection");
+    expect(v).toContain("Back {btn[3]}");
+  });
+
+  test("with it: sap_look names it right below the header, in the full and the compact view", async () => {
+    await page.setContent(page0(SCREEN + OVERLAY));
+    const s = webguiSessionOf(f);
+    expect(await connectionLost(s)).toBe("Server connection not available Try again later.");
+    for (const compact of [false, true]) {
+      const lines = (await view(s, { compact })).split("\n");
+      expect(lines[0]).toStartWith("TRANSACTION SMEN");
+      expect(lines[1]).toBe('NOTE Web GUI shows "Server connection not available Try again later.". The connection to SAP dropped: this page takes no input until it is reloaded, and the screen below is from before. Ask the user to check the network and reload the tab (input not saved is lost), then look again.');
+    }
+  });
+
+  test("an action is refused at once with the reason and what to do, not after a 10 s timeout; nothing is clicked", async () => {
+    await page.setContent(page0(SCREEN + OVERLAY));
+    await page.evaluate("window.back = undefined");
+    const t0 = Date.now();
+    for (const action of [{ do: "press", id: "btn[3]" }, { do: "okcode", value: "/nVA05" }, { do: "key", key: 3 }]) {
+      const msg = await failure(webguiActInFrame(f, action));
+      expect([action.do, msg]).toEqual([action.do, connectionText("Server connection not available Try again later.")]);
+    }
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(await page.evaluate("window.back")).toBeUndefined();
+  });
+
+  test("the message in the page around the Web GUI frame (a launchpad) counts too", async () => {
+    await page.setContent(page0(`${OVERLAY}<iframe id="gui" srcdoc="${page0(SCREEN).replace(/"/g, "&quot;")}"></iframe>`));
+    const inner = page.frames().find((x) => x !== page.mainFrame()) as Frame;
+    await inner.waitForSelector("#ToolbarOkCode");
+    fastWebGuiFrame(inner);
+    const s = webguiSessionOf(inner);
+    expect(await connectionLost(s)).toBe("Server connection not available Try again later.");
+    expect((await view(s, { compact: true })).split("\n")[1]).toStartWith('NOTE Web GUI shows "Server connection not available');
+    expect(await failure(webguiActInFrame(inner, { do: "press", id: "btn[3]" }))).toStartWith('Web GUI shows "Server connection not available');
+  });
+
+  test("once the message is gone, actions run again", async () => {
+    await page.setContent(page0(SCREEN + OVERLAY));
+    await page.evaluate("document.getElementById('connLayer').remove(); window.back = undefined");
+    const msg = await failure(webguiActInFrame(f, { do: "press", id: "btn[3]" }));
+    expect(msg).not.toContain("connection");
+    expect(await page.evaluate("window.back")).toBe(1);
+  });
+});
