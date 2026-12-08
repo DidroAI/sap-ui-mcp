@@ -25,7 +25,7 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, viewHandles } from "./risk.js";
-import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen } from "./ui5.js";
+import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
@@ -1011,7 +1011,39 @@ export class FioriDriver implements Driver {
     } finally {
       await unmark();
     }
-    return `${action.do} ${r.note}${said}; ${await this.idle()}`;
+    let idle = await this.idle();
+    if (r.edit) idle += await this.editReady(f);
+    if (r.section) idle = await this.onSection(f, r.section, idle);
+    return `${action.do} ${r.note}${said}; ${idle}`;
+  }
+
+  /**
+   * After Edit: until the page is open for input (its fields drawn as inputs), so that a set after it in the same call
+   * finds them; at most 15 s. A question Edit asks (a popup) ends the wait. What the answer adds; "" when ready.
+   */
+  private async editReady(f: Frame): Promise<string> {
+    const until = Date.now() + 15_000;
+    for (;;) {
+      const s = await within(f.evaluate(ui5EditState).catch(() => "none" as const), 3000, "none" as const);
+      if (s !== "display") return "";
+      if (Date.now() > until) return "; the page is not in edit mode yet (waited 15 s): look before you set its fields";
+      await this.page.waitForTimeout(300);
+      await this.idle(5000);
+    }
+  }
+
+  /**
+   * After select of a section: content drawn above it as the page scrolled (lazy loading) can push it down; it is
+   * scrolled to again until it stays, at most 3 times, so that the view (and a look after it in the same call) starts
+   * at the section.
+   */
+  private async onSection(f: Frame, id: string, idle: string): Promise<string> {
+    for (let k = 0; k < 3; k++) {
+      const at = await within(f.evaluate(ui5SectionPlace, id).catch(() => "gone" as const), 3000, "gone" as const);
+      if (at !== "moved") break;
+      idle = await this.idle(5000);
+    }
+    return idle;
   }
 
   /**

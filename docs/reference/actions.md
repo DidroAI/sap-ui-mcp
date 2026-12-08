@@ -125,6 +125,13 @@ Types a value into a field.
 - On SAP GUI for Windows with the network reader, a typed value reaches SAP
   only with the next Enter or function key. Until then the view marks it
   `(typed, sent with the next Enter)`.
+- On a Fiori object page, a field's id as the display view shows it
+  (`PurchasingGroup::Field`) also takes `set`, `combo` and `check` once
+  Edit ran: Edit, the fields and a section select go in one call. Edit
+  waits until the page is in edit mode; in display mode the field is
+  refused as read-only, and the answer says to press Edit first.
+- A Fiori row id the view showed stays good after Edit draws the table
+  again: the action goes to the row of the same object.
 
 ### press, click
 
@@ -200,6 +207,11 @@ tab (its id, name or title): that tab is selected, and judged as that tab.
 {"do": "select", "id": "tabsTAXI_TABSTRIP_OVERVIEW", "value": "tabpT\\02"}
 {"do": "select", "id": "tblSAPMV45ATCTRL_U_ERF_AUFTRAG", "row": 2}
 ```
+
+- On a Fiori object page, a section by its title (`"Plants"`, from the
+  `SECTIONS` line). The page stays on it until what loads above it is
+  drawn, and the view starts at the section, so a `look` or a `set` on
+  it can follow in the same call.
 
 ### check
 
