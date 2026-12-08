@@ -1058,7 +1058,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
     // The action closed the session's own window (the ABAP Debugger's Exit): its note says what now; nothing to read.
-    if (d.closed?.()) return text(`${done}${line}`);
+    const gone = d.closed?.();
+    if (gone) return withData(text(`${done}${line}`), data((): ActOutput => ({ ran: 1, total: 1, stopped: { why: "closed", text: gone }, screen: {} })));
     const v = await d.look({ compact: true });
     const n = clock ? timed(done, d, clock.wanted, clock.t0, [["judge", clock.judged], ["act", acted - a0], ["answer", Date.now() - acted]]) : done;
     const shown = withStatus(views.acted(session, v, whole), v);

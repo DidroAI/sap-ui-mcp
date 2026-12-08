@@ -125,7 +125,8 @@ let stoppedRead = () => false;
 async function stoppedByAgent(act: (action: Record<string, unknown>) => Promise<unknown>, side: () => SessionsFacts, screenOf: () => Screen = () => debuggerScreen()) {
   let stoppedYet = false;
   const main = host(async (op, p) => {
-    if (op === "screen" && p.session === DBG && stoppedRead()) throw new HostError("STOPPED: ||");
+    // Live, every read of the closed window goes through Get-Session (host-lib.ps1): "info" fails as "screen" does.
+    if ((op === "screen" || op === "info") && p.session === DBG && stoppedRead()) throw new HostError("STOPPED: ||");
     if (op === "screen") return p.session === VA03 ? fixture("va03") : screenOf();
     if (op === "describe") return { found: true, control: menu(String(p.control)) };
     if (op === "info") return { id: p.session, busy: false, sessionNumber: p.session === VA03 ? 1 : 2 };
@@ -350,9 +351,10 @@ describe("ABAP Debugger: stepping", () => {
         exited = true;
         return { done: true };
       },
-      () => held(),
+      // Once Exit ran, the program runs on: neither the debugged session nor the closed window answers.
+      () => (exited ? RUNNING : held()),
     );
-    const { server } = createServer({ policy: OFF, surfaces: [s], code: false });
+    const { server } = createServer({ policy: OFF, surfaces: [s], code: false, structured: true });
     const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);
@@ -367,9 +369,13 @@ describe("ABAP Debugger: stepping", () => {
       expect(text).toContain(`sapgui:${VA03}`);
       expect(text).not.toContain("waits in the ABAP Debugger");
       expect(r.isError).not.toBe(true);
-      // The closed window is not read again: said so, not that it waits in the debugger.
+      // Structured: the Exit ran, and stopped the call there.
+      expect((r as { structuredContent?: unknown }).structuredContent).toMatchObject({ ran: 1, total: 1, stopped: { why: "closed" } });
+      // The closed window still does not answer (not even "info"): said so, not that it waits in the debugger.
       const look = (await client.callTool({ name: "sap_look", arguments: { session: `sapgui:${DBG}` } })) as { content: { text?: string }[] };
-      expect(look.content.map((c) => c.text ?? "").join("\n")).toContain("This ABAP Debugger closed with Exit");
+      const said = look.content.map((c) => c.text ?? "").join("\n");
+      expect(said).toContain("This ABAP Debugger closed with Exit");
+      expect(said).not.toContain("waits in the ABAP Debugger");
     } finally {
       stoppedRead = () => false;
     }
@@ -397,6 +403,42 @@ describe("ABAP Debugger: stepping", () => {
       expect(text).not.toContain("waits in the ABAP Debugger");
       expect(text).not.toContain("could not be read");
       expect(r.isError).not.toBe(true);
+    } finally {
+      stoppedRead = () => false;
+    }
+  });
+
+  test("after Exit, a new window SAP GUI opens at the same id (the next breakpoint's debugger) is read and judged as itself", async () => {
+    let exited = false;
+    const { s, main } = await stoppedByAgent(
+      async () => {
+        exited = true;
+        return { done: true };
+      },
+      () => held(),
+    );
+    const { server } = createServer({ policy: OFF, surfaces: [s], code: false });
+    const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    stoppedRead = () => exited;
+    try {
+      const r = (await client.callTool({ name: "sap_act", arguments: { session: `sapgui:${DBG}`, action: { do: "select", id: "wnd[0]/mbar/menu[0]/menu[12]" } } })) as { content: { text?: string }[] };
+      expect(r.content.map((c) => c.text ?? "").join("\n")).toStartWith("Exit (Application continues running)");
+      // The program stops again: SAP GUI opens a new debugger window, at the id the closed one had.
+      stoppedRead = () => false;
+      const look = (await client.callTool({ name: "sap_look", arguments: { session: `sapgui:${DBG}` } })) as { isError?: boolean; content: { text?: string }[] };
+      const said = look.content.map((c) => c.text ?? "").join("\n");
+      expect(look.isError).not.toBe(true);
+      expect(said).not.toContain("closed with Exit");
+      expect(said).toContain("MV45AI0B");
+      // A step there is judged on that window's own stop (one this server did not send: refused with writes off).
+      const before = main.acts().length;
+      const step = (await client.callTool({ name: "sap_act", arguments: { session: `sapgui:${DBG}`, action: { do: "key", key: "F8" } } })) as { content: { text?: string }[] };
+      const answer = step.content.map((c) => c.text ?? "").join("\n");
+      expect(answer).not.toContain("closed with Exit");
+      expect(answer).toContain("this server did not send");
+      expect(main.acts().length).toBe(before);
     } finally {
       stoppedRead = () => false;
     }
