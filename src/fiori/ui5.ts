@@ -35,6 +35,11 @@ export interface Ui5LookOptions {
   rows?: { from: number; to: number };
   /** With id, on a table: only these columns, by title (or the tail of the column's id). */
   cols?: string[];
+  /**
+   * The whole page as drawn, also what is scrolled away (a search reads it so): each line of a control outside the
+   * viewport ends with OFF_SCREEN's mark (core/query.ts), " (off screen: above)" or " (off screen: below)".
+   */
+  page?: boolean;
 }
 
 export function ui5Look(opts: Ui5LookOptions): string {
@@ -51,6 +56,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const H = innerHeight;
   // One control, whole: what is rendered counts, in the viewport or not.
   const whole = !!opts.id;
+  // The whole page (a search): the same, and each line drawn outside the viewport says where it is.
+  const anywhere = whole || !!opts.page;
   /**
    * Object pages scrolled down: their title and anchor bar stay on top of the scrolled area and hide what is under
    * them. Each such area with the line its cover ends at (objectPageClips, below).
@@ -60,11 +67,20 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (!el) return false;
     const r = el.getBoundingClientRect();
     // Some containers have zero width while their content shows (NumericContent in OVP cards).
-    if (!(r.width > 0 || r.height > 0) || (!whole && !(r.bottom > 0 && r.right > 0 && r.top < H && r.left < W))) return false;
+    if (!(r.width > 0 || r.height > 0) || (!anywhere && !(r.bottom > 0 && r.right > 0 && r.top < H && r.left < W))) return false;
     // Under an object page's sticky title: hidden. Bench 2026-12-07 (MD-05): after select "Plants" the view began with
     // the two sections above it, and the agent read the page again to find the section it had selected.
-    if (!whole) for (const [area, top] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el)) return false;
+    if (!anywhere) for (const [area, top] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el)) return false;
     return (el as C).checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false;
+  };
+  /** Where a control drawn outside the viewport is: above it (or under an object page's sticky title), below, or "". */
+  const offScreen = (el: Element): string => {
+    const r = el.getBoundingClientRect();
+    for (const [area, top] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el)) return "above";
+    if (r.bottom <= 0) return "above";
+    if (r.top >= H) return "below";
+    if (r.right <= 0 || r.left >= W) return "aside";
+    return "";
   };
   const typeName = (c: C): string => c.getMetadata().getName();
   const isA = (c: C, t: string) => {
@@ -1016,8 +1032,13 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (table !== null) return table;
   }
   for (const el of doms) {
+    const at = lines.length;
     try {
       readControl(el);
+      if (opts.page && !whole && lines.length > at) {
+        const where = offScreen(el);
+        if (where) for (let k = at; k < lines.length; k++) if (k !== shellAt) lines[k] += ` (off screen: ${where})`;
+      }
     } catch (e) {
       let who = el.id;
       try {

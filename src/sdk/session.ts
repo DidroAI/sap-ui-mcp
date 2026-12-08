@@ -314,7 +314,7 @@ export class Sap {
   async look(options: { full?: boolean; id?: string; rows?: { from: number; to: number }; cols?: string[]; query?: string } = {}): Promise<string> {
     await this.checkpoint();
     const d = await this.driver();
-    const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}) });
+    const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}), ...(options.query !== undefined && !options.id ? { page: true } : {}) });
     return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true } : {}) : v;
   }
 

@@ -101,6 +101,11 @@ never judged by the guard, and changes no other step's verdict.
 
 `sap_look` with an `id` reads one control, and with a `query` part of the
 screen: neither counts as a view of the screen: the next diff is still counted from the last whole view.
+On a Fiori page a `query` searches the whole page, also the part scrolled out
+of view: a line drawn off screen ends with `(off screen: below)` (or `above`),
+and the answer names the scroll that brings it into view. When nothing
+matches and some sections have not loaded their tables yet, the answer names
+them.
 
 ## What an answer holds
 

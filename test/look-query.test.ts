@@ -134,6 +134,55 @@ describe("queryView", () => {
     expect(queryView(page, "bank")).toContain("SECTIONS General Information (selected) | Sales Area");
     expect(queryView(page, "street")).not.toContain("SECTIONS");
   });
+  test("a Fiori page searched whole: a match drawn off screen says where, and the one action that brings it into view", () => {
+    const page = [
+      "FIORI  Synthetic-manage  system XYZ/100  user TESTER",
+      "PAGE Customer 4711 (#Synthetic-manage&/C('4711'))",
+      'uxap.ObjectPageSection #general "General Information"',
+      '  Input #street "Street": "Main Street 1"',
+      'uxap.ObjectPageSection #sales "Sales Area" (off screen: below)',
+      '  Input #AcctAssgmtGroup::Field-input "Account Assignment Group": (f4) {ctx:/C_X(\'1\')} (off screen: below)',
+      '  Input #pterms "Payment Terms": "0001" (off screen: below)',
+      'SCROLL shown 0-648 of 3226 px, more below: {"do":"scroll","how":"down"}',
+    ].join("\n");
+    const r = searchView(page, "account assignment");
+    expect(r.found).toBe(1);
+    expect(r.text.split("\n")).toEqual([
+      'QUERY "account assignment": 1 of 5 lines match, shown with their containers; without "query", the whole view. It is off screen (below): actions take its id as shown; {"do":"scroll","id":"AcctAssgmtGroup::Field-input","how":"to"} brings it into view.',
+      "FIORI  Synthetic-manage  system XYZ/100  user TESTER",
+      "PAGE Customer 4711 (#Synthetic-manage&/C('4711'))",
+      'uxap.ObjectPageSection #sales "Sales Area" (off screen: below)',
+      '  Input #AcctAssgmtGroup::Field-input "Account Assignment Group": (f4) {ctx:/C_X(\'1\')} (off screen: below)',
+      'SCROLL shown 0-648 of 3226 px, more below: {"do":"scroll","how":"down"}',
+    ]);
+    // Some on screen, some not: how many are off screen.
+    expect(queryView(page, "street|terms")).toContain("1 is off screen (below)");
+    // The mark is not text of the page: not searched.
+    expect(searchView(page, "off screen").found).toBe(0);
+    expect(searchView(page, "below").found).toBe(0);
+    // All on screen: nothing said.
+    expect(queryView(page, "street")).not.toContain("off screen");
+  });
+  test("no match on an object page whose sections have not loaded their tables: which, and the one call that loads one and searches", () => {
+    const page = [
+      "FIORI  Synthetic-manage  system XYZ/100  user TESTER",
+      "PAGE Customer 4711 (#Synthetic-manage&/C('4711'))",
+      'ObjectPageSection #general::Section "General" (selected)',
+      '  Input #street "Street": "Main Street 1"',
+      'ObjectPageSection #sales::Section "Sales Areas" (off screen: below)',
+      '  ObjectPageSubSection #sales::SubSection "Sales Areas" (off screen: below)',
+      '    Table #sales::responsiveTable "Sales Areas": columns: Sales Organization | Division (rows not loaded yet: select its section) (off screen: below)',
+      'ObjectPageSection #cc::Section "Company Codes" (off screen: below)',
+      '  ObjectPageSubSection #cc::SubSection "Company Codes" (off screen: below)',
+      '    Table #cc::responsiveTable "Company Codes": columns: Company Code (rows not loaded yet: select its section) (off screen: below)',
+    ].join("\n");
+    const r = queryView(page, "9100", { full: true, both: true });
+    expect(r.split("\n")[0]).toBe(
+      'QUERY "9100": no line of the compact or the full view matches. Try a shorter word or a part of an id; without "query", the whole view. The tables of sections Sales Areas, Company Codes have not loaded their rows yet: sap_act {"actions":[{"do":"select","id":"Sales Areas"},{"do":"look","query":"9100"}]} loads one and searches again.',
+    );
+    // A match: nothing about them.
+    expect(queryView(page, "street")).not.toContain("not loaded their rows");
+  });
   test("an empty query is an error that says what to send", () => {
     expect(() => queryView(GUI, " | ")).toThrow(ActionError);
     expect(() => queryView(GUI, "")).toThrow('"query" is a text to find in the view');
@@ -198,10 +247,26 @@ describe("sap_look and sap_act with query", () => {
     const r = await call("sap_look", { query: "search term" });
     expect(r.text).toContain("(not in the compact view: found in the full view)");
     expect(r.text).toContain('app--hidden::Field "Search Term"');
-    // In neither: the compact view's frame and the hint.
+    // In neither: said once, with the compact view's frame, and without {"full":true}: the full view was searched.
     const none = await call("sap_look", { query: "nowhere" });
-    expect(none.text).toContain('QUERY "nowhere": no line of 14 matches');
+    expect(none.text).toContain('QUERY "nowhere": no line of the compact or the full view matches. Try a shorter word or a part of an id;');
+    expect(none.text).not.toContain('"full":true');
     expect(none.text).not.toContain("not in the compact view");
+    expect(none.text.match(/QUERY/g)).toHaveLength(1);
+  });
+  test("sap_look query on Fiori reads the whole page (also scrolled away), as sap_act's look step does", async () => {
+    const fiori = new FakeSurface("fiori");
+    const page = `${FIORI}\nInput #acct "Account Assignment Group": "01" (off screen: below)`;
+    fiori.add({ id: "chrome:1", system: "XYZ", transaction: "Synthetic-manage" }, { view: FIORI, pageView: page });
+    const call = await setup(fiori);
+    const r = await call("sap_look", { query: "account assignment" });
+    expect(r.text).toContain('Input #acct "Account Assignment Group": "01" (off screen: below)');
+    expect(r.text).toContain('{"do":"scroll","id":"acct","how":"to"}');
+    expect(r.text).not.toContain("not in the compact view");
+    expect(fiori.log.some((l) => l.op === "look" && l.options?.page === true && l.options.compact === true)).toBe(true);
+    const step = await call("sap_act", { actions: [{ do: "look", query: "account assignment" }] });
+    expect(step.text).toContain("(off screen: below)");
+    expect(fiori.acts()).toEqual([]);
   });
   test('a {"do":"look","query":...} step in sap_act reads as sap_look does, and the top-level look too', async () => {
     const gui = new FakeSurface("webgui");
