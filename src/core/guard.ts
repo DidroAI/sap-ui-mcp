@@ -323,7 +323,7 @@ const unclassified = (assessment: Assessment): boolean => /not known to be safe/
  * Said for an action refused only because nothing says it is safe (bench P2P-06: a tab strip's select was refused, and
  * "do not look for another way" stopped an agent whose tab was one press away). Every other action is judged on its own.
  */
-export const UNSURE = "If you meant only to move or read (another tab, view or list), use the control the view shows for that (a tab, Back, Display): each action is judged on its own.";
+export const UNSURE = "To only move or read (another tab, view or list), use a control for that (a tab, Back, Display); each is judged on its own.";
 
 /**
  * What the server does with an assessed action under the policy. `surface`: a Fiori or Web Dynpro app (true: Fiori,

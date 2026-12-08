@@ -749,7 +749,8 @@ class SapguiDriver implements Driver {
     // An id written nearly right (ctxtX for txtX, MS_MATNR for MS_MATNR-LOW): the guard judged that control, the act goes to it.
     // Not a table column named with a row: act sends it to that row's cell, not to the cell the column was found by.
     const column = action.row !== undefined && !!cellParts(target?.id ?? "");
-    return target && !column && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
+    // A tab strip's tab (assess.ts stripTab) is already the control acted on: kept.
+    return target && !column && !rated.resolved && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
   }
 
   /**

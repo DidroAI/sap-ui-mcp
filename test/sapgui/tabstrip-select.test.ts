@@ -168,3 +168,14 @@ describe("refusals that are not about a write say what to do instead", () => {
     expect((verdict as { refused: string }).refused).not.toContain(UNSURE);
   });
 });
+
+describe("a strip id written nearly right", () => {
+  test("the act goes to the tab the guard judged, not to the strip", async () => {
+    // "ctxtITEM_DETAIL" for "tabsITEM_DETAIL": the driver reads it as the strip, an id written nearly right; the
+    // assessment keeps the tab as the control acted on, and the act goes to it.
+    const { verdict, acts, assessment } = await serve({ do: "select", id: "ctxtITEM_DETAIL", value: "tabpTABIDT16" });
+    expect(assessment.resolved).toBe(`${STRIP}/tabpTABIDT16`);
+    expect(verdict).toEqual({ run: true });
+    expect(acts).toEqual([{ do: "select", id: `${STRIP}/tabpTABIDT16` }]);
+  });
+});

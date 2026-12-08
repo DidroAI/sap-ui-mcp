@@ -226,6 +226,9 @@ Other answers:
   leaves ([The agent prepares, you save](../concepts/safety.md#the-agent-prepares-you-save)).
   In a headless SAP window the reason says "Tell the user
   what you would have saved; do not look for another way" and how to leave.
+  An action refused only because nothing says it is safe (a button the
+  server does not know) instead names the controls that only move or read
+  (a tab, Back, Display), each judged on its own.
   Leaving with `/n` discards unsaved edits: preserve existing work unless
   the user authorizes discarding it.
   With a popup open, the refusal says to close the popup first

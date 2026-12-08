@@ -10,7 +10,7 @@ import type { BrowserContext, Frame, Page } from "playwright-core";
 import { ActionError } from "../src/core/types.js";
 import { webguiActInFrame, webguiSessionOf } from "../src/webgui/index.js";
 import { plainTimeout, view } from "../src/webgui/reader.js";
-import { CONNECTION_LOST, connectionLost, connectionText } from "../src/webgui/screen.js";
+import { connectionLine, connectionLost, connectionText } from "../src/webgui/screen.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -47,12 +47,17 @@ const failure = (p: Promise<unknown>) =>
 
 describe("the wording", () => {
   test("says what dropped, that nothing was sent, and what to do", () => {
-    expect(connectionText("Server connection not available Try again later.")).toBe(`Web GUI shows "Server connection not available Try again later.". ${CONNECTION_LOST}`);
-    expect(CONNECTION_LOST).toContain("Ask the user to check the network and reload the tab");
-    expect(CONNECTION_LOST).toContain("Nothing was sent.");
+    expect(connectionText("Server connection not available Try again later.")).toBe(
+      'Web GUI shows "Server connection not available Try again later.". The connection to SAP dropped: this page takes no input until it is reloaded. Nothing was sent. Ask the user to check the network and reload the tab (input not saved is lost), then look again.',
+    );
+    expect(connectionLine("Server connection not available")).toBe(
+      'NOTE Web GUI shows "Server connection not available". The connection to SAP dropped: this page takes no input until it is reloaded. The screen below is from before. Ask the user to check the network and reload the tab (input not saved is lost), then look again.',
+    );
   });
   test("a click timeout without it stays as it was", () => {
     expect(plainTimeout("locator.click: Timeout 10000ms exceeded.")).toBe("The click on the control did not go through within 10 s.");
+    expect(plainTimeout("click: Timeout 10000ms exceeded.")).toBe("The click on the control did not go through within 10 s.");
+    expect(plainTimeout("click: something else")).toBe("click: something else");
   });
 });
 
@@ -78,6 +83,25 @@ describe.skipIf(!exe)("a dropped connection in the page", () => {
     expect(v).toContain("Back {btn[3]}");
   });
 
+  test("the same words in SAP's own screen (a status bar, a list line, a field) are content, not the message: actions run", async () => {
+    const own = `
+<div id="sbar" lsdata="{0:'E',1:'No\\x20connection\\x20to\\x20server'}"><span>No connection to server ZRFC_DEST</span></div>
+<div lsdata="{0:'x'}"><span>Connection to the server was interrupted at 10:42 (RFC ZDEST)</span></div>
+<div>Destination ZDEST: test failed. Server connection not available is the last message of the log.</div>`;
+    await page.setContent(page0(SCREEN + own));
+    await page.evaluate("window.back = undefined");
+    const s = webguiSessionOf(f);
+    expect(await connectionLost(s)).toBe("");
+    expect(await view(s, { compact: true })).not.toContain("NOTE Web GUI shows");
+    expect(await failure(webguiActInFrame(f, { do: "press", id: "btn[3]" }))).not.toContain("connection");
+    expect(await page.evaluate("window.back")).toBe(1);
+  });
+
+  test("the message in German is found too", async () => {
+    await page.setContent(page0(SCREEN + OVERLAY.replace("Server connection not available", "Serververbindung nicht verfügbar").replace("Try again later.", "")));
+    expect(await connectionLost(webguiSessionOf(f))).toBe("Serververbindung nicht verfügbar");
+  });
+
   test("with it: sap_look names it right below the header, in the full and the compact view", async () => {
     await page.setContent(page0(SCREEN + OVERLAY));
     const s = webguiSessionOf(f);
@@ -85,7 +109,7 @@ describe.skipIf(!exe)("a dropped connection in the page", () => {
     for (const compact of [false, true]) {
       const lines = (await view(s, { compact })).split("\n");
       expect(lines[0]).toStartWith("TRANSACTION SMEN");
-      expect(lines[1]).toBe('NOTE Web GUI shows "Server connection not available Try again later.". The connection to SAP dropped: this page takes no input until it is reloaded, and the screen below is from before. Ask the user to check the network and reload the tab (input not saved is lost), then look again.');
+      expect(lines[1]).toBe(connectionLine("Server connection not available Try again later."));
     }
   });
 
@@ -111,6 +135,22 @@ describe.skipIf(!exe)("a dropped connection in the page", () => {
     expect((await view(s, { compact: true })).split("\n")[1]).toStartWith('NOTE Web GUI shows "Server connection not available');
     expect(await failure(webguiActInFrame(inner, { do: "press", id: "btn[3]" }))).toStartWith('Web GUI shows "Server connection not available');
   });
+
+  test("a click that times out while the message appears says so, not only that it did not go through", async () => {
+    // The layer takes the clicks from the start; its words are drawn a moment later, after the check before the act.
+    const late = `
+<div style="position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.3)">
+  <div id="msg" role="alertdialog" style="visibility:hidden;margin:100px auto;width:300px;background:#fff">
+    <div>Server connection not available</div>
+    <div>Try again later.</div>
+  </div>
+</div>`;
+    await page.setContent(page0(SCREEN + late));
+    await page.evaluate("window.back = undefined; setTimeout(() => { document.getElementById('msg').style.visibility = 'visible'; }, 1500)");
+    const msg = await failure(webguiActInFrame(f, { do: "press", id: "btn[3]" }));
+    expect(msg).toBe(`The click on the control did not go through within 10 s: ${connectionText("Server connection not available Try again later.")}`);
+    expect(await page.evaluate("window.back")).toBeUndefined();
+  }, 30_000);
 
   test("once the message is gone, actions run again", async () => {
     await page.setContent(page0(SCREEN + OVERLAY));

@@ -148,33 +148,32 @@ export async function loggedOff(session: WebGuiSession): Promise<boolean> {
   return /log\s*off|logged off|abgemeldet|déconnecté|desconectado/i.test(`${title} ${body}`);
 }
 
-/**
- * What a dropped connection means, after the page's own words: the page takes no input until it is reloaded,
- * and reloading is the user's (this server never logs on).
- */
-export const CONNECTION_LOST =
-  "The connection to SAP dropped: this page takes no input until it is reloaded, and the screen below is from before. Nothing was sent. Ask the user to check the network and reload the tab (input not saved is lost), then look again.";
+/** What a dropped connection means, after the page's own words; reloading is the user's (this server never logs on). */
+const DROPPED = "The connection to SAP dropped: this page takes no input until it is reloaded.";
+const RELOAD = "Ask the user to check the network and reload the tab (input not saved is lost), then look again.";
 
 /** The error for an action while the page says the connection dropped. */
-export const connectionText = (said: string): string => `Web GUI shows "${said.replace(/"/g, "'")}". ${CONNECTION_LOST}`;
+export const connectionText = (said: string): string => `Web GUI shows "${said.replace(/"/g, "'")}". ${DROPPED} Nothing was sent. ${RELOAD}`;
 
 /** The view's line for it, right below the header. */
-export const connectionLine = (said: string): string => `NOTE Web GUI shows "${said.replace(/"/g, "'")}". ${CONNECTION_LOST.replace(" Nothing was sent.", "")}`;
+export const connectionLine = (said: string): string => `NOTE Web GUI shows "${said.replace(/"/g, "'")}". ${DROPPED} The screen below is from before. ${RELOAD}`;
+
+/** A read of the page for the message, bounded: a page that hangs counts as showing none ("" after 2 s). */
+const lostIn = (f: Frame): Promise<string> =>
+  Promise.race([f.evaluate(extractConnectionLost).catch(() => ""), new Promise<string>((r) => setTimeout(() => r(""), 2000))]);
 
 /**
  * The connection message of the page around the Web GUI frame (a launchpad, a frame set), when the session's
  * frame is not the tab's top: the message may be drawn there. "" when none, or the session's frame is the top.
  */
-async function outerConnectionLost(session: WebGuiSession): Promise<string> {
+function outerConnectionLost(session: WebGuiSession): Promise<string> {
   const top = session.page.mainFrame();
-  if (session.frame === top) return "";
-  return top.evaluate(extractConnectionLost).catch(() => "");
+  return session.frame === top ? Promise.resolve("") : lostIn(top);
 }
 
 /** The connection message the page shows, in the session's frame or the page around it; "" when none. */
 export async function connectionLost(session: WebGuiSession): Promise<string> {
-  const own = await session.frame.evaluate(extractConnectionLost).catch(() => "");
-  return own || (await outerConnectionLost(session));
+  return (await lostIn(session.frame)) || (await outerConnectionLost(session));
 }
 
 export const LOGGED_OFF =
@@ -456,8 +455,6 @@ export interface ScreenRead {
   locked: boolean | undefined;
   /** The text of each button the view names by its tooltip (LookResult.shown), for the compact view. */
   shown?: Record<string, string>;
-  /** The page's message that the connection to SAP dropped, when it shows one (connectionLine is in `text`). */
-  connection?: string;
 }
 
 interface Snapshot {
@@ -565,7 +562,7 @@ async function read(session: WebGuiSession, ended: boolean, gridRows?: number): 
       }
     }
   }
-  return { text: out.join("\n"), ended: "", facts, locked: s.locked, shown: r.shown ?? {}, ...(connection ? { connection } : {}) };
+  return { text: out.join("\n"), ended: "", facts, locked: s.locked, shown: r.shown ?? {} };
 }
 
 /**

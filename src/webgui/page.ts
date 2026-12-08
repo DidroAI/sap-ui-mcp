@@ -1216,19 +1216,20 @@ export function extractClientPopups(): ClientPopup[] {
  * The text of a message on the page that says the connection to the server dropped ("Server connection not
  * available"), when one is drawn; "" otherwise. Web GUI draws it over the screen with no scripting id and not as one
  * of its popup windows (bench 2026-12-07: the view showed the old screen, and every click timed out). Found by its
- * words, on text that is drawn: in view, not hidden, not see-through.
+ * words at the start of a text, drawn (in view, not hidden, not see-through), and outside SAP's own controls
+ * (`lsdata`, `data-ls`): a status bar, a list line or a field that says the same is the screen's content, not the page's.
  */
 export function extractConnectionLost(): string {
   const said =
-    /server connection (?:is )?not available|connection to (?:the )?server (?:is |was |has been )?(?:lost|interrupted|not available|unavailable)|no connection to (?:the )?server|serververbindung (?:ist )?nicht verfügbar|verbindung zum server (?:ist )?(?:nicht verfügbar|unterbrochen|verloren)|connexion (?:au|avec le) serveur (?:non disponible|indisponible|interrompue|perdue)|conexión (?:con el|al) servidor no disponible/i;
+    /^\s*(?:server connection (?:is )?not available|(?:the )?connection to (?:the )?server (?:is |was |has been )?(?:lost|interrupted|not available|unavailable)|no connection to (?:the )?server|serververbindung (?:ist )?nicht verfügbar|(?:die )?verbindung zum server (?:ist )?(?:nicht verfügbar|unterbrochen|verloren)|(?:la )?connexion (?:au|avec le) serveur (?:est )?(?:non disponible|indisponible|interrompue|perdue)|(?:la )?conexión (?:con el|al) servidor no (?:está )?disponible)/i;
   const clean = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, " ").replace(/^ | $/g, "");
   if (!document.body) return "";
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const t = n.nodeValue ?? "";
-    if (t.length > 400 || !said.test(t)) continue;
+    if (t.length > 200 || !said.test(t)) continue;
     const el = n.parentElement;
-    if (!el) continue;
+    if (!el || el.closest("[lsdata],[data-ls],script,style,template")) continue;
     const check = (el as HTMLElement & { checkVisibility?: (o: object) => boolean }).checkVisibility;
     if (typeof check === "function" && !check.call(el, { opacityProperty: true, visibilityProperty: true })) continue;
     const st = getComputedStyle(el);

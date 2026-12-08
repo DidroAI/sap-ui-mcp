@@ -451,7 +451,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     // A click that timed out because the connection dropped meanwhile: said as that, with what to do.
     const err = tidy(e);
     if (/did not go through/.test(err.message)) {
-      const lost = await connectionLost(session).catch(() => "");
+      const lost = await connectionLost(session);
       if (lost) throw new ActionError(`${err.message.split(". ")[0]}: ${connectionText(lost)}`);
     }
     throw err;
@@ -516,12 +516,13 @@ function tidy(e: unknown): Error {
   return new ActionError(first);
 }
 
-/** Playwright's "locator.click: Timeout 10000ms exceeded." in the words of the answer: nothing of the tool's insides. */
+/** Playwright's "locator.click: Timeout 10000ms exceeded." (or "click: ...") in the words of the answer: nothing of the tool's insides. */
 export function plainTimeout(line: string): string {
-  const m = /^(?:locator|page|frame|elementHandle)\.(\w+): Timeout (\d+)ms exceeded\.?/.exec(line);
+  const m = /^(?:(?:locator|page|frame|elementHandle)\.(\w+)|(click|dblclick|fill|pressSequentially|type|press|check|uncheck|hover|selectOption|focus|tap)): Timeout (\d+)ms exceeded\.?/.exec(line);
   if (!m) return line;
-  const what = m[1] === "click" || m[1] === "dblclick" ? "The click on the control" : m[1] === "fill" || m[1] === "pressSequentially" || m[1] === "type" ? "Typing into the control" : "The action on the control";
-  return `${what} did not go through within ${Math.round(Number(m[2]) / 1000)} s.`;
+  const how = m[1] ?? m[2];
+  const what = how === "click" || how === "dblclick" ? "The click on the control" : how === "fill" || how === "pressSequentially" || how === "type" ? "Typing into the control" : "The action on the control";
+  return `${what} did not go through within ${Math.round(Number(m[3]) / 1000)} s.`;
 }
 
 /**
