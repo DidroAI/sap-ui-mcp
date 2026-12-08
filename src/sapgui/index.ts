@@ -25,7 +25,7 @@ import { readRows } from "../core/rows.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
-import { assess, toolbarEntry } from "./assess.js";
+import { assess, kindRefusal, stripTab, toolbarEntry } from "./assess.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
@@ -63,9 +63,6 @@ const isPassword = (c: Control) => c.type === "GuiPasswordField" || /(^|\/)pwd[^
 export const isRow = (row: unknown): row is number => Number.isInteger(row) && (row as number) >= 0;
 
 const SET_TYPES = new Set(["GuiTextField", "GuiCTextField"]);
-
-/** Types SAP GUI scripting can "Select" (a tab, a radio button, a menu entry). */
-const SELECT_TYPES = new Set(["GuiTab", "GuiRadioButton", "GuiMenu", "GuiContextMenu", "GuiTableRow"]);
 
 export interface SapguiOptions {
   /** Default: process.platform. */
@@ -752,7 +749,8 @@ class SapguiDriver implements Driver {
     // An id written nearly right (ctxtX for txtX, MS_MATNR for MS_MATNR-LOW): the guard judged that control, the act goes to it.
     // Not a table column named with a row: act sends it to that row's cell, not to the cell the column was found by.
     const column = action.row !== undefined && !!cellParts(target?.id ?? "");
-    return target && !column && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
+    // A tab strip's tab (assess.ts stripTab) is already the control acted on: kept.
+    return target && !column && !rated.resolved && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
   }
 
   /**
@@ -868,10 +866,15 @@ class SapguiDriver implements Driver {
         if (target.type === "GuiShell" && target.sub === "GridView" && action.row !== undefined) return this.act({ ...action, do: action.col === undefined ? "select" : "grid", how: "select" });
         if (target.type === "GuiTableControl" && action.row !== undefined) return this.act({ ...action, do: "grid", how: action.col === undefined ? "select" : "cell" });
         // A tab is clicked to open it: that is "select" (live, MM02's tabs, 2026-11-25).
-        if (target.type === "GuiTab") return this.act({ ...action, do: "select" });
-        if (target.type !== "GuiButton") throw new ActionError(`${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`);
+        if (target.type === "GuiTab" || target.type === "GuiTabStrip") return this.act({ ...action, do: "select" });
+        {
+          const kind = kindRefusal(action, target);
+          if (kind) throw new ActionError(kind);
+        }
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
       case "select": {
+        // A tab strip with the tab in "value": that tab, found as assess found it (the guard judged that tab).
+        if (target.type === "GuiTabStrip") return this.act({ ...action, do: "select", id: stripTab(screen, target, action.value).id });
         // A row of a table control or of an ALV grid, as a click on its row selector does.
         if (action.row !== undefined) {
           const on = action.value === undefined || !(action.value === false || action.value === "false" || action.value === "" || action.value === 0);
@@ -884,12 +887,8 @@ class SapguiDriver implements Driver {
         }
         if (target.type === "GuiButton") return this.act({ ...action, do: "press" });
         if (target.type === "GuiCheckBox") return this.act({ ...action, do: "check" });
-        if (target.type === "GuiTableControl" || (target.type === "GuiShell" && target.sub === "GridView"))
-          throw new ActionError(`${id} is a ${target.type === "GuiTableControl" ? "table" : "grid"}: "select" needs "row", e.g. {"do":"select","id":"${id}","row":0}.`);
-        if (!SELECT_TYPES.has(target.type))
-          throw new ActionError(
-            `${id} is a ${target.type}, which cannot be selected: "select" takes a tab, a radio button, a menu entry, or a table or grid row with "row". Use "set" for a field, "check" for a checkbox, "dblclick" for a list entry, "focus" to put the cursor on it.`,
-          );
+        const kind = kindRefusal(action, target);
+        if (kind) throw new ActionError(kind);
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
       }
       case "focus":

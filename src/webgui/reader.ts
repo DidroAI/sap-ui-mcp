@@ -36,7 +36,7 @@ import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from
 import { chooseEntry, columnsIntoView, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen } from "./page.js";
-import { checkBeforeAct, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
+import { checkBeforeAct, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, timingText, type WebGuiSession } from "./session.js";
 
 export { nothingSent, vkey } from "./keys.js";
@@ -448,7 +448,13 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       gaveUpOn(session, actionLabel(a), w0);
       throw new ActionError(`${e.message} ${NO_CANCEL}`);
     }
-    throw tidy(e);
+    // A click that timed out because the connection dropped meanwhile: said as that, with what to do.
+    const err = tidy(e);
+    if (/did not go through/.test(err.message)) {
+      const lost = await connectionLost(session);
+      if (lost) throw new ActionError(`${err.message.split(". ")[0]}: ${connectionText(lost)}`);
+    }
+    throw err;
   } finally {
     session.view = undefined;
     session.idleTimeoutMs = IDLE_TIMEOUT_MS;
@@ -510,12 +516,13 @@ function tidy(e: unknown): Error {
   return new ActionError(first);
 }
 
-/** Playwright's "locator.click: Timeout 10000ms exceeded." in the words of the answer: nothing of the tool's insides. */
+/** Playwright's "locator.click: Timeout 10000ms exceeded." (or "click: ...") in the words of the answer: nothing of the tool's insides. */
 export function plainTimeout(line: string): string {
-  const m = /^(?:locator|page|frame|elementHandle)\.(\w+): Timeout (\d+)ms exceeded\.?/.exec(line);
+  const m = /^(?:(?:locator|page|frame|elementHandle)\.(\w+)|(click|dblclick|fill|pressSequentially|type|press|check|uncheck|hover|selectOption|focus|tap)): Timeout (\d+)ms exceeded\.?/.exec(line);
   if (!m) return line;
-  const what = m[1] === "click" || m[1] === "dblclick" ? "The click on the control" : m[1] === "fill" || m[1] === "pressSequentially" || m[1] === "type" ? "Typing into the control" : "The action on the control";
-  return `${what} did not go through within ${Math.round(Number(m[2]) / 1000)} s.`;
+  const how = m[1] ?? m[2];
+  const what = how === "click" || how === "dblclick" ? "The click on the control" : how === "fill" || how === "pressSequentially" || how === "type" ? "Typing into the control" : "The action on the control";
+  return `${what} did not go through within ${Math.round(Number(m[3]) / 1000)} s.`;
 }
 
 /**

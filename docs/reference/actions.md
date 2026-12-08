@@ -27,7 +27,7 @@ level of the call, beside `session` and `full`:
 | --- | --- | --- |
 | `do` | one of the 16 verbs below, required | every action |
 | `id` | string | the control, as the view shows it (a handle, a full id, or a field's SAP name). Required for `set`, `press`, `click`, `select`, `check`, `combo`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar` |
-| `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row` |
+| `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row`, `select` on a tab strip (the tab) |
 | `key` | number or string | `key`, `combo` |
 | `node` | string | `tree` (a number is turned into text) |
 | `how` | string | `tree`, `grid` |
@@ -192,10 +192,12 @@ text. Names are not case-sensitive.
 
 Selects a tab, a radio button, a menu entry, a list item, or an open menu's
 entry. With `row`, selects that row of a table control or a grid by its row
-selector; `"value": false` deselects it.
+selector; `"value": false` deselects it. On a tab strip, `value` names the
+tab (its id, name or title): that tab is selected, and judged as that tab.
 
 ```json
 {"do": "select", "id": "tabpT\\08"}
+{"do": "select", "id": "tabsTAXI_TABSTRIP_OVERVIEW", "value": "tabpT\\02"}
 {"do": "select", "id": "tblSAPMV45ATCTRL_U_ERF_AUFTRAG", "row": 2}
 ```
 

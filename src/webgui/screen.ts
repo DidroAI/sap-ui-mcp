@@ -14,7 +14,7 @@ import type { FocusFacts } from "./assess.js";
 import { evalLs } from "./controls.js";
 import { mergeLabels } from "./field-labels.js";
 import { buttonLine } from "./labels.js";
-import { type ClientPopup, extractClientPopups, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
+import { type ClientPopup, extractClientPopups, extractConnectionLost, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
 import { endedText, extractEnded, type WebGuiSession } from "./session.js";
 
 /** The rows of a grid a view reads (those drawn, at most): the classic views' cap, core/compact.ts ROW_CAP. */
@@ -104,8 +104,9 @@ function clientPopupLines(pops: ClientPopup[]): string[] {
  * the logoff page (see loggedOff). A part that cannot be read says "" or false.
  */
 const BEFORE_ACT = `(() => {
-  const out = { ended: "", logon: false, screen: false, program: "", title: "" };
+  const out = { ended: "", logon: false, screen: false, program: "", title: "", connection: "" };
   try { out.ended = (${extractEnded})(); } catch {}
+  try { out.connection = (${extractConnectionLost})(); } catch {}
   try { const f = (${extractFacts})(); out.logon = f.logon === true; out.program = f.program || ""; out.title = f.title || ""; } catch {}
   try { out.screen = !!document.querySelector("#ToolbarOkCode, [lsdata], [data-ls]"); } catch {}
   return out;
@@ -118,10 +119,13 @@ const BEFORE_ACT = `(() => {
  */
 export async function checkBeforeAct(session: WebGuiSession): Promise<void> {
   const before = await session.frame
-    .evaluate<{ ended: string; logon: boolean; screen: boolean; program?: string; title?: string }>(BEFORE_ACT)
-    .catch(() => ({ ended: "", logon: false, screen: false, program: "", title: "" }));
+    .evaluate<{ ended: string; logon: boolean; screen: boolean; program?: string; title?: string; connection?: string }>(BEFORE_ACT)
+    .catch(() => ({ ended: "", logon: false, screen: false, program: "", title: "", connection: "" }));
   // A session that has ended takes nothing more: said at once, not after a wait.
   if (before.ended) throw new ActionError(endedText(before.ended));
+  // The connection to SAP dropped: no click goes through until the tab is reloaded. Said at once, not after a 10 s timeout.
+  const lost = before.connection || (await outerConnectionLost(session));
+  if (lost) throw new ActionError(connectionText(lost));
   if (before.logon) throw new ActionError(LOGON_REFUSAL);
   // The ABAP Debugger is read, never driven (debugger.ts).
   if (isDebuggerScreen(before.program, before.title)) throw new ActionError(WEBGUI_IN_DEBUGGER);
@@ -142,6 +146,34 @@ export async function loggedOff(session: WebGuiSession): Promise<boolean> {
   const title = await page.title().catch(() => "");
   const body = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
   return /log\s*off|logged off|abgemeldet|déconnecté|desconectado/i.test(`${title} ${body}`);
+}
+
+/** What a dropped connection means, after the page's own words; reloading is the user's (this server never logs on). */
+const DROPPED = "The connection to SAP dropped: this page takes no input until it is reloaded.";
+const RELOAD = "Ask the user to check the network and reload the tab (input not saved is lost), then look again.";
+
+/** The error for an action while the page says the connection dropped. */
+export const connectionText = (said: string): string => `Web GUI shows "${said.replace(/"/g, "'")}". ${DROPPED} Nothing was sent. ${RELOAD}`;
+
+/** The view's line for it, right below the header. */
+export const connectionLine = (said: string): string => `NOTE Web GUI shows "${said.replace(/"/g, "'")}". ${DROPPED} The screen below is from before. ${RELOAD}`;
+
+/** A read of the page for the message, bounded: a page that hangs counts as showing none ("" after 2 s). */
+const lostIn = (f: Frame): Promise<string> =>
+  Promise.race([f.evaluate(extractConnectionLost).catch(() => ""), new Promise<string>((r) => setTimeout(() => r(""), 2000))]);
+
+/**
+ * The connection message of the page around the Web GUI frame (a launchpad, a frame set), when the session's
+ * frame is not the tab's top: the message may be drawn there. "" when none, or the session's frame is the top.
+ */
+function outerConnectionLost(session: WebGuiSession): Promise<string> {
+  const top = session.page.mainFrame();
+  return session.frame === top ? Promise.resolve("") : lostIn(top);
+}
+
+/** The connection message the page shows, in the session's frame or the page around it; "" when none. */
+export async function connectionLost(session: WebGuiSession): Promise<string> {
+  return (await lostIn(session.frame)) || (await outerConnectionLost(session));
 }
 
 export const LOGGED_OFF =
@@ -432,6 +464,8 @@ interface Snapshot {
   popups: ClientPopup[];
   viewers: { sid: string; dom: string }[];
   locked?: boolean;
+  /** The page's message that the connection to the server dropped (extractConnectionLost); "" when none. */
+  connection?: string;
 }
 
 /**
@@ -450,6 +484,7 @@ const snapshotScript = (ended: boolean, gridRows = MAX_GRID_ROWS): string => `((
   try { (${normalizeLsdata})(); } catch {}
   out.look = (${extractLook})(${JSON.stringify({ grid: gridRows, tree: MAX_TREE_NODES })});
   try { out.popups = (${extractClientPopups})(); } catch {}
+  try { out.connection = (${extractConnectionLost})(); } catch {}
   try { out.viewers = (${extractViewerIds})(); } catch {}
   try {
     const ls = window.oLS;
@@ -503,6 +538,9 @@ async function read(session: WebGuiSession, ended: boolean, gridRows?: number): 
   // S/4HANA's Web GUI has no system information area: the session's facts (its status bar, else its cookie) name the system.
   const system = r.system || (facts?.system ? `${facts.system}${facts.client ? ` (${facts.client})` : ""}` : await systemFromCookie(f));
   const out = [`TRANSACTION ${r.transaction}  PROGRAM ${r.program}  SCREEN ${r.screen}${system ? `  SYSTEM ${system}` : ""}`];
+  // A dropped connection first (bench 2026-12-07: drawn over the screen, it was seen only in a screenshot).
+  const connection = s.connection || (await outerConnectionLost(session));
+  if (connection) out.push(connectionLine(connection));
   // Web GUI's own dialogs first: while one is open, nothing below reacts.
   out.push(...clientPopupLines(s.popups));
   // The viewers' frames are found only for a screen that has one.
