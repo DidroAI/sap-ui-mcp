@@ -28,10 +28,15 @@ export const WEBDYNPRO_PATH = "/sap/bc/webdynpro/";
 /** The launchpad's two addresses on an ABAP system. Matched on the path only, from its start. */
 const LAUNCHPAD_PATH = /^\/sap\/bc\/(ui2\/flp(\/|$)|ui5_ui5\/ui2\/ushell\/shells\/abap\/fiorilaunchpad\.html$)/;
 
+/**
+ * The path of an http(s) address, in lower case. SAP can carry the session in the path's first segment
+ * (`/sap(cz1…)/bc/gui/sap/its/webgui/`: the launchpad's Web GUI frame from its second app on): that segment
+ * reads as `/sap`.
+ */
 function pathOf(url: string): string | undefined {
   try {
     const u = new URL(url);
-    return /^https?:$/.test(u.protocol) ? u.pathname.toLowerCase() : undefined;
+    return /^https?:$/.test(u.protocol) ? u.pathname.toLowerCase().replace(/^\/sap\([^/()]*\)(?=\/|$)/, "/sap") : undefined;
   } catch {
     return undefined;
   }

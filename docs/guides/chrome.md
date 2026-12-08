@@ -262,7 +262,10 @@ tab and log on; its address contains `/sap/bc/gui/sap/its/webgui`.
 - **Menus.** `sap_look` with `id: "mbar"` lists every menu entry with its
   id.
 - **When SAP does not answer.** An action waits up to 180 seconds (or its
-  `timeout`, up to 600), then says that SAP is still working. If the
+  `timeout`, up to 600), then says that SAP is still working. Web GUI
+  locks its page while SAP works on a step; a request of the page still
+  open after 10 seconds without traffic, with the page unlocked, is not
+  waited for: the action answers with the screen and says so. If the
   connection to SAP drops, the action says that the request failed; the
   page then needs a reload. A session that timed out shows as a `WINDOW
   browser` with a note.

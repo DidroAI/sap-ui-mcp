@@ -342,6 +342,10 @@ export async function act(session: WebGuiSession, a: Action): Promise<string> {
   }
 }
 
+/** What an action's answer says when its wait ended with a request of the page still open that was no step (session.ts `lingering`). */
+export const lingeredNote = (ms: number): string =>
+  `(A request of the page was still open when Web GUI took input again; the server stopped waiting for it after ${+(ms / 1000).toFixed(1)} s without traffic. The screen below is the page as it is now: if it is not what the step should lead to, look again in a moment.)`;
+
 async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
   await checkBeforeAct(session);
   const w0 = Date.now();
@@ -354,6 +358,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
   const t = Number(a.timeout);
   session.idleTimeoutMs = Number.isFinite(t) && t > 0 ? Math.min(Math.round(t * 1000), MAX_IDLE_TIMEOUT_MS) : IDLE_TIMEOUT_MS;
   session.unsettled = false;
+  session.lingered = undefined;
   // A type-ahead list left open by the field typed into before covers what is below it.
   // Escape closes it itself, and only it (see the "key" action).
   if (a.do !== "set" && !isEscape(a)) await session.closeSuggestions().catch(() => {});
@@ -441,7 +446,9 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       if (after && terminationIn(after) === undefined)
         note = `${note}\nSAP ended transaction ${transactionOf(before)} after the termination message "${ended}": input that was not saved there is lost. The screen below is where SAP went; start the transaction again to retry.`;
     }
-    return session.unsettled ? `${note}\n(Web GUI still showed its loading sign when the server stopped waiting: the step may not be over. If the screen below is not what the step should lead to, look again in a moment.)` : note;
+    if (session.unsettled) note = `${note}\n(Web GUI still showed its loading sign when the server stopped waiting: the step may not be over. If the screen below is not what the step should lead to, look again in a moment.)`;
+    else if (session.lingered !== undefined) note = `${note}\n${lingeredNote(session.lingered)}`;
+    return note;
   } catch (e) {
     // SAP outlasted the wait: the step goes on, and the next action is told so without waiting (running.ts).
     if (e instanceof ActionError && e.message.startsWith(GAVE_UP)) {
