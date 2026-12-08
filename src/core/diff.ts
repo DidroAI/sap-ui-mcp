@@ -107,7 +107,21 @@ const FIORI_FIELD =
 const fieldId = (line: string, fiori: boolean): string | undefined => (fiori ? FIORI_FIELD : FIELD).exec(line)?.[1];
 
 /** What a field's line holds as values: its quoted texts and its boxes, not its state ("(read-only)", "(f4)", a Fiori binding). */
-const valuesOf = (line: string): string => (line.replace(/\{ctx:[^}]*\}/g, "").match(/"(?:[^"\\]|\\.)*"|\[[x ]\]/g) ?? []).join(" ");
+const valuesOf = (line: string): string => (withoutCtx(line).match(/"(?:[^"\\]|\\.)*"|\[[x ]\]/g) ?? []).join(" ");
+
+/** A line without its `{ctx:...}` bindings; a scan, as a regular expression is slow on many unclosed "{ctx:". */
+function withoutCtx(line: string): string {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = line.indexOf("{ctx:", at);
+    if (start < 0) return out + line.slice(at);
+    const end = line.indexOf("}", start);
+    if (end < 0) return out + line.slice(at);
+    out += line.slice(at, start);
+    at = end + 1;
+  }
+}
 
 /**
  * Is the control of a view's line one the agent acted on (`acted`, as it wrote the id)? The same id; a path or an app

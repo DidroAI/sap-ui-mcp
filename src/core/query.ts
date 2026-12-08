@@ -17,11 +17,21 @@
  */
 import { ActionError } from "./types.js";
 
+/** A text without the quotes around it; a scan, not a regular expression (one with "+$" is slow on many quotes). */
+function unquoted(t: string): string {
+  const q = (c: string | undefined) => c === '"' || c === "'" || c === "`";
+  let a = 0;
+  let b = t.length;
+  while (a < b && q(t[a])) a++;
+  while (b > a && q(t[b - 1])) b--;
+  return t.slice(a, b);
+}
+
 /** The terms of a query: "a|b" is either, each matched in any case. */
 function termsOf(query: string): string[] {
   const terms = query
     .split("|")
-    .map((t) => t.trim().replace(/^["'`]+|["'`]+$/g, "").trim().toLowerCase())
+    .map((t) => unquoted(t.trim()).trim().toLowerCase())
     .filter(Boolean);
   if (!terms.length) throw new ActionError('"query" is a text to find in the view, e.g. "Payment Terms", or a part of an id; "a|b" finds either.');
   return terms;
