@@ -25,7 +25,7 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, viewHandles } from "./risk.js";
-import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace } from "./ui5.js";
+import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
@@ -34,6 +34,8 @@ export const WEBDYNPRO_MARK = "WEBDYNPRO FRAME";
 /** Actions only SAP GUI screens have: they go to the Web GUI frame. */
 const WEBGUI_ONLY = new Set(["okcode", "tree", "grid", "toolbar"]);
 /** Actions that may name a table and a row of it ("row"): they act on the row (`onRow`). */
+/** How long a look waits for tables on screen that are still loading or not bound yet (ui5TablesLoading), at most. */
+const TABLE_WAIT_MS = 3000;
 const ROW_VERBS = new Set(["select", "press", "click", "dblclick", "check"]);
 /** Shared action names -> what the UI5 reader does with the control. */
 const OPS: Record<string, ControlRequest["op"]> = {
@@ -549,6 +551,7 @@ export class FioriDriver implements Driver {
     if (Date.now() - this.idleAt > 800) await this.idle(Math.min(this.options.idleTimeoutMs, 15_000));
     const info = await this.refresh();
     const { ui5, webgui: wf, webdynpro: wd } = await this.frames();
+    await this.tablesLoaded(ui5);
     const head = [
       "FIORI",
       info.transaction ?? "",
@@ -603,6 +606,27 @@ export class FioriDriver implements Driver {
       if (r) parts.push(`${WEBDYNPRO_MARK} (a Web Dynpro app inside the launchpad)\n${r.replace(/\s+$/, "")}`);
     }
     return parts.join("\n");
+  }
+
+  /**
+   * Tables on screen that are still loading, or that an object page's lazy section has not bound yet, read as empty
+   * (bench 2026-12-08: three other methods took "No data" for the answer in MD-02/MD-04). A look waits for them,
+   * TABLE_WAIT_MS at most; the view marks those still loading.
+   */
+  private async tablesLoaded(frames: Frame[]): Promise<void> {
+    const until = Date.now() + TABLE_WAIT_MS;
+    let waited = false;
+    for (;;) {
+      let left = 0;
+      for (const f of frames) {
+        const ids = await within(f.evaluate(ui5TablesLoading).catch(() => [] as string[]), 2000, [] as string[]);
+        left += Array.isArray(ids) ? ids.length : 0;
+      }
+      if (!left || Date.now() > until) break;
+      waited = true;
+      await this.page.waitForTimeout(250);
+    }
+    if (waited) await this.idle(3000);
   }
 
   /**

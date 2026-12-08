@@ -235,6 +235,11 @@ Limits of long lists:
   by scrolling the tree first.
 - On Fiori, `sap_look` with an `id` reads that one control whole (also the
   part of a table below the fold); with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
+- On Fiori, a table whose rows have not come yet does not read as empty:
+  one still loading says `(loading: its rows are not read yet; look again)`,
+  and one an object page's lazy section has not bound yet says `(rows not
+  loaded yet: select its section)`, where a loaded table gives its row count.
+  A look waits up to 3 s for such tables on screen first.
 - On Web Dynpro, a table or tree shows the rows the page has drawn;
   `sap_look` with its `id` and `rows` scrolls it there to read others, and
   leaves it scrolled.

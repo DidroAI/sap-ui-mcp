@@ -555,6 +555,23 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     return "";
   };
+  /**
+   * A table still reading its rows ("loading": busy, or its OData request out), or one an object page's lazy section
+   * has not bound yet ("unloaded": no binding, no rows, no context). Both read as empty, and "No data" was taken for
+   * the answer (bench 2026-12-08, MD-02/MD-04: three other methods read Plants or Sales Areas before they loaded).
+   */
+  const tableLoad = (c: C): "loading" | "unloaded" | "" => {
+    try {
+      const b = c.getBinding?.("items") ?? c.getBinding?.("rows");
+      const p = c.getParent?.();
+      if (c.getBusy?.() === true || b?.bPendingRequest === true || ((isA(p, "sap.ui.comp.smarttable.SmartTable") || isA(p, "sap.ui.mdc.Table")) && p.getBusy?.() === true)) return "loading";
+      if (b || (typeof c.getItems === "function" && c.getItems().length) || c.getBindingContext?.()) return "";
+      for (let q = p, i = 0; q && i < 10; q = q.getParent?.(), i++) if (isA(q, "sap.uxap.ObjectPageSubSection")) return "unloaded";
+    } catch {
+      /* not known: as read */
+    }
+    return "";
+  };
   /** A table greyed out because the filter bar changed and Go was not pressed: its rows are the old ones. */
   const staleTable = (c: C, el: Element): boolean => {
     try {
@@ -845,8 +862,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
       if (isTable) {
         const head = tableHead(c);
         const n = c.getBinding?.("items")?.getLength?.() ?? c.getBinding?.("rows")?.getLength?.();
+        const load = tableLoad(c);
         if (head) bits.push(`columns: ${head}`);
-        if (n != null) bits.push(`(${n} rows)`);
+        if (load === "loading") bits.push("(loading: its rows are not read yet; look again)");
+        else if (load === "unloaded") bits.push("(rows not loaded yet: select its section)");
+        else if (n != null) bits.push(`(${n} rows)`);
         if (staleTable(c, el)) bits.push("(STALE: the filters changed after these rows were read; press Go to read them again)");
       }
       // Charts: the data points behind the bars (the SVG only carries axis labels).
@@ -977,6 +997,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     const count = rowsTotal != null ? `${rowsTotal} rows${sums ? " and a total row" : ""}, ` : "";
     const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${count}${held.length} ${grid ? "drawn" : "loaded"}${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
+    const load = tableLoad(t);
+    if (load) notes.unshift(`NOTE ${load === "loading" ? "the table is still loading: its rows are not read yet; read it again" : "the table's rows are not loaded yet: select its section, then read it again"}.`);
     const out = [...notes, head];
     const line = (r: R) => {
       const cells = rowCells(r.c);
@@ -2069,6 +2091,18 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     const b = Array.from(document.querySelectorAll(".sapUiLocalBusyIndicator, .sapMBusyDialog, .sapMBusyIndicator")).filter(
       (e) => (e as HTMLElement).offsetWidth > 0 && getComputedStyle(e).visibility !== "hidden" && !(e as HTMLElement).closest(".sapUiHidden"),
     );
+    // A table reading its rows is busy at once; its busy indicator shows only after a delay (1 s by default), and a
+    // V4 model has no pending-request state: read before, the table showed no rows.
+    try {
+      const El = sap.ui.require?.("sap/ui/core/Element");
+      for (const e of Array.from(document.querySelectorAll(".sapMList, .sapUiTable")) as HTMLElement[]) {
+        if (!(e.offsetWidth > 0) || b.includes(e)) continue;
+        const t: C = El?.getElementById?.(e.id) ?? sap.ui.getCore().byId?.(e.id);
+        if (t?.getBusy?.() === true || (t?.getBinding?.("items") ?? t?.getBinding?.("rows"))?.bPendingRequest === true) b.push(e);
+      }
+    } catch {
+      /* the busy indicators only */
+    }
     // With a popup open, only what is busy inside it holds the user up (a footer button stays busy behind its own popover).
     const popups = Array.from(document.querySelectorAll(".sapMDialog, .sapMPopover")).filter((e) => (e as HTMLElement).offsetWidth > 0);
     const top = popups[popups.length - 1];
@@ -2132,6 +2166,62 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     if (Date.now() > deadline) return `busy: ${last === "busy control" && busyIds ? `${busyIds} is busy` : last || "not settled"} after ${Date.now() - t0} ms`;
     await new Promise((r) => setTimeout(r, 150));
   }
+}
+
+/**
+ * The tables on screen that read as empty only because their rows have not come: still loading (busy, or their OData
+ * request out), or not bound yet by an object page's lazy section. Their ids; a look waits for them briefly. With a
+ * popup open, only the tables inside it; on an object page, not the ones under its sticky title (they are not shown,
+ * and lazy loading skips them).
+ */
+export function ui5TablesLoading(): string[] {
+  const sap = (window as C).sap;
+  if (!sap?.ui?.getCore) return [];
+  const El = sap.ui.require?.("sap/ui/core/Element");
+  const isA = (c: C, t: string) => !!c && typeof c.isA === "function" && c.isA(t);
+  const popups = Array.from(document.querySelectorAll(".sapMDialog, .sapMPopover")).filter((e) => (e as HTMLElement).offsetWidth > 0);
+  const top = popups[popups.length - 1];
+  const out: string[] = [];
+  for (const e of Array.from(document.querySelectorAll(".sapMList, .sapUiTable")) as HTMLElement[]) {
+    try {
+      if (!(e.offsetWidth > 0) || (top && !top.contains(e))) continue;
+      const r = e.getBoundingClientRect();
+      if (r.bottom <= 0 || r.top >= innerHeight) continue;
+      const c: C = El?.getElementById?.(e.id) ?? sap.ui.getCore().byId?.(e.id);
+      if (!c) continue;
+      const b = c.getBinding?.("items") ?? c.getBinding?.("rows");
+      const p = c.getParent?.();
+      let opl: C = null;
+      let sub = false;
+      for (let q = p, i = 0; q && i < 14; q = q.getParent?.(), i++) {
+        if (isA(q, "sap.uxap.ObjectPageSubSection")) sub = true;
+        if (isA(q, "sap.uxap.ObjectPageLayout")) {
+          opl = q;
+          break;
+        }
+      }
+      const loading = c.getBusy?.() === true || b?.bPendingRequest === true || ((isA(p, "sap.ui.comp.smarttable.SmartTable") || isA(p, "sap.ui.mdc.Table")) && p.getBusy?.() === true);
+      const unloaded = !loading && sub && !b && !(typeof c.getItems === "function" && c.getItems().length) && !c.getBindingContext?.();
+      if (!loading && !unloaded) continue;
+      // Under the object page's sticky title and anchor bar: not on screen.
+      const root: Element | null = opl?.getDomRef?.() ?? null;
+      const area = root && !top ? Array.from(root.children).find((k) => k.classList?.contains?.("sapUxAPObjectPageWrapper")) : undefined;
+      if (root && area) {
+        const ar = area.getBoundingClientRect();
+        let covered = ar.top;
+        for (const k of Array.from(root.children)) {
+          if (k === area) continue;
+          const kr = k.getBoundingClientRect();
+          if (kr.width > 0 && kr.height > 0 && kr.top <= ar.top + 4 && kr.bottom > covered && kr.bottom < ar.bottom) covered = kr.bottom;
+        }
+        if (r.bottom <= covered + 8) continue;
+      }
+      out.push(String(c.getId()));
+    } catch {
+      /* not known: not waited for */
+    }
+  }
+  return out;
 }
 
 /**
