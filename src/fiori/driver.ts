@@ -59,6 +59,16 @@ const OPEN_HELP = 'open takes the intent of a launchpad app, e.g. {"do":"open","
 
 /** A control whose press leaves the page: the launchpad's back and home buttons. */
 const LEAVES_PAGE = /(?:^|[-:])(backBtn|homeBtn|shell-header-logo)$/;
+/** A list's or table's Create button (Fiori elements): it opens a new draft's page, whose address is set in steps. */
+const CREATES = /(?:^|[-:#\s])(?:addEntry|StandardAction::Create|Create)(?:\s|$)/;
+/** How long the address must stay the same after a press for its route to count as settled. */
+const ROUTE_QUIET_MS = 700;
+/** How long a Create button's route is waited for to begin. */
+const ROUTE_START_MS = 3000;
+/** The longest wait for a route to settle. */
+const ROUTE_MAX_MS = 10_000;
+/** The address a route is told by: the launchpad's state keys change on filter edits and say nothing (as ui5Look's PAGE line). */
+const route = (url: string) => url.replace(/(?<=[?&])sap-[ix]app-state(--history)?=[^&/]*&?/g, "").replace(/[?&]$/, "");
 
 /** What an answer says after the agent left a draft (see ui5Draft): the draft stays, and so does its lock. */
 export function leftDraftNote(before: { title: string; hash: string } | null, after: { title: string; hash: string } | null): string {
@@ -970,6 +980,7 @@ export class FioriDriver implements Driver {
       if (hit.result.status === "SHOWN") throw new ActionError(`Could not ${action.do} "${id}": it was put in the filter bar, but is not drawn there yet. Look at the screen, then set it again.`);
     }
     const { frame: f, result: r } = hit;
+    const addressBefore = route(this.page.url());
     const target = f.locator(`[${TARGET_ATTR}]`).first();
     const unmark = () => f.evaluate((attr) => document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr)), TARGET_ATTR).catch(() => {});
     try {
@@ -1055,9 +1066,40 @@ export class FioriDriver implements Driver {
       await unmark();
     }
     let idle = await this.idle();
+    if (op === "click" || op === "dblclick") idle = await this.routeSettled(addressBefore, CREATES.test(`${id} ${r.note}`), idle);
     if (r.edit) idle += await this.editReady(f);
     if (r.section) idle = await this.onSection(f, r.section, idle);
     return `${action.do} ${r.note}${said}; ${idle}`;
+  }
+
+  /**
+   * After a press that moves the app to another route (Create opens a new draft's page, and the address changes again
+   * as the draft gets its keys): until the address has stayed the same for ROUTE_QUIET_MS, then idle again; at most
+   * ROUTE_MAX_MS. A Create button (`creates`) is watched ROUTE_START_MS for its route to begin, a popup ending it.
+   * Gate 2026-12-08 P9: press("addEntry") answered idle after 100 ms while the draft's address still changed, and
+   * the next Enter was refused as "the screen changed after it was judged" (that refusal stays).
+   */
+  private async routeSettled(before: string, creates: boolean, idle: string): Promise<string> {
+    const t0 = Date.now();
+    let last = route(this.page.url());
+    let since = last === before ? 0 : t0;
+    for (;;) {
+      const now = Date.now();
+      if (since && now - since >= ROUTE_QUIET_MS) break;
+      if (!since && (!creates || now - t0 >= ROUTE_START_MS)) return idle;
+      if (now - t0 >= ROUTE_MAX_MS) break;
+      if (!since && creates) {
+        const { ui5 } = await this.frames();
+        if (await this.popupOpen(ui5)) return idle;
+      }
+      await this.page.waitForTimeout(150);
+      const at = route(this.page.url());
+      if (at !== last) {
+        last = at;
+        since = Date.now();
+      }
+    }
+    return this.idle();
   }
 
   /**
