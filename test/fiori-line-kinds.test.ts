@@ -122,6 +122,17 @@ test("a button that comes on is a new line, and the DISABLED line changes in pla
   expect(d).not.toContain("- DISABLED");
 });
 
+test("each DISABLED line pairs with itself: a group that goes away leaves the others unchanged", () => {
+  const head = "FIORI  A-display  system S4D/100  user U\nPAGE Items (#A-display)\n";
+  const before = `${head}Toolbar #hdrTb\n  DISABLED #Edit "Edit", #Delete "Delete"\nInput #Customer "Customer": "17"\nToolbar #ftr\n  DISABLED #Save "Save", #Post "Post"`;
+  const after = `${head}Toolbar #hdrTb\n  Button #Edit "Edit"\n  Button #Delete "Delete"\nInput #Customer "Customer": "17"\nToolbar #ftr\n  DISABLED #Save "Save", #Post "Post"`;
+  const d = diffViews(before, after).text;
+  expect(d).toContain('+   Button #Edit "Edit"');
+  expect(d).toContain('+   Button #Delete "Delete"');
+  expect(d).toContain('-   DISABLED #Edit "Edit", #Delete "Delete"');
+  expect(d).not.toContain("#Save");
+});
+
 describe("a disabled Save, named from its DISABLED line, is judged as Save (SAP_WRITE=off)", () => {
   test("refused like its whole id, by itself and in a batch; nothing is clicked", async () => {
     const o = await openFiori(ORDER_EN, "draft");

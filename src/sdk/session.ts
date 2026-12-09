@@ -479,7 +479,8 @@ export class Sap {
       }
     };
     if (this.recorder) this.recorder.last = undefined;
-    const note = this.recorder ? await this.recorder.act(driver, acting, assessment.risk, run) : await run();
+    // A Fiori handle the test wrote stays in the recording as written (`named`); the whole id is the step's target.
+    const note = this.recorder ? await this.recorder.act(driver, acting, assessment.risk, run, assessment.named ? action.id : undefined) : await run();
     const seen = this.recorder?.last;
     const ms = Date.now() - t0;
     // A menu entry or a tree node can open a transaction no okcode named.

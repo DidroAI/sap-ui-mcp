@@ -88,6 +88,11 @@ describe("the PAGE line's route", () => {
     const line = page("#Customer-manage&/C_BusinessPartnerCustomer(BusinessPartner='',DraftUUID=guid'42010aa4-0003-1fd1-bce2-c67bb740e000',IsActiveEntity=false)");
     expect(line).toBe("PAGE P (#Customer-manage&/C_BusinessPartnerCustomer(BusinessPartner='',DraftUUID=guid'…c67bb740e000',IsActiveEntity=false))");
     expect(page("#SupplierInvoice-create&/create/isSharedDraft=false/42010aa4-0003-1fd1-bce2-ecd0a8366000")).toBe("PAGE P (#SupplierInvoice-create&/create/isSharedDraft=false/…ecd0a8366000)");
+    // An object's own key is kept whole (a RAP app keyed by UUID), and the full view keeps every guid.
+    expect(page("#X-manage&/Obj(ID=3fa85f64-5717-4562-b3fc-2c963f66afa6,IsActiveEntity=true)")).toBe("PAGE P (#X-manage&/Obj(ID=3fa85f64-5717-4562-b3fc-2c963f66afa6))");
+    expect(page("#X-manage&/Obj(3fa85f64-5717-4562-b3fc-2c963f66afa6)")).toBe("PAGE P (#X-manage&/Obj(3fa85f64-5717-4562-b3fc-2c963f66afa6))");
+    installPage([new FakeControl({ type: "sap.m.Text", id: "t1", props: { text: "x" } })], { title: "P", hash: "#C-manage&/X(DraftUUID=guid'42010aa4-0003-1fd1-bce2-899cc5970000')" });
+    expect(ui5Look({ compact: false })).toContain("DraftUUID=guid'42010aa4-0003-1fd1-bce2-899cc5970000'");
     // Two drafts of one app keep two PAGE lines.
     expect(page("#C-manage&/X(DraftUUID=guid'42010aa4-0003-1fd1-bce2-899cc5970000')")).not.toBe(page("#C-manage&/X(DraftUUID=guid'42010aa4-0003-1fd1-bce2-c67bb740e000')"));
   });

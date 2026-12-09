@@ -74,9 +74,13 @@ change the tools or the view format.
   names it. Actions take the short or the whole id; the server acts with
   the whole id of the control the guard judged. A handle several controls
   answer to (two visible buttons ending in `--Add`) is refused with each of
-  them, where before the first was taken. Ids were 28-39% of a Fiori
-  view's tokens; this cuts them by about a third, ~14k tokens per run on
-  the Fiori bench.
+  them, where before the first was taken; a row and the controls in it
+  name the row (`__clone19`), and a handle two UI5 frames answer to (the
+  app's iframe and the launchpad) is refused with both. A table's short id
+  with `row` or `col` is resolved before the guard too. `sap_history` and
+  recordings keep the handle the agent wrote; a recorded step's target has
+  the whole id. Ids were 28-39% of a Fiori view's tokens; this cuts them by
+  about a third, ~14k tokens per run on the Fiori bench.
 
 - Fiori compact view: lines the agent never used in 88 bench runs are left
   out, and the full view keeps them all. A split menu button's inner split
@@ -95,8 +99,10 @@ change the tools or the view format.
   before the whole view went out again. The diff's header says `same app,
   the page changed`, and its `~ PAGE` line names the new page. The PAGE
   line's route is shorter: no `sap-*` launchpad parameters, no null
-  `DraftUUID` or `IsActiveEntity=true`, a draft's guid cut to its last
-  group. An action's log line leaves out a wait that ended in under 5 s,
+  `DraftUUID` or `IsActiveEntity=true`, and in the compact view a draft's
+  guid cut to its last group (an object's own key, a UUID too, stays whole,
+  and the full view keeps every guid). Each `DISABLED` line of a diff pairs
+  with the line of the same first button. An action's log line leaves out a wait that ended in under 5 s,
   and on Fiori the control's type and id when they are the ones the agent
   wrote (`1. press`); a type in a note is its class alone.
 

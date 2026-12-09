@@ -1060,7 +1060,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
       return actAsJudged(d, action, judged);
     };
-    const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
+    // History and recording keep the handle the agent wrote; the act runs on the whole id the guard judged.
+    const asSaid = asWritten(action, wrote, named);
+    const { note, entry } = await runWithHistory(session, asSaid, () => recorder.act(d, action, risk, execute, asSaid.id));
     const done = `${youWrote(trimNote(shortNote(note), wrote, d.info.surface === "fiori"), action.id, wrote, named)}${setAsOkcode(action)}`;
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
@@ -1473,7 +1475,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         try {
           const d = driver;
           const judged = before.text;
-          recorded = await runWithHistory(d.info.id, acting, () => recorder.act(d, acting, j.assessment.risk, () => actAsJudged(d, acting, judged)));
+          const asSaid = asWritten(acting, s.action.id, j.assessment.named);
+          recorded = await runWithHistory(d.info.id, asSaid, () => recorder.act(d, acting, j.assessment.risk, () => actAsJudged(d, acting, judged), asSaid.id));
         } catch (e) {
           if (e instanceof NotRun) {
             end = { why: e.why, text: `${what} did not run: ${e.message}`, error: false, next: n };

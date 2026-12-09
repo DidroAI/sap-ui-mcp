@@ -1,7 +1,7 @@
 /**
  * Fiori ids written nearly right (bench 2026-12-07: "No control" in 23 of 90 runs, 92 times): a tail of the id
- * cut at "-", ":" or "." finds the control when it names one; a tail several controls end with ("__clone19", a
- * row and its cells) finds none, and the refusal names the closest ids. ui5Look, ui5Control and ui5RowOf resolve
+ * cut at "-", ":" or "." finds the control when it names one; a tail several controls end with finds none (a row
+ * and its cells: the row, "__clone19"), and the refusal names the closest ids. ui5Look, ui5Control and ui5RowOf resolve
  * alike, so the control the guard judges is the one acted on. Synthetic controls (test/fiori-fixtures.ts).
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -37,12 +37,19 @@ describe("a tail of a Fiori id", () => {
     expect(ui5Look({ compact: true, id: "LineItem-__clone904" })).not.toBe("");
   });
 
-  test('"__clone904" ends two ids (the row and its cell): it names none, and the answer names both', () => {
+  test('"__clone904" ends a row and its cell: it names the row; two rows and their cells: none, and the answer names them', () => {
     installPage(page());
     for (const op of ["facts", "click"] as const) {
       const r = ui5Control({ handle: "__clone904", op });
+      expect([op, r.status]).toEqual([op, op === "facts" ? "FACTS" : "TARGET"]);
+    }
+    expect(ui5Control({ handle: "__clone904", op: "facts" }).id).toBe(`app::List--fe::table::${LINE}-__clone904`);
+    const other = new FakeControl({ type: "sap.m.ColumnListItem", id: `app::Other--fe::table::${LINE}-__clone904`, isA: ["sap.m.ListItemBase"], props: { type: "Navigation" } });
+    installPage([...page(), other]);
+    for (const op of ["facts", "click"] as const) {
+      const r = ui5Control({ handle: "__clone904", op });
       expect(r.status).toBe("SEVERAL");
-      expect(r.several).toEqual(["ColumnListItem #LineItem-__clone904", 'Text #__text3-__clone904 "4711"']);
+      expect(r.several).toEqual([`ColumnListItem #List--fe::table::${LINE}-__clone904`, 'Text #__text3-__clone904 "4711"', `ColumnListItem #Other--fe::table::${LINE}-__clone904`]);
     }
     expect(ui5Look({ compact: true, id: "__clone904" })).toBe("");
   });
@@ -55,8 +62,8 @@ describe("a tail of a Fiori id", () => {
 
   test("ui5RowOf finds the table by a tail as ui5Control does", () => {
     installPage(page());
-    expect(ui5RowOf({ handle: `${LINE}::responsiveTable`, row: 0 })).toEqual({ id: `app::List--fe::table::${LINE}-__clone904` });
-    expect(ui5RowOf({ handle: "v1.LineItem::responsiveTable", row: 0 })).toEqual({ id: `app::List--fe::table::${LINE}-__clone904` });
+    expect(ui5RowOf({ handle: `${LINE}::responsiveTable`, row: 0 })).toEqual({ id: `app::List--fe::table::${LINE}-__clone904`, table: `app::List--fe::table::${LINE}::responsiveTable` });
+    expect(ui5RowOf({ handle: "v1.LineItem::responsiveTable", row: 0 })).toEqual({ id: `app::List--fe::table::${LINE}-__clone904`, table: `app::List--fe::table::${LINE}::responsiveTable` });
   });
 
   test("the guard judges the control a tail names: Save by a tail is a write under SAP_WRITE=off", () => {

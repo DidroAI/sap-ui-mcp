@@ -201,8 +201,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
    * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
    * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
    * leading ":" left out, 4 characters or more, labels left out). Of several controls, the one on screen. Several on
-   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed. A
-   * control's handle is the shortest tail that names it, kept while the app is the same and it still names it.
+   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed (a row and
+   * the controls in it name the row). A control's handle is the shortest tail that names it, kept while the app is
+   * the same and it still names it.
    */
   const idsOf = (controls: C[], seen: (x: C) => boolean) => {
     const byId = new Map<string, C>();
@@ -228,6 +229,27 @@ export function ui5Look(opts: Ui5LookOptions): string {
       return tails.get(t) ?? [];
     };
     const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+    // The tails after "--" or "::" of each squeezed id, built once per read as the tails are: a look asks for many handles.
+    let sq: Map<string, C[]> | null = null;
+    const squeezedOf = (h: string): C[] => {
+      if (!sq) {
+        const m = new Map<string, C[]>();
+        for (const x of controls) {
+          const s = `--${squeeze(String(x?.getId?.() ?? ""))}`;
+          if (!s.includes("~")) continue;
+          for (let i = 2; i <= s.length; i++) {
+            const at = s.slice(i - 2, i);
+            const k = s.slice(i);
+            if ((at !== "--" && at !== "::") || !k.includes("~")) continue;
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        }
+        sq = m;
+      }
+      return sq.get(h) ?? [];
+    };
     const shown = (x: C) => {
       try {
         return !!seen(x);
@@ -241,8 +263,25 @@ export function ui5Look(opts: Ui5LookOptions): string {
       const vis = u.filter(shown);
       if (vis.length === 1) return { one: vis[0] };
       if (!vis.length && u.length === 1) return { one: u[0] };
-      return { several: vis.length ? vis : u };
+      const many = vis.length ? vis : u;
+      // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
+      const rows = many.filter((x) => {
+        try {
+          return !!x.isA?.("sap.m.ListItemBase");
+        } catch {
+          return false;
+        }
+      });
+      const row = rows.length === 1 ? rows[0] : null;
+      const inRow = (x: C) => {
+        for (let p = x, i = 0; p && i < 40; p = p.getParent?.(), i++) if (p === row) return true;
+        return false;
+      };
+      if (row && many.every(inRow)) return { one: row };
+      return { several: many };
     };
+    // What each handle names, asked once per read: the look asks again for the handles it tries.
+    const asked = new Map<string, { one?: C; several?: C[] }>();
     const find = (raw: unknown): { one?: C; several?: C[] } => {
       const h = String(raw ?? "")
         .trim()
@@ -251,17 +290,19 @@ export function ui5Look(opts: Ui5LookOptions): string {
       if (!h) return {};
       const exact = byId.get(h);
       if (exact) return { one: exact };
+      const known = asked.get(h);
+      if (known) return known;
+      const r = resolve(h);
+      asked.set(h, r);
+      return r;
+    };
+    const resolve = (h: string): { one?: C; several?: C[] } => {
       const after = tailsOf(h).filter((x) => {
         const id = String(x.getId());
         const sep = id.slice(id.length - h.length - 2, id.length - h.length);
         return sep === "--" || sep === "::";
       });
-      const squeezed = h.includes("~")
-        ? controls.filter((x) => {
-            const s = squeeze(String(x?.getId?.() ?? ""));
-            return `--${s}`.endsWith(`--${h}`) || s.endsWith(`::${h}`);
-          })
-        : [];
+      const squeezed = h.includes("~") ? squeezedOf(h) : [];
       const named = pick([...after, ...squeezed]);
       if (named) return named;
       const t = h.replace(/^:+/, "");
@@ -1230,8 +1271,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
   // Two of them can stand side by side (?sap-iapp-state--history=..&sap-iapp-state=..): each is taken out with the "&" after it.
   const hash = location.hash.replace(/(?<=[?&])sap-[ix]app-state(--history)?=[^&/]*&?/g, "").replace(/[?&]$/, "");
   // The route as the PAGE line shows it (bench 2026-12-08: ~1.5k tokens a run of OData keys): the launchpad's own
-  // sap-* parameters go, an active entity's null DraftUUID and IsActiveEntity=true go, and a draft's guid keeps its
-  // last group (the part that tells two drafts apart; an address with "guid'…" still reads as a draft, risk.ts).
+  // sap-* parameters go, an active entity's null DraftUUID and IsActiveEntity=true go, and in the compact view a
+  // draft's guid keeps its last group (the part that tells two drafts apart; an address with "guid'…" still reads as a
+  // draft, risk.ts). An object's own key is kept whole, a UUID too (a RAP app's ID=…): the agent may need it.
   const route = ((): string => {
     // The intent's parameters, before the inner route ("&/"): the launchpad's own sap-* ones left out.
     const at = hash.indexOf("&/");
@@ -1242,7 +1284,14 @@ export function ui5Look(opts: Ui5LookOptions): string {
       .replace(/,?DraftUUID=guid'0{8}-0{4}-0{4}-0{4}-0{12}'/gi, "")
       .replace(/,?IsActiveEntity=true/gi, "")
       .replace(/\(,/g, "(")
-      .replace(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?([0-9a-f]{12})/gi, "…$1");
+      .replace(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?([0-9a-f]{12})/gi, (g: string, last: string, at: number, all: string) => {
+        // A draft's: DraftUUID=…, or one in the route's path (/isSharedDraft=false/…). A key's value (ID=…,
+        // Obj(guid'…')) stays whole, and every guid in the full view.
+        const before = all.slice(0, at);
+        const key = /(\w+)=(?:guid')?$/.exec(before)?.[1];
+        const draft = key ? /^DraftUUID$/i.test(key) : !/(?:guid'|\()$/.test(before);
+        return opts.compact && draft ? `…${last}` : g;
+      });
   })();
   // A draft: the server holds it, and it locks the document. Said on every view of the page (live 2026-11-23:
   // an Edit left a draft behind and nothing said it was there).
@@ -1702,8 +1751,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
    * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
    * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
    * leading ":" left out, 4 characters or more, labels left out). Of several controls, the one on screen. Several on
-   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed. A
-   * control's handle is the shortest tail that names it, kept while the app is the same and it still names it.
+   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed (a row and
+   * the controls in it name the row). A control's handle is the shortest tail that names it, kept while the app is
+   * the same and it still names it.
    */
   const idsOf = (controls: C[], seen: (x: C) => boolean) => {
     const byId = new Map<string, C>();
@@ -1729,6 +1779,27 @@ export function ui5Control(a: ControlRequest): ControlResult {
       return tails.get(t) ?? [];
     };
     const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+    // The tails after "--" or "::" of each squeezed id, built once per read as the tails are: a look asks for many handles.
+    let sq: Map<string, C[]> | null = null;
+    const squeezedOf = (h: string): C[] => {
+      if (!sq) {
+        const m = new Map<string, C[]>();
+        for (const x of controls) {
+          const s = `--${squeeze(String(x?.getId?.() ?? ""))}`;
+          if (!s.includes("~")) continue;
+          for (let i = 2; i <= s.length; i++) {
+            const at = s.slice(i - 2, i);
+            const k = s.slice(i);
+            if ((at !== "--" && at !== "::") || !k.includes("~")) continue;
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        }
+        sq = m;
+      }
+      return sq.get(h) ?? [];
+    };
     const shown = (x: C) => {
       try {
         return !!seen(x);
@@ -1742,8 +1813,25 @@ export function ui5Control(a: ControlRequest): ControlResult {
       const vis = u.filter(shown);
       if (vis.length === 1) return { one: vis[0] };
       if (!vis.length && u.length === 1) return { one: u[0] };
-      return { several: vis.length ? vis : u };
+      const many = vis.length ? vis : u;
+      // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
+      const rows = many.filter((x) => {
+        try {
+          return !!x.isA?.("sap.m.ListItemBase");
+        } catch {
+          return false;
+        }
+      });
+      const row = rows.length === 1 ? rows[0] : null;
+      const inRow = (x: C) => {
+        for (let p = x, i = 0; p && i < 40; p = p.getParent?.(), i++) if (p === row) return true;
+        return false;
+      };
+      if (row && many.every(inRow)) return { one: row };
+      return { several: many };
     };
+    // What each handle names, asked once per read: the look asks again for the handles it tries.
+    const asked = new Map<string, { one?: C; several?: C[] }>();
     const find = (raw: unknown): { one?: C; several?: C[] } => {
       const h = String(raw ?? "")
         .trim()
@@ -1752,17 +1840,19 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (!h) return {};
       const exact = byId.get(h);
       if (exact) return { one: exact };
+      const known = asked.get(h);
+      if (known) return known;
+      const r = resolve(h);
+      asked.set(h, r);
+      return r;
+    };
+    const resolve = (h: string): { one?: C; several?: C[] } => {
       const after = tailsOf(h).filter((x) => {
         const id = String(x.getId());
         const sep = id.slice(id.length - h.length - 2, id.length - h.length);
         return sep === "--" || sep === "::";
       });
-      const squeezed = h.includes("~")
-        ? controls.filter((x) => {
-            const s = squeeze(String(x?.getId?.() ?? ""));
-            return `--${s}`.endsWith(`--${h}`) || s.endsWith(`::${h}`);
-          })
-        : [];
+      const squeezed = h.includes("~") ? squeezedOf(h) : [];
       const named = pick([...after, ...squeezed]);
       if (named) return named;
       const t = h.replace(/^:+/, "");
@@ -1905,7 +1995,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
   if (!h) c = /^i?frame$/i.test(document.activeElement?.tagName ?? "") ? null : controlOf(document.activeElement);
   else {
     // The id, or a handle that names one control (idsOf: ui5Look's and ui5RowOf's rule too), so the control judged is
-    // the control acted on. A handle several controls answer to ("__clone19": a row and its cells) names none of them.
+    // the control acted on. A handle several controls answer to names none of them, but a row and its cells name the row ("__clone19").
     const found = ids.find(h);
     c = found.one ?? null;
     several = found.several ?? [];
