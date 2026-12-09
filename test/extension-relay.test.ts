@@ -295,6 +295,23 @@ describe("closing the relay", () => {
     expect(Date.now() - t0).toBeLessThan(2000);
     expect((await ext.client.closed).code).toBe(1001);
   });
+  test("an extension that does not answer the close frame is cut after a short wait", async () => {
+    const relay = new ExtensionRelay({ code: CODE, port: 0 });
+    await relay.start();
+    const ext = await FakeExtension.connect(relay);
+    const server = [...(relay as unknown as { sockets: Set<WebSocket> }).sockets];
+    expect(server).toHaveLength(1);
+    // The peer reads nothing more: it never answers the close frame.
+    (ext.client.ws as unknown as { _socket: { pause(): void } })._socket.pause();
+    const t0 = Date.now();
+    await relay.close();
+    const took = Date.now() - t0;
+    expect(took).toBeGreaterThanOrEqual(200);
+    expect(took).toBeLessThan(1000);
+    for (let i = 0; i < 50 && server[0]!.readyState !== 3; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(server[0]!.readyState).toBe(3); // CLOSED: cut, not left closing
+    ext.client.ws.terminate();
+  });
 });
 
 describe("handshake", () => {

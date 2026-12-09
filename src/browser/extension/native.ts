@@ -146,7 +146,7 @@ export function installNativeHost(options: InstallOptions = {}): InstallResult {
   const path = platform === "win32" ? win32 : posix;
   const hostDir = path.join(path.dirname(pairingFile(platform, env, home)), "native-host");
   // Chrome starts host.bat through cmd.exe: a folder cmd would read as more than a path cannot hold it.
-  if (platform === "win32" && CMD_UNSAFE.test(hostDir)) throw new Error(`The helper cannot be installed in ${hostDir}: cmd.exe cannot run a file whose path has " & | < > ^ or %. Set APPDATA to a folder without them, and run install again.`);
+  if (platform === "win32" && CMD_UNSAFE.test(hostDir)) throw new Error(`The helper cannot be installed in ${hostDir}: cmd.exe cannot run a file whose path has " & | < > ^ or %`);
   mkdirSync(hostDir, { recursive: true, mode: 0o700 });
   const script = path.join(hostDir, "host.mjs");
   copyFileSync(bundledHostScript(), script);

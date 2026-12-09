@@ -423,8 +423,14 @@ async function connected(env: Env, options: OpenOptions = {}): Promise<Connectio
     key: pending,
     promise: open(env, key, options).then(
       (c) => {
-        // One browser at a time: the one this replaces is let go, so its socket does not keep the process alive.
         const before = connection;
+        // A quiet and a normal call for the same browser race: the first live connection stays (its caller uses its pages); this one is let go.
+        if (before && before.key === c.key && before.browser !== c.browser && before.browser.isConnected()) {
+          if (c.sapWindow?.launched && before.sapWindow) before.sapWindow.launched = true;
+          void c.browser.close().catch(() => {});
+          return before;
+        }
+        // One browser at a time: one for another environment is let go, so its socket does not keep the process alive.
         connection = c;
         if (before && before.browser !== c.browser && before.browser.isConnected()) void before.browser.close().catch(() => {});
         return c;

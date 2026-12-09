@@ -578,6 +578,36 @@ describe.skipIf(!exe)("a real Chrome", () => {
     expect(before?.isConnected()).toBe(false);
   }, 30_000);
 
+  test("a quiet and a normal look that race keep one connection: neither closes the other's pages", async () => {
+    const dir = await tempDir();
+    const profile = join(dir, "chrome");
+    const site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<title>x</title>", { headers: { "content-type": "text/html" } }) });
+    cleanups.push(() => site.stop(true));
+    const env = { SAP_CHROME_PATH: exe, SAP_CHROME_PROFILE: profile, SAP_CHROME_ARGS: "--headless=new --no-sandbox", SAP_START_URL: `http://127.0.0.1:${site.port}/` };
+    cleanups.push(async () => {
+      await disconnectChrome();
+      const w = await runningSapWindow(profile);
+      if (!w) return;
+      const b = await chromium.connectOverCDP(w.url, { noDefaults: true, isLocal: true });
+      await (await b.newBrowserCDPSession()).send("Browser.close").catch(() => {});
+      await b.close().catch(() => {});
+      for (let i = 0; i < 50 && (await runningSapWindow(profile)); i++) await Bun.sleep(100);
+    });
+    await openSapWindow(env);
+    await disconnectChrome();
+    // Two connectOverCDP run at once (the quiet one does not share the normal one's pending connection).
+    const [quiet, normal] = await Promise.all([chromeTabs(env, { quiet: true }), chromeTabs(env)]);
+    const a = quiet[0]!.page;
+    const b = normal[0]!.page;
+    await Bun.sleep(200);
+    expect(a.context().browser()?.isConnected()).toBe(true);
+    expect(b.context().browser()?.isConnected()).toBe(true);
+    expect(await a.title()).toBe("x");
+    expect(await b.title()).toBe("x");
+    // Later calls get the connection that was kept.
+    expect((await chromeTabs(env, { quiet: true }))[0]!.page.context().browser()).toBe(a.context().browser());
+  }, 30_000);
+
   test("headless with SAP_CHROME_INSPECT: the window's DevTools answer on that port, and the agent is told how the user logs on", async () => {
     const dir = await tempDir();
     const profile = join(dir, "chrome");

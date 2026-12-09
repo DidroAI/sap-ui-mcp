@@ -490,8 +490,6 @@ export class ExtensionRelay {
   private extensionGone(): void {
     const ext = this.ext;
     this.ext = undefined;
-    // The next extension says its own policy when it pairs.
-    this.recordingDisabled = false;
     if (ext) for (const p of ext.pending.values()) p.reject(new CdpError("The SAP UI MCP extension disconnected"));
     this.tabs.clear();
     this.aliases.clear();

@@ -265,7 +265,8 @@ describe("installing the helper", () => {
     expect(bat).toContain('node "C:\\Users\\100%%x\\AppData\\host.mjs" %*');
     expect(bat).not.toMatch(/[^%]%x/);
     expect(windowsLauncher('C:\\a"b\\node.exe', "C:\\h\\host.mjs")).toBe('@echo off\r\nnode "C:\\h\\host.mjs" %*\r\n');
-    expect(() => installNativeHost({ platform: "win32", home: temp(), env: { APPDATA: "C:\\Users\\R&D\\AppData\\Roaming" } })).toThrow("Set APPDATA to a folder without them");
+    // No advice to move APPDATA: doctor and uninstall would look in the real one. The caller adds "Pair by hand".
+    expect(() => installNativeHost({ platform: "win32", home: temp(), env: { APPDATA: "C:\\Users\\R&D\\AppData\\Roaming" } })).toThrow(/^The helper cannot be installed in C:\\Users\\R&D\\AppData\\Roaming\\\S+: cmd\.exe cannot run a file whose path has " & \| < > \^ or %$/);
   });
 
   test.skipIf(process.platform === "win32")("no browser folder yet: registered for Google Chrome and Microsoft Edge", () => {
