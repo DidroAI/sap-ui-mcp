@@ -65,8 +65,8 @@ describe("F6: a smart field in display mode is one line", () => {
     texts(sf, "Example Supplies Ltd (SUPP-01)");
     texts(amount, "420.00", "USD");
     const view = ui5Look({ compact: true });
-    expect(view).toContain('smartfield.SmartField #Supplier::Field "Supplier": "Example Supplies Ltd (SUPP-01)"');
-    expect(view).toContain('smartfield.SmartField #NetAmount::Field "420.00 USD"');
+    expect(view).toContain('SmartField #Supplier::Field "Supplier": "Example Supplies Ltd (SUPP-01)"');
+    expect(view).toContain('SmartField #NetAmount::Field "420.00 USD"');
     expect(view).not.toContain("Field-text");
     expect(view).not.toContain("sfDisp");
   });

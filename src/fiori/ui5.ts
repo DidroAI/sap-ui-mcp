@@ -111,7 +111,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
         /^sap\.(m|f|ui\.core|ui\.layout\.form|ui\.layout|uxap|ui\.comp|ui\.mdc|ui\.table|ui\.unified|suite\.ui\.commons|suite\.ui\.microchart|ushell\.gen\.ui5\.webcomponents(?:-fiori)?\.dist|ushell\.ui\.launchpad|ushell\.ui\.shell|ushell\.ui|viz\.ui5\.controls|fe\.macros|fe\.core)\./,
         "",
       )
-      .replace(/^sap\./, "");
+      .replace(/^sap\./, "")
+      // The class alone: "smartfilterbar.SFBMultiInput" is SFBMultiInput, an app's "z.app.controls.Tile" is Tile.
+      .replace(/^.*\./, "");
 
   const TEXT_PROPS = [
     "title",
@@ -497,6 +499,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const shellBarOf = (c: C) => /webcomponents.*\.ShellBar$/.test(typeName(c.getParent?.() ?? c)) && (isA(c, "sap.m.Button") || /(Avatar|ShellAppTitle)$/.test(typeName(c)));
   const shownField = new Set<Element>();
   const lines: string[] = [];
+  /** Compact: the disabled buttons under each emitted parent, said on one line (at: its place in lines). */
+  const disabledUnder = new Map<Element | null, { at: number; indent: string; items: string[] }>();
   const onScreen = (x: C) => {
     try {
       return x.getDomRef?.()?.getBoundingClientRect?.().width > 0;
@@ -819,10 +823,13 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
       // depth: the nearest emitted ancestor
       let depth = 0;
+      /** The nearest emitted ancestor: the disabled buttons under one share a line. */
+      let under: Element | null = null;
       for (let p = el.parentElement; p; p = p.parentElement) {
         const d = shown.get(p);
         if (d !== undefined) {
           depth = d + 1;
+          under = p;
           break;
         }
       }
@@ -887,6 +894,16 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (isA(c, "sap.m.TileContent") || (isA(c, "sap.m.NumericContent") && norm(String(c.getValue?.() ?? "")) === "1234")) return;
         // The one button a menu button renders is the menu button again.
         if (/-internalBtn$/.test(c.getId()) && isA(c.getParent?.(), "sap.m.MenuButton") && (pr.text || pr.tooltip || c.getParent().getTooltip_AsString?.())) return;
+        // A split menu button's split button, its main part and its arrow: the menu button's line, the arrow on it.
+        if (isA(c, "sap.m.SplitButton") && isA(c.getParent?.(), "sap.m.MenuButton")) return;
+        if (isA(c, "sap.m.Button") && isA(c.getParent?.(), "sap.m.SplitButton") && isA(c.getParent().getParent?.(), "sap.m.MenuButton")) return;
+        // A filter bar's item wrapper whose field's line carries the same label.
+        if (isA(c, "sap.ui.comp.filterbar.FilterItem") && !st.length && Object.keys(pr).every((k) => k === "label" || k === "tooltip")) {
+          const f: C = c.getControl?.();
+          if (f && labelFor(f) === norm(String(pr.label ?? ""))) return;
+        }
+        // The launchpad's side menu toggle: apps open by their hash, not through it.
+        if (/(^|-)sideMenuExpandCollapseBtn$/.test(c.getId())) return;
         // Column headers are on the table's line already.
         if (el.closest("th, .sapMListTblHeaderCell, .sapUiTableColHdrCnt") && !isA(c, "sap.m.CheckBox") && !isA(c, "sap.m.Button")) return;
         // A search field is a field: empty, with its placeholder from UI5's texts, it has no property to show
@@ -912,6 +929,20 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (shellAt < 0) {
           shellAt = lines.length;
           lines.push("");
+        }
+        return;
+      }
+      // Disabled buttons under one parent: one line, where the first stood, each with its id and what it says.
+      if (opts.compact && !popup && !row && (isA(c, "sap.m.Button") || isA(c, "sap.m.MenuButton")) && st.includes("(disabled)")) {
+        const said = String(pr.text ?? pr.title ?? pr.tooltip ?? "");
+        const icon = !said && typeof c.getIcon?.() === "string" ? String(c.getIcon()).replace("sap-icon://", "") : "";
+        const item = [`#${h}`, said ? `"${said}"` : icon ? `icon=${icon}` : "", ...st.filter((x) => x !== "(disabled)")].filter(Boolean).join(" ");
+        const g = disabledUnder.get(under);
+        if (g) g.items.push(item);
+        else {
+          const indent = "  ".repeat(Math.min(depth, 6));
+          disabledUnder.set(under, { at: lines.length, indent, items: [item] });
+          lines.push(indent);
         }
         return;
       }
@@ -966,6 +997,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
         const pop = c.getAriaHasPopup?.();
         if (href && href !== "#") bits.push(`(goes to ${href.slice(0, 80)})`);
         else if (pop && pop !== "None") bits.push("(opens a popup)");
+      }
+      // A split menu button: its press runs the default action, its arrow (said here, it has no line) opens the menu.
+      if (opts.compact && isA(c, "sap.m.MenuButton") && (c.getButtonMode?.() ?? c.getProperty?.("buttonMode")) === "Split") {
+        const sb: C = allControls.find((x) => isA(x, "sap.m.SplitButton") && x.getParent?.() === c);
+        const arrow: C = sb?._getArrowButton?.() ?? allControls.find((x) => /-arrowButton$/.test(String(x?.getId?.() ?? "")) && x.getParent?.() === sb);
+        if (arrow) bits.push(`(menu: #${handleOf(arrow.getId())})`);
       }
       if (isTable) {
         const head = tableHead(c);
@@ -1142,6 +1179,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
       lines.push(`${who} [not read: ${norm((e as Error)?.message ?? e).slice(0, 120)}]`);
     }
   }
+  // The placeholder holds its indentation, and "(off screen: …)" when that was added.
+  for (const g of disabledUnder.values()) lines[g.at] = `${g.indent}DISABLED ${g.items.join(", ")}${(lines[g.at] ?? "").slice(g.indent.length)}`;
   if (shellAt >= 0) {
     if (shell.length) lines[shellAt] = `SHELL ${shell.join(" | ")}`;
     else lines.splice(shellAt, 1);

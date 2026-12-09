@@ -26,10 +26,10 @@ const keyOf = (line: string): string => line.split("  ", 1)[0] ?? line;
 /**
  * A Fiori view (src/fiori): a `FIORI` header, a `PAGE title (hash)` line, then one line per control, nested
  * by indentation, each with its `#id`; popups are `POPUP` lines. Its lines are keyed by that id (a line
- * without one by its first word), each line on its own: the indentation is nesting, not the rows of a grid.
+ * without one by its first word; the disabled buttons of a parent, one `DISABLED #a "A", #b "B"` line, by "DISABLED"), each line on its own: the indentation is nesting, not the rows of a grid.
  */
 export const isFioriView = (view: string): boolean => view.startsWith("FIORI");
-const fioriKey = (line: string): string => /(?:^|\s)#(\S+)/.exec(line)?.[0].trim() ?? line.trim().split(/\s/, 1)[0] ?? line;
+const fioriKey = (line: string): string => (/^\s*DISABLED #/.test(line) ? "DISABLED" : (/(?:^|\s)#(\S+)/.exec(line)?.[0].trim() ?? line.trim().split(/\s/, 1)[0] ?? line));
 
 interface Block {
   key: string;

@@ -57,7 +57,7 @@ describe("ui5Look", () => {
     expect(lines).toContain('Input #Name "Name": "Widget" (required)');
     expect(lines).toContain('CheckBox #Approved "Approved" [x] checked');
     expect(lines).toContain('Select #Status = "Alpha"');
-    expect(lines).toContain('Button #Locked "Unlock" (disabled)');
+    expect(lines).toContain('DISABLED #Locked "Unlock"');
     expect(lines).toContain('Button #Save "Save"');
     // the label has no line of its own, the layout-only page neither
     expect(lines.some((l) => l.includes("Name-label"))).toBe(false);

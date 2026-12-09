@@ -76,7 +76,7 @@ describe("FIORI-01: a grid table with a selection plugin", () => {
       expect(view).toContain("Before");
       expect(view).toContain("After");
     }
-    expect(ui5Look({ compact: true })).toContain("my.app.Odd #odd [not read: Unsupported operation: this control cannot be read]");
+    expect(ui5Look({ compact: true })).toContain("Odd #odd [not read: Unsupported operation: this control cannot be read]");
   });
 });
 

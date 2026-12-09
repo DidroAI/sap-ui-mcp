@@ -71,7 +71,7 @@ See [Web Dynpro](../guides/web-dynpro.md#the-view).
 | read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
 | must be filled | `required` | `(required)` | `(required)` |
 | has a value help (`{"do":"f4"}`) | `(f4)`, not on table or list cells | `(f4)` | `(f4)` |
-| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)`; in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)` |
+| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)`; in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)`; the buttons of one parent share a line, `DISABLED #id "text", ...` (compact) |
 | the open tab | `(selected)` | `(selected)` | `(selected)` |
 | an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
 | table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | |

@@ -334,7 +334,8 @@ export function idOn(view: string, id: string): boolean {
     if (got === want || got.endsWith(`/${want}`)) return true;
     if (!fiori && !want.startsWith("#")) continue;
     for (const m of l.matchAll(/(?:^|\s)(?:#|id=)(\S+)/g)) {
-      const shown = m[1] ?? "";
+      // Fiori: an id inside a list ("DISABLED #a \"A\", #b") or brackets ("(menu: #x)") ends before the "," or ")".
+      const shown = fiori ? (m[1] ?? "").replace(/[),]+$/, "") : (m[1] ?? "");
       if (shown === bare || tailOf(shown, bare) || tailOf(bare, shown)) return true;
     }
   }

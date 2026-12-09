@@ -78,6 +78,18 @@ change the tools or the view format.
   view's tokens; this cuts them by about a third, ~14k tokens per run on
   the Fiori bench.
 
+- Fiori compact view: lines the agent never used in 88 bench runs are left
+  out, and the full view keeps them all. A split menu button's inner split
+  button, main part and arrow have no line: the menu button's line names
+  the arrow, `(menu: #arrowButton)`. A filter bar item's wrapper, whose
+  field's line has the same label, has none, nor the launchpad's side menu
+  toggle. Disabled buttons of one parent share one line with their ids,
+  `DISABLED #ChangeButton "Edit Line Items", #ButtonBlockDunning "Block for
+  Dunning"`. A type is its class alone (`SFBMultiInput`, was
+  `smartfilterbar.SFBMultiInput`). Every control still resolves by its id,
+  and the guard judges it as before. About 8% fewer view characters, ~10k
+  tokens per run on the Fiori bench.
+
 - `SAP_WRITE=off`: a refusal only because nothing says the action is safe
   no longer says "do not look for another way". It says to use the
   control that only moves or reads (a tab, Back, Display), each judged on
