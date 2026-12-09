@@ -39,7 +39,7 @@
 import { decodeRounds } from "../core/guard.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
+import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, outsidePreview, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -110,31 +110,6 @@ const commitText = (s: string | undefined) => commitWord(s);
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const wordsRe = (words: string[], flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, flags);
 const wordsOf = (...means: string[]) => SAFE_WORDS.filter((r) => means.includes(r.means)).flatMap((r) => Object.values(r.words).flat());
-/** A preview shows what would be printed or issued ("Print Preview", "Output Preview", "Ausgabevorschau"). */
-const PREVIEW = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:${[...wordsOf("print preview", "preview").map((w) => escapeRe(w).replace(/ /g, "\\s+")), "\\p{L}*vorschau"].join("|")})(?![\\p{L}\\p{N}])`,
-  "giu",
-);
-/**
- * The text without its previews, each with the act word right before it ("Print Preview", "Output Preview"):
- * that act word names what is shown, nothing is issued. "Print with Preview", "Print Without Preview",
- * "Issue Output Preview" and "Preview and Print" keep an act word.
- */
-function withoutPreview(text: string): string {
-  const s = text.replace(/\s+/g, " ");
-  let out = "";
-  let from = 0;
-  PREVIEW.lastIndex = 0;
-  for (let m = PREVIEW.exec(s); m; m = PREVIEW.exec(s)) {
-    let before = s.slice(from, m.index);
-    const t = before.trimEnd();
-    const cut = t.lastIndexOf(" ") + 1;
-    if (actWord(t.slice(cut))) before = t.slice(0, cut);
-    out += `${before} `;
-    from = m.index + m[0].length;
-  }
-  return out + s.slice(from);
-}
 /** The words that leave a view: Close, Exit, Schließen, Fermer, Cerrar... */
 const EXIT = wordsRe(wordsOf("exit"), "giu");
 /** "Terminer", "Finalizar": in a Fiori app the last step of a wizard or a task (Finish), not leaving a screen. */
@@ -184,7 +159,7 @@ export function closesView(text: string): boolean {
  */
 const safeText = (f: ControlFacts, ctx: RuleContext) => {
   if (!safeWord(ctx.language, f.text) || FINISH.test(f.text)) return false;
-  if (actWord(withoutPreview(f.text))) return false;
+  if (actWord(outsidePreview(f.text))) return false;
   EXIT.lastIndex = 0;
   return !EXIT.test(f.text) || closesView(f.text);
 };

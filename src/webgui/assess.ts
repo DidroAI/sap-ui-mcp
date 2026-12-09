@@ -27,9 +27,9 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
-import { namesEnter, namesF2, namesF8, SELECTION_SCREEN_ID, switchesMode } from "../core/safe-text.js";
+import { namesEnter, namesF2, namesF8, safeTexts, SELECTION_SCREEN_ID, switchesMode } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, outsidePreview, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -215,30 +215,6 @@ const wordsOf = (...means: string[]) =>
   SAFE_WORDS.filter((r) => means.includes(r.means))
     .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
     .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
-const PREVIEW_WORDS = wordsOf("preview", "print preview");
-/**
- * A preview with the words that say what it previews: up to two words before
- * it ("Print preview", "Header output preview"), a German compound
- * ("Ausgabevorschau"), "de impresión" after it ("Vista previa de impresión").
- * Without preview words it matches nothing.
- */
-const PREVIEW_RE = PREVIEW_WORDS.length
-  ? new RegExp(`(?<![\\p{L}\\p{N}])((?:\\p{L}+[\\s-]+){0,2})\\p{L}*(?:${PREVIEW_WORDS.join("|")})((?:\\s+(?:of|for|de|del|du|des|d')\\s*(?:la\\s+|l')?\\p{L}+)?)(?![\\p{L}\\p{N}])`, "giu")
-  : /(?!)/g;
-/** The words that say what a preview shows: print or output, as a noun ("Print preview", "Vista previa de impresión"). */
-const PREVIEWED = /^(?:print|printout|printing|output|druck|ausgabe|impression|impresión|sortie|salida)$/iu;
-/**
- * The text without its previews: a word that only says what a preview shows
- * ("Print preview", "Header output preview") goes with it, any other stays
- * ("Print without preview", "Preview and print", "Execute after preview",
- * "Execute Print Preview", "Start Job Preview").
- */
-const outsidePreview = (text: string): string =>
-  text.replace(PREVIEW_RE, (_m: string, before: string, after: string) => {
-    const words = before.split(/[\s-]+/).filter(Boolean);
-    while (words.length && PREVIEWED.test(words[words.length - 1] ?? "")) words.pop();
-    return ` ${words.join(" ")} ${PREVIEWED.test(after.trim().split(/[\s']+/).pop() ?? "") ? "" : after} `;
-  });
 /** Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. */
 const actsIn = (text: string): string | undefined => actWord(outsidePreview(text));
 /** "Exit", "Close", "Schließen", "Cerrar", "Fermer": core/words.ts SAFE_WORDS "exit". */
@@ -293,7 +269,10 @@ function safeText(language: string | undefined, named: string): true | string | 
   if (act) return `"${act}" names a function that acts beyond the screen`;
   const exit = text.match(EXIT_RE)?.[0];
   if (exit && !onlyScreen(text.replace(EXIT_RE, " "))) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
-  return true;
+  if (exit) return true;
+  // Without an exit word, the rule of every surface (core safeTexts): each part joined to the safe word is safe too ("Refresh and Settle").
+  const core = safeTexts(language, text);
+  return core === true ? true : (core ?? undefined);
 }
 /** A function whose safe word was outweighed (safeText): a commit that says why. */
 const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);

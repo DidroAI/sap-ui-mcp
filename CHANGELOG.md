@@ -436,6 +436,18 @@ change the tools or the view format.
   `selectionFinish` handler as a change handler.
 - `sap_look` with `query`: a text found only in the status bar (or the
   `PAGE` or `WINDOW` line) is said to be there, not "no line matches".
+- Guard, every surface: a preview excuses only the print or output words
+  that say what it shows. "Email Preview", "Execute Print Preview",
+  "Preview of Email" and "Mailvorschau" are writes under `SAP_WRITE=off`
+  (Fiori, Web Dynpro and the safe-word check let some of them run). One
+  rule in `core/words.ts` (`outsidePreview`) replaces four copies. Web
+  Dynpro and Web GUI judge a safe word as SAP GUI and DIAG do ("Refresh
+  and Settle" is a write; Web GUI let it run, and now refuses
+  "Display/Change" or "Find/Replace" as SAP GUI does). On a display screen,
+  "Display order/delete", "Display order, save" or "Display order&post"
+  no longer pass as a button that only shows: any join (`/`, `+`, `&`,
+  `,`, `;`, "or", "then", "with") counts, as in the safe-word check. A
+  key combination ("Display deletion log Ctrl+F5") is no join.
 - SAP GUI: `select` (or `press`) on a tab strip with a tab in `value`
   (`{"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}`, its
   name or title) selects that tab and is judged as that tab: navigation,

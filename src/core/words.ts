@@ -663,7 +663,7 @@ export function languageCovered(raw: string | undefined | null): boolean {
 export function safeWord(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
   // A function that acts outweighs a safe word ("Show and Assign", "Exe. Check", "Print Overview"); a
   // preview's own words aside ("Print preview", "Header output preview").
-  if (texts.flatMap((t) => readings(t, false, true)).some((t) => actWord(withoutPreviews(t)))) return undefined;
+  if (texts.flatMap((t) => readings(t, false, true)).some((t) => actWord(outsidePreview(t)))) return undefined;
   return safeMeaning(language, ...texts);
 }
 
@@ -684,34 +684,34 @@ export function safeMeaning(language: string | undefined | null, ...texts: (stri
   return undefined;
 }
 
+const PREVIEW_WORDS = SAFE_WORDS.filter((r) => r.means === "preview" || r.means === "print preview")
+  .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
+  .map((w) => escapeRe(w).replace(/ /g, "\\s+"));
 /**
- * A preview, with the words of its row in SAFE_WORDS ("print preview", "vista previa") or a German compound
- * ("Ausgabevorschau"), and what it is of ("Vista previa de impresión").
+ * A preview with the words that may say what it previews: up to two words before it ("Print preview", "Header
+ * output preview"), the start of a German compound ("Druckvorschau", "Mailvorschau"), "of" and one word after it
+ * ("Vista previa de impresión").
  */
 const PREVIEW_RE = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:${SAFE_WORDS.filter((r) => r.means === "preview" || r.means === "print preview")
-    .flatMap((r) => Object.values(r.words).flat())
-    .map((w) => escapeRe(w).replace(/ /g, "\\s+"))
-    .join("|")}|\\p{L}*vorschau)(?![\\p{L}\\p{N}])(\\s+(?:of|for|de|del|du|des|d')\\s*(?:la\\s+|l')?\\p{L}+)?`,
+  `(?<![\\p{L}\\p{N}])((?:\\p{L}+[\\s-]+){0,2})(\\p{L}*?)(?:${PREVIEW_WORDS.join("|") || "(?!)"})((?:\\s+(?:of|for|de|del|du|des|d')\\s*(?:la\\s+|l')?\\p{L}+)?)(?![\\p{L}\\p{N}])`,
   "giu",
 );
+/** What a preview may show without issuing it: print and output, as nouns ("Print preview", "Druckvorschau"); not a verb ("Imprimir vista previa"), mail, fax or execute. */
+const PREVIEWED_RE = /^(?:print|printout|printing|output|\p{L}*(?:druck|ausgabe)|impression|sortie|édition|impresión|salida|emisión)$/iu;
 /**
- * The text without its previews, each with up to two act words right before it or one after "of", which
- * only say what it shows ("Print preview", "Header output preview", "Vista previa de impresión"). "Print
- * without preview" and "Preview and print" keep their act word.
+ * The text without its previews, the one rule of every surface: a print or output word that only says what a
+ * preview shows goes with it ("Print preview", "Header output preview", "Ausgabevorschau", "Vista previa de
+ * impresión"); any other word stays, to be weighed ("Email Preview", "Execute Print Preview", "Mailvorschau",
+ * "Preview of Email", "Print without preview", "Preview and print").
  */
-function withoutPreviews(t: string): string {
-  let out = "";
-  let from = 0;
-  PREVIEW_RE.lastIndex = 0;
-  for (let m = PREVIEW_RE.exec(t); m; m = PREVIEW_RE.exec(t)) {
-    const words = t.slice(from, m.index).split(" ").filter(Boolean);
-    for (let n = 0; n < 2 && words.length && actWord(words[words.length - 1]); n++) words.pop();
-    const of = m[1] ?? "";
-    out += `${words.join(" ")} ${actWord(of) ? "" : of} `;
-    from = m.index + m[0].length;
-  }
-  return out + t.slice(from);
+export function outsidePreview(text: string): string {
+  return text.replace(PREVIEW_RE, (_m: string, before: string, prefix: string, after: string) => {
+    const words = before.split(/[\s-]+/).filter(Boolean);
+    while (words.length && PREVIEWED_RE.test(words[words.length - 1] ?? "")) words.pop();
+    const own = prefix && !PREVIEWED_RE.test(prefix) ? prefix : "";
+    const of = PREVIEWED_RE.test(after.trim().split(/[\s']+/).pop() ?? "") ? "" : after;
+    return ` ${words.join(" ")} ${own} ${of} `;
+  });
 }
 
 // ---- screens that only display, and functions that act --------------------------------
@@ -958,16 +958,26 @@ export function documentKey(tcode: string | undefined, text: string | undefined)
  * Does a button's text name something it only shows, whatever noun follows:
  * "Display deletion log", "Show reversal document", "Löschprotokoll
  * anzeigen"? The display verb opens it (at the start; German at the end), and
- * no "and" joins a second verb ("Display and release"). There a commit word
- * is the name of what is shown. Trusted only in a covered language, and used
+ * nothing joins a second function (JOINED_RE: "Display and release", "Display
+ * order/delete", "Display, save"). There a commit word is the name of what is shown. Trusted only in a covered language, and used
  * only on a screen that only displays (the surfaces' isDisplayScreen).
  */
-const SHOW_FIRST_RE = /^(display|show|view|afficher|visualiser|visualizar|mostrar|ver)\s+\p{L}/iu;
-const SHOW_LAST_RE = /\s(anzeigen|ansehen)$/iu;
-const JOINED_RE = /(?<![\p{L}\p{N}])(and|und|et|y|e|&|\+|\/)(?![\p{L}\p{N}])/iu;
+export const SHOW_FIRST_RE = /^(?:display|show|view|afficher|visualiser|visualizar|mostrar|ver)\s+\p{L}/iu;
+export const SHOW_LAST_RE = /\s(?:anzeigen|ansehen)$/iu;
+/** A word or sign that joins a second function to the first ("and", "or", "then", "with", "&", "+", "/", ",", ";"), anywhere. */
+export const JOINED_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann|with|mit|avec|con)(?![\p{L}\p{N}])|[&+/,;]/iu;
+/** A key combination, whose "+" joins nothing: "Ctrl+F5", "Shift+F5", "Strg+Umsch+S". Not "Ctrl+Delete". */
+const KEY_COMBO_RE = /(?<![\p{L}\p{N}])(?:(?:ctrl|control|strg|shift|umschalt|umsch|maj|mayús|mayus|alt)\s*\+\s*)+(?:f(?:[1-9]|1\d|2[0-4])|enter|return|escape|esc|tab|space|[a-z0-9])(?![\p{L}\p{N}])/giu;
 export function showsOnly(language: string | undefined | null, text: string | undefined): boolean {
   if (!languageCovered(language)) return false;
-  const t = clean(text)
+  // Its keys are left out ("... Ctrl+F5", "(Shift+F5)  (behind \">>\")"): their "+" joins nothing.
+  const keyless = (s: string) => s.replace(KEY_COMBO_RE, " ").replace(/\(\s*\)/g, " ").replace(/\s+/g, " ").trim();
+  // SAP's "&" is a mnemonic or joins two functions ("Display order&post"): a join in any reading counts.
+  if (JOINED_RE.test(keyless(spaced(text)).replace(/&&/g, "").replace(/\([^()]*\)\s*$/, ""))) return false;
+  // A shortcut or a tooltip at the end ("(Shift+F5)") is left out, unless one names a commit ("Display log (Delete)",
+  // also before a Web GUI note: "Display log (Delete)  (behind \">>\")").
+  if ([...clean(text).matchAll(/\(([^()]*)\)/g)].some((m) => commitWord(m[1]))) return false;
+  const t = keyless(clean(text))
     .replace(/\([^()]*\)\s*$/, "")
     .replace(/\.\.\.|…/g, "")
     .trim();

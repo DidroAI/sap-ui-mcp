@@ -159,6 +159,12 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["Issue Output Preview", button("Issue Output Preview"), "commit", "button that is not known to be safe"],
   ["Issue Output (Preview)", button("Issue Output (Preview)"), "commit", "button that is not known to be safe"],
   ["Execute in Preview Mode", button("Execute in Preview Mode"), "commit", "button that is not known to be safe"],
+  // review P0 #2: only a print or output word goes with a preview
+  ["Email Preview", button("Email Preview"), "commit", "button that is not known to be safe"],
+  ["Trigger Preview", button("Trigger Preview"), "commit", "button that is not known to be safe"],
+  ["Execute Print Preview", button("Execute Print Preview"), "commit", "button that is not known to be safe"],
+  ["Mailvorschau", button("Mailvorschau"), "commit", "button that is not known to be safe"],
+  ["Preview of Email", button("Preview of Email"), "commit", "button that is not known to be safe"],
   // review round 2, F4: a question in a popover or an action sheet; a question that also says input will be lost
   ["OK of a question in a popover", button("OK", dialog("Question", "Assign order 4711 to supplier 100?", "sap.m.Popover")), "commit", "confirms a question"],
   ["emphasized OK of a question in a popover", button("OK", { buttonType: "Emphasized", ...dialog("Question", "Assign order 4711 to supplier 100?", "sap.m.Popover") }), "commit", "confirms a question"],

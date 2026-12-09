@@ -9,6 +9,8 @@ import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import type { Assessment } from "../src/core/types.js";
 import type { DiagScreen, DiagWindow } from "../src/diag/index.js";
+import { safeTexts } from "../src/core/safe-text.js";
+import { safeWord } from "../src/core/words.js";
 import { assess } from "../src/sapgui/assess.js";
 import type { Control } from "../src/sapgui/facts.js";
 import { assessDiag, resolveTarget } from "../src/sapgui-diag/index.js";
@@ -130,7 +132,26 @@ describe("a word for assigning or distributing work outweighs a safe word, on ev
       for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
   });
   test("a print preview still only shows", () => {
-    for (const [surface, r] of ratings("Print preview")) expect([surface, decide(off, press, r).run]).toEqual([surface, true]);
+    for (const text of ["Print preview", "Header output preview", "Druckvorschau", "Vista previa de impresión"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, true]);
+  });
+  test("a preview strips only its print or output words: any other act word stays (review P0 #2)", () => {
+    for (const text of ["Email Preview", "Trigger Preview", "Execute Print Preview", "Preview of Email", "Preview for Execution", "Mailvorschau", "Fax Preview"]) {
+      expect([text, safeWord("EN", text)]).toEqual([text, undefined]);
+      expect([text, typeof safeTexts("EN", text)]).toEqual([text, "string"]);
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+    }
+  });
+});
+
+describe("a safe word joined to a commit word is a write on every surface (review of the guard-words PR, #2)", () => {
+  test('"Refresh and Settle", "Display and Settle": refused under off on SAP GUI (COM), Web GUI and DIAG', () => {
+    for (const text of ["Refresh and Settle", "Display and Settle", "Refresh and Settle (F5)", "Refresh/Settle"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+  });
+  test("a safe word alone, or beside a part of the screen, still runs", () => {
+    for (const text of ["Refresh", "Refresh (F5)", "Display Details"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, true]);
   });
 });
 
