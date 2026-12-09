@@ -427,6 +427,15 @@ change the tools or the view format.
   the start), and `toEqual` compares values (key order, `Map`, `Date`,
   `NaN`), not their JSON; a key that holds `undefined` still counts as
   missing.
+- Fiori: `set` on a multi-select dropdown (`MultiComboBox`, a filter bar's
+  multi-select) picks its entries through the control; `"a, b"` picks each and
+  `""` clears them. The field then holds exactly those entries: one chosen
+  before (by a variant) is removed, and the answer names it. It typed the
+  value, which the control dropped, and said nothing. A value it has no
+  entry for fails with the entries. The guard reads such a control's
+  `selectionFinish` handler as a change handler.
+- `sap_look` with `query`: a text found only in the status bar (or the
+  `PAGE` or `WINDOW` line) is said to be there, not "no line matches".
 - SAP GUI: `select` (or `press`) on a tab strip with a tab in `value`
   (`{"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}`, its
   name or title) selects that tab and is judged as that tab: navigation,
