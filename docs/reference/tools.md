@@ -621,7 +621,8 @@ when it applies).
 5. An empty line, then the screen: `This is the whole screen.` and the
    whole compact view (it starts with `TRANSACTION ...` or the Fiori app's
    header), or on the same screen
-   `CHANGED n of m lines (same screen; every other line is unchanged):` followed
+   `CHANGED n of m lines (same screen; every other line is unchanged):` (Fiori,
+   another route of the same app: `same app, the page changed`) followed
    by `~`, `+`, `-` and `=` lines, or `NO CHANGE on the screen (n lines, exactly as in your last view).`. A
    diff that left out an E, W or A status bar line ends with
    `= sbar  status  <type>: <message>`.

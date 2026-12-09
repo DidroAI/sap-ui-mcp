@@ -1229,6 +1229,21 @@ export function ui5Look(opts: Ui5LookOptions): string {
   // The launchpad's state keys change on every filter edit and say nothing: left out, so the line stays the same.
   // Two of them can stand side by side (?sap-iapp-state--history=..&sap-iapp-state=..): each is taken out with the "&" after it.
   const hash = location.hash.replace(/(?<=[?&])sap-[ix]app-state(--history)?=[^&/]*&?/g, "").replace(/[?&]$/, "");
+  // The route as the PAGE line shows it (bench 2026-12-08: ~1.5k tokens a run of OData keys): the launchpad's own
+  // sap-* parameters go, an active entity's null DraftUUID and IsActiveEntity=true go, and a draft's guid keeps its
+  // last group (the part that tells two drafts apart; an address with "guid'…" still reads as a draft, risk.ts).
+  const route = ((): string => {
+    // The intent's parameters, before the inner route ("&/"): the launchpad's own sap-* ones left out.
+    const at = hash.indexOf("&/");
+    const [head, inner] = at < 0 ? [hash, ""] : [hash.slice(0, at), hash.slice(at)];
+    const q = head.indexOf("?");
+    const params = q < 0 ? [] : head.slice(q + 1).split("&").filter((p) => p && !/^sap-/.test(p));
+    return `${q < 0 ? head : head.slice(0, q)}${params.length ? `?${params.join("&")}` : ""}${inner}`
+      .replace(/,?DraftUUID=guid'0{8}-0{4}-0{4}-0{4}-0{12}'/gi, "")
+      .replace(/,?IsActiveEntity=true/gi, "")
+      .replace(/\(,/g, "(")
+      .replace(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?([0-9a-f]{12})/gi, "…$1");
+  })();
   // A draft: the server holds it, and it locks the document. Said on every view of the page (live 2026-11-23:
   // an Edit left a draft behind and nothing said it was there).
   let draft = "";
@@ -1309,7 +1324,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   } catch {
     home = false;
   }
-  const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${hash.slice(0, 120)} was asked for and has not opened` : hash.slice(0, 120);
+  const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
   return `PAGE ${title} (${where})\n${draft}${filters}${more}${lines.join("\n")}`;
 }
 
@@ -2004,7 +2019,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
   if (!c) return { status: "NOTFOUND", note: h };
   /** The control as the compact view names it: its short type and its shortest tail that finds it again (answers of a batch echo it). */
   const shortId = (x: C): string => ids.handle(x);
-  const what = `${name(c).replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${shortId(c)}`;
+  const what = `${name(c).split(".").pop()} #${shortId(c)}`;
   if (prop(c, "enabled") === false) return { status: "DISABLED", note: `${what} is disabled` };
 
   // ---- dropdown entry through the control's API

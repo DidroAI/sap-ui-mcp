@@ -15,7 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, listRefusal, mayDestroy, type Policy, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
@@ -1061,7 +1061,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return actAsJudged(d, action, judged);
     };
     const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
-    const done = `${youWrote(shortNote(note), action.id, wrote, named)}${setAsOkcode(action)}`;
+    const done = `${youWrote(trimNote(shortNote(note), wrote, d.info.surface === "fiori"), action.id, wrote, named)}${setAsOkcode(action)}`;
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
     const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote, named))}` : "";
@@ -1488,7 +1488,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         tell(j.info, acting, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id, j.assessment.named)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
+        lines.push(`${n}. ${youWrote(trimNote(shortNote(recorded.note), s.action.id, j.info.surface === "fiori"), acting.id, s.action.id, j.assessment.named)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
         codes.push(codeOf(asWritten(acting, s.action.id, j.assessment.named)));
         // The action closed the session's own window (the ABAP Debugger's Exit): its answer says what now; nothing to
         // read, not even the header (a read that still reached the closing window would forget the Exit).

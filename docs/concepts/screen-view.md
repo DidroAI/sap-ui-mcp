@@ -136,6 +136,15 @@ compact view leaves out.
 
 - A control whose rows changed for the most part (a list that was scrolled)
   is given whole.
+- Fiori: a step that changes the route but not the app (Go, a draft saved)
+  is answered with a diff too when most lines are shared. Its header says
+  `(same app, the page changed; ...)` and its `~ PAGE` line shows the new
+  page. The PAGE line's route leaves out the launchpad's `sap-*`
+  parameters and an active entity's null `DraftUUID`; a draft's guid keeps
+  its last group (`guid'…c67bb740e000'`).
+- Each action's `n. <note>` line leaves out a wait that ended in under 5 s
+  (`; idle (waitForUI5, 1012 ms)`). On Fiori it leaves out the type and id
+  of the control when the id is the one the agent wrote: `1. press`.
 - A field whose value differs from the last value the agent saw on the
   same page or screen, which the agent did not enter, ends with
   `(set by SAP)`: SAP's own defaulting or derivation, not the agent's

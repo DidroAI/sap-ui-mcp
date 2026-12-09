@@ -88,6 +88,8 @@ export interface DiffOptions {
    * grid's or tree's columns are given whole, never "as before" (the full view lists columns the compact leaves out).
    */
   wholeHeads?: boolean;
+  /** The view before was of another route of the same app (sameApp): the header says so, and its `~ PAGE` line shows where. */
+  route?: boolean;
 }
 
 /** What marks a field SAP changed by itself, not the agent. */
@@ -244,6 +246,27 @@ export function sameScreen(a: string, b: string): boolean {
   return frame(a) === frame(b);
 }
 
+/** The app intent of a Fiori view's PAGE line (`#Customer-manage` of `PAGE t (#Customer-manage&/C_X(...))`), or "". */
+const intentOf = (page: string): string => {
+  const at = page.indexOf(" (#");
+  return at < 0 ? "" : (/^#[^&?/,)\s]+/.exec(page.slice(at + 2))?.[0] ?? "");
+};
+
+/**
+ * Two Fiori views of one app whose route changed (a Go, a draft saved, an object page of its list): the same header
+ * and popups, and PAGE lines of the same app intent. Their diff is worth giving when most lines are shared (views.ts).
+ */
+export function sameApp(a: string, b: string): boolean {
+  if (!isFioriView(a) || !isFioriView(b)) return false;
+  const wa = windows(a);
+  const wb = windows(b);
+  const page = (l: string) => (l.startsWith("PAGE ") ? `PAGE ${intentOf(l)}` : l);
+  if (wa.length !== wb.length || (a.split("\n", 1)[0] ?? "") !== (b.split("\n", 1)[0] ?? "")) return false;
+  const pa = wa.find((l) => l.startsWith("PAGE "));
+  if (!pa || !intentOf(pa)) return false;
+  return wa.every((l, i) => page(l) === page(wb[i] as string));
+}
+
 interface Flip {
   /** Where the control's line is in the diff. */
   at: number;
@@ -372,7 +395,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
     }
   let lines = foldFlips(foldFlips(out, closed, "closed for input (read-only now), values as before"), opened, "open for input again (edit), values as before").filter((l) => l !== GONE);
   if (isFioriView(next)) lines = foldGone(lines);
-  return { text: [`CHANGED ${changed} of ${total} lines${gone ? ` (${gone} gone)` : ""}${on}${back} (${from}same screen; every other line is unchanged):`, ...lines].join("\n"), changed, gone, total };
+  return { text: [`CHANGED ${changed} of ${total} lines${gone ? ` (${gone} gone)` : ""}${on}${back} (${from}${o.route ? "same app, the page changed" : "same screen"}; every other line is unchanged):`, ...lines].join("\n"), changed, gone, total };
 }
 
 /** From this many lines on, the lines of a Fiori view that are gone share one line of the diff. */

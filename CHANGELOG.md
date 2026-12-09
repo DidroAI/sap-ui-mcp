@@ -90,6 +90,16 @@ change the tools or the view format.
   and the guard judges it as before. About 8% fewer view characters, ~10k
   tokens per run on the Fiori bench.
 
+- Fiori: a step that changes the route inside one app (Go, a draft saved)
+  is answered with a diff when most lines of both views are shared, where
+  before the whole view went out again. The diff's header says `same app,
+  the page changed`, and its `~ PAGE` line names the new page. The PAGE
+  line's route is shorter: no `sap-*` launchpad parameters, no null
+  `DraftUUID` or `IsActiveEntity=true`, a draft's guid cut to its last
+  group. An action's log line leaves out a wait that ended in under 5 s,
+  and on Fiori the control's type and id when they are the ones the agent
+  wrote (`1. press`); a type in a note is its class alone.
+
 - `SAP_WRITE=off`: a refusal only because nothing says the action is safe
   no longer says "do not look for another way". It says to use the
   control that only moves or reads (a tab, Back, Display), each judged on

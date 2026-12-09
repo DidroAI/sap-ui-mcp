@@ -308,6 +308,24 @@ export function shortNote(note: string): string {
   });
 }
 
+/** From this long on, the Fiori wait after a step is still said: a slow step. */
+export const SLOW_MS = 5000;
+
+/**
+ * An action's note as its log line gives it (bench 2026-12-08: 6.2k tokens a run, said on every step): a wait that
+ * ended well and soon ("; idle (waitForUI5, 1012 ms)") is left out, a slow or troubled one stays. On Fiori, the
+ * control's type and id go when the id is the one the agent wrote, or a tail of it: "press Button #btnGo" is "press".
+ */
+export function trimNote(note: string, wrote: unknown, fiori: boolean): string {
+  let out = note.replace(/; idle \((?:waitForUI5|busy state), (\d+) ms\)/g, (m, ms: string) => (Number(ms) < SLOW_MS ? "" : m));
+  if (!fiori || typeof wrote !== "string") return out;
+  const w = wrote.trim().replace(/^#/, "");
+  const echo = /^(\w+) [\w.]+ #(\S+?)(?=;|\s|$)/.exec(out);
+  const id = echo?.[2];
+  if (echo && id && w && (id === w || (w.endsWith(id) && /[-:.]/.test(w.charAt(w.length - id.length - 1))))) out = `${echo[1]}${out.slice(echo[0].length)}`;
+  return out;
+}
+
 /** The id of a line of a view: what stands before its first two spaces, without a cell's [col,row]. */
 const lineId = (l: string) => (l.split("  ", 1)[0] ?? "").replace(/\[\d+,\d+\]$/, "");
 
