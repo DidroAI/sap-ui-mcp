@@ -772,6 +772,29 @@ describe("--extension: an existing entry of ours is switched to the extension", 
     expect(codexSetEnv(`${head}env = {\n`, ext).kind).toBe("error");
   });
 
+  test("TOML: TOML-only escapes and a brace in a value or a comment (handoff from the CLI lane)", () => {
+    const head = '[mcp_servers.sap-ui-automation]\ncommand = "npx"\n';
+    // \e, \xHH, \UXXXXXXXX are TOML's, not JSON's: read, never a SyntaxError.
+    expect(codexSetEnv(`${head}env = { A = "a\\eb\\x41\\U0001F600" }\n`, ext)).toEqual({ kind: "set", text: `${head}env = { A = "a\\eb\\x41\\U0001F600", SAP_BROWSER = "extension" }\n` });
+    expect(codexSetEnv(`${head}env = { SAP_BROWSER = "ext\\x65nsion" }\n`, ext)).toEqual({ kind: "same" });
+    expect(codexSetEnv(`${head}\n[mcp_servers.sap-ui-automation.env]\nSAP_BROWSER = "\\x63dp"\n`, ext)).toEqual({ kind: "conflict", key: "SAP_BROWSER", value: "cdp" });
+    // An escape TOML does not have: the entry is not read, an error for the user, not a throw.
+    expect(codexSetEnv(`${head}env = { A = "\\q" }\n`, ext).kind).toBe("error");
+    expect(codexSetEnv(`${head}env = { A = "\\uD800" }\n`, ext).kind).toBe("error");
+    // A "}" in a value or in the comment is no end of the table.
+    expect(codexSetEnv(`${head}env = { A = "1" } # {x}\n`, ext)).toEqual({ kind: "set", text: `${head}env = { A = "1", SAP_BROWSER = "extension" } # {x}\n` });
+    expect(codexSetEnv(`${head}env = { A = "x}" }\n`, ext)).toEqual({ kind: "set", text: `${head}env = { A = "x}", SAP_BROWSER = "extension" }\n` });
+    expect(codexSetEnv(`${head}env = { A = 'y}' } # }\n`, ext)).toEqual({ kind: "set", text: `${head}env = { A = 'y}', SAP_BROWSER = "extension" } # }\n` });
+    // Still refused: a nested table, text after the closing brace, no closing brace.
+    for (const l of ["env = { A = { B = 1 } }", "env = { A = \"1\" } x", "env = { A = \"1\""]) expect([l, codexSetEnv(`${head}${l}\n`, ext).kind]).toEqual([l, "error"]);
+  });
+
+  test("--agent= with no ids is an error, as --agent with none", () => {
+    expect(parseSetupArgs(["--agent="])).toHaveProperty("error");
+    expect(parseSetupArgs(["--agent= "])).toHaveProperty("error");
+    expect(parseSetupArgs(["--agent=codex"])).toMatchObject({ named: ["codex"] });
+  });
+
   test("TOML through setup: switched; another server's env untouched", () => {
     mk(".codex");
     const file = join(home, ".codex", "config.toml");
