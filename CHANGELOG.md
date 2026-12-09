@@ -404,6 +404,12 @@ change the tools or the view format.
 
 ### Fixed
 
+- SAP GUI on the DIAG method: the ABAP Debugger (new and classic) is
+  read-only, with writes on or off, as in Web GUI: the agent reads it and
+  the user steps it. A display screen counts as one only when its function
+  keys were read whole, nothing was damaged and no menu entries are unread.
+  A grid toolbar button found for a safe code is refused when its own words
+  write ("Refresh and Close Period", "Details and Print").
 - SAP GUI: `select` (or `press`) on a tab strip with a tab in `value`
   (`{"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}`, its
   name or title) selects that tab and is judged as that tab: navigation,

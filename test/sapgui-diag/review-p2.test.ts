@@ -5,12 +5,13 @@ import { describe, expect, test } from "bun:test";
 import type { DiagControl, DiagTable } from "../../src/diag/index.js";
 import { cell, fakeDriver, screen, sent, win } from "./fake-driver.js";
 
+// Coverage only: the review's "tree shownNodes ignores local expand state" was stale (DiagDriver.judging already applies it).
 describe("a tree node in a folder the keyboard opened", () => {
   const node = (key: string, parent: string, depth: number, folder: boolean) => ({ key, parent, depth, text: key, items: {}, folder, expanded: false, hidden: false, disabled: false });
   const tree: DiagControl = { id: 7, kind: "tree", type: "SAP.TableTreeControl.1", container: "NAV", area: { row: 2, col: 2, width: 40, height: 10 }, tree: { headers: [], nodes: [node("F1", "", 0, true), node("C1", "F1", 1, false)] } };
   test("resolves by its key before SAP sends a new screen", async () => {
     const f = fakeDriver(screen([win({ controls: [tree] })]));
-    await expect(f.d.assess({ do: "select", id: "{C1}" })).rejects.toThrow();
+    await expect(f.d.assess({ do: "select", id: "{C1}" })).rejects.toThrow('No control "{C1}" on this screen');
     // What the driver keeps after it expanded F1 with the keyboard (DiagDriver.local).
     (f.d as unknown as { local: Map<number, { count: number; nodes: Map<string, boolean> }> }).local.set(7, { count: 2, nodes: new Map([["F1", true]]) });
     expect((await f.d.assess({ do: "select", id: "{C1}" })).risk).toBe("navigate");
