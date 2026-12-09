@@ -850,7 +850,11 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.debugger.onDetach.addListener(async (source, reason) => {
   const tabId = source.tabId;
-  if (!attached.delete(tabId)) return;
+  if (!attached.delete(tabId)) {
+    // Cancel on the bar while the extension only watches a held tab (guardTab): sharing pauses all the same.
+    if (reason === "canceled_by_user" && guards.has(tabId)) await chrome.storage.local.set({ paused: true });
+    return;
+  }
   forgetTabState(tabId);
   persistAttached();
   send({ type: "detached", tabId, reason });
@@ -1178,8 +1182,8 @@ async function sendSettings() {
   send({ type: "settings", recordingDisabled: cfg.recordingDisabled });
 }
 
-async function teardown(sock, state, refused) {
-  if (ws !== sock) return;
+// The server's socket is gone (closed, or dropped for a reconnect): nothing waits on it any more.
+async function dropConnection() {
   ws = null;
   chan = null;
   serverRequests = [];
@@ -1191,6 +1195,11 @@ async function teardown(sock, state, refused) {
   known = new Map();
   // The relay's CDP client went with the socket: release every tab.
   await detachAll();
+}
+
+async function teardown(sock, state, refused) {
+  if (ws !== sock) return;
+  await dropConnection();
   setStatus(state, state === "tampered" ? status.port : null);
   failures = 0;
   scheduleRetry(refused);
@@ -1227,11 +1236,8 @@ function ensureConnected({ force = false } = {}) {
 async function reconnect() {
   if (ws) {
     const s = ws;
-    ws = null;
-    chan = null;
-    clearInterval(pingTimer);
-    known = new Map();
-    await detachAll();
+    // ws is null before the close: the socket's close event is not taken for a lost server (teardown).
+    await dropConnection();
     try {
       s.close(1000, "reconnect");
     } catch {}
@@ -1264,6 +1270,12 @@ function systemPattern(u) {
   } catch {
     return null;
   }
+}
+
+// Gives Chrome's grant of a system's site back, unless another system is on it or the organization allows it.
+async function releaseSite(pattern, systems) {
+  if (!pattern || systems.some((x) => systemPattern(x.url) === pattern) || scope.managed.includes(pattern)) return;
+  await chrome.permissions.remove({ origins: [pattern] }).catch(() => {});
 }
 
 function kindOf(u) {
@@ -1496,14 +1508,22 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
   persistPrivate();
   // Detaches the server first (tabRemoved "logon"): the extension's own attachment follows.
   if (!attachedOwn) await scheduleRecompute();
+  // Paused (Cancel on Chrome's debugging bar): the extension does not attach again until the user shares
+  // again; the tab stays held back meanwhile.
+  const paused = async () => (await getConfig()).paused;
+  // A service worker of the origin never sees what the user sends from here: set on every new attachment.
+  const bypass = async () => {
+    await chrome.debugger.sendCommand({ tabId }, "Network.enable").catch(() => {});
+    await chrome.debugger.sendCommand({ tabId }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
+  };
+  const attach = async () => {
+    if (await chrome.debugger.attach({ tabId }, "1.3").then(() => true, () => false)) await bypass();
+  };
   try {
     if (!attachedOwn) {
       if (attached.has(tabId)) await detachTab(tabId);
-      await chrome.debugger.attach({ tabId }, "1.3").catch(() => {});
-    }
-    // A service worker of the origin never sees what the user sends from here.
-    await chrome.debugger.sendCommand({ tabId }, "Network.enable").catch(() => {});
-    await chrome.debugger.sendCommand({ tabId }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
+      if (!(await paused())) await attach();
+    } else await bypass();
     if (fresh) {
       // The page was shared: a script the server left in it would outlive the detach. A fresh load has none.
       const url = await tabUrl(tabId, await chrome.tabs.get(tabId).catch(() => null));
@@ -1513,7 +1533,9 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
       await sleep(1500);
       if (!(await chrome.tabs.get(tabId).catch(() => null))) return; // closed
       if (logonTabs.has(tabId)) continue; // a logon runs in it
-      await chrome.debugger.attach({ tabId }, "1.3").catch(() => {}); // after a worker restart, or a detach
+      // After a worker restart, or a detach. Paused: no new attachment, but a session the guard still holds
+      // is probed and released (a tab it is not attached to probes as unreadable).
+      if (!(await paused())) await attach();
       const st = await probe(tabId);
       if (st.unreadable || st.kind === "loading" || PASSWORD_KINDS.includes(st.kind)) continue;
       break;
@@ -1566,13 +1588,18 @@ async function replaceForUser(tabId) {
   if (!tab) return;
   privateTabs.add(tab.id);
   persistPrivate();
+  let opened = false;
   try {
     await chrome.debugger.attach({ tabId: tab.id }, "1.3");
     await chrome.debugger.sendCommand({ tabId: tab.id }, "Network.enable").catch(() => {});
     await chrome.debugger.sendCommand({ tabId: tab.id }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
     await chrome.debugger.sendCommand({ tabId: tab.id }, "Page.navigate", { url });
+    opened = true;
   } catch {}
-  guardTab(tab.id, { attachedOwn: true });
+  // The debugger could not open it: Chrome does, and the guard attaches as soon as it can. The user is
+  // never left on an empty tab.
+  if (!opened) await chrome.tabs.update(tab.id, { url }).catch(() => {});
+  guardTab(tab.id, { attachedOwn: opened });
   await chrome.tabs.remove(tabId).catch(() => {});
 }
 
@@ -2207,7 +2234,10 @@ async function handlePanel(msg) {
         await forgetPassword(old);
         sys.passwordIn = null;
       }
-      await putSystems(old ? list.map((x) => (x.id === old.id ? sys : x)) : [...list, sys]);
+      const saved = old ? list.map((x) => (x.id === old.id ? sys : x)) : [...list, sys];
+      await putSystems(saved);
+      // Moved to another host: the old one is no longer shared.
+      if (old) await releaseSite(systemPattern(old.url), saved);
       scheduleRecompute();
       return { ok: true, id: sys.id, passwordIn: sys.passwordIn };
     }
@@ -2218,9 +2248,7 @@ async function handlePanel(msg) {
       await forgetPassword(sys);
       const rest = list.filter((x) => x.id !== sys.id);
       await putSystems(rest);
-      const pattern = systemPattern(sys.url);
-      // The site stays allowed while another system is on it, or while the organization allows it.
-      if (!rest.some((x) => systemPattern(x.url) === pattern) && !scope.managed.includes(pattern)) await chrome.permissions.remove({ origins: [pattern] }).catch(() => {});
+      await releaseSite(systemPattern(sys.url), rest);
       scheduleRecompute();
       return { ok: true };
     }

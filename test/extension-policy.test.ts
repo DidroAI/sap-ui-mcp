@@ -100,6 +100,20 @@ describe("scope", () => {
     expect(m("not a pattern", "https://h/")).toBe(false);
   });
 
+  test("IPv6 literal hosts: the same address only, in any spelling; never a broader match", () => {
+    const m = (pattern: string, url: string) => p.patternMatches(pattern, new URL(url));
+    expect(m("http://[::1]/*", "http://[::1]:8000/sap/bc/gui")).toBe(true);
+    expect(m("http://[0:0::1]/*", "http://[::1]/")).toBe(true);
+    expect(m("https://[2001:db8::1]:8443/*", "https://[2001:DB8::1]:8443/x")).toBe(true);
+    expect(m("http://[::1]/*", "http://[::2]/")).toBe(false);
+    expect(m("http://[::1]/*", "http://localhost/")).toBe(false);
+    expect(m("https://[2001:db8::1]:8443/*", "https://[2001:db8::1]/")).toBe(false);
+    expect(m("http://[::1/*", "http://[::1]/")).toBe(false);
+    expect(m("http://[not-an-ip]/*", "http://[::1]/")).toBe(false);
+    // a bracketed name is not the bare name
+    expect(m("http://[sap.example.com]/*", "http://sap.example.com/")).toBe(false);
+  });
+
   test("bare wildcards", () => {
     for (const w of ["<all_urls>", "https://*/*", "http://*/*", "*://*/*", "https://*:8080/*"]) expect(p.isBareWildcard(w)).toBe(true);
     expect(p.isBareWildcard("https://*.example.com/*")).toBe(false);
