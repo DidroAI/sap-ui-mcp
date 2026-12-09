@@ -3,7 +3,8 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type NormalizedAction, normalizeAction } from "../src/core/action.js";
-import type { Action, Assessment, Driver, SessionInfo, Surface } from "../src/core/types.js";
+import { decide } from "../src/core/guard.js";
+import { ActionError, type Action, type Assessment, type Driver, type SessionInfo, type Surface } from "../src/core/types.js";
 import { parseTest } from "../src/record/format.js";
 import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, policyOf, Refused } from "../src/sdk/index.js";
 import { withPollMs } from "../src/sdk/session.js";
@@ -26,7 +27,7 @@ describe("connect", () => {
 });
 
 describe("the process environment is a ceiling for connect's options (2026-12-05)", () => {
-  const GUARD = ["SAP_WRITE", "SAP_ALLOW_SYSTEMS", "SAP_ALLOW_TCODES", "SAP_BLOCK_TCODES"];
+  const GUARD = ["SAP_WRITE", "SAP_ALLOW_LOGOFF", "SAP_ALLOW_SYSTEMS", "SAP_ALLOW_TCODES", "SAP_BLOCK_TCODES"];
   function withEnv<T>(vars: Record<string, string>, f: () => T): T {
     const saved = Object.fromEntries(GUARD.map((k) => [k, process.env[k]]));
     for (const k of GUARD) delete process.env[k];
@@ -62,6 +63,26 @@ describe("the process environment is a ceiling for connect's options (2026-12-05
         await sap.close();
       }
     }));
+
+  test("SAP_ALLOW_LOGOFF=off: allowLogoff, or an env saying on, still refuses /nex", () =>
+    withEnv({ SAP_ALLOW_LOGOFF: "off" }, () => {
+      const nex = normalizeAction({ do: "okcode", value: "/nex" });
+      for (const o of [{ allowLogoff: true }, { env: { SAP_ALLOW_LOGOFF: "on" } }, { allowLogoff: true, env: { SAP_ALLOW_LOGOFF: "on" } }]) {
+        bunExpect(policyOf(o).allowLogoff).toBe(false);
+        bunExpect(decide(policyOf(o), nex, { risk: "navigate", reason: "/nex ends the logon", closes: true }).run).toBe(false);
+      }
+    }));
+
+  test("SAP_ALLOW_LOGOFF unset is a default, on lets options decide", () => {
+    withEnv({}, () => {
+      bunExpect(policyOf({}).allowLogoff).toBe(false);
+      bunExpect(policyOf({ allowLogoff: true }).allowLogoff).toBe(true);
+    });
+    withEnv({ SAP_ALLOW_LOGOFF: "on" }, () => {
+      bunExpect(policyOf({}).allowLogoff).toBe(true);
+      bunExpect(policyOf({ allowLogoff: false }).allowLogoff).toBe(false);
+    });
+  });
 
   test("SAP_WRITE=confirm (removed, means off) is a ceiling too", () => withEnv({ SAP_WRITE: "confirm" }, () => bunExpect(policyOf({ write: "on" }).write).toBe("off")));
 
@@ -115,6 +136,35 @@ describe("acting and asserting", () => {
     bunExpect(sap.code()).toEqual(['await sap.okcode("/nZA03");', 'await sap.set("ctxtZORD-VBELN", "5000");', "await sap.key(0);"]);
     bunExpect(sap.history.every((h) => h.ms >= 0)).toBe(true);
     await sap.close();
+  });
+  test("a regex with /g or /y gives the same answer on every reading (review P2)", async () => {
+    const sap = await connect({ surfaces: [new FakeSap()], ...quick });
+    await sap.okcode("/nZA03");
+    await sap.set("ctxtZORD-VBELN", "5000");
+    await sap.key(0);
+    const g = /Display Order/g;
+    for (let i = 0; i < 3; i++) await expect(sap).toHaveTitle(g);
+    for (let i = 0; i < 3; i++) await expect(sap.field("ZORD-KUNNR")).toHaveValue(/2200/y);
+    const re = /a/g;
+    for (let i = 0; i < 3; i++) expect("a").toMatch(re);
+    bunExpect(re.lastIndex).toBe(0);
+    expect("1122").not.toMatch(/22/y);
+    for (let i = 0; i < 3; i++) await expect(sap.field("ZORD-KUNNR")).not.toHaveValue(/200/y);
+    await sap.close();
+  });
+  test("toEqual compares values, not their JSON (review P2)", () => {
+    expect({ a: 1, b: 2 }).toEqual({ b: 2, a: 1 });
+    bunExpect(() => expect(new Map([["k", 1]])).toEqual(new Map([["k", 2]]))).toThrow(ExpectError);
+    bunExpect(() => expect([Number.NaN]).toEqual([null])).toThrow(ExpectError);
+    expect([Number.NaN]).toEqual([Number.NaN]);
+    bunExpect(() => expect({ when: new Date(0) }).toEqual({ when: new Date(1) })).toThrow(ExpectError);
+  });
+  test("toEqual reads a key that holds undefined as missing, as Jest does (review)", () => {
+    expect({ a: 1, b: undefined }).toEqual({ a: 1 });
+    expect({ found: true, label: undefined }).toEqual({ found: true });
+    expect([{ a: 1, b: { c: undefined } }]).toEqual([{ a: 1, b: {} }]);
+    bunExpect(() => expect({ a: 1, b: undefined }).toEqual({ a: 1, b: null })).toThrow(ExpectError);
+    bunExpect(() => expect({ a: 1 }).not.toEqual({ a: 1, b: undefined })).toThrow(ExpectError);
   });
   test("a failing assertion says what is there, after waiting", async () => {
     const sap = await connect({ surfaces: [new FakeSap()], timeout: 250 });
@@ -218,6 +268,44 @@ describe("grids", () => {
     bunExpect(g.titles).toEqual(["Sales Doc.", "Net value"]);
     bunExpect(g.total).toBe(52);
     bunExpect(g.rows[1]?.cells).toEqual(["4701", "200.00"]);
+  });
+
+  /** A session whose look of one control throws `error`. */
+  async function lookThrows(error: Error) {
+    const fake = new FakeSap();
+    const open = fake.open.bind(fake);
+    fake.open = async () => {
+      const d = await open();
+      const out: Driver = Object.create(d);
+      out.look = async (o) => {
+        if (o.id) throw error;
+        return d.look(o);
+      };
+      return out;
+    };
+    return connect({ surfaces: [fake], ...quick });
+  }
+
+  test("a grid not on the screen is not visible; a look that fails otherwise is no answer (review P1 #5)", async () => {
+    const gone = await lookThrows(new ActionError('No control "cntlGRID1" on this screen. Use an id from sap_look (the screen may have changed).'));
+    await expect(gone.grid("cntlGRID1")).not.toBeVisible();
+    bunExpect((await gone.grid("cntlGRID1").state()).found).toBe(false);
+    await gone.close();
+    const broken = await lookThrows(new Error("The SAP GUI session was closed."));
+    await bunExpect(expect(broken.grid("cntlGRID1")).not.toBeVisible()).rejects.toThrow("reading it failed: The SAP GUI session was closed.");
+    await bunExpect(broken.grid("cntlGRID1").state()).rejects.toThrow("session was closed");
+    await broken.close();
+    // An isolated workflow rebuilds host errors as plain Errors with the name copied (runner/workflow-worker.ts).
+    const rebuilt = await lookThrows(Object.assign(new Error('No control "cntlGRID1" on this screen.'), { name: "ActionError" }));
+    await expect(rebuilt.grid("cntlGRID1")).not.toBeVisible();
+    bunExpect((await rebuilt.grid("cntlGRID1").state()).found).toBe(false);
+    await rebuilt.close();
+    const drift = Object.assign(new Error("Drift in step 1"), { name: "Drift" });
+    const drifted = await lookThrows(drift);
+    const t0 = Date.now();
+    await bunExpect(expect(drifted.grid("cntlGRID1")).toBeVisible({ timeout: 5000 })).rejects.toBe(drift);
+    bunExpect(Date.now() - t0).toBeLessThan(1000);
+    await drifted.close();
   });
 });
 

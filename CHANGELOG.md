@@ -410,6 +410,23 @@ change the tools or the view format.
   keys were read whole, nothing was damaged and no menu entries are unread.
   A grid toolbar button found for a safe code is refused when its own words
   write ("Refresh and Close Period", "Details and Print").
+- Fiori: `open` of `#Shell-startWDA?sap-ui2-wd-app-id=...` checks the Web
+  Dynpro application it starts against `SAP_BLOCK_TCODES` and
+  `SAP_ALLOW_TCODES` before the launchpad opens it, as `Shell-startGUI`
+  checks its transaction. Only the leading application name counts
+  (`/ZTEST/ORDER/`, `/ZTEST/ORDER;x` and `ZTEST/ORDER` are `/ZTEST/ORDER`).
+  An address that does not decode, or names no Web Dynpro application, is
+  refused while a list is set.
+- SDK: under `SAP_ALLOW_LOGOFF=off` in the process environment,
+  `connect({ allowLogoff: true })` or an `env` saying on no longer lets a
+  script log off. Unset, it stays a default the options may change.
+- SDK: `sap.grid(id)` is "not visible" only when the grid is not on the
+  screen; a look that fails otherwise (`Drift`, a closed session) throws, so
+  `.not.toBeVisible()` no longer passes on it. A regex with `/g` or `/y` in
+  `expect` gives the same answer on every reading (`/y` stays anchored at
+  the start), and `toEqual` compares values (key order, `Map`, `Date`,
+  `NaN`), not their JSON; a key that holds `undefined` still counts as
+  missing.
 - SAP GUI: `select` (or `press`) on a tab strip with a tab in `value`
   (`{"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}`, its
   name or title) selects that tab and is judged as that tab: navigation,

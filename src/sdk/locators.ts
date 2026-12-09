@@ -263,9 +263,16 @@ export class GridLocator {
     return `grid ${this.id}`;
   }
 
-  /** The rows on screen, or rows `from`..`to` (counted from 0; the control is scrolled there). */
+  /**
+   * The rows on screen, or rows `from`..`to` (counted from 0; the control is scrolled there). A grid not on the
+   * screen is `found: false`; any other failure (Drift, a closed session) throws: it says nothing about the grid.
+   */
   async state(range?: { from: number; to: number }): Promise<GridState> {
-    const text = await this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: Error) => e.message);
+    const text = await this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: unknown) => {
+      // By name: an isolated workflow gets host errors back as plain Errors that keep only name and message.
+      if ((e as Error)?.name === "ActionError" && /^No control /.test((e as Error).message)) return (e as Error).message;
+      throw e;
+    });
     return parseGrid(text, this.id);
   }
 
