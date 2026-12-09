@@ -149,8 +149,8 @@ function systemWithin(limit: string[], e: string): boolean {
 
 /**
  * Options may narrow the process environment's guard settings, never widen them: SAP_WRITE=off holds
- * whatever `write` or `env` a script or test passes, SAP_BLOCK_TCODES is always blocked, and an allow
- * list may only be a part of the environment's. A test that sets write "on" under SAP_WRITE=off still
+ * whatever `write` or `env` a script or test passes, so does SAP_ALLOW_LOGOFF=off when set (unset, it is
+ * only a default), SAP_BLOCK_TCODES is always blocked, and an allow list may only be a part of the environment's. A test that sets write "on" under SAP_WRITE=off still
  * has its writes refused.
  */
 function withinProcessEnv(p: Policy): Policy {
@@ -170,6 +170,7 @@ function withinProcessEnv(p: Policy): Policy {
   return {
     ...p,
     write: ceiling.write === "off" ? "off" : p.write,
+    allowLogoff: !!p.allowLogoff && (!process.env.SAP_ALLOW_LOGOFF?.trim() || !!ceiling.allowLogoff),
     allowSystems,
     allowTcodes,
     blockTcodes: [...new Set([...ceiling.blockTcodes, ...p.blockTcodes])],

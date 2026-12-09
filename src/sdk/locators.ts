@@ -3,7 +3,7 @@
  * it is used. A locator holds no state of the screen, so it stays valid
  * across actions, and `expect` can poll it until a condition holds.
  */
-import type { Action } from "../core/types.js";
+import { type Action, ActionError } from "../core/types.js";
 import { type Control, isWindowId, locate, type ParsedScreen } from "../record/screen.js";
 import type { Sap } from "./session.js";
 
@@ -263,9 +263,15 @@ export class GridLocator {
     return `grid ${this.id}`;
   }
 
-  /** The rows on screen, or rows `from`..`to` (counted from 0; the control is scrolled there). */
+  /**
+   * The rows on screen, or rows `from`..`to` (counted from 0; the control is scrolled there). A grid not on the
+   * screen is `found: false`; any other failure (Drift, a closed session) throws: it says nothing about the grid.
+   */
   async state(range?: { from: number; to: number }): Promise<GridState> {
-    const text = await this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: Error) => e.message);
+    const text = await this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: unknown) => {
+      if (e instanceof ActionError && /^No control /.test(e.message)) return e.message;
+      throw e;
+    });
     return parseGrid(text, this.id);
   }
 
