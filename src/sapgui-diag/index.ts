@@ -33,7 +33,7 @@ import { distance } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
-import { actWord, alvTotals, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
@@ -94,6 +94,9 @@ class NotInput extends ActionError {
     this.caret = caret ?? (m ? [Number(m[1]), Number(m[2])] : undefined);
   }
 }
+
+/** The input host's POPUP: SAP GUI has a window over the session's that the traffic did not describe. */
+class PopupOpen extends ActionError {}
 
 /** An action that would land on another screen than the one the guard judged it on. */
 const SCREEN_CHANGED =
@@ -308,7 +311,8 @@ function displayOnly(s: DiagScreen): boolean {
   const main = s.windows[0];
   if (!main || !displayScreen(s.session.language, main.title, s.session.tcode)) return false;
   const keys = [...main.toolbar, ...main.keys];
-  // The keys must have been read: without them, a missing Save proves nothing.
+  // The keys must have been read whole and nothing lost since (F8's rule in assessKey): else a missing Save proves nothing.
+  if (!main.keysRead || s.damaged || s.unread?.some((u) => u.startsWith("menu entries"))) return false;
   return keys.length > 0 && !keys.some((k) => SAVE_VKEYS.has(k.vkey) && k.enabled);
 }
 
@@ -325,7 +329,20 @@ function actedOn(s: DiagScreen, action: Action, found: Target | undefined): Targ
   return { kind: "element", element: e, window: n.window, row: e.row, col: e.col, what: `dropdown ${e.name || `@${e.row},${e.col}`}` };
 }
 
+/**
+ * The ABAP Debugger (the new one, RSTPDAMAIN, or the classic one, SAPMSSY3, in the debugged session's window): read,
+ * never driven, with writes on or off, as in Web GUI. Enter, F8, a value typed into a variable or the Script tab change
+ * what the stopped step saves, and this method has no allow list for them (sapgui/debugger.ts is scripting's).
+ */
+export const DIAG_IN_DEBUGGER =
+  "This is the ABAP Debugger: on the DIAG method the agent only reads it (sap_look); the user steps it in SAP GUI. Tell them what you see; they continue (F8) or exit it.";
+
+function inDebugger(s: DiagScreen): boolean {
+  return isDebuggerScreen(s.windows[0]?.program, s.windows[0]?.title) || s.windows.some((w) => isDebuggerScreen(w.program));
+}
+
 export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: DiagContext = {}): Assessment {
+  if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
   const a = judgeDiag(s, action, found, ctx);
   // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
   const w = active(s);
@@ -1371,6 +1388,7 @@ export class DiagDriver implements Driver {
 
   async assess(given: Action): Promise<Assessment> {
     const s = this.judging(this.screen());
+    if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
     this.judged = { action: JSON.stringify(given), step: this.conn.steps.get(this.mode) ?? 0 };
     const action = tableCell(s, given);
     const target = resolveTarget(s, action);
@@ -1495,7 +1513,7 @@ export class DiagDriver implements Driver {
   /** Sends one input to the host. */
   private async send(session: number | undefined, main: boolean, step: Step): Promise<{ caret?: boolean } | undefined> {
     return await this.host.request<{ caret?: boolean } | undefined>("act", { session, main, action: step }, READ_TIMEOUT_MS).catch((e) => {
-      throw e instanceof HostError ? (e.code === "NOT_INPUT" ? new NotInput(e.message) : new ActionError(e.message)) : e;
+      throw e instanceof HostError ? (e.code === "NOT_INPUT" ? new NotInput(e.message) : e.code === "POPUP" ? new PopupOpen(e.message) : new ActionError(e.message)) : e;
     });
   }
 
@@ -1528,7 +1546,7 @@ export class DiagDriver implements Driver {
       if (i === plan.steps.length - 1) last = traffic.mark();
       const r = await this.send(session, main, step).catch(async (e: unknown) => {
         // SAP GUI shows a popup the traffic did not describe (a message SAP GUI draws itself, such as a termination): say what to do.
-        if (main && e instanceof ActionError && /a popup is open/.test(e.message))
+        if (main && e instanceof PopupOpen)
           throw new ActionError(`${e.message}. SAP GUI shows a popup this reader did not get from the traffic (a message SAP GUI draws itself): see it with sap_screenshot, and close it with Enter ({"do":"key","key":0}) or Cancel (key 12).`);
         // The text cursor came to another row of the same table: aimed again once by that many rows (nothing was typed yet).
         const first = e instanceof NotInput ? e : undefined;
@@ -1732,6 +1750,7 @@ export class DiagDriver implements Driver {
     let s = this.screen();
     const action = tableCell(s, given);
     if (isLogonScreen(s.windows[0]?.program, s.windows[0]?.dynpro)) throw new ActionError(LOGON_REFUSAL);
+    if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
     await this.idle();
     // SAP ended a step (or SAP GUI was used) after the action was chosen: it would land on a screen it was not judged on.
     if (judged !== undefined) {
@@ -1823,7 +1842,7 @@ export class DiagDriver implements Driver {
     // A table cell by the table's own row number: a row that is not on show is scrolled to first.
     const cell = /^(.+)\[(\d+)\]$/.exec(String(action.id ?? ""));
     if (cell && !resolveTarget(s, action)) {
-      const table = active(s).tables.find((t) => t.columns.some((c) => c.name === cell[1]));
+      const table = active(s).tables.find((t) => t.columns.some((c) => c.name.toUpperCase() === cell[1]?.toUpperCase()));
       if (table && !table.rows.some((r) => r.index === Number(cell[2])) && (table.totalRows === undefined || Number(cell[2]) < table.totalRows)) {
         const said = await this.scrollTo(table.name, Number(cell[2]), o);
         s = this.screen();
@@ -1862,7 +1881,11 @@ export class DiagDriver implements Driver {
           const pressed = clean(p.pressed[0] || p.pressed[1]);
           // One that also writes ("Save and log off") is refused whatever the word was rated (ending throws).
           if (logsOff) ending(`the button "${clean(p.pressed.find((t) => endsLogon(t)))}" found for "${String(action.button ?? "")}"`, besidesLogoff(...p.pressed));
-          if ((commitWord(...p.pressed) && rated.risk !== "commit") || (logsOff && !rated.closes))
+          // Its words as a button's words are read: a commit word, a safe word outweighed ("Refresh and Close Period"), or
+          // a word that acts ("Details and Print") not outweighed by a safe one ("Print Preview").
+          const own = safeTexts(s.session.language, ...p.pressed);
+          const writes = !!commitWord(...p.pressed) || typeof own === "string" || (own !== true && !!actWord(...p.pressed));
+          if ((writes && rated.risk !== "commit") || (logsOff && !rated.closes))
             throw new ActionError(`The button found for "${String(action.button ?? "")}" is "${pressed}", which ${logsOff ? "ends the logon" : "may write to SAP"}: nothing was pressed. Name it by its own text so that it is judged as what it is.`);
         }
         plan = p;
@@ -1999,7 +2022,7 @@ export class DiagDriver implements Driver {
   /** A dropdown's entry chosen without a function code stays in SAP GUI until the next Enter: kept like a typed value, by its key. */
   private keepChosen(s: DiagScreen, action: Action, plan: Plan): void {
     if (plan.answer === "yes" || !plan.steps.length) return;
-    const key = plan.note.startsWith("chose the blank entry") ? "" : (/^chose ([^ "]+) "/.exec(plan.note)?.[1] ?? /^chose "([^"]*)"/.exec(plan.note)?.[1]);
+    const key = plan.chosen;
     let t: Target | undefined;
     try {
       t = resolveTarget(s, { do: "focus", id: String(action.id ?? "") });
@@ -2146,9 +2169,11 @@ const stderrLog = (m: string): void => {
 const SYNC_MS = 20_000;
 
 /** Resolves with p, or after ms. */
-function within(p: Promise<unknown>, ms: number): Promise<void> {
+export function within(p: Promise<unknown>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([p, new Promise((r) => (timer = setTimeout(r, ms)))]).then(() => clearTimeout(timer));
+  return Promise.race([p, new Promise((r) => (timer = setTimeout(r, ms)))])
+    .then(() => undefined)
+    .finally(() => clearTimeout(timer));
 }
 
 const MB = (n: number) => `${Math.round(n / (1 << 20))} MB`;

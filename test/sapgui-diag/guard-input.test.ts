@@ -162,7 +162,7 @@ describe("a choice in a dropdown with a function code is judged as set is (revie
     expect(assess(m, { do: "combo", id: "ZHDR-ACTION" }).risk).toBe("read");
   });
   test("on a screen that only displays, a choice that sends a function code moves to another view, as set does", () => {
-    const shows = screen([main({ title: "Display Standard Order 1: Overview", keys: [{ vkey: 3, key: "F3", text: "Back", tooltip: "", icon: "", enabled: true }], elements: [el({ kind: "dropdown", name: "ZHDR-VIEW", text: "", fcode: "TAB01", row: 4, col: 20, width: 12 })] })]);
+    const shows = screen([main({ title: "Display Standard Order 1: Overview", keys: [{ vkey: 3, key: "F3", text: "Back", tooltip: "", icon: "", enabled: true }], keysRead: true, elements: [el({ kind: "dropdown", name: "ZHDR-VIEW", text: "", fcode: "TAB01", row: 4, col: 20, width: 12 })] })]);
     expect(assess(shows, { do: "combo", id: "ZHDR-VIEW", key: "B" }).risk).toBe("navigate");
     expect(assess(shows, { do: "set", id: "ZHDR-VIEW", value: "B" }).risk).toBe("navigate");
   });
@@ -557,5 +557,27 @@ describe("a key the input host cannot type is refused before the guard", () => {
     const f = fake(screen());
     expect((await f.d.assess({ do: "key", key: "Control+F" })).risk).toBeDefined();
     expect((await f.d.assess({ do: "key", key: 86 })).risk).toBeDefined();
+  });
+});
+
+describe("review P0 7: the grid toolbar button found is judged by its own words, not only by commit words", () => {
+  const found = async (name: string, code: string) => {
+    const f = fake(screen(), [{ name, tip: "", enabled: true, x: 600, y: 250 }]);
+    expect(assessDiag(screen(), { do: "toolbar", id: "GRID_CONT", button: code }).risk).toBe("navigate");
+    await expect(f.d.act({ do: "toolbar", id: "GRID_CONT", button: code })).rejects.toThrow("which may write to SAP: nothing was pressed");
+    expect(acts(f)).toEqual([]);
+  };
+  test("a safe ALV code whose words start a button that prints, processes, exports or closes a period: refused", async () => {
+    await found("Details and Print", "&DETAIL");
+    await found("Details and Process", "&DETAIL");
+    await found("Refresh and Export", "&REFRESH");
+    await found("Refresh and Close Period", "&REFRESH");
+  });
+  test("the button the code means is pressed", async () => {
+    for (const [name, code] of [["Details", "&DETAIL"], ["Refresh", "&REFRESH"], ["Set Filter", "&MB_FILTER"]]) {
+      const f = fake(screen(), [{ name: name as string, tip: "", enabled: true, x: 600, y: 250 }]);
+      await f.d.act({ do: "toolbar", id: "GRID_CONT", button: code as string });
+      expect(acts(f)).toEqual(["press"]);
+    }
   });
 });
