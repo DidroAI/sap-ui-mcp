@@ -225,6 +225,20 @@ describe("a display button whose commit word is a noun (showsOnly)", () => {
     for (const t of ["Display and release", "Show + delete", "Delete", "Deletion log", "Display/Delete", "Show print output"]) expect([t, showsOnly("EN", t)]).toEqual([t, false]);
     expect(showsOnly("JA", "Display deletion log")).toBe(false);
   });
+  test("a second function joined in any way is not only shown (review P0 #1)", () => {
+    for (const t of ["Display order/delete", "Display order+release", "Display order&post", "Display order or delete", "Display order, save", "Display order; post", "Display then release", "Display order with release", "Display log (Delete)"])
+      expect([t, showsOnly("EN", t)]).toEqual([t, false]);
+    // An "&" may be a mnemonic or a join: read both ways, the join wins. Without it, the same label only shows.
+    expect(showsOnly("EN", "Display &deletion log")).toBe(false);
+    expect(showsOnly("EN", "Display deletion log (Shift+F5)")).toBe(true);
+    for (const t of ["Display order/delete", "Display order&post", "Display order, save"]) {
+      expect([t, web({ do: "press", id: "btnX" }, withButton(MM03_INIT, t))]).toEqual([t, "commit"]);
+      expect([t, decide(off, normalizeAction({ do: "press", id: "btnX" }), assessAction(normalizeAction({ do: "press", id: "btnX" }), withButton(MM03_INIT, t), [], { language: "EN" })).run]).toEqual([t, false]);
+      const base = sapgui();
+      const s = { ...base, windows: [{ ...base.windows[0]!, controls: [...base.windows[0]!.controls, btn("wnd[0]/usr/btnX", "", t)] }] };
+      expect([t, gui(s, { do: "press", id: "wnd[0]/usr/btnX" })]).toEqual([t, "commit"]);
+    }
+  });
   const withButton = (view: string, text: string) => lines(...view.split("\n"), `wnd[0]/usr/btnX  button  ${text}`);
   test("Web GUI: navigates on a screen that only displays, nowhere else", () => {
     expect(web({ do: "press", id: "btnX" }, withButton(MM03_INIT, "Display deletion log"))).toBe("navigate");

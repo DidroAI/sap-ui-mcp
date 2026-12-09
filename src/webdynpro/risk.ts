@@ -34,7 +34,7 @@
  * - a safe word (Display, Search, Refresh, Back, Help...) in a language the
  *   word table covers: navigate.
  */
-import { actsIn, withoutShortcut } from "../core/safe-text.js";
+import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
 import { type Assessment, ActionError, type Risk } from "../core/types.js";
 import { commitBesides, commitWord, displayTitle, endsLogon, safeWord } from "../core/words.js";
 import { closesView } from "../fiori/risk.js";
@@ -136,9 +136,10 @@ const declines = (p: WdaPress) => {
 const agrees = (p: WdaPress) => /^ok$/i.test(plain(p.text)) || YES.test(plain(p.text)) || meaning(p) === "enter";
 /** Safe words that only move or show, not "Continue"/"OK" (they agree), "Select" (it may apply) or "New Entries". */
 const AGREEING = new Set(["enter", "choose or select", "new entries", "open an object"]);
+/** As on every surface (core/safe-text.ts safeTexts): nothing beside the safe word acts or joins another function ("Refresh and Settle"). */
 const safeText = (p: WdaPress) => {
   const m = meaning(p);
-  if (!m || AGREEING.has(m)) return false;
+  if (!m || AGREEING.has(m) || safeTexts(p.ctx.language, p.text) !== true) return false;
   return m !== "exit" || closesView(plain(p.text));
 };
 const popup = (p: WdaPress) => p.win.name !== "main";
