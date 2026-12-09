@@ -29,12 +29,6 @@ if (!capture || !rangesFile) {
 
 type Diag = typeof mine;
 
-const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-const dir = mkdtempSync(join(tmpdir(), "diag-base-"));
-const tar = execFileSync("git", ["-C", root, "archive", baseRef, "src/diag"]);
-execFileSync("tar", ["-x", "-C", dir], { input: tar });
-const base = (await import(join(dir, "src/diag/index.ts"))) as Diag;
-
 const data = readFileSync(capture);
 const steps = rangesFile === "--steps";
 const ranges = steps ? {} : (JSON.parse(readFileSync(rangesFile, "utf8")) as Record<string, [number, number]>);
@@ -98,9 +92,20 @@ function lineDiff(a: string, b: string): { gone: string[]; added: string[] } {
   return { gone, added };
 }
 
-const before = replay(base);
-const after = replay(mine);
-rmSync(dir, { recursive: true, force: true });
+const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+const dir = mkdtempSync(join(tmpdir(), "diag-base-"));
+let before: Out;
+let after: Out;
+// The temporary folder goes, whatever fails (an unknown base-ref, a decoder that throws).
+try {
+  const tar = execFileSync("git", ["-C", root, "archive", baseRef, "src/diag"]);
+  execFileSync("tar", ["-x", "-C", dir], { input: tar });
+  const base = (await import(join(dir, "src/diag/index.ts"))) as Diag;
+  before = replay(base);
+  after = replay(mine);
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
 
 let differences = 0;
 const names = steps ? [...new Set([...before.views.keys(), ...after.views.keys()])] : Object.keys(ranges);

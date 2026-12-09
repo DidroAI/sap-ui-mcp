@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { AGENT_IDS, AGENTS, type Ctx, detectAgents, selectAgents } from "../src/cli/agents.js";
 import { addToGoose, addToJson, jsonEntry, setJsonEnv } from "../src/cli/mcp-config.js";
 import { type Choice, pickKey, renderPick } from "../src/cli/prompt.js";
 import { claudeEntry, codexSetEnv, fitNames, parseSetupArgs, setup, setupCommand } from "../src/cli/setup.js";
-import { packageRoot, setupSharedSkills } from "../src/cli/skills.js";
+import { packageRoot, real, setupSharedSkills, skillTargetsOf } from "../src/cli/skills.js";
 import { useColor } from "../src/cli/style.js";
 
 // Every test gets its own HOME and project folder and sees no command on PATH:
@@ -91,6 +91,10 @@ describe("the agent table", () => {
     expect(file("windsurf")).toBe(join(appData, "devin", "mcp_config.json"));
     expect(file("amp")).toBe(join(home, ".config", "amp", "settings.json"));
     expect(file("warp")).toBeUndefined();
+    expect(AGENTS.find((a) => a.id === "goose")?.skills?.(c)).toBe(join(appData, "Block", "goose", "config", "skills"));
+    // No APPDATA in the environment: the default under the home folder, as for the others.
+    const bare = AGENTS.find((a) => a.id === "claude-desktop")?.mcp?.(ctx({ platform: "win32" }));
+    expect(bare && "file" in bare ? bare.file : bare).toBe(join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json"));
     mkdirSync(join(appData, "Zed"), { recursive: true });
     expect(detectAgents(c)).toEqual(["zed"]);
   });
@@ -429,6 +433,22 @@ describe("the MCP writers", () => {
 });
 
 describe("the skills: one copy, links elsewhere", () => {
+  test("a folder not made yet right under the root keeps its whole name", () => {
+    // resolve: the drive root on Windows (C:\\), / elsewhere.
+    const top = resolve("/", `sap-ui-none-${process.pid}`);
+    expect(real(top)).toBe(top);
+    expect(real(join(top, "skills"))).toBe(join(top, "skills"));
+  });
+  test("install --target: claude by default, a comma list, all; a missing or unknown one is an error", () => {
+    expect(skillTargetsOf(["--skills"])).toEqual(["claude"]);
+    expect(skillTargetsOf(["--target", "codex,cursor"])).toEqual(["codex", "cursor"]);
+    expect(skillTargetsOf(["--target=all"])).toEqual(["claude", "codex", "cursor"]);
+    expect(skillTargetsOf(["--target"])).toMatchObject({ error: expect.stringContaining("needs a value") });
+    expect(skillTargetsOf(["--target", "--global"])).toMatchObject({ error: expect.stringContaining("needs a value") });
+    expect(skillTargetsOf(["--target="])).toMatchObject({ error: expect.stringContaining("needs a value") });
+    expect(skillTargetsOf(["--target", "claude,bogus"])).toEqual({ error: 'Unknown --target "bogus": use claude, codex, cursor (comma-separated) or all.' });
+  });
+
   const canonical = () => join(home, ".agents", "skills");
   const shipped = (name: string) => read(join(packageRoot(), "skills", name, "SKILL.md"));
 
