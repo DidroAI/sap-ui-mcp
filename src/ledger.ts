@@ -31,8 +31,8 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { NormalizedAction } from "./core/action.js";
-import { isCommandField } from "./core/guard.js";
-import type { Action, Assessment, Driver, SessionInfo } from "./core/types.js";
+import { asJudged, isCommandField } from "./core/guard.js";
+import { type Action, type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import { parseScreen } from "./record/screen.js";
 
 /** "person": a step a person did while a person recording ran (record/recorder.ts `watch`). */
@@ -200,7 +200,7 @@ export class Ledger {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       appendFileSync(this.file(at), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     } catch (err) {
-      if (!this.warned) process.stderr.write(`sap-ui-automation: the ledger could not be written to ${this.dir}: ${(err as Error).message}. Set SAP_LEDGER_DIR to a folder you can write, or SAP_LEDGER=off.\n`);
+      if (!this.warned) process.stderr.write(`sap-ui-automation: the ledger could not be written to ${this.dir}: ${messageOf(err)}. Set SAP_LEDGER_DIR to a folder you can write, or SAP_LEDGER=off.\n`);
       this.warned = true;
     }
   }
@@ -229,7 +229,8 @@ export class Ledger {
     const look = d.look.bind(d);
     const close = d.close.bind(d);
     const inside = new AsyncLocalStorage<true>();
-    let rated: { key: string; risk: string } | undefined;
+    // The rated action as sent and as the server acts on it (asJudged: a near id resolved, an app title's intent).
+    let rated: { keys: string[]; risk: string } | undefined;
     let pending: { entry: Omit<LedgerEntry, "at" | "via" | "agent">; timer: ReturnType<typeof setTimeout> } | undefined;
     const flush = (status?: LedgerEntry["status"]) => {
       if (!pending) return;
@@ -240,13 +241,13 @@ export class Ledger {
     };
     d.assess = async (action: Action): Promise<Assessment> => {
       const a = await assess(action);
-      rated = { key: JSON.stringify(action), risk: a.risk };
+      rated = { keys: [JSON.stringify(action), JSON.stringify(asJudged(action, a))], risk: a.risk };
       return a;
     };
     d.act = async (action: Action): Promise<string> => {
       if (inside.getStore()) return act(action);
       flush();
-      const risk = rated?.key === JSON.stringify(action) ? rated.risk : undefined;
+      const risk = rated?.keys.includes(JSON.stringify(action)) ? rated.risk : undefined;
       rated = undefined;
       const t0 = Date.now();
       const base = { ...where(d.info), action: actionOf(action), ...(risk ? { risk } : {}) };
@@ -256,7 +257,7 @@ export class Ledger {
         pending.timer.unref?.();
         return note;
       } catch (e) {
-        this.write({ outcome: "failed", ...base, note: (e as Error).message ?? String(e), ms: Date.now() - t0 });
+        this.write({ outcome: "failed", ...base, note: messageOf(e), ms: Date.now() - t0 });
         throw e;
       }
     };

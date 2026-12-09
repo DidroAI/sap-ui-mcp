@@ -698,6 +698,26 @@ change the tools or the view format.
   not taken as the first. A menu entry whose id holds an escape is read
   from the menu's template. The start transaction is read from Web GUI's
   script, without serialising the whole page on every read.
+- The ledger keeps the guard's rating ("may write") of an action whose id
+  was written nearly right or whose app was named by its title: the entry
+  for the act on the judged id had lost it.
+- The side panel's activity masks values as the ledger does (a secret-named
+  field, SAP_PASSWORD) and shows a combo's key.
+- A batch: an action after a `look` step that scrolled a table is no longer
+  stopped as "the screen changed after it was judged".
+- Two calls that list sessions at once: the slower one no longer closes a
+  session the other one opened, and list numbers stay those of the newest
+  list.
+- A refusal said before an action is queued (the command field, a batch
+  refused up front) is written in the ledger in the session's turn, not
+  during another call's action.
+- A table read that SAP did not scroll back says where the table is, so a
+  cell id counts from the right row.
+- An error that is not an Error object is said, not "undefined".
+- Workflow checks: a checker worker that ends while idle is replaced
+  instead of hanging the next save, and checks run one at a time.
+- `setup` exits 1 when an agent it was asked to set up failed, and prints
+  usage errors on stderr.
 
 ## 0.6.2 (2026-12-04)
 

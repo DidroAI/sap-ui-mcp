@@ -26,11 +26,11 @@ import { Registry } from "./core/registry.js";
 import { names } from "./core/ids.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
-import { ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "./core/types.js";
+import { ActionError, type Assessment, type Driver, type LookOptions, messageOf, type SessionInfo, type Surface } from "./core/types.js";
 import { type ViewMode, Views, WHOLE_SCREEN } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
-import { type Ledger, refusedOn } from "./ledger.js";
+import { type Ledger, mask, refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
 import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record/tools.js";
 import { panelRecorder } from "./record/panel.js";
@@ -86,7 +86,7 @@ async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult>
   try {
     return await f();
   } catch (e) {
-    return fail((e as Error).message);
+    return fail(messageOf(e));
   }
 }
 
@@ -390,10 +390,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       tellPanel();
     };
   }
-  /** One step for the side panel: what ran or was refused. Field values are cut short; the panel is local. */
+  /** One step for the side panel: what ran or was refused. Field values are masked as in the ledger (`mask`), then cut short; the panel is local. */
   const tell = (info: SessionInfo, action: NormalizedAction, state: "ran" | "refused", label = labelOn(views.lastComplete(info.id), action.id)) => {
     if (!systems?.activity) return;
-    const value = action.do === "key" ? String(action.key ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" || action.do === "combo" ? String(action.value ?? action.app ?? "").slice(0, 80) : "";
+    const shown = action.do === "key" ? String(action.key ?? "") : action.do === "combo" ? String(action.key ?? action.value ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" ? String(action.value ?? action.app ?? "") : "";
+    const value = shown && String(mask({ action: { ...action, value: shown } }).action.value).slice(0, 80);
     systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
   };
   const session = z.string().optional().describe("from sap_sessions: id, number, system, transaction or surface; default: the active session");
@@ -413,7 +414,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   /** A refusal said before any session was attached (a batch's up-front check): written in the ledger of the session it was meant for, when there is one. */
   async function refusedBefore(ref: string | undefined, action: NormalizedAction, why: string): Promise<void> {
     if (!ledger) return;
-    const driver = await registry.session(ref).then((h) => h.driver, () => undefined);
+    const at = await laneOf(ref).catch(() => undefined);
+    if (at === undefined) return;
+    // In the session's turn: attaching reads the session, which must not run during another call's action.
+    const driver = await queue.run(at, actionText(action), () => registry.session(at).then((h) => h.driver, () => undefined), { reads: true });
     if (driver) refusedOn(driver, action, why);
   }
   async function attach(ref: string | undefined) {
@@ -583,7 +587,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (!list.length) return "No system is registered in the Chrome extension either: ask the user to open SAP in Chrome and click Add this SAP page in the extension's side panel (the SAP UI MCP icon in Chrome's toolbar).";
       return `Systems registered in the Chrome extension: ${list.map((x) => x.name).join(", ")}. sap_logon opens one and logs on.`;
     } catch (e) {
-      return `(The Chrome extension did not answer: ${(e as Error).message})`;
+      return `(The Chrome extension did not answer: ${messageOf(e)})`;
     }
   }
 
@@ -862,7 +866,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       await d.act(normalizeAction({ do: "okcode", value: "/n" }));
       return "The server left it with /n; input that was not saved there is gone.";
     } catch (e) {
-      return `The server could not leave it with /n (${(e as Error).message.split("\n")[0]}): leave it before doing anything else.`;
+      return `The server could not leave it with /n (${messageOf(e).split("\n")[0]}): leave it before doing anything else.`;
     }
   }
 
@@ -1008,7 +1012,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         try {
           result = await run(child, { do: "okcode", value: "/n" + transaction }, true, tab.logon);
         } catch (e) {
-          return recover((e as Error).message);
+          return recover(messageOf(e));
         }
         const body = result.content.map(c => c.type === "text" ? c.text : "").join("\n");
         if (result.isError) return recover(body, result.structuredContent);
@@ -1169,10 +1173,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * here, and the agent gets the screen it is really on in the same answer.
    */
   async function failedOn(ref: string | undefined, e: unknown): Promise<CallToolResult> {
-    let message = withLogon(withNextStep((e as Error).message));
+    let message = withLogon(withNextStep(messageOf(e)));
     try {
       const { driver, info } = await attach(ref);
-      if (info.surface === "webdynpro") message = withLogon(withNextStep((e as Error).message, info.surface));
+      if (info.surface === "webdynpro") message = withLogon(withNextStep(messageOf(e), info.surface));
       const now = await driver.look({ compact: true });
       const last = views.last(info.id);
       // Compared as the driver reads it: the view given last may say its menu or columns as listed before.
@@ -1235,7 +1239,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const acting = asJudged(action, assessment);
         const label = labelOn(views.lastComplete(info.id), acting.id);
         const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named).catch((e: unknown) =>
-          e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail((e as Error).message) : failedOn(at, e),
+          e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
         );
         if (!r.isError) tell(info, acting, "ran", label);
         return withTurn(r, turn);
@@ -1413,8 +1417,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             const got = r.screen === undefined ? r.text : r.text.replace(/ The screen:$/, " The screen, or what changed on it, is at the end of this answer.");
             lines.push(`--- ${n}. ${asked}\n${got}\n---`);
             ran = n;
+            // A read may scroll a table or load rows: what follows is checked against the screen it left, not the one before it.
+            if (before) {
+              view = await settled(d);
+              before = parseScreen(view);
+            }
           } catch (e) {
-            const why = withLogon((e as Error).message);
+            const why = withLogon(messageOf(e));
             lines.push(`${n}. ${asked} could not read: ${why}`);
             // The actions after it were written for what it would have shown: they do not run, nor the reads before them.
             if (steps.slice(i + 1).some((x) => !x.read)) {
@@ -1439,7 +1448,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         } catch (e) {
           // No session, or an id that names nothing here: with nothing run yet, the answer is the one of a single action.
           if (i === 0) return withTurn(await failedOn(at, e), turn);
-          end = { why: "failed", text: `${what} could not run: ${(e as Error).message}`, error: true, next: n + 1 };
+          end = { why: "failed", text: `${what} could not run: ${messageOf(e)}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }
@@ -1494,7 +1503,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             view = e.view;
             break;
           }
-          end = { why: "failed", text: `${what} failed: ${withLogon((e as Error).message)}`, error: true, next: n + 1 };
+          end = { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
           view = undefined;
           break;
         }
@@ -1583,7 +1592,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             if (add && lines[x.line] !== undefined) lines[x.line] += add.includes("\n") ? `\n${add}` : ` (${add})`;
           }
         } catch (e) {
-          screen = `\n\n(the screen could not be read: ${(e as Error).message.split("\n")[0]})`;
+          screen = `\n\n(the screen could not be read: ${messageOf(e).split("\n")[0]})`;
         }
       }
       const body = [head, ...(note ? [note] : []), ...lines, ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
