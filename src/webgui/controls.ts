@@ -177,6 +177,9 @@ async function closeListOver(session: WebGuiSession): Promise<boolean> {
   return closeList(session);
 }
 
+/** A CSS selector for an element by its DOM id, whatever characters the id holds. */
+export const cssId = (id: string, tag = ""): string => `${tag}[id="${id.replace(/["\\]/g, "\\$&")}"]`;
+
 /** The window a control id is in: 0 for the main window, 1 and up for popups. */
 export const windowOf = (sid: string): number => Number(/^wnd\[(\d+)\]/.exec(sid)?.[1] ?? 0);
 
@@ -238,7 +241,7 @@ export async function openTextCell(session: WebGuiSession, c: MarkedControl, loc
  * Backspace), then the value is typed into the input that comes back.
  */
 export async function setTokenField(session: WebGuiSession, c: MarkedControl, value: string): Promise<void> {
-  const field = session.frame.locator(`[id="${c.dom}"]`).first();
+  const field = session.frame.locator(cssId(c.dom)).first();
   const tokens = field.locator("[ct='TOKEN']");
   await session.closeSuggestions();
   for (let i = 0; i < 20 && (await tokens.count()) > 0; i++) {
@@ -323,7 +326,7 @@ export async function clickMenuRow(session: WebGuiSession, id: string): Promise<
   const dom = await f.evaluate(menuRowOpen, id).catch(() => "");
   if (!dom) return false;
   try {
-    await session.roundtrip(() => f.locator(`tr[id="${dom.replace(/["\\]/g, "\\$&")}"]`).first().click({ timeout: MENU_CLICK_MS }), 1200);
+    await session.roundtrip(() => f.locator(cssId(dom, "tr")).first().click({ timeout: MENU_CLICK_MS }), 1200);
   } catch (e) {
     // The row was open when read and could not be clicked: its menu closed again, or something covers it.
     if (e instanceof Error && /Timeout \d+ms exceeded/.test(e.message)) throw new MenuGone(`The menu entry ${id} could not be clicked: its menu closed again or is covered. Nothing was chosen; look at the screen and open the menu again.`);
@@ -379,7 +382,7 @@ export async function setCalendar(session: WebGuiSession, loc: Locator, value: s
  * entry cannot be found.
  */
 export async function pressOverflow(session: WebGuiSession, c: MarkedControl): Promise<string> {
-  const opener = session.frame.locator(`[id="${c.overflow}"]`).first();
+  const opener = session.frame.locator(cssId(c.overflow)).first();
   // A toolbar without a ">>" button of its own (the id is then the toolbar's): only the function key is left.
   const opens = await opener.evaluate((e) => e.getAttribute("ct") !== "T").catch(() => false);
   if (opens) {

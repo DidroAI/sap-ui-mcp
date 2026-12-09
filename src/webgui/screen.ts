@@ -11,7 +11,7 @@ import { ActionError } from "../core/types.js";
 import { isDebuggerScreen, LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
 import { WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import type { FocusFacts } from "./assess.js";
-import { evalLs } from "./controls.js";
+import { cssId, evalLs } from "./controls.js";
 import { mergeLabels } from "./field-labels.js";
 import { buttonLine } from "./labels.js";
 import { type ClientPopup, extractClientPopups, extractConnectionLost, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
@@ -70,7 +70,7 @@ export async function readViewer(
 async function framesOf(f: Frame, ids: { sid: string; dom: string }[]): Promise<{ sid: string; frame: Frame }[]> {
   const res: { sid: string; frame: Frame }[] = [];
   for (const { sid, dom } of ids) {
-    const handle = await f.$(`iframe[id="${dom}"]`);
+    const handle = await f.$(cssId(dom, "iframe"));
     const fr = await handle?.contentFrame();
     if (fr) res.push({ sid, frame: fr });
   }

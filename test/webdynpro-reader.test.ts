@@ -145,4 +145,13 @@ describe.skipIf(!exe)("the Web Dynpro reader in a real Chrome", () => {
     await page.evaluate(extractWda, { rows: 120 });
     expect(await page.content()).toBe(before);
   });
+
+  test("lsdata cut short or malformed in an array is read as none, not looped on for ever", async () => {
+    // Older releases' JavaScript lsdata: "[1" (cut short) and "[1}" (a wrong closer) once hung the page's read.
+    const bad = (id: string, ls: string) => `<div id="${id}" ct="B" lsdata="${ls}" role="button">Odd ${id}</div>`;
+    await page.setContent(WDA_MIN.replace("</body>", `${bad("WD90", "{0:'Cut',5:[1,2")}${bad("WD91", "{0:'Wrong',5:[1}")}</body>`));
+    const read = page.evaluate(extractWda, { rows: 120 });
+    const hung = new Promise<"hung">((r) => setTimeout(() => r("hung"), 5000).unref());
+    expect(await Promise.race([read.then(() => "read"), hung])).toBe("read");
+  });
 });

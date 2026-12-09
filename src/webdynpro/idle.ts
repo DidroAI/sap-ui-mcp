@@ -18,7 +18,11 @@ export const LEAD_MS = 400;
 export const QUIET_MS = 150;
 /** How long an action waits for its round trip before it says the app is still working. */
 export const IDLE_TIMEOUT_MS = 60_000;
+/** The wait an action takes by default (tests shorten it). */
+export const wdaWait = { idleMs: IDLE_TIMEOUT_MS };
 const POLL_MS = 25;
+/** Request types that stay open while the app is idle. */
+const STREAMS = new Set(["eventsource", "websocket"]);
 
 interface Traffic {
   /** Requests in flight, with the frame that made them. */
@@ -57,11 +61,14 @@ export function watchWda(page: Page): Traffic {
     }
   };
   page.on("request", (r) => {
+    // A stream that stays open (server-sent events, a socket) is no round trip: counted, the frame would never be quiet.
+    if (STREAMS.has(r.resourceType())) return;
     const f = frameOf(r);
     t.inflight.set(r, f);
     touch(f, true);
   });
   const done = (r: Request) => {
+    if (STREAMS.has(r.resourceType())) return;
     const f = t.inflight.get(r) ?? frameOf(r);
     t.inflight.delete(r);
     touch(f, false);
@@ -111,7 +118,7 @@ export function wdaMark(frame: Frame): number {
  * Waits until the frame is done after an action that began at `mark` (wdaMark before the action): "idle", or
  * the words that say it is still working after `timeoutMs`.
  */
-export async function wdaIdle(frame: Frame, mark: number, timeoutMs = IDLE_TIMEOUT_MS, leadMs = LEAD_MS): Promise<string> {
+export async function wdaIdle(frame: Frame, mark: number, timeoutMs = wdaWait.idleMs, leadMs = LEAD_MS): Promise<string> {
   const t = watchWda(frame.page());
   const t0 = Date.now();
   // The request may leave a moment after the click: wait for it, or for the busy indicator, as long as the lead.

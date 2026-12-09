@@ -15,6 +15,7 @@ import { stillWorking } from "../src/record/screen.js";
 import { ActionError } from "../src/core/types.js";
 import { afterFirst, clickFailed } from "../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.js";
+import { IDLE_TIMEOUT_MS, wdaInFlight, wdaWait, watchWda } from "../src/webdynpro/idle.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../src/webdynpro/driver.js";
 import { WDA_CONFIRM, wdaActPage, wdaKeysPage, FAKE_LS } from "./webdynpro-fixtures.js";
 
@@ -61,6 +62,8 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
           await Bun.sleep(1500);
           return new Response("ok");
         }
+        // A stream that stays open (server-sent events): no round trip.
+        if (path === "/wd-stream") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("data: hi\n\n")) }), { headers: { "content-type": "text/event-stream" } });
         return new Response(pages[path] ?? "<!doctype html><title>Not SAP</title>", { headers: { "content-type": "text/html" } });
       },
     });
@@ -211,6 +214,50 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       // why (not "did not take the click in time"), and no click is tried.
       await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Capacity" })).rejects.toThrow('fpm_ca_toolbar_element_id_23: menu entry "Capacity" is greyed out: SAP does not offer it on this screen now, so it was not pressed.');
       expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
+    });
+
+    test("a menu that opens while Web Dynpro is still working: its entry is not clicked, and the answer does not say it was pressed", async () => {
+      wdaWait.idleMs = 1500;
+      try {
+        // The busy indicator stays on show after the menu button's click.
+        await page.evaluate(() =>
+          document.getElementById("WD05")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
+        );
+        await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consistency" })).rejects.toThrow(
+          'The menu of fpm_ca_toolbar_element_id_23 was opened, but then: Web Dynpro is still working after 2 s, so "Consistency" was not pressed. Look again in a moment, then press it again.',
+        );
+        expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
+      } finally {
+        wdaWait.idleMs = IDLE_TIMEOUT_MS;
+      }
+    });
+
+    test("a dropdown list that opens while Web Dynpro is still working: its entry is not clicked, and the answer does not say it was chosen", async () => {
+      wdaWait.idleMs = 1500;
+      try {
+        // The busy indicator stays on show after the dropdown's click.
+        await page.evaluate(() =>
+          document.getElementById("WD1E")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
+        );
+        await expect(act({ do: "combo", id: "ddlb_priority", key: "High" })).rejects.toThrow(
+          'The list of dropdown ddlb_priority was opened, but then: Web Dynpro is still working after 2 s, so "High" was not chosen. Look again in a moment, then choose it again.',
+        );
+        expect((await events()).map((e) => e.dom)).toEqual(["WD1E"]);
+        expect(await page.locator("#WD1E").inputValue()).toBe("Normal");
+      } finally {
+        wdaWait.idleMs = IDLE_TIMEOUT_MS;
+      }
+    });
+
+    test("a stream the page keeps open (server-sent events) does not keep an action waiting for its round trip", async () => {
+      // Requests are counted from the first action on: the stream opens after it.
+      watchWda(page);
+      await page.evaluate(() => void new EventSource("/wd-stream"));
+      await Bun.sleep(300);
+      expect(wdaInFlight(page.mainFrame())).toBe(false);
+      const t0 = Date.now();
+      expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_36" })).toBe('press "Copy"; idle');
+      expect(Date.now() - t0).toBeLessThan(5000);
     });
 
     test("a hotkey goes to the page, and the judge took it for a press of its button", async () => {
