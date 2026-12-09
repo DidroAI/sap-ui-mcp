@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -24,6 +23,9 @@ import { connect } from "../src/sdk/index.js";
 import { createServer } from "../src/server.js";
 import { FAKE_PNG, FakeSap } from "./record-fakes.js";
 import { messyRun } from "./tidy-fixtures.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** Makes a link; false on Windows without the right to make one (EPERM): the test then has nothing to check. */
 async function linked(target: string, path: string, type?: "dir"): Promise<boolean> {
@@ -280,7 +282,7 @@ describe("a step's target", () => {
 // ---- recording through the MCP server ---------------------------------------
 
 async function setup(env: Record<string, string> = {}, sap = new FakeSap(), state?: string) {
-  const dir = await mkdtemp(join(tmpdir(), "saprec-"));
+  const dir = await tmp("saprec-");
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   record.now = () => new Date("2026-01-02T03:04:05Z");
   const policy = policyFromEnv({ SAP_WRITE: "off", ...env });
@@ -984,7 +986,7 @@ describe("exports", () => {
 describe("links in the recordings folder", () => {
   test("a link at the recording, its temp file or an export is replaced or refused, and its target stays as it was", async () => {
     const s = await setup({ SAP_WRITE: "on" });
-    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const away = await tmp("saprec-away-");
     const before = "the person's own file\n";
     for (const n of ["tmp", "vbs", "json"]) await writeFile(join(away, n), before);
     if (!(await linked(join(away, "tmp"), join(s.dir, "linked.saptest.json.tmp")))) return;
@@ -1012,7 +1014,7 @@ describe("links in the recordings folder", () => {
 
   test("sap_replay of a linked recording is refused, and the answer does not name the target", async () => {
     const { call, dir, sap, test: t } = await recordCreateAndDisplay();
-    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const away = await tmp("saprec-away-");
     const path = join(dir, "create-and-display.saptest.json");
     await writeFile(join(away, "elsewhere.saptest.json"), serializeTest(t));
     await rm(path);
@@ -1025,8 +1027,8 @@ describe("links in the recordings folder", () => {
   });
 
   test("a trace whose .trace folder is a link gets no screenshots there", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "saprec-trace-"));
-    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const dir = await tmp("saprec-trace-");
+    const away = await tmp("saprec-away-");
     if (!(await linked(away, join(dir, "linked.trace"), "dir"))) return;
     const sap = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "linked", screenshots: true } });
     await sap.okcode("/nZA03");
@@ -1058,7 +1060,7 @@ describe("an export does not replace a file unasked", () => {
   };
 
   test("sap-ts: a workflow saved in the library keeps its header; replace:true writes over it", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "saprec-lib-"));
+    const dir = await tmp("saprec-lib-");
     await writeFile(join(dir, "display-order.saptest.json"), serializeTest(recording));
     const fake = new FakeSap();
     const policy = policyFromEnv({ SAP_WRITE: "off" });
@@ -1104,7 +1106,7 @@ describe("an export does not replace a file unasked", () => {
     expect(await exportCommand([file, "--to", "vbs", "--force"], () => {})).toBe(0);
     expect(await readFile(path, "utf8")).toBe(exportTest(recording, "vbs").text);
     // --out to a link: refused, and with --force the link is replaced.
-    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const away = await tmp("saprec-away-");
     await writeFile(join(away, "mine.txt"), "mine\n");
     if (!(await linked(join(away, "mine.txt"), join(s.dir, "out.vbs")))) return;
     await expect(exportCommand([file, "--to", "vbs", "--out", join(s.dir, "out.vbs")], () => {})).rejects.toThrow("exists");
@@ -1150,7 +1152,7 @@ describe("command line", () => {
     const path = join(dir, "create-and-display.saptest.json");
     await writeFile(path, (await readFile(path, "utf8")).replaceAll("customer", "api_token"));
     for (const [args, typed] of [[["--var", "api_token=3300"], "3300"], [[], "2200"]] as const) {
-      const ledgerDir = await mkdtemp(join(tmpdir(), "saprec-ledger-"));
+      const ledgerDir = await tmp("saprec-ledger-");
       const ledger = new Ledger(ledgerDir, "replay", () => new Date("2026-12-05T10:00:00Z"), {});
       expect(await replayCommand([path, ...args], [sap], policyFromEnv({ SAP_WRITE: "on" }), () => {}, ledger)).toBe(0);
       const text = await readFile(join(ledgerDir, "2026-12-05.jsonl"), "utf8");
@@ -1165,7 +1167,7 @@ describe("command line", () => {
     const path = join(dir, "create-and-display.saptest.json");
     const state = join(dir, "state");
     // No state folder given: no receipt anywhere, not in the user's default state folder either.
-    const home = await mkdtemp(join(tmpdir(), "saprec-home-"));
+    const home = await tmp("saprec-home-");
     const saved = { HOME: process.env.HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, LOCALAPPDATA: process.env.LOCALAPPDATA, USERPROFILE: process.env.USERPROFILE };
     Object.assign(process.env, { HOME: home, XDG_STATE_HOME: join(home, "xdg"), LOCALAPPDATA: join(home, "local"), USERPROFILE: home });
     try {
@@ -1212,14 +1214,14 @@ describe("command line", () => {
   });
 
   test("sap_replay saves the recording's receipt in the server's state folder", async () => {
-    const state = await mkdtemp(join(tmpdir(), "saprec-state-"));
+    const state = await tmp("saprec-state-");
     const { call, dir } = await recordCreateAndDisplay({ SAP_WRITE: "on" }, state);
     expect((await call("sap_replay", { name: "Create and display" })).error).toBe(false);
     expect(await readReceipt(state, join(dir, "create-and-display.saptest.json"))).toMatchObject({ latest: { status: "passed", steps: { passed: 9, total: 9 } } });
   });
 
   test("sap_replay: a resumed run (from) writes no receipt, the last full run's stays", async () => {
-    const state = await mkdtemp(join(tmpdir(), "saprec-state-"));
+    const state = await tmp("saprec-state-");
     const { call, dir } = await recordCreateAndDisplay({ SAP_WRITE: "on" }, state);
     const path = join(dir, "create-and-display.saptest.json");
     await call("sap_replay", { name: "Create and display", from: 6 });

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { policyFromEnv } from "../src/core/guard.js";
 import { SessionQueue } from "../src/core/queue.js";
@@ -9,9 +8,12 @@ import type { Driver, Surface } from "../src/core/types.js";
 import { resolveConfig } from "../src/runner/config.js";
 import { runIsolatedWorkflow } from "../src/runner/isolated-workflow.js";
 import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 async function job(target: FakeSap, code: string, timeout: number) {
-  const dir = await mkdtemp(join(tmpdir(), "workflow-worker-"));
+  const dir = await tmp("workflow-worker-");
   const file = join(dir, "workflow.mjs");
   await writeFile(file, `import { test } from ${JSON.stringify(new URL("../src/runner/index.ts", import.meta.url).href)};\n${code}`);
   return { session: target.info, lockFile: join(dir, "workflow.lock"), options: {

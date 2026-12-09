@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FORMAT, parseTest, type SapTest } from "../src/record/format.js";
@@ -8,10 +8,13 @@ import { connect } from "../src/sdk/index.js";
 import { openCommand } from "../src/trace/cli.js";
 import { formatMs, htmlPathFor, renderTraceHtml, showTraceCommand, slower, timings, traceSummary } from "../src/trace/index.js";
 import { FAKE_PNG, FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** A trace of a display flow made with the fake: three steps, screenshots on. */
 async function fakeTrace(): Promise<{ dir: string; file: string; test: SapTest }> {
-  const dir = await mkdtemp(join(tmpdir(), "trace-"));
+  const dir = await tmp("trace-");
   const sap = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "za03 trace", screenshots: true } });
   await sap.okcode("/nZA03");
   await sap.set("ctxtZORD-VBELN", "5000");
@@ -113,15 +116,15 @@ describe("trace page", () => {
   });
 
   test("a screenshot path outside the trace's folder, or not an image, is not read", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "trace-"));
+    const dir = await tmp("trace-");
     await writeFile(join(dir, "secret.txt"), "secret");
     const html = await renderTraceHtml(bare([{ shot: "../../etc/passwd" }, { shot: "secret.txt" }]), { baseDir: join(dir) });
     expect(html).not.toContain("data:image");
   });
 
   test("a linked screenshot, a linked .trace folder or a file that is no image is not inlined", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "trace-"));
-    const away = await mkdtemp(join(tmpdir(), "trace-away-"));
+    const dir = await tmp("trace-");
+    const away = await tmp("trace-away-");
     await writeFile(join(away, "credentials"), "[default]\nkey=SECRET\n");
     // A real image outside: through a link it is still not this trace's.
     await writeFile(join(away, "step-1.png"), FAKE_PNG);
@@ -245,7 +248,7 @@ describe("show-trace", () => {
   });
   test("a link where the page goes is refused, never written through: next to the trace or with --out", async () => {
     const { dir, file } = await fakeTrace();
-    const away = await mkdtemp(join(tmpdir(), "trace-away-"));
+    const away = await tmp("trace-away-");
     const outside = join(away, "outside.txt");
     const before = Buffer.from("# the person's own file\nexport PATH=$PATH\n");
     await writeFile(outside, before);

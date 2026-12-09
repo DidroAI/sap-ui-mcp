@@ -1,6 +1,5 @@
 import { describe, expect as bunExpect, setSystemTime, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type NormalizedAction, normalizeAction } from "../src/core/action.js";
 import { decide } from "../src/core/guard.js";
@@ -9,6 +8,9 @@ import { parseTest } from "../src/record/format.js";
 import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, policyOf, Refused } from "../src/sdk/index.js";
 import { withPollMs } from "../src/sdk/session.js";
 import { FAKE_PNG, FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 const quick = { timeout: 300 };
 
@@ -226,7 +228,7 @@ describe("acting and asserting", () => {
     await bunExpect(sap.okcode("/nZA01")).rejects.toThrow(/blocked/);
   });
   test("a trace records steps with timings, screens and SDK lines", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sdk-trace-"));
+    const dir = await tmp("sdk-trace-");
     const sap = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "trace one", screenshots: true } });
     await sap.okcode("/nZA03");
     await sap.set("ctxtZORD-VBELN", "5000");
@@ -411,7 +413,7 @@ describe("an action sent while SAP is still working on a step before it (review 
   }
 
   test("writes off, with a trace: F8 is judged on the screen it acts on, where it posts, and is refused", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sdk-busy-"));
+    const dir = await tmp("sdk-busy-");
     const fake = new Working(0);
     const sap = await connect(withPollMs({ surfaces: [fake], write: "off", trace: { dir, name: "busy" } }, 5));
     // A step sent before F8 still runs: the page shows LIST, locked, for three more reads.
@@ -421,7 +423,7 @@ describe("an action sent while SAP is still working on a step before it (review 
     await sap.close();
   });
   test("writes off, with a trace: SAP locks again after the judgement; the trace's wait does not let F8 run as Post", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
+    const dir = await tmp("sdk-relock-");
     const fake = new Working(0);
     fake.next = LIST;
     const sap = await connect(withPollMs({ surfaces: [fake], write: "off", trace: { dir, name: "relock" } }, 5));
@@ -433,7 +435,7 @@ describe("an action sent while SAP is still working on a step before it (review 
   // The same dynpro back with another title and F8 = Post: the view is compared, not only where it is.
   const SAME_DYNPRO_POST = [head("200"), 'WINDOW wnd[0]  "Change Order: Check"', "wnd[0]/tbar[1]/btn[8]  button  Post (F8)"].join("\n");
   test("writes off, with a trace: a relock that ends on the same dynpro with F8 = Post does not let F8 run", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
+    const dir = await tmp("sdk-relock-");
     const fake = new Working(0);
     fake.next = LIST;
     const sap = await connect(withPollMs({ surfaces: [fake], write: "off", trace: { dir, name: "relock" } }, 5));
@@ -443,7 +445,7 @@ describe("an action sent while SAP is still working on a step before it (review 
     await sap.close();
   });
   test("writes off, with a trace: a repair's action (rated by the repair) runs only on the screen read when it was rated", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sdk-relock-"));
+    const dir = await tmp("sdk-relock-");
     const fake = new Working(0);
     fake.next = LIST;
     const sap = await connect(withPollMs({ surfaces: [fake], write: "off", trace: { dir, name: "repair" } }, 5));

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/format.js";
 import { commandsOf, libraryCommand, NO_COMMAND, renderLibraryHtml, scanLibrary, shellArg, type LibraryEntry } from "../src/record/library.js";
@@ -8,6 +7,9 @@ import { fullPath, receiptWriter, writeReceipt } from "../src/record/receipts.js
 import { workflowRevisionPath } from "../src/runner/workflow.js";
 import { esc } from "../src/trace/html.js";
 import type { ReplayResult } from "../src/record/replay.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** A synthetic recording: no real system, values made up. */
 function recording(name: string, more: Partial<SapTest["recorded"]> = {}, steps: SapTest["steps"] = []): SapTest {
@@ -38,7 +40,7 @@ const result = (name: string, passed: boolean, steps: number): ReplayResult => (
 });
 
 async function folder() {
-  const root = await mkdtemp(join(tmpdir(), "saplib-"));
+  const root = await tmp("saplib-");
   const dir = join(root, "sap-tests");
   const state = join(root, "state");
   await mkdir(dir);

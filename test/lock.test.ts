@@ -1,13 +1,15 @@
 /** Lock files and verified mode (sdk/lock.ts, sdk/verify.ts), and runVerified over code, on the fake SAP. */
 import { describe, expect as bunExpect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { connect, Drift, expect, identity, lockPathFor, parseLock, runVerified, type Sap } from "../src/sdk/index.js";
 import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const temp = tempDirs();
 
 const quick = { timeout: 300 };
-const tmp = () => mkdtemp(join(tmpdir(), "sap-lock-"));
+const tmp = () => temp("sap-lock-");
 const lockOf = async (file: string) => parseLock(await readFile(file, "utf8"));
 const never = () => {
   throw new Error("the fallback must not be called");
