@@ -83,6 +83,7 @@ each user their own `SAP_DIAG_PORT`.
 | Variable | Default | Values | Effect |
 | --- | --- | --- | --- |
 | `SAP_RECORD_DIR` | `./sap-tests` (in the server's working directory) | a folder | where `sap_record` writes recordings and exports, and `sap_workflow_save` writes tests |
+| `SAP_RECORD_TOOLS` | `off` | `on` | lists `sap_record`, `sap_replay` and `sap_history`, so the agent can record, replay and review its actions. Off by default: their descriptions cost about 1,750 tokens on every model call. Without them, the CLI (`sap-ui-automation record`, `replay`) and the extension's Start recording button still record. `SAP_CODE_TOOLS=on` lists them too |
 | `SAP_RECORD` | `off` | `off`, `on` | `on`: record every session from its first action, without `sap_record start` |
 | `SAP_LEDGER` | `on` | `on`, `off` | a local log of every action sent to SAP or refused, one JSON line each: see [The ledger](../concepts/safety.md#the-ledger). `off`: nothing is written |
 | `SAP_LEDGER_DIR` | Windows `%LOCALAPPDATA%\sap-ui-automation\ledger`, macOS `~/Library/Logs/sap-ui-automation/ledger`, Linux `~/.local/state/sap-ui-automation/ledger` | a folder | where the ledger is written, one file per day (`2026-12-05.jsonl`) |

@@ -18,7 +18,7 @@ import { mayDestroy, type Policy } from "../core/guard.js";
 import type { Registry } from "../core/registry.js";
 import { ledgerOf } from "../ledger.js";
 import { codeOf, draftTest } from "../sdk/code.js";
-import { tidyAnswer } from "./code-tools.js";
+import { codeToolsOn, tidyAnswer } from "./code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
 import { atomicWrite, exists, writeNew } from "./files.js";
 import { FILE_SUFFIX, inputsOf, slug } from "./format.js";
@@ -79,8 +79,20 @@ const direct: Serial = (ref, _label, f) => f(ref);
 /** These ops only read the session. */
 const READS = { reads: true };
 
-/** `state`: the state folder where sap_replay writes each recording's receipt (receipts.ts); none: no receipts. */
-export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false, state?: string): RecordControls {
+/** The record tools, listed only on request: 0 calls in 176 bench runs, ~1.75k tokens on every model call. */
+export const RECORD_TOOLS = ["sap_history", "sap_record", "sap_replay"] as const;
+
+/**
+ * Are sap_record, sap_replay and sap_history listed? SAP_RECORD_TOOLS=on, or SAP_CODE_TOOLS=on (saving a workflow
+ * starts from sap_history). Off by default: the CLI and the extension's Start recording button record without them.
+ */
+export const recordToolsOn = (env: Record<string, string | undefined> = process.env): boolean => (env.SAP_RECORD_TOOLS ?? "off").trim().toLowerCase() === "on" || codeToolsOn(env);
+
+/**
+ * `state`: the state folder where sap_replay writes each recording's receipt (receipts.ts); none: no receipts.
+ * `listed`: register the tools; the controls (the CLI's and the panel's watch and stop) work either way.
+ */
+export function registerRecordTools(server: McpServer, registry: Registry, policy: Policy, recorder: Recorder, serial: Serial = direct, history: History = async () => [], structured = false, acting: (session: string) => boolean = () => false, state?: string, listed = true): RecordControls {
   const receipt = receiptWriter(state, policy.write);
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
@@ -121,6 +133,8 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
     const rows = includeSdk ? entries.map(entry => ({ ...entry, sdk: codeOf(entry.action) })) : entries;
     return text(JSON.stringify({ entries: rows, source: { session: id, lastSteps, digest } }));
   }
+
+  if (!listed) return { watch, stop };
 
   server.registerTool("sap_history", {
     title: "Review recent SAP actions",

@@ -7,7 +7,7 @@
  * closed leads back to the screen below it, which the agent saw before the
  * popup: the changes are then counted from that view, and the header says so.
  */
-import { diagColumns, diffViews, isFioriView, LISTED, popupOver, sameScreen } from "./diff.js";
+import { diagColumns, diffViews, isFioriView, LISTED, popupOver, sameApp, sameScreen } from "./diff.js";
 import { markSetBySap, SetBySap } from "./setbysap.js";
 
 export type ViewMode = "diff" | "full";
@@ -166,10 +166,14 @@ export class Views {
     if (!whole && this.mode === "diff") {
       for (let i = kept.length - 1; i >= 0; i--) {
         const prev = kept[i] as Given;
+        // Another route of the same app (a Go, a draft saved): a diff too, when most lines are shared (bench
+        // 2026-12-08: such a step sent the whole ~2k view again).
+        let route = false;
         if (!sameScreen(prev.view, view)) {
           // Popups that opened over this screen and closed again: the screen below never left.
           if (popupOver(prev.view, view)) continue;
-          break;
+          if (!sameApp(prev.view, view)) break;
+          route = true;
         }
         // The popups that closed since: the top window of each view given after this screen.
         const closed = [...new Set(kept.slice(i + 1).map((v) => v.view.split("\n").filter((l) => l.startsWith("WINDOW ") || l.startsWith("POPUP ")).at(-1) ?? "").filter(Boolean))];
@@ -177,7 +181,7 @@ export class Views {
         // listed before" of the other surfaces compare as the legend they stand for: else the diff printed the
         // whole old legend as removed (VA02, ME21N, FB50, live 2026-11-25) and came out longer than the view.
         const before = diagWhole(prev.view, prev.complete);
-        const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true });
+        const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true, ...(route ? { route } : {}) });
         // Weighed against the whole view, before its hints (shortening it must not turn a short diff into a
         // whole view), and shorter than the view that would go out instead.
         // A Fiori page where most lines changed (a section tab, a scroll): the page whole, not a diff longer to read

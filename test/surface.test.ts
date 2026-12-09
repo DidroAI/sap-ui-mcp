@@ -20,9 +20,10 @@ import { FakeSurface } from "./fakes.js";
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
 
+/** The record tools are listed here, so that the checks on every tool cover them (the default is in server.test.ts). */
 async function setup(env: Record<string, string> = {}, more: Partial<ServerOptions> = {}) {
   const surface = new FakeSurface("webgui");
-  const { server } = createServer({ policy: policyFromEnv(env), surfaces: [surface], ...more });
+  const { server } = createServer({ policy: policyFromEnv(env), surfaces: [surface], recordTools: true, ...more });
   const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

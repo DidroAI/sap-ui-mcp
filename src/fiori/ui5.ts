@@ -111,7 +111,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
         /^sap\.(m|f|ui\.core|ui\.layout\.form|ui\.layout|uxap|ui\.comp|ui\.mdc|ui\.table|ui\.unified|suite\.ui\.commons|suite\.ui\.microchart|ushell\.gen\.ui5\.webcomponents(?:-fiori)?\.dist|ushell\.ui\.launchpad|ushell\.ui\.shell|ushell\.ui|viz\.ui5\.controls|fe\.macros|fe\.core)\./,
         "",
       )
-      .replace(/^sap\./, "");
+      .replace(/^sap\./, "")
+      // The class alone: "smartfilterbar.SFBMultiInput" is SFBMultiInput, an app's "z.app.controls.Tile" is Tile.
+      .replace(/^.*\./, "");
 
   const TEXT_PROPS = [
     "title",
@@ -194,6 +196,166 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const labelIds = new Set<string>();
   const reg = El?.registry ?? sap.ui.getCore().mElements;
   const allControls: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  /**
+   * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
+   * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
+   * leading ":" left out, 4 characters or more, labels left out). Of several controls, the one on screen. Several on
+   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed (a row and
+   * the controls in it name the row). A control's handle is the shortest tail that names it, kept while the app is
+   * the same and it still names it.
+   */
+  const idsOf = (controls: C[], seen: (x: C) => boolean) => {
+    const byId = new Map<string, C>();
+    for (const x of controls) {
+      const id = String(x?.getId?.() ?? "");
+      if (id && !byId.has(id)) byId.set(id, x);
+    }
+    const cut = (ch: string) => ch === "-" || ch === ":" || ch === ".";
+    let tails: Map<string, C[]> | null = null;
+    const tailsOf = (t: string): C[] => {
+      if (!tails) {
+        const m = new Map<string, C[]>();
+        for (const [id, x] of byId)
+          for (let i = 1; i < id.length; i++) {
+            if (!cut(id.charAt(i - 1))) continue;
+            const k = id.slice(i);
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        tails = m;
+      }
+      return tails.get(t) ?? [];
+    };
+    const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+    // The tails after "--" or "::" of each squeezed id, built once per read as the tails are: a look asks for many handles.
+    let sq: Map<string, C[]> | null = null;
+    const squeezedOf = (h: string): C[] => {
+      if (!sq) {
+        const m = new Map<string, C[]>();
+        for (const x of controls) {
+          const s = `--${squeeze(String(x?.getId?.() ?? ""))}`;
+          if (!s.includes("~")) continue;
+          for (let i = 2; i <= s.length; i++) {
+            const at = s.slice(i - 2, i);
+            const k = s.slice(i);
+            if ((at !== "--" && at !== "::") || !k.includes("~")) continue;
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        }
+        sq = m;
+      }
+      return sq.get(h) ?? [];
+    };
+    const shown = (x: C) => {
+      try {
+        return !!seen(x);
+      } catch {
+        return false;
+      }
+    };
+    const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
+      const u = Array.from(new Set(hits));
+      if (!u.length) return null;
+      const vis = u.filter(shown);
+      if (vis.length === 1) return { one: vis[0] };
+      if (!vis.length && u.length === 1) return { one: u[0] };
+      const many = vis.length ? vis : u;
+      // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
+      const rows = many.filter((x) => {
+        try {
+          return !!x.isA?.("sap.m.ListItemBase");
+        } catch {
+          return false;
+        }
+      });
+      const row = rows.length === 1 ? rows[0] : null;
+      const inRow = (x: C) => {
+        for (let p = x, i = 0; p && i < 40; p = p.getParent?.(), i++) if (p === row) return true;
+        return false;
+      };
+      if (row && many.every(inRow)) return { one: row };
+      return { several: many };
+    };
+    // What each handle names, asked once per read: the look asks again for the handles it tries.
+    const asked = new Map<string, { one?: C; several?: C[] }>();
+    const find = (raw: unknown): { one?: C; several?: C[] } => {
+      const h = String(raw ?? "")
+        .trim()
+        .replace(/^#/, "")
+        .replace(/^id=/, "");
+      if (!h) return {};
+      const exact = byId.get(h);
+      if (exact) return { one: exact };
+      const known = asked.get(h);
+      if (known) return known;
+      const r = resolve(h);
+      asked.set(h, r);
+      return r;
+    };
+    const resolve = (h: string): { one?: C; several?: C[] } => {
+      const after = tailsOf(h).filter((x) => {
+        const id = String(x.getId());
+        const sep = id.slice(id.length - h.length - 2, id.length - h.length);
+        return sep === "--" || sep === "::";
+      });
+      const squeezed = h.includes("~") ? squeezedOf(h) : [];
+      const named = pick([...after, ...squeezed]);
+      if (named) return named;
+      const t = h.replace(/^:+/, "");
+      if (t.length < 4) return {};
+      const whole = byId.get(t);
+      const label = (x: C) => {
+        try {
+          return !!x.isA?.("sap.m.Label");
+        } catch {
+          return false;
+        }
+      };
+      return pick([...(whole ? [whole] : []), ...tailsOf(t)].filter((x) => !label(x))) ?? {};
+    };
+    const w = window as C;
+    let app = "";
+    try {
+      app = `${location.pathname ?? ""}${String(location.hash ?? "").split(/[&?]/)[0]}`;
+    } catch {
+      /* no address */
+    }
+    if (!w.__sapMcpIds || w.__sapMcpIds.app !== app || w.__sapMcpIds.n > 5000) w.__sapMcpIds = { app, n: 0, of: {} };
+    const memo: { n: number; of: Record<string, string> } = w.__sapMcpIds;
+    const handle = (x: C): string => {
+      const id = String(x?.getId?.() ?? "");
+      if (!id) return id;
+      const kept = memo.of[id];
+      if (kept && find(kept).one === x) return kept;
+      const tries: string[] = [];
+      for (let i = id.length - 1; i > 0; i--) {
+        if (!cut(id.charAt(i - 1))) continue;
+        const t = id.slice(i);
+        if (!cut(t.charAt(0)) && !/^\d+$/.test(t)) tries.push(t);
+      }
+      const parts = id.split(/(--|::)/);
+      for (let k = parts.length - 1; k >= 0; k -= 2) {
+        const t = parts.slice(k).join("");
+        const s = squeeze(t);
+        if (s !== t) tries.push(s);
+      }
+      tries.sort((p, q) => p.length - q.length);
+      for (const t of tries)
+        if (t.length < id.length && find(t).one === x) {
+          memo.of[id] = t;
+          memo.n++;
+          return t;
+        }
+      return id;
+    };
+    return { find, handle, control: (id: string): C => byId.get(id) };
+  };
+  // ---- end of ids
+  const ids = idsOf(allControls, (x: C) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
   // The rows of the lists and tables on the page, by id, with their table and the object each shows (its path without
   // its draft keys): a row's id the agent read stays good after the table draws its rows anew (ui5Control's redrawnRow).
   try {
@@ -355,35 +517,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
 
   // ---- walk the visible controls in document order
   let doms = Array.from(document.querySelectorAll("[data-sap-ui]"));
-  /**
-   * An id with the app component's prefix ("application-<object>-<action>-component---") written as "~": the
-   * compact handle of a control no tail of whose id is unique (the rows of an overview page's cards).
-   */
-  const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
   /** With id: the control read alone. */
   let root: C = null;
   if (opts.id) {
     const h = opts.id.replace(/^#/, "").replace(/^id=/, "");
-    root = allControls.find((x) => x.getId() === h);
-    if (!root) {
-      const hits = allControls.filter((x) => {
-        const id: string = x.getId();
-        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
-      });
-      root = hits.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? hits[0];
-    }
-    if (!root) {
-      // A tail of an id cut at "-", ":" or "." ("LineItem-__clone904"), a leading ":" left out, that names one control
-      // (one of those on screen), labels left out (a filter's label has its field's name). The same rule as
-      // ui5Control's and ui5RowOf's.
-      const t = h.replace(/^:+/, "");
-      const tailHits = t.length < 4 ? [] : allControls.filter((x) => {
-        const id = String(x.getId?.() ?? "");
-        return !isA(x, "sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
-      });
-      const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
-      root = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
-    }
+    // The id, or a handle that names one control: ui5Control's rule (idsOf).
+    root = ids.find(h).one ?? null;
     // An object-page section by its title, as the SECTIONS line names it ("Messages"): the section is read whole.
     if (!root) {
       const want = norm(h).replace(/\s*\(selected\)$/, "");
@@ -401,24 +540,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const shellBarOf = (c: C) => /webcomponents.*\.ShellBar$/.test(typeName(c.getParent?.() ?? c)) && (isA(c, "sap.m.Button") || /(Avatar|ShellAppTitle)$/.test(typeName(c)));
   const shownField = new Set<Element>();
   const lines: string[] = [];
-  // Compact id: the shortest tail of the id (cut at "--" or "::") that no other control's id ends with, or
-  // that only this control of those on screen ends with: a page the app keeps behind the one shown (a list
-  // report behind its object page) has the same action ids, and the id is found among the controls on screen
-  // first (ui5Control). Live 2026-11-23: "Copy" was named by its 150-character id for that reason.
-  const tailOwners = new Map<string, C[]>();
-  const tails = (id: string): string[] => {
-    const parts = id.split(/(--|::)/);
-    const out: string[] = [];
-    for (let k = parts.length - 1; k >= 2; k -= 2) out.push(parts.slice(k).join(""));
-    return out;
-  };
-  if (opts.compact)
-    for (const c of allControls)
-      for (const t of tails(c.getId?.() ?? "")) {
-        const owners = tailOwners.get(t);
-        if (owners) owners.push(c);
-        else tailOwners.set(t, [c]);
-      }
+  /** Compact: the disabled buttons under each emitted parent, said on one line (at: its place in lines). */
+  const disabledUnder = new Map<Element | null, { at: number; indent: string; items: string[] }>();
   const onScreen = (x: C) => {
     try {
       return x.getDomRef?.()?.getBoundingClientRect?.().width > 0;
@@ -426,24 +549,15 @@ export function ui5Look(opts: Ui5LookOptions): string {
       return false;
     }
   };
-  /** Controls with their ids squeezed, made once when a handle needs them. */
-  let squeezed: [C, string][] | null = null;
-  const squeezedOwners = (h: string): C[] => {
-    squeezed ??= allControls.map((x): [C, string] => [x, squeeze(String(x.getId?.() ?? ""))]);
-    return squeezed.filter(([, s]) => s === h || s.endsWith(`--${h}`) || s.endsWith(`::${h}`)).map(([x]) => x);
-  };
-  /** A handle names this control alone, or alone among those on screen (ui5Control picks the one on screen). */
-  const names = (owners: C[], id: string) => owners.length === 1 || (owners.filter(onScreen).length === 1 && owners.filter(onScreen)[0].getId() === id);
+  /**
+   * Compact id: the shortest tail of the id, cut at "-", ":" or ".", that names the control as ui5Control reads it
+   * (`idsOf`): alone, or alone among those on screen (a list report the app keeps behind its object page has the
+   * same action ids). Kept while the app is the same, so a page's lines keep their ids from one view to the next.
+   */
   const handleOf = (id: string) => {
     if (!opts.compact) return id;
-    // The shortest tail that names it. An app component's prefix in it ("application-<object>-<action>-component---",
-    // up to 55 characters, on the rows of an overview page's cards) is written "~" where the handle stays unique.
-    for (const t of [...tails(id), id]) {
-      const sq = squeeze(t);
-      if (sq !== t && names(squeezedOwners(sq), id)) return sq;
-      if (t !== id && names(tailOwners.get(t) ?? [], id)) return t;
-    }
-    return id;
+    const x = ids.control(id);
+    return x ? ids.handle(x) : id;
   };
   /** Text a person sees in an element: no screen-reader-only text, no icon glyphs. */
   const shownText = (d: Element): string => {
@@ -750,10 +864,13 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
       // depth: the nearest emitted ancestor
       let depth = 0;
+      /** The nearest emitted ancestor: the disabled buttons under one share a line. */
+      let under: Element | null = null;
       for (let p = el.parentElement; p; p = p.parentElement) {
         const d = shown.get(p);
         if (d !== undefined) {
           depth = d + 1;
+          under = p;
           break;
         }
       }
@@ -818,6 +935,16 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (isA(c, "sap.m.TileContent") || (isA(c, "sap.m.NumericContent") && norm(String(c.getValue?.() ?? "")) === "1234")) return;
         // The one button a menu button renders is the menu button again.
         if (/-internalBtn$/.test(c.getId()) && isA(c.getParent?.(), "sap.m.MenuButton") && (pr.text || pr.tooltip || c.getParent().getTooltip_AsString?.())) return;
+        // A split menu button's split button, its main part and its arrow: the menu button's line, the arrow on it.
+        if (isA(c, "sap.m.SplitButton") && isA(c.getParent?.(), "sap.m.MenuButton")) return;
+        if (isA(c, "sap.m.Button") && isA(c.getParent?.(), "sap.m.SplitButton") && isA(c.getParent().getParent?.(), "sap.m.MenuButton")) return;
+        // A filter bar's item wrapper whose field's line carries the same label.
+        if (isA(c, "sap.ui.comp.filterbar.FilterItem") && !st.length && Object.keys(pr).every((k) => k === "label" || k === "tooltip")) {
+          const f: C = c.getControl?.();
+          if (f && labelFor(f) === norm(String(pr.label ?? ""))) return;
+        }
+        // The launchpad's side menu toggle: apps open by their hash, not through it.
+        if (/(^|-)sideMenuExpandCollapseBtn$/.test(c.getId())) return;
         // Column headers are on the table's line already.
         if (el.closest("th, .sapMListTblHeaderCell, .sapUiTableColHdrCnt") && !isA(c, "sap.m.CheckBox") && !isA(c, "sap.m.Button")) return;
         // A search field is a field: empty, with its placeholder from UI5's texts, it has no property to show
@@ -843,6 +970,20 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (shellAt < 0) {
           shellAt = lines.length;
           lines.push("");
+        }
+        return;
+      }
+      // Disabled buttons under one parent: one line, where the first stood, each with its id and what it says.
+      if (opts.compact && !popup && !row && (isA(c, "sap.m.Button") || isA(c, "sap.m.MenuButton")) && st.includes("(disabled)")) {
+        const said = String(pr.text ?? pr.title ?? pr.tooltip ?? "");
+        const icon = !said && typeof c.getIcon?.() === "string" ? String(c.getIcon()).replace("sap-icon://", "") : "";
+        const item = [`#${h}`, said ? `"${said}"` : icon ? `icon=${icon}` : "", ...st.filter((x) => x !== "(disabled)")].filter(Boolean).join(" ");
+        const g = disabledUnder.get(under);
+        if (g) g.items.push(item);
+        else {
+          const indent = "  ".repeat(Math.min(depth, 6));
+          disabledUnder.set(under, { at: lines.length, indent, items: [item] });
+          lines.push(indent);
         }
         return;
       }
@@ -897,6 +1038,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
         const pop = c.getAriaHasPopup?.();
         if (href && href !== "#") bits.push(`(goes to ${href.slice(0, 80)})`);
         else if (pop && pop !== "None") bits.push("(opens a popup)");
+      }
+      // A split menu button: its press runs the default action, its arrow (said here, it has no line) opens the menu.
+      if (opts.compact && isA(c, "sap.m.MenuButton") && (c.getButtonMode?.() ?? c.getProperty?.("buttonMode")) === "Split") {
+        const sb: C = allControls.find((x) => isA(x, "sap.m.SplitButton") && x.getParent?.() === c);
+        const arrow: C = sb?._getArrowButton?.() ?? allControls.find((x) => /-arrowButton$/.test(String(x?.getId?.() ?? "")) && x.getParent?.() === sb);
+        if (arrow) bits.push(`(menu: #${handleOf(arrow.getId())})`);
       }
       if (isTable) {
         const head = tableHead(c);
@@ -1073,6 +1220,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
       lines.push(`${who} [not read: ${norm((e as Error)?.message ?? e).slice(0, 120)}]`);
     }
   }
+  // The placeholder holds its indentation, and "(off screen: …)" when that was added.
+  for (const g of disabledUnder.values()) lines[g.at] = `${g.indent}DISABLED ${g.items.join(", ")}${(lines[g.at] ?? "").slice(g.indent.length)}`;
   if (shellAt >= 0) {
     if (shell.length) lines[shellAt] = `SHELL ${shell.join(" | ")}`;
     else lines.splice(shellAt, 1);
@@ -1121,6 +1270,29 @@ export function ui5Look(opts: Ui5LookOptions): string {
   // The launchpad's state keys change on every filter edit and say nothing: left out, so the line stays the same.
   // Two of them can stand side by side (?sap-iapp-state--history=..&sap-iapp-state=..): each is taken out with the "&" after it.
   const hash = location.hash.replace(/(?<=[?&])sap-[ix]app-state(--history)?=[^&/]*&?/g, "").replace(/[?&]$/, "");
+  // The route as the PAGE line shows it (bench 2026-12-08: ~1.5k tokens a run of OData keys): the launchpad's own
+  // sap-* parameters go, an active entity's null DraftUUID and IsActiveEntity=true go, and in the compact view a
+  // draft's guid keeps its last group (the part that tells two drafts apart; an address with "guid'…" still reads as a
+  // draft, risk.ts). An object's own key is kept whole, a UUID too (a RAP app's ID=…): the agent may need it.
+  const route = ((): string => {
+    // The intent's parameters, before the inner route ("&/"): the launchpad's own sap-* ones left out.
+    const at = hash.indexOf("&/");
+    const [head, inner] = at < 0 ? [hash, ""] : [hash.slice(0, at), hash.slice(at)];
+    const q = head.indexOf("?");
+    const params = q < 0 ? [] : head.slice(q + 1).split("&").filter((p) => p && !/^sap-/.test(p));
+    return `${q < 0 ? head : head.slice(0, q)}${params.length ? `?${params.join("&")}` : ""}${inner}`
+      .replace(/,?DraftUUID=guid'0{8}-0{4}-0{4}-0{4}-0{12}'/gi, "")
+      .replace(/,?IsActiveEntity=true/gi, "")
+      .replace(/\(,/g, "(")
+      .replace(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?([0-9a-f]{12})/gi, (g: string, last: string, at: number, all: string) => {
+        // A draft's: DraftUUID=…, or one in the route's path (/isSharedDraft=false/…). A key's value (ID=…,
+        // Obj(guid'…')) stays whole, and every guid in the full view.
+        const before = all.slice(0, at);
+        const key = /(\w+)=(?:guid')?$/.exec(before)?.[1];
+        const draft = key ? /^DraftUUID$/i.test(key) : !/(?:guid'|\()$/.test(before);
+        return opts.compact && draft ? `…${last}` : g;
+      });
+  })();
   // A draft: the server holds it, and it locks the document. Said on every view of the page (live 2026-11-23:
   // an Edit left a draft behind and nothing said it was there).
   let draft = "";
@@ -1172,20 +1344,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
         const ctl = it.getControl?.();
         const id = String(ctl?.getId?.() ?? "");
         if (!id) continue;
-        // The shortest tail cut at "-", ":" or "." that names this control alone (ui5Control's rule), else the id.
-        let handle = id;
-        for (let i = withIds ? id.length - 1 : 0; i > 0; i--) {
-          if (!/[-:.]/.test(id.charAt(i - 1))) continue;
-          const t = id.slice(i);
-          if (t.length < 4 || /^[-:.]/.test(t)) continue;
-          if (allControls.filter((x) => {
-            const o = String(x.getId?.() ?? "");
-            return !isA(x, "sap.m.Label") && (o === t || (o.endsWith(t) && /[-:.]/.test(o.charAt(o.length - t.length - 1))));
-          }).length === 1) {
-            handle = t;
-            break;
-          }
-        }
+        // The shortest tail that names this control (ui5Control's rule, idsOf), else the id.
+        const handle = withIds ? ids.handle(ctl) : id;
         out.push([norm(it.getLabel?.() ?? it.getName?.() ?? ""), handle]);
       }
     } catch {
@@ -1213,7 +1373,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   } catch {
     home = false;
   }
-  const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${hash.slice(0, 120)} was asked for and has not opened` : hash.slice(0, 120);
+  const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
   return `PAGE ${title} (${where})\n${draft}${filters}${more}${lines.join("\n")}`;
 }
 
@@ -1274,7 +1434,7 @@ export interface ControlResult {
    * TWOSTEP: marked, open it and pick the option. FOCUSENTER: marked, focus
    * it and press Enter. Others: why not.
    */
-  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
+  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "SEVERAL" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
   note: string;
   facts?: ControlFacts;
   /** For Enter: the default button of the open dialog. */
@@ -1291,6 +1451,10 @@ export interface ControlResult {
   edit?: boolean;
   /** select of an object-page section: its id, for the driver to see that the page stays there. */
   section?: string;
+  /** FACTS for a handle: the whole id of the control it names, the one an action on it goes to. */
+  id?: string;
+  /** SEVERAL: the controls the handle answers to, as the compact view writes them (type, #handle, text). */
+  several?: string[];
 }
 
 export function ui5Control(a: ControlRequest): ControlResult {
@@ -1582,6 +1746,166 @@ export function ui5Control(a: ControlRequest): ControlResult {
       return false;
     }
   };
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  /**
+   * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
+   * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
+   * leading ":" left out, 4 characters or more, labels left out). Of several controls, the one on screen. Several on
+   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed (a row and
+   * the controls in it name the row). A control's handle is the shortest tail that names it, kept while the app is
+   * the same and it still names it.
+   */
+  const idsOf = (controls: C[], seen: (x: C) => boolean) => {
+    const byId = new Map<string, C>();
+    for (const x of controls) {
+      const id = String(x?.getId?.() ?? "");
+      if (id && !byId.has(id)) byId.set(id, x);
+    }
+    const cut = (ch: string) => ch === "-" || ch === ":" || ch === ".";
+    let tails: Map<string, C[]> | null = null;
+    const tailsOf = (t: string): C[] => {
+      if (!tails) {
+        const m = new Map<string, C[]>();
+        for (const [id, x] of byId)
+          for (let i = 1; i < id.length; i++) {
+            if (!cut(id.charAt(i - 1))) continue;
+            const k = id.slice(i);
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        tails = m;
+      }
+      return tails.get(t) ?? [];
+    };
+    const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+    // The tails after "--" or "::" of each squeezed id, built once per read as the tails are: a look asks for many handles.
+    let sq: Map<string, C[]> | null = null;
+    const squeezedOf = (h: string): C[] => {
+      if (!sq) {
+        const m = new Map<string, C[]>();
+        for (const x of controls) {
+          const s = `--${squeeze(String(x?.getId?.() ?? ""))}`;
+          if (!s.includes("~")) continue;
+          for (let i = 2; i <= s.length; i++) {
+            const at = s.slice(i - 2, i);
+            const k = s.slice(i);
+            if ((at !== "--" && at !== "::") || !k.includes("~")) continue;
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        }
+        sq = m;
+      }
+      return sq.get(h) ?? [];
+    };
+    const shown = (x: C) => {
+      try {
+        return !!seen(x);
+      } catch {
+        return false;
+      }
+    };
+    const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
+      const u = Array.from(new Set(hits));
+      if (!u.length) return null;
+      const vis = u.filter(shown);
+      if (vis.length === 1) return { one: vis[0] };
+      if (!vis.length && u.length === 1) return { one: u[0] };
+      const many = vis.length ? vis : u;
+      // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
+      const rows = many.filter((x) => {
+        try {
+          return !!x.isA?.("sap.m.ListItemBase");
+        } catch {
+          return false;
+        }
+      });
+      const row = rows.length === 1 ? rows[0] : null;
+      const inRow = (x: C) => {
+        for (let p = x, i = 0; p && i < 40; p = p.getParent?.(), i++) if (p === row) return true;
+        return false;
+      };
+      if (row && many.every(inRow)) return { one: row };
+      return { several: many };
+    };
+    // What each handle names, asked once per read: the look asks again for the handles it tries.
+    const asked = new Map<string, { one?: C; several?: C[] }>();
+    const find = (raw: unknown): { one?: C; several?: C[] } => {
+      const h = String(raw ?? "")
+        .trim()
+        .replace(/^#/, "")
+        .replace(/^id=/, "");
+      if (!h) return {};
+      const exact = byId.get(h);
+      if (exact) return { one: exact };
+      const known = asked.get(h);
+      if (known) return known;
+      const r = resolve(h);
+      asked.set(h, r);
+      return r;
+    };
+    const resolve = (h: string): { one?: C; several?: C[] } => {
+      const after = tailsOf(h).filter((x) => {
+        const id = String(x.getId());
+        const sep = id.slice(id.length - h.length - 2, id.length - h.length);
+        return sep === "--" || sep === "::";
+      });
+      const squeezed = h.includes("~") ? squeezedOf(h) : [];
+      const named = pick([...after, ...squeezed]);
+      if (named) return named;
+      const t = h.replace(/^:+/, "");
+      if (t.length < 4) return {};
+      const whole = byId.get(t);
+      const label = (x: C) => {
+        try {
+          return !!x.isA?.("sap.m.Label");
+        } catch {
+          return false;
+        }
+      };
+      return pick([...(whole ? [whole] : []), ...tailsOf(t)].filter((x) => !label(x))) ?? {};
+    };
+    const w = window as C;
+    let app = "";
+    try {
+      app = `${location.pathname ?? ""}${String(location.hash ?? "").split(/[&?]/)[0]}`;
+    } catch {
+      /* no address */
+    }
+    if (!w.__sapMcpIds || w.__sapMcpIds.app !== app || w.__sapMcpIds.n > 5000) w.__sapMcpIds = { app, n: 0, of: {} };
+    const memo: { n: number; of: Record<string, string> } = w.__sapMcpIds;
+    const handle = (x: C): string => {
+      const id = String(x?.getId?.() ?? "");
+      if (!id) return id;
+      const kept = memo.of[id];
+      if (kept && find(kept).one === x) return kept;
+      const tries: string[] = [];
+      for (let i = id.length - 1; i > 0; i--) {
+        if (!cut(id.charAt(i - 1))) continue;
+        const t = id.slice(i);
+        if (!cut(t.charAt(0)) && !/^\d+$/.test(t)) tries.push(t);
+      }
+      const parts = id.split(/(--|::)/);
+      for (let k = parts.length - 1; k >= 0; k -= 2) {
+        const t = parts.slice(k).join("");
+        const s = squeeze(t);
+        if (s !== t) tries.push(s);
+      }
+      tries.sort((p, q) => p.length - q.length);
+      for (const t of tries)
+        if (t.length < id.length && find(t).one === x) {
+          memo.of[id] = t;
+          memo.n++;
+          return t;
+        }
+      return id;
+    };
+    return { find, handle, control: (id: string): C => byId.get(id) };
+  };
+  // ---- end of ids
+  const ids = idsOf(all, shownNow);
   /** The object page layout a control sits in. */
   const layoutOf = (x: C): C => {
     let p: C = x;
@@ -1666,45 +1990,43 @@ export function ui5Control(a: ControlRequest): ControlResult {
     return `: the page is in display mode. Press Edit first ({"do":"press","id":"${id}"}); this same id then takes the value, also later in the same call`;
   };
   let c: C = null;
+  let several: C[] = [];
   // The focus in a frame of this page (the app in an iframe of the launchpad) is that frame's: nothing here has it.
   if (!h) c = /^i?frame$/i.test(document.activeElement?.tagName ?? "") ? null : controlOf(document.activeElement);
   else {
-    c = all.find((x) => x.getId() === h);
-    if (!c) {
-      // "~" in a handle of the view stands for the app component's prefix (ui5Look's squeeze).
-      const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
-      const hits = all.filter((x) => {
-        const id: string = x.getId();
-        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
-      });
-      const vis = hits.filter(shownNow);
-      c = (vis.length ? vis : hits)[0];
-    }
-    if (!c) {
-      // A tail of an id cut at "-", ":" or "." ("LineItem-__clone904" for "...UI.v1.LineItem-__clone904"), a leading ":"
-      // left out, that names one control (one of those on screen; labels left out): the same rule as ui5Look's and ui5RowOf's, so the
-      // control judged is the control acted on. A tail several controls end with ("__clone19") names none.
-      const t = h.replace(/^:+/, "");
-      const tailHits = t.length < 4 ? [] : all.filter((x) => {
-        const id = String(x.getId?.() ?? "");
-        return !isA(x, "sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
-      });
-      const tailShown = tailHits.filter(shownNow);
-      c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
-    }
+    // The id, or a handle that names one control (idsOf: ui5Look's and ui5RowOf's rule too), so the control judged is
+    // the control acted on. A handle several controls answer to names none of them, but a row and its cells name the row ("__clone19").
+    const found = ids.find(h);
+    c = found.one ?? null;
+    several = found.several ?? [];
     if (!c && (a.op === "facts" || a.op === "select" || a.op === "click")) c = sectionByTitle(h);
     // A row the view showed that the page has drawn again (a table bound anew after Edit gives its rows new ids,
     // "__clone904" then "__clone1375"): the row of the same table that shows the same object, if there is one alone.
-    if (!c) c = redrawnRow(h);
+    if (!c && !several.length) c = redrawnRow(h);
     // A field's wrapper (a smart field, an mdc field) stands for the field it draws for input: the id the display
     // view shows ("ShippingCondition::Field") takes set, combo and check once Edit ran, in the same call.
     if (c) c = inputOf(c) ?? c;
   }
+  // Several controls, none by itself: said with the handle of each (the action is refused, never guessed).
+  if (!c && several.length)
+    return {
+      status: "SEVERAL",
+      note: h,
+      several: several.slice(0, 6).map((x) => {
+        let said = "";
+        try {
+          said = text(x.getText?.() ?? x.getTitle?.() ?? "");
+        } catch {
+          /* no text */
+        }
+        return `${name(x).replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${ids.handle(x)}${said ? ` "${said}"` : ""}`;
+      }),
+    };
   if (a.op === "facts") {
     const dd = dialogDefault();
     const lang = language();
     if (!c) return { status: h ? "NOTFOUND" : "FACTS", note: h, ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
-    return { status: "FACTS", note: "", facts: factsOf(c), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
+    return { status: "FACTS", note: "", facts: factsOf(c), ...(h ? { id: String(c.getId()) } : {}), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
   }
 
   for (const old of Array.from(document.querySelectorAll(`[${ATTR}]`))) old.removeAttribute(ATTR);
@@ -1786,32 +2108,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
 
   if (!c) return { status: "NOTFOUND", note: h };
   /** The control as the compact view names it: its short type and its shortest tail that finds it again (answers of a batch echo it). */
-  const shortId = (x: C): string => {
-    const id: string = x.getId();
-    const parts = id.split(/(--|::)/);
-    for (let k = parts.length - 1; k >= 2; k -= 2) {
-      const tail = parts.slice(k).join("");
-      const owners = all.filter((y) => {
-        const yid: string = y.getId();
-        return yid === tail || yid.endsWith(`--${tail}`) || yid.endsWith(`::${tail}`);
-      });
-      if (owners.length === 1 || (owners.filter(shownNow).length === 1 && shownNow(x))) return tail;
-    }
-    const squeeze = (y: string) => y.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
-    const sq = squeeze(id);
-    if (sq !== id) {
-      const sqAll = all.map((y): [C, string] => [y, squeeze(String(y.getId()))]);
-      const sqParts = sq.split(/(--|::)/);
-      for (let k = sqParts.length - 1; k >= 0; k -= 2) {
-        const tail = sqParts.slice(k).join("");
-        if (!tail.includes("~")) continue;
-        const owners = sqAll.filter(([, s]) => s === tail || s.endsWith(`--${tail}`) || s.endsWith(`::${tail}`)).map(([y]) => y);
-        if (owners.length === 1 || (owners.filter(shownNow).length === 1 && shownNow(x))) return tail;
-      }
-    }
-    return id;
-  };
-  const what = `${name(c).replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${shortId(c)}`;
+  const shortId = (x: C): string => ids.handle(x);
+  const what = `${name(c).split(".").pop()} #${shortId(c)}`;
   if (prop(c, "enabled") === false) return { status: "DISABLED", note: `${what} is disabled` };
 
   // ---- dropdown entry through the control's API

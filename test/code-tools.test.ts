@@ -60,7 +60,7 @@ describe("the gate", () => {
     const registry = new Registry([new FakeSap()], policyFromEnv({}));
     const recorder = new Recorder({ dir: tmpdir(), auto: false, by: "test" });
     for (const env of [{}, { SAP_CODE_TOOLS: "off" }, { SAP_CODE_TOOLS: "1" }, { SAP_CODE_TOOLS: "yes" }]) expect(registerCodeTools(server, registry, policyFromEnv({}), recorder, undefined, env)).toBe(false);
-    const { server: full } = createServer({ policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: tmpdir() }, "test") });
+    const { server: full } = createServer({ recordTools: true, policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: tmpdir() }, "test") });
     const { client } = await connected(full);
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toContain("sap_record");
@@ -855,7 +855,7 @@ describe("sap_record code with tidy", () => {
   test("answers the tidied draft, the removal log and the TODO list", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sap-code-rec-"));
     await writeFile(join(dir, "messy-create.saptest.json"), serializeTest(await messyRun()));
-    const { server } = createServer({ policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
+    const { server } = createServer({ recordTools: true, policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
     const { call } = await connected(server);
     const r = await call("sap_record", { op: "code", tidy: true, name: "messy create" });
     expect(r.error).toBe(false);

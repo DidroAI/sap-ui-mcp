@@ -580,7 +580,7 @@ describe("the ledger and the controls", () => {
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const ledger = new Ledger(join(dir, "ledger"), "mcp", () => new Date("2026-12-06T10:00:00Z"));
     const { surface, person } = personSurface();
-    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), ledger, pollMs: 5 });
+    const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), ledger, pollMs: 5 });
     const client = new Client({ name: "Claude Code", version: "0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);
@@ -602,7 +602,7 @@ describe("the ledger and the controls", () => {
     const ledger = new Ledger(join(dir, "ledger"), "mcp", () => new Date("2026-12-06T10:00:00Z"));
     const p = personSap();
     const surface: Surface = { name: "webgui", discover: async () => [{ ...p.sap.info }], open: async () => p.driver, doctor: async () => [] };
-    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), ledger, pollMs: 5 });
+    const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), ledger, pollMs: 5 });
     const client = new Client({ name: "Claude Code", version: "0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);

@@ -20,6 +20,11 @@ agent run ──record──▶ <name>.saptest.json ──replay──▶ pass /
                                            Playwright spec · Gherkin feature
 ```
 
+The agent's tools for this, `sap_record`, `sap_replay` and `sap_history`,
+are listed only with `SAP_RECORD_TOOLS=on` in the server's settings
+([Configuration](../reference/configuration.md#recording-and-files)). The
+CLI's `record` and `replay` work without it.
+
 To record what a person does by hand in Web GUI instead of an agent:
 [Record a person](record-a-person.md).
 

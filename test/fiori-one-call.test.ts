@@ -68,7 +68,7 @@ describe("a field's wrapper id takes the value once the page is in edit mode", (
     const r = ui5Control({ handle: "ShippingCondition::Field", op: "combo", value: "05" });
     expect(r.status).toBe("DONE");
     expect(r.note).toContain('chose "Ext. Planning"');
-    expect(r.note).toContain("#Field-comboBoxEdit");
+    expect(r.note).toContain("#comboBoxEdit");
   });
 
   test("check on the smart field: its check box", () => {

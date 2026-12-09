@@ -15,7 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, staleWrite, stopAfter, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, listRefusal, mayDestroy, type Policy, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
@@ -32,7 +32,7 @@ import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
-import { registerRecordTools } from "./record/tools.js";
+import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record/tools.js";
 import { panelRecorder } from "./record/panel.js";
 import { codeToolsOn, registerCodeTools } from "./record/code-tools.js";
 import { codeOf } from "./sdk/code.js";
@@ -60,11 +60,11 @@ export function writeRule(policy: Policy): string {
  * (Codex), so the first paragraph stands on its own: what this is, in the
  * user's words, and where to start. Routing between the tools follows.
  */
-function instructions(policy: Policy, systems = false, logon?: string): string {
+function instructions(policy: Policy, systems = false, logon?: string, recordTools = false): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI, Fiori and Web Dynpro in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
 When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it); otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks (more table rows or columns, a menu, an id not listed). Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
-Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}. Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay.${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
+Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}.${recordTools ? " Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay." : ""}${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
 
 /** How to leave a Web Dynpro app the transaction lists refuse: it has no command field. */
@@ -186,16 +186,16 @@ export function withNextStep(message: string, surface?: string): string {
  */
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const actionFields = {
-  do: z.enum(STEP_VERBS).describe("One action. For multiple steps use actions. set types a value, key submits a key, okcode submits a transaction command, f4 opens field help."),
+  do: z.enum(STEP_VERBS).describe("One action; several: actions. set types a value, key submits a key, f4 opens field help."),
   id: z.string().optional().describe("Control ID from the latest screen. For a table cell use the table ID with row and col."),
-  value: scalar.optional().describe("set: field text (newlines for editors). An ABAP editor with row replaces that line; without row it types at the cursor or replaces the selection. okcode: command such as /nVA03, submitted immediately. check: boolean. select: false deselects a row."),
+  value: scalar.optional().describe("set: field text (newlines for editors; an ABAP editor's line with row). okcode: a command such as /nVA03, submitted at once. check: boolean. select: false deselects."),
   key: z.union([z.number(), z.string(), z.record(z.string(), z.string())]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value."),
-  row: z.number().optional().describe("Zero-based row for set, select or grid. For an ABAP editor, the line number from 1 (line N:)."),
+  row: z.number().optional().describe("Zero-based row for set, select or grid; an ABAP editor's line from 1."),
   col: z.string().optional().describe("Column ID for a table or grid cell."),
   how: z.string().optional().describe("grid: double, select or cell. tree: double, select, expand or collapse."),
   node: z.string().optional().describe("Tree node key."),
   button: z.string().optional().describe("Toolbar button ID; Web Dynpro: a menu entry's text."),
-  to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row, next, prev, first, last, left or right. An ABAP editor scrolls to its line number from 1."),
+  to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row (ABAP editor: line from 1), next, prev, first, last, left or right."),
   app: z.string().optional().describe("open: a Fiori intent (#SalesOrder-manage) or a Web Dynpro app (/SCMTMS/FRE_ORDER)."),
   timeout: z.number().optional().describe("Action timeout in seconds (default 180)."),
 };
@@ -207,7 +207,7 @@ const actionFields = {
 const stepSchema = z
   .object({
     // The action's own fields are those of sap_act (see the top-level fields); normalizeAction checks each step.
-    do: z.string().describe("Use the same do and action fields as a single sap_act call."),
+    do: z.string().describe("and the fields of one action"),
     expect: z.object({}).passthrough().optional().describe('Continue on an expected change, e.g. {"screen":"4001"}, {"screen":"*"}, {"popup":true} or {"status":"W"}.'),
     show: z.boolean().optional().describe("Include the screen after this step."),
     unseen: z.boolean().optional().describe("Allow a write on a screen first reached in this batch. The write policy still applies."),
@@ -254,6 +254,8 @@ export interface ServerOptions {
   pollMs?: number;
   /** The state folder where sap_replay saves each recording's last result (record/receipts.ts); the entry points pass stateHome. Default: none. */
   state?: string | undefined;
+  /** Lists sap_record, sap_replay and sap_history (record/tools.ts recordToolsOn); default: SAP_RECORD_TOOLS=on or SAP_CODE_TOOLS=on. The CLI's daemon always does. */
+  recordTools?: boolean;
 }
 
 /** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
@@ -362,7 +364,7 @@ export function codeFromEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state }: ServerOptions) {
+export function createServer({ policy, surfaces, view = "diff", record, ledger, code = codeFromEnv(process.env.SAP_CODE), structured = structuredFromEnv(process.env.SAP_STRUCTURED), systems, logon, headless = false, hints = true, pollMs, state, recordTools = recordToolsOn(process.env) }: ServerOptions) {
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   const views = new Views(view, hints);
   const recordOpts = record ?? recorderOptionsFromEnv(process.env, `${SERVER_NAME} ${SERVER_VERSION}`);
@@ -375,7 +377,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       description: "See and drive the SAP screens open on this machine (SAP GUI for Windows, Web GUI, Fiori, Web Dynpro), with guardrails on writes",
       websiteUrl: "https://github.com/DidroAI/sap-ui-mcp",
     },
-    { instructions: instructions(policy, !!systems, logon) });
+    { instructions: instructions(policy, !!systems, logon, recordTools) });
   // The extension's side panel learns who the agent is once the client said its name.
   const agent = () => agentName(server.server.getClientVersion());
   if (ledger) ledger.agent = () => (server.server.getClientVersion() ? agent() : "");
@@ -394,7 +396,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const value = action.do === "key" ? String(action.key ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" || action.do === "combo" ? String(action.value ?? action.app ?? "").slice(0, 80) : "";
     systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
   };
-  const session = z.string().optional().describe("Session ID from sap_sessions for this call. Defaults to the active session. Also accepts a number, system, transaction or surface.");
+  const session = z.string().optional().describe("from sap_sessions: id, number, system, transaction or surface; default: the active session");
   const queue = new SessionQueue();
   /** The data of an answer, when structured output is on; undefined (nothing added) when it is off. */
   const data = <T extends Record<string, unknown>>(make: () => T): T | undefined => (structured ? make() : undefined);
@@ -1023,12 +1025,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * A Web Dynpro handle the agent wrote for the stable id the act ran with (the judge gives the id whole): what the
    * agent wrote is right, and it is what the code line and the note keep.
    */
-  const handleOfActed = (acted: unknown, wrote: unknown): boolean => typeof acted === "string" && typeof wrote === "string" && acted !== wrote && !acted.startsWith("wnd[") && namesSid(acted, wrote);
-  /** The action as the agent's code repeats it: with the Web Dynpro handle it wrote, not the stable id whole. */
-  const asWritten = (acted: NormalizedAction, wrote: unknown): NormalizedAction => (handleOfActed(acted.id, wrote) ? ({ ...acted, id: wrote as string } as NormalizedAction) : acted);
+  const handleOfActed = (acted: unknown, wrote: unknown, named = false): boolean =>
+    typeof acted === "string" && typeof wrote === "string" && acted !== wrote && (named || (!acted.startsWith("wnd[") && namesSid(acted, wrote)));
+  /** The action as the agent's code repeats it: with the handle it wrote (Web Dynpro, Fiori: `named`), not the id whole. */
+  const asWritten = (acted: NormalizedAction, wrote: unknown, named = false): NormalizedAction => (handleOfActed(acted.id, wrote, named) ? ({ ...acted, id: wrote as string } as NormalizedAction) : acted);
   /** The note of an act on an id written nearly right says what it was read as: "set txtX (you wrote ctxtX)". */
-  const youWrote = (note: string, acted: unknown, wrote: unknown): string => {
-    if (wrote === undefined || acted === wrote || handleOfActed(acted, wrote)) return note;
+  const youWrote = (note: string, acted: unknown, wrote: unknown, named = false): string => {
+    if (wrote === undefined || acted === wrote || handleOfActed(acted, wrote, named)) return note;
     const nl = note.indexOf("\n");
     const line = ` (you wrote ${String(wrote)})`;
     return nl < 0 ? `${note}${line}` : `${note.slice(0, nl)}${line}${note.slice(nl)}`;
@@ -1046,7 +1049,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
@@ -1057,11 +1060,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, await d.refresh())) throw new ActionError(changedTab);
       return actAsJudged(d, action, judged);
     };
-    const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
-    const done = `${youWrote(shortNote(note), action.id, wrote)}${setAsOkcode(action)}`;
+    // History and recording keep the handle the agent wrote; the act runs on the whole id the guard judged.
+    const asSaid = asWritten(action, wrote, named);
+    const { note, entry } = await runWithHistory(session, asSaid, () => recorder.act(d, action, risk, execute, asSaid.id));
+    const done = `${youWrote(trimNote(shortNote(note), wrote, d.info.surface === "fiori"), action.id, wrote, named)}${setAsOkcode(action)}`;
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
-    const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote))}` : "";
+    const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote, named))}` : "";
     // The action closed the session's own window (the ABAP Debugger's Exit): its note says what now; nothing to read,
     // not even the header (a read that still reached the closing window would forget the Exit).
     const gone = d.closed?.();
@@ -1218,7 +1223,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         // An id written nearly right: the act goes to the control the guard judged (asJudged).
         const acting = asJudged(action, assessment);
         const label = labelOn(views.lastComplete(info.id), acting.id);
-        const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id).catch((e: unknown) =>
+        const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named).catch((e: unknown) =>
           e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail((e as Error).message) : failedOn(at, e),
         );
         if (!r.isError) tell(info, acting, "ran", label);
@@ -1470,7 +1475,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         try {
           const d = driver;
           const judged = before.text;
-          recorded = await runWithHistory(d.info.id, acting, () => recorder.act(d, acting, j.assessment.risk, () => actAsJudged(d, acting, judged)));
+          const asSaid = asWritten(acting, s.action.id, j.assessment.named);
+          recorded = await runWithHistory(d.info.id, asSaid, () => recorder.act(d, acting, j.assessment.risk, () => actAsJudged(d, acting, judged), asSaid.id));
         } catch (e) {
           if (e instanceof NotRun) {
             end = { why: e.why, text: `${what} did not run: ${e.message}`, error: false, next: n };
@@ -1485,8 +1491,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         tell(j.info, acting, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
-        codes.push(codeOf(asWritten(acting, s.action.id)));
+        lines.push(`${n}. ${youWrote(trimNote(shortNote(recorded.note), s.action.id, j.info.surface === "fiori"), acting.id, s.action.id, j.assessment.named)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
+        codes.push(codeOf(asWritten(acting, s.action.id, j.assessment.named)));
         // The action closed the session's own window (the ABAP Debugger's Exit): its answer says what now; nothing to
         // read, not even the header (a read that still reached the closing window would forget the Exit).
         const gone = driver.closed?.();
@@ -1580,7 +1586,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_act",
     {
       title: "Act on the SAP screen",
-      description: `Use to enter values, choose controls, press keys or open a transaction in the current or a second SAP session. Returns the resulting screen or what changed: act on the answer; do not call sap_look. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
+      description: `Use to enter values, press buttons or keys, or open a transaction or app. Returns the resulting screen or what changed: act on the answer; do not call sap_look. ${policy.write === "off" ? "Actions that may write are refused." : "Actions that may write run."}`,
       // Loose: "action":{...}, the older shape of one action, still works (clients and recordings that send it), and so do "timing" and other keys an action passes on.
       inputSchema: z
         .object({
@@ -1735,9 +1741,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return history.get(id)?.slice() ?? [];
     }, READS);
   }
-  const recordControls = registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured, (id) => queue.acting(id), state);
+  const recordControls = registerRecordTools(server, registry, policy, recorder, serial, recentActions, structured, (id) => queue.acting(id), state, recordTools);
   registerCodeTools(server, registry, policy, recorder, serial, process.env, recentActions, structured);
-  withoutSdkDefaults(server);
+  withoutSdkDefaults(server, recordTools ? [] : RECORD_TOOLS);
 
   // The extension's Start/Stop recording button: the same person recording as sap_record watch.
   return { server, registry, recorder, panelRecord: panelRecorder(registry, recorder, recordControls) };
@@ -1764,7 +1770,7 @@ type CallTool = (
  * 25 tokens per tool in every conversation. The SDK has no option for either,
  * so the handler it installed is wrapped (test/surface.test.ts checks it).
  */
-function withoutSdkDefaults(server: McpServer): void {
+function withoutSdkDefaults(server: McpServer, unlisted: readonly string[] = []): void {
   const handlers = (server.server as unknown as { _requestHandlers?: Map<string, ListTools> })._requestHandlers;
   const inner = handlers?.get("tools/list");
   if (!handlers || !inner) return;
@@ -1783,6 +1789,8 @@ function withoutSdkDefaults(server: McpServer): void {
   if (call)
     (handlers as unknown as Map<string, CallTool>).set("tools/call", async (request, extra) => {
       const p = request.params;
+      // A record tool this server does not list: what turns it on, and how to record without it.
+      if (unlisted.includes(p.name)) return { isError: true, content: [{ type: "text", text: recordToolsOff(p.name) }] };
       // Older clients can still call the original names. Advertise only the canonical tools.
       if (p.name === "sap_code_library") p.name = "sap_library";
       else if (p.name === "sap_code_save") p.name = "sap_workflow_save";
@@ -1797,6 +1805,11 @@ function withoutSdkDefaults(server: McpServer): void {
       if (out.isError && first?.type === "text" && first.text) first.text = plainValidationError(p.name, first.text);
       return out;
     });
+}
+
+/** The answer to a call of sap_record, sap_replay or sap_history when they are not listed. */
+export function recordToolsOff(tool: string): string {
+  return `${tool} is off in this server. The user turns sap_record, sap_replay and sap_history on with SAP_RECORD_TOOLS=on in its settings. Without them, a person records with the Chrome extension's Start recording button or the CLI (sap-ui-automation record start, replay).`;
 }
 
 /**

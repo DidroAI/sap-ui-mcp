@@ -750,6 +750,11 @@ export function noControl(id: string, close: string[] = []): ActionError {
   return new ActionError(`No control "${want}" on this screen${closestText(close)}.${hint} Take the id from sap_look (the text after # in the compact view); the screen may have changed.`);
 }
 
+/** The refusal of an id several controls answer to: nothing is guessed, each is named with its handle. */
+export function severalControls(id: string, several: string[]): ActionError {
+  return new ActionError(`"${id.trim()}" names several controls${several.length ? `: ${several.join(", ")}` : ""}. Nothing was done. Use the id of the one you mean (the text after #).`);
+}
+
 /** The ids of a compact Fiori view (the text after #), each with its control's type when the line names one. */
 export function viewHandles(view: string): { id: string; type: string }[] {
   const out: { id: string; type: string }[] = [];

@@ -26,10 +26,15 @@ const keyOf = (line: string): string => line.split("  ", 1)[0] ?? line;
 /**
  * A Fiori view (src/fiori): a `FIORI` header, a `PAGE title (hash)` line, then one line per control, nested
  * by indentation, each with its `#id`; popups are `POPUP` lines. Its lines are keyed by that id (a line
- * without one by its first word), each line on its own: the indentation is nesting, not the rows of a grid.
+ * without one by its first word; the disabled buttons of a parent, one `DISABLED #a "A", #b "B"` line, by its first id), each line on its own: the indentation is nesting, not the rows of a grid.
  */
 export const isFioriView = (view: string): boolean => view.startsWith("FIORI");
-const fioriKey = (line: string): string => /(?:^|\s)#(\S+)/.exec(line)?.[0].trim() ?? line.trim().split(/\s/, 1)[0] ?? line;
+const fioriKey = (line: string): string => {
+  // A DISABLED line by its first button: each group pairs with itself, not with the group in the same place.
+  const off = /^\s*DISABLED (#[^\s,]+)/.exec(line);
+  if (off) return `DISABLED ${off[1]}`;
+  return /(?:^|\s)#(\S+)/.exec(line)?.[0].trim() ?? line.trim().split(/\s/, 1)[0] ?? line;
+};
 
 interface Block {
   key: string;
@@ -88,6 +93,8 @@ export interface DiffOptions {
    * grid's or tree's columns are given whole, never "as before" (the full view lists columns the compact leaves out).
    */
   wholeHeads?: boolean;
+  /** The view before was of another route of the same app (sameApp): the header says so, and its `~ PAGE` line shows where. */
+  route?: boolean;
 }
 
 /** What marks a field SAP changed by itself, not the agent. */
@@ -164,6 +171,9 @@ export function sameControl(line: string, acted: string): boolean {
   const part = (x: string, y: string) => x.startsWith(`${y}-`) && x.slice(y.length) !== "-HIGH";
   if (a === b || part(a, b) || part(b, a)) return true;
   if (["/", "--", "::"].some((sep) => a.endsWith(`${sep}${b}`) || b.endsWith(`${sep}${a}`))) return true;
+  // A Fiori handle cut at "-", ":" or "." (src/fiori/ui5.ts idsOf), against the whole id the act ran with.
+  const tail = (x: string, y: string) => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
+  if (tail(a, b) || tail(b, a)) return true;
   // A SAP GUI field as the resolver takes it (src/sapgui/resolve.ts): by its SAP name (VBKD-BSTKD for txtVBKD-BSTKD),
   // with another type before it (ctxtRF05L-BELNR for txtRF05L-BELNR), a criterion by its name (MS_MATNR, its -LOW
   // field) or its field without the report's prefix (WERKS-LOW for MS_WERKS-LOW).
@@ -239,6 +249,27 @@ export function popupOver(over: string, view: string): boolean {
 /** Do the two views show the same screen: same transaction, program, screen number, and the same windows with the same titles? */
 export function sameScreen(a: string, b: string): boolean {
   return frame(a) === frame(b);
+}
+
+/** The app intent of a Fiori view's PAGE line (`#Customer-manage` of `PAGE t (#Customer-manage&/C_X(...))`), or "". */
+const intentOf = (page: string): string => {
+  const at = page.indexOf(" (#");
+  return at < 0 ? "" : (/^#[^&?/,)\s]+/.exec(page.slice(at + 2))?.[0] ?? "");
+};
+
+/**
+ * Two Fiori views of one app whose route changed (a Go, a draft saved, an object page of its list): the same header
+ * and popups, and PAGE lines of the same app intent. Their diff is worth giving when most lines are shared (views.ts).
+ */
+export function sameApp(a: string, b: string): boolean {
+  if (!isFioriView(a) || !isFioriView(b)) return false;
+  const wa = windows(a);
+  const wb = windows(b);
+  const page = (l: string) => (l.startsWith("PAGE ") ? `PAGE ${intentOf(l)}` : l);
+  if (wa.length !== wb.length || (a.split("\n", 1)[0] ?? "") !== (b.split("\n", 1)[0] ?? "")) return false;
+  const pa = wa.find((l) => l.startsWith("PAGE "));
+  if (!pa || !intentOf(pa)) return false;
+  return wa.every((l, i) => page(l) === page(wb[i] as string));
 }
 
 interface Flip {
@@ -369,7 +400,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
     }
   let lines = foldFlips(foldFlips(out, closed, "closed for input (read-only now), values as before"), opened, "open for input again (edit), values as before").filter((l) => l !== GONE);
   if (isFioriView(next)) lines = foldGone(lines);
-  return { text: [`CHANGED ${changed} of ${total} lines${gone ? ` (${gone} gone)` : ""}${on}${back} (${from}same screen; every other line is unchanged):`, ...lines].join("\n"), changed, gone, total };
+  return { text: [`CHANGED ${changed} of ${total} lines${gone ? ` (${gone} gone)` : ""}${on}${back} (${from}${o.route ? "same app, the page changed" : "same screen"}; every other line is unchanged):`, ...lines].join("\n"), changed, gone, total };
 }
 
 /** From this many lines on, the lines of a Fiori view that are gone share one line of the diff. */

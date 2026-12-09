@@ -159,7 +159,7 @@ describe("a responsive table's columns: the ones drawn, the ones under each row,
     expect(ui5Look({ compact: true })).toContain("row: 1000 | Berlin | Main St 1");
     const r = ui5Look({ compact: true, id: "table", cols: ["Street", "Role"] });
     expect(r).toContain('NOTE no column "role"; the columns are: Business Partner | City | Street.');
-    expect(r).toContain("row 0 #table-row0: Main St 1");
+    expect(r).toContain("row 0 #row0: Main St 1");
   });
 });
 

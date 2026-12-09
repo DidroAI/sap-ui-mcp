@@ -7,16 +7,18 @@ import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
 import { ActionError, type Action, type Assessment } from "../src/core/types.js";
 import { LOGON_REFUSAL } from "../src/core/words.js";
 import { WHOLE_SCREEN } from "../src/core/views.js";
-import { agentName, createServer, labelOn, statusTop, UNCHANGED, withStatus } from "../src/server.js";
+import { recordToolsOn } from "../src/record/tools.js";
+import { agentName, createServer, labelOn, recordToolsOff, statusTop, UNCHANGED, withStatus } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
 
 /** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` counts it). */
-async function setup(env: Record<string, string> = {}, canAsk = false) {
+/** `recordTools`: list sap_record, sap_replay and sap_history; default: what SAP_RECORD_TOOLS says (off in tests). */
+async function setup(env: Record<string, string> = {}, canAsk = false, recordTools?: boolean) {
   const surface = new FakeSurface("webgui");
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5 });
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5, ...(recordTools === undefined ? {} : { recordTools }) });
   const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
   const asked: unknown[] = [];
   if (canAsk)
@@ -71,7 +73,7 @@ describe("one normalised action for assess and act", () => {
 test.each(["field is a password field: this server never types a password. Type it yourself.", "This server never logs on; log on yourself, then ask again"])(
   "a driver refusal during act leaves credential input out of the session history: %s",
   async refusal => {
-    const { surface, call } = await setup();
+    const { surface, call } = await setup({}, false, true);
     const session = surface.add({ id: "chrome:1", transaction: "VA03" });
     await call("sap_act", { do: "key", key: "Enter" });
     session.failAct = new Error(refusal);
@@ -113,7 +115,7 @@ describe("the command field", () => {
 
 describe("the transaction a session is in", () => {
   test.each(["single", "batch"])("a %s action landing in a blocked transaction is reported, left with /n and excluded from drafts", async mode => {
-    const { surface, call } = await setup({ SAP_BLOCK_TCODES: "SE38" });
+    const { surface, call } = await setup({ SAP_BLOCK_TCODES: "SE38" }, false, true);
     surface.add(
       { id: "chrome:1", system: "ABA", transaction: "SESSION_MANAGER" },
       {
@@ -549,7 +551,7 @@ describe("the SDK line in the answer", () => {
   });
 
   test('sap_record {"op":"code"} with no recording on: a draft of the actions that ran on the session, the last 200', async () => {
-    const { surface, call } = await setup();
+    const { surface, call } = await setup({}, false, true);
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     expect((await call("sap_record", { op: "code" })).text).toContain("no action ran");
     await call("sap_act", { action: { do: "okcode", value: "/nVA03" } });
@@ -1178,15 +1180,58 @@ describe("an action's answer needs no sap_look after it", () => {
   });
   test("sap_act says to act on its answer, sap_look what it is for, and tools/list stays within its budget", async () => {
     for (const write of ["off", "on"]) {
-      const { client } = await setup({ SAP_WRITE: write });
+      const { client } = await setup({ SAP_WRITE: write }, false, false);
       const tools = (await client.listTools()).tools;
       expect(tools.find((t) => t.name === "sap_act")?.description).toContain("act on the answer; do not call sap_look.");
       expect(tools.find((t) => t.name === "sap_look")?.description).toContain("only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full)");
       expect(client.getInstructions()).toContain("sap_look only for what it lacks");
       // Read on every call: 10,295 characters when this was set (SAP-54), the same number of tools; open's "key" (an
       // object by its id) added 31; sap_look's "query" (lines with a text, as grep) 104; open's key as an object
-      // ({"Customer":"USCU_S04"}, as the docs show it) 112.
-      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(10_746);
+      // ({"Customer":"USCU_S04"}, as the docs show it) 112. 2026-12-09: sap_record, sap_replay and sap_history off by
+      // default (0 calls in 176 Fiori bench runs, ~1.75k tokens on every model call) and sap_act's text trimmed: 6,008.
+      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(6_050);
+      expect(client.getInstructions()?.length ?? 0).toBeLessThanOrEqual(1_150);
     }
+  });
+});
+
+describe("sap_record, sap_replay and sap_history are listed only on request", () => {
+  const RECORD = ["sap_history", "sap_record", "sap_replay"];
+  test("off by default: not listed, not in the instructions, and a call says how to turn them on", async () => {
+    const saved = { r: process.env.SAP_RECORD_TOOLS, c: process.env.SAP_CODE_TOOLS };
+    delete process.env.SAP_RECORD_TOOLS;
+    delete process.env.SAP_CODE_TOOLS;
+    try {
+      const { client, call, surface } = await setup();
+      surface.add({ id: "chrome:1", system: "ABA", transaction: "VA03" });
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const n of RECORD) expect(names).not.toContain(n);
+      expect(names).toEqual(["sap_sessions", "sap_use", "sap_look", "sap_act", "sap_screenshot"]);
+      expect(client.getInstructions()).not.toContain("sap_record");
+      expect(client.getInstructions()).not.toContain("sap_history");
+      for (const n of RECORD) {
+        const r = await call(n, { op: "start", name: "x" });
+        expect(r.error).toBe(true);
+        expect(r.text).toBe(recordToolsOff(n));
+        expect(r.text).toContain("SAP_RECORD_TOOLS=on");
+        expect(r.text).toContain("sap-ui-automation record start");
+      }
+      // Nothing was acted on, nothing recorded.
+      expect(surface.acts()).toEqual([]);
+    } finally {
+      for (const [k, v] of [["SAP_RECORD_TOOLS", saved.r], ["SAP_CODE_TOOLS", saved.c]] as const) if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  test("SAP_RECORD_TOOLS=on lists them and names them in the instructions; SAP_CODE_TOOLS=on too (a workflow starts from sap_history)", async () => {
+    expect(recordToolsOn({})).toBe(false);
+    for (const v of ["off", "1", "yes", ""]) expect(recordToolsOn({ SAP_RECORD_TOOLS: v })).toBe(false);
+    expect(recordToolsOn({ SAP_RECORD_TOOLS: "on" })).toBe(true);
+    expect(recordToolsOn({ SAP_RECORD_TOOLS: " ON " })).toBe(true);
+    expect(recordToolsOn({ SAP_CODE_TOOLS: "on" })).toBe(true);
+    const { client } = await setup({}, false, true);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    for (const n of RECORD) expect(names).toContain(n);
+    expect(client.getInstructions()).toContain("Record and repeat a regression test: sap_record, then sap_replay.");
   });
 });

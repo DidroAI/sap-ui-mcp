@@ -18,7 +18,7 @@ async function setup(env: Record<string, string> = { SAP_WRITE: "on" }, sap = ne
   const dir = await mkdtemp(join(tmpdir(), "saprepair-"));
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   const policy = policyFromEnv(env);
-  const { server } = createServer({ policy, surfaces: [sap], record });
+  const { server } = createServer({ recordTools: true, policy, surfaces: [sap], record });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

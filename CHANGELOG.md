@@ -52,6 +52,60 @@ change the tools or the view format.
 
 ### Changed
 
+- **Breaking for agents that record:** `sap_record`, `sap_replay` and
+  `sap_history` are no longer listed by default. They were called 0 times
+  in 176 Fiori bench runs, yet their descriptions cost about 1,750 tokens
+  on every model call. `SAP_RECORD_TOOLS=on` lists them again
+  (`SAP_CODE_TOOLS=on` does too: a workflow starts from `sap_history`).
+  A call to one of them while off says how to turn them on. The CLI
+  (`sap-ui-automation record`, `replay`) and the extension's Start
+  recording button record as before, with no setting. `sap_act`'s schema
+  says the same in fewer words (ABAP editor notes shortened, the session
+  field's text shared by `sap_look` and `sap_screenshot` cut by half).
+  tools/list is 6,008 characters instead of 10,377, and the instructions
+  1,138 instead of 1,240 (writes off): about 1.95k tokens less on every model call,
+  ~24k per run on the Fiori bench (12.4 calls per run).
+
+- Fiori: the compact view writes each SAPUI5 id as its shortest tail cut
+  at `-`, `:` or `.` (was `--` or `::` only) that names the control:
+  `fin.ar.lineitems.display.SmartFilterBar-btnGo` is `btnGo`,
+  `…SmartFilterBar-filterItemControl_BASIC-Customer` is `Customer`. A
+  control keeps its handle while the app is the same and the handle still
+  names it. Actions take the short or the whole id; the server acts with
+  the whole id of the control the guard judged. A handle several controls
+  answer to (two visible buttons ending in `--Add`) is refused with each of
+  them, where before the first was taken; a row and the controls in it
+  name the row (`__clone19`), and a handle two UI5 frames answer to (the
+  app's iframe and the launchpad) is refused with both. A table's short id
+  with `row` or `col` is resolved before the guard too. `sap_history` and
+  recordings keep the handle the agent wrote; a recorded step's target has
+  the whole id. Ids were 28-39% of a Fiori view's tokens; this cuts them by
+  about a third, ~14k tokens per run on the Fiori bench.
+
+- Fiori compact view: lines the agent never used in 88 bench runs are left
+  out, and the full view keeps them all. A split menu button's inner split
+  button, main part and arrow have no line: the menu button's line names
+  the arrow, `(menu: #arrowButton)`. A filter bar item's wrapper, whose
+  field's line has the same label, has none, nor the launchpad's side menu
+  toggle. Disabled buttons of one parent share one line with their ids,
+  `DISABLED #ChangeButton "Edit Line Items", #ButtonBlockDunning "Block for
+  Dunning"`. A type is its class alone (`SFBMultiInput`, was
+  `smartfilterbar.SFBMultiInput`). Every control still resolves by its id,
+  and the guard judges it as before. About 8% fewer view characters, ~10k
+  tokens per run on the Fiori bench.
+
+- Fiori: a step that changes the route inside one app (Go, a draft saved)
+  is answered with a diff when most lines of both views are shared, where
+  before the whole view went out again. The diff's header says `same app,
+  the page changed`, and its `~ PAGE` line names the new page. The PAGE
+  line's route is shorter: no `sap-*` launchpad parameters, no null
+  `DraftUUID` or `IsActiveEntity=true`, and in the compact view a draft's
+  guid cut to its last group (an object's own key, a UUID too, stays whole,
+  and the full view keeps every guid). Each `DISABLED` line of a diff pairs
+  with the line of the same first button. An action's log line leaves out a wait that ended in under 5 s,
+  and on Fiori the control's type and id when they are the ones the agent
+  wrote (`1. press`); a type in a note is its class alone.
+
 - `SAP_WRITE=off`: a refusal only because nothing says the action is safe
   no longer says "do not look for another way". It says to use the
   control that only moves or reads (a tab, Back, Display), each judged on

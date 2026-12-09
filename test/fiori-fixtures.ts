@@ -159,6 +159,8 @@ export function installPage(controls: FakeControl[], page: { title?: string; has
     createTreeWalker: () => ({ nextNode: () => null }),
   };
   g.window = g;
+  // A page of its own: no handles kept from another test's page (ui5.ts idsOf).
+  delete g.__sapMcpIds;
   g.innerWidth = 1400;
   g.innerHeight = 900;
   g.location = { hash: page.hash ?? "#Fixture-display", search: "" };
@@ -173,6 +175,7 @@ export function removePage(): void {
     else g[k] = saved[k];
   }
   saved = undefined;
+  delete g.__sapMcpIds;
 }
 
 /** The element the last ui5Control call marked for the driver. */

@@ -5,12 +5,17 @@ description: "Every tool of the sap-ui-automation MCP server, what it does and w
 
 # MCP tools
 
-The server's tools, under the server name `sap-ui-automation`. Most are
-always listed: they find the open SAP sessions, read and act on them, and
-turn what the agent did into a test. Two more list and log on to the
-systems registered in the Chrome extension (`SAP_BROWSER=extension`), and
-three save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
-[Configuration](configuration.md#recording-and-files)).
+The server's tools, under the server name `sap-ui-automation`. Five are
+always listed: they find the open SAP sessions and read and act on them.
+Three turn what the agent did into a test when you turn them on
+(`SAP_RECORD_TOOLS=on`): they are off by default because every tool's
+description is sent to the model on every call. Two more list and log on
+to the systems registered in the Chrome extension (`SAP_BROWSER=extension`),
+and three save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
+which lists the record tools too,
+[Configuration](configuration.md#recording-and-files)). Without the record
+tools, the CLI (`sap-ui-automation record`, `replay`) and the extension's
+Start recording button still record.
 
 | Tool | Does | Listed |
 | --- | --- | --- |
@@ -19,9 +24,9 @@ three save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
 | [`sap_look`](#sap-look) | the screen as text | always |
 | [`sap_act`](#sap-act) | one action, or several (`actions`), then the new screen | always |
 | [`sap_screenshot`](#sap-screenshot) | a PNG of the window or tab | always |
-| [`sap_history`](#sap-history) | the session's recent actions and what each led to | always |
-| [`sap_record`](#sap-record) | records the run as a test | always |
-| [`sap_replay`](#sap-replay) | runs a recorded test again, with no model | always |
+| [`sap_history`](#sap-history) | the session's recent actions and what each led to | `SAP_RECORD_TOOLS=on` |
+| [`sap_record`](#sap-record) | records the run as a test | `SAP_RECORD_TOOLS=on` |
+| [`sap_replay`](#sap-replay) | runs a recorded test again, with no model | `SAP_RECORD_TOOLS=on` |
 | [`sap_systems`](#sap-systems) | lists the SAP systems registered in the Chrome extension | `SAP_BROWSER=extension` |
 | [`sap_logon`](#sap-logon) | opens a registered system and logs on; the server never sees the password | `SAP_BROWSER=extension` |
 | [`sap_library`](#sap-library) | find workflows or read their editable TypeScript | `SAP_CODE_TOOLS=on` |
@@ -34,7 +39,7 @@ and [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main
 The parameter tables below are the tools' input schemas: a test
 ([`test/docs-reference.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/docs-reference.test.ts))
 compares this page with what the server lists over MCP, by default, with
-the extension and with `SAP_CODE_TOOLS=on`. Older clients can still call
+the extension, with `SAP_RECORD_TOOLS=on` and with `SAP_CODE_TOOLS=on`. Older clients can still call
 `sap_code_library`, `sap_code_save` and `sap_code_test`: they are the
 same tools as `sap_library`, `sap_workflow_save` and `sap_workflow_run`,
 and are not listed.
@@ -367,7 +372,7 @@ Windows the window must not be minimized.
 
 ## sap_history
 
-The session's recent actions on this server, oldest first, each with what
+Listed only with `SAP_RECORD_TOOLS=on` (or `SAP_CODE_TOOLS=on`). The session's recent actions on this server, oldest first, each with what
 it led to: the screen and SAP's message, or the error. For an agent that
 finished a task and wants to keep the steps that worked
 ([Reusable workflows](../guides/workflows.md)).
@@ -388,7 +393,7 @@ has none.
 
 ## sap_record
 
-Records what `sap_act` does as a repeatable test, and marks what the test
+Listed only with `SAP_RECORD_TOOLS=on` (or `SAP_CODE_TOOLS=on`). Records what `sap_act` does as a repeatable test, and marks what the test
 must check. Explicit recording begins with `start`. Recent history is available after ordinary actions. Guide: [Recording and replay](../guides/record-replay.md).
 
 | Parameter | Type | Used by | Meaning |
@@ -436,7 +441,7 @@ a variable with no value (`${password}`) that a replay asks for.
 
 ## sap_replay
 
-Runs a recording again on the session, step by step, with no model: the
+Listed only with `SAP_RECORD_TOOLS=on` (or `SAP_CODE_TOOLS=on`). Runs a recording again on the session, step by step, with no model: the
 same actions on the same ids, under the same write setting and transaction
 lists as `sap_act`.
 
@@ -616,7 +621,8 @@ when it applies).
 5. An empty line, then the screen: `This is the whole screen.` and the
    whole compact view (it starts with `TRANSACTION ...` or the Fiori app's
    header), or on the same screen
-   `CHANGED n of m lines (same screen; every other line is unchanged):` followed
+   `CHANGED n of m lines (same screen; every other line is unchanged):` (Fiori,
+   another route of the same app: `same app, the page changed`) followed
    by `~`, `+`, `-` and `=` lines, or `NO CHANGE on the screen (n lines, exactly as in your last view).`. A
    diff that left out an E, W or A status bar line ends with
    `= sbar  status  <type>: <message>`.

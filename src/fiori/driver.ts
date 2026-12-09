@@ -24,7 +24,7 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, targetWrites, viewHandles } from "./risk.js";
+import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
@@ -132,8 +132,8 @@ export function pickEntry(texts: string[], wanted: string): number | string[] {
   return [];
 }
 
-/** The answer of `ui5RowOf`: the row's id, or why there is none. */
-type RowOf = { id: string } | { why: string } | null;
+/** The answer of `ui5RowOf`: the row's id and the whole id of the table the handle named, or why there is none. */
+type RowOf = { id: string; table?: string } | { why: string } | null;
 
 /**
  * In the page: the id of row `row` (counted from 0) of a UI5 table or list,
@@ -151,35 +151,180 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
   const h = String(a.handle ?? "")
     .replace(/^#/, "")
     .replace(/^id=/, "");
-  let c: U = all.find((x) => x.getId() === h);
-  if (!c) {
-    // "~" in a handle of the view stands for the app component's prefix (ui5Look's squeeze).
+  // biome-ignore lint/suspicious/noExplicitAny: UI5 controls
+  type C = any;
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  /**
+   * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
+   * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
+   * leading ":" left out, 4 characters or more, labels left out). Of several controls, the one on screen. Several on
+   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed (a row and
+   * the controls in it name the row). A control's handle is the shortest tail that names it, kept while the app is
+   * the same and it still names it.
+   */
+  const idsOf = (controls: C[], seen: (x: C) => boolean) => {
+    const byId = new Map<string, C>();
+    for (const x of controls) {
+      const id = String(x?.getId?.() ?? "");
+      if (id && !byId.has(id)) byId.set(id, x);
+    }
+    const cut = (ch: string) => ch === "-" || ch === ":" || ch === ".";
+    let tails: Map<string, C[]> | null = null;
+    const tailsOf = (t: string): C[] => {
+      if (!tails) {
+        const m = new Map<string, C[]>();
+        for (const [id, x] of byId)
+          for (let i = 1; i < id.length; i++) {
+            if (!cut(id.charAt(i - 1))) continue;
+            const k = id.slice(i);
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        tails = m;
+      }
+      return tails.get(t) ?? [];
+    };
     const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
-    const hits = all.filter((x) => {
-      const id: string = x.getId();
-      return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
-    });
-    const vis = hits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
-    c = (vis.length ? vis : hits)[0];
-  }
-  if (!c) {
-    // A tail cut at "-", ":" or ".", a leading ":" left out, that names one control: ui5Control's rule.
-    const t = h.replace(/^:+/, "");
-    const tailHits = t.length < 4 ? [] : all.filter((x) => {
-      const id = String(x.getId?.() ?? "");
-      return !x.isA?.("sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
-    });
-    const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
-    c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
-  }
+    // The tails after "--" or "::" of each squeezed id, built once per read as the tails are: a look asks for many handles.
+    let sq: Map<string, C[]> | null = null;
+    const squeezedOf = (h: string): C[] => {
+      if (!sq) {
+        const m = new Map<string, C[]>();
+        for (const x of controls) {
+          const s = `--${squeeze(String(x?.getId?.() ?? ""))}`;
+          if (!s.includes("~")) continue;
+          for (let i = 2; i <= s.length; i++) {
+            const at = s.slice(i - 2, i);
+            const k = s.slice(i);
+            if ((at !== "--" && at !== "::") || !k.includes("~")) continue;
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        }
+        sq = m;
+      }
+      return sq.get(h) ?? [];
+    };
+    const shown = (x: C) => {
+      try {
+        return !!seen(x);
+      } catch {
+        return false;
+      }
+    };
+    const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
+      const u = Array.from(new Set(hits));
+      if (!u.length) return null;
+      const vis = u.filter(shown);
+      if (vis.length === 1) return { one: vis[0] };
+      if (!vis.length && u.length === 1) return { one: u[0] };
+      const many = vis.length ? vis : u;
+      // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
+      const rows = many.filter((x) => {
+        try {
+          return !!x.isA?.("sap.m.ListItemBase");
+        } catch {
+          return false;
+        }
+      });
+      const row = rows.length === 1 ? rows[0] : null;
+      const inRow = (x: C) => {
+        for (let p = x, i = 0; p && i < 40; p = p.getParent?.(), i++) if (p === row) return true;
+        return false;
+      };
+      if (row && many.every(inRow)) return { one: row };
+      return { several: many };
+    };
+    // What each handle names, asked once per read: the look asks again for the handles it tries.
+    const asked = new Map<string, { one?: C; several?: C[] }>();
+    const find = (raw: unknown): { one?: C; several?: C[] } => {
+      const h = String(raw ?? "")
+        .trim()
+        .replace(/^#/, "")
+        .replace(/^id=/, "");
+      if (!h) return {};
+      const exact = byId.get(h);
+      if (exact) return { one: exact };
+      const known = asked.get(h);
+      if (known) return known;
+      const r = resolve(h);
+      asked.set(h, r);
+      return r;
+    };
+    const resolve = (h: string): { one?: C; several?: C[] } => {
+      const after = tailsOf(h).filter((x) => {
+        const id = String(x.getId());
+        const sep = id.slice(id.length - h.length - 2, id.length - h.length);
+        return sep === "--" || sep === "::";
+      });
+      const squeezed = h.includes("~") ? squeezedOf(h) : [];
+      const named = pick([...after, ...squeezed]);
+      if (named) return named;
+      const t = h.replace(/^:+/, "");
+      if (t.length < 4) return {};
+      const whole = byId.get(t);
+      const label = (x: C) => {
+        try {
+          return !!x.isA?.("sap.m.Label");
+        } catch {
+          return false;
+        }
+      };
+      return pick([...(whole ? [whole] : []), ...tailsOf(t)].filter((x) => !label(x))) ?? {};
+    };
+    const w = window as C;
+    let app = "";
+    try {
+      app = `${location.pathname ?? ""}${String(location.hash ?? "").split(/[&?]/)[0]}`;
+    } catch {
+      /* no address */
+    }
+    if (!w.__sapMcpIds || w.__sapMcpIds.app !== app || w.__sapMcpIds.n > 5000) w.__sapMcpIds = { app, n: 0, of: {} };
+    const memo: { n: number; of: Record<string, string> } = w.__sapMcpIds;
+    const handle = (x: C): string => {
+      const id = String(x?.getId?.() ?? "");
+      if (!id) return id;
+      const kept = memo.of[id];
+      if (kept && find(kept).one === x) return kept;
+      const tries: string[] = [];
+      for (let i = id.length - 1; i > 0; i--) {
+        if (!cut(id.charAt(i - 1))) continue;
+        const t = id.slice(i);
+        if (!cut(t.charAt(0)) && !/^\d+$/.test(t)) tries.push(t);
+      }
+      const parts = id.split(/(--|::)/);
+      for (let k = parts.length - 1; k >= 0; k -= 2) {
+        const t = parts.slice(k).join("");
+        const s = squeeze(t);
+        if (s !== t) tries.push(s);
+      }
+      tries.sort((p, q) => p.length - q.length);
+      for (const t of tries)
+        if (t.length < id.length && find(t).one === x) {
+          memo.of[id] = t;
+          memo.n++;
+          return t;
+        }
+      return id;
+    };
+    return { find, handle, control: (id: string): C => byId.get(id) };
+  };
+  // ---- end of ids
+  // The id, or a handle that names one control: ui5Control's rule (idsOf), so the row judged is the row acted on.
+  const found = idsOf(all, (x: C) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0).find(h);
+  if (found.several) return { why: `"${h}" names ${found.several.length} controls, not one table: use the id of the table from sap_look` };
+  let c: U = found.one ?? null;
   if (!c) return null;
+  const table = String(c.getId());
   // A smart or an mdc table wraps the table that holds the rows.
   for (let i = 0; i < 3 && c && !c.getItems && !c.getRows; i++) c = c.getTable?.() ?? c._oTable;
   if (!c) return { why: `${h} is not a table or a list` };
   if (typeof c.getItems === "function") {
     const items: U[] = c.getItems().filter((x: U) => !x.isA?.("sap.m.GroupHeaderListItem"));
     const it = items[a.row];
-    return it ? { id: it.getId() } : { why: `${h} has ${items.length} rows loaded; row ${a.row} is not among them` };
+    return it ? { id: it.getId(), table } : { why: `${h} has ${items.length} rows loaded; row ${a.row} is not among them` };
   }
   if (typeof c.getRows === "function") {
     const first: number = c.getFirstVisibleRow?.() ?? 0;
@@ -189,7 +334,7 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
     const byIndex = rows.find((x: U) => !!x.getBindingContext?.() && typeof x.getIndex === "function" && x.getIndex() === a.row);
     const r = byIndex ?? (rows.some((x: U) => typeof x.getIndex === "function") ? undefined : rows[a.row - first]);
     if (!r || !r.getBindingContext?.()) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
-    return { id: r.getId() };
+    return { id: r.getId(), table };
   }
   return { why: `${h} is not a table or a list` };
 }
@@ -731,8 +876,28 @@ export class FioriDriver implements Driver {
 
   // ---- routing
 
-  /** Runs the in-page control function in each UI5 frame until one knows the id. */
+  /**
+   * Runs the in-page control function in each UI5 frame until one knows the id. A handle is a tail unique in its own
+   * frame: when it is no whole id there and another frame (the launchpad around an app's iframe) names a control by it
+   * too, it names several, and the action is refused with each of them.
+   */
   private async control(req: ControlRequest, ui5: Frame[]): Promise<{ frame: Frame; result: ControlResult } | undefined> {
+    if (req.handle && ui5.length > 1) {
+      const facts = { handle: req.handle, op: "facts" } as ControlRequest;
+      const hits: { frame: Frame; result: ControlResult }[] = [];
+      for (const f of ui5) {
+        const result = await f.evaluate(ui5Control, facts).catch((): null => null);
+        if (result && (result.status === "SEVERAL" || (result.status === "FACTS" && result.facts))) hits.push({ frame: f, result });
+      }
+      const handle = String(req.handle).trim().replace(/^#/, "").replace(/^id=/, "");
+      const exact = hits.filter((x) => x.result.id === handle);
+      if (hits.length > 1 && exact.length !== 1) {
+        const several = hits.flatMap((x) => x.result.several ?? (x.result.facts ? [`${x.result.facts.type.replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${x.result.id ?? x.result.facts.id}${x.result.facts.text ? ` "${x.result.facts.text}"` : ""}`] : []));
+        return { frame: hits[0]!.frame, result: { status: "SEVERAL", note: handle, several: several.slice(0, 6) } };
+      }
+      const only = exact[0] ?? hits[0];
+      if (only) return req.op === "facts" ? only : this.control(req, [only.frame]);
+    }
     let miss: { frame: Frame; result: ControlResult } | undefined;
     for (const f of ui5) {
       const result = await f.evaluate(ui5Control, req).catch((e: Error): ControlResult => ({ status: "NOUI5", note: e.message.split("\n")[0] ?? "" }));
@@ -835,9 +1000,12 @@ export class FioriDriver implements Driver {
     if (frame) return webguiAssessInFrame(frame, action);
     // A key the surface does not have fails here, before the guard judges it.
     if (action.do === "key" && ui5.length && !keyOf(action)) throw unknownKey(action);
-    // A table's id with "row": judged as the action on that row, as act runs it.
+    // A table's id with "row": judged as the action on that row, as act runs it; acted on by the table's whole id.
     const onRow = await this.onRow(action, ui5);
-    if (onRow) return this.assessHere(onRow);
+    if (onRow) {
+      const { resolved: _r, named: _n, ...judged } = await this.assessHere(onRow.action);
+      return onRow.table && onRow.table !== action.id ? { ...judged, resolved: onRow.table, named: true } : judged;
+    }
     if (WEBGUI_ONLY.has(action.do)) {
       // An okcode that names an app, a grid row: judged as the Fiori action it becomes.
       const as = await this.inFiori(action, ui5).catch(() => undefined);
@@ -857,8 +1025,13 @@ export class FioriDriver implements Driver {
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
     const mine = hit?.result.dialogDefault;
     const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
+    if (hit?.result.status === "SEVERAL") throw severalControls(String(action.id), hit.result.several ?? []);
     if (!hit?.result.facts && typeof action.id === "string" && action.id.trim() && action.do !== "scroll" && action.do !== "f4") throw await this.noControl(action.id, ui5);
-    return assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language });
+    const judged = assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language });
+    // A handle (a tail of the id) is acted on by the whole id of the control judged (core/guard.ts asJudged), a
+    // table's with its row and column too: the handle is resolved once, here.
+    const whole = hit?.result.facts ? hit.result.id : undefined;
+    return whole && whole !== action.id ? { ...judged, resolved: whole, named: true } : judged;
   }
 
   /**
@@ -959,7 +1132,7 @@ export class FioriDriver implements Driver {
     }
 
     const onRow = await this.onRow(action, ui5);
-    if (onRow) return this.act1(onRow);
+    if (onRow) return this.act1(onRow.action);
 
     const op = OPS[action.do];
     if (!op) throw new ActionError(`Unknown action "${action.do}" for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, focus, scroll or open.`);
@@ -1054,6 +1227,8 @@ export class FioriDriver implements Driver {
           await target.focus({ timeout: 8000 });
           await this.page.keyboard.press("Enter");
           break;
+        case "SEVERAL":
+          throw severalControls(id, r.several ?? []);
         case "NOITEM":
         case "DISABLED":
         case "NOTFIT":
@@ -1143,7 +1318,7 @@ export class FioriDriver implements Driver {
    * row's id, as the view lists the row. Undefined when the action names no row, or the id is no table or list here.
    * assess and act both go through it, so the row judged is the row acted on.
    */
-  private async onRow(action: Action, ui5: Frame[]): Promise<Action | undefined> {
+  private async onRow(action: Action, ui5: Frame[]): Promise<{ action: Action; table?: string } | undefined> {
     if (typeof action.row !== "number" || !ROW_VERBS.has(action.do) || action.col !== undefined || !action.id) return undefined;
     for (const f of ui5) {
       const r = await f.evaluate(ui5RowOf, { handle: String(action.id), row: action.row }).catch((): RowOf => null);
@@ -1153,7 +1328,7 @@ export class FioriDriver implements Driver {
         throw new ActionError(r.why);
       }
       const { row: _row, ...rest } = action;
-      return { ...rest, id: r.id };
+      return { action: { ...rest, id: r.id }, ...(r.table ? { table: r.table } : {}) };
     }
     return undefined;
   }
