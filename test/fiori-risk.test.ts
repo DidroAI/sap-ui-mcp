@@ -165,6 +165,12 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["Execute Print Preview", button("Execute Print Preview"), "commit", "button that is not known to be safe"],
   ["Mailvorschau", button("Mailvorschau"), "commit", "button that is not known to be safe"],
   ["Preview of Email", button("Preview of Email"), "commit", "button that is not known to be safe"],
+  // follow-up of #126: a second function joined to the safe word, a posting noun; a "/" in a term joins nothing
+  ["Refresh and Settle", button("Refresh and Settle"), "commit", "button that is not known to be safe"],
+  ["Refresh/Settle", button("Refresh/Settle"), "commit", "button that is not known to be safe"],
+  ["Display and Settle", button("Display and Settle"), "commit", "button that is not known to be safe"],
+  ["Refresh with Posting", button("Refresh with Posting"), "commit", "text says it writes"],
+  ["Other G/L Account", button("Other G/L Account"), "navigate", "text says it does not write"],
   // review round 2, F4: a question in a popover or an action sheet; a question that also says input will be lost
   ["OK of a question in a popover", button("OK", dialog("Question", "Assign order 4711 to supplier 100?", "sap.m.Popover")), "commit", "confirms a question"],
   ["emphasized OK of a question in a popover", button("OK", { buttonType: "Emphasized", ...dialog("Question", "Assign order 4711 to supplier 100?", "sap.m.Popover") }), "commit", "confirms a question"],
@@ -664,7 +670,9 @@ describe("review round 3, verifier: allow lists that fail closed", () => {
       for (const t of ["Undo Posting", "Pay Invoice", "Retry"]) expect([h, t, assessControl(link(t, [h]), EN).risk]).toEqual([h, t, "commit"]);
     expect(assessControl(link("4711", ["onItemLinkPress"]), EN).risk).toBe("navigate");
     expect(assessControl(link("4711", ["onRetryLinkPress"]), EN).risk).toBe("commit");
-    expect(assessControl(link("Undo Posting", ["onDetailLinkPress"]), EN).risk).toBe("navigate");
+    expect(assessControl(link("Pay Invoice", ["onDetailLinkPress"]), EN).risk).toBe("navigate");
+    // "Posting" is a commit word (follow-up of #126): the text decides before the handler's name.
+    expect(assessControl(link("Undo Posting", ["onDetailLinkPress"]), EN).risk).toBe("commit");
     // A sign is no value: "+1" may vote or add.
     expect(assessControl(link("+1", ["onLinkPress"]), EN).risk).toBe("commit");
     // The cost, accepted: a link named for its object, on a name, is refused with writes off.

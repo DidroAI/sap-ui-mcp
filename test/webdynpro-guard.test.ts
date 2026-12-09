@@ -144,12 +144,12 @@ describe("Web Dynpro guard: presses by text", () => {
     expect(judge(ovp, { do: "press", id: search.sid }).risk).toBe("navigate");
   });
   test("a safe word with an act word or a second function beside it: commit (review P0 #2, safeTexts)", () => {
-    for (const text of ["Email Preview", "Trigger Preview", "Execute Print Preview", "Preview of Email", "Refresh and Settle", "Display (Ctrl+S)"]) {
+    for (const text of ["Email Preview", "Trigger Preview", "Execute Print Preview", "Preview of Email", "Refresh and Settle", "Display (Ctrl+S)", "Refresh with Posting", "Refresh/Settle"]) {
       const c = btn("ztest.main:v.b1", text);
       const p = pageOf(win("main", "", c));
       expect([text, judge(p, { do: "press", id: c.sid }).risk, runsOff(p, { do: "press", id: c.sid })]).toEqual([text, "commit", false]);
     }
-    for (const text of ["Print Preview", "Show Details"]) {
+    for (const text of ["Print Preview", "Show Details", "Other G/L Account", "Transaction Code Display On/Off"]) {
       const c = btn("ztest.main:v.b1", text);
       expect([text, judge(pageOf(win("main", "", c)), { do: "press", id: c.sid }).risk]).toEqual([text, "navigate"]);
     }

@@ -9,7 +9,7 @@
  * Without SAP_TEST_CHROME those are skipped.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ import { probeRoute, setupRoutes } from "../src/cli/route.js";
 import type { Surface } from "../src/core/types.js";
 import { fioriSurface } from "../src/fiori/index.js";
 import { webguiSurface } from "../src/webgui/index.js";
+import { devToolsActivePort } from "./devtools-port.js";
 import { CODE, FakeExtension, realTab } from "./extension-fake.js";
 
 type Env = Record<string, string | undefined>;
@@ -171,7 +172,7 @@ describe.skipIf(!exe)("in a real Chrome", () => {
       await context.close();
       await rm(dir, { recursive: true, force: true });
     });
-    const [port] = (await readFile(join(dir, "DevToolsActivePort"), "utf8")).split("\n");
+    const { port } = await devToolsActivePort(dir);
     const env = { SAP_CHROME_CDP: `http://127.0.0.1:${port}` };
     const p = context.pages()[0] ?? (await context.newPage());
     await p.goto("data:text/html,<title>Not SAP</title>");

@@ -13,7 +13,7 @@
  * - Only a key at its end is taken off a label ("Display   (F7)", "Expand Items
  *   Ctrl+F3"). Other text in parentheses is read with the rest: a tooltip there counts.
  */
-import { actWord, JOINED_RE, outsidePreview, plainText, SAFE_WORDS, SHOW_FIRST_RE, SHOW_LAST_RE, safeMeaning, safeWord, visible } from "./words.js";
+import { actWord, JOINED_RE, outsidePreview, plainText, SAFE_WORDS, SHOW_FIRST_RE, SHOW_LAST_RE, safeMeaning, safeWord, visible, withoutTerms } from "./words.js";
 
 /** One space, and none of the characters that show nothing (core/words.ts visible). */
 const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
@@ -262,18 +262,23 @@ export function safeText(language: string | undefined | null, text: string | und
 }
 
 function safeReading(language: string | undefined | null, t: string): true | string | undefined {
-  if (!t || !safeMeaning(language, t)) return undefined;
+  const means = t ? safeMeaning(language, t) : undefined;
+  if (!means) return undefined;
   const act = actsIn(t);
   if (act) return `"${act}" names a function that acts beyond the screen`;
   EXIT_RE.lastIndex = 0;
   const exit = EXIT_RE.exec(t)?.[0];
   if (exit && !closesView(t)) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
   // "Refresh and Settle", "Details and Assign": every part joined to the safe one must be safe or a part of the screen.
-  const other = t
-    .split(PARTS_RE)
-    .map((x) => x.trim())
-    .find((x) => /\p{L}/u.test(x) && !safeWord(language, x) && !closesView(x));
-  if (other !== undefined && other !== t) return `"${other}" beside the safe word is not known to be safe`;
+  // A "/" or "+" in a term joins nothing ("Other G/L account", "On/Off", "(Ctrl+F10)": withoutTerms). "No" is safe
+  // only as the whole label, its tail only declines ("No, do not save"): nothing is joined to it.
+  if (means === "no") return true;
+  const joined = withoutTerms(t);
+  // A key taken out may have been the only safe word ("Settle Ctrl+Enter Order"): the label's own words must hold one.
+  if (!safeMeaning(language, joined)) return "only a key in it is a safe word";
+  const parts = joined.split(PARTS_RE);
+  const other = parts.length < 2 ? undefined : parts.map((x) => x.trim()).find((x) => /\p{L}/u.test(x) && !safeWord(language, x) && !closesView(x));
+  if (other !== undefined) return `"${other}" beside the safe word is not known to be safe`;
   return true;
 }
 

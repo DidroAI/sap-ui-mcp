@@ -37,6 +37,7 @@
  * Cancel delete a draft or leave it: they stay allowed.
  */
 import { decodeRounds } from "../core/guard.js";
+import { safeTexts } from "../core/safe-text.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
 import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, outsidePreview, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
@@ -156,12 +157,14 @@ export function closesView(text: string): boolean {
 /**
  * A safe word, and nothing that acts: "Print Overview", "Copy Details", "Execute Check" name a function that
  * acts (actWord), whatever safe word names its object; a preview issues nothing. "Close Order" closes the order.
+ * Without an exit word, the rule of every surface (core safeTexts): each part joined to the safe word is safe too
+ * ("Refresh and Settle").
  */
 const safeText = (f: ControlFacts, ctx: RuleContext) => {
   if (!safeWord(ctx.language, f.text) || FINISH.test(f.text)) return false;
   if (actWord(outsidePreview(f.text))) return false;
   EXIT.lastIndex = 0;
-  return !EXIT.test(f.text) || closesView(f.text);
+  return EXIT.test(f.text) ? closesView(f.text) : safeTexts(ctx.language, f.text) === true;
 };
 /** "OK" (the same in every language) or "Continue": the button only agrees with what the dialog says. */
 const agrees = (f: ControlFacts, ctx: RuleContext) => /^ok$/i.test(f.text.trim()) || (safeWord(ctx.language, f.text) === "enter" && !actWord(f.text));
