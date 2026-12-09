@@ -284,7 +284,7 @@ async function setup(env: Record<string, string> = {}, sap = new FakeSap(), stat
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   record.now = () => new Date("2026-01-02T03:04:05Z");
   const policy = policyFromEnv({ SAP_WRITE: "off", ...env });
-  const { server } = createServer({ policy, surfaces: [sap], record, pollMs: 5, state });
+  const { server } = createServer({ recordTools: true, policy, surfaces: [sap], record, pollMs: 5, state });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

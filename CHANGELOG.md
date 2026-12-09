@@ -52,6 +52,20 @@ change the tools or the view format.
 
 ### Changed
 
+- **Breaking for agents that record:** `sap_record`, `sap_replay` and
+  `sap_history` are no longer listed by default. They were called 0 times
+  in 176 Fiori bench runs, yet their descriptions cost about 1,750 tokens
+  on every model call. `SAP_RECORD_TOOLS=on` lists them again
+  (`SAP_CODE_TOOLS=on` does too: a workflow starts from `sap_history`).
+  A call to one of them while off says how to turn them on. The CLI
+  (`sap-ui-automation record`, `replay`) and the extension's Start
+  recording button record as before, with no setting. `sap_act`'s schema
+  says the same in fewer words (ABAP editor notes shortened, the session
+  field's text shared by `sap_look` and `sap_screenshot` cut by half).
+  tools/list is 6,008 characters instead of 10,377, and the instructions
+  1,138 instead of 1,240 (writes off): about 1.95k tokens less on every model call,
+  ~24k per run on the Fiori bench (12.4 calls per run).
+
 - `SAP_WRITE=off`: a refusal only because nothing says the action is safe
   no longer says "do not look for another way". It says to use the
   control that only moves or reads (a tab, Back, Display), each judged on

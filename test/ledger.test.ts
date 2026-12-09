@@ -32,7 +32,7 @@ async function server(write: "on" | "off", env: Record<string, string> = {}) {
   const { dir, ledger, entries } = await ledgerIn();
   const sap = new FakeSap();
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test");
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: write, ...env }), surfaces: [sap], record, ledger, pollMs: 5 });
+  const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: write, ...env }), surfaces: [sap], record, ledger, pollMs: 5 });
   const client = new Client({ name: "Claude Code", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

@@ -254,18 +254,18 @@ function personSurface(surface: "webgui" | "fiori" = "webgui") {
   return { surface: s, person };
 }
 
-async function serverWith(surface: "webgui" | "fiori" = "webgui") {
+async function serverWith(surface: "webgui" | "fiori" = "webgui", recordTools = true) {
   const dir = await mkdtemp(join(tmpdir(), "sap-panel-record-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const p = personSurface(surface);
-  const created = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [p.surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), pollMs: 5 });
+  const created = createServer({ recordTools, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [p.surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), pollMs: 5 });
   const client = new McpClient({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([created.server.connect(a), client.connect(b)]);
   const call = async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
   const notes: RecordingState[] = [];
   created.recorder.onChange((n) => notes.push(n));
-  return { ...created, ...p, dir, call, notes };
+  return { ...created, ...p, dir, call, notes, client };
 }
 
 const enter: Post = { post: "vkey/0/ses[0]" };
@@ -290,6 +290,15 @@ describe("Start and Stop on the server", () => {
       ["on", 1, "person", "chrome:T5"],
       ["off", 1, "person", "chrome:T5"],
     ]);
+  });
+
+  test("with the record tools off (the default), Start and Stop record and save as before", async () => {
+    const { panelRecord, person, dir, client } = await serverWith("webgui", false);
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("sap_record");
+    expect(await panelRecord({ action: "start", session: "chrome:T5", name: "by hand" })).toMatchObject({ state: "on" });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    expect(await panelRecord({ action: "stop" })).toMatchObject({ state: "off", steps: 1 });
+    expect(parseTest(await readFile(join(dir, "by-hand.saptest.json"), "utf8")).steps.length).toBe(1);
   });
 
   test("Start without a name, twice in the same second: two recordings, no clash", async () => {

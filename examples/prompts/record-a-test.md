@@ -1,6 +1,7 @@
 # Record a test while the agent works
 
-**Settings:** `SAP_WRITE=off` for a read-only test. `SAP_RECORD_DIR` names
+**Settings:** `SAP_RECORD_TOOLS=on` lists the record tools.
+`SAP_WRITE=off` for a read-only test. `SAP_RECORD_DIR` names
 the folder for recordings (default `./sap-tests` in the server's working
 directory).
 

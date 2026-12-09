@@ -13,7 +13,8 @@ systems. The fields of the file are in [File formats](../reference/file-formats.
 ## Where the recording lives
 
 A tool, `sap_record`, with an environment variable for the directory and for
-"record everything".
+"record everything". The agent has it with `SAP_RECORD_TOOLS=on`; the CLI
+and the extension's Start recording button always record.
 
 | | |
 | --- | --- |

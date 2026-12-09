@@ -212,7 +212,7 @@ async function setup(env: Record<string, string> = {}, fake = new FakeWda()) {
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   record.now = () => new Date("2026-01-02T03:04:05Z");
   const policy = policyFromEnv({ SAP_WRITE: "off", ...env });
-  const { server } = createServer({ policy, surfaces: [fake], record, pollMs: 5 });
+  const { server } = createServer({ recordTools: true, policy, surfaces: [fake], record, pollMs: 5 });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

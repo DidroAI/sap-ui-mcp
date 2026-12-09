@@ -21,7 +21,7 @@ import { fakeDriver, screen as diagScreen, win } from "./sapgui-diag/fake-driver
 async function setup(env: Record<string, string> = {}, canAsk = false) {
   const sap = new FakeSap();
   const dir = await mkdtemp(join(tmpdir(), "sapbatch-"));
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
+  const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
   const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
   const asked: string[] = [];
   if (canAsk)
@@ -612,6 +612,7 @@ describe("an action sent while SAP is still working on a step before it", () => 
     const sap = new Working();
     const dir = await mkdtemp(join(tmpdir(), "sapbusy-"));
     const { server } = createServer({
+      recordTools: true,
       policy: policyFromEnv({ SAP_WRITE: "off", ...env }),
       surfaces: [sap],
       record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, SAP_RECORD: record ? "on" : "off" }, "test"),
@@ -880,7 +881,7 @@ describe("an action after SAP's answer to a step was lost on the connection (DIA
     const f = fakeDriver(diagScreen([win({ title: "Display Order", program: "SAPMZA03", dynpro: "0100" })]));
     await f.d.refresh();
     const surface = { name: "sapgui", method: "diag", discover: async () => [{ ...f.d.info }], open: async () => f.d, doctor: async () => [] } as unknown as Surface;
-    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: await mkdtemp(join(tmpdir(), "saplost-")) }, "test") });
+    const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: await mkdtemp(join(tmpdir(), "saplost-")) }, "test") });
     const client = new Client({ name: "test", version: "0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);

@@ -30,8 +30,9 @@ The agent, from an MCP client, calls:
 {"op": "watch", "name": "VA03 by hand"}
 ```
 
-on `sap_record`, and `{"op": "stop"}` when you are done (or runs the same
-`record start --person` and `record stop` through the CLI). The recording
+on `sap_record` (listed with `SAP_RECORD_TOOLS=on`), and `{"op": "stop"}`
+when you are done (or runs the same `record start --person` and
+`record stop` through the CLI, which needs no setting). The recording
 runs on the active Web GUI session (`--session <ref>` or `"session"` for
 another).
 
