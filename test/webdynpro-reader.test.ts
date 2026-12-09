@@ -81,7 +81,6 @@ describe.skipIf(!exe)("the Web Dynpro reader in a real Chrome", () => {
     // as lines of the main window, and the main window's controls are behind it.
     const alert = await read(WDA_CONFIRM.replace('ct="PW_standards" role="dialog"', 'ct="PW_standards" role="alertdialog"'));
     expect(alert.view).toBe(view);
-    expect(alert.facts.popups).toEqual(["Save Changes"]);
     // The full view keeps the main window whole.
     const full = (await read(WDA_CONFIRM, { compact: false })).view;
     expect(full).toContain("ztest_order.main:v_main.btn_save  button  Save  (emphasized)");

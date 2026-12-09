@@ -46,7 +46,7 @@ describe("handles of stable ids", () => {
   });
 });
 
-const facts: WdaFacts = { wda: true, app: "/ZTEST/ORDER", config: "/ZTEST/ORDER", title: "Display Test Order 4711", language: "EN", client: "100", logon: false, popups: [] };
+const facts: WdaFacts = { wda: true, app: "/ZTEST/ORDER", config: "/ZTEST/ORDER", title: "Display Test Order 4711", language: "EN", client: "100", logon: false };
 const button = (sid: string, label: string, states: string[] = []): WdaControl => ({ sid, dom: "WD01", kind: "button", label, states });
 const field = (sid: string, label: string, value: string, states = ["edit"]): WdaControl => ({ sid, dom: "WD02", kind: "field", label, value, states });
 const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ index: i, cells: [`${4711 + i}`, i % 2 ? "Open" : ""] }));

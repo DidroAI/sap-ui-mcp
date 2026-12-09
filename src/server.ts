@@ -348,12 +348,6 @@ export function systemLine(x: ExtensionSystem, i: number): string {
 /** The actions kept per session for a draft test (sap_record {"op":"code"} with no recording on). */
 const MAX_HISTORY = 200;
 
-/** "120-180" or "120": the first and last row, counted from 0 (core/reads.ts readRange: tolerant, with a note). */
-export function parseRows(rows: string): { from: number; to: number; note?: string } {
-  return readRange(rows);
-}
-/** The most rows one sap_look reads by scrolling. */
-const MAX_ROWS = MAX_READ_ROWS;
 /** The rows read when "cols" comes without "rows": from the first row on. */
 const COLS_ONLY_ROWS = { from: 0, to: 49 };
 
@@ -709,7 +703,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
         diff: z.boolean().optional().describe("only what changed since your last view"),
         id: z.string().optional().describe("Control ID for a detailed view of a dropdown, grid, table, tree or list. Use mbar for menus."),
-        rows: z.string().optional().describe(`With id, a zero-based range such as 120-180 (up to ${MAX_ROWS} rows).`),
+        rows: z.string().optional().describe(`With id, a zero-based range such as 120-180 (up to ${MAX_READ_ROWS} rows).`),
         cols: z.string().optional().describe('with id: columns by id or title, e.g. "VBELN,NETWR"'),
         query: z.string().optional().describe("only the lines with this text or id part, and their containers"),
       },

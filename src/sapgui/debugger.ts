@@ -21,7 +21,7 @@ import { cellParts, localKey, tableColumn, tableOfColumn, tableCells } from "./t
 export const OWN_SECONDS = 60;
 
 // The debugger's programs, new (RSTPDAMAIN) and classic (SAPMSSY3), are shared with Web GUI (core/words.ts).
-export { CLASSIC_DEBUGGER_PROGRAM as CLASSIC_PROGRAM, DEBUGGER_PROGRAM } from "../core/words.js";
+export { DEBUGGER_PROGRAM } from "../core/words.js";
 
 export const isClassicDebugger = (screen: Pick<Screen, "program">): boolean => screen.program.trim().toUpperCase() === CLASSIC_DEBUGGER_PROGRAM;
 export const isDebugger = (screen: Pick<Screen, "program">): boolean => isDebuggerScreen(screen.program);
@@ -282,8 +282,9 @@ export function assessDebugger(screen: Screen, action: Action, target: Control |
     case "select":
     case "press":
     case "click":
-      // The classic debugger's buttons that only move what is shown (source rows, field rows, back to the statement).
-      if (target?.type === "GuiButton" && classic && CLASSIC_VIEW.test(target.id)) return exclusive ? { risk: "read", reason: `button "${(target.tip || target.text || target.id).trim()}" of the classic ABAP Debugger` } : shared(`The button ${target.id}`);
+      // The classic debugger's buttons that only move what is shown (source rows, field rows, back to the statement):
+      // a roundtrip, and the classic debugger is never exclusive (isExclusive).
+      if (target?.type === "GuiButton" && classic && CLASSIC_VIEW.test(target.id)) return shared(`The button ${target.id}`);
       // Tabs by id only: the Script tab and any tab not known are refused.
       if (target?.type === "GuiTab") {
         if (classic || !READ_TABS.test(target.id)) throw refuse(/TAB_SCRIPT$/i.test(target.id) ? "The Script tab" : `Tab "${(target.text || target.id).trim()}"`);
