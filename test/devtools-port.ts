@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export async function devToolsActivePort(dir: string, timeoutMs = 20_000): Promise<{ port: string; path: string }> {
+export async function devToolsActivePort(dir: string, timeoutMs = 15_000): Promise<{ port: string; path: string }> {
   const file = join(dir, "DevToolsActivePort");
   const until = Date.now() + timeoutMs;
   for (;;) {

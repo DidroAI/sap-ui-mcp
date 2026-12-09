@@ -49,13 +49,13 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
     // Also the noun ("Refresh with Posting", "Buchung", "Comptabilisation"), but not where it names a field (POSTING_FIELD).
     means: "post",
     words: {
-      en: ["post", "posts", "posting", "postings", "book", "booking"],
-      de: ["buchen", "verbuchen", "buchung", "verbuchung"],
-      fr: ["comptabiliser", "comptabilisation"],
-      es: ["contabilizar", "contabilización"],
-      pt: ["lançar", "contabilizar", "lançamento", "contabilização"],
-      it: ["registrare", "contabilizzare", "contabilizzazione"],
-      nl: ["boeken", "boeking"],
+      en: ["post", "posts", "posting", "postings", "book", "booking", "bookings"],
+      de: ["buchen", "verbuchen", "buchung", "buchungen", "verbuchung"],
+      fr: ["comptabiliser", "comptabilisation", "comptabilisations"],
+      es: ["contabilizar", "contabilización", "contabilizaciones"],
+      pt: ["lançar", "contabilizar", "lançamento", "lançamentos", "contabilização", "contabilizações"],
+      it: ["registrare", "contabilizzare", "contabilizzazione", "contabilizzazioni"],
+      nl: ["boeken", "boeking", "boekingen"],
     },
   },
   {
@@ -626,8 +626,8 @@ function readings(s: string | undefined, camel = false, expand = camel): string[
  * A posting noun that names a field or a record shown, not a function: "Posting Date", "Posting Key", "Posting
  * Details", "Posting Log", "Fecha de contabilización". Only the nouns: "Post Date", "Posting Run" stay commits.
  */
-const POSTING_NOUN = /^(?:posting|postings|booking|buchung|verbuchung|comptabilisation|contabilización|lançamento|contabilização|contabilizzazione|boeking)$/iu;
-const FIELD_AFTER = /^\s+(?:date|dates|period|periods|key|keys|year|month|day|time|details?|logs?|overview|list|history|messages?|status)(?![\p{L}\p{N}])/iu;
+const POSTING_NOUN = /^(?:posting|postings|booking|bookings|buchung|buchungen|verbuchung|comptabilisations?|contabilización|contabilizaciones|lançamentos?|contabilização|contabilizações|contabilizzazion[ei]|boekingen|boeking)$/iu;
+const FIELD_AFTER = /^\s+(?:date|dates|period|periods|key|keys|year|month|day|time|details?|logs?|overview|list|history|messages?)(?![\p{L}\p{N}])/iu;
 const FIELD_BEFORE = /(?<![\p{L}\p{N}])(?:date|fecha|data|période|periodo|período|clé|clave|chiave|chave)\s+(?:de|del|di|da|du|della|do)\s*$/iu;
 const namesField = (t: string, m: RegExpExecArray) => POSTING_NOUN.test(m[0]) && (FIELD_AFTER.test(t.slice(m.index + m[0].length)) || FIELD_BEFORE.test(t.slice(0, m.index)));
 

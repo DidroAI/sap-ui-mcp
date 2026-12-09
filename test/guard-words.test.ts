@@ -157,12 +157,12 @@ describe("a safe word joined to a commit word is a write on every surface (revie
 
 describe("posting labels are writes on every surface (follow-up of #126)", () => {
   test('"Refresh with Posting" and the posting nouns of every language: refused under off on SAP GUI (COM), Web GUI and DIAG', () => {
-    for (const text of ["Refresh with Posting", "Refresh Posting", "Display with Postings", "Refresh with Booking", "Aktualisieren mit Buchung", "Actualiser la comptabilisation", "Actualizar con contabilización", "Posting Run"])
+    for (const text of ["Refresh with Posting", "Refresh Posting", "Display with Postings", "Refresh with Booking", "Refresh with Bookings", "Aktualisieren mit Buchung", "Aktualisieren mit Buchungen", "Actualiser la comptabilisation", "Actualizar con contabilización", "Posting Run"])
       for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
   });
   test("a posting noun that names a field or the record shown is no commit word; the verb still is", () => {
     for (const text of ["Posting Date", "Posting Key", "Display Posting Details", "Posting Log", "Fecha de contabilización", "Date de comptabilisation"]) expect([text, commitWord(text)]).toEqual([text, undefined]);
-    for (const text of ["Post Date", "Posting Run", "Posting", "Refresh with Posting", "Buchung"]) expect([text, commitWord(text)]).toEqual([text, "post"]);
+    for (const text of ["Post Date", "Posting Run", "Posting", "Refresh with Posting", "Buchung", "Set Posting Status"]) expect([text, commitWord(text)]).toEqual([text, "post"]);
   });
 });
 
@@ -176,6 +176,11 @@ describe('a "/" or "+" inside a term joins nothing; a join still does (follow-up
   test("two functions joined, a commit word beside a term, a save key: still refused", () => {
     // ("Display/Change" as a button is the display/change switch, judged on its own: switchesMode.)
     expect(typeof safeTexts("EN", "Display/Change")).toBe("string");
+    // A key is no safe word of the label's own (review): "Enter" in "Ctrl+Enter" does not make "Settle" safe.
+    for (const text of ["Settle Ctrl+Enter Order", "Abrechnen Strg+Enter Auftrag", "Settle (Shift+Enter) Item"]) {
+      expect([text, safeTexts("EN", text) === true]).toEqual([text, false]);
+      for (const [surface, r] of ratings(text)) expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, false]);
+    }
     for (const text of ["Find/Replace", "Select/Deselect", "Display G/L and Settle", "Display G/L/Settle", "Delete G/L account", "G/L Posting", "Display On/Off/Settle", "Display (Ctrl+S)", "Refresh/Settle"]) {
       expect([text, safeTexts("EN", text) === true]).toEqual([text, false]);
       for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);

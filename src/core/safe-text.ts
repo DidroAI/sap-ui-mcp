@@ -273,7 +273,10 @@ function safeReading(language: string | undefined | null, t: string): true | str
   // A "/" or "+" in a term joins nothing ("Other G/L account", "On/Off", "(Ctrl+F10)": withoutTerms). "No" is safe
   // only as the whole label, its tail only declines ("No, do not save"): nothing is joined to it.
   if (means === "no") return true;
-  const parts = withoutTerms(t).split(PARTS_RE);
+  const joined = withoutTerms(t);
+  // A key taken out may have been the only safe word ("Settle Ctrl+Enter Order"): the label's own words must hold one.
+  if (!safeMeaning(language, joined)) return "only a key in it is a safe word";
+  const parts = joined.split(PARTS_RE);
   const other = parts.length < 2 ? undefined : parts.map((x) => x.trim()).find((x) => /\p{L}/u.test(x) && !safeWord(language, x) && !closesView(x));
   if (other !== undefined) return `"${other}" beside the safe word is not known to be safe`;
   return true;
