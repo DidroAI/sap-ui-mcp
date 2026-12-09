@@ -1430,7 +1430,7 @@ export interface ControlFacts {
   enterHandlers?: string[];
   /** Names of a search field's search handlers. */
   searchHandlers?: string[];
-  /** Names of a field's change, select and selectionChange handlers: they run as the value is left, picked or ticked. */
+  /** Names of a field's change, select, selectionChange and selectionFinish handlers: they run as the value is left, picked or ticked. */
   changeHandlers?: string[];
 }
 
@@ -1697,11 +1697,12 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     if (names.length) f.handlers = names.splice(0);
     // What a field runs: an input's submit on Enter ("onPostGoodsReceipt" of a scan field), a search field's search,
-    // and change or select as the value is left, picked or ticked.
+    // and change or select as the value is left, picked or ticked (a multi-select dropdown's selectionFinish too: combo
+    // and set fire it).
     for (const [key, events] of [
       ["enterHandlers", ["submit"]],
       ["searchHandlers", ["search"]],
-      ["changeHandlers", ["change", "select", "selectionChange"]],
+      ["changeHandlers", ["change", "select", "selectionChange", "selectionFinish"]],
     ] as const) {
       try {
         read(c, [...events]);
@@ -2149,6 +2150,27 @@ export function ui5Control(a: ControlRequest): ControlResult {
   // A field's wrapper that draws no field for input: shown for display (or kept read-only by the app).
   const wrapperReadOnly = isWrapper(c) && (prop(c, "editable") === false || prop(c, "contextEditable") === false || /^(Display|ReadOnly|Disabled)$/.test(String(prop(c, "editMode") ?? "")));
   if (wrapperReadOnly && (a.op === "fill" || a.op === "combo" || a.op === "check" || a.op === "f4" || (a.op === "select" && pick))) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
+  /**
+   * A dropdown's entry by key or text, then by the start of its text, then by a part of it. `only`: a start or a part
+   * must name one entry ("Standard PO" is not "Standard PO DFPS" when both are there).
+   */
+  const entryOf = (items: C[], want: string, only = false): C => {
+    const exact = items.find((x: C) => norm(x.getKey?.()) === norm(want) || norm(x.getText?.()) === norm(want));
+    if (exact || !want) return exact;
+    for (const fits of [(t: string) => t.startsWith(norm(want)), (t: string) => t.includes(norm(want))]) {
+      const hits = items.filter((x: C) => fits(norm(x.getText?.())));
+      if (hits.length) return only && hits.length > 1 ? undefined : hits[0];
+    }
+    return undefined;
+  };
+  const noEntry = (items: C[], want: string): ControlResult => {
+    const list = items
+      .slice(0, 40)
+      .map((x: C) => `${x.getKey?.() ?? ""}:${text(x.getText?.())}`)
+      .join(", ");
+    const several = want && items.filter((x: C) => norm(x.getText?.()).includes(norm(want))).length > 1;
+    return { status: "NOITEM", note: `${several ? `"${want}" is in more than one entry of ${what}: send its key` : `no entry "${want}" in ${what}`}. Entries (key:text): ${list}${items.length > 40 ? `, ... (${items.length} in all)` : ""}` };
+  };
   const listLike = isA(c, "sap.m.Select") || isA(c, "sap.m.ComboBox") || isA(c, "sap.m.MultiComboBox");
   if (a.op === "combo" || (a.op === "select" && listLike && pick)) {
     if (!listLike) {
@@ -2167,17 +2189,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
         .join(", ");
       return { status: "DONE", note: `${what}: nothing chosen. Entries (key:text): ${list}${items.length > 60 ? `, ... (${items.length} in all)` : ""}` };
     }
-    const it =
-      items.find((x: C) => norm(x.getKey?.()) === norm(pick) || norm(x.getText?.()) === norm(pick)) ??
-      (pick ? items.find((x: C) => norm(x.getText?.()).startsWith(norm(pick))) : undefined) ??
-      (pick ? items.find((x: C) => norm(x.getText?.()).includes(norm(pick))) : undefined);
-    if (!it) {
-      const list = items
-        .slice(0, 40)
-        .map((x: C) => `${x.getKey?.() ?? ""}:${text(x.getText?.())}`)
-        .join(", ");
-      return { status: "NOITEM", note: `no entry "${pick}" in ${what}. Entries (key:text): ${list}${items.length > 40 ? `, ... (${items.length} in all)` : ""}` };
-    }
+    const it = entryOf(items, pick);
+    if (!it) return noEntry(items, pick);
     if (isA(c, "sap.m.MultiComboBox")) {
       c.addSelectedItem(it);
       c.fireSelectionChange?.({ changedItem: it, selected: true });
@@ -2214,7 +2227,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
     // "" on a field that holds tokens (a filter's values, "=24"): the tokens go, as the user removes them one by one.
     // Typing nothing left them there (live 2026-11-20: the agent then fought with Backspace and Delete).
-    if ((a.value === "" || a.value == null) && typeof c.getTokens === "function" && typeof c.removeAllTokens === "function") {
+    if ((a.value === "" || a.value == null) && !isA(c, "sap.m.MultiComboBox") && typeof c.getTokens === "function" && typeof c.removeAllTokens === "function") {
       const tokens = c.getTokens() as C[];
       if (tokens.length) {
         c.removeAllTokens();
@@ -2229,6 +2242,35 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (item && item.getVisibleInFilterBar?.() === false && typeof item.setVisibleInFilterBar === "function") {
       item.setVisibleInFilterBar(true);
       return { status: "SHOWN", note: `${what}: put in the filter bar` };
+    }
+    // A multi-select dropdown takes no typed text: what was typed was dropped on leaving it, and the set said nothing
+    // (bench 2026-12-09, REP-02: "NB" in Purchasing Doc. Type). Its entries are picked through its API, as combo does;
+    // "a, b" picks each; "" clears them.
+    if (isA(c, "sap.m.MultiComboBox")) {
+      const items: C[] = (c.getSelectableItems?.() ?? c.getItems?.() ?? []).filter((x: C) => x.getEnabled?.() !== false);
+      if (!pick.trim()) {
+        const had: C[] = c.getSelectedItems?.() ?? [];
+        if (!had.length) return { status: "DONE", note: `${what}: nothing was chosen` };
+        if (typeof c.removeAllSelectedItems === "function") c.removeAllSelectedItems();
+        else c.setSelectedItems?.([]);
+        for (const x of had) c.fireSelectionChange?.({ changedItem: x, selected: false });
+        c.fireSelectionFinish?.({ selectedItems: [] });
+        return { status: "DONE", note: `${what}: cleared ${had.map((x) => `"${text(x.getText?.())}"`).join(", ")}` };
+      }
+      const whole = entryOf(items, pick, true);
+      const parts = whole ? [pick] : pick.split(/\s*[,;]\s*/).filter(Boolean);
+      const chosen: C[] = [];
+      for (const want of parts) {
+        const x = whole ?? entryOf(items, want, true);
+        if (!x) return noEntry(items, want);
+        chosen.push(x);
+      }
+      for (const x of chosen) {
+        c.addSelectedItem(x);
+        c.fireSelectionChange?.({ changedItem: x, selected: true });
+      }
+      c.fireSelectionFinish?.({ selectedItems: c.getSelectedItems?.() ?? [] });
+      return { status: "DONE", note: `chose ${chosen.map((x) => `"${text(x.getText?.())}"`).join(", ")} in ${what}` };
     }
     // A range of dates or numbers in a filter's multi-input ("01/01/2019 - 12/31/2019", "100 to 200"): typed as UI5
     // takes a range there, "a...b", which becomes one "between" condition. Text stays as it is ("EWM17-CU01", "A - B").
