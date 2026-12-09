@@ -2265,12 +2265,23 @@ export function ui5Control(a: ControlRequest): ControlResult {
         if (!x) return noEntry(items, want);
         chosen.push(x);
       }
+      // set: the field holds these entries and no other (a variant's or an earlier pick stayed chosen, and the list
+      // was filtered on both). An entry already chosen is not picked again.
+      const had: C[] = c.getSelectedItems?.() ?? [];
+      const drop = had.filter((x) => !chosen.includes(x));
+      for (const x of drop) {
+        if (typeof c.removeSelectedItem === "function") c.removeSelectedItem(x);
+        else c.setSelectedItems?.((c.getSelectedItems?.() ?? []).filter((y: C) => y !== x));
+        c.fireSelectionChange?.({ changedItem: x, selected: false });
+      }
       for (const x of chosen) {
+        if (had.includes(x) || (c.getSelectedItems?.() ?? []).includes(x)) continue;
         c.addSelectedItem(x);
         c.fireSelectionChange?.({ changedItem: x, selected: true });
       }
       c.fireSelectionFinish?.({ selectedItems: c.getSelectedItems?.() ?? [] });
-      return { status: "DONE", note: `chose ${chosen.map((x) => `"${text(x.getText?.())}"`).join(", ")} in ${what}` };
+      const names = (xs: C[]) => xs.map((x) => `"${text(x.getText?.())}"`).join(", ");
+      return { status: "DONE", note: `chose ${names([...new Set(chosen)])} in ${what}${drop.length ? ` (removed ${names(drop)})` : ""}` };
     }
     // A range of dates or numbers in a filter's multi-input ("01/01/2019 - 12/31/2019", "100 to 200"): typed as UI5
     // takes a range there, "a...b", which becomes one "between" condition. Text stays as it is ("EWM17-CU01", "A - B").

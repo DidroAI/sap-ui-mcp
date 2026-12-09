@@ -31,6 +31,10 @@ function multiCombo(handlers: Record<string, string[]> = {}): FakeControl {
       addSelectedItem: ((x: (typeof items)[0]) => {
         if (!selected.includes(x)) selected.push(x);
       }) as never,
+      removeSelectedItem: ((x: (typeof items)[0]) => {
+        const i = selected.indexOf(x);
+        if (i >= 0) selected.splice(i, 1);
+      }) as never,
       removeAllSelectedItems: (() => selected.splice(0)) as never,
       fireSelectionChange: ((p: { changedItem: (typeof items)[0]; selected: boolean }) => fired.push(`change:${p.changedItem.getKey()}:${p.selected}`)) as never,
       fireSelectionFinish: (() => fired.push("finish")) as never,
@@ -50,8 +54,29 @@ describe("set on a multi-select dropdown", () => {
     expect(r).toMatchObject({ status: "DONE", note: expect.stringContaining('chose "Standard PO (NB)"') });
     expect(selected.map((x) => x.getKey())).toEqual(["NB"]);
     expect(fired).toEqual(["change:NB:true", "finish"]);
-    expect(ui5Control({ handle: "PurchaseOrderType", op: "fill", value: "Standard PO DFPS" }).status).toBe("DONE");
-    expect(selected.map((x) => x.getKey())).toEqual(["NB", "ENB"]);
+  });
+
+  test("the field holds exactly what was set: an entry chosen before (a variant's) is removed, and the answer says so", () => {
+    selected.push(...(mcb.getItems as () => ReturnType<typeof item>[])().filter((x) => x.getKey() === "DB"));
+    const r = ui5Control({ handle: "PurchaseOrderType", op: "fill", value: "NB" });
+    expect(r.status).toBe("DONE");
+    expect(r.note).toContain('chose "Standard PO (NB)" in');
+    expect(r.note).toContain('(removed "Dummy Purchase Order (DB)")');
+    expect(selected.map((x) => x.getKey())).toEqual(["NB"]);
+    expect(fired).toEqual(["change:DB:false", "change:NB:true", "finish"]);
+    fired.splice(0);
+    const again = ui5Control({ handle: "PurchaseOrderType", op: "fill", value: "Standard PO DFPS" });
+    expect(again.note).toContain('(removed "Standard PO (NB)")');
+    expect(selected.map((x) => x.getKey())).toEqual(["ENB"]);
+  });
+
+  test("an entry already chosen is not picked again: no selectionChange for it, nothing removed", () => {
+    ui5Control({ handle: "PurchaseOrderType", op: "fill", value: "NB" });
+    fired.splice(0);
+    const r = ui5Control({ handle: "PurchaseOrderType", op: "fill", value: "NB, DB" });
+    expect(r.note).not.toContain("removed");
+    expect(selected.map((x) => x.getKey())).toEqual(["NB", "DB"]);
+    expect(fired).toEqual(["change:DB:true", "finish"]);
   });
 
   test('"a, b" picks each; an entry it does not have fails with the entries, and nothing is picked', () => {
