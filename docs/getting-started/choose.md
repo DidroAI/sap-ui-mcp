@@ -84,5 +84,5 @@ with the output of `doctor`.
 | SAP GUI for Windows | yes | no | no | SAP GUI scripting and the network reader (experimental), both by default |
 | Web GUI | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker |
 | Fiori | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker |
-| Web Dynpro | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) ([guide](../guides/web-dynpro.md)) |
+| Web Dynpro | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker ([guide](../guides/web-dynpro.md)) |
 | SAP GUI for Java | no | no | no | not supported |

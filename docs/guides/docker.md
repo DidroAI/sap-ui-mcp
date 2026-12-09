@@ -1,18 +1,19 @@
 ---
-title: "SAP UI MCP in Docker: Web GUI and Fiori in a container"
-description: "Run the sap-ui-automation MCP server in Docker with a headless Chromium for SAP Web GUI and SAP Fiori: client configs, how you log on, volumes, read-only mode and building the image."
+title: "SAP UI MCP in Docker: Web GUI, Fiori and Web Dynpro in a container"
+description: "Run the sap-ui-automation MCP server in Docker with a headless Chromium for SAP Web GUI, SAP Fiori and Web Dynpro: client configs, how you log on, volumes, read-only mode and building the image."
 ---
 
 # Docker
 
 The Docker image runs the MCP server on stdio, with a headless Chromium for
-SAP GUI for HTML (Web GUI) and SAP Fiori. Your MCP client starts it with
-`docker run`, as it starts `npx` otherwise: nothing to install but Docker.
-The tools, the screen view and the guard are the same as on your machine.
+SAP GUI for HTML (Web GUI), SAP Fiori and Web Dynpro. Your MCP client starts
+it with `docker run`, as it starts `npx` otherwise: nothing to install but
+Docker. The tools, the screen view and the guard are the same as on your
+machine.
 
-- **Web GUI and Fiori only.** SAP GUI for Windows is a Windows desktop
-  program and cannot run in a container. For it, run the server on Windows
-  ([SAP GUI for Windows](sap-gui-windows.md)).
+- **Browser surfaces only** (Web GUI, Fiori, Web Dynpro). SAP GUI for
+  Windows is a Windows desktop program and cannot run in a container. For
+  it, run the server on Windows ([SAP GUI for Windows](sap-gui-windows.md)).
 - **You log on yourself**, as everywhere: the server never does. The
   container's Chromium has no window, so you log on through
   `chrome://inspect` in your own Chrome, or the server works in your own

@@ -126,7 +126,7 @@ describe("Copilot CLI snippets", () => {
       const text = read(p);
       for (const m of text.matchAll(/```json \[~\/\.copilot\/mcp-config\.json\]\n([\s\S]*?)```/g)) expect([p, m[1]?.includes('"type": "stdio"')]).toEqual([p, false]);
     }
-    expect(read("examples/clients/vscode.md")).not.toContain('"type": "stdio"');
+    expect(read("examples/clients/vscode.md")).toContain("```json [~/.copilot/mcp-config.json]");
   });
 });
 
@@ -158,5 +158,10 @@ describe("SAP_RECORD_TOOLS", () => {
   test("the install page and the README say the record tools are opt-in", () => {
     for (const p of ["docs/getting-started/installation.md", "README.md", "docs/reference/configuration.md", "docs/reference/tools.md"])
       expect([p, read(p).includes("SAP_RECORD_TOOLS=on") || read(p).includes("`SAP_RECORD_TOOLS`")]).toEqual([p, true]);
+  });
+
+  test("a client example that asks the agent to record names the flag", () => {
+    for (const p of markdown("examples/clients"))
+      if (/\brecord yourself|\breplay the test/i.test(read(p))) expect([p, read(p).includes("SAP_RECORD_TOOLS=on")]).toEqual([p, true]);
   });
 });

@@ -270,8 +270,8 @@ tab and log on; its address contains `/sap/bc/gui/sap/its/webgui`.
   page then needs a reload. When Web GUI draws its "Server connection not
   available" message over the screen, the view says so under its header
   (`NOTE Web GUI shows ...`), and every action is refused at once with
-  nothing sent: ask the user to reload the tab. A session that timed out shows as a `WINDOW
-  browser` with a note.
+  nothing sent: reload the tab (input not saved is lost). A session that
+  timed out shows as a `WINDOW browser` with a note.
 
 ## Fiori
 

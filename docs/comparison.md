@@ -32,7 +32,7 @@ vision models (a `vision` capability adds coordinate-based input).
 | Guard on writes to SAP | none specific to SAP | Save, Post, Delete and other writes refused with `SAP_WRITE=off`, transaction and system lists ([Safety model](concepts/safety.md)) |
 | Logs on | can fill a logon form like any form | works in sessions you opened; with the Chrome extension, `sap_logon` opens a system you registered and the extension types its saved password, which the agent never sees |
 | Record and replay | no SAP test format | `sap_record`, `sap_replay` (with `SAP_RECORD_TOOLS=on`), the CLI and the extension, exports ([Recording and replay](guides/record-replay.md)) |
-| Docker image | yes, headless Chromium, over stdio or HTTP (`--port`) | yes, headless Chromium for Web GUI and Fiori, over stdio; you log on through `chrome://inspect` or in your own Chrome ([Docker](guides/docker.md)) |
+| Docker image | yes, headless Chromium, over stdio or HTTP (`--port`) | yes, headless Chromium for Web GUI, Fiori and Web Dynpro, over stdio; you log on through `chrome://inspect` or in your own Chrome ([Docker](guides/docker.md)) |
 | Other web apps | yes | no: non-SAP tabs are left alone |
 
 The two can run side by side: Playwright MCP for the rest of the web, this

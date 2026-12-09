@@ -236,7 +236,8 @@ The link opens the server's details in VS Code to review before you
 install. Recent VS Code versions recommend the **Copilot user file** for a
 server you want in every workspace: `~/.copilot/mcp-config.json` (or
 `$COPILOT_HOME/mcp-config.json`), which the Copilot CLI reads too. For a
-team, put the same `mcpServers` block in `.mcp.json` at the workspace root.
+team, put the same `mcpServers` block in `.mcp.json` at the workspace root,
+with `"type": "stdio"`: other clients, such as Claude Code, read that file too.
 
 ::: code-group
 
@@ -334,7 +335,8 @@ with no arguments.
 ## Docker
 
 Without Node.js on the machine, the client can start the server in a
-container, for Web GUI and Fiori (SAP GUI for Windows cannot run in one):
+container, for Web GUI, Fiori and Web Dynpro (SAP GUI for Windows cannot
+run in one):
 
 ```json
 {

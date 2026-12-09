@@ -186,14 +186,17 @@ Under every setting:
 - the command field is used only through the `okcode` action;
 - logging off is refused unless `SAP_ALLOW_LOGOFF=on`;
 - password fields and logon screens are refused;
-- in the ABAP Debugger (SAP GUI scripting, new or classic) the agent only steps (F5 to F8),
-  continues and reads: changing a value, jumps, breakpoints and scripts are
-  refused, and a stop the agent did not cause is judged a write (so is its
-  own stop once it moved without the agent or went unseen for 60 seconds).
+- in the ABAP Debugger (SAP GUI scripting, new or classic) the agent only
+  steps (F5 to F8), continues and reads: changing a value, jumps,
+  breakpoints and scripts are refused, and a stop the agent did not cause is
+  judged a write (so is its own stop once it moved without the agent or went
+  unseen for 60 seconds).
   A debugger that is not exclusive (the classic one, or one without
   "(Exclusive)" in its title) releases the program's work process at each
   step, which commits its database work implicitly: with `SAP_WRITE=off`
-  the agent only reads such a debugger, and the user steps it.
+  the agent only reads such a debugger, and the user steps it. On the DIAG
+  method, and in Web GUI, the agent only reads the debugger; the user steps
+  it.
 
 With `SAP_WRITE=off` the agent can still **read** everything the SAP user
 can display, and can start reports with Execute (F8). Some reports update

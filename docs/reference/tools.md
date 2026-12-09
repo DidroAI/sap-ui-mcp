@@ -654,6 +654,6 @@ default should not cost tokens.
 (the action closed the session), `read` (a read step failed before more
 actions). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
-session's id. A single
-action that fails or is refused carries no structured content; a batch
-carries it on a failure too.
+session's id. A single action that fails or is refused carries no
+structured content, except `sessionOpen` on a `newSession` that did not
+open; a batch carries it on a failure too.

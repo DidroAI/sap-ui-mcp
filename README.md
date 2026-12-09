@@ -101,7 +101,7 @@ The longer version, also for SAP GUI for Windows:
 | Cursor | [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=sap-ui-automation&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInNhcC11aS1hdXRvbWF0aW9uIl19%3D%3D) |
 | VS Code | [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_sap--ui--automation-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522sap-ui-automation%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522sap-ui-automation%2522%255D%257D) or `code --add-mcp '{"name":"sap-ui-automation","type":"stdio","command":"npx","args":["-y","sap-ui-automation"]}'` |
 | Claude Desktop | open [`sap-ui-automation.mcpb`](https://github.com/DidroAI/sap-ui-mcp/releases/latest/download/sap-ui-automation.mcpb) from the latest release |
-| Docker (Web GUI and Fiori) | `docker run -i --rm --init -p 127.0.0.1:9222:9222 -e SAP_CHROME_INSPECT=0.0.0.0:9222 ghcr.io/didroai/sap-ui-mcp`: a headless Chromium you log on in through `chrome://inspect` ([Docker](docs/guides/docker.md)) |
+| Docker (Web GUI, Fiori, Web Dynpro) | `docker run -i --rm --init -p 127.0.0.1:9222:9222 -e SAP_CHROME_INSPECT=0.0.0.0:9222 ghcr.io/didroai/sap-ui-mcp`: a headless Chromium you log on in through `chrome://inspect` ([Docker](docs/guides/docker.md)) |
 | Other MCP clients | a stdio server with the command `npx -y sap-ui-automation` |
 
 These use a Chrome window the server opens. For your own Chrome with the
@@ -186,8 +186,8 @@ harness and raw results are not public yet.
 | SAP GUI for Windows | ✓ | – | – | SAP GUI scripting; the network reader (experimental) where scripting is not available |
 | SAP GUI for Java | – | – | – | not supported |
 
-Web GUI and Fiori also run in [Docker](docs/guides/docker.md), with a
-headless Chromium. Microsoft Edge works in every browser mode but is
+Web GUI, Fiori and Web Dynpro also run in [Docker](docs/guides/docker.md),
+with a headless Chromium. Microsoft Edge works in every browser mode but is
 less tested than Chrome; Chromium and Brave too.
 
 Version 0.6: it works on real ECC and S/4HANA systems, but parts are
