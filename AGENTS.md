@@ -20,7 +20,8 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
 - `src/server.ts`: the MCP tools. Every action goes normalise
   (`src/core/action.ts`) → assess (the surface) → guard (`src/core/guard.ts`) → act.
 - `src/core/`: guard, session registry, views. `src/sapgui`, `src/webgui`,
-  `src/fiori`: one surface each. `src/cli/`: setup, doctor, daemon, agent CLI.
+  `src/webdynpro`, `src/fiori`: one surface each; `src/sapgui-diag` and
+  `src/diag`: SAP GUI read from its network traffic (DIAG). `src/cli/`: setup, doctor, daemon, agent CLI.
   `src/record`, `src/runner`, `src/sdk`: recording, tests and the SDK.
 - `docs/`: the documentation site; it ships in the npm package.
 

@@ -28,13 +28,14 @@ level of the call, beside `session` and `full`:
 | `do` | one of the 16 verbs below, required | every action |
 | `id` | string | the control, as the view shows it (a handle, a full id, or a field's SAP name). Required for `set`, `press`, `click`, `select`, `check`, `combo`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar` |
 | `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row`, `select` on a tab strip (the tab) |
-| `key` | number or string | `key`, `combo` |
+| `key` | number, string or object | `key`, `combo`; `open` on Fiori (an object's key) |
 | `node` | string | `tree` (a number is turned into text) |
 | `how` | string | `tree`, `grid` |
 | `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid, `dblclick` |
 | `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text) |
-| `button` | string | `toolbar` |
+| `button` | string | `toolbar`; `press` on a Web Dynpro menu button (the entry) |
 | `app` | string | `open` |
+| `config` | string | `open` on Web Dynpro (the application configuration) |
 | `to` | whole number or string | `scroll` |
 | `timeout` | number, in seconds | any action on SAP GUI for Windows and Web GUI: how long to wait for SAP (default 180, and 60 with the network reader), up to 600 |
 | `timing` | boolean | any action: add a line that says where the time went (also `SAP_TIMINGS=on`). Not part of the action, and not in the schema |
@@ -115,8 +116,9 @@ Types a value into a field.
 - On a checkbox or a radio button it acts as `check`; on a dropdown, as
   `combo` with `key` = `value`.
 - In a text editor, `"\n"` in the value is a line break.
-- Password fields are never typed into. The command field (`okcd`) is
-  refused: use `okcode`.
+- Password fields are never typed into. On the command field (`okcd`), a
+  command (`/nVA03`, `/oVA03`, `/*VA03`) runs as `okcode`; anything else
+  there is refused: use `okcode`.
 - With `row` and `col` on a grid that takes input (an editable ALV), or on
   a table control: that cell.
 - On an ABAP editor in SAP GUI for Windows, `row` replaces that line
@@ -175,7 +177,10 @@ Sends a key.
 Key names: `Enter` (`Return`), `Escape` (`Esc`), `Tab`, `Backspace`,
 `Delete` (`Del`), `Insert`, `Space`, `Home`, `End`, `PageUp`, `PageDown`,
 `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` (`Up`, `Down`, `Left`,
-`Right`), `Back`, `F1` to `F24`. Modifiers: `Control` (`Ctrl`), `Alt`,
+`Right`), `Back`, `F1` to `F24`, and SAP's names for function keys:
+`Execute` (8), `Save` (11), `Cancel` (12), `Exit` (15, Shift+F3). A key as
+the view prints it after a button's text (`"Next page (Shift+F11)"`) is
+that key. Modifiers: `Control` (`Ctrl`), `Alt`,
 `Shift`, `Meta` (`Cmd`, `Command`), joined with `+`. A letter or a digit is
 a key only with Control, Alt or Meta (`Control+S`); alone it would type
 text. Names are not case-sensitive.

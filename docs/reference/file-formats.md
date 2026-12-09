@@ -78,7 +78,7 @@ check its sold-to party (system and numbers are samples).
 | --- | --- | --- | --- |
 | `at` | string, ISO time | yes | when the recording started |
 | `by` | string | no | what wrote it: `sap-ui-automation <version>`, `... (cli)` from the agent CLI, `sap-ui-automation sdk <version>` from the SDK and runner. No user name |
-| `surface` | string | yes | `sapgui`, `webgui` or `fiori`. Replay refuses a session of another surface |
+| `surface` | string | yes | `sapgui`, `webgui`, `webdynpro` or `fiori`. Replay refuses a session of another surface |
 | `method` | string | no | how the surface was read when it is not the usual way: `diag` for the network reader. Absent for SAP GUI scripting and the other surfaces. On SAP GUI, replay refuses a session read another way, and `vbs` refuses a `diag` recording |
 | `system` | string | no | the system id |
 | `client` | string | no | the client |
@@ -397,7 +397,7 @@ runs, and `sap-results/` holds its traces.
 | --- | --- | --- | --- |
 | `latest` | object | yes | the latest attempt |
 | `latest.at` | string, ISO time | yes | when it ended |
-| `latest.surface` | `sapgui`, `webgui`, `fiori` | yes | the session's surface |
+| `latest.surface` | `sapgui`, `webgui`, `webdynpro`, `fiori` | yes | the session's surface |
 | `latest.write` | `on`, `off`, `confirm` | yes | `SAP_WRITE` then; `confirm` only in receipts saved before that mode was removed |
 | `latest.status` | `passed`, `failed`, `drift`, `incomplete`, `timeout` | yes | the outcome. `incomplete`: nothing failed, but the run did not verify the workflow (no test used a lock, a lock was not written, or not every test passed) |
 | `lastPass` | object | no | `at`, `surface` and `write` of the last attempt that passed; kept when a later attempt fails |

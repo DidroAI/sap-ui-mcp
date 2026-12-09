@@ -90,6 +90,9 @@ both `Shell-startGUI` and the transaction). A Web GUI app open inside the
 launchpad is checked too, however it was reached (a tile, a link, a menu
 inside it): by the transaction its frame shows or, while the frame loads,
 the one its address starts. A list may name either one.
+`#Shell-startWDA?sap-ui2-wd-app-id=...` is checked the same way, by its
+leading Web Dynpro application name; while a list is set, an address that
+names no Web Dynpro application is refused.
 
 On Web Dynpro the "transaction" is the application (such as
 `/SCMTMS/FRE_ORDER`), in a tab of its own and inside the launchpad, where
@@ -112,7 +115,9 @@ Each surface classifies an action before it runs:
 
 - **read:** value help, expanding a tree node, scrolling a list, listing a
   dropdown's entries;
-- **navigate:** typing, Enter, tabs, Back, Execute (F8);
+- **navigate:** typing, Enter, tabs, Back, Execute (F8). A `select`,
+  `press` or `click` on a tab strip with a tab in `value` is judged as that
+  tab;
 - **commit:** anything that may save, and anything not known to be safe.
 
 Only commits are subject to `SAP_WRITE`.

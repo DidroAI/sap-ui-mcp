@@ -165,7 +165,7 @@ come from the environment ([Configuration](configuration.md)).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `surface` | `SAP_SURFACES`, else every surface this machine can serve | `"sapgui"`, `"webgui"`, `"fiori"`, or a list |
+| `surface` | `SAP_SURFACES`, else every surface this machine can serve | `"sapgui"`, `"webgui"`, `"webdynpro"`, `"fiori"`, or a list |
 | `system` | any | `"DEV"` or `"DEV/100"`: the first open session of that system |
 | `session` | the first that fits | any session reference `sap_sessions` accepts |
 | `write` | `SAP_WRITE`, else `"on"` | actions that may write: `"on"` runs them, `"off"` refuses them (`Refused`). Under `SAP_WRITE=off` they are refused whatever the test says |

@@ -5,8 +5,9 @@ description: "The commands of the sap-ui-automation CLI, what each does and its 
 
 # CLI commands
 
-The package installs one command, `sap-ui-automation`. Without arguments it
-is the MCP server on stdio; with a command it does one job and exits.
+The package installs one command, `sap-ui-automation` (also as `sap-gui`, the
+same program). Without arguments it is the MCP server on stdio; with a
+command it does one job and exits.
 
 ```sh
 npx -y sap-ui-automation <command> [options]

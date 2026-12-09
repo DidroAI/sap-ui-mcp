@@ -30,7 +30,7 @@ that fits `surface` and `system`.
 | `allowTcodes` | string[] | `SAP_ALLOW_TCODES` | the only transactions the script may open or work in; must be within `SAP_ALLOW_TCODES` when that is set |
 | `blockTcodes` | string[] | `SAP_BLOCK_TCODES` | transactions the script may not open or work in, added to `SAP_BLOCK_TCODES` |
 | `allowSystems` | string[] | `SAP_ALLOW_SYSTEMS` | the only systems (`"DEV"`, `"DEV/100"`) whose sessions are used; must be within `SAP_ALLOW_SYSTEMS` when that is set |
-| `allowLogoff` | boolean | `SAP_ALLOW_LOGOFF`, else `false` | may the script end sessions or the logon (`/nex`, Log Off) |
+| `allowLogoff` | boolean | `SAP_ALLOW_LOGOFF`, else `false` | may the script end sessions or the logon (`/nex`, Log Off). Under `SAP_ALLOW_LOGOFF=off` in the process environment it stays off whatever `allowLogoff` or `env` says |
 | `timeout` | number | `5000` | default timeout of `expect` and `waitFor`, in ms |
 | `trace` | `{ dir, name, screenshots? }` | none | record the run as a trace (a `.saptest.json` named after `name`, in `dir`, with step timings and screens); `screenshots: true` adds a PNG per step. See [Trace viewer](../guides/trace-viewer.md) |
 | `verify` | `VerifyOptions` | none | verified mode: compare each action with a lock file. See [Verified mode in a script](#verified-mode-in-a-script) |
@@ -295,7 +295,7 @@ Any other subject gets matchers that check at once, take no options, and return 
 | Matcher | Passes when |
 | --- | --- |
 | `toBe(want)` | the value is `want` (`Object.is`) |
-| `toEqual(want)` | the value and `want` give the same JSON |
+| `toEqual(want)` | the value deeply equals `want` (key order free; `Map`, `Date`, `NaN` count; a key holding `undefined` counts as missing) |
 | `toContain(item)` | the string contains `item`, or the array holds it |
 | `toMatch(re)` | the value is a string that matches `re` |
 | `toBeTruthy()` | the value is truthy |

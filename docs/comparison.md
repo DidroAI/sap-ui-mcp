@@ -24,15 +24,15 @@ vision models (a `vision` capability adds coordinate-based input).
 
 | | Playwright MCP | sap-ui-automation |
 | --- | --- | --- |
-| What it drives | any web page | SAP screens: SAP GUI for Windows, Web GUI, Fiori |
+| What it drives | any web page | SAP screens: SAP GUI for Windows, Web GUI, Fiori, Web Dynpro |
 | What the model reads | the page's accessibility tree | SAP's model of the screen: SAP control ids, labels, values, edit state, status bar, popups as windows, grid and table rows ([The screen view](concepts/screen-view.md)) |
 | Ids the model acts on | references into the snapshot | SAP scripting ids and field names (`ctxtVBAK-AUART`), the same on SAP GUI and Web GUI |
 | After an action on the same screen | a new snapshot | only the lines that changed |
 | SAP GUI for Windows | no: it is not a browser | yes, through SAP GUI scripting or the network reader |
 | Guard on writes to SAP | none specific to SAP | Save, Post, Delete and other writes refused with `SAP_WRITE=off`, transaction and system lists ([Safety model](concepts/safety.md)) |
 | Logs on | can fill a logon form like any form | works in sessions you opened; with the Chrome extension, `sap_logon` opens a system you registered and the extension types its saved password, which the agent never sees |
-| Record and replay | no SAP test format | `sap_record`, `sap_replay`, exports ([Recording and replay](guides/record-replay.md)) |
-| Docker image | yes, headless Chromium, over stdio or HTTP (`--port`) | yes, headless Chromium for Web GUI and Fiori, over stdio; you log on through `chrome://inspect` or in your own Chrome ([Docker](guides/docker.md)) |
+| Record and replay | no SAP test format | `sap_record`, `sap_replay` (with `SAP_RECORD_TOOLS=on`), the CLI and the extension, exports ([Recording and replay](guides/record-replay.md)) |
+| Docker image | yes, headless Chromium, over stdio or HTTP (`--port`) | yes, headless Chromium for Web GUI, Fiori and Web Dynpro, over stdio; you log on through `chrome://inspect` or in your own Chrome ([Docker](guides/docker.md)) |
 | Other web apps | yes | no: non-SAP tabs are left alone |
 
 The two can run side by side: Playwright MCP for the rest of the web, this
@@ -65,8 +65,8 @@ run.
 
 What this server does that these READMEs do not describe, in one place:
 
-- **Three surfaces with one view and one action set:** SAP GUI for Windows,
-  Web GUI and Fiori, including Web GUI apps inside the launchpad.
+- **Four surfaces with one view and one action set:** SAP GUI for Windows,
+  Web GUI, Fiori and Web Dynpro, including Web GUI apps inside the launchpad.
 - **SAP GUI without scripting** (experimental): the network reader decodes
   SAP's DIAG traffic through a local SAProuter, for systems where SAP GUI
   scripting is not available, with the agreement of the team that runs the
@@ -76,6 +76,8 @@ What this server does that these READMEs do not describe, in one place:
   origin lists.
 - **Record and replay with exports** to Cloud ALM, VBS, Playwright and
   Gherkin.
+- **A local log of every action** sent to SAP or refused, on by default
+  ([The ledger](concepts/safety.md#the-ledger)).
 - **The server never logs on**, on any surface. With the Chrome extension,
   the extension logs on to a system you registered, and the server and the
   agent never see the password.
@@ -86,8 +88,8 @@ jduncan8142, mario-andreschak, sapient-mcp, piyushsteelcase-design), run
 unreviewed agent scripts in one call by default (Hochfrequenz `sap_run_script`;
 this server keeps reusable TypeScript workflows off by default behind
 `SAP_CODE_TOOLS=on` and checks them before saving and running),
-transaction-specific tools (Hochfrequenz), an audit log (kts982), Robot
-Framework output (sapient-mcp).
+transaction-specific tools (Hochfrequenz), Robot Framework output
+(sapient-mcp).
 
 The [marianfoo/sap-ai-mcp-servers](https://github.com/marianfoo/sap-ai-mcp-servers)
 list keeps a wider catalogue of SAP MCP servers.

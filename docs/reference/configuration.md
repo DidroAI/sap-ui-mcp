@@ -27,7 +27,7 @@ Lists are separated by commas or spaces and are not case-sensitive.
 | --- | --- | --- | --- |
 | `SAP_WRITE` | `on` | `on`, `off` | what happens to actions that may write to SAP: run (`on`, also when empty; your MCP client's tool approval is the only question before them) or refused (`off`: read-only). `confirm` was removed and now means `off`: write refusals and the server's first answer say so. See [Safety model](../concepts/safety.md) |
 | `SAP_ALLOW_SYSTEMS` | all | `ABA/800,S4H` | only these systems, optionally with a client, are visible and usable. Checked on every tool call: a session that moves to another system is refused from then on |
-| `SAP_ALLOW_TCODES` | all | `VA03,MM03` | the only transactions the agent may open or work in. On Fiori, app intents (`SalesOrder-display`). On Web Dynpro, application names (`/SCMTMS/FRE_ORDER`), also inside the launchpad. A `#Shell-startGUI?sap-ui2-tcode=VA03` address is checked by its app and by the transaction it starts, so list both: `Shell-startGUI,VA03` |
+| `SAP_ALLOW_TCODES` | all | `VA03,MM03` | the only transactions the agent may open or work in. On Fiori, app intents (`SalesOrder-display`). On Web Dynpro, application names (`/SCMTMS/FRE_ORDER`), also inside the launchpad and in a `#Shell-startWDA` address. A `#Shell-startGUI?sap-ui2-tcode=VA03` address is checked by its app and by the transaction it starts, so list both: `Shell-startGUI,VA03` |
 | `SAP_BLOCK_TCODES` | none | `SE38,SM30` | transactions the agent may not open or work in, also as the `sap-ui2-tcode` of a Fiori `Shell-startGUI` address, and Web Dynpro applications (`/SCMTMS/PLN`). While either list is set, such an address that does not decode is refused |
 | `SAP_ALLOW_ORIGINS` | all | `https://myhost:44300` | only browser tabs of these origins are looked at |
 | `SAP_ALLOW_LOGOFF` | `off` | `off`, `on` | `on`: the agent may end sessions or the logon (`/nex`, `/nend`, `/i`, Log Off, Yes on the Log Off popup). Off also with `SAP_WRITE=on` |
@@ -126,6 +126,10 @@ You do not normally set them for this server.
 | `SystemRoot`, `windir` | the path to Windows PowerShell (`powershell.exe`) |
 | `APPDATA` | `setup`: where Claude Desktop's config is on Windows |
 | `CODEX_HOME` | `setup`: where Codex's `config.toml` is (default `~/.codex`) |
+| `CLAUDE_CONFIG_DIR` | `setup`: where Claude Code's folder is, for its skills (default `~/.claude`) |
+| `COPILOT_HOME` | `setup`: where the Copilot CLI's `mcp-config.json` and skills are (default `~/.copilot`) |
+| `CLINE_MCP_SETTINGS_PATH` | `setup`: Cline's MCP settings file (default `~/.cline/data/settings/cline_mcp_settings.json`) |
+| `NO_COLOR` | the CLI: no colour in its output |
 
 ## For development only
 
