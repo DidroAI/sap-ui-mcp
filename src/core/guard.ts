@@ -196,21 +196,41 @@ export function startGuiTcodes(text: string): string[] | undefined {
   return out;
 }
 
+/** The launchpad's app that starts a Web Dynpro application: "#Shell-startWDA?sap-ui2-wd-app-id=/SCMTMS/FRE_ORDER". */
+const START_WDA = "SHELL-STARTWDA";
+
+/**
+ * The Web Dynpro applications a Shell-startWDA address starts, from its decoded text, as the lists spell them
+ * ("sap-ui2-wd-app-id=%2Fscmtms%2Ffre_order" -> ["/SCMTMS/FRE_ORDER"]). Undefined when the address does not decode.
+ */
+export function startWdaApps(text: string): string[] | undefined {
+  const plain = decodeIntent(text);
+  if (plain === undefined) return undefined;
+  const out: string[] = [];
+  for (const m of plain.matchAll(/[?&]sap-ui2-wd-app-id=([^&#]*)/gi)) {
+    const t = (m[1] ?? "").trim().toUpperCase();
+    if (t) out.push(t);
+  }
+  return out;
+}
+
 /**
  * Why the transaction lists refuse what an action opens, or undefined: the transaction or app (tcodeOf) and,
- * for Shell-startGUI, each transaction it starts (startGuiTcodes). An address that does not decode is refused
- * while a list is set: the transaction it starts cannot be checked.
+ * for Shell-startGUI and Shell-startWDA, each transaction or Web Dynpro application it starts (startGuiTcodes,
+ * startWdaApps). An address that does not decode is refused while a list is set: what it starts cannot be checked.
  */
 export function listRefusal(policy: Policy, action: Action): string | undefined {
   const outer = tcodeOf(action);
   const refused = tcodeRefusal(policy, outer);
-  if (refused || outer !== START_GUI) return refused;
-  const inner = startGuiTcodes(String((action.do === "open" ? action.app : action.value) ?? ""));
+  if (refused || (outer !== START_GUI && outer !== START_WDA)) return refused;
+  const shell = outer === START_GUI ? "Shell-startGUI" : "Shell-startWDA";
+  const text = String((action.do === "open" ? action.app : action.value) ?? "");
+  const inner = outer === START_GUI ? startGuiTcodes(text) : startWdaApps(text);
   if (inner === undefined)
-    return policy.blockTcodes.length || policy.allowTcodes.length ? 'the Shell-startGUI address does not decode, so the transaction it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Write a literal "%" as %25, and escape the address once.' : undefined;
+    return policy.blockTcodes.length || policy.allowTcodes.length ? `the ${shell} address does not decode, so what it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Write a literal "%" as %25, and escape the address once.` : undefined;
   for (const t of inner) {
     const r = tcodeRefusal(policy, t);
-    if (r) return `${r}, and Shell-startGUI would start it`;
+    if (r) return `${r}, and ${shell} would start it`;
   }
   return undefined;
 }
