@@ -248,7 +248,10 @@ function listen(address: InspectAddress, target: () => number | undefined): Prom
   // The handler reads r.target on each connection: a later startInspect points it at a new port.
   const r: Relay = { server, sockets: new Set(), status, target };
   return new Promise((resolve) => {
-    server.once("error", (e: NodeJS.ErrnoException) => {
+    // Kept after the start: an error later (an accept that failed) must not end the process.
+    server.on("error", (e: NodeJS.ErrnoException) => {
+      if (status.listening && server.listening) return;
+      status.listening = false;
       if (e.code === "EADDRINUSE") status.inUse = true;
       status.error = status.inUse ? `port ${shown(address)} is in use (by another server in this container, or another program)` : `cannot listen on ${shown(address)}: ${e.message}`;
       resolve(r);

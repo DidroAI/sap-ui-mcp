@@ -4,14 +4,14 @@
  * No Chrome here: extension-chrome.test.ts runs the real extension.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ExtensionSystem, LogonResult } from "../src/browser/extension/relay.js";
-import { bundledHostScript, EXTENSION_IDS, hostManifest, installNativeHost, launcherCommand, NATIVE_HOST, nativeHostInstalled } from "../src/browser/extension/native.js";
+import { bundledHostScript, EXTENSION_IDS, hostManifest, installNativeHost, launcherCommand, NATIVE_HOST, nativeHostInstalled, posixLauncher, windowsLauncher } from "../src/browser/extension/native.js";
 import { readOrCreateCode } from "../src/browser/extension/pairing.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { createServer, type SystemsAccess } from "../src/server.js";
@@ -246,6 +246,26 @@ describe("installing the helper", () => {
     expect(existsSync(r.hostDir)).toBe(false);
     expect(nativeHostInstalled("linux", home, env)).toBe(false);
     expect(nativeHostAnswers("linux", home, env)).toMatchObject({ ok: false, error: "not installed" });
+  });
+
+  test.skipIf(process.platform === "win32")("host.sh: a $HOME with spaces finds the newest nvm Node.js whole", () => {
+    const home = join(temp(), "Jane Doe");
+    for (const v of ["v9.11.2", "v20.1.0"]) mkdirSync(join(home, ".nvm", "versions", "node", v, "bin"), { recursive: true });
+    // No node anywhere and no exec: the script prints the PATH it built.
+    const text = posixLauncher(join(home, "gone", "node"), "/x/host.mjs").replace("command -v node >/dev/null 2>&1", "false").replace(/exec node .*\n$/, 'printf %s "$PATH"\n');
+    const file = join(home, "host.sh");
+    writeFileSync(file, text);
+    const r = spawnSync("/bin/sh", [file], { env: { PATH: "/usr/bin:/bin", HOME: home }, encoding: "utf8" });
+    expect(r.stdout.endsWith(`:${join(home, ".nvm", "versions", "node", "v20.1.0", "bin")}`)).toBe(true);
+  });
+
+  test("host.bat: % is doubled, a Node.js path with a quote falls back to node on PATH, a profile folder cmd cannot run is refused", () => {
+    const bat = windowsLauncher("C:\\Users\\100%x\\node.exe", "C:\\Users\\100%x\\AppData\\host.mjs");
+    expect(bat).toContain('if exist "C:\\Users\\100%%x\\node.exe" (');
+    expect(bat).toContain('node "C:\\Users\\100%%x\\AppData\\host.mjs" %*');
+    expect(bat).not.toMatch(/[^%]%x/);
+    expect(windowsLauncher('C:\\a"b\\node.exe', "C:\\h\\host.mjs")).toBe('@echo off\r\nnode "C:\\h\\host.mjs" %*\r\n');
+    expect(() => installNativeHost({ platform: "win32", home: temp(), env: { APPDATA: "C:\\Users\\R&D\\AppData\\Roaming" } })).toThrow("Set APPDATA to a folder without them");
   });
 
   test.skipIf(process.platform === "win32")("no browser folder yet: registered for Google Chrome and Microsoft Edge", () => {

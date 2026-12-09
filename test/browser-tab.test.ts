@@ -29,15 +29,21 @@ describe("within: an answer, or the fallback after a set time", () => {
 });
 
 describe("keepFocused: one focus emulation per tab", () => {
-  function fakePage(fail = false) {
-    const state = { sessions: 0, sent: [] as string[] };
+  function fakePage(fail = false, sendFails = false) {
+    const state = { sessions: 0, sent: [] as string[], detached: 0 };
     const page = {
       context: () => ({
         newCDPSession: async () => {
           state.sessions++;
           await new Promise((r) => setTimeout(r, 10));
           if (fail) throw new Error("Target closed");
-          return { send: async (method: string) => void state.sent.push(method) };
+          return {
+            send: async (method: string) => {
+              state.sent.push(method);
+              if (sendFails) throw new Error("Emulation not allowed");
+            },
+            detach: async () => void state.detached++,
+          };
         },
       }),
     } as unknown as Page;
@@ -58,5 +64,14 @@ describe("keepFocused: one focus emulation per tab", () => {
     expect(state.sessions).toBe(1);
     expect(await keepFocused(page)).toBe(false);
     expect(state.sessions).toBe(2);
+  });
+
+  test("a CDP session that refused focus emulation is detached", async () => {
+    const { page, state } = fakePage(false, true);
+    expect(await keepFocused(page)).toBe(false);
+    expect(state.detached).toBe(1);
+    expect(await keepFocused(page)).toBe(false);
+    expect(state.sessions).toBe(2);
+    expect(state.detached).toBe(2);
   });
 });

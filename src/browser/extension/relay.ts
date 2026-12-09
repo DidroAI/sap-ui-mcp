@@ -35,6 +35,8 @@ const PRE_AUTH_MAX_BYTES = 4096;
 const MAX_UNAUTHENTICATED = 4;
 /** The largest frame a paired extension or the CDP client may send. */
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
+/** How long close() waits for sockets to answer its close frame before it cuts them. */
+const CLOSE_GRACE_MS = 250;
 /** A request the extension has not answered by then fails, so a stuck tab does not hold Playwright forever. */
 const REQUEST_TIMEOUT_MS = 60_000;
 
@@ -226,7 +228,8 @@ export class ExtensionRelay {
   private ext: Extension | undefined;
   private attempts = 0;
   private lastRefusal: Refusal | undefined;
-  private waiters: (() => void)[] = [];
+  /** Calls of waitForExtension that wait: told true when an extension pairs, false when the relay closes. */
+  private waiters: ((paired: boolean) => void)[] = [];
 
   private cdp: WebSocket | undefined;
   private autoAttach = false;
@@ -298,22 +301,30 @@ export class ExtensionRelay {
   waitForExtension(ms: number): Promise<boolean> {
     if (this.ext) return Promise.resolve(true);
     return new Promise((resolve) => {
-      const done = () => {
+      const done = (paired: boolean) => {
         clearTimeout(timer);
-        resolve(true);
+        resolve(paired);
       };
       const timer = setTimeout(() => {
         this.waiters = this.waiters.filter((w) => w !== done);
         resolve(false);
       }, ms);
+      timer.unref?.();
       this.waiters.push(done);
     });
   }
 
   async close(): Promise<void> {
     if (this.liveness) clearInterval(this.liveness);
-    for (const ws of this.sockets) ws.close(1001, "the server is stopping");
-    for (const ws of this.sockets) ws.terminate();
+    for (const w of this.waiters.splice(0)) w(false);
+    // A close frame first, so the extension sees 1001 and not a dropped socket; sockets that do not answer are cut.
+    const open = [...this.sockets];
+    const ended = open.map((ws) => new Promise<void>((resolve) => ws.once("close", () => resolve())));
+    for (const ws of open) ws.close(1001, "the server is stopping");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(ended), new Promise<void>((resolve) => (timer = setTimeout(resolve, CLOSE_GRACE_MS)))]);
+    clearTimeout(timer);
+    for (const ws of open) ws.terminate();
     this.wss.close();
     this.preAuth.close();
     const server = this.server;
@@ -445,9 +456,7 @@ export class ExtensionRelay {
       };
       if (this.panel) this.ext.send({ type: "panel", ...this.panel });
       if (this.lastRecording) this.ext.send(this.lastRecording);
-      const waiters = this.waiters;
-      this.waiters = [];
-      for (const w of waiters) w();
+      for (const w of this.waiters.splice(0)) w(true);
     });
     ws.on("close", () => {
       clearTimeout(timer);
@@ -481,6 +490,8 @@ export class ExtensionRelay {
   private extensionGone(): void {
     const ext = this.ext;
     this.ext = undefined;
+    // The next extension says its own policy when it pairs.
+    this.recordingDisabled = false;
     if (ext) for (const p of ext.pending.values()) p.reject(new CdpError("The SAP UI MCP extension disconnected"));
     this.tabs.clear();
     this.aliases.clear();

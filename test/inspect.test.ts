@@ -8,7 +8,7 @@
  * (Chrome refuses a Host header that is not an IP address or localhost).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { createServer, connect, type Server } from "node:net";
+import { createServer, connect, Server } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { chromeAddress, chromeTabs, headlessLogonCheck, noSessionHint } from "../src/browser/chrome.js";
 import { bindRefusal, defaultGateways, inContainer, inspectAddress, inspectStatus, isLoopback, type NetworkProbe, ownNetwork, peerRefused, startInspect, stopInspect } from "../src/browser/inspect.js";
@@ -181,6 +181,29 @@ describe("the relay", () => {
     } finally {
       a.server.close();
       b.server.close();
+    }
+  });
+
+  test("an error after the start does not end the process; the relay goes on", async () => {
+    const a = await lineServer();
+    const port = await freePort();
+    const listen = Server.prototype.listen;
+    let made: Server | undefined;
+    Server.prototype.listen = function (this: Server, ...args: unknown[]) {
+      made = this;
+      return (listen as (...x: unknown[]) => Server).apply(this, args);
+    } as typeof listen;
+    try {
+      await startInspect({ SAP_CHROME_INSPECT: String(port) }, () => a.port);
+    } finally {
+      Server.prototype.listen = listen;
+    }
+    try {
+      for (let i = 0; i < 2; i++) expect(() => made!.emit("error", Object.assign(new Error("accept EMFILE"), { code: "EMFILE" }))).not.toThrow();
+      expect(inspectStatus()).toEqual({ address: { host: "127.0.0.1", port }, listening: true });
+      expect(await ask(port, "on")).toBe("chrome:on");
+    } finally {
+      a.server.close();
     }
   });
 
