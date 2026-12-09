@@ -77,7 +77,7 @@ const json = (file: string, key: string[] = ["mcpServers"], shape: EntryShape = 
 
 export function claudeDesktopConfig(c: Ctx): string | undefined {
   if (c.platform === "darwin") return join(c.home, "Library", "Application Support", "Claude", "claude_desktop_config.json");
-  if (c.platform === "win32") return c.env.APPDATA ? join(c.env.APPDATA, "Claude", "claude_desktop_config.json") : undefined;
+  if (c.platform === "win32") return join(appData(c), "Claude", "claude_desktop_config.json");
   return undefined;
 }
 
@@ -246,7 +246,8 @@ export const AGENTS: Agent[] = [
     detect: (c) => c.has("goose") || existsSync(gooseDir(c)),
     mcp: (c) => ({ kind: "yaml", file: join(gooseDir(c), "config.yaml") }),
     mcpDoc: "https://goose-docs.ai/docs/guides/config-files",
-    skills: (c) => join(xdg(c), "goose", "skills"),
+    // Its config folder's skills: %APPDATA%\Block\goose\config\skills on Windows.
+    skills: (c) => join(gooseDir(c), "skills"),
   },
   {
     id: "amp",

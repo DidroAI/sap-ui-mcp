@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { doctorReport } from "../src/cli/doctor.js";
+import { doctorAndClose, doctorReport } from "../src/cli/doctor.js";
 import { cmdArg, cmdLine, codexHas, codexTable, launchCommand } from "../src/cli/setup.js";
 import { NotOpenYet, type Surface } from "../src/core/types.js";
 
@@ -51,6 +51,14 @@ describe("setup", () => {
 });
 
 describe("doctor report", () => {
+  test("doctor stops what its checks started: each surface, then the Chrome connection", async () => {
+    const closed: string[] = [];
+    const s = { ...surface("webgui", [{ ok: true, check: "Chrome", detail: "attached" }]), close: async () => void closed.push("webgui") };
+    const r = await doctorAndClose([s], "0.0.0", async () => void closed.push("chrome"), "linux", { env: {} });
+    expect(r.text).toContain("Chrome");
+    expect(closed).toEqual(["webgui", "chrome"]);
+  });
+
   test("Chrome's checks appear once for Web GUI and Fiori; the fix that holds the route back is its one → step", async () => {
     const chrome = { ok: false, check: "Chrome", detail: "no Chrome with remote debugging allowed is running", fix: "open chrome://inspect" };
     const r = await doctorReport([surface("webgui", [chrome]), surface("fiori", [chrome])], "0.0.0", "darwin", { env: {} });

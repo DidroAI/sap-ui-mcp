@@ -273,7 +273,7 @@ describe("act", () => {
   test("usage errors exit 2 and change nothing", async () => {
     const { surface, run } = setup();
     surface.add({ id: "chrome:1", system: "XYZ" });
-    for (const argv of [["act"], ["act", "{nope"], ["act", "tree", "x"], ["act", "set", "a", "b", "c"], ["look", "--bogus"], ["confirm"]]) {
+    for (const argv of [["act"], ["act", "{nope"], ["act", "tree", "x"], ["act", "set", "a", "b", "c"], ["look", "--bogus"], ["confirm"], ["look", "--id", "--full"], ["look", "--query"], ["sessions", "extra"], ["screenshot", "out.png"]]) {
       expect([argv, (await run(argv)).code]).toEqual([argv, 2]);
     }
     expect(surface.log).toEqual([]);

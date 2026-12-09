@@ -16,14 +16,14 @@ import { inspectStatus } from "./browser/inspect.js";
 import { browserMode, chromeHeadless } from "./browser/launch.js";
 import { AGENT_COMMANDS, AGENT_HELP, agentCommand, daemonRunning } from "./cli/agent.js";
 import { DIAG_ROUTER_HELP, diagRouterCommand } from "./cli/diag-router.js";
-import { doctorReport } from "./cli/doctor.js";
+import { doctorAndClose } from "./cli/doctor.js";
 import { setupRoutes } from "./cli/route.js";
 import { EXTENSION_HELP, extensionCommand } from "./cli/extension.js";
 import { init } from "./cli/init.js";
 import { AGENT_IDS } from "./cli/agents.js";
 import { setupCommand } from "./cli/setup.js";
 import { useColor } from "./cli/style.js";
-import { installSkills, SKILL_TARGETS, type SkillTarget } from "./cli/skills.js";
+import { installSkills, skillTargetsOf } from "./cli/skills.js";
 import { policyFromEnv } from "./core/guard.js";
 import { Registry } from "./core/registry.js";
 import { exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
@@ -150,7 +150,7 @@ async function main(argv: string[]): Promise<number> {
             ? "Checking… (if the browser asks whether to allow remote debugging, click Allow)\n"
             : "Checking…\n",
       );
-    const report = await doctorReport(surfaces, SERVER_VERSION, process.platform, { env });
+    const report = await doctorAndClose(surfaces, SERVER_VERSION, disconnectChrome, process.platform, { env });
     console.log(report.text);
     return report.ok ? 0 : 1;
   }
@@ -228,11 +228,9 @@ function installCommand(args: string[]): number {
     console.error("Usage: sap-ui-automation install --skills [--target claude|codex|cursor|all] [--global] [--dry-run]");
     return 2;
   }
-  const i = args.indexOf("--target");
-  const raw = (i >= 0 ? args[i + 1] : args.find((a) => a.startsWith("--target="))?.slice(9)) ?? "claude";
-  const targets = raw === "all" ? [...SKILL_TARGETS] : raw.split(",").filter((t): t is SkillTarget => (SKILL_TARGETS as readonly string[]).includes(t));
-  if (!targets.length) {
-    console.error(`Unknown --target "${raw}": use claude, codex, cursor or all.`);
+  const targets = skillTargetsOf(args);
+  if ("error" in targets) {
+    console.error(targets.error);
     return 2;
   }
   const r = installSkills({ targets, global: args.includes("--global"), dryRun: args.includes("--dry-run") });

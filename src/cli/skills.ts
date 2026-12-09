@@ -22,6 +22,20 @@ import { fileURLToPath } from "node:url";
 export const SKILL_TARGETS = ["claude", "codex", "cursor"] as const;
 export type SkillTarget = (typeof SKILL_TARGETS)[number];
 
+/** `install --skills --target`: claude (the default), codex, cursor, a comma list of them, or all. */
+export function skillTargetsOf(args: string[]): SkillTarget[] | { error: string } {
+  const i = args.indexOf("--target");
+  const eq = args.find((a) => a.startsWith("--target="));
+  if (i < 0 && eq === undefined) return ["claude"];
+  const raw = i >= 0 ? args[i + 1] : eq?.slice(9);
+  if (!raw || raw.startsWith("-")) return { error: "--target needs a value: claude, codex, cursor, a comma list of them, or all." };
+  if (raw === "all") return [...SKILL_TARGETS];
+  const names = raw.split(",").map((t) => t.trim());
+  const bad = names.filter((t) => !(SKILL_TARGETS as readonly string[]).includes(t));
+  if (bad.length) return { error: `Unknown --target "${bad.join(",")}": use claude, codex, cursor (comma-separated) or all.` };
+  return [...new Set(names as SkillTarget[])];
+}
+
 /** The package root: two levels up from src/cli/ (bun) or dist/cli/ (node). */
 export function packageRoot(from: string = import.meta.url): string {
   return join(dirname(fileURLToPath(from)), "..", "..");
@@ -255,13 +269,14 @@ const lstat = (p: string) => {
     return undefined;
   }
 };
-const real = (p: string): string => {
+/** The real path, links resolved, of a path that may not exist yet. */
+export const real = (p: string): string => {
   try {
     return realpathSync(p);
   } catch {
     // A folder not made yet: its parent may still be a link.
     const parent = dirname(p);
-    return parent === p ? p : join(real(parent), p.slice(parent.length + 1));
+    return parent === p ? p : join(real(parent), basename(p));
   }
 };
 /** Removes a link without touching what it points to, or a folder with its content. */

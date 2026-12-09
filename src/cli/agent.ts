@@ -100,7 +100,7 @@ function parse(argv: string[]): Parsed {
     const name = a.slice(2, eq < 0 ? undefined : eq);
     if (VALUE_FLAGS.has(name)) {
       const v = eq >= 0 ? a.slice(eq + 1) : argv[++i];
-      if (v === undefined) throw new Usage(`--${name} needs a value.`);
+      if (v === undefined || (eq < 0 && v.startsWith("--"))) throw new Usage(`--${name} needs a value (--${name}=<value> for one that starts with --).`);
       flags.set(name, v);
     } else if (BOOL_FLAGS.has(name) && eq < 0) flags.set(name, true);
     else throw new Usage(`Unknown option --${name}.`);
@@ -194,6 +194,7 @@ function callOf(cmd: string, p: Parsed): Call {
   switch (cmd) {
     case "sessions":
       only(p, [], cmd);
+      if (p.positional.length) throw new Usage(`sessions takes no arguments, not "${p.positional[0]}"; then: use <number>.`);
       return { tool: "sap_sessions", args: {}, kind: "list", print, tag: cmd };
     case "new-session":
       only(p, ["session", "print"], cmd);
@@ -229,6 +230,7 @@ function callOf(cmd: string, p: Parsed): Call {
       return callOf("act", { ...p, positional: [cmd, ...p.positional] });
     case "screenshot":
       only(p, ["session"], cmd);
+      if (p.positional.length) throw new Usage(`screenshot takes --session only, not "${p.positional[0]}".`);
       return { tool: "sap_screenshot", args: withSession({}), kind: "image", print, tag: cmd };
     case "record": {
       only(p, ["session", "print", "person"], cmd);
