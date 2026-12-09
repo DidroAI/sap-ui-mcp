@@ -112,7 +112,9 @@ Each surface classifies an action before it runs:
 
 - **read:** value help, expanding a tree node, scrolling a list, listing a
   dropdown's entries;
-- **navigate:** typing, Enter, tabs, Back, Execute (F8);
+- **navigate:** typing, Enter, tabs, Back, Execute (F8). A `select`,
+  `press` or `click` on a tab strip with a tab in `value` is judged as that
+  tab;
 - **commit:** anything that may save, and anything not known to be safe.
 
 Only commits are subject to `SAP_WRITE`.

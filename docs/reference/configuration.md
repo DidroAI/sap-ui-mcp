@@ -126,6 +126,10 @@ You do not normally set them for this server.
 | `SystemRoot`, `windir` | the path to Windows PowerShell (`powershell.exe`) |
 | `APPDATA` | `setup`: where Claude Desktop's config is on Windows |
 | `CODEX_HOME` | `setup`: where Codex's `config.toml` is (default `~/.codex`) |
+| `CLAUDE_CONFIG_DIR` | `setup`: where Claude Code's folder is, for its skills (default `~/.claude`) |
+| `COPILOT_HOME` | `setup`: where the Copilot CLI's `mcp-config.json` and skills are (default `~/.copilot`) |
+| `CLINE_MCP_SETTINGS_PATH` | `setup`: Cline's MCP settings file (default `~/.cline/data/settings/cline_mcp_settings.json`) |
+| `NO_COLOR` | the CLI: no colour in its output |
 
 ## For development only
 

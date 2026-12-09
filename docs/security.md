@@ -88,7 +88,7 @@ for a server that attaches later; it writes none of it to disk.
 | From | To | What | How | Leaves the machine? |
 | --- | --- | --- | --- | --- |
 | SAP GUI for Windows | server | the screen's controls, texts and values | SAP GUI scripting, through a Windows PowerShell process the server starts | no |
-| Chrome or Edge | server | the content of SAP tabs (Web GUI, Fiori) | Chrome DevTools protocol on the local endpoint the browser announces, or the one named in `SAP_CHROME_CDP` | no |
+| Chrome or Edge | server | the content of SAP tabs (Web GUI, Web Dynpro, Fiori) | Chrome DevTools protocol on the local endpoint the browser announces, or the one named in `SAP_CHROME_CDP` | no |
 | Chrome extension | server | the DevTools protocol of the tabs of registered systems only (`SAP_BROWSER=extension`) | a WebSocket to the server on `127.0.0.1` (ports 47823 to 47830), after pairing | no |
 | the user's Chrome | the SAP window in a container (`SAP_CHROME_INSPECT`) | the user's logon, typed in DevTools, and the picture of the page | the DevTools protocol, through the server's relay, on a port published on `127.0.0.1` | no |
 | SAP GUI | DIAG router, then SAP | SAP GUI's DIAG traffic (network reader only) | a SAProuter on `127.0.0.1` that relays to the next hop of the route | only to the SAP system or router, as before |
@@ -212,7 +212,8 @@ file to `SAP_RECORD_DIR`, and `sap_workflow_run` runs it with the user's
 rights. The code is checked before it is saved and before it runs
 (imports, forbidden words such as `process` and `fetch`, no write the
 recording of the same name does not have). These checks are best effort,
-not a sandbox: the code runs in the server's own process, and only the SAP
+not a sandbox: the code runs in a worker thread of the server's process,
+with Node's APIs, and only the SAP
 actions it sends through the SDK go through the guard, under the server's
 `SAP_WRITE` and transaction lists. Text on an SAP screen can try to steer
 what the agent writes.

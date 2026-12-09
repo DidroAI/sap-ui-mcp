@@ -9,7 +9,7 @@ Copilot CLI), or `.mcp.json` at the workspace root:
 {
   "mcpServers": {
     "sap-ui-automation": {
-      "type": "stdio",
+      "type": "local",
       "command": "npx",
       "args": ["-y", "sap-ui-automation"],
       "env": { "SAP_WRITE": "on" },

@@ -118,8 +118,8 @@ code --add-mcp '{"name":"sap-ui-automation","type":"stdio","command":"docker","a
 ```
 
 Or add the same `docker` entry to `~/.copilot/mcp-config.json` under
-`"mcpServers"` (recommended for new setups) or `.vscode/mcp.json` under
-`"servers"`, with `"type": "stdio"`.
+`"mcpServers"` with `"type": "local"` (recommended for new setups), or to
+`.vscode/mcp.json` under `"servers"` with `"type": "stdio"`.
 
 ### Two agents at once
 

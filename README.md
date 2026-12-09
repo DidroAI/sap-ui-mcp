@@ -67,9 +67,10 @@ and the SDK for repeatable tests. [Benchmark and limitations](docs/benchmarks.md
 3. Click the extension's icon, then **Pair**, and add your SAP systems.
 
 Then ask your agent: *"Look at my SAP screen and tell me which fields are
-required."* For a repeatable workflow, ask the agent to record a display
-transaction in a dedicated test session, assert a value on the result, stop
-recording, then replay it. [Example prompt](examples/prompts/record-a-test.md)
+required."* For a repeatable workflow, start the server with
+`SAP_RECORD_TOOLS=on` and ask the agent to record a display transaction in
+a dedicated test session, assert a value on the result, stop recording,
+then replay it. [Example prompt](examples/prompts/record-a-test.md)
 
 <details>
 <summary><b>Let your agent set it up</b>: a prompt to paste into Claude Code, Codex or Cursor</summary>
@@ -162,7 +163,8 @@ harness and raw results are not public yet.
 - **Parallel sessions** across systems and users.
 - **A side panel** shows each step the agent takes.
 - **Record, replay and reusable workflows.** Record a run, replay it as a
-  test with no model ([guide](docs/guides/record-replay.md)), or save
+  test with no model ([guide](docs/guides/record-replay.md); the agent's
+  record tools with `SAP_RECORD_TOOLS=on`), or save
   reviewed runs as parameterised TypeScript workflows
   ([workflows](docs/guides/workflows.md)).
 - **Any MCP client**, plus a [CLI](docs/guides/cli-for-agents.md) for

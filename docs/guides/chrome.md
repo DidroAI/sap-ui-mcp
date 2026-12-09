@@ -267,7 +267,10 @@ tab and log on; its address contains `/sap/bc/gui/sap/its/webgui`.
   open after 10 seconds without traffic, with the page unlocked, is not
   waited for: the action answers with the screen and says so. If the
   connection to SAP drops, the action says that the request failed; the
-  page then needs a reload. A session that timed out shows as a `WINDOW
+  page then needs a reload. When Web GUI draws its "Server connection not
+  available" message over the screen, the view says so under its header
+  (`NOTE Web GUI shows ...`), and every action is refused at once with
+  nothing sent: ask the user to reload the tab. A session that timed out shows as a `WINDOW
   browser` with a note.
 
 ## Fiori

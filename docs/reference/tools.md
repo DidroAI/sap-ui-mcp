@@ -93,8 +93,8 @@ system, not the open web.
 
 ## sap_sessions
 
-Lists the SAP sessions open on this machine: SAP GUI windows, Web GUI and
-Fiori tabs in Chrome.
+Lists the SAP sessions open on this machine: SAP GUI windows, and Web GUI,
+Web Dynpro and Fiori tabs in Chrome.
 
 Parameters: none.
 
@@ -159,7 +159,9 @@ Returns: text.
 - With `query`, the lines found, under a `QUERY "...": 3 of 120 lines match`
   line; none found says so, with what to try. Like `id`, it does not change
   what the server holds as the screen you saw last.
-- `rows` or `cols` without `id` is an error.
+- `rows` or `cols` without `id` read the only grid, table, tree or list of
+  the screen. With several or none, the answer names them and shows the
+  screen; it is not an error.
 - On Fiori, `id` reads one control whole, including the part of a table
   below the fold; with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
 
@@ -642,12 +644,16 @@ default should not cost tokens.
 | Tool | `structuredContent` |
 | --- | --- |
 | `sap_sessions` | `{sessions: [{n, active, id, surface, system, client, user, transaction, title, where}]}` |
-| `sap_act` | `{ran, total, stopped?: {why, text}, screen: {transaction, program, number, title, popup}, status?: {type, text}, sessionOpen?: boolean}` |
+| `sap_act` | `{ran, total, stopped?: {why, text}, screen: {transaction, program, number, title, popup}, status?: {type, text}, sessionOpen?: {source, child?, outcome}}` |
 | `sap_replay` | `{passed, steps: [{n, outcome, ms, failures}], variables}` |
 | `sap_record` | `{recording, name?, steps?}`, after every op |
 | `sap_workflow_run` | `{outputs: {name: "value"}}` on success, empty outputs for workflows without declared results |
 
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
-`lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`. A single
+`lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
+(the action closed the session), `read` (a read step failed before more
+actions). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+`ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
+session's id. A single
 action that fails or is refused carries no structured content; a batch
 carries it on a failure too.

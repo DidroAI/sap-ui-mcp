@@ -74,6 +74,11 @@ variables of the server; all of them are in
   set it as a read-only start: remove it when the agent should write,
   preferably on a test system.
 
+The record, replay and history tools (`sap_record`, `sap_replay`,
+`sap_history`) are off by default since 0.7.0: add `SAP_RECORD_TOOLS=on` to
+the server's settings to list them ([Recording and replay](../guides/record-replay.md)).
+The CLI and the extension's Start recording button record without them.
+
 ## Claude Code
 
 ::: code-group
@@ -122,8 +127,10 @@ transactions, browser origins, the browser mode (`launch`, the default,
 the server and its dependencies; it runs with the Node.js that Claude Desktop
 ships.
 
-To find, save and run reusable workflows, set **Reusable TypeScript workflows
-(SAP_CODE_TOOLS)** to `on` in the extension settings. It defaults to `off`.
+To let Claude record and replay tests, set **Record and replay tests
+(SAP_RECORD_TOOLS)** to `on`. To find, save and run reusable workflows, set
+**Reusable TypeScript workflows (SAP_CODE_TOOLS)** to `on` in the extension
+settings. Both default to `off`.
 Saved TypeScript runs locally with your user permissions. Choose a recordings
 folder to keep the workflow library across sessions.
 
@@ -237,7 +244,7 @@ team, put the same `mcpServers` block in `.mcp.json` at the workspace root.
 {
   "mcpServers": {
     "sap-ui-automation": {
-      "type": "stdio",
+      "type": "local",
       "command": "npx",
       "args": ["-y", "sap-ui-automation"],
       "env": { "SAP_WRITE": "on" },
