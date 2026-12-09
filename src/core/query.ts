@@ -56,6 +56,9 @@ const idOf = (l: string): string | undefined => /(?:^|\s)(?:#|id=)(\S+)/.exec(l.
 const isFrame = (l: string, i: number): boolean =>
   i === 0 || /^(WINDOW|PAGE|DRAFT|SCROLL|MESSAGES|STATUS) /.test(l) || /^(?:wnd\[\d+\]\/)?sbar {2}status {2}/.test(l);
 
+/** What a frame line is, for an answer: "the status bar", "the PAGE line", "the header". */
+const frameName = (l: string, i: number): string => (i === 0 ? "the header" : /^(?:wnd\[\d+\]\/)?sbar /.test(l) ? "the status bar" : `the ${l.split(" ", 1)[0]} line`);
+
 /** The rows a control's view did not read: "  ... 68 more rows (shown: ...)". */
 const isMore = (l: string): boolean => /^ +\.\.\. \d+ more /.test(l);
 
@@ -78,10 +81,13 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
   let found = 0;
   let counted = 0;
   const matched: number[] = [];
+  /** The kept frame lines that hold the query: not counted as found (a search for a field goes on in the full view). */
+  const framed: string[] = [];
   lines.forEach((l, i) => {
     if (!l.trim()) return;
     if (isFrame(l, i)) {
       keep.set(i, l);
+      if (terms.some((t) => l.toLowerCase().includes(t))) framed.push(frameName(l, i));
       return;
     }
     counted++;
@@ -125,7 +131,11 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
     const wider = opts.full ? "" : `, or {"full":true,"query":${q}} (every id)`;
     const of = opts.both ? "the compact or the full view" : `${counted}`;
     const unloaded = unloadedSections(lines, query.trim());
-    return { found, text: `QUERY ${q}: no line of ${of} matches. Try a shorter word or a part of an id${wider}; without "query", the whole view.${unloaded}\n${shown.join("\n")}` };
+    // Only a line kept whatever the query holds it (bench 2026-12-09, P2P-01: "sbar" answered "no line matches" above
+    // the status bar it named): said so, not "no line".
+    const only = [...new Set(framed)];
+    const none = only.length ? `only ${only.join(" and ")} matches (below); no other line of ${of} does` : `no line of ${of} matches. Try a shorter word or a part of an id${wider}`;
+    return { found, text: `QUERY ${q}: ${none}; without "query", the whole view.${unloaded}\n${shown.join("\n")}` };
   }
   const where = offScreenHint(matched.map((i) => lines[i] as string));
   return { found, text: `QUERY ${q}: ${found} of ${counted} lines match, shown with their containers; without "query", the whole view.${where}\n${shown.join("\n")}` };
