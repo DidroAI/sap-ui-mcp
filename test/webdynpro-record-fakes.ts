@@ -71,7 +71,7 @@ export class FakeWda implements Surface {
   }
 
   facts(): WdaFacts {
-    return { wda: true, app: APP, config: "", title: this.title(), language: "EN", client: "100", logon: false, popups: this.vh ? ["Search: Order"] : [] };
+    return { wda: true, app: APP, config: "", title: this.title(), language: "EN", client: "100", logon: false };
   }
 
   page(): WdaPage {

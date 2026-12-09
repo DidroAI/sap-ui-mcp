@@ -751,6 +751,10 @@ change the tools or the view format.
   instead of hanging the next save, and checks run one at a time.
 - `setup` exits 1 when an agent it was asked to set up failed, and prints
   usage errors on stderr.
+- `setup` for Codex reads TOML's own escapes (`\e`, `\xHH`, `\UXXXXXXXX`)
+  in an env value instead of failing, and a `}` in a value or a comment
+  no longer ends the inline `env = { ... }`. `--agent=` with no ids is an
+  error, as `--agent` with none.
 
 ## 0.6.2 (2026-12-04)
 

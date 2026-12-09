@@ -5,7 +5,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
 import { type ViewMode, WHOLE_SCREEN } from "../src/core/views.js";
-import { createServer, parseRows } from "../src/server.js";
+import { readRange as parseRows } from "../src/core/reads.js";
+import { createServer } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
 // A synthetic compact view: no SAP data.

@@ -392,4 +392,4 @@ describe("the driver: a key goes to the first Web GUI frame wherever the focus i
 });
 
 const WDA_PAGE: WdaPage = { ms: 1, windows: [{ name: "main", title: "", controls: [{ sid: "z_inbox.main:v_main.btn_approve", dom: "WD01", kind: "button", label: "Approve", states: ["emphasized"] }] }] };
-const WDA_FACTS: WdaFacts = { wda: true, app: "Z_INBOX", config: "", title: "Inbox", language: "EN", client: "001", logon: false, popups: [] };
+const WDA_FACTS: WdaFacts = { wda: true, app: "Z_INBOX", config: "", title: "Inbox", language: "EN", client: "001", logon: false };
