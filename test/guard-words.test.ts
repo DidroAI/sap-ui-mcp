@@ -144,6 +144,17 @@ describe("a word for assigning or distributing work outweighs a safe word, on ev
   });
 });
 
+describe("a safe word joined to a commit word is a write on every surface (review of the guard-words PR, #2)", () => {
+  test('"Refresh and Settle", "Display and Settle": refused under off on SAP GUI (COM), Web GUI and DIAG', () => {
+    for (const text of ["Refresh and Settle", "Display and Settle", "Refresh and Settle (F5)", "Refresh/Settle"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+  });
+  test("a safe word alone, or beside a part of the screen, still runs", () => {
+    for (const text of ["Refresh", "Refresh (F5)", "Display Details"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, true]);
+  });
+});
+
 describe("Web GUI: on a screen that only displays", () => {
   test('"Save&Close", "Delete&Item", "Post&Next" stay writes (an "&" that joins words hides no word)', () => {
     const view = ["TRANSACTION ZT03  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Display Synthetic Order 1: Overview"', "wnd[0]/tbar[0]/okcd  command-field", "wnd[0]/tbar[0]/btn[3]  button  Back"];

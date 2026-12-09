@@ -27,7 +27,7 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
-import { namesEnter, namesF2, namesF8, SELECTION_SCREEN_ID, switchesMode } from "../core/safe-text.js";
+import { namesEnter, namesF2, namesF8, safeTexts, SELECTION_SCREEN_ID, switchesMode } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, alvTotals, CLOSES_SESSIONS, outsidePreview, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -269,7 +269,10 @@ function safeText(language: string | undefined, named: string): true | string | 
   if (act) return `"${act}" names a function that acts beyond the screen`;
   const exit = text.match(EXIT_RE)?.[0];
   if (exit && !onlyScreen(text.replace(EXIT_RE, " "))) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
-  return true;
+  if (exit) return true;
+  // Without an exit word, the rule of every surface (core safeTexts): each part joined to the safe word is safe too ("Refresh and Settle").
+  const core = safeTexts(language, text);
+  return core === true ? true : (core ?? undefined);
 }
 /** A function whose safe word was outweighed (safeText): a commit that says why. */
 const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);

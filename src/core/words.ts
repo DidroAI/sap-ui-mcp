@@ -966,14 +966,18 @@ export const SHOW_FIRST_RE = /^(?:display|show|view|afficher|visualiser|visualiz
 export const SHOW_LAST_RE = /\s(?:anzeigen|ansehen)$/iu;
 /** A word or sign that joins a second function to the first ("and", "or", "then", "with", "&", "+", "/", ",", ";"), anywhere. */
 export const JOINED_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann|with|mit|avec|con)(?![\p{L}\p{N}])|[&+/,;]/iu;
+/** A key combination, whose "+" joins nothing: "Ctrl+F5", "Shift+F5", "Strg+Umsch+S". Not "Ctrl+Delete". */
+const KEY_COMBO_RE = /(?<![\p{L}\p{N}])(?:(?:ctrl|control|strg|shift|umschalt|umsch|maj|mayús|mayus|alt)\s*\+\s*)+(?:f(?:[1-9]|1\d|2[0-4])|enter|return|escape|esc|tab|space|[a-z0-9])(?![\p{L}\p{N}])/giu;
 export function showsOnly(language: string | undefined | null, text: string | undefined): boolean {
   if (!languageCovered(language)) return false;
+  // Its keys are left out ("... Ctrl+F5", "(Shift+F5)  (behind \">>\")"): their "+" joins nothing.
+  const keyless = (s: string) => s.replace(KEY_COMBO_RE, " ").replace(/\(\s*\)/g, " ").replace(/\s+/g, " ").trim();
   // SAP's "&" is a mnemonic or joins two functions ("Display order&post"): a join in any reading counts.
-  if (JOINED_RE.test(spaced(text).replace(/&&/g, "").replace(/\([^()]*\)\s*$/, ""))) return false;
-  // A shortcut or a tooltip at the end ("(Shift+F5)") is left out, unless it names a commit ("Display log (Delete)").
-  const paren = /\(([^()]*)\)\s*$/.exec(clean(text))?.[1];
-  if (paren && commitWord(paren)) return false;
-  const t = clean(text)
+  if (JOINED_RE.test(keyless(spaced(text)).replace(/&&/g, "").replace(/\([^()]*\)\s*$/, ""))) return false;
+  // A shortcut or a tooltip at the end ("(Shift+F5)") is left out, unless one names a commit ("Display log (Delete)",
+  // also before a Web GUI note: "Display log (Delete)  (behind \">>\")").
+  if ([...clean(text).matchAll(/\(([^()]*)\)/g)].some((m) => commitWord(m[1]))) return false;
+  const t = keyless(clean(text))
     .replace(/\([^()]*\)\s*$/, "")
     .replace(/\.\.\.|…/g, "")
     .trim();

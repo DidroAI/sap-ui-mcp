@@ -231,6 +231,11 @@ describe("a display button whose commit word is a noun (showsOnly)", () => {
     // An "&" may be a mnemonic or a join: read both ways, the join wins. Without it, the same label only shows.
     expect(showsOnly("EN", "Display &deletion log")).toBe(false);
     expect(showsOnly("EN", "Display deletion log (Shift+F5)")).toBe(true);
+    // A key combination's "+" joins nothing: written after a space (Web GUI, ME2xN) or before a Web GUI note
+    // (review of the guard-words PR, #1). A commit word in any parenthesis still counts.
+    for (const t of ["Display deletion log Ctrl+F5", 'Display deletion log (Shift+F5)  (behind ">>")', "Display deletion log Strg+Umsch+F5", "Display deletion log (Ctrl+Shift+F5)"]) expect([t, showsOnly("EN", t)]).toEqual([t, true]);
+    for (const t of ["Display order/delete", 'Display log (Delete)  (behind ">>")', "Display order Ctrl+Delete", "Display deletion log + F5"]) expect([t, showsOnly("EN", t)]).toEqual([t, false]);
+    for (const t of ["Display deletion log Ctrl+F5", 'Display deletion log (Shift+F5)  (behind ">>")']) expect([t, web({ do: "press", id: "btnX" }, withButton(MM03_INIT, t))]).toEqual([t, "navigate"]);
     for (const t of ["Display order/delete", "Display order&post", "Display order, save"]) {
       expect([t, web({ do: "press", id: "btnX" }, withButton(MM03_INIT, t))]).toEqual([t, "commit"]);
       expect([t, decide(off, normalizeAction({ do: "press", id: "btnX" }), assessAction(normalizeAction({ do: "press", id: "btnX" }), withButton(MM03_INIT, t), [], { language: "EN" })).run]).toEqual([t, false]);
