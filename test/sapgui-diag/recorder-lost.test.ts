@@ -5,13 +5,13 @@
  * next action ran on a state nobody had seen. Its looks now keep it.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { normalizeAction } from "../../src/core/action.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { idItem, message, windowStart } from "../diag/build.js";
 import { fakeDriver, screen, win } from "./fake-driver.js";
+import { tempDirs } from "../tmp.js";
+
+const tmp = tempDirs();
 
 const NOTE = "NOTE SAP's answer to the last step was lost";
 
@@ -19,7 +19,7 @@ describe("the recorder does not use up a lost answer (DIAG)", () => {
   test("after a recorded step whose answer was lost, the next look still says so, and the next action is refused until then", async () => {
     const f = fakeDriver(screen([win({ title: "Display Order", program: "SAPMZA03", dynpro: "0100" })]));
     await f.d.refresh();
-    const recorder = new Recorder({ dir: await mkdtemp(join(tmpdir(), "saplost-rec-")), auto: false, by: "test", trace: { screens: true } });
+    const recorder = new Recorder({ dir: await tmp("saplost-rec-"), auto: false, by: "test", trace: { screens: true } });
     await recorder.start(f.d, f.d.info, "lost");
     await recorder.act(f.d, normalizeAction({ do: "key", key: 0 }), "navigate", async () => {
       // The step's request leaves and its answer is lost on the connection.

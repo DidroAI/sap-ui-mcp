@@ -5,9 +5,8 @@
  * Every request body and screen here is synthetic: no capture of a system.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -26,6 +25,9 @@ import { normalizeAction } from "../src/core/action.js";
 import { createServer } from "../src/server.js";
 import { filledFields, parseBatch, PersonWatch, type Post, postsOf } from "../src/webgui/observe.js";
 import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 const body = (...posts: Post[]) => JSON.stringify(posts);
 const enter: Post = { post: "vkey/0/ses[0]" };
@@ -172,7 +174,7 @@ function personSap() {
 }
 
 async function recorderIn() {
-  const dir = await mkdtemp(join(tmpdir(), "saprec-person-"));
+  const dir = await tmp("saprec-person-");
   const recorder = new Recorder({ dir, auto: false, by: "test", now: () => new Date("2026-01-02T03:04:05Z"), pollMs: 5 });
   const read = async (name: string) => readFile(join(dir, name), "utf8");
   return { dir, recorder, read };
@@ -576,7 +578,7 @@ describe("the ledger and the controls", () => {
   }
 
   test("sap_record watch records the person, in the ledger with via person and no agent; stop ends it", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sapperson-"));
+    const dir = await tmp("sapperson-");
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const ledger = new Ledger(join(dir, "ledger"), "mcp", () => new Date("2026-12-06T10:00:00Z"));
     const { surface, person } = personSurface();
@@ -597,7 +599,7 @@ describe("the ledger and the controls", () => {
 
   /** A server with a ledger on one person's session, and an MCP client. */
   async function personServer() {
-    const dir = await mkdtemp(join(tmpdir(), "sapperson-"));
+    const dir = await tmp("sapperson-");
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const ledger = new Ledger(join(dir, "ledger"), "mcp", () => new Date("2026-12-06T10:00:00Z"));
     const p = personSap();
@@ -724,7 +726,7 @@ describe("the ledger and the controls", () => {
   });
 
   test("record start --person through the CLI; the daemon does not exit on idle while it runs", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "sapcli-person-"));
+    const dir = tmp.sync("sapcli-person-");
     const daemons: Daemon[] = [];
     cleanups.push(async () => {
       for (const d of daemons) await d.close();

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -13,12 +12,15 @@ import { runTests } from "../src/runner/run.js";
 import { connect, ledgerWithTestSurfaces } from "../src/sdk/session.js";
 import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 const DAY = "2026-12-05";
 const clock = () => new Date(`${DAY}T10:00:00Z`);
 
 async function ledgerIn() {
-  const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+  const dir = await tmp("sap-ledger-");
   const ledger = new Ledger(dir, "mcp", clock);
   const entries = async (): Promise<LedgerEntry[]> =>
     (await readFile(join(dir, `${DAY}.jsonl`), "utf8").catch(() => ""))
@@ -148,7 +150,7 @@ describe("Ledger.watch", () => {
 
   test("the folder and its files are its owner's only", async () => {
     if (process.platform === "win32") return;
-    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    const dir = await tmp("sap-ledger-");
     const below = join(dir, "ledger");
     const l = new Ledger(below, "mcp", clock, {});
     l.write({ outcome: "ran", session: "s", surface: "sapgui", action: { do: "key", key: 0 } });
@@ -157,7 +159,7 @@ describe("Ledger.watch", () => {
   });
 
   test("a ledger it cannot write never fails the action", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    const dir = await tmp("sap-ledger-");
     await writeFile(join(dir, "file"), "");
     const ledger = new Ledger(join(dir, "file", "below"), "sdk", clock);
     const { driver } = await new Registry([new FakeSap()], policyFromEnv({}), (d) => ledger.watch(d)).session();
@@ -213,7 +215,7 @@ describe("masking: the ledger never holds a secret", () => {
   });
 
   test("the ledger masks the secrets of the environment it was made from, and the secret-named variables it is given", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    const dir = await tmp("sap-ledger-");
     const before = process.env.SAP_PASSWORD;
     delete process.env.SAP_PASSWORD;
     try {
@@ -407,7 +409,7 @@ describe("the SDK's and the runner's ledger", () => {
   const read = async (dir: string) => readFile(join(dir, `${new Date().toISOString().slice(0, 10)}.jsonl`), "utf8").catch(() => "");
 
   test("SAP_LEDGER=off in the process environment wins over a script's env", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    const dir = await tmp("sap-ledger-");
     await withProcessEnv({ SAP_LEDGER: "off" }, async () => {
       const sap = await connect({ surfaces: [new FakeSap()], env: { SAP_LEDGER_DIR: dir } });
       await sap.okcode("/nZA03");
@@ -417,7 +419,7 @@ describe("the SDK's and the runner's ledger", () => {
   });
 
   test("the process's SAP_PASSWORD is masked even when a script passes its own env", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-ledger-"));
+    const dir = await tmp("sap-ledger-");
     await withProcessEnv({ SAP_LEDGER: undefined, SAP_PASSWORD: "Fruehling2026" }, async () => {
       const sap = await connect({ surfaces: [new FakeSap()], env: { SAP_LEDGER_DIR: dir } });
       await sap.okcode("/nZA03");
@@ -430,7 +432,7 @@ describe("the SDK's and the runner's ledger", () => {
   });
 
   test("sap-ui-automation test: a secret-named --var is *** in the ledger (withLedgerSecrets)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-runner-ledger-"));
+    const dir = await tmp("sap-runner-ledger-");
     const ledgerDir = join(dir, "ledger");
     const runner = JSON.stringify(join(import.meta.dir, "../src/runner/index.ts"));
     await writeFile(

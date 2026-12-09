@@ -1,6 +1,5 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -16,11 +15,14 @@ import { createServer } from "../src/server.js";
 import { idItem, message, windowStart } from "./diag/build.js";
 import { FakeSap } from "./record-fakes.js";
 import { fakeDriver, screen as diagScreen, win } from "./sapgui-diag/fake-driver.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` collects it). */
 async function setup(env: Record<string, string> = {}, canAsk = false) {
   const sap = new FakeSap();
-  const dir = await mkdtemp(join(tmpdir(), "sapbatch-"));
+  const dir = await tmp("sapbatch-");
   const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
   const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
   const asked: string[] = [];
@@ -610,7 +612,7 @@ describe("an action sent while SAP is still working on a step before it", () => 
   /** `record: true`: every action is recorded from the first one on (SAP_RECORD=on). */
   async function working(env: Record<string, string> = {}, record = false) {
     const sap = new Working();
-    const dir = await mkdtemp(join(tmpdir(), "sapbusy-"));
+    const dir = await tmp("sapbusy-");
     const { server } = createServer({
       recordTools: true,
       policy: policyFromEnv({ SAP_WRITE: "off", ...env }),
@@ -881,7 +883,7 @@ describe("an action after SAP's answer to a step was lost on the connection (DIA
     const f = fakeDriver(diagScreen([win({ title: "Display Order", program: "SAPMZA03", dynpro: "0100" })]));
     await f.d.refresh();
     const surface = { name: "sapgui", method: "diag", discover: async () => [{ ...f.d.info }], open: async () => f.d, doctor: async () => [] } as unknown as Surface;
-    const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: await mkdtemp(join(tmpdir(), "saplost-")) }, "test") });
+    const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: await tmp("saplost-") }, "test") });
     const client = new Client({ name: "test", version: "0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);

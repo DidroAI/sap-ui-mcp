@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseTest } from "../src/record/format.js";
 import { configFor, explainTypeScriptLoad, globToRegExp, resolveConfig } from "../src/runner/config.js";
@@ -11,13 +10,16 @@ import { workflowOf, workflowRevisionPath } from "../src/runner/workflow.js";
 import { runTests } from "../src/runner/run.js";
 import { FakeSap } from "./record-fakes.js";
 import type { Driver } from "../src/core/types.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 const RUNNER = JSON.stringify(resolve(import.meta.dir, "../src/runner/index.ts"));
 const head = `import { expect, test } from ${RUNNER};\n`;
 
 /** A project in a temp dir: files by relative path. */
 async function project(files: Record<string, string>): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "sap-runner-"));
+  const dir = await tmp("sap-runner-");
   for (const [p, text] of Object.entries(files)) {
     await mkdir(dirname(join(dir, p)), { recursive: true });
     await writeFile(join(dir, p), text);

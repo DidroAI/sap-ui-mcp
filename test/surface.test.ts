@@ -8,14 +8,15 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
 import { type Action, ActionError, type Assessment } from "../src/core/types.js";
 import { goOnText } from "../src/record/tools.js";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { codeFromEnv, createServer, type ServerOptions, withNextStep } from "../src/server.js";
 import { greyedOut } from "../src/sapgui-diag/index.js";
 import { confirmRemovedLogNote } from "../src/stdio.js";
 import { FakeSurface } from "./fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
@@ -138,7 +139,7 @@ describe("descriptions as instructions", () => {
 
 describe("the code: line", () => {
   const recording = async (code?: boolean) => {
-    const dir = mkdtempSync(join(tmpdir(), "sap-surface-"));
+    const dir = tmp.sync("sap-surface-");
     const s = await setup({}, { record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), ...(code === undefined ? {} : { code }) });
     s.surface.add({ id: "chrome:1", system: "ABA", transaction: "VA03" }, { assess, view: "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102\nctxtVBAK-VBELN  field  Order = \"\"  (edit)" });
     return s;
@@ -293,7 +294,7 @@ describe("error answers say what to do next", () => {
 describe("structuredContent: SAP_STRUCTURED=on only", () => {
   const VIEW = 'TRANSACTION VA02  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)\nWINDOW wnd[0]  "Change Standard Order 4711"\nctxtVBAK-VBELN  field  Order = "4711"  (edit)\nsbar  status  S: Ready';
   const make = async (on: boolean, env: Record<string, string> = {}) => {
-    const dir = mkdtempSync(join(tmpdir(), "sap-structured-"));
+    const dir = tmp.sync("sap-structured-");
     const s = await setup(env, { structured: on, record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
     s.surface.add({ id: "chrome:1", system: "ABA", client: "800", user: "DEMO", transaction: "VA02", title: "Change Standard Order 4711" }, { assess, view: VIEW });
     return s;

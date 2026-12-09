@@ -6,8 +6,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -24,6 +23,9 @@ import { surfaceOf } from "./contract/contract.js";
 import { openFiori } from "./contract/methods/fiori.js";
 import { ORDER_EN } from "./contract/scenario.js";
 import { FakeControl, installPage, removePage } from "./fiori-fixtures.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 afterEach(removePage);
 
@@ -283,7 +285,7 @@ describe("a table's short id with a row or a column is resolved once, before the
 
 describe("sap_history and recordings keep the handle the agent wrote", () => {
   test("press by handle: the history's action and sdk line, and the recorded step, say the handle; its target the whole id", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "saprec-"));
+    const dir = await tmp("saprec-");
     const o = await openFiori(ORDER_EN, "draft");
     o.world.controls = [button("__xmlview3--btnGo", "Go")];
     const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surfaceOf("fiori", o)], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), pollMs: 5 });

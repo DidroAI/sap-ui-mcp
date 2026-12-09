@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { collectFiles, downloadDir, listStoredFiles, localName, readStoredFile, type StoredFile, watchFiles } from "../src/webgui/files.js";
 import type { WebGuiSession } from "../src/webgui/session.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** A tab whose file store holds `files`; `content` is what reading one gives. */
 function fakeSession(files: StoredFile[], content: (f: { blobId: string }) => { base64: string; size: number } | { error: string }) {
@@ -33,7 +35,7 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 
 describe("files SAP writes to the local machine in Web GUI", () => {
   test("a file that appears with an action is copied out and named in the answer", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sapdl-"));
+    const dir = await tmp("sapdl-");
     const env = { SAP_DOWNLOAD_DIR: dir };
     const { session, state, handlers } = fakeSession([], () => ({ base64: b64("a\tb\n"), size: 4 }));
     await watchFiles(session, env);
@@ -58,7 +60,7 @@ describe("files SAP writes to the local machine in Web GUI", () => {
   });
 
   test("a file that was there before the first action is not announced", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sapdl-"));
+    const dir = await tmp("sapdl-");
     const env = { SAP_DOWNLOAD_DIR: dir };
     const { session, state } = fakeSession([file("/old.txt", "1", 3)], () => ({ base64: b64("old"), size: 3 }));
     await watchFiles(session, env);
@@ -68,7 +70,7 @@ describe("files SAP writes to the local machine in Web GUI", () => {
   });
 
   test("a file that cannot be copied is said not to have reached this machine", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sapdl-"));
+    const dir = await tmp("sapdl-");
     const env = { SAP_DOWNLOAD_DIR: dir };
     const { session, state } = fakeSession([], () => ({ error: "it is 99 bytes, more than the 10 the server copies" }));
     await watchFiles(session, env);
@@ -88,7 +90,7 @@ describe("files SAP writes to the local machine in Web GUI", () => {
   });
 
   test("a browser download is saved to the same directory", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sapdl-"));
+    const dir = await tmp("sapdl-");
     const env = { SAP_DOWNLOAD_DIR: dir };
     const { session, handlers } = fakeSession([], () => ({ error: "none" }));
     await watchFiles(session, env);
@@ -106,7 +108,7 @@ describe("files SAP writes to the local machine in Web GUI", () => {
   });
 
   test("a second file of the same name does not replace the first: it gets a number, and the answer names it", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sapdl-"));
+    const dir = await tmp("sapdl-");
     const env = { SAP_DOWNLOAD_DIR: dir };
     let body = "first";
     const { session, state, handlers } = fakeSession([], () => ({ base64: b64(body), size: body.length }));

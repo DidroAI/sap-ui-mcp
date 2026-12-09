@@ -1,6 +1,6 @@
 /** record/code-tools.ts: the checks on code an agent saves, the gate, and running it through the runner. */
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -23,6 +23,9 @@ import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
 import { check } from "../src/record/workflow-types.js";
 import { messyRun, quirkyFake, unmarkedRun } from "./tidy-fixtures.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 /** The problems of the code's imports, names and line breaks; empty when it passes. */
 const staticProblems = (src: string): string[] => staticFacts(src).problems;
 
@@ -44,7 +47,7 @@ async function connected(server: McpServer) {
 
 /** The code tools alone on a fake, with recordings in a temp directory. */
 async function tools(fake: FakeSap, env: Record<string, string> = { SAP_WRITE: "on" }, library?: string, ledger?: Ledger) {
-  const dir = library ?? await mkdtemp(join(tmpdir(), "sap-code-"));
+  const dir = library ?? await tmp("sap-code-");
   const policy = policyFromEnv(env);
   const registry = new Registry([fake], policy, ledger && ((d) => ledger.watch(d)));
   await registry.discover();
@@ -309,7 +312,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
 
   test("run: a secret-named input is *** in the ledger of the session it acts on", async () => {
     const fake = quirkyFake();
-    const ledgerDir = await mkdtemp(join(tmpdir(), "sap-code-ledger-"));
+    const ledgerDir = await tmp("sap-code-ledger-");
     const ledger = new Ledger(ledgerDir, "mcp", () => new Date("2026-12-05T10:00:00Z"), {});
     const { dir, call } = await tools(fake, undefined, undefined, ledger);
     const t = await messyRun(quirkyFake());
@@ -608,7 +611,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
 
   test.skipIf(process.platform === "win32")("linked workflows and state directories stay outside the library", async () => {
     const { dir, call } = await tools(new FakeSap());
-    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const outside = await tmp("sap-external-");
     const file = join(outside, "elsewhere.sap.ts");
     await writeFile(file, wrap(""));
     await symlink(file, join(dir, "link.sap.ts"));
@@ -625,7 +628,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
   test.skipIf(process.platform === "win32")("a linked sap-results folder gets no trace and no screenshot", async () => {
     const fake = new FakeSap();
     const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
-    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const outside = await tmp("sap-external-");
     await symlink(outside, join(dir, "sap-results"), "dir");
     const code = `${HEAD}\ntest.use({ screenshots: true });\n\ntest("look", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
     expect((await call("sap_workflow_save", { name: "look", code })).error).toBe(false);
@@ -737,7 +740,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
   test("a string as a name reaches no session insides: refused at the save and at the run, nothing written outside the library", async () => {
     const fake = new FakeSap();
     const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
-    const outside = await mkdtemp(join(tmpdir(), "sap-code-outside-"));
+    const outside = await tmp("sap-code-outside-");
     const body = `  await sap.okcode("/nZA03");\n  const { "recorder": r } = sap as any;\n  r.path = ${JSON.stringify(join(outside, "written-by-workflow.txt"))};`;
     const saved = await call("sap_workflow_save", { name: "probe", code: wrap(body) });
     expect([saved.error, saved.text]).toEqual([true, expect.stringContaining('line 5: the string "recorder" is not allowed in a test')]);
@@ -777,7 +780,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
   }, 30_000);
 
   test("a workflow's worker gets the guard's settings as its environment, not the server's", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-code-env-"));
+    const dir = await tmp("sap-code-env-");
     const file = join(dir, "env.sap.ts");
     const runner = join(import.meta.dir, "../src/runner/index.ts");
     await writeFile(file, `import { test } from ${JSON.stringify(runner)};\ntest("env", () => { throw new Error("ENV " + JSON.stringify(process.env)); });\n`);
@@ -837,7 +840,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
 
   test.skipIf(process.platform === "win32")("a linked recording of the name is refused as a link, and the answer does not name its target", async () => {
     const { dir, call } = await tools(new FakeSap());
-    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const outside = await tmp("sap-external-");
     const real = join(outside, "real.saptest.json");
     await writeFile(real, serializeTest(await unmarkedRun()));
     const link = join(dir, "unmarked-create.saptest.json");
@@ -853,7 +856,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
 
 describe("sap_record code with tidy", () => {
   test("answers the tidied draft, the removal log and the TODO list", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-code-rec-"));
+    const dir = await tmp("sap-code-rec-");
     await writeFile(join(dir, "messy-create.saptest.json"), serializeTest(await messyRun()));
     const { server } = createServer({ recordTools: true, policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
     const { call } = await connected(server);
@@ -870,7 +873,7 @@ describe("sap_record code with tidy", () => {
 test("a fresh client discovers required inputs and executes the editable workflow", async () => {
   const fake = new FakeSap();
   const policy = policyFromEnv({ SAP_WRITE: "off" });
-  const dir = await mkdtemp(join(tmpdir(), "sap-workflow-"));
+  const dir = await tmp("sap-workflow-");
   async function agent() {
     const registry = new Registry([fake], policy);
     const server = new McpServer({ name: "t", version: "0" });
@@ -926,7 +929,7 @@ test("a fresh client discovers required inputs and executes the editable workflo
 
 describe("the workflow checker", () => {
   test("a worker that never answers is stopped, and the save is told to retry", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "checker-"));
+    const dir = await tmp("checker-");
     const hang = join(dir, "hang.mjs");
     await writeFile(hang, "setInterval(() => {}, 1000);\n");
     const t = Date.now();

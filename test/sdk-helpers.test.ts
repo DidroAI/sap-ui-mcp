@@ -1,12 +1,14 @@
 /** The SDK helpers that code made from recordings uses: step, at, popup, button, save, dismissInfo, capture. */
 import { describe, expect as bunExpect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseTest } from "../src/record/format.js";
 import { parseScreen } from "../src/record/screen.js";
 import { connect, expect, ExpectError, findButton, isAt, Refused } from "../src/sdk/index.js";
 import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 const quick = { timeout: 300 };
 
@@ -23,7 +25,7 @@ async function atAvailability(fake = new FakeSap()) {
 
 describe("sap.step", () => {
   test("names the actions in the history and the trace, and the error", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-step-"));
+    const dir = await tmp("sap-step-");
     const sap = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "steps" }, ...quick });
     const got = await sap.step("Open ZA03", async () => {
       await sap.okcode("/nZA03");

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -13,9 +12,12 @@ import { replay, resultText } from "../src/record/replay.js";
 import { parseScreen } from "../src/record/screen.js";
 import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 async function setup(env: Record<string, string> = { SAP_WRITE: "on" }, sap = new FakeSap()) {
-  const dir = await mkdtemp(join(tmpdir(), "saprepair-"));
+  const dir = await tmp("saprepair-");
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   const policy = policyFromEnv(env);
   const { server } = createServer({ recordTools: true, policy, surfaces: [sap], record });

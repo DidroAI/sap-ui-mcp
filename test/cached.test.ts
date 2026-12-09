@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { parseTest, type SapTest } from "../src/record/format.js";
 import { connect, type ReplayDrift as Drift, runVerified } from "../src/sdk/index.js";
 import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** A verified recording of ZA03 on order 5000, made by a script with a trace. */
 async function recorded(): Promise<{ test: SapTest; file: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "cached-"));
+  const dir = await tmp("cached-");
   const sap = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "display order" } });
   await sap.okcode("/nZA03");
   await sap.set("ctxtZORD-VBELN", "5000");
