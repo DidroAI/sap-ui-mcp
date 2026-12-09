@@ -442,7 +442,8 @@ change the tools or the view format.
   (Fiori, Web Dynpro and the safe-word check let some of them run). One
   rule in `core/words.ts` (`outsidePreview`) replaces four copies. Web
   Dynpro and Web GUI judge a safe word as SAP GUI and DIAG do ("Refresh
-  and Settle" is a write; Web GUI let it run). On a display screen,
+  and Settle" is a write; Web GUI let it run, and now refuses
+  "Display/Change" or "Find/Replace" as SAP GUI does). On a display screen,
   "Display order/delete", "Display order, save" or "Display order&post"
   no longer pass as a button that only shows: any join (`/`, `+`, `&`,
   `,`, `;`, "or", "then", "with") counts, as in the safe-word check. A
