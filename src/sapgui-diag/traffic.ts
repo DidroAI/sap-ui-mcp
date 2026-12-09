@@ -232,12 +232,16 @@ export class Traffic {
   /** Resolves on the next event, or after `ms`. */
   private next(ms: number): Promise<void> {
     return new Promise<void>((r) => {
+      const waiters = this.waiters;
       const t = setTimeout(done, Math.max(0, ms));
       function done() {
         clearTimeout(t);
+        // On a timeout it is still listed: taken out, so that waits with no traffic do not pile up.
+        const i = waiters.indexOf(done);
+        if (i >= 0) waiters.splice(i, 1);
         r();
       }
-      this.waiters.push(done);
+      waiters.push(done);
     });
   }
 

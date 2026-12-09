@@ -95,6 +95,9 @@ class NotInput extends ActionError {
   }
 }
 
+/** The input host's POPUP: SAP GUI has a window over the session's that the traffic did not describe. */
+class PopupOpen extends ActionError {}
+
 /** An action that would land on another screen than the one the guard judged it on. */
 const SCREEN_CHANGED =
   "The screen changed after this action was chosen (SAP finished a step that was still running, or SAP GUI was used meanwhile), so nothing was done. Look at the screen again (sap_look), then act on what it shows.";
@@ -1510,7 +1513,7 @@ export class DiagDriver implements Driver {
   /** Sends one input to the host. */
   private async send(session: number | undefined, main: boolean, step: Step): Promise<{ caret?: boolean } | undefined> {
     return await this.host.request<{ caret?: boolean } | undefined>("act", { session, main, action: step }, READ_TIMEOUT_MS).catch((e) => {
-      throw e instanceof HostError ? (e.code === "NOT_INPUT" ? new NotInput(e.message) : new ActionError(e.message)) : e;
+      throw e instanceof HostError ? (e.code === "NOT_INPUT" ? new NotInput(e.message) : e.code === "POPUP" ? new PopupOpen(e.message) : new ActionError(e.message)) : e;
     });
   }
 
@@ -1543,7 +1546,7 @@ export class DiagDriver implements Driver {
       if (i === plan.steps.length - 1) last = traffic.mark();
       const r = await this.send(session, main, step).catch(async (e: unknown) => {
         // SAP GUI shows a popup the traffic did not describe (a message SAP GUI draws itself, such as a termination): say what to do.
-        if (main && e instanceof ActionError && /a popup is open/.test(e.message))
+        if (main && e instanceof PopupOpen)
           throw new ActionError(`${e.message}. SAP GUI shows a popup this reader did not get from the traffic (a message SAP GUI draws itself): see it with sap_screenshot, and close it with Enter ({"do":"key","key":0}) or Cancel (key 12).`);
         // The text cursor came to another row of the same table: aimed again once by that many rows (nothing was typed yet).
         const first = e instanceof NotInput ? e : undefined;
@@ -1839,7 +1842,7 @@ export class DiagDriver implements Driver {
     // A table cell by the table's own row number: a row that is not on show is scrolled to first.
     const cell = /^(.+)\[(\d+)\]$/.exec(String(action.id ?? ""));
     if (cell && !resolveTarget(s, action)) {
-      const table = active(s).tables.find((t) => t.columns.some((c) => c.name === cell[1]));
+      const table = active(s).tables.find((t) => t.columns.some((c) => c.name.toUpperCase() === cell[1]?.toUpperCase()));
       if (table && !table.rows.some((r) => r.index === Number(cell[2])) && (table.totalRows === undefined || Number(cell[2]) < table.totalRows)) {
         const said = await this.scrollTo(table.name, Number(cell[2]), o);
         s = this.screen();
@@ -2019,7 +2022,7 @@ export class DiagDriver implements Driver {
   /** A dropdown's entry chosen without a function code stays in SAP GUI until the next Enter: kept like a typed value, by its key. */
   private keepChosen(s: DiagScreen, action: Action, plan: Plan): void {
     if (plan.answer === "yes" || !plan.steps.length) return;
-    const key = plan.note.startsWith("chose the blank entry") ? "" : (/^chose ([^ "]+) "/.exec(plan.note)?.[1] ?? /^chose "([^"]*)"/.exec(plan.note)?.[1]);
+    const key = plan.chosen;
     let t: Target | undefined;
     try {
       t = resolveTarget(s, { do: "focus", id: String(action.id ?? "") });
@@ -2166,9 +2169,11 @@ const stderrLog = (m: string): void => {
 const SYNC_MS = 20_000;
 
 /** Resolves with p, or after ms. */
-function within(p: Promise<unknown>, ms: number): Promise<void> {
+export function within(p: Promise<unknown>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([p, new Promise((r) => (timer = setTimeout(r, ms)))]).then(() => clearTimeout(timer));
+  return Promise.race([p, new Promise((r) => (timer = setTimeout(r, ms)))])
+    .then(() => undefined)
+    .finally(() => clearTimeout(timer));
 }
 
 const MB = (n: number) => `${Math.round(n / (1 << 20))} MB`;
