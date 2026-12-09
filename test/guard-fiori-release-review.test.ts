@@ -42,6 +42,39 @@ describe("the popover of a draft's Cancel: only its Discard is a navigation", ()
     for (const text of ["Discard", "Verwerfen", "Rejeter", "Descartar", "Απόρριψη"]) expect([text, press(button(text, { handlers: ["(anonymous)"] }))]).toEqual([text, { risk: "navigate", run: true }]);
     expect(assessControl(button("Discard", { dialog: { type: "sap.m.Dialog", title: "", text: "" } }), EN).rule).toBe("discards a draft");
   });
+  test("a Discard whose handler names its own event still discards", () => {
+    for (const h of ["onDiscardConfirm", "onConfirmDiscard", "handleDiscard"]) expect([h, press(button("Discard", { handlers: [h] }))]).toEqual([h, { risk: "navigate", run: true }]);
+    // "cancel a document" may be a write: judged as any button.
+    expect(press(button("Discard", { handlers: ["cancelDocument"] }))).toEqual({ risk: "commit", run: false });
+  });
+  test("an app's own Cancel (\"app--cancel\") is no draft's: the Yes of its question writes", () => {
+    for (const text of ["Yes", "OK", "Continue", "Weiter"]) {
+      const f = button(text, { handlers: ["(anonymous)"], dialog: popover({ openedBy: "app--cancel", text: "Cancel order 4711?", buttons: [text] }) });
+      expect([text, assessControl(f, EN).rule === "discards a draft", press(f)]).toEqual([text, false, { risk: "commit", run: false }]);
+    }
+    // Its "Discard" button is still one.
+    expect(press(button("Discard", { dialog: popover({ openedBy: "app--cancel" }) }))).toEqual({ risk: "navigate", run: true });
+  });
+  test("one of several buttons in the popover's content is not its Discard", () => {
+    const pop = new FakeControl({ type: "sap.m.Popover", id: "__popover2", isA: ["sap.m.Popover"], props: { title: "" } });
+    const next = new FakeControl({ type: "sap.m.Button", id: "__button7", isA: ["sap.m.Button"], props: { text: "Weiter" }, parent: pop });
+    const back = new FakeControl({ type: "sap.m.Button", id: "__button8", isA: ["sap.m.Button"], props: { text: "Abbrechen" }, parent: pop });
+    if (pop.dom) {
+      pop.dom.innerText = "Änderungen verwerfen? Weiter Abbrechen";
+      pop.dom.querySelectorAll = ((sel: string) => (sel === ".sapMPopoverCont .sapMBtn" ? [next.dom, back.dom] : [])) as never;
+    }
+    pop._oOpenBy = { getId: () => "app::Obj--fe::FooterBar::StandardAction::Cancel" };
+    installPage([pop, next, back]);
+    const f = ui5Control({ handle: "__button7", op: "facts" }).facts as ControlFacts;
+    expect(f.dialog?.buttonCount).toBe(2);
+    expect(assessControl(f, EN).rule).not.toBe("discards a draft");
+    // The draft's popover with its one Discard in its content.
+    if (pop.dom) pop.dom.querySelectorAll = ((sel: string) => (sel === ".sapMPopoverCont .sapMBtn" ? [next.dom] : [])) as never;
+    const one = ui5Control({ handle: "__button7", op: "facts" }).facts as ControlFacts;
+    expect(one.dialog?.buttonCount).toBe(1);
+    expect(assessControl(one, EN).rule).toBe("discards a draft");
+    removePage();
+  });
 });
 
 describe("Enter and Space on an entry of a SelectDialog press it", () => {
@@ -53,16 +86,18 @@ describe("Enter and Space on an entry of a SelectDialog press it", () => {
     dialog: { type: "sap.m.Dialog", title, text: "", kind: "sap.m.SelectDialog", ...(confirms ? { confirms } : {}) },
   });
   test("in a dialog named for a write, or whose confirm handler writes, they are refused as the press is", () => {
-    for (const f of [entry("Assign Processor"), entry("Select Employee", ["onAssignEmployee"])]) {
+    // "onSaveSelection" writes by its name alone (no act word); "onConfirmRelease" past its event's word.
+    for (const f of [entry("Assign Processor"), entry("Select Employee", ["onAssignEmployee"]), entry("Select Employee", ["onSaveSelection"]), entry("Select Currency", ["onConfirmRelease"])]) {
       expect(press(f)).toEqual({ risk: "commit", run: false });
       expect(key("Enter", f)).toEqual({ risk: "commit", run: false });
       expect(key("Space", f)).toEqual({ risk: "commit", run: false });
     }
   });
-  test("in a value list they only pick", () => {
-    const f = entry("Select Currency", ["(anonymous)"]);
-    expect(key("Enter", f).run).toBe(true);
-    expect(key("Space", f).run).toBe(true);
+  test("in a value list they only pick, whatever its confirm handler is called", () => {
+    for (const h of ["(anonymous)", "onConfirm", "handleConfirm", "handleValueHelpConfirm", "onCurrencyConfirm", "onSelectDialogConfirm"]) {
+      const f = entry("Select Currency", [h]);
+      expect([h, press(f), key("Enter", f), key("Space", f)]).toEqual([h, ...Array(3).fill({ risk: "navigate", run: true })]);
+    }
   });
   test("the reader gives an entry its SelectDialog's confirm handlers", () => {
     const sd = new FakeControl({ type: "sap.m.SelectDialog", id: "app--sd", hidden: true, handlers: { confirm: ["onAssignEmployee"] } });
@@ -135,6 +170,27 @@ describe("leaving a Fiori app the agent may not work in", () => {
     expect(r.isError).toBe(true);
     expect(text).toContain("opened the launchpad home (#Shell-home)");
     expect(text).not.toContain("/n");
+    expect(surface.acts()).toEqual([{ do: "press", id: "chg" }, { do: "open", app: "#Shell-home" }]);
+  });
+  test("an app that keeps the tab (its data-loss question) is said to have stayed", async () => {
+    const surface = new FakeSurface("fiori");
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "SalesOrder-change" }), surfaces: [surface], pollMs: 5 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    surface.add(
+      { id: "chrome:1", system: "S4H", transaction: "SalesOrder-manage" },
+      {
+        onAct: (x, s) => {
+          if (x.do === "press") s.info = { ...s.info, transaction: "SalesOrder-change" };
+        },
+      },
+    );
+    const r = (await client.callTool({ name: "sap_act", arguments: { action: { do: "press", id: "chg" } } })) as { isError?: boolean; content: { text?: string }[] };
+    const text = r.content.map((c) => c.text ?? "").join("\n");
+    expect(r.isError).toBe(true);
+    expect(text).toContain("could not leave it: the app stayed open");
+    expect(text).not.toContain("opened the launchpad home");
     expect(surface.acts()).toEqual([{ do: "press", id: "chg" }, { do: "open", app: "#Shell-home" }]);
   });
 });

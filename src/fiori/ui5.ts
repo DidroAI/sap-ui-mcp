@@ -1401,8 +1401,21 @@ export interface ControlFacts {
    * holds a question mark, also where `text` (its start and its end) cuts it out; `semicolon`: a ";" there, which
    * Greek writes for one. `kind`: the popup around it, where that is another control (a ViewSettingsDialog, a
    * SelectDialog around their sap.m.Dialog). `confirms`: for an entry of a SelectDialog, its confirm handlers.
+   * `buttonCount`: a popover with no footer buttons, the buttons in its content.
    */
-  dialog?: { type: string; title: string; text: string; openedBy?: string; icon?: string; buttons?: string[]; asks?: boolean; semicolon?: boolean; kind?: string; confirms?: string[] };
+  dialog?: {
+    type: string;
+    title: string;
+    text: string;
+    openedBy?: string;
+    icon?: string;
+    buttons?: string[];
+    buttonCount?: number;
+    asks?: boolean;
+    semicolon?: boolean;
+    kind?: string;
+    confirms?: string[];
+  };
   /** A sap.m.MenuButton whose press only opens its menu (not the split kind, whose main part runs an action). */
   menuOnly?: boolean;
   /** Names of the control's press handlers (a split menu button's default action too), where the page shows them. */
@@ -1620,6 +1633,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
           btns = [];
         }
         if (btns.length) f.dialog.buttons = btns.map((b) => text(prop(b, "text") ?? "") || text(b.getTooltip_AsString?.()));
+        // A popover's buttons in its content (the draft's Discard; an app's own question): how many.
+        else if (d && isA(p, "sap.m.Popover")) f.dialog.buttonCount = d.querySelectorAll(".sapMPopoverCont .sapMBtn").length;
         // The control a popover was opened by (the footer's Cancel, for the question "Discard all changes?").
         let by: C = null;
         try {

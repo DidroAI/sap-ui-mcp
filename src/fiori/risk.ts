@@ -76,7 +76,8 @@ const ID_MESSAGES = /(?:--|::)(showMessages|MessageButton)$/;
 const ID_SHELL = /(?:^|-)(openCatalogBtn|userSettingsBtn|recentActivitiesBtn|frequentActivitiesBtn|aboutBtn|ActionModeBtn|sideMenuExpandCollapseBtn)$|^shellbar:(toggle-search|search|notifications|overflow|product-switch)$/;
 /** "Discard" on the question the Cancel of a draft asks. Fiori elements gives that button no stable id. */
 const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf verwerfen|änderungen verwerfen|descartar|desechar|rejeter)$/i;
-const ID_LEAVES_DRAFT = /::StandardAction::(Cancel|Discard)\b|(?:--|::)(cancel|discard)$/i;
+/** The Cancel or Discard of a Fiori elements draft: what it opens is the question "Discard all changes?". */
+const FE_LEAVES_DRAFT = /::StandardAction::(Cancel|Discard)\b/;
 const HANDLER_COMMIT = /save|create|post|delet|submit|approv|reject|release|activat|commit|send/i;
 
 const BUTTON_LIKE = /Button$|MenuItem$|ActionListItem$|ActionSelect$|sap\.m\.Link$/;
@@ -213,6 +214,18 @@ const handlerWords = (handler: string) => {
 };
 /** A handler named for a write: HANDLER_COMMIT ("onApprove"), or a commit word in its name read as words ("onCancelInvoice"). */
 const handlerWrites = (h: string) => HANDLER_COMMIT.test(h) || !!commitWord(handlerWords(h).join(" "));
+/**
+ * The same, without the words of the event the handler answers: a SelectDialog's "onConfirm" or "handleValueHelpConfirm"
+ * names its confirm, not a write; "onConfirmRelease" still writes.
+ */
+const handlerWritesBesides = (h: string, event: RegExp) => {
+  const w = handlerWords(h)
+    .filter((x) => !event.test(x))
+    .join(" ");
+  return HANDLER_COMMIT.test(w) || !!commitWord(w);
+};
+const CONFIRM_EVENT = /^confirm(ed)?$/;
+const DISCARD_EVENT = /^(confirm(ed)?|discard(ed)?)$/;
 /** A listener the page gives no name (an XML handler with arguments, ".onPay($event)"; an arrow function): the reader's mark for it. */
 export const ANONYMOUS = "(anonymous)";
 /** A link's press that names nothing else: "onLinkPress", "handleLinkPress", "onLinkPressed", "pressLink"; or no name at all. */
@@ -304,16 +317,17 @@ const asks = (f: ControlFacts, ctx: RuleContext) =>
 /** A table or a list as a whole: a press on it lands on one of its rows, which opens that row's object. */
 const TABLE_LIKE = /\.(Table|List|Tree|TreeTable|AnalyticalTable|GridList|SmartTable)$/;
 /**
- * The button of the popover that the Cancel or Discard action of a draft opened (it asks "Discard all
- * changes?" and holds that one button; what opened it decides, in any language), or "Discard" in a popup.
+ * The button of the popover that the Cancel or Discard action of a Fiori elements draft opened (it asks "Discard
+ * all changes?" and holds that one button; what opened it decides, in any language), or "Discard" in a popup.
  * Not a button whose text or press handler says it writes ("Save Draft", "onPost"; the French "Rejeter" is
- * Discard there), nor one of several buttons of that popover: judged by the rules below.
+ * Discard there; "onDiscardConfirm" names its event), nor one of several buttons of that popover: judged by the
+ * rules below. An app's own "--cancel" may cancel an order: the Yes of its question is judged as any.
  */
 const discardsDraft = (f: ControlFacts) =>
   isButton(f) &&
   !!f.dialog &&
-  !(f.handlers ?? []).some(handlerWrites) &&
-  ((/Popover$/.test(f.dialog.type) && ID_LEAVES_DRAFT.test(f.dialog.openedBy ?? "") && (f.dialog.buttons?.length ?? 1) <= 1 && (DISCARD_TEXT.test(f.text.trim()) || !commitText(f.text))) ||
+  !(f.handlers ?? []).some((h) => handlerWritesBesides(h, DISCARD_EVENT)) &&
+  ((/Popover$/.test(f.dialog.type) && FE_LEAVES_DRAFT.test(f.dialog.openedBy ?? "") && (f.dialog.buttons?.length ?? f.dialog.buttonCount ?? 1) <= 1 && (DISCARD_TEXT.test(f.text.trim()) || !commitText(f.text))) ||
     (DISCARD_TEXT.test(f.text.trim()) && !commitText(f.text)));
 /** Answers to whether to leave a page and lose its unsaved input: they leave it, or stay. */
 const LEAVE_ANSWER =
@@ -472,7 +486,7 @@ export const RULES: Rule[] = [
       !!f.dialog &&
       /SelectDialog$/.test(kindOf(f.dialog)) &&
       !f.inValueHelp &&
-      (!!commitText(`${f.dialog.title} ${f.dialog.text}`) || !!actWord(f.dialog.title) || (f.dialog.confirms ?? []).some((h) => handlerWrites(h) || !!actWord(handlerWords(h).join(" ")))),
+      (!!commitText(`${f.dialog.title} ${f.dialog.text}`) || !!actWord(f.dialog.title) || (f.dialog.confirms ?? []).some((h) => handlerWritesBesides(h, CONFIRM_EVENT) || !!actWord(handlerWords(h).join(" ")))),
   },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
   { name: "field", risk: "navigate", when: (f) => isField(f) },
