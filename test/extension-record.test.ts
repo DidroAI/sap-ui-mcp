@@ -176,6 +176,24 @@ describe("recordingDisabled", () => {
     expect(relay.recordingRefused).toBeUndefined();
   });
 
+  test("stays when the extension goes, until the next one sends its own settings", async () => {
+    const { relay, fake } = await panelSetup(async () => ON);
+    fake.send({ type: "settings", recordingDisabled: true });
+    const deadline = Date.now() + 2000;
+    while (!relay.recordingRefused && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(relay.recordingRefused).toContain("recordingDisabled");
+    fake.client.close();
+    await fake.client.closed;
+    while (relay.extensionInfo().connected && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    // A worker that restarts pairs before it says its policy: person recordings stay refused meanwhile.
+    expect(relay.recordingRefused).toContain("recordingDisabled");
+    const again = await FakeExtension.connect(relay, [WEBGUI]);
+    expect(relay.recordingRefused).toContain("recordingDisabled");
+    again.send({ type: "settings", recordingDisabled: false });
+    while (relay.recordingRefused && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(relay.recordingRefused).toBeUndefined();
+  });
+
   test("an agent recording is not stopped by it", async () => {
     const { relay, fake, calls, ask } = await panelSetup(async () => ON);
     relay.recording({ state: "on", name: "agent", steps: 1, actor: "agent", session: "chrome:T5" });

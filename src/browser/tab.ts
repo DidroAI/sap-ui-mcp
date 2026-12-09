@@ -42,11 +42,14 @@ export function keepFocused(page: Page): Promise<boolean> {
   const known = focused.get(page);
   if (known) return known;
   const asked = (async () => {
+    let cdp: Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>> | undefined;
     try {
-      const cdp = await page.context().newCDPSession(page);
+      cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
       return true;
     } catch {
+      // The session that refused is let go: the next call opens a new one.
+      await cdp?.detach().catch(() => {});
       // The server works as before, in a tab that is in front.
       return false;
     }

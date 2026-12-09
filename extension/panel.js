@@ -509,13 +509,21 @@ function announce(text) {
   setTimeout(() => ($("announcer").textContent = text), 50);
 }
 
+// A row's note timer: a newer note on the same row ends the older timer, which must not take the new note away.
+const noteTimers = new Map();
 function flash(id, note, ms) {
+  clearTimeout(noteTimers.get(id));
   notes.set(id, note);
   announce(note.text);
-  setTimeout(() => {
-    notes.delete(id);
-    if (state && !editing) render(state);
-  }, ms);
+  noteTimers.set(
+    id,
+    setTimeout(() => {
+      noteTimers.delete(id);
+      if (notes.get(id) !== note) return;
+      notes.delete(id);
+      if (state && !editing) render(state);
+    }, ms),
+  );
 }
 
 async function openSystem(x) {
@@ -966,13 +974,31 @@ function render(s) {
   else if (v === "settings") renderSettings(s);
 }
 
-async function refresh() {
-  try {
-    render(await send({ cmd: "state", tabId: activeTabId }));
-  } catch (e) {
-    showView("main");
-    setStatus({ dot: "danger", tone: "danger", title: "The extension stopped answering", detail: `Close and reopen this panel. If it keeps happening, click the reload arrow on the extension's card in chrome://extensions. (${e.message})` });
+// One state request at a time: the poll, tab events and actions ask together, and an older answer that came
+// last would draw an old state. A refresh asked meanwhile runs once more after it, and is awaited with it.
+let refreshing = null;
+let refreshAgain = false;
+function refresh() {
+  if (refreshing) {
+    refreshAgain = true;
+    return refreshing;
   }
+  refreshing = (async () => {
+    try {
+      do {
+        refreshAgain = false;
+        try {
+          render(await send({ cmd: "state", tabId: activeTabId }));
+        } catch (e) {
+          showView("main");
+          setStatus({ dot: "danger", tone: "danger", title: "The extension stopped answering", detail: `Close and reopen this panel. If it keeps happening, click the reload arrow on the extension's card in chrome://extensions. (${e.message})` });
+        }
+      } while (refreshAgain);
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
 }
 
 // The panel stays open while the user moves between tabs: "Add this SAP page" follows the tab in front.
