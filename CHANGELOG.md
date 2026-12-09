@@ -667,6 +667,19 @@ change the tools or the view format.
   with an error (still working, network, session ended) is no longer
   clicked a second time. `/h` notes that Web GUI may not stop in the
   debugger.
+- Web Dynpro: `lsdata` cut short or malformed in an array no longer hangs
+  the read of the page. A menu that opens while the app is still working
+  closes again, and its entry is not pressed nor said as pressed. A
+  stream the page keeps open (server-sent events) no longer holds every
+  action for 60 s.
+- Web GUI: a list over the screen gets its Escape from its own field, never
+  from an entry of the list. A greyed-out button pressed with `toolbar` is
+  refused at once, not clicked or waited for. A dropdown whose entries
+  could not be read first takes only the entry `key` or `value` names: a
+  start or a part that several entries share is refused with the entries,
+  not taken as the first. A menu entry whose id holds an escape is read
+  from the menu's template. The start transaction is read from Web GUI's
+  script, without serialising the whole page on every read.
 
 ## 0.6.2 (2026-12-04)
 

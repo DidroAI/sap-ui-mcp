@@ -1148,9 +1148,10 @@ export function extractLook(limits: {
     if (typeof live === "string" && /^[A-Z0-9_/.]+$/i.test(live)) transaction = live.toUpperCase();
   }
   if (!transaction) {
-    const m = /urltxstr:'\*?([A-Z0-9_/]+)/.exec(
-      document.documentElement.innerHTML,
-    );
+    // Web GUI's start configuration is a script: read there first, the whole page (costly) only when no script has it,
+    // since the transaction lists (SAP_BLOCK_TCODES) check the transaction found.
+    const START = /urltxstr:'\*?([A-Z0-9_/]+)/;
+    const m = START.exec(Array.from(document.scripts, (x) => x.textContent ?? "").join("\n")) ?? START.exec(document.documentElement.innerHTML);
     if (m?.[1]) transaction = `${m[1]} (start)`;
   }
   const windows = [...lines.keys()]
@@ -1386,8 +1387,10 @@ export function focusListOwner(): boolean {
   const owner =
     (l.id.endsWith("_TALB") ? document.getElementById(l.id.slice(0, -5)) : null) ??
     Array.from(document.querySelectorAll("[aria-owns],[aria-controls],[data-ls],[lsdata]")).find(
+      // Never the list or an entry of it: the Escape must come from the field.
       (e) =>
-        !l.contains(e) && `${e.getAttribute("aria-owns") ?? ""} ${e.getAttribute("aria-controls") ?? ""}`.split(/\s+/).includes(l.id) || plain(`${e.getAttribute("data-ls") ?? ""}${e.getAttribute("lsdata") ?? ""}`).includes(`'${l.id}'`),
+        !l.contains(e) &&
+        (`${e.getAttribute("aria-owns") ?? ""} ${e.getAttribute("aria-controls") ?? ""}`.split(/\s+/).includes(l.id) || plain(`${e.getAttribute("data-ls") ?? ""}${e.getAttribute("lsdata") ?? ""}`).includes(`'${l.id}'`)),
     );
   if (!(owner instanceof HTMLElement)) return false;
   owner.focus();
@@ -1939,7 +1942,8 @@ export function extractMenus(): MenuEntry[] {
     // ECC: lsdata="{1:'Create',15:'F8',18:{ModalNo:0,SID:'wnd[0]/mbar/menu[0]/menu[3]',Type:'GuiMenu'}}"
     for (const m of execAll(src, /lsdata="(\{1:'[^"]*)"/g)) {
       const ls = m[1] ?? "";
-      const sid = /SID:'((?:[^'\\\\]|\\\\.)*)'/.exec(ls)?.[1] ?? "";
+      // As in a drawn row below: a backslash escapes one character (\x27, \').
+      const sid = /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "";
       add(sid.replace(/\\\\/g, "\\"), prop(ls, 1), prop(ls, 15), greyTag(src.slice(m.index + m[0].length, src.indexOf(">", m.index + m[0].length) + 1)));
     }
     // S/4HANA 2025 writes the template's lsdata as JSON in single quotes.
@@ -2051,7 +2055,10 @@ export function extractFacts(): PageFacts {
     if (typeof live === "string" && /^[A-Z0-9_/.]+$/i.test(live)) transaction = live.toUpperCase();
   }
   if (!transaction && webgui) {
-    const m = /urltxstr:'\*?([A-Z0-9_/]+)/.exec(document.documentElement.innerHTML);
+    // Web GUI's start configuration is a script: read there first, the whole page (costly) only when no script has it,
+    // since the transaction lists (SAP_BLOCK_TCODES) check the transaction found.
+    const START = /urltxstr:'\*?([A-Z0-9_/]+)/;
+    const m = START.exec(Array.from(document.scripts, (x) => x.textContent ?? "").join("\n")) ?? START.exec(document.documentElement.innerHTML);
     if (m?.[1]) transaction = `${m[1]} (start)`;
   }
   const program = sys("DYNPRO").split("/")[0] ?? "";

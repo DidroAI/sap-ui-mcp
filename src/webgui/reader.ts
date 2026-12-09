@@ -29,7 +29,7 @@ import { ActionError, type Action, type Assessment, type LookOptions } from "../
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import { assessAction, popupButton, questionRefusal } from "./assess.js";
-import { checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, verbFor, windowOf } from "./controls.js";
+import { cssId, checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
@@ -761,6 +761,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         locate(session, String(a.button)),
       );
       if (c.type === "GuiHtmlViewer") throw new ActionError(viewerClick(c.sid, a.do));
+      // A greyed-out button takes no click: Playwright would wait for it for its whole timeout.
+      if (c.disabled) throw new ActionError(greyedOut(c.sid));
       await session.roundtrip(() => loc.click(), 1200);
       return `pressed ${c.sid}`;
     }
@@ -981,7 +983,7 @@ async function chooseMenu(session: WebGuiSession, id: string): Promise<string> {
       await session.pressKey("Escape").catch(() => {});
       throw new ActionError(`Menu entry ${sid} did not appear when its menu was opened (it may be hidden on this screen). Nothing was chosen. {"id":"mbar"} with sap_look lists the entries.`);
     }
-    const row = f.locator(`tr[id="${sid}"]`).filter({ visible: true }).first();
+    const row = f.locator(cssId(sid, "tr")).filter({ visible: true }).first();
     // Greyed out, and only the drawn menu says so: nothing is clicked, and the menu is closed again (left open it covers the screen).
     const dead = await row.evaluate((tr) => tr.getAttribute("aria-disabled") === "true" || /\burMnuRowDsbl\b/.test(tr.className)).catch(() => false);
     const failed = dead ? new ActionError(greyedOut(`menu entry ${sid}`)) : await row.click({ timeout: MENU_ROW_MS }).then(() => undefined, (e: unknown) => e);
@@ -1041,7 +1043,7 @@ async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unk
   for (let round = 0; round < 3 && !chosen; round++) {
     let open = await rowOpen();
     for (let attempt = 0; attempt < 2 && !open; attempt++) {
-      await session.frame.locator(`[id="${helps.opener}"]`).first().click({ timeout: 3000 });
+      await session.frame.locator(cssId(helps.opener)).first().click({ timeout: 3000 });
       // The first click is often lost right after the popup was drawn again (measured: about every second time).
       for (let i = 0; i < (attempt === 0 ? 6 : 15) && !open; i++) {
         await session.page.waitForTimeout(100);
