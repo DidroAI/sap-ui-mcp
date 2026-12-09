@@ -435,6 +435,11 @@ describe("config", () => {
     expect(["e2e/a.sap.ts", "e2e/a.sap.js", "e2e/x/y/a.sap.js"].every((p) => w.test(p))).toBe(true);
     expect(w.test("e2e/x/a.sap.ts")).toBe(false);
     expect(globToRegExp("{a.b,c?}").test("aXb")).toBe(false);
+    // Nested braces: the commas of the outer braces only.
+    const n = globToRegExp("x.{ts,{js,mjs}}");
+    expect(["x.ts", "x.js", "x.mjs"].every((p) => n.test(p))).toBe(true);
+    expect(n.test("x.{js")).toBe(false);
+    expect(globToRegExp("x{a{b}").test("x{ab")).toBe(true);
   });
 
   test("args", () => {
