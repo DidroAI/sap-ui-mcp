@@ -448,6 +448,15 @@ change the tools or the view format.
   no longer pass as a button that only shows: any join (`/`, `+`, `&`,
   `,`, `;`, "or", "then", "with") counts, as in the safe-word check. A
   key combination ("Display deletion log Ctrl+F5") is no join.
+- Guard, every surface: "posting" and its nouns ("Buchung",
+  "comptabilisation", "contabilización", "lançamento", "boeking") are
+  commit words, so "Refresh with Posting" is a write under
+  `SAP_WRITE=off`; one that names a field or the record shown ("Posting
+  Date", "Posting Details") is not. Fiori judges a safe word as the other
+  surfaces do: "Refresh and Settle" is a write there too. A "/" or "+"
+  inside a term joins nothing: "Other G/L account", "Transaction Code
+  Display On/Off" and a key combination inside a label read again; "Ctrl+S"
+  stays a save.
 - SAP GUI: `select` (or `press`) on a tab strip with a tab in `value`
   (`{"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}`, its
   name or title) selects that tab and is judged as that tab: navigation,

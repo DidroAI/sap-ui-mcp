@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { disconnectChrome } from "../src/browser/chrome.js";
 import { webguiSurface } from "../src/webgui/index.js";
+import { devToolsActivePort } from "./devtools-port.js";
 
 test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens the clean entry URL and verifies the child without a visible command field", async () => {
   const html = ["SYSTEM:ABC", "CLIENT:100", "USER:TEST"].map(entry => {
@@ -21,7 +22,7 @@ test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens the clean entry URL and
     try {
       const source = context.pages()[0]!;
       await source.goto(new URL("/sap(state)/bc/gui/sap/its/webgui?sap-language=DE&~transaction=VA02", site.url).href);
-      const [port] = (await readFile(join(dir, "DevToolsActivePort"), "utf8")).split("\n");
+      const { port } = await devToolsActivePort(dir);
       const surface = webguiSurface({ SAP_CHROME_CDP: `http://127.0.0.1:${port}` });
       const [info] = await surface.discover();
       const driver = await surface.open(info!);

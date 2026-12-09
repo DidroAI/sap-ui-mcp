@@ -235,6 +235,10 @@ describe("a display button whose commit word is a noun (showsOnly)", () => {
     // (review of the guard-words PR, #1). A commit word in any parenthesis still counts.
     for (const t of ["Display deletion log Ctrl+F5", 'Display deletion log (Shift+F5)  (behind ">>")', "Display deletion log Strg+Umsch+F5", "Display deletion log (Ctrl+Shift+F5)"]) expect([t, showsOnly("EN", t)]).toEqual([t, true]);
     for (const t of ["Display order/delete", 'Display log (Delete)  (behind ">>")', "Display order Ctrl+Delete", "Display deletion log + F5"]) expect([t, showsOnly("EN", t)]).toEqual([t, false]);
+  });
+  test('a term is no join: "Display G/L account", "Display Totals On/Off"; Ctrl+S is no mere key (follow-up of #126)', () => {
+    for (const t of ["Display G/L account", "Display A/R line items", "Display Totals On/Off"]) expect([t, showsOnly("EN", t)]).toEqual([t, true]);
+    for (const t of ["Display order Ctrl+S", "Display G/L/delete", "Display AB/CD"]) expect([t, showsOnly("EN", t)]).toEqual([t, false]);
     for (const t of ["Display deletion log Ctrl+F5", 'Display deletion log (Shift+F5)  (behind ">>")']) expect([t, web({ do: "press", id: "btnX" }, withButton(MM03_INIT, t))]).toEqual([t, "navigate"]);
     for (const t of ["Display order/delete", "Display order&post", "Display order, save"]) {
       expect([t, web({ do: "press", id: "btnX" }, withButton(MM03_INIT, t))]).toEqual([t, "commit"]);

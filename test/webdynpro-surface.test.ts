@@ -5,7 +5,7 @@
  *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro-surface.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BrowserContext, chromium, type Page } from "playwright-core";
@@ -18,6 +18,7 @@ import type { Surface } from "../src/core/types.js";
 import { LOGON_REFUSAL } from "../src/core/words.js";
 import { webdynproSurface } from "../src/webdynpro/index.js";
 import { webguiSurface } from "../src/webgui/index.js";
+import { devToolsActivePort } from "./devtools-port.js";
 import { WDA_CONFIRM, WDA_ECC_MIN, WDA_LOGON, WDA_LOGON_QUERY, WDA_MIN, WDA_OVP_VIEW, WDA_POPUP, wdaOvp } from "./webdynpro-fixtures.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -41,7 +42,16 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     "/sap/bc/webdynpro/ztest/confirm": WDA_CONFIRM,
   };
 
+  /** Why Chrome or the page server did not start: said by the first test, by its name (a failed hook is "(unnamed)"). */
+  let setupError: unknown;
   beforeAll(async () => {
+    try {
+      await start();
+    } catch (e) {
+      setupError = e;
+    }
+  }, 60_000);
+  async function start() {
     server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -58,15 +68,16 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     base = `http://127.0.0.1:${server.port}`;
     dir = await mkdtemp(join(tmpdir(), "sap-wda-"));
     context = await chromium.launchPersistentContext(dir, { executablePath: exe!, headless: true, args: ["--remote-debugging-port=0", "--no-sandbox"] });
-    const [port] = (await readFile(join(dir, "DevToolsActivePort"), "utf8")).split("\n");
+    // Chrome writes its port a moment after the launch returns: waited for, not read at once.
+    const { port } = await devToolsActivePort(dir);
     cdp = `http://127.0.0.1:${port}`;
     surface = webdynproSurface({ SAP_CHROME_CDP: cdp });
-  });
+  }
   afterAll(async () => {
     await disconnectChrome();
     await context?.close();
     server?.stop(true);
-    await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true });
   });
 
   /** The sessions listed for this path; a new tab can take a moment to reach the server's Chrome connection. */
@@ -83,6 +94,11 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
     await p.goto(`${base}${path}?sap-client=100&sap-language=EN`);
     return p;
   }
+
+  test("Chrome starts with its DevTools port, and the page server answers", () => {
+    if (setupError) throw setupError;
+    expect(cdp).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  });
 
   test("a Web Dynpro tab is listed as webdynpro, with its app, title, system and client", async () => {
     const p = await tab("/sap/bc/webdynpro/ztest/order");

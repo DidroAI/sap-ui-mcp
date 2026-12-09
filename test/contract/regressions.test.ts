@@ -6,7 +6,7 @@
  * Name: REG-<method>-<n>, what was wrong, and where it was fixed.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -21,6 +21,7 @@ import { parseScreen } from "../../src/record/screen.js";
 import { parseGrid } from "../../src/sdk/locators.js";
 import { webguiSurface } from "../../src/webgui/index.js";
 import { cookieIdentity } from "../../src/webgui/screen.js";
+import { devToolsActivePort } from "../devtools-port.js";
 import { areaLevel, areaName, elem, elementList, END, message, RESET, screenHead, tableControl } from "../diag/build.js";
 import { openDiag } from "./methods/diag.js";
 import { SapGuiWorld } from "./methods/sapgui.js";
@@ -242,7 +243,7 @@ describe.skipIf(!CHROME)("Web GUI", () => {
         const tab = context.pages()[0] ?? (await context.newPage());
         await tab.goto(new URL("/sap/bc/gui/sap/its/webgui?sap-client=100", site.url).href);
         expect((await context.cookies()).map((c) => c.name)).toContain("SAP_SESSIONID_S4H_300");
-        const [port] = (await readFile(join(dir, "DevToolsActivePort"), "utf8")).split("\n");
+        const { port } = await devToolsActivePort(dir);
         const found = await webguiSurface({ SAP_CHROME_CDP: `http://127.0.0.1:${port}` }).discover();
         const info = found.find((s) => s.url?.includes("/sap/bc/gui/sap/its/webgui"));
         expect(info).toBeDefined();

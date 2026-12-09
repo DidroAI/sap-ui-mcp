@@ -46,15 +46,16 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
     },
   },
   {
+    // Also the noun ("Refresh with Posting", "Buchung", "Comptabilisation"), but not where it names a field (POSTING_FIELD).
     means: "post",
     words: {
-      en: ["post", "book"],
-      de: ["buchen", "verbuchen"],
-      fr: ["comptabiliser"],
-      es: ["contabilizar"],
-      pt: ["lançar", "contabilizar"],
-      it: ["registrare", "contabilizzare"],
-      nl: ["boeken"],
+      en: ["post", "posts", "posting", "postings", "book", "booking"],
+      de: ["buchen", "verbuchen", "buchung", "verbuchung"],
+      fr: ["comptabiliser", "comptabilisation"],
+      es: ["contabilizar", "contabilización"],
+      pt: ["lançar", "contabilizar", "lançamento", "contabilização"],
+      it: ["registrare", "contabilizzare", "contabilizzazione"],
+      nl: ["boeken", "boeking"],
     },
   },
   {
@@ -621,13 +622,22 @@ function readings(s: string | undefined, camel = false, expand = camel): string[
   return [...all, ...all.map(expanded).filter((x): x is string => !!x && !all.includes(x))];
 }
 
+/**
+ * A posting noun that names a field or a record shown, not a function: "Posting Date", "Posting Key", "Posting
+ * Details", "Posting Log", "Fecha de contabilización". Only the nouns: "Post Date", "Posting Run" stay commits.
+ */
+const POSTING_NOUN = /^(?:posting|postings|booking|buchung|verbuchung|comptabilisation|contabilización|lançamento|contabilização|contabilizzazione|boeking)$/iu;
+const FIELD_AFTER = /^\s+(?:date|dates|period|periods|key|keys|year|month|day|time|details?|logs?|overview|list|history|messages?|status)(?![\p{L}\p{N}])/iu;
+const FIELD_BEFORE = /(?<![\p{L}\p{N}])(?:date|fecha|data|période|periodo|período|clé|clave|chiave|chave)\s+(?:de|del|di|da|du|della|do)\s*$/iu;
+const namesField = (t: string, m: RegExpExecArray) => POSTING_NOUN.test(m[0]) && (FIELD_AFTER.test(t.slice(m.index + m[0].length)) || FIELD_BEFORE.test(t.slice(0, m.index)));
+
 /** What a text means, if it means a commit: "save", "delete", "cancel a document"... */
 export function commitWord(...texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
     for (const t of readings(text, true)) {
       for (const { means, re } of COMMIT_RE) {
         re.lastIndex = 0;
-        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means)) return means;
+        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m))) return means;
       }
       if (cancelsDocument(t)) return "cancel a document";
     }
@@ -968,10 +978,27 @@ export const SHOW_LAST_RE = /\s(?:anzeigen|ansehen)$/iu;
 export const JOINED_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann|with|mit|avec|con)(?![\p{L}\p{N}])|[&+/,;]/iu;
 /** A key combination, whose "+" joins nothing: "Ctrl+F5", "Shift+F5", "Strg+Umsch+S". Not "Ctrl+Delete". */
 const KEY_COMBO_RE = /(?<![\p{L}\p{N}])(?:(?:ctrl|control|strg|shift|umschalt|umsch|maj|mayús|mayus|alt)\s*\+\s*)+(?:f(?:[1-9]|1\d|2[0-4])|enter|return|escape|esc|tab|space|[a-z0-9])(?![\p{L}\p{N}])/giu;
+/** Ctrl+S saves: never taken out as a mere key. */
+const SAVE_COMBO_RE = /^(?:ctrl|control|strg)\s*\+\s*s$/iu;
+/** One capital letter on each side of a "/": an abbreviation ("G/L", "A/R", "P/L"), not two functions. */
+const LETTERS_TERM_RE = /(?<![\p{L}\p{N}])\p{Lu}\/\p{Lu}(?![\p{L}\p{N}])/gu;
+/** Two states of one switch ("Full Screen On/Off", "Anzeige ein/aus"), not two functions. */
+const ON_OFF_RE = /(?<![\p{L}\p{N}])(?:on\/off|off\/on|ein\/aus|an\/aus)(?![\p{L}\p{N}])/giu;
+/**
+ * A text without the "/" and "+" that join nothing, so that only real joins are left: a key combination is taken
+ * out ("Ctrl+F5"; not Ctrl+S, which saves), and "G/L", "A/R", "On/Off" lose their "/". For the join checks only:
+ * commit and act words are read in the whole text.
+ */
+export function withoutTerms(text: string): string {
+  return text
+    .replace(KEY_COMBO_RE, (k) => (SAVE_COMBO_RE.test(k) ? k : " "))
+    .replace(LETTERS_TERM_RE, (t) => t.replace("/", ""))
+    .replace(ON_OFF_RE, (t) => t.replace("/", ""));
+}
 export function showsOnly(language: string | undefined | null, text: string | undefined): boolean {
   if (!languageCovered(language)) return false;
-  // Its keys are left out ("... Ctrl+F5", "(Shift+F5)  (behind \">>\")"): their "+" joins nothing.
-  const keyless = (s: string) => s.replace(KEY_COMBO_RE, " ").replace(/\(\s*\)/g, " ").replace(/\s+/g, " ").trim();
+  // Its keys and terms are left out ("... Ctrl+F5", "(Shift+F5)  (behind \">>\")", "G/L"): they join nothing (withoutTerms).
+  const keyless = (s: string) => withoutTerms(s).replace(/\(\s*\)/g, " ").replace(/\s+/g, " ").trim();
   // SAP's "&" is a mnemonic or joins two functions ("Display order&post"): a join in any reading counts.
   if (JOINED_RE.test(keyless(spaced(text)).replace(/&&/g, "").replace(/\([^()]*\)\s*$/, ""))) return false;
   // A shortcut or a tooltip at the end ("(Shift+F5)") is left out, unless one names a commit ("Display log (Delete)",

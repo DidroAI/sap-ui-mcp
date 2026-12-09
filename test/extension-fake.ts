@@ -4,11 +4,10 @@
  * stands it on a real Chromium tab as chrome.debugger would (one flat CDP session on the page,
  * child sessions passed through).
  */
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { FrameCipher, hmac, sessionKey } from "../src/browser/extension/pairing.js";
 import type { ExtensionRelay, ExtensionTab } from "../src/browser/extension/relay.js";
 import { WebSocket } from "../src/browser/extension/ws.js";
+import { devToolsActivePort } from "./devtools-port.js";
 
 export const CODE = "ABCDE-FGHJK-MNPQR-STVWX-YZ012-3";
 export const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.7444.59 Safari/537.36";
@@ -151,7 +150,7 @@ export class FakeExtension {
  * extension answer the relay's CDP requests on it and pass its events (and its child sessions') on.
  */
 export async function realTab(dataDir: string, url: string, title: string, cleanup: (() => unknown)[]): Promise<{ tab: ExtensionTab; serve: (ext: FakeExtension) => void }> {
-  const [port, path] = (await readFile(join(dataDir, "DevToolsActivePort"), "utf8")).trim().split("\n");
+  const { port, path } = await devToolsActivePort(dataDir);
   const raw = await Client.connect(`ws://127.0.0.1:${port}${path}`);
   cleanup.push(() => raw.close());
   let rawId = 0;
