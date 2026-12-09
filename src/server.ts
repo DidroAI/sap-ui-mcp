@@ -844,9 +844,20 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return `${note}\n(timing: ${total} ms in the server: ${phases.map(([k, v]) => `${k} ${v}`).join(", ")}${driver ? `; the action ${driver}` : ""})`;
   }
 
-  /** Leaves a transaction the agent may not work in, and says how that went. A Web Dynpro tab has no /n: the agent opens another app. */
+  /** Leaves a transaction the agent may not work in, and says how that went. A Web Dynpro tab has no /n: the agent opens another app. A Fiori tab has none either: the launchpad's home. */
   async function leave(d: Driver, surface?: string): Promise<string> {
     if (surface === "webdynpro") return `A Web Dynpro tab has no /n: ${WDA_WAY_OUT}`;
+    if (surface === "fiori") {
+      try {
+        await d.act(normalizeAction({ do: "open", app: "#Shell-home" }));
+      } catch (e) {
+        return `The server could not open the launchpad home (${(e as Error).message.split("\n")[0]}): leave the app before doing anything else.`;
+      }
+      // The app may keep the tab (its data-loss or keep-draft question), where the guard lets the agent do nothing but leave.
+      const after = await d.refresh().catch(() => undefined);
+      if (!after || sessionRefusal(policy, after)) return "The server could not leave it: the app stayed open, maybe asking whether to lose its input. Stop and ask the user to leave it.";
+      return "The server opened the launchpad home (#Shell-home).";
+    }
     try {
       await d.act(normalizeAction({ do: "okcode", value: "/n" }));
       return "The server left it with /n; input that was not saved there is gone.";
@@ -1309,7 +1320,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const info = await d.refresh().catch(() => undefined);
       const landed = info && sessionRefusal(policy, info);
       if (landed) {
-        r.entry.outcome = { error: `${landed}. ${await leave(d)}` };
+        r.entry.outcome = { error: `${landed}. ${await leave(d, info.surface)}` };
         return { view, accepted, landed: r.entry.outcome.error };
       }
       view = await settled(d);

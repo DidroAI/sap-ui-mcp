@@ -1398,10 +1398,24 @@ export interface ControlFacts {
   /**
    * The dialog or popover the control sits in; its icon names the kind of a message box ("sys-help-2": a question,
    * "error"; a dialog's state as its icon). `buttons`: the texts of its buttons, in order. `asks`: its whole text
-   * holds a question mark, also where `text` (its start and its end) cuts it out. `kind`: the popup around it, where
-   * that is another control (a ViewSettingsDialog, a SelectDialog around their sap.m.Dialog).
+   * holds a question mark, also where `text` (its start and its end) cuts it out; `semicolon`: a ";" there, which
+   * Greek writes for one. `kind`: the popup around it, where that is another control (a ViewSettingsDialog, a
+   * SelectDialog around their sap.m.Dialog). `confirms`: for an entry of a SelectDialog, its confirm handlers.
+   * `buttonCount`: a popover with no footer buttons, the buttons in its content.
    */
-  dialog?: { type: string; title: string; text: string; openedBy?: string; icon?: string; buttons?: string[]; asks?: boolean; kind?: string };
+  dialog?: {
+    type: string;
+    title: string;
+    text: string;
+    openedBy?: string;
+    icon?: string;
+    buttons?: string[];
+    buttonCount?: number;
+    asks?: boolean;
+    semicolon?: boolean;
+    kind?: string;
+    confirms?: string[];
+  };
   /** A sap.m.MenuButton whose press only opens its menu (not the split kind, whose main part runs an action). */
   menuOnly?: boolean;
   /** Names of the control's press handlers (a split menu button's default action too), where the page shows them. */
@@ -1586,6 +1600,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const href = prop(c, "href") || prop(c, "url") || prop(c, "targetURL");
     if (href && href !== "#") f.href = String(href);
     if (prop(c, "enabled") === false) f.enabled = false;
+    // The popup around the dialog (a SelectDialog around its sap.m.Dialog): choosing an entry of it runs its confirm.
+    let popup: C = null;
     for (let p = c, i = 0; p && i < 60; p = p.getParent?.(), i++) {
       const t = name(p);
       if (p.sParentAggregationName === "footer" || /::FooterBar\b/.test(p.getId?.() ?? "")) f.inFooter = true;
@@ -1600,8 +1616,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
           title: text(p.getTitle?.() ?? ""),
           text: all.length > 400 ? `${all.slice(0, 250)} … ${all.slice(-150)}` : all,
         };
-        // A question the cut leaves out still asks (the "?" of risk.ts, in any script).
-        if (all.length > 400 && /\?(?=[\s"'”’»)\]]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u.test(all)) f.dialog.asks = true;
+        // A question the cut leaves out still asks (risk.ts QUESTION, in any script; QUESTION_SEMICOLON, the Greek ";").
+        if (all.length > 400 && /\?(?=[\s"'”’»)\]?!\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u.test(all)) f.dialog.asks = true;
+        else if (all.length > 400 && /;(?=[\s"'”’»)\]]|$)/u.test(all)) f.dialog.semicolon = true;
         const STATE_ICON: Record<string, string> = { Error: "error", Warning: "alert", Success: "sys-enter-2", Information: "information" };
         const icon = (typeof p.getIcon === "function" ? String(p.getIcon() ?? "").replace("sap-icon://", "") : "") || (STATE_ICON[String(prop(p, "state") ?? "")] ?? "");
         if (icon) f.dialog.icon = icon;
@@ -1616,6 +1633,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
           btns = [];
         }
         if (btns.length) f.dialog.buttons = btns.map((b) => text(prop(b, "text") ?? "") || text(b.getTooltip_AsString?.()));
+        // A popover's buttons in its content (the draft's Discard; an app's own question): how many.
+        else if (d && isA(p, "sap.m.Popover")) f.dialog.buttonCount = d.querySelectorAll(".sapMPopoverCont .sapMBtn").length;
         // The control a popover was opened by (the footer's Cancel, for the question "Discard all changes?").
         let by: C = null;
         try {
@@ -1627,8 +1646,14 @@ export function ui5Control(a: ControlRequest): ControlResult {
         if (byId_) f.dialog.openedBy = String(byId_);
         // A ViewSettingsDialog keeps its sap.m.Dialog ("<id>-dialog") outside its own tree: known by that id.
         const outer: C = /-dialog$/.test(p.getId?.() ?? "") ? byId(String(p.getId()).replace(/-dialog$/, "")) : null;
-        if (outer && OUTER_POPUP.test(name(outer))) f.dialog.kind = name(outer);
-      } else if (f.dialog && !f.dialog.kind && OUTER_POPUP.test(t)) f.dialog.kind = t;
+        if (outer && OUTER_POPUP.test(name(outer))) {
+          f.dialog.kind = name(outer);
+          popup = outer;
+        }
+      } else if (f.dialog && !f.dialog.kind && OUTER_POPUP.test(t)) {
+        f.dialog.kind = t;
+        popup = p;
+      }
     }
     const names: string[] = [];
     const read = (x: C, events: string[]) => {
@@ -1652,6 +1677,13 @@ export function ui5Control(a: ControlRequest): ControlResult {
       let owner: C = lists(c) ? c : isA(c, "sap.m.ListItemBase") || isRow ? (c.getParent?.() ?? null) : null;
       for (let i = 0; owner && i < 3 && !lists(owner); i++) owner = owner.getParent?.() ?? null;
       if (isA(owner, "sap.m.ListBase")) read(owner, [...(owner === c ? [] : ["itemPress"]), "selectionChange", "select"]);
+      // An entry of a SelectDialog: choosing it confirms the dialog ("onAssignProcessor" of a dialog titled "Select").
+      if (f.dialog && (isA(c, "sap.m.ListItemBase") || isRow) && /SelectDialog$/.test(name(popup))) {
+        const own = names.splice(0);
+        read(popup, ["confirm"]);
+        if (names.length) f.dialog.confirms = names.splice(0);
+        names.push(...own);
+      }
       if (isA(owner, "sap.ui.table.Table")) {
         read(owner, ["cellClick", "rowSelectionChange"]);
         if (isRow) {
@@ -2586,7 +2618,15 @@ export function ui5Open(hash: string): "OK" | "SAME" | "NOSHELL" {
     /* no launchpad */
   }
   if (!container) return "NOSHELL";
-  if (decodeURIComponent(location.hash) === decodeURIComponent(hash)) return "SAME";
+  // An address that does not decode (a "%" alone) is compared as it is.
+  const decoded = (h: string) => {
+    try {
+      return decodeURIComponent(h);
+    } catch {
+      return h;
+    }
+  };
+  if (decoded(location.hash) === decoded(hash)) return "SAME";
   location.hash = hash;
   return "OK";
 }
