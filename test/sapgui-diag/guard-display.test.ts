@@ -10,7 +10,7 @@ import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
 
 const key = (vkey: number, k: string, text: string, enabled = true): DiagKey => ({ vkey, key: k, text, tooltip: "", icon: "", enabled });
 const screen = (title: string, keys: DiagKey[]): DiagScreen =>
-  ({ mode: 0, step: 1, session: { language: "E", tcode: "BP" }, windows: [{ index: 0, modal: false, title, program: "SAPLBUS_LOCATOR", dynpro: "3000", guiStatus: "", guiStatusProgram: "", size: { rows: 17, cols: 124 }, menus: [], toolbar: keys, keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [] } as unknown as DiagWindow] }) as DiagScreen;
+  ({ mode: 0, step: 1, session: { language: "E", tcode: "BP" }, windows: [{ index: 0, modal: false, title, program: "SAPLBUS_LOCATOR", dynpro: "3000", guiStatus: "", guiStatusProgram: "", size: { rows: 17, cols: 124 }, menus: [], toolbar: keys, keys: [], keysRead: true, elements: [], tabstrips: [], tables: [], controls: [], containers: [] } as unknown as DiagWindow] }) as DiagScreen;
 const assess = (s: DiagScreen, id: string) => assessDiag(s, { do: "press", id }, resolveTarget(s, { do: "press", id }));
 
 describe("a button on a screen that only displays", () => {
@@ -26,5 +26,19 @@ describe("a button on a screen that only displays", () => {
     const bare = screen("Display Organization: 17300031", []);
     (bare.windows[0] as DiagWindow).elements = [{ kind: "button", name: "", text: "Company Code", fcode: "ZCC", row: 1, col: 1, width: 12, input: true, hidden: false, path: [], etype: 115 } as never];
     expect(assess(bare, "{ZCC}").risk).toBe("commit");
+  });
+});
+
+describe("a screen that only displays, its keys not read whole", () => {
+  // Save is a function key (Ctrl+S): when the keys were cut short (the budget, a damaged entry) or bytes were lost, a
+  // missing Save proves nothing, and the button stays a write (as F8's rule in assessKey).
+  const shown = () => screen("Display Organization: 17300031", [key(26, "Ctrl+F2", "Company Code")]);
+  test("keys cut short, a damaged screen, or menu entries not read: a write", () => {
+    const cut = shown();
+    delete (cut.windows[0] as DiagWindow).keysRead;
+    expect(assess(cut, "Company Code").risk).toBe("commit");
+    expect(assess({ ...shown(), damaged: true }, "Company Code").risk).toBe("commit");
+    expect(assess({ ...shown(), unread: ["menu entries (2)"] }, "Company Code").risk).toBe("commit");
+    expect(assess(shown(), "Company Code").risk).toBe("navigate");
   });
 });
