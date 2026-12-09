@@ -121,8 +121,10 @@ What `sap_workflow_save` checks before it writes `<name>.sap.ts` in
 - **Computed member access.** Only a number in brackets (`rows[0]`).
 - **Commit parity.** A call that may write (`sap.save()`, key 11, a Save
   button, `btn[11]`, `okcode("/11")`) is refused unless the recording of
-  the same name has a write. This is read from the text; the guard at run
-  time is what holds.
+  the same name has a write. This is read from TypeScript's parse: a
+  comment is no call, and an argument not known before the run
+  (`sap.key(k)`) counts as a write. Write the value itself, or a `const`
+  of it. The guard at run time is what holds.
 
 A rejected save answers the problems and keeps the previous file. Saving
 under an existing name updates that workflow, and its library entry is

@@ -8,7 +8,7 @@
  * `replay` runs on a session the user has open, as the server does: it
  * never logs on. Exit code 0 when every test passed, 1 otherwise.
  */
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Policy } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
@@ -100,7 +100,7 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
     const notRun = tests.length - results.length;
     if (notRun && !json) out(`\n${notRun} test(s) after the failure were not run.`);
     const report = flags.get("--junit")?.[0];
-    if (report) await writeFile(report, junit(results), "utf8");
+    if (report) await atomicWrite(report, junit(results));
     return results.length === tests.length && results.every((r) => r.passed) ? 0 : 1;
   } finally {
     await registry.closeAll();

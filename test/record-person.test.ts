@@ -188,6 +188,16 @@ async function displayByHand(person: ReturnType<typeof personSap>["person"]) {
 }
 
 describe("a person recording", () => {
+  test("a surface that cannot be watched is named in the refusal, Web Dynpro too", async () => {
+    const { recorder } = await recorderIn();
+    const sap = new FakeSap();
+    const driver = sap.driver();
+    await expect(recorder.watch(driver, { ...sap.info, surface: "webdynpro" }, "wd", { busy: () => false })).rejects.toThrow("this session is Web Dynpro.");
+    const { panelRecorder } = await import("../src/record/panel.js");
+    const start = panelRecorder({ target: async () => ({ ...sap.info, surface: "webdynpro" }) }, recorder, {} as never);
+    await expect(start({ action: "start", session: "chrome:T1" } as never)).rejects.toThrow("This tab is Web Dynpro.");
+  });
+
   test("each round trip becomes steps: the values sent, then what triggered it; the file says a person did them", async () => {
     const { recorder, read } = await recorderIn();
     const { sap, driver, person } = personSap();

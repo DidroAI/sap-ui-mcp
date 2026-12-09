@@ -139,8 +139,12 @@ export async function loadConfig(file: string): Promise<SapConfig> {
   return c;
 }
 
-/** A glob (`**`, `*`, `?`, `{a,b}`) as a regular expression on a /-separated path. */
+/** A glob (`**`, `*`, `?`, `{a,b}`, wildcards inside braces too) as a regular expression on a /-separated path. */
 export function globToRegExp(glob: string): RegExp {
+  return new RegExp(`^${globBody(glob)}$`);
+}
+
+function globBody(glob: string): string {
   let re = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i] as string;
@@ -151,17 +155,28 @@ export function globToRegExp(glob: string): RegExp {
     } else if (c === "*") re += "[^/]*";
     else if (c === "?") re += "[^/]";
     else if (c === "{") {
-      const end = glob.indexOf("}", i);
-      // No "}" after it: a plain "{" (with i = -1 the loop would start over and never end).
+      // The matching "}" and the commas at this depth: `{ts,{js,mjs}}`.
+      const parts: string[] = [];
+      let depth = 0;
+      let from = i + 1;
+      let end = -1;
+      for (let j = i + 1; j < glob.length && end < 0; j++) {
+        if (glob[j] === "{") depth++;
+        else if (glob[j] === "}" && depth > 0) depth--;
+        else if (glob[j] === "}") end = j;
+        else if (glob[j] === "," && depth === 0) (parts.push(glob.slice(from, j)), (from = j + 1));
+      }
+      // No "}" for it: a plain "{" (with i = -1 the loop would start over and never end).
       if (end < 0) {
         re += "\\{";
         continue;
       }
-      re += `(?:${glob.slice(i + 1, end).split(",").map(esc).join("|")})`;
+      parts.push(glob.slice(from, end));
+      re += `(?:${parts.map(globBody).join("|")})`;
       i = end;
     } else re += esc(c);
   }
-  return new RegExp(`^${re}$`);
+  return re;
 }
 const esc = (s: string) => s.replace(/[.+^$()|[\]\\]/g, "\\$&");
 

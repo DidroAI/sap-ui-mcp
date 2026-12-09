@@ -253,12 +253,64 @@ const errorOf = (e: unknown) => (e instanceof Error ? { message: e.message, ...(
 export function wantsSap(fn: unknown): boolean {
   if (typeof fn !== "function") return false;
   const src = Function.prototype.toString.call(fn);
-  const params = /^(?:async\s*)?(?:function\s*\*?\s*[\w$]*\s*)?\(([^)]*)\)|^(?:async\s+)?([\w$]+)\s*=>/.exec(src);
-  if (!params) return true;
-  const list = (params[1] ?? params[2] ?? "").trim();
+  const single = /^(?:async\s+)?([\w$]+)\s*=>/.exec(src);
+  if (single) return true;
+  const head = /^(?:async\s*)?(?:function\s*\*?\s*[\w$]*\s*)?\(/.exec(src);
+  if (!head) return true;
+  const open = head[0].length - 1;
+  const list = src.slice(open + 1, closing(src, open)).trim();
   if (!list) return false;
-  const destructured = /^\{([^}]*)\}/.exec(list);
-  return destructured ? /(^|[\s,])sap\b/.test(destructured[1] ?? "") || /\.\.\./.test(destructured[1] ?? "") : true;
+  if (!list.startsWith("{")) return true;
+  // The first parameter's own keys, at the top level of its pattern: `{ info: { sap }, x }` does not ask.
+  const body = list.slice(1, closing(list, 0));
+  return topLevel(body).some((entry) => {
+    const e = entry.trim();
+    if (e.startsWith("...")) return true;
+    const key = /^(?:([\w$]+)|"([^"]*)"|'([^']*)')\s*(?:[:=]|$)/.exec(e);
+    return key ? (key[1] ?? key[2] ?? key[3]) === "sap" : e !== "";
+  });
+}
+
+/** Where the string or comment at `at` ends, or `at` when none starts there. */
+function skipped(src: string, at: number): number {
+  const c = src[at];
+  if (c === "/" && src[at + 1] === "/") return (src.indexOf("\n", at) + 1 || src.length + 1) - 1;
+  if (c === "/" && src[at + 1] === "*") return (src.indexOf("*/", at + 2) + 2 || src.length + 1) - 1;
+  if (c !== '"' && c !== "'" && c !== "`") return at;
+  for (let i = at + 1; i < src.length; i++) {
+    if (src[i] === "\\") i++;
+    else if (src[i] === c) return i;
+  }
+  return src.length;
+}
+
+/** Where the bracket at `at` closes, past strings and comments; the end of the text when it never does. */
+function closing(src: string, at: number): number {
+  let depth = 0;
+  for (let i = at; i < src.length; i++) {
+    i = skipped(src, i);
+    const c = src[i] ?? "";
+    if ("({[".includes(c)) depth++;
+    else if (")}]".includes(c) && --depth === 0) return i;
+  }
+  return src.length;
+}
+
+/** The text split at its top-level commas. */
+function topLevel(text: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    i = skipped(text, i);
+    const c = text[i] ?? "";
+    if ("({[".includes(c)) i = closing(text, i);
+    else if (c === ",") {
+      out.push(text.slice(from, i));
+      from = i + 1;
+    }
+  }
+  out.push(text.slice(from));
+  return out;
 }
 
 /** Stands in for `sap` in a test that did not ask for it. */
@@ -445,6 +497,16 @@ async function runOne(p: Planned, slugDir: string, config: ResolvedConfig, retri
   };
 }
 
+/** The test files of a config (or `files`), kept to those a filter names: by part of the path, the path itself, or a regular expression. */
+export function selectFiles(config: ResolvedConfig, filters: string[] = [], files?: string[]): string[] {
+  const all = (files ?? findTestFiles(config.testDir, config.testMatch, [config.outputDir])).map((f) => resolve(config.rootDir, f));
+  if (!filters.length) return all;
+  return all.filter((f) => {
+    const rel = relative(config.rootDir, f).split(sep).join("/");
+    return filters.some((x) => rel.includes(x) || resolve(x) === f || safeRegExp(x)?.test(rel));
+  });
+}
+
 /** Finds, plans and runs the tests. */
 export function runTests(o: RunOptions): Promise<RunResult> {
   return runnerQueue.run("registry", "run tests", () => run(o));
@@ -454,14 +516,7 @@ async function run(o: RunOptions): Promise<RunResult> {
   const { config } = o;
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
-  let files = (o.files ?? findTestFiles(config.testDir, config.testMatch, [config.outputDir])).map((f) => resolve(config.rootDir, f));
-  if (o.filters?.length) {
-    const fits = (f: string) => {
-      const rel = relative(config.rootDir, f).split(sep).join("/");
-      return o.filters?.some((x) => rel.includes(x) || resolve(x) === f || safeRegExp(x)?.test(rel));
-    };
-    files = files.filter(fits);
-  }
+  const files = selectFiles(config, o.filters, o.files);
   const { tests, broken } = await collectFiles(files);
   const planned = plan(tests, config, o);
   const results: TestResult[] = broken.map(({ file, error }) => ({

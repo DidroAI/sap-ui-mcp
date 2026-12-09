@@ -18,6 +18,7 @@ import { Recorder, recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { resolveConfig } from "../src/runner/config.js";
 import { runIsolatedWorkflow, workflowEnv } from "../src/runner/isolated-workflow.js";
 import { workflowRevisionPath } from "../src/runner/workflow.js";
+import { callOf } from "../src/sdk/code.js";
 import { LOCK_FORMAT } from "../src/sdk/lock.js";
 import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
@@ -245,7 +246,7 @@ describe("static checks", () => {
 });
 
 describe("commit parity", () => {
-  test("finds the calls that may write", () => {
+  test("finds the calls that may write", async () => {
     const code = wrap(
       [
         "  await sap.save();",
@@ -259,16 +260,99 @@ describe("commit parity", () => {
         '  await sap.okcode("/11");',
       ].join("\n"),
     );
-    const lines = commitCalls(code).map((x) => Number(/^line (\d+)/.exec(x)?.[1]));
+    const lines = (await commitCalls(code)).map((x) => Number(/^line (\d+)/.exec(x)?.[1]));
     expect(lines.sort((a, b) => a - b)).toEqual([4, 5, 6, 8, 10, 11, 12]);
-    expect(commitCalls(code).some((x) => x.includes("Enter") || x.includes("Continue"))).toBe(false);
+    expect((await commitCalls(code)).some((x) => x.includes("Enter") || x.includes("Continue"))).toBe(false);
   });
 
-  test("a press of a control the recording wrote with counts as a write (Yes on SAP's save question)", () => {
+  test("read from the parse: a comment or a string is no call, a const or an unknown argument is", async () => {
+    const quiet = wrap(['  // await sap.save();', '  /* sap.key(11) */', '  const note = "call sap.save() later";', '  await sap.key("Enter");'].join("\n"));
+    expect(await commitCalls(quiet)).toEqual([]);
+    const code = wrap(
+      [
+        "  const SAVE = 11;",
+        "  const label = true ? \"Save\" : \"Post\";",
+        "  await sap.key(SAVE);",
+        "  await sap.button(label).press();",
+        "  const { save } = sap;",
+        "  const f = sap.save;",
+        '  await sap.act({ do: "press", id: "wnd[0]/tbar[0]/btn[11]" });',
+        '  await sap.act({ do: "okcode", value: "SAVE" });',
+        "  let k = 0;",
+        "  await sap.key(k);",
+        "  for (const b of [\"Back\"]) await sap.button(b).press();",
+        "  const k2 = sap.key;",
+        "  await sap.key.call(sap, 0);",
+        "  const { press } = sap;",
+      ].join("\n"),
+    );
+    const found = await commitCalls(code);
+    const at = (line: number) => found.filter((x) => x.startsWith(`line ${line + 3}:`));
+    expect(at(3)).toEqual(["line 6: key 11 (Save)"]);
+    expect(at(4)).toEqual(['line 7: the button "Save" (save)', 'line 7: the button "Post" (post)']);
+    expect(at(5)).toEqual(["line 8: sap.save()"]);
+    expect(at(6)).toEqual(["line 9: sap.save()"]);
+    expect(at(7)).toEqual(["line 10: press wnd[0]/tbar[0]/btn[11] (Save)"]);
+    expect(at(8)).toEqual(["line 11: okcode SAVE (Save)"]);
+    // Not known before the run: it may be a write.
+    expect(at(10)).toEqual(["line 13: .key(k) (not known before the run: write the value itself)"]);
+    expect(at(11)).toEqual(["line 14: .button(b) (not known before the run: write the value itself)"]);
+    // A method taken as a value: its calls are not read, so it may be a write.
+    expect(at(12)).toEqual(["line 15: sap.key (a method taken as a value: call it directly, with the value itself)"]);
+    expect(at(13)).toEqual(["line 16: sap.key (a method taken as a value: call it directly, with the value itself)"]);
+    expect(at(14)).toEqual(["line 17: press (a method taken as a value: call it directly, with the value itself)"]);
+    expect(found).toHaveLength(12);
+  });
+
+  test("an action's do is read as the run reads it: any case, trimmed, a const, wrapped, or not known", async () => {
+    const one = async (line: string) => commitCalls(wrap(line));
+    const save = ["line 4: key 11 (Save)"];
+    expect(await one('  await sap.act({ do: "Key", key: 11 });')).toEqual(save);
+    expect(await one('  await sap.act({ do: " key", key: 11 });')).toEqual(save);
+    expect(await one('  await sap.act({ do: "key" as const, key: 11 });')).toEqual(save);
+    expect(await one('  await sap.act({ do: ("key"), key: 11 });')).toEqual(save);
+    expect(await one('  await sap.act({ do: "key", value: 11 });')).toEqual(save);
+    expect(await commitCalls(wrap('  const d = "key";\n  await sap.act({ do: d, key: 11 });'))).toEqual(["line 5: key 11 (Save)"]);
+    expect(await one('  await sap.act({ do: "PRESS", id: "wnd[0]/tbar[0]/btn[11]" });')).toEqual(["line 4: press wnd[0]/tbar[0]/btn[11] (Save)"]);
+    expect(await one('  await sap.act({ do: "set" as string, key: 11 });')).toEqual([]);
+    // A `do` not known before the run may be a key, a press or an okcode.
+    expect(await commitCalls(wrap('  let d = "key";\n  await sap.act({ do: d, key: 11 });'))).toEqual(["line 5: key 11 (Save)"]);
+    expect(await commitCalls(wrap('  let p = "press";\n  await sap.act({ do: p, id: "wnd[0]/tbar[0]/btn[11]" });'))).toEqual(["line 5: press wnd[0]/tbar[0]/btn[11] (Save)"]);
+    expect(await commitCalls(wrap('  let o = "okcode";\n  await sap.act({ do: o, value: "SAVE" });'))).toEqual(["line 5: okcode SAVE (Save)"]);
+  });
+
+  test("wrapped calls and a method passed on are read", async () => {
+    for (const line of ["  await (sap.key)(11);", "  await sap.key!(11);"]) expect(await commitCalls(wrap(line))).toEqual(["line 4: key 11 (Save)"]);
+    expect(await commitCalls(wrap('  await (sap.press)("wnd[0]/tbar[0]/btn[11]");'))).toEqual(["line 4: press wnd[0]/tbar[0]/btn[11] (Save)"]);
+    expect(await commitCalls(wrap('  await (sap.okcode)("SAVE");'))).toEqual(["line 4: okcode SAVE (Save)"]);
+    expect(await commitCalls(wrap("  await (true ? sap.key : sap.key)(11);"))).toHaveLength(2);
+    expect(await commitCalls(wrap("  const s = sap;\n  const k = s.key;"))).toEqual(["line 5: s.key (a method taken as a value: call it directly, with the value itself)"]);
+  });
+
+  test("read-only code with data named key, button or press is no write", async () => {
+    const read = await unmarkedRun();
+    const noWrite = { ...read, steps: read.steps.filter((s) => s.risk !== "commit") };
+    const fiori = wrap(`  await ${callOf({ do: "open", app: "#SalesOrder-manage", key: { SalesOrder: "1" } })}`);
+    expect(fiori).toContain('{"key":{"SalesOrder":"1"}}');
+    expect((await checkCode(fiori, noWrite)).problems).toEqual([]);
+    const vars = 'const vars = { order: "1" };\n';
+    for (const body of [
+      '  await sap.open("SalesOrder-display", { key: vars.order });',
+      '  const r = { key: "A" };\n  const k = r.key;\n  expect(r.key === "A").toBe(true);',
+      "  const out = { key: (await sap.status()).text };\n  expect(out.key).toBe(\"x\");",
+      '  const rows = ["A"].map((key) => ({ key, text: key }));',
+      "  const row = { button: 1, press: 2 };\n  console.log(row.button, row.press);\n  if (row.button) {}",
+      "  const { key } = { key: 1 };",
+    ])
+      expect(await commitCalls(`${vars}${wrap(body)}`)).toEqual([]);
+    expect((await checkCode(wrap('  const r = { key: "A" };\n  expect(r.key === "A").toBe(true);'), noWrite)).ok).toBe(true);
+  });
+
+  test("a press of a control the recording wrote with counts as a write (Yes on SAP's save question)", async () => {
     const code = ['  await sap.key("Enter");', '  await sap.press("wnd[1]/usr/btnSPOP-OPTION1");', '  await sap.press("btnSPOP-OPTION2");'].join("\n");
-    expect(commitCalls(code)).toEqual([]);
-    expect(commitCalls(code, ["wnd[1]/usr/btnSPOP-OPTION1"])).toEqual(['line 2: wnd[1]/usr/btnSPOP-OPTION1 (a control the recording wrote with)']);
-    expect(commitCalls('  await sap.press("SPOP-OPTION1");', ["wnd[1]/usr/btnSPOP-OPTION1"])).toHaveLength(1);
+    expect(await commitCalls(code)).toEqual([]);
+    expect(await commitCalls(code, ["wnd[1]/usr/btnSPOP-OPTION1"])).toEqual(['line 2: wnd[1]/usr/btnSPOP-OPTION1 (a control the recording wrote with)']);
+    expect(await commitCalls('  await sap.press("SPOP-OPTION1");', ["wnd[1]/usr/btnSPOP-OPTION1"])).toHaveLength(1);
   });
 
   test("a write the recording does not have is refused; one it has is not", async () => {

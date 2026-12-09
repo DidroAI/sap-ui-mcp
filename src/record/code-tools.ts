@@ -53,6 +53,7 @@ import { selectedHistory, type History } from "./history.js";
 import { type SapTest, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import type { Serial } from "./tools.js";
+import type { CallFact } from "./code-checks.js";
 import { MAX_CODE, workflowStaticFacts, workflowStaticProblems, workflowTypeProblems } from "./workflow-types.js";
 
 export const CODE_SUFFIX = ".sap.ts";
@@ -65,39 +66,37 @@ export const codeToolsOn = (env: Record<string, string | undefined> = process.en
 
 // ---- checks (the static ones: code-checks.ts) ------------------------------------
 
-const lineOf = (src: string, at: number) => src.slice(0, at).split("\n").length;
-
 /**
- * Calls in the code that may write to SAP, as read from its text: what commit parity compares with the recording.
+ * Calls in the code that may write to SAP, as TypeScript's parse of it finds them (code-checks.ts): what commit
+ * parity compares with the recording. A comment or a string is not a call; an argument not known before the run
+ * (`sap.key(k)` with `k` not a `const` of a literal) may be a write, so it counts as one.
  * `written`: ids of the controls the recording's writes acted on. A press of one of them is a write too, whatever
  * its name says: "Yes" on SAP's save question is `btnSPOP-OPTION1` (live 2026-11-21, it was counted as no write).
  */
-export function commitCalls(src: string, written: readonly string[] = []): string[] {
+export async function commitCalls(src: string, written: readonly string[] = []): Promise<string[]> {
+  const facts = await workflowStaticFacts(src);
+  if (!facts.calls) return [`the code (${src.length} characters) was not read for calls that may write`];
   const out: string[] = [];
   const ids = new Set(written.map(bareId).filter(Boolean));
-  if (ids.size)
-    for (const m of src.matchAll(/["'`]([^"'`\n]+)["'`]/g)) {
-      const id = bareId(m[1] ?? "");
-      if (ids.has(id) && !/\.(?:okcode|key)\s*\(\s*$/.test(src.slice(Math.max(0, (m.index ?? 0) - 12), m.index))) out.push(`line ${lineOf(src, m.index ?? 0)}: ${m[1]} (a control the recording wrote with)`);
+  const unknown = (c: CallFact) =>
+    c.lost ? `line ${c.line}: ${c.shown} (a method taken as a value: call it directly, with the value itself)` : `line ${c.line}: .${c.kind}(${c.shown}) (not known before the run: write the value itself)`;
+  for (const c of facts.calls) {
+    if (c.kind === "save") {
+      out.push(`line ${c.line}: sap.save()`);
+      continue;
     }
-  const arg = `\\s*(["'\`])((?:\\\\.|(?!\\1).)*)\\1\\s*`;
-  for (const m of src.matchAll(/\.save\s*\(/g)) out.push(`line ${lineOf(src, m.index ?? 0)}: sap.save()`);
-  for (const m of src.matchAll(new RegExp(`\\.key\\((?:${arg}|\\s*(\\d+)\\s*)\\)`, "g"))) {
-    const k = m[3] !== undefined ? Number(m[3]) : m[2];
-    if (vkeyNumber(k) === 11) out.push(`line ${lineOf(src, m.index ?? 0)}: key ${String(k)} (Save)`);
-  }
-  for (const m of src.matchAll(/["']?key["']?\s*:\s*(?:(\d+)|["'`]([^"'`]*)["'`])/g)) {
-    const k = m[1] !== undefined ? Number(m[1]) : m[2];
-    if (vkeyNumber(k) === 11) out.push(`line ${lineOf(src, m.index ?? 0)}: key ${String(k)} (Save)`);
-  }
-  for (const m of src.matchAll(new RegExp(`\\.button\\(${arg}\\)`, "g"))) {
-    const word = commitWord(m[2]);
-    if (word) out.push(`line ${lineOf(src, m.index ?? 0)}: the button "${m[2]}" (${word})`);
-  }
-  for (const m of src.matchAll(new RegExp(`\\.press\\(${arg}[,)]`, "g"))) if (/btn\[11\]$/.test(m[2] ?? "")) out.push(`line ${lineOf(src, m.index ?? 0)}: press ${m[2]} (Save)`);
-  for (const m of src.matchAll(new RegExp(`\\.okcode\\(${arg}\\)`, "g"))) {
-    const v = (m[2] ?? "").trim();
-    if (/^\/11$/.test(v) || /^[=/]?(SICH|SAVE|BU|POST)$/i.test(v)) out.push(`line ${lineOf(src, m.index ?? 0)}: okcode ${v} (Save)`);
+    if (!c.values) {
+      out.push(unknown(c));
+      continue;
+    }
+    for (const v of c.values) {
+      const t = String(v);
+      if (c.kind === "text" && ids.has(bareId(t))) out.push(`line ${c.line}: ${t} (a control the recording wrote with)`);
+      else if (c.kind === "key" && vkeyNumber(v) === 11) out.push(`line ${c.line}: key ${t} (Save)`);
+      else if (c.kind === "button" && typeof v === "string" && commitWord(v)) out.push(`line ${c.line}: the button "${v}" (${commitWord(v) as string})`);
+      else if (c.kind === "press" && /btn\[11\]$/.test(t)) out.push(`line ${c.line}: press ${t} (Save)`);
+      else if (c.kind === "okcode" && (/^\/11$/.test(t.trim()) || /^[=/]?(SICH|SAVE|BU|POST)$/i.test(t.trim()))) out.push(`line ${c.line}: okcode ${t.trim()} (Save)`);
+    }
   }
   return out;
 }
@@ -142,7 +141,7 @@ export async function checkCode(src: string, recording: SapTest | undefined): Pr
   if (syntax.problem) problems = [`syntax: ${syntax.problem}`, ...problems.filter((p) => !p.startsWith("syntax: "))];
   checked.unshift(syntax.by ? `syntax (${syntax.by})` : "syntax (TypeScript)");
   const written = (recording?.steps ?? []).filter((s) => s.risk === "commit").map((s) => String(s.action?.id ?? "")).filter(Boolean);
-  const writes = [...new Set(commitCalls(src, written))];
+  const writes = [...new Set(await commitCalls(src, written))];
   const recorded = recording?.steps.some((s) => s.risk === "commit");
   if (writes.length && !recorded)
     problems.push(
@@ -321,7 +320,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
       return await recorder.load(name);
     } catch (e) {
       const path = recorder.pathOf(name);
-      const writes = [...new Set(commitCalls(src))];
+      const writes = [...new Set(await commitCalls(src))];
       if (!writes.length || !(await lstat(path).catch(() => undefined))) return undefined;
       const why = (e as Error).message;
       throw new Error(`${writes.join("; ")}: may write to SAP, and the recording of this name could not be read to compare with: ${why.includes(path) ? why : `${path}: ${why}`}`);
