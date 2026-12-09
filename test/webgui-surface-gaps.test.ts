@@ -91,6 +91,22 @@ describe.skipIf(!exe)("Web GUI surface gaps, in a browser", () => {
     expect(await page.evaluate(() => (window as unknown as { greyClicked?: number }).greyClicked)).toBeUndefined();
   });
 
+  test("combo with a start two entries share is refused by chooseEntry itself: no entry clicked", async () => {
+    // The list is drawn only when the arrow next to the field is clicked: its entries are not read before, so
+    // chooseEntry itself judges the entry. It took the first "Order type ..." entry before.
+    const list = `<div id="LBT" ct="LIB_PS" class="lsListbox"><div ct="LIB_I" data-itemkey="A" onclick="window.picked=1">Order type A</div><div ct="LIB_I" data-itemkey="B" onclick="window.picked=2">Order type B</div></div>`;
+    await page.setContent(
+      page0(`<table class="lsField lsField--list"><tr><td><input id="CBT" ct="CB" readonly title="Order type" value=""
+  lsdata="{2:'LBT',20:${sid("wnd[0]/usr/cmbZ-TYPE", "GuiComboBox")}}"></td><td><div id="CBT-btn" style="width:16px;height:16px" onclick="document.getElementById('HOLD').innerHTML=window.LIST">v</div></td></tr></table>
+<div id="HOLD"></div>`),
+    );
+    await page.evaluate((l) => ((window as unknown as { LIST: string }).LIST = l), list);
+    const said = await webguiActInFrame(page.mainFrame(), { do: "combo", id: "cmbZ-TYPE", key: "order" }).catch((e: Error) => e.message);
+    expect(said).toContain('"order" is ambiguous in wnd[0]/usr/cmbZ-TYPE');
+    expect(await page.evaluate(() => (window as unknown as { picked?: number }).picked)).toBeUndefined();
+    expect(await page.locator("#CBT").inputValue()).toBe("");
+  });
+
   test("the start transaction is read from Web GUI's script, without serialising the whole page; elsewhere it is still found", async () => {
     const spy = () => {
       const w = window as unknown as { serialised: number };

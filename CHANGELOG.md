@@ -668,8 +668,9 @@ change the tools or the view format.
   clicked a second time. `/h` notes that Web GUI may not stop in the
   debugger.
 - Web Dynpro: `lsdata` cut short or malformed in an array no longer hangs
-  the read of the page. A menu that opens while the app is still working
-  closes again, and its entry is not pressed nor said as pressed. A
+  the read of the page. A menu or a dropdown list that opens while the
+  app is still working closes again, and its entry is not clicked nor
+  said as pressed or chosen. A
   stream the page keeps open (server-sent events) no longer holds every
   action for 60 s.
 - Web GUI: a list over the screen gets its Escape from its own field, never

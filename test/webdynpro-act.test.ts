@@ -232,6 +232,23 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       }
     });
 
+    test("a dropdown list that opens while Web Dynpro is still working: its entry is not clicked, and the answer does not say it was chosen", async () => {
+      wdaWait.idleMs = 1500;
+      try {
+        // The busy indicator stays on show after the dropdown's click.
+        await page.evaluate(() =>
+          document.getElementById("WD1E")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
+        );
+        await expect(act({ do: "combo", id: "ddlb_priority", key: "High" })).rejects.toThrow(
+          'The list of dropdown ddlb_priority was opened, but then: Web Dynpro is still working after 2 s, so "High" was not chosen. Look again in a moment, then choose it again.',
+        );
+        expect((await events()).map((e) => e.dom)).toEqual(["WD1E"]);
+        expect(await page.locator("#WD1E").inputValue()).toBe("Normal");
+      } finally {
+        wdaWait.idleMs = IDLE_TIMEOUT_MS;
+      }
+    });
+
     test("a stream the page keeps open (server-sent events) does not keep an action waiting for its round trip", async () => {
       // Requests are counted from the first action on: the stream opens after it.
       watchWda(page);
