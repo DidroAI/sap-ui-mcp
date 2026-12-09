@@ -1511,14 +1511,19 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
   // Paused (Cancel on Chrome's debugging bar): the extension does not attach again until the user shares
   // again; the tab stays held back meanwhile.
   const paused = async () => (await getConfig()).paused;
+  // A service worker of the origin never sees what the user sends from here: set on every new attachment.
+  const bypass = async () => {
+    await chrome.debugger.sendCommand({ tabId }, "Network.enable").catch(() => {});
+    await chrome.debugger.sendCommand({ tabId }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
+  };
+  const attach = async () => {
+    if (await chrome.debugger.attach({ tabId }, "1.3").then(() => true, () => false)) await bypass();
+  };
   try {
     if (!attachedOwn) {
       if (attached.has(tabId)) await detachTab(tabId);
-      if (!(await paused())) await chrome.debugger.attach({ tabId }, "1.3").catch(() => {});
-    }
-    // A service worker of the origin never sees what the user sends from here.
-    await chrome.debugger.sendCommand({ tabId }, "Network.enable").catch(() => {});
-    await chrome.debugger.sendCommand({ tabId }, "Network.setBypassServiceWorker", { bypass: true }).catch(() => {});
+      if (!(await paused())) await attach();
+    } else await bypass();
     if (fresh) {
       // The page was shared: a script the server left in it would outlive the detach. A fresh load has none.
       const url = await tabUrl(tabId, await chrome.tabs.get(tabId).catch(() => null));
@@ -1528,8 +1533,9 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
       await sleep(1500);
       if (!(await chrome.tabs.get(tabId).catch(() => null))) return; // closed
       if (logonTabs.has(tabId)) continue; // a logon runs in it
-      if (await paused()) continue;
-      await chrome.debugger.attach({ tabId }, "1.3").catch(() => {}); // after a worker restart, or a detach
+      // After a worker restart, or a detach. Paused: no new attachment, but a session the guard still holds
+      // is probed and released (a tab it is not attached to probes as unreadable).
+      if (!(await paused())) await attach();
       const st = await probe(tabId);
       if (st.unreadable || st.kind === "loading" || PASSWORD_KINDS.includes(st.kind)) continue;
       break;

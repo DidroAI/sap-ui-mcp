@@ -185,33 +185,59 @@ describe("registered systems", () => {
 
 describe("tabs held back while a password field shows", () => {
   /** guardTab with stand-ins: the tab shows SAP's logon page for `rounds` checks, then is closed. */
-  async function guard(paused: { now: boolean }, rounds = 4) {
+  async function guard(paused: { now: boolean }, rounds = 4, o: { failAttaches?: number; kinds?: string[] } = {}) {
     const attaches: number[] = [];
+    // every debugger call in order: "attach", "attach-failed", the CDP method, "detach"
+    const log: string[] = [];
     let checks = 0;
+    let fails = o.failAttaches ?? 0;
+    let session = false;
+    const kinds = [...(o.kinds ?? [])];
     const chrome = {
       tabs: { get: async (id: number) => (checks++ < rounds ? { id, url: "https://sap.example.com/" } : null) },
-      debugger: { attach: async ({ tabId }: { tabId: number }) => void attaches.push(tabId), sendCommand: async () => ({}), detach: async () => {} },
+      debugger: {
+        attach: async ({ tabId }: { tabId: number }) => {
+          if (fails-- > 0 || session) {
+            log.push("attach-failed");
+            throw new Error("Cannot attach");
+          }
+          attaches.push(tabId);
+          log.push("attach");
+          session = true;
+        },
+        sendCommand: async (_t: unknown, m: string) => {
+          log.push(session ? m : `${m}-failed`);
+          if (!session) throw new Error("Not attached");
+          return {};
+        },
+        detach: async () => {
+          log.push("detach");
+          session = false;
+        },
+      },
     };
+    const probe = async () => (session ? { kind: kinds.shift() ?? "logon" } : { kind: "loading", unreadable: true });
     const privateTabs = new Set<number>();
     const guardTab = new Function(
       "chrome",
       "privateTabs",
       "paused",
+      "probe",
       `${consts("PASSWORD_KINDS")}
        const guards = new Set(), logonTabs = new Set(), attached = new Map();
        async function sleep() {}
        async function getConfig() { return { paused: paused.now }; }
-       async function probe() { return { kind: "logon" }; }
        async function scheduleRecompute() {}
        async function detachTab() {}
        async function evalIn() {}
+       const CLEAR_PASSWORDS = "";
        async function tabUrl(_id, t) { return t && t.url; }
        function persistPrivate() {}
        function invalidateTargets() {}
        ${source("guardTab")}
        return guardTab;`,
-    )(chrome, privateTabs, paused) as (tabId: number, o?: Record<string, boolean>) => Promise<void>;
-    return { attaches, privateTabs, run: (o?: Record<string, boolean>) => guardTab(5, o) };
+    )(chrome, privateTabs, paused, probe) as (tabId: number, o?: Record<string, boolean>) => Promise<void>;
+    return { attaches, log, privateTabs, attachedOwn: () => void (session = true), run: (o?: Record<string, boolean>) => guardTab(5, o) };
   }
 
   test("Cancel on Chrome's debugging bar (sharing paused): the extension does not attach again, the tab stays held", async () => {
@@ -225,6 +251,32 @@ describe("tabs held back while a password field shows", () => {
     const fresh = await guard({ now: true });
     await fresh.run();
     expect(fresh.attaches).toEqual([]);
+  });
+
+  test("the first attach fails (Chrome opened the tab): the later attach sets the service-worker bypass", async () => {
+    const g = await guard({ now: false }, 4, { failAttaches: 1 });
+    await g.run();
+    const at = g.log.indexOf("attach");
+    expect(at).toBeGreaterThan(0);
+    expect(g.log.slice(at, at + 3)).toEqual(["attach", "Network.enable", "Network.setBypassServiceWorker"]);
+  });
+
+  test("guarded while paused, then shared again: the attach after Resume sets the service-worker bypass", async () => {
+    let reads = 0;
+    const g = await guard({ get now() { return reads++ < 3; } }, 6); // paused for the first rounds
+    await g.run();
+    expect(g.attaches).toEqual([5]);
+    const at = g.log.indexOf("attach");
+    expect(g.log.slice(at, at + 3)).toEqual(["attach", "Network.enable", "Network.setBypassServiceWorker"]);
+  });
+
+  test("paused, the guard's own session (a refused logon): the tab is released once the field is gone", async () => {
+    const g = await guard({ now: true }, 10, { kinds: ["logon", "app"] });
+    g.attachedOwn();
+    await g.run({ attachedOwn: true });
+    expect(g.attaches).toEqual([]);
+    expect(g.log.filter((x) => x === "detach")).toEqual(["detach"]);
+    expect(g.privateTabs.has(5)).toBe(false);
   });
 
   test("sharing on: the held tab is watched, attached again after a detach", async () => {
@@ -287,7 +339,7 @@ describe("tabs held back while a password field shows", () => {
     )(chrome, log) as (tabId: number) => Promise<void>;
     await replaceForUser(3);
     expect(log).toContainEqual(["update", 9, { url: "https://sap.example.com/sap/bc/gui/sap/its/webgui" }]);
-    // the guard attaches itself (and sets the service-worker bypass) as soon as it can
+    // the guard attaches itself as soon as it can; its attach sets the service-worker bypass (tested above)
     expect(log).toContainEqual(["guard", 9, false]);
     expect(log.at(-1)).toEqual(["remove", 3]);
   });
