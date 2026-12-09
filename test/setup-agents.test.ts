@@ -185,7 +185,8 @@ describe("choosing the agents", () => {
     expect(readdirSync(home)).toEqual([".codex"]);
     const bad = await run(["--agent", "nope"], false);
     expect(bad.code).toBe(2);
-    expect(bad.out.at(-1)).toContain('Unknown agent "nope"');
+    // The error itself goes to stderr (setup-exit-code.test.ts).
+    expect(bad.out).toEqual([]);
   });
 
   test("the picker's keys", () => {

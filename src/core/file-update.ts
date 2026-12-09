@@ -30,6 +30,7 @@ export async function updateFileExclusive(file: string, update: () => Promise<st
     await rename(tmp, file);
     published = true;
   } finally {
-    if (!published) await unlink(tmp);
+    // The lock goes; a failure to remove it never hides why the update failed.
+    if (!published) await unlink(tmp).catch(() => {});
   }
 }

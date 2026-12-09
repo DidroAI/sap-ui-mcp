@@ -264,6 +264,17 @@ export interface Surface {
   close?(): Promise<void>;
 }
 
+/** What a thrown value says: an Error's message, a string as it is, anything else as JSON. Never "undefined". */
+export function messageOf(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  try {
+    return JSON.stringify(e) ?? String(e);
+  } catch {
+    return String(e);
+  }
+}
+
 /** An action that could not run: the message is meant for the model. */
 export class ActionError extends Error {
   override name = "ActionError";

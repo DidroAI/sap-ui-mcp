@@ -568,10 +568,8 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   // A table control goes back to where the screen had it: a read changes nothing on the screen (MM03 "Select
   // View(s)": a read left it scrolled, live 2026-11-23). Its rows keep their numbers either way.
   let at = read.first;
-  if (table && prior?.kind === "table" && prior.first !== read.first) {
-    await source.scrollTo(prior.first);
-    at = prior.first;
-  }
+  // A scroll SAP refused (false) left it where the read did: the answer says so, and which row a cell id counts from.
+  if (table && prior?.kind === "table" && prior.first !== read.first && (await source.scrollTo(prior.first)) !== false) at = prior.first;
   // The head says where the table is now.
   if (table) page = { ...page, head: page.head.replace(/; row 0 here is row \d+ of the table\)$/, ")").replace(/(\(visible [^()]*?)(?:, first \d+)?\)/, (_m, v: string) => `${v}${at ? `, first ${at}` : ""})`) };
   // Nothing scrolled: what is not on show was not read, and is not said to be blank, missing or scrolled to.

@@ -156,6 +156,8 @@ function writeAtomic(file: string, text: string): void {
 export interface SetupResult {
   lines: string[];
   changed: number;
+  /** Agents whose server could not be set up, and the extension helper when it could not be installed. */
+  failed: number;
 }
 
 type RunClaude = (args: string[]) => { status: number | null; stdout?: string; stderr?: string };
@@ -585,7 +587,8 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
   lines.push(...attentionLines(rows, folders, helper, { show, s }));
   lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
-  return { lines, changed };
+  const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0);
+  return { lines, changed, failed };
 }
 
 interface Render {
@@ -809,6 +812,8 @@ export function parseSetupArgs(args: string[]): SetupArgs | { error: string } {
 
 export interface SetupCommandIo {
   out: (line: string) => void;
+  /** Usage errors. Default: stderr. */
+  err?: ((line: string) => void) | undefined;
   /** Stdin and stdout are a terminal: the picker may be shown. */
   tty: boolean;
   /** Colour the output (a terminal, NO_COLOR not set). Default: no colour. */
@@ -832,9 +837,10 @@ export function pickChoices(detected: string[]): Choice[] {
 
 /** `setup` from the command line: finds the agents, lets the user pick in a terminal, then sets each one up. */
 export async function setupCommand(args: string[], io: SetupCommandIo): Promise<number> {
+  const err = io.err ?? ((l: string) => console.error(l));
   const p = parseSetupArgs(args);
   if ("error" in p) {
-    io.out(p.error);
+    err(p.error);
     return 2;
   }
   const env = io.env ?? process.env;
@@ -847,7 +853,7 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
   const names = (ids: string[]) => ids.map((id) => AGENTS.find((a) => a.id === id)?.name ?? id).join(", ");
   const sel = selectAgents(p.named, detected, io.tty && !p.yes);
   if ("error" in sel) {
-    io.out(sel.error);
+    err(sel.error);
     return 2;
   }
   let ids: string[];
@@ -875,5 +881,6 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
   const routes = p.dryRun || !io.route ? undefined : await io.route(p.extension).catch(() => undefined);
   const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids, routes }, env, platform, home);
   for (const l of r.lines) io.out(l);
-  return 0;
+  // A script or CI sees that an agent it asked for was not set up (the lines above say which, and what to do).
+  return r.failed ? 1 : 0;
 }
