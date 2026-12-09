@@ -26,15 +26,21 @@ export interface PlaywrightOptions {
   flavor?: "playwright" | "playwright-sap";
 }
 
-const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
-
-/** A TypeScript template literal that reads the test's variables: `Order ${vars.order} saved`. */
-export function tsString(text: string): string {
-  VAR.lastIndex = 0;
-  if (!VAR.test(text)) return q(text);
-  VAR.lastIndex = 0;
-  const body = text.replace(/[`\\]/g, "\\$&").replace(/\$\{(?![A-Za-z_][A-Za-z0-9_]*\})/g, "\\${").replace(VAR, "${vars.$1}");
-  return `\`${templateSafe(body)}\``;
+/**
+ * A TypeScript string that reads the test's variables: `Order ${vars.order} saved`. Only the names in `known`
+ * (the test's variables and the values captured so far) are read; any other `${...}` stays text.
+ */
+export function tsString(text: string, known: ReadonlySet<string>): string {
+  let used = false;
+  const body = text
+    .replace(/[`\\]/g, "\\$&")
+    .replace(/\$\{/g, "\\${")
+    .replace(/\\\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, name: string) => {
+      if (!known.has(name)) return m;
+      used = true;
+      return `\${vars.${name}}`;
+    });
+  return used ? `\`${templateSafe(body)}\`` : q(text);
 }
 
 /** SAP virtual keys as browser keys, as the Web GUI driver sends them. */
@@ -167,20 +173,20 @@ async function logon(page: Page) {
 
 const fixme = (s: Step, why: string) => [oneLine(`// FIXME not exported: ${human(doing(s))} — ${why}`), `test.fixme(true, ${q(`step not exported: ${why}`)});`];
 
-function webguiAction(s: Step): string[] {
+function webguiAction(s: Step, known: ReadonlySet<string>): string[] {
   const a = s.action;
   if (!a) return [];
-  if (a.do === "okcode") return [`await okcode(page, ${tsString(String(a.value ?? ""))});`];
+  if (a.do === "okcode") return [`await okcode(page, ${tsString(String(a.value ?? ""), known)});`];
   if (a.do === "key") {
     const k = browserKey(a.key);
     return k ? [`await page.keyboard.press(${q(k)});`, "await settle(page);"] : fixme(s, `no browser key for SAP key ${String(a.key)}`);
   }
   const id = s.target?.id ?? (typeof a.id === "string" ? a.id : "");
   if (!id.startsWith("wnd[")) return fixme(s, `recorded with the short id "${id}" and no full id`);
-  const loc = `sid(page, ${tsString(id)})`;
+  const loc = `sid(page, ${tsString(id, known)})`;
   switch (a.do) {
     case "set":
-      return [`await type(page, ${loc}, ${tsString(String(a.value ?? ""))});`];
+      return [`await type(page, ${loc}, ${tsString(String(a.value ?? ""), known)});`];
     case "press":
     case "select":
       if (/\/mbar\/menu\[/.test(id)) return fixme(s, "menu entries are opened through the Menu button");
@@ -200,13 +206,13 @@ function webguiAction(s: Step): string[] {
   }
 }
 
-function fioriAction(s: Step): string[] {
+function fioriAction(s: Step, known: ReadonlySet<string>): string[] {
   const a = s.action;
   if (!a) return [];
-  const loc = `ui5(page, ${tsString(String(a.id ?? ""))})`;
+  const loc = `ui5(page, ${tsString(String(a.id ?? ""), known)})`;
   switch (a.do) {
     case "set":
-      return [`await ${loc}.locator("input, textarea").first().fill(${tsString(String(a.value ?? ""))});`, "await settle(page);"];
+      return [`await ${loc}.locator("input, textarea").first().fill(${tsString(String(a.value ?? ""), known)});`, "await settle(page);"];
     case "press":
     case "click":
     case "select":
@@ -218,31 +224,31 @@ function fioriAction(s: Step): string[] {
   }
 }
 
-function subject(c: Check | Capture, fiori: boolean): { read: string; locator?: string } | undefined {
+function subject(c: Check | Capture, fiori: boolean, known: ReadonlySet<string>): { read: string; locator?: string } | undefined {
   const what = "check" in c ? c.check : c.from;
   if (what === "title") return { read: "await page.title()" };
   if (fiori) return what === "text" ? { read: `await page.locator("body").innerText()` } : undefined;
   if (what === "status") return { read: "(await statusBar(page).innerText()).trim()", locator: "statusBar(page)" };
   if (what === "text") return { read: `await page.locator("body").innerText()` };
   if (what === "field" && c.id?.startsWith("wnd[")) {
-    const loc = `sid(page, ${tsString(c.id)})`;
+    const loc = `sid(page, ${tsString(c.id, known)})`;
     if ("type" in c && (c.type === "checkbox" || c.type === "radio")) return { read: `String((await ${loc}.getAttribute("aria-checked")) === "true")` };
     return { read: `await value(${loc})` };
   }
   return undefined;
 }
 
-function checkLines(c: Check, fiori: boolean): string[] {
-  const s = subject(c, fiori);
+function checkLines(c: Check, fiori: boolean, known: ReadonlySet<string>): string[] {
+  const s = subject(c, fiori, known);
   if (!s) return [oneLine(`// FIXME check not exported: ${c.check} ${c.id ?? ""} ${c.op} ${JSON.stringify(c.value)}`)];
   const what = q(c.check === "field" ? (c.label ?? c.id ?? "field") : c.check);
-  if (c.op === "equals") return [`expect((${s.read}).trim(), ${what}).toBe(${tsString(c.value.trim())});`];
-  if (c.op === "contains") return [`expect(${s.read}, ${what}).toContain(${tsString(c.value)});`];
-  return [`expect(${s.read}, ${what}).toMatch(new RegExp(${tsString(c.value)}));`];
+  if (c.op === "equals") return [`expect((${s.read}).trim(), ${what}).toBe(${tsString(c.value.trim(), known)});`];
+  if (c.op === "contains") return [`expect(${s.read}, ${what}).toContain(${tsString(c.value, known)});`];
+  return [`expect(${s.read}, ${what}).toMatch(new RegExp(${tsString(c.value, known)}));`];
 }
 
-function captureLines(c: Capture, fiori: boolean): string[] {
-  const s = subject(c, fiori);
+function captureLines(c: Capture, fiori: boolean, known: ReadonlySet<string>): string[] {
+  const s = subject(c, fiori, known);
   if (!s) return [`// FIXME capture of \${${c.var}} not exported`];
   if (!c.pattern) return [`vars.${c.var} = (${s.read}).trim();`, `expect(vars.${c.var}, "captured ${c.var}").not.toBe("");`];
   return ["{", `  const m = new RegExp(${q(c.pattern)}).exec(${s.read});`, `  expect(m, "captured ${c.var}").not.toBeNull();`, `  vars.${c.var} = m![1] ?? m![0];`, "}"];
@@ -250,6 +256,7 @@ function captureLines(c: Capture, fiori: boolean): string[] {
 
 export function exportPlaywright(test: SapTest, options: PlaywrightOptions = {}): string {
   if (test.recorded.surface === "webdynpro") throw new Error("a Web Dynpro recording cannot be exported for Playwright yet: export it as sap-ts, which runs on the same guard");
+  if (test.recorded.method === "diag") throw new Error("a recording made through the DIAG method names controls by SAP field name, not by scripting id: it cannot become a Playwright test. Export it as sap-ts");
   refuseUnmapped(test);
   const fiori = test.recorded.surface === "fiori";
   const psap = options.flavor === "playwright-sap";
@@ -279,13 +286,16 @@ async function value(field: Locator): Promise<string> {
   const t = test.start.transaction;
   if (!fiori && !(first?.do === "okcode" && /^\/n\S/i.test(String(first.value ?? ""))) && t && !["SESSION_MANAGER", "SMEN", "S000"].includes(t.toUpperCase()))
     out.push("", `  // A clean start: the recording began in ${oneLine(t)}.`, `  await okcode(page, ${q(`/n${t}`)});`);
+  // The names a text may read: the variables, then each value once a step has captured it.
+  const known = new Set(Object.keys(test.variables));
   test.steps.forEach((s, i) => {
-    const lines = [
-      ...(fiori ? fioriAction(s) : webguiAction(s)),
-      ...(s.action && !fiori ? ["await noError(page);"] : []),
-      ...(s.capture ?? []).flatMap((c) => captureLines(c, fiori)),
-      ...(s.expect ?? []).flatMap((c) => checkLines(c, fiori)),
-    ];
+    const lines = [...(fiori ? fioriAction(s, known) : webguiAction(s, known)), ...(s.action && !fiori ? ["await noError(page);"] : [])];
+    // Captures first, as a replay does: a check on the same step may use what was captured.
+    for (const c of s.capture ?? []) {
+      lines.push(...captureLines(c, fiori, known));
+      if (subject(c, fiori, known)) known.add(c.var);
+    }
+    lines.push(...(s.expect ?? []).flatMap((c) => checkLines(c, fiori, known)));
     out.push("", `  await test.step(${q(`${i + 1}. ${human(doing(s))}`)}, async () => {`, ...(s.note ? [`    // ${oneLine(s.note)}`] : []), ...lines.map((l) => `    ${l}`), "  });");
   });
   out.push("});", "");

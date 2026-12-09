@@ -15,7 +15,7 @@ const said = (r: CallToolResult): string =>
     .join("\n")
     .trim();
 
-const SURFACE_NAME: Record<string, string> = { fiori: "Fiori", sapgui: "SAP GUI for Windows" };
+const SURFACE_NAME: Record<string, string> = { fiori: "Fiori", sapgui: "SAP GUI for Windows", webdynpro: "Web Dynpro" };
 
 /** Answers the side panel's Start and Stop. Errors say what to do instead. */
 export function panelRecorder(registry: Pick<Registry, "target">, recorder: Recorder, controls: RecordControls): (req: PanelRecordRequest) => Promise<PanelRecordResult> {

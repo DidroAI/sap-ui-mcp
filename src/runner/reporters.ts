@@ -10,7 +10,7 @@
  */
 import { renderTraceHtml } from "../trace/html.js";
 import { atomicWrite } from "../record/files.js";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { parseTest } from "../record/format.js";
 import { xml } from "../record/replay.js";
@@ -145,7 +145,7 @@ export function htmlReport(run: RunResult, at: string, links: Map<string, string
   });
   const s = run.stats;
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SAP test report</title>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SAP test report</title>
 <style>
 :root{--bg:#fff;--fg:#1d1d1f;--mute:#6e6e73;--line:#e5e5ea;--pass:#1a7f37;--fail:#cf222e;--flaky:#9a6700;--code:#f6f8fa}
 @media (prefers-color-scheme: dark){:root{--bg:#161618;--fg:#f2f2f7;--mute:#a1a1a6;--line:#2c2c2e;--pass:#3fb950;--fail:#f85149;--flaky:#d29922;--code:#1f1f23}}
@@ -167,9 +167,10 @@ ${rows.join("\n")}
 
 const DEFAULT_FILE: Record<Exclude<ReporterName, "list">, string> = { junit: "junit.xml", json: "results.json", html: "index.html" };
 
+/** A link at `path` is replaced, never written through (record/files.ts). */
 async function write(path: string, text: string): Promise<string> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
+  await atomicWrite(path, text);
   return path;
 }
 

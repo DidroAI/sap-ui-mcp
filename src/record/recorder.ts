@@ -462,7 +462,7 @@ export class Recorder {
   async watch(driver: Driver, info: SessionInfo, name: string, options: { busy: () => boolean; description?: string | undefined; replace?: boolean }): Promise<string> {
     const refused = this.refusePerson?.(info);
     if (refused) throw new Error(refused);
-    if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI only for now: this session is ${info.surface === "sapgui" ? "SAP GUI for Windows" : info.surface === "fiori" ? "Fiori" : info.surface}. Not yet supported there.`);
+    if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI only for now: this session is ${info.surface === "sapgui" ? "SAP GUI for Windows" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
     await this.start(driver, info, name, options.description, options.replace === true, { actor: "person" });
     const path = this.path;
     const test = this.test;

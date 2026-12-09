@@ -838,7 +838,7 @@ describe("exports", () => {
     expect(v).toContain('Landed 4, "SAPMZA01", "200"');
     expect(v).toContain('Expect 8, "Customer", session.findById("wnd[0]/usr/subHEAD:SAPMZA03:0301/ctxtZORD-KUNNR").Text, "equals", v_customer');
     expect(v.split("\r\n").length).toBeGreaterThan(50);
-    expect(vbsString('say "hi" to ${a}!')).toBe('"say ""hi"" to " & v_a & "!"');
+    expect(vbsString('say "hi" to ${a}!', new Set(["a"]))).toBe('"say ""hi"" to " & v_a & "!"');
     expect([vkeyNumber("Enter"), vkeyNumber("Shift+F3"), vkeyNumber("Control+s"), vkeyNumber("Tab")]).toEqual([0, 15, 11, undefined]);
     expect(() => exportTest({ ...t, recorded: { ...t.recorded, surface: "fiori" } }, "vbs")).toThrow("Fiori");
   });
@@ -857,8 +857,8 @@ describe("exports", () => {
     const s = exportTest(t, "playwright-sap").text;
     expect(s).toContain('from "playwright-sap";');
     expect(s).toContain("page.locateSID(id)");
-    expect(tsString("a `b` ${x} $ {y}")).toBe("`a \\`b\\` ${vars.x} $ {y}`");
-    expect(tsString("plain")).toBe('"plain"');
+    expect(tsString("a `b` ${x} $ {y}", new Set(["x"]))).toBe("`a \\`b\\` ${vars.x} $ {y}`");
+    expect(tsString("plain", new Set())).toBe('"plain"');
   });
 
   test("Playwright: what has no id of its own in the page is a fixme, not a wrong click", () => {
@@ -1125,6 +1125,13 @@ describe("command line", () => {
     expect(await replayCommand([path, "--var", "customer=3300", "--junit", join(dir, "r.xml")], [sap], policy, (s) => out.push(s))).toBe(0);
     expect(out.join("\n")).toContain("PASS  Create and display");
     expect(await readFile(join(dir, "r.xml"), "utf8")).toContain('failures="0"');
+    // A link at the report's path is replaced, never written through.
+    await writeFile(join(dir, "victim.txt"), "keep");
+    await rm(join(dir, "r.xml"));
+    await symlink(join(dir, "victim.txt"), join(dir, "r.xml"));
+    expect(await replayCommand([path, "--var", "customer=3300", "--junit", join(dir, "r.xml")], [sap], policy, () => {})).toBe(0);
+    expect(await readFile(join(dir, "victim.txt"), "utf8")).toBe("keep");
+    expect((await lstat(join(dir, "r.xml"))).isFile()).toBe(true);
     t.steps[7]!.expect![0]!.value = "nope";
     await writeFile(path, JSON.stringify(t));
     expect(await replayCommand([path, "--json"], [sap], policy, (s) => out.push(s))).toBe(1);

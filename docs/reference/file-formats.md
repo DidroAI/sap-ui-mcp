@@ -425,7 +425,9 @@ saved workflow), the export fails and keeps it: `--force` or
 `"replace": true` writes over it.
 Usage: [Recording and replay](../guides/record-replay.md#export-targets).
 The VBS and Playwright files are programs that run outside the guard and
-outside `SAP_WRITE`; `sap-ts` code goes through the guard.
+outside `SAP_WRITE`; `sap-ts` code goes through the guard. In every target,
+`${name}` reads a variable or a value captured at an earlier step; any other
+`${...}` in recorded text stays text.
 
 Source: [`src/record/export/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/src/record/export).
 
@@ -433,7 +435,7 @@ Source: [`src/record/export/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/s
 | --- | --- | --- | --- |
 | `calm` | `.calm.json` | an SAP Cloud ALM manual test case, as the input of a Cloud ALM MCP server's `calm_create_test_case` tool | nothing runs: actions, checks and captures are words for a tester. Over 30 activities (screens plus Preparation) is refused; titles and texts are cut at Cloud ALM's limits |
 | `vbs` | `.vbs` | SAP GUI scripting (VBScript), for SAP GUI for Windows | a Fiori or `diag` recording is refused. Keys without a virtual key number, steps with a short id only, `click`, `scroll`, `open`, `text` checks and field checks without a full id become `' TODO` lines. It answers no popup the recording does not have |
-| `playwright` | `.spec.ts` | a Playwright test for Web GUI (`@playwright/test`) | `click`, `combo`, `tree`, `grid`, `toolbar`, `scroll`, `open`, menu entries, keys with no browser key and short ids become `test.fixme`. Fiori output takes `set`, `press`, `click`, `select` and named keys only, has no field, status or transaction checks, and has not been run against a launchpad |
+| `playwright` | `.spec.ts` | a Playwright test for Web GUI (`@playwright/test`) | a Web Dynpro or `diag` recording is refused. `click`, `combo`, `tree`, `grid`, `toolbar`, `scroll`, `open`, menu entries, keys with no browser key and short ids become `test.fixme`. Fiori output takes `set`, `press`, `click`, `select` and named keys only, has no field, status or transaction checks, and has not been run against a launchpad |
 | `playwright-sap` | `.psap.spec.ts` | the same with playwright-sap's `locateSID` | as `playwright` |
 | `sap-ts` | `.sap.ts` | a test for this package's runner, written with its scripting API | the checks replay makes after every step (no error, the recorded screen); a lock adds them when the test runs. Popups and screens SAP shows for some data only, beyond a recorded information popup: [tidied code](../guides/record-replay.md#tidy-code-from-a-recording) (`sap_record {"op":"code","tidy":true}`, an answer, not a file) writes them as conditions |
 | `gherkin` | `.feature` | a Given / When / Then step list, for Cucumber-style tools and for reading | no step definitions and no ids. Variables are one row of `Examples` with the recorded values; captures are a line to note a value |
