@@ -785,6 +785,9 @@ describe("--extension: an existing entry of ours is switched to the extension", 
     expect(codexSetEnv(`${head}env = { A = "1" } # {x}\n`, ext)).toEqual({ kind: "set", text: `${head}env = { A = "1", SAP_BROWSER = "extension" } # {x}\n` });
     expect(codexSetEnv(`${head}env = { A = "x}" }\n`, ext)).toEqual({ kind: "set", text: `${head}env = { A = "x}", SAP_BROWSER = "extension" }\n` });
     expect(codexSetEnv(`${head}env = { A = 'y}' } # }\n`, ext)).toEqual({ kind: "set", text: `${head}env = { A = 'y}', SAP_BROWSER = "extension" } # }\n` });
+    // A key in single quotes is the same key: a conflict, never a second SAP_BROWSER.
+    expect(codexSetEnv(`${head}env = { 'SAP_BROWSER' = "cdp" }\n`, ext)).toEqual({ kind: "conflict", key: "SAP_BROWSER", value: "cdp" });
+    expect(codexSetEnv(`${head}\n[mcp_servers.sap-ui-automation.env]\n'SAP_BROWSER' = "cdp"\n`, ext)).toEqual({ kind: "conflict", key: "SAP_BROWSER", value: "cdp" });
     // Still refused: a nested table, text after the closing brace, no closing brace.
     for (const l of ["env = { A = { B = 1 } }", "env = { A = \"1\" } x", "env = { A = \"1\""]) expect([l, codexSetEnv(`${head}${l}\n`, ext).kind]).toEqual([l, "error"]);
   });

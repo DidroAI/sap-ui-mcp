@@ -323,7 +323,7 @@ export function codexSetEnv(text: string, vars: Record<string, string>): EnvEdit
     const stop = end(sub);
     const have = new Map<string, string>();
     for (const l of lines.slice(sub + 1, stop)) {
-      const m = new RegExp(`^\\s*([A-Za-z0-9_-]+|"[^"]*")\\s*=\\s*(.*?)\\s*$`).exec(l);
+      const m = new RegExp(`^\\s*([A-Za-z0-9_-]+|"[^"]*"|'[^']*')\\s*=\\s*(.*?)\\s*$`).exec(l);
       if (!m) continue;
       const v = new RegExp(`^${str}\\s*(?:#.*)?$`).exec(m[2] ?? "");
       const u = v ? unquote(v[1] ?? "") : (m[2] ?? "");
@@ -351,7 +351,7 @@ export function codexSetEnv(text: string, vars: Record<string, string>): EnvEdit
   const inner = m?.[2] ?? "";
   if (!m) return { kind: "error", reason: "has an env setup does not read" };
   const have = new Map<string, string>();
-  for (const p of inner.matchAll(new RegExp(`([A-Za-z0-9_-]+|"[^"]*")\\s*=\\s*(${str.slice(1, -1)}|[^,]+)`, "g"))) {
+  for (const p of inner.matchAll(new RegExp(`([A-Za-z0-9_-]+|"[^"]*"|'[^']*')\\s*=\\s*(${str.slice(1, -1)}|[^,]+)`, "g"))) {
     const v = (p[2] ?? "").trim();
     const u = /^["']/.test(v) ? unquote(v) : v;
     if (u === undefined) return { kind: "error", reason: "has an env setup does not read" };
