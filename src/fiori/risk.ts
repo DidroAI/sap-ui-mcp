@@ -75,7 +75,7 @@ const ID_MESSAGES = /(?:--|::)(showMessages|MessageButton)$/;
  */
 const ID_SHELL = /(?:^|-)(openCatalogBtn|userSettingsBtn|recentActivitiesBtn|frequentActivitiesBtn|aboutBtn|ActionModeBtn|sideMenuExpandCollapseBtn)$|^shellbar:(toggle-search|search|notifications|overflow|product-switch)$/;
 /** "Discard" on the question the Cancel of a draft asks. Fiori elements gives that button no stable id. */
-const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf verwerfen|änderungen verwerfen|descartar|desechar)$/i;
+const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf verwerfen|änderungen verwerfen|descartar|desechar|rejeter)$/i;
 const ID_LEAVES_DRAFT = /::StandardAction::(Cancel|Discard)\b|(?:--|::)(cancel|discard)$/i;
 const HANDLER_COMMIT = /save|create|post|delet|submit|approv|reject|release|activat|commit|send/i;
 
@@ -298,14 +298,23 @@ const bodyOf = (d: NonNullable<ControlFacts["dialog"]>) => (d.title && d.text.st
  * MessageBox.confirm. A value help asks nothing.
  */
 const asks = (f: ControlFacts, ctx: RuleContext) =>
-  !!f.dialog && !f.inValueHelp && (f.dialog.asks === true || asksIn(ctx, `${f.dialog.title} ${f.dialog.text}`) || QUESTION_ICON.test(f.dialog.icon ?? ""));
+  !!f.dialog &&
+  !f.inValueHelp &&
+  (f.dialog.asks === true || (f.dialog.semicolon === true && !languageCovered(ctx.language)) || asksIn(ctx, `${f.dialog.title} ${f.dialog.text}`) || QUESTION_ICON.test(f.dialog.icon ?? ""));
 /** A table or a list as a whole: a press on it lands on one of its rows, which opens that row's object. */
 const TABLE_LIKE = /\.(Table|List|Tree|TreeTable|AnalyticalTable|GridList|SmartTable)$/;
 /**
  * The button of the popover that the Cancel or Discard action of a draft opened (it asks "Discard all
  * changes?" and holds that one button; what opened it decides, in any language), or "Discard" in a popup.
+ * Not a button whose text or press handler says it writes ("Save Draft", "onPost"; the French "Rejeter" is
+ * Discard there), nor one of several buttons of that popover: judged by the rules below.
  */
-const discardsDraft = (f: ControlFacts) => isButton(f) && !!f.dialog && ((/Popover$/.test(f.dialog.type) && ID_LEAVES_DRAFT.test(f.dialog.openedBy ?? "")) || (DISCARD_TEXT.test(f.text.trim()) && !commitText(f.text)));
+const discardsDraft = (f: ControlFacts) =>
+  isButton(f) &&
+  !!f.dialog &&
+  !(f.handlers ?? []).some(handlerWrites) &&
+  ((/Popover$/.test(f.dialog.type) && ID_LEAVES_DRAFT.test(f.dialog.openedBy ?? "") && (f.dialog.buttons?.length ?? 1) <= 1 && (DISCARD_TEXT.test(f.text.trim()) || !commitText(f.text))) ||
+    (DISCARD_TEXT.test(f.text.trim()) && !commitText(f.text)));
 /** Answers to whether to leave a page and lose its unsaved input: they leave it, or stay. */
 const LEAVE_ANSWER =
   /^(leave|leave page|leave this page|leave anyway|stay|stay on page|keep editing|verlassen|seite verlassen|bleiben|auf seite bleiben|weiter bearbeiten|quitter|quitter la page|rester|rester sur la page|salir|salir de la página|abandonar|abandonar página|permanecer|quedarse|discard|discard changes|verwerfen|änderungen verwerfen|rejeter|descartar)$/i;
@@ -453,8 +462,18 @@ export const RULES: Rule[] = [
   // "onReleaseOrder"): a press or a select runs it.
   { name: "row or tile whose press handler writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && (f.handlers ?? []).some(handlerWrites) },
   // Choosing an entry of a SelectDialog confirms the dialog, and its confirm handler runs: in a dialog named for a write
-  // or an act ("Assign Processor", "Release To"), that is the write. A value list ("Select Currency") only picks.
-  { name: "entry of a select dialog that writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && !!f.dialog && /SelectDialog$/.test(kindOf(f.dialog)) && !f.inValueHelp && (!!commitText(`${f.dialog.title} ${f.dialog.text}`) || !!actWord(f.dialog.title)) },
+  // or an act ("Assign Processor", "Release To"), or whose confirm handler is ("onAssignEmployee"), that is the write.
+  // A value list ("Select Currency") only picks.
+  {
+    name: "entry of a select dialog that writes",
+    risk: "commit",
+    when: (f) =>
+      ROW_LIKE.test(f.type) &&
+      !!f.dialog &&
+      /SelectDialog$/.test(kindOf(f.dialog)) &&
+      !f.inValueHelp &&
+      (!!commitText(`${f.dialog.title} ${f.dialog.text}`) || !!actWord(f.dialog.title) || (f.dialog.confirms ?? []).some((h) => handlerWrites(h) || !!actWord(handlerWords(h).join(" ")))),
+  },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
   { name: "field", risk: "navigate", when: (f) => isField(f) },
   { name: "button that only opens its menu", risk: "navigate", when: (f) => f.menuOnly === true },
@@ -838,9 +857,9 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
       }
     }
     if (k.name === "enter" || k.name === "space") {
-      // Enter and Space press the focused button; Enter also presses the default button of an open dialog.
+      // Enter and Space press the focused button or list entry (a SelectDialog's entry confirms it); Enter also presses the default button of an open dialog.
       for (const f of k.name === "enter" ? [...focused, ctx.dialogDefault, ...(ctx.alsoDefaults ?? [])] : focused) {
-        if (!f || !(isButton(f) || isPressable(f) || ID_LOGOFF.test(f.id))) continue;
+        if (!f || !(isButton(f) || isPressable(f) || ROW_LIKE.test(f.type) || ID_LOGOFF.test(f.id))) continue;
         const a = pressOf(f, ctx);
         if (a.risk === "commit") return { risk: "commit", reason: `${k.press} would press ${a.reason}`, ...(a.closes ? { closes: true } : {}) };
       }
