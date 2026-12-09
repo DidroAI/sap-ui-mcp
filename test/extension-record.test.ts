@@ -95,7 +95,9 @@ describe("the extension asks, the server answers", () => {
     expect(fn("tryPort")).toContain("requests = Array.isArray(m.requests)");
     expect(fn("tryPort")).toContain("finish({ ok: true, chan: c, requests });");
     expect(fn("adopt")).toContain("serverRequests = r.requests || [];");
-    expect(fn("teardown")).toContain("serverRequests = [];");
+    expect(fn("dropConnection")).toContain("serverRequests = [];");
+    expect(fn("teardown")).toContain("await dropConnection();");
+    expect(fn("reconnect")).toContain("await dropConnection();");
     expect(fn("panelState")).toContain('serverRecords: !!ws && serverRequests.includes("record"),');
   });
 
@@ -503,8 +505,8 @@ describe("the side panel", () => {
     expect(bg).toContain('if (m.type === "recording") return setRecording(recordingOf(m));');
     expect(bg).toMatch(/setBadgeText\(\{ text: on \? "REC" : "" \}\)/);
     // The server gone, its recording is gone: no badge left behind.
-    const teardown = bg.slice(bg.indexOf("async function teardown("), bg.indexOf("\n}\n", bg.indexOf("async function teardown(")));
-    expect(teardown).toContain("setRecording(null);");
+    const drop = bg.slice(bg.indexOf("async function dropConnection("), bg.indexOf("\n}\n", bg.indexOf("async function dropConnection(")));
+    expect(drop).toContain("setRecording(null);");
     expect(JSON.parse(readFileSync(resolve(ext, "manifest.json"), "utf8")).version).toBe("0.4.7");
   });
 });
