@@ -271,7 +271,12 @@ async function pressMenu(frame: Frame, t: WdaTarget, entry: string): Promise<str
     throw new ActionError(`No entry ${quote(entry)} in the menu of ${t.id}. Entries: ${(m.names ?? []).join(" | ") || "(none)"}.`);
   }
   const text = m.text;
-  return afterFirst(`The menu of ${t.id} was opened`, async () => `press ${quote(t.c.label)} > ${quote(text)}; ${opened === "idle" ? await click(frame) : opened}`);
+  // Still working after the menu opened: the entry is not clicked into a step that has not ended, and not said as pressed.
+  if (opened !== "idle") {
+    await frame.page().keyboard.press("Escape");
+    throw new ActionError(`The menu of ${t.id} was opened, but then: ${opened.replace(/: look again in a moment$/, "")}, so ${quote(text)} was not pressed. Look again in a moment, then press it again.`);
+  }
+  return afterFirst(`The menu of ${t.id} was opened`, async () => `press ${quote(t.c.label)} > ${quote(text)}; ${await click(frame)}`);
 }
 
 /**

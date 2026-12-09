@@ -132,9 +132,12 @@ export function extractWda(limits: WdaLimits): WdaPage {
             i++;
             return a;
           }
+          // Cut short or malformed ("[1", "[1}"): a value that reads nothing would loop for ever.
+          if (i >= src.length) throw new Error("lsdata");
           a.push(value());
           ws();
           if (src[i] === ",") i++;
+          else if (src[i] !== "]") throw new Error("lsdata");
         }
       }
       if (c === "'" || c === '"') {
