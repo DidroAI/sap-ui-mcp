@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { AGENT_IDS, AGENTS, type Ctx, detectAgents, selectAgents } from "../src/cli/agents.js";
 import { addToGoose, addToJson, jsonEntry, setJsonEnv } from "../src/cli/mcp-config.js";
 import { type Choice, pickKey, renderPick } from "../src/cli/prompt.js";
@@ -434,7 +434,8 @@ describe("the MCP writers", () => {
 
 describe("the skills: one copy, links elsewhere", () => {
   test("a folder not made yet right under the root keeps its whole name", () => {
-    const top = join("/", `sap-ui-none-${process.pid}`);
+    // resolve: the drive root on Windows (C:\\), / elsewhere.
+    const top = resolve("/", `sap-ui-none-${process.pid}`);
     expect(real(top)).toBe(top);
     expect(real(join(top, "skills"))).toBe(join(top, "skills"));
   });

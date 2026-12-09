@@ -194,7 +194,7 @@ function callOf(cmd: string, p: Parsed): Call {
   switch (cmd) {
     case "sessions":
       only(p, [], cmd);
-      if (p.positional.length) throw new Usage(`sessions takes no arguments, not "${p.positional[0]}"; then: use <number>.`);
+      if (p.positional.length) throw new Usage(`sessions takes no arguments, not "${p.positional[0]}"; to pick one: sap-ui-automation use <number>.`);
       return { tool: "sap_sessions", args: {}, kind: "list", print, tag: cmd };
     case "new-session":
       only(p, ["session", "print"], cmd);

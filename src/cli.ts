@@ -183,6 +183,10 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   if (cmd === "sessions") {
+    if (argv.length > 1) {
+      console.error(`sessions takes no arguments, not "${argv[1]}"; to pick one: sap-ui-automation use <number>.`);
+      return 2;
+    }
     const r = new Registry(surfacesOf(), policyFromEnv());
     const { sessions, hidden, errors, allFailed, hint } = await r.discover();
     sessions.forEach((s, i) => console.log(sessionLine(s, i, false)));

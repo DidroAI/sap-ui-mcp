@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doctorAndClose, doctorReport } from "../src/cli/doctor.js";
 import { cmdArg, cmdLine, codexHas, codexTable, launchCommand } from "../src/cli/setup.js";
@@ -57,6 +60,21 @@ describe("doctor report", () => {
     const r = await doctorAndClose([s], "0.0.0", async () => void closed.push("chrome"), "linux", { env: {} });
     expect(r.text).toContain("Chrome");
     expect(closed).toEqual(["webgui", "chrome"]);
+  });
+  test("doctor closes even when the report throws, and the doctor command goes through it", async () => {
+    const closed: string[] = [];
+    const s = { ...surface("webgui", []), close: async () => void closed.push("webgui") };
+    // A surface's failed check is a line of the report; a throw elsewhere (here: reading the settings) is not caught.
+    const options = {
+      get env(): NodeJS.ProcessEnv {
+        throw new Error("boom");
+      },
+    };
+    await expect(doctorAndClose([s], "0.0.0", async () => void closed.push("chrome"), "linux", options)).rejects.toThrow("boom");
+    expect(closed).toEqual(["webgui", "chrome"]);
+    const cli = readFileSync(join(import.meta.dir, "..", "src", "cli.ts"), "utf8");
+    expect(cli).toContain("await doctorAndClose(");
+    expect(cli).not.toMatch(/await doctorReport\(/);
   });
 
   test("Chrome's checks appear once for Web GUI and Fiori; the fix that holds the route back is its one → step", async () => {
@@ -167,5 +185,18 @@ describe("setup finds entries left from before the rename", () => {
     expect(oldCodexEntries('[mcp_servers.sap-ui-automation]\n\n[mcp_servers."sap-gui-mcp-server"]\ncommand = "node"\n')).toEqual(["sap-gui-mcp-server"]);
     expect(oldCodexEntries("[mcp_servers.sap-gui]\n")).toEqual(["sap-gui"]);
     expect(oldCodexEntries("[mcp_servers.sap-ui-automation]\n")).toEqual([]);
+  });
+});
+
+describe("sessions without a daemon", () => {
+  test("an extra argument is refused, as with a daemon, before any SAP is read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sap-ui-sessions-"));
+    try {
+      const r = spawnSync(process.execPath, [join(import.meta.dir, "..", "src", "cli.ts"), "sessions", "2"], { cwd: dir, env: { ...process.env, HOME: dir, USERPROFILE: dir, XDG_STATE_HOME: dir }, encoding: "utf8", timeout: 30_000 });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('sessions takes no arguments, not "2"; to pick one: sap-ui-automation use <number>.');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
