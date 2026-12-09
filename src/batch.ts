@@ -317,7 +317,8 @@ const lineId = (l: string) => (l.split("  ", 1)[0] ?? "").replace(/\[\d+,\d+\]$/
  * (any row). A Fiori control counts where its id stands in a line, as the
  * compact view writes it ("#tail") or the full one ("id=<full id>"), sent
  * with or without "#", as that tail or as a longer one (the driver finds a
- * control by any tail of its id cut at "--" or "::"). Live 2026-11-23: a
+ * control by a tail of its id cut at "--" or "::", or at "-", ":" or "." when
+ * 4 characters or more: src/fiori/ui5.ts idsOf). Live 2026-11-23: a
  * batch stopped after a tile press opened the app, though the next id
  * ("SalesOrder-inner", sent without "#") was on it.
  */
@@ -326,13 +327,15 @@ export function idOn(view: string, id: string): boolean {
   if (!want) return false;
   const fiori = view.startsWith("FIORI");
   const bare = want.replace(/^#/, "").replace(/^id=/, "");
+  /** `x` ends with the tail `y`, cut as the Fiori driver cuts (src/fiori/ui5.ts idsOf). */
+  const tailOf = (x: string, y: string) => x.length > y.length && x.endsWith(y) && (/(--|::)$/.test(x.slice(0, x.length - y.length)) || (y.replace(/^:+/, "").length >= 4 && /[-:.]/.test(x.charAt(x.length - y.length - 1))));
   for (const l of view.split("\n")) {
     const got = lineId(l);
     if (got === want || got.endsWith(`/${want}`)) return true;
     if (!fiori && !want.startsWith("#")) continue;
     for (const m of l.matchAll(/(?:^|\s)(?:#|id=)(\S+)/g)) {
       const shown = m[1] ?? "";
-      if (shown === bare || shown.endsWith(`--${bare}`) || shown.endsWith(`::${bare}`) || bare.endsWith(`--${shown}`) || bare.endsWith(`::${shown}`)) return true;
+      if (shown === bare || tailOf(shown, bare) || tailOf(bare, shown)) return true;
     }
   }
   return false;

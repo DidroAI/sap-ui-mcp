@@ -98,6 +98,11 @@ export interface Assessment {
    */
   resolved?: string;
   /**
+   * `resolved` is the whole id of the handle the agent wrote (a Fiori id's tail), not an id written nearly right:
+   * the answer and the code line keep what the agent wrote.
+   */
+  named?: boolean;
+  /**
    * The intent an open action named by an app's title or business object stands for, read from the user's
    * launchpad ("Manage Customer Master" -> "#Customer-manage"). The server opens it, and the transaction lists
    * judge it, as if the agent had written it (core/guard.ts `asJudged`, `decide`).

@@ -108,7 +108,7 @@ describe("the filters not in the bar", () => {
     const sfb = b.controls[0] as FakeControl;
     sfb.getAllFilterItems = () => b.controls.filter((c) => c.getId().startsWith("__item_"));
     installPage(b.controls);
-    expect(ui5Look({ compact: true })).toContain('FILTERS 1 more in "Adapt Filters", not in the bar: sap_look {"id":"fin.ar.lineitems.display.SmartFilterBar"} lists them; a set on one puts it in the bar');
+    expect(ui5Look({ compact: true })).toContain('FILTERS 1 more in "Adapt Filters", not in the bar: sap_look {"id":"SmartFilterBar"} lists them; a set on one puts it in the bar');
     const alone = ui5Look({ compact: true, id: SFB });
     expect(alone).toContain("NOT IN THE BAR (a set on one puts it there): Journal Entry Date #DocumentDate");
     expect(ui5Control({ handle: "DocumentDate", op: "facts" }).facts?.id).toBe(`${SFB}-filterItemControl_BASIC-DocumentDate`);

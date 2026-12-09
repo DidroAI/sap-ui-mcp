@@ -37,10 +37,13 @@ describe("a tail of a Fiori id", () => {
     expect(ui5Look({ compact: true, id: "LineItem-__clone904" })).not.toBe("");
   });
 
-  test('"__clone904" ends two ids (the row and its cell): it names none', () => {
+  test('"__clone904" ends two ids (the row and its cell): it names none, and the answer names both', () => {
     installPage(page());
-    expect(ui5Control({ handle: "__clone904", op: "facts" }).status).toBe("NOTFOUND");
-    expect(ui5Control({ handle: "__clone904", op: "click" }).status).toBe("NOTFOUND");
+    for (const op of ["facts", "click"] as const) {
+      const r = ui5Control({ handle: "__clone904", op });
+      expect(r.status).toBe("SEVERAL");
+      expect(r.several).toEqual(["ColumnListItem #LineItem-__clone904", 'Text #__text3-__clone904 "4711"']);
+    }
     expect(ui5Look({ compact: true, id: "__clone904" })).toBe("");
   });
 
@@ -118,7 +121,7 @@ describe("the driver's refusal of an id no frame has", () => {
     const o = await openFiori(ORDER_EN, "display");
     try {
       const view = await o.driver.look({ compact: true });
-      const row = /ColumnListItem #(\S*-row-0)/.exec(view)?.[1];
+      const row = /ColumnListItem #(\S*row-0)/.exec(view)?.[1];
       expect(row).toBeDefined();
       const wrote = (row as string).replace(/-0$/, "-00");
       const why = (p: Promise<unknown>) =>

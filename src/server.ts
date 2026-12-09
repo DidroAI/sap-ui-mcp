@@ -1025,12 +1025,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * A Web Dynpro handle the agent wrote for the stable id the act ran with (the judge gives the id whole): what the
    * agent wrote is right, and it is what the code line and the note keep.
    */
-  const handleOfActed = (acted: unknown, wrote: unknown): boolean => typeof acted === "string" && typeof wrote === "string" && acted !== wrote && !acted.startsWith("wnd[") && namesSid(acted, wrote);
-  /** The action as the agent's code repeats it: with the Web Dynpro handle it wrote, not the stable id whole. */
-  const asWritten = (acted: NormalizedAction, wrote: unknown): NormalizedAction => (handleOfActed(acted.id, wrote) ? ({ ...acted, id: wrote as string } as NormalizedAction) : acted);
+  const handleOfActed = (acted: unknown, wrote: unknown, named = false): boolean =>
+    typeof acted === "string" && typeof wrote === "string" && acted !== wrote && (named || (!acted.startsWith("wnd[") && namesSid(acted, wrote)));
+  /** The action as the agent's code repeats it: with the handle it wrote (Web Dynpro, Fiori: `named`), not the id whole. */
+  const asWritten = (acted: NormalizedAction, wrote: unknown, named = false): NormalizedAction => (handleOfActed(acted.id, wrote, named) ? ({ ...acted, id: wrote as string } as NormalizedAction) : acted);
   /** The note of an act on an id written nearly right says what it was read as: "set txtX (you wrote ctxtX)". */
-  const youWrote = (note: string, acted: unknown, wrote: unknown): string => {
-    if (wrote === undefined || acted === wrote || handleOfActed(acted, wrote)) return note;
+  const youWrote = (note: string, acted: unknown, wrote: unknown, named = false): string => {
+    if (wrote === undefined || acted === wrote || handleOfActed(acted, wrote, named)) return note;
     const nl = note.indexOf("\n");
     const line = ` (you wrote ${String(wrote)})`;
     return nl < 0 ? `${note}${line}` : `${note.slice(0, nl)}${line}${note.slice(nl)}`;
@@ -1048,7 +1049,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
@@ -1060,10 +1061,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       return actAsJudged(d, action, judged);
     };
     const { note, entry } = await runWithHistory(session, action, () => recorder.act(d, action, risk, execute));
-    const done = `${youWrote(shortNote(note), action.id, wrote)}${setAsOkcode(action)}`;
+    const done = `${youWrote(shortNote(note), action.id, wrote, named)}${setAsOkcode(action)}`;
     const acted = Date.now();
     // The line that repeats this action in a script: last in the note block. Kept for a draft test when the action ran where it should.
-    const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote))}` : "";
+    const line = codeLine() ? `\ncode: ${codeOf(asWritten(action, wrote, named))}` : "";
     // The action closed the session's own window (the ABAP Debugger's Exit): its note says what now; nothing to read,
     // not even the header (a read that still reached the closing window would forget the Exit).
     const gone = d.closed?.();
@@ -1220,7 +1221,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         // An id written nearly right: the act goes to the control the guard judged (asJudged).
         const acting = asJudged(action, assessment);
         const label = labelOn(views.lastComplete(info.id), acting.id);
-        const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id).catch((e: unknown) =>
+        const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named).catch((e: unknown) =>
           e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail((e as Error).message) : failedOn(at, e),
         );
         if (!r.isError) tell(info, acting, "ran", label);
@@ -1487,8 +1488,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         tell(j.info, acting, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
-        codes.push(codeOf(asWritten(acting, s.action.id)));
+        lines.push(`${n}. ${youWrote(shortNote(recorded.note), acting.id, s.action.id, j.assessment.named)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
+        codes.push(codeOf(asWritten(acting, s.action.id, j.assessment.named)));
         // The action closed the session's own window (the ABAP Debugger's Exit): its answer says what now; nothing to
         // read, not even the header (a read that still reached the closing window would forget the Exit).
         const gone = driver.closed?.();

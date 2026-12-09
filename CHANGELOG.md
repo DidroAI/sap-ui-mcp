@@ -66,6 +66,18 @@ change the tools or the view format.
   1,138 instead of 1,240 (writes off): about 1.95k tokens less on every model call,
   ~24k per run on the Fiori bench (12.4 calls per run).
 
+- Fiori: the compact view writes each SAPUI5 id as its shortest tail cut
+  at `-`, `:` or `.` (was `--` or `::` only) that names the control:
+  `fin.ar.lineitems.display.SmartFilterBar-btnGo` is `btnGo`,
+  `…SmartFilterBar-filterItemControl_BASIC-Customer` is `Customer`. A
+  control keeps its handle while the app is the same and the handle still
+  names it. Actions take the short or the whole id; the server acts with
+  the whole id of the control the guard judged. A handle several controls
+  answer to (two visible buttons ending in `--Add`) is refused with each of
+  them, where before the first was taken. Ids were 28-39% of a Fiori
+  view's tokens; this cuts them by about a third, ~14k tokens per run on
+  the Fiori bench.
+
 - `SAP_WRITE=off`: a refusal only because nothing says the action is safe
   no longer says "do not look for another way". It says to use the
   control that only moves or reads (a tab, Back, Display), each judged on

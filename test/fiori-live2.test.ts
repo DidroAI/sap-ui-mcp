@@ -132,15 +132,15 @@ describe("F4/F5: table rows", () => {
     // Read alone (its id): the link has a line.
     (globalThis as unknown as { document: { querySelectorAll: unknown } }).document.querySelectorAll = (sel: string) => (sel === "[data-sap-ui]" ? [rowEl, link.dom] : []);
     rowEl.querySelectorAll = (() => [link.dom]) as never;
-    expect(ui5Look({ compact: true, id: "LineItem-innerTableRow-__clone105" })).toContain('Link #__identifier1-__clone98-__clone105-link "7708"');
+    expect(ui5Look({ compact: true, id: "LineItem-innerTableRow-__clone105" })).toContain('Link #link "7708"');
   });
   test("read alone with rows and cols: the rows asked for, the columns by title, one line each (live #41: 16.6 KB, rows ignored)", () => {
     const { table, items } = responsive(30);
     installPage([table, ...items]);
     const out = ui5Look({ compact: true, id: "LineItem-innerTable", rows: { from: 25, to: 27 }, cols: ["Sales Order", "net value"] });
     const lines = out.split("\n");
-    expect(lines[1]).toBe("Table #LineItem-innerTable columns: Sales Order | Net Value (7090 rows, 30 loaded; rows 25-27 here)");
-    expect(lines.slice(2)).toEqual(["  row 25 #LineItem-innerTableRow-__clone130: 7683 | 60.10 USD", "  row 26 #LineItem-innerTableRow-__clone131: 7682 | 61.10 USD", "  row 27 #LineItem-innerTableRow-__clone132: 7681 | 62.10 USD"]);
+    expect(lines[1]).toBe("Table #innerTable columns: Sales Order | Net Value (7090 rows, 30 loaded; rows 25-27 here)");
+    expect(lines.slice(2)).toEqual(["  row 25 #__clone130: 7683 | 60.10 USD", "  row 26 #__clone131: 7682 | 61.10 USD", "  row 27 #__clone132: 7681 | 62.10 USD"]);
     expect(out.length).toBeLessThan(400);
   });
   test("rows beyond the loaded ones and an unknown column: said first, with how to load more", () => {

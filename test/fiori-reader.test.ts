@@ -70,7 +70,10 @@ describe("ui5Look", () => {
     const b = new FakeControl({ type: "sap.m.Button", id: "app.demo::Other--table::Add", isA: ["sap.m.Button"], props: { text: "Add" } });
     installPage([a, b]);
     expect(ui5Look({ compact: true })).toContain('Button #List--table::Add "Add"');
-    expect(ui5Control({ handle: "Add", op: "facts" }).facts?.id).toBe("app.demo::List--table::Add");
+    // "Add" names both: none is guessed, each is named by its handle.
+    const r = ui5Control({ handle: "Add", op: "facts" });
+    expect([r.status, r.facts, r.several]).toEqual(["SEVERAL", undefined, ['Button #List--table::Add "Add"', 'Button #Other--table::Add "Add"']]);
+    expect(ui5Control({ handle: "List--table::Add", op: "facts" }).facts?.id).toBe("app.demo::List--table::Add");
   });
   test("a password is never written out", () => {
     for (const compact of [true, false]) {

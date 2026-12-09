@@ -164,6 +164,9 @@ export function sameControl(line: string, acted: string): boolean {
   const part = (x: string, y: string) => x.startsWith(`${y}-`) && x.slice(y.length) !== "-HIGH";
   if (a === b || part(a, b) || part(b, a)) return true;
   if (["/", "--", "::"].some((sep) => a.endsWith(`${sep}${b}`) || b.endsWith(`${sep}${a}`))) return true;
+  // A Fiori handle cut at "-", ":" or "." (src/fiori/ui5.ts idsOf), against the whole id the act ran with.
+  const tail = (x: string, y: string) => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
+  if (tail(a, b) || tail(b, a)) return true;
   // A SAP GUI field as the resolver takes it (src/sapgui/resolve.ts): by its SAP name (VBKD-BSTKD for txtVBKD-BSTKD),
   // with another type before it (ctxtRF05L-BELNR for txtRF05L-BELNR), a criterion by its name (MS_MATNR, its -LOW
   // field) or its field without the report's prefix (WERKS-LOW for MS_WERKS-LOW).

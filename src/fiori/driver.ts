@@ -24,7 +24,7 @@ import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSession
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
-import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, targetWrites, viewHandles } from "./risk.js";
+import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
@@ -151,27 +151,130 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
   const h = String(a.handle ?? "")
     .replace(/^#/, "")
     .replace(/^id=/, "");
-  let c: U = all.find((x) => x.getId() === h);
-  if (!c) {
-    // "~" in a handle of the view stands for the app component's prefix (ui5Look's squeeze).
+  // biome-ignore lint/suspicious/noExplicitAny: UI5 controls
+  type C = any;
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  /**
+   * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
+   * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
+   * leading ":" left out, 4 characters or more, labels left out). Of several controls, the one on screen. Several on
+   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed. A
+   * control's handle is the shortest tail that names it, kept while the app is the same and it still names it.
+   */
+  const idsOf = (controls: C[], seen: (x: C) => boolean) => {
+    const byId = new Map<string, C>();
+    for (const x of controls) {
+      const id = String(x?.getId?.() ?? "");
+      if (id && !byId.has(id)) byId.set(id, x);
+    }
+    const cut = (ch: string) => ch === "-" || ch === ":" || ch === ".";
+    let tails: Map<string, C[]> | null = null;
+    const tailsOf = (t: string): C[] => {
+      if (!tails) {
+        const m = new Map<string, C[]>();
+        for (const [id, x] of byId)
+          for (let i = 1; i < id.length; i++) {
+            if (!cut(id.charAt(i - 1))) continue;
+            const k = id.slice(i);
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        tails = m;
+      }
+      return tails.get(t) ?? [];
+    };
     const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
-    const hits = all.filter((x) => {
-      const id: string = x.getId();
-      return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
-    });
-    const vis = hits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
-    c = (vis.length ? vis : hits)[0];
-  }
-  if (!c) {
-    // A tail cut at "-", ":" or ".", a leading ":" left out, that names one control: ui5Control's rule.
-    const t = h.replace(/^:+/, "");
-    const tailHits = t.length < 4 ? [] : all.filter((x) => {
-      const id = String(x.getId?.() ?? "");
-      return !x.isA?.("sap.m.Label") && (id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
-    });
-    const tailShown = tailHits.filter((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
-    c = tailShown.length === 1 ? tailShown[0] : !tailShown.length && tailHits.length === 1 ? tailHits[0] : null;
-  }
+    const shown = (x: C) => {
+      try {
+        return !!seen(x);
+      } catch {
+        return false;
+      }
+    };
+    const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
+      const u = Array.from(new Set(hits));
+      if (!u.length) return null;
+      const vis = u.filter(shown);
+      if (vis.length === 1) return { one: vis[0] };
+      if (!vis.length && u.length === 1) return { one: u[0] };
+      return { several: vis.length ? vis : u };
+    };
+    const find = (raw: unknown): { one?: C; several?: C[] } => {
+      const h = String(raw ?? "")
+        .trim()
+        .replace(/^#/, "")
+        .replace(/^id=/, "");
+      if (!h) return {};
+      const exact = byId.get(h);
+      if (exact) return { one: exact };
+      const after = tailsOf(h).filter((x) => {
+        const id = String(x.getId());
+        const sep = id.slice(id.length - h.length - 2, id.length - h.length);
+        return sep === "--" || sep === "::";
+      });
+      const squeezed = h.includes("~")
+        ? controls.filter((x) => {
+            const s = squeeze(String(x?.getId?.() ?? ""));
+            return `--${s}`.endsWith(`--${h}`) || s.endsWith(`::${h}`);
+          })
+        : [];
+      const named = pick([...after, ...squeezed]);
+      if (named) return named;
+      const t = h.replace(/^:+/, "");
+      if (t.length < 4) return {};
+      const whole = byId.get(t);
+      const label = (x: C) => {
+        try {
+          return !!x.isA?.("sap.m.Label");
+        } catch {
+          return false;
+        }
+      };
+      return pick([...(whole ? [whole] : []), ...tailsOf(t)].filter((x) => !label(x))) ?? {};
+    };
+    const w = window as C;
+    let app = "";
+    try {
+      app = `${location.pathname ?? ""}${String(location.hash ?? "").split(/[&?]/)[0]}`;
+    } catch {
+      /* no address */
+    }
+    if (!w.__sapMcpIds || w.__sapMcpIds.app !== app || w.__sapMcpIds.n > 5000) w.__sapMcpIds = { app, n: 0, of: {} };
+    const memo: { n: number; of: Record<string, string> } = w.__sapMcpIds;
+    const handle = (x: C): string => {
+      const id = String(x?.getId?.() ?? "");
+      if (!id) return id;
+      const kept = memo.of[id];
+      if (kept && find(kept).one === x) return kept;
+      const tries: string[] = [];
+      for (let i = id.length - 1; i > 0; i--) {
+        if (!cut(id.charAt(i - 1))) continue;
+        const t = id.slice(i);
+        if (!cut(t.charAt(0)) && !/^\d+$/.test(t)) tries.push(t);
+      }
+      const parts = id.split(/(--|::)/);
+      for (let k = parts.length - 1; k >= 0; k -= 2) {
+        const t = parts.slice(k).join("");
+        const s = squeeze(t);
+        if (s !== t) tries.push(s);
+      }
+      tries.sort((p, q) => p.length - q.length);
+      for (const t of tries)
+        if (t.length < id.length && find(t).one === x) {
+          memo.of[id] = t;
+          memo.n++;
+          return t;
+        }
+      return id;
+    };
+    return { find, handle, control: (id: string): C => byId.get(id) };
+  };
+  // ---- end of ids
+  // The id, or a handle that names one control: ui5Control's rule (idsOf), so the row judged is the row acted on.
+  const found = idsOf(all, (x: C) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0).find(h);
+  if (found.several) return { why: `"${h}" names ${found.several.length} controls, not one table: use the id of the table from sap_look` };
+  let c: U = found.one ?? null;
   if (!c) return null;
   // A smart or an mdc table wraps the table that holds the rows.
   for (let i = 0; i < 3 && c && !c.getItems && !c.getRows; i++) c = c.getTable?.() ?? c._oTable;
@@ -857,8 +960,12 @@ export class FioriDriver implements Driver {
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
     const mine = hit?.result.dialogDefault;
     const others = here.flatMap((r) => (r.dialogDefault && r.dialogDefault.id !== mine?.id ? [r.dialogDefault] : []));
+    if (hit?.result.status === "SEVERAL") throw severalControls(String(action.id), hit.result.several ?? []);
     if (!hit?.result.facts && typeof action.id === "string" && action.id.trim() && action.do !== "scroll" && action.do !== "f4") throw await this.noControl(action.id, ui5);
-    return assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language });
+    const judged = assessAction(action, hit?.result.facts, { ...ctx, dialogDefault: mine, alsoDefaults: others, language: hit?.result.language ?? ctx.language });
+    // A handle (a tail of the id) is acted on by the whole id of the control judged (core/guard.ts asJudged).
+    const whole = hit?.result.facts ? hit.result.id : undefined;
+    return whole && whole !== action.id && action.row === undefined && action.col === undefined ? { ...judged, resolved: whole, named: true } : judged;
   }
 
   /**
@@ -1054,6 +1161,8 @@ export class FioriDriver implements Driver {
           await target.focus({ timeout: 8000 });
           await this.page.keyboard.press("Enter");
           break;
+        case "SEVERAL":
+          throw severalControls(id, r.several ?? []);
         case "NOITEM":
         case "DISABLED":
         case "NOTFIT":
