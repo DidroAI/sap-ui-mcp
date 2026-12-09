@@ -200,16 +200,26 @@ export function startGuiTcodes(text: string): string[] | undefined {
 const START_WDA = "SHELL-STARTWDA";
 
 /**
+ * A sap-ui2-wd-app-id value: an optional namespace (leading "/" optional), the name, then at most a "/" and a
+ * parameter tail (";x", "?x=1"). Anything else is not a Web Dynpro name the lists could be compared with.
+ */
+const WDA_APP_ID = /^(?:\/?([A-Z0-9_]{1,20})\/)?([A-Z0-9_]{1,40})\/?(?:[\s;?].*)?$/s;
+
+/**
  * The Web Dynpro applications a Shell-startWDA address starts, from its decoded text, as the lists spell them
- * ("sap-ui2-wd-app-id=%2Fscmtms%2Ffre_order" -> ["/SCMTMS/FRE_ORDER"]). Undefined when the address does not decode.
+ * ("sap-ui2-wd-app-id=%2Fscmtms%2Ffre_order%2F" -> ["/SCMTMS/FRE_ORDER"]). Undefined when the address does not
+ * decode or names something that is not a Web Dynpro application: what it starts cannot be checked.
  */
 export function startWdaApps(text: string): string[] | undefined {
   const plain = decodeIntent(text);
   if (plain === undefined) return undefined;
   const out: string[] = [];
   for (const m of plain.matchAll(/[?&]sap-ui2-wd-app-id=([^&#]*)/gi)) {
-    const t = (m[1] ?? "").trim().toUpperCase();
-    if (t) out.push(t);
+    const v = (m[1] ?? "").trim().toUpperCase();
+    if (!v) continue;
+    const w = WDA_APP_ID.exec(v);
+    if (!w) return undefined;
+    out.push(w[1] ? `/${w[1]}/${w[2]}` : (w[2] as string));
   }
   return out;
 }
@@ -217,7 +227,7 @@ export function startWdaApps(text: string): string[] | undefined {
 /**
  * Why the transaction lists refuse what an action opens, or undefined: the transaction or app (tcodeOf) and,
  * for Shell-startGUI and Shell-startWDA, each transaction or Web Dynpro application it starts (startGuiTcodes,
- * startWdaApps). An address that does not decode is refused while a list is set: what it starts cannot be checked.
+ * startWdaApps). An address that does not decode, or names no Web Dynpro application, is refused while a list is set.
  */
 export function listRefusal(policy: Policy, action: Action): string | undefined {
   const outer = tcodeOf(action);
@@ -226,8 +236,11 @@ export function listRefusal(policy: Policy, action: Action): string | undefined 
   const shell = outer === START_GUI ? "Shell-startGUI" : "Shell-startWDA";
   const text = String((action.do === "open" ? action.app : action.value) ?? "");
   const inner = outer === START_GUI ? startGuiTcodes(text) : startWdaApps(text);
-  if (inner === undefined)
-    return policy.blockTcodes.length || policy.allowTcodes.length ? `the ${shell} address does not decode, so what it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Write a literal "%" as %25, and escape the address once.` : undefined;
+  if (inner === undefined) {
+    if (!policy.blockTcodes.length && !policy.allowTcodes.length) return undefined;
+    const lists = "so what it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES";
+    return decodeIntent(text) === undefined ? `the ${shell} address does not decode, ${lists}. Write a literal "%" as %25, and escape the address once.` : `the ${shell} address names no Web Dynpro application, ${lists}. Give sap-ui2-wd-app-id as /NAMESPACE/NAME or NAME.`;
+  }
   for (const t of inner) {
     const r = tcodeRefusal(policy, t);
     if (r) return `${r}, and ${shell} would start it`;

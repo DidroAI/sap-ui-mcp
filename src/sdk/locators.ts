@@ -3,7 +3,7 @@
  * it is used. A locator holds no state of the screen, so it stays valid
  * across actions, and `expect` can poll it until a condition holds.
  */
-import { type Action, ActionError } from "../core/types.js";
+import type { Action } from "../core/types.js";
 import { type Control, isWindowId, locate, type ParsedScreen } from "../record/screen.js";
 import type { Sap } from "./session.js";
 
@@ -269,7 +269,8 @@ export class GridLocator {
    */
   async state(range?: { from: number; to: number }): Promise<GridState> {
     const text = await this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: unknown) => {
-      if (e instanceof ActionError && /^No control /.test(e.message)) return e.message;
+      // By name: an isolated workflow gets host errors back as plain Errors that keep only name and message.
+      if ((e as Error)?.name === "ActionError" && /^No control /.test((e as Error).message)) return (e as Error).message;
       throw e;
     });
     return parseGrid(text, this.id);

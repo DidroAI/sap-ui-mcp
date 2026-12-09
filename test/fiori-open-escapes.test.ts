@@ -178,10 +178,15 @@ describe("Shell-startWDA: the Web Dynpro application it starts meets the lists b
     expect(startWdaApps("#Shell-startWDA?x=1&sap-ui2-wd-app-id=%2FZTEST%2FORDER")).toEqual(["/ZTEST/ORDER"]);
     expect(startWdaApps("#Shell-startWDA?sap-ui2-wd-app-i%64=%252FZTEST%252FORDER")).toEqual(["/ZTEST/ORDER"]);
     expect(startWdaApps("#Shell-startWDA?sap-ui2-wd-app-id=%ZZ")).toBeUndefined();
+    expect(startWdaApps("#Shell-startWDA?sap-ui2-wd-app-id=%2Fztest%2Forder%2F")).toEqual(["/ZTEST/ORDER"]);
+    expect(startWdaApps("#Shell-startWDA?sap-ui2-wd-app-id=ztest/order;x")).toEqual(["/ZTEST/ORDER"]);
+    expect(startWdaApps("#Shell-startWDA?sap-ui2-wd-app-id=order")).toEqual(["ORDER"]);
+    for (const odd of ["/ORDER", "/ZTEST/ORDER/MORE", "/ZTEST/ORD-ER", "/ZTEST/ORDER%2Fx", "/ZTEST//ORDER"]) expect([odd, startWdaApps(`#Shell-startWDA?sap-ui2-wd-app-id=${odd}`)]).toEqual([odd, undefined]);
   });
 
   test("a blocked application is refused, written plain or escaped, by open or okcode", () => {
-    for (const app of ["#Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER", "#Shell-startWDA?sap-ui2-wd-app-id=%2Fztest%2Forder", "Shell-startWDA?sap-client=800&sap-ui2-wd-app-id=/ZTEST/ORDER"]) {
+    const ids = ["/ZTEST/ORDER", "%2Fztest%2Forder", "/ZTEST/ORDER/", "%2FZTEST%2FORDER%2F", "/ZTEST/ORDER;x", "/ZTEST/ORDER;a=1", "/ZTEST/ORDER?x", "/ZTEST/ORDER?x=1", "/ZTEST/ORDER%3Fx%3D1", "ZTEST/ORDER", " /ztest/order "];
+    for (const app of [...ids.map((id) => `#Shell-startWDA?sap-ui2-wd-app-id=${id}`), "Shell-startWDA?sap-client=800&sap-ui2-wd-app-id=/ZTEST/ORDER"]) {
       expect([app, listRefusal(block, open(app))]).toEqual([app, "transaction /ZTEST/ORDER is blocked (SAP_BLOCK_TCODES), and Shell-startWDA would start it"]);
       expect([app, decide(block, open(app), nav, false, true).run]).toEqual([app, false]);
       expect([app, leavesTransaction(block, open(app))]).toEqual([app, false]);
@@ -201,6 +206,22 @@ describe("Shell-startWDA: the Web Dynpro application it starts meets the lists b
     expect(listRefusal(block, broken)).toContain("Shell-startWDA address does not decode");
     expect(listRefusal(allow, broken)).toContain("does not decode");
     expect(listRefusal(policyFromEnv({}), broken)).toBeUndefined();
+  });
+
+  test("an application id that is no Web Dynpro name is refused while a list is set (review)", () => {
+    const odd = open("#Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER/MORE");
+    expect(listRefusal(block, odd)).toBe("the Shell-startWDA address names no Web Dynpro application, so what it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Give sap-ui2-wd-app-id as /NAMESPACE/NAME or NAME.");
+    expect(decide(block, odd, nav, false, true).run).toBe(false);
+    expect(listRefusal(allow, odd)).toContain("names no Web Dynpro application");
+    expect(listRefusal(policyFromEnv({}), odd)).toBeUndefined();
+  });
+
+  test("an application id that is no Web Dynpro name is refused while a list is set (review)", () => {
+    const odd = open("#Shell-startWDA?sap-ui2-wd-app-id=/ZTEST/ORDER/MORE");
+    expect(listRefusal(block, odd)).toBe("the Shell-startWDA address names no Web Dynpro application, so what it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Give sap-ui2-wd-app-id as /NAMESPACE/NAME or NAME.");
+    expect(decide(block, odd, nav, false, true).run).toBe(false);
+    expect(listRefusal(allow, odd)).toContain("names no Web Dynpro application");
+    expect(listRefusal(policyFromEnv({}), odd)).toBeUndefined();
   });
 });
 

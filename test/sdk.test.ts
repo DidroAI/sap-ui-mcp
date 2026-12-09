@@ -148,6 +148,8 @@ describe("acting and asserting", () => {
     const re = /a/g;
     for (let i = 0; i < 3; i++) expect("a").toMatch(re);
     bunExpect(re.lastIndex).toBe(0);
+    expect("1122").not.toMatch(/22/y);
+    for (let i = 0; i < 3; i++) await expect(sap.field("ZORD-KUNNR")).not.toHaveValue(/200/y);
     await sap.close();
   });
   test("toEqual compares values, not their JSON (review P2)", () => {
@@ -156,6 +158,13 @@ describe("acting and asserting", () => {
     bunExpect(() => expect([Number.NaN]).toEqual([null])).toThrow(ExpectError);
     expect([Number.NaN]).toEqual([Number.NaN]);
     bunExpect(() => expect({ when: new Date(0) }).toEqual({ when: new Date(1) })).toThrow(ExpectError);
+  });
+  test("toEqual reads a key that holds undefined as missing, as Jest does (review)", () => {
+    expect({ a: 1, b: undefined }).toEqual({ a: 1 });
+    expect({ found: true, label: undefined }).toEqual({ found: true });
+    expect([{ a: 1, b: { c: undefined } }]).toEqual([{ a: 1, b: {} }]);
+    bunExpect(() => expect({ a: 1, b: undefined }).toEqual({ a: 1, b: null })).toThrow(ExpectError);
+    bunExpect(() => expect({ a: 1 }).not.toEqual({ a: 1, b: undefined })).toThrow(ExpectError);
   });
   test("a failing assertion says what is there, after waiting", async () => {
     const sap = await connect({ surfaces: [new FakeSap()], timeout: 250 });
@@ -286,6 +295,11 @@ describe("grids", () => {
     await bunExpect(expect(broken.grid("cntlGRID1")).not.toBeVisible()).rejects.toThrow("reading it failed: The SAP GUI session was closed.");
     await bunExpect(broken.grid("cntlGRID1").state()).rejects.toThrow("session was closed");
     await broken.close();
+    // An isolated workflow rebuilds host errors as plain Errors with the name copied (runner/workflow-worker.ts).
+    const rebuilt = await lookThrows(Object.assign(new Error('No control "cntlGRID1" on this screen.'), { name: "ActionError" }));
+    await expect(rebuilt.grid("cntlGRID1")).not.toBeVisible();
+    bunExpect((await rebuilt.grid("cntlGRID1").state()).found).toBe(false);
+    await rebuilt.close();
     const drift = Object.assign(new Error("Drift in step 1"), { name: "Drift" });
     const drifted = await lookThrows(drift);
     const t0 = Date.now();
