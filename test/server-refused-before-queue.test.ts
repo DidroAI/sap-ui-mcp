@@ -12,7 +12,7 @@ import { FakeSurface } from "./fakes.js";
 
 const DAY = "2026-12-09";
 
-test("a refusal said before the queue (the command field) waits for the call running on the session before it reads the session", async () => {
+test("a refusal said before the queue (the command field) answers at once; its ledger line waits for the call running on the session", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sap-refused-before-"));
   try {
     const ledger = new Ledger(dir, "mcp", () => new Date(`${DAY}T10:00:00Z`), {});
@@ -44,9 +44,15 @@ test("a refusal said before the queue (the command field) waits for the call run
     await act({ do: "key", key: 0 });
     const long = act({ do: "press", id: "btnSLOW" });
     await new Promise((r) => setTimeout(r, 30));
+    let done = false;
+    void long.then(() => (done = true));
     const refused = await act({ do: "press", id: "okcd" });
+    // The refusal needs no screen: it comes back at once, while the long action still runs.
+    expect(done).toBe(false);
     await long;
     expect(refused.isError).toBe(true);
+    // The ledger line is written in the session's turn, after the long action.
+    await new Promise((r) => setTimeout(r, 50));
     const during = events.slice(events.lastIndexOf("act"), events.lastIndexOf("act-end"));
     expect(during).not.toContain("refresh");
     const lines = (await readFile(join(dir, `${DAY}.jsonl`), "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as LedgerEntry);

@@ -259,6 +259,19 @@ export function samePlace(a: ParsedScreen, b: ParsedScreen): boolean {
 }
 
 /**
+ * What a read step changed beyond rows: a popup, another screen, or a new status bar. A read that scrolls a
+ * table sends SAP a request, and SAP may answer with any of these; the next action was not written for it.
+ */
+export function readChanged(before: ParsedScreen, after: ParsedScreen): Stop | undefined {
+  const top = popups(after).at(-1);
+  if (!samePlace(before, after)) return top && popups(after).length >= popups(before).length ? { why: "popup", text: `a popup opened ("${top.title}")` } : { why: "screen", text: `the screen changed: it is now ${where(after)}` };
+  const a = after.status;
+  const b = before.status;
+  if ((a?.type ?? "") !== (b?.type ?? "") || (a?.text ?? "") !== (b?.text ?? "")) return { why: "status", text: a?.text ? `the status bar shows ${a.type ? `${a.type}: ` : ""}${a.text}` : "the status bar changed" };
+  return undefined;
+}
+
+/**
  * Why the batch ends after this step, given the screen before and after it;
  * undefined when the next action may run.
  */

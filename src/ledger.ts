@@ -188,6 +188,12 @@ export class Ledger {
     return join(this.dir, `${at.toISOString().slice(0, 10)}.jsonl`);
   }
 
+  /** A typed value as an entry for this action would show it: the same secrets, learned ones included, and `blind` for a refusal never rated. */
+  maskValue(action: Action, value: string, blind = false): string {
+    const learn = (v: string) => void (this.secrets.includes(v) || this.secrets.push(v));
+    return String(mask({ action: { ...actionOf(action), value } }, this.env, this.secrets, { blind, learn }).action.value);
+  }
+
   write(e: Omit<LedgerEntry, "at" | "via" | "agent">, blind = false, via: LedgerVia = this.via): void {
     const at = this.now();
     // A person's step is no agent's.

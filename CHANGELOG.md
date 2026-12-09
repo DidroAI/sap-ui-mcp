@@ -702,15 +702,18 @@ change the tools or the view format.
   was written nearly right or whose app was named by its title: the entry
   for the act on the judged id had lost it.
 - The side panel's activity masks values as the ledger does (a secret-named
-  field, SAP_PASSWORD) and shows a combo's key.
+  field, SAP_PASSWORD, a value typed before into a secret field, a refused
+  action never rated) and shows a combo's key.
 - A batch: an action after a `look` step that scrolled a table is no longer
-  stopped as "the screen changed after it was judged".
+  stopped as "the screen changed after it was judged". A `look` step that
+  left a popup, another screen or a new status bar ends the batch before the
+  next action.
 - Two calls that list sessions at once: the slower one no longer closes a
   session the other one opened, and list numbers stay those of the newest
   list.
 - A refusal said before an action is queued (the command field, a batch
-  refused up front) is written in the ledger in the session's turn, not
-  during another call's action.
+  refused up front) answers at once; its ledger line is written in the
+  session's turn, not during another call's action.
 - A table read that SAP did not scroll back says where the table is, so a
   cell id counts from the right row.
 - An error that is not an Error object is said, not "undefined".

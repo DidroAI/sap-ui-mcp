@@ -15,7 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, samePlace, shortNote, sinceJudged, trimNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
+import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, readChanged, samePlace, shortNote, sinceJudged, trimNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, listRefusal, mayDestroy, type Policy, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
@@ -390,11 +390,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       tellPanel();
     };
   }
-  /** One step for the side panel: what ran or was refused. Field values are masked as in the ledger (`mask`), then cut short; the panel is local. */
-  const tell = (info: SessionInfo, action: NormalizedAction, state: "ran" | "refused", label = labelOn(views.lastComplete(info.id), action.id)) => {
+  /** One step for the side panel: what ran or was refused. Field values are masked as the ledger masks them (its learned secrets; a refusal never rated is blind), then cut short; the panel is local. */
+  const tell = (info: SessionInfo, action: NormalizedAction, state: "ran" | "refused", label = labelOn(views.lastComplete(info.id), action.id), risk?: string) => {
     if (!systems?.activity) return;
     const shown = action.do === "key" ? String(action.key ?? "") : action.do === "combo" ? String(action.key ?? action.value ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" ? String(action.value ?? action.app ?? "") : "";
-    const value = shown && String(mask({ action: { ...action, value: shown } }).action.value).slice(0, 80);
+    const blind = state === "refused" && !risk;
+    const value = shown && (ledger ? ledger.maskValue(action, shown, blind) : String(mask({ action: { ...action, value: shown } }, process.env, [], { blind }).action.value)).slice(0, 80);
     systems.activity({ state, do: action.do, label, value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() });
   };
   const session = z.string().optional().describe("from sap_sessions: id, number, system, transaction or surface; default: the active session");
@@ -1207,7 +1208,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const action = normalizeAction(raw);
     const field = commandFieldRefusal(action);
     if (field) {
-      await refusedBefore(ref, action, field);
+      // Written in the session's turn, but the refusal does not wait for it: it needs no screen.
+      void refusedBefore(ref, action, field).catch(() => {});
       return fail(`Refused: ${field}`);
     }
     // The call keeps to the session it queued for: a sap_use or a new logon while it waits does not move it.
@@ -1244,7 +1246,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (!r.isError) tell(info, acting, "ran", label);
         return withTurn(r, turn);
       }
-      tell(info, action, "refused");
+      tell(info, action, "refused", undefined, assessment.risk);
       refusedOn(driver, action, verdict.refused, assessment.risk);
       return withTurn(fail(`Refused: ${verdict.refused}`), turn);
     });
@@ -1348,7 +1350,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         listRefusal(policy, s.action) ??
         (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
       if (no) {
-        await refusedBefore(ref, s.action, no);
+        void refusedBefore(ref, s.action, no).catch(() => {});
         return `Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`;
       }
     }
@@ -1417,10 +1419,15 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
             const got = r.screen === undefined ? r.text : r.text.replace(/ The screen:$/, " The screen, or what changed on it, is at the end of this answer.");
             lines.push(`--- ${n}. ${asked}\n${got}\n---`);
             ran = n;
-            // A read may scroll a table or load rows: what follows is checked against the screen it left, not the one before it.
+            // A read may scroll a table or load rows: what follows is checked against the screen it left. A read
+            // that changed more (a popup, another screen, a status) ends the batch before the next action.
             if (before) {
               view = await settled(d);
-              before = parseScreen(view);
+              const now = parseScreen(view);
+              const changed = readChanged(before, now);
+              const next = steps.slice(i + 1).find((x) => !x.read);
+              if (!changed) before = now;
+              else if (next) held ??= { why: changed.why, text: `after step ${n} (${asked}), ${changed.text}`, error: false, next: next.n };
             }
           } catch (e) {
             const why = withLogon(messageOf(e));
@@ -1467,7 +1474,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           break;
         }
         if (!j.verdict.run) {
-          tell(j.info, s.action, "refused");
+          tell(j.info, s.action, "refused", undefined, j.assessment.risk);
           refusedOn(j.driver, s.action, j.verdict.refused, j.assessment.risk);
           end = { why: "refused", text: `${what} was refused: ${j.verdict.refused}`, error: true, next: n + 1 };
           break;

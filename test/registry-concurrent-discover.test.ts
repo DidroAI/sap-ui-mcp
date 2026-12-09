@@ -58,3 +58,50 @@ test("the older discovery answers the newer list: a list number names the sessio
   expect(listed.sessions.map((s) => s.id)).toEqual(["chrome:X"]);
   expect(registry.resolve("1")?.id).toBe("chrome:X");
 });
+
+test("an older discovery that ends while a newer one closes a gone session's driver answers the newer list", async () => {
+  const surface = new FakeSurface("webgui");
+  let releaseClose!: () => void;
+  const closing = new Promise<void>((r) => (releaseClose = r));
+  let closeStarted!: () => void;
+  const closeBegan = new Promise<void>((r) => (closeStarted = r));
+  const open = surface.open.bind(surface);
+  surface.open = async (info: SessionInfo): Promise<Driver> => {
+    const d = await open(info);
+    d.close = async () => {
+      closeStarted();
+      await closing;
+    };
+    return d;
+  };
+  surface.add({ id: "chrome:Y", system: "ABA", client: "800", transaction: "VA03" });
+  const registry = new Registry([surface], policyFromEnv({}));
+  await registry.session("chrome:Y");
+  // B reads the tabs while Y is still open, and answers late.
+  let releaseB!: () => void;
+  const gateB = new Promise<void>((r) => (releaseB = r));
+  const fast = surface.discover.bind(surface);
+  let calls = 0;
+  surface.discover = async (): Promise<SessionInfo[]> => {
+    calls++;
+    if (calls === 1) {
+      const seen = await fast();
+      await gateB;
+      return seen;
+    }
+    return fast();
+  };
+  const b = registry.discover();
+  await new Promise((r) => setTimeout(r, 0));
+  // Y closes, X opens; C finds X and waits on Y's driver closing.
+  surface.sessions = surface.sessions.filter((s) => s.info.id !== "chrome:Y");
+  surface.add({ id: "chrome:X", system: "ABA", client: "800", transaction: "VA02" });
+  const c = registry.discover();
+  await closeBegan;
+  releaseB();
+  const listedB = await b;
+  releaseClose();
+  await c;
+  expect(listedB.sessions.map((s) => s.id)).toEqual(["chrome:X"]);
+  expect(registry.resolve("1")?.id).toBe("chrome:X");
+});

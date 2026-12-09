@@ -99,6 +99,9 @@ export class Registry {
     this.last = sessions;
     this.lastErrors = errors;
     this.lastHint = sessions.length || found.length ? undefined : this.surfaces.map((s) => s.whenEmpty?.()).find(Boolean);
+    // Stored before the closes below are awaited: an older discovery that ends meanwhile answers this list.
+    const discovery: Discovery = { sessions, hidden: found.length - sessions.length, errors, allFailed, ...(this.lastHint ? { hint: this.lastHint } : {}) };
+    this.lastDiscovery = discovery;
     // A surface that failed this time says nothing about its sessions: they may still be open.
     const unread = new Set<string>([...failed.values()].flat());
     // Drop drivers of sessions that are gone, or that another surface owns now.
@@ -112,8 +115,7 @@ export class Registry {
     // without a session named would run in another session, maybe on another system.
     const activeUnread = !!this.active && unread.has(this.surfaces_.get(this.active.toLowerCase()) ?? "");
     if (!activeUnread && (!this.active || !sessions.some((s) => s.id === this.active))) this.active = sessions[0]?.id;
-    this.lastDiscovery = { sessions, hidden: found.length - sessions.length, errors, allFailed, ...(this.lastHint ? { hint: this.lastHint } : {}) };
-    return this.lastDiscovery;
+    return discovery;
   }
 
   /**
