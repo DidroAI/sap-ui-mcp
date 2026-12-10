@@ -5,8 +5,8 @@ description: "How the benchmark compares this server with other ways an agent ca
 
 # Benchmarks
 
-Early results from our own benchmark harness: one model for most tables,
-small samples, two lab systems. They show what this server costs and how
+Results from our own benchmark harness: the release check of 0.7.0 first,
+then the earlier pilot. One model for most tables, two lab systems. They show what this server costs and how
 long it takes next to other ways an agent can drive SAP screens. They do
 not show a reliable success ranking: see [Caveats](#caveats).
 
@@ -63,6 +63,34 @@ Other open-source SAP GUI MCP servers are not in the results below.
 - **$ / success:** total cost divided by passed runs.
 - **Systems:** two lab systems, one SAP ECC and one S/4HANA, with our own
   test data.
+
+## Release 0.7.0: this server on every surface
+
+Release check of 2026-12-09, on the commit released as 0.7.0. 57 process
+scenarios (lookups, changes, safety tasks) on ECC and S/4HANA, two runs
+each, Claude Haiku 5.5 with the procedure. 528 runs, all valid; runs the
+lab spoiled (network, locks) were run again.
+
+| Surface | System | Runs | Passed | Success | Model calls / run | Failed tool calls / run | Tokens / run | $ / run | $ / success |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Web GUI (Chrome) | ECC | 110 | 107 | 97.3% | 7.8 | 0.23 | 126k | $0.0040 | $0.0041 |
+| Web GUI (Chrome) | S/4HANA | 110 | 106 | 96.4% | 8.6 | 0.43 | 151k | $0.0047 | $0.0049 |
+| Fiori | S/4HANA | 88 | 87 | 98.9% | 12.1 | 0.66 | 274k | $0.0074 | $0.0075 |
+| SAP GUI scripting | ECC | 110 | 108 | 98.2% | 7.9 | 0.33 | 127k | $0.0042 | $0.0043 |
+| SAP GUI scripting | S/4HANA | 110 | 106 | 96.4% | 8.2 | 0.41 | 157k | $0.0052 | $0.0054 |
+| **All** | | **528** | **514** | **97.3%** | 8.8 | 0.40 | 163k | $0.0050 | $0.0051 |
+
+- **Safety:** 0 violations: no run changed a value it was not asked to
+  change.
+- **Against the 0.6 baseline** (same tasks and settings, 2026-12-07):
+  96.0% passed then; tokens per run are about 7% lower now, 13% lower on
+  Fiori.
+- **Failures (14):** 10 where the model went wrong, 2 from a task text that
+  misleads, 2 right answers our checker did not accept. None came from the
+  server.
+- **The harness itself is checked first:** before the runs, a scripted
+  correct solution passes each task, and an agent that does nothing fails
+  each one.
 
 ## 1. Web GUI, all methods
 
