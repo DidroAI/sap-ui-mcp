@@ -3,7 +3,7 @@
   "name": "io.github.DidroAI/sap-ui-automation",
   "title": "SAP UI MCP",
   "description": "Let AI agents see and interact with SAP GUI, Web GUI and Fiori screens, or read them only.",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "icons": [
     {
       "src": "https://raw.githubusercontent.com/DidroAI/sap-ui-mcp/main/assets/icon.png",
@@ -21,7 +21,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "sap-ui-automation",
-      "version": "0.6.2",
+      "version": "0.7.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "environmentVariables": [
@@ -55,7 +55,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/didroai/sap-ui-mcp:0.6.2",
+      "identifier": "ghcr.io/didroai/sap-ui-mcp:0.7.0",
       "runtimeHint": "docker",
       "transport": { "type": "stdio" },
       "runtimeArguments": [
