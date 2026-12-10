@@ -32,8 +32,9 @@ The test needs no write permission: it runs with `SAP_WRITE=off` as well
 as with the default, `on`. With `SAP_ALLOW_SYSTEMS` or `SAP_ALLOW_TCODES` set, `DEM`
 and `VA03` are not special: your own system and VA03 must be allowed.
 
-From an agent, copy the file into `SAP_RECORD_DIR` (default `./sap-tests`
-in the server's working directory) and ask:
+From an agent (the server started with `SAP_RECORD_TOOLS=on`), copy the
+file into `SAP_RECORD_DIR` (default `./sap-tests` in the server's working
+directory) and ask:
 
 ```
 sap_replay {"session":"<test-session-id>","name":"VA03 display order","variables":{"order":"...","customer":"..."}}
@@ -47,7 +48,7 @@ npx -y sap-ui-automation export examples/recorded-test/va03-display-order.saptes
 
 Targets: `calm` (SAP Cloud ALM manual test case), `vbs` (SAP GUI scripting),
 `playwright` and `playwright-sap` (a Playwright spec for Web GUI),
-`gherkin`. Without `--out`, the file is written next to the recording. The
+`sap-ts` (a test for this package's runner), `gherkin`. Without `--out`, the file is written next to the recording. The
 Gherkin export reads:
 
 ```gherkin

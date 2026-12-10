@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { importCommand } from "../src/record/cli.js";
 import { exportVbs } from "../src/record/export/vbs.js";
 import { FORMAT, parseTest, type SapTest } from "../src/record/format.js";
 import { importVbs, VbsImportError } from "../src/record/import-vbs.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 // Synthetic ids and values only: program ZPROG, transaction ZA01, no real system.
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
@@ -278,7 +280,7 @@ describe("import a SAP GUI recording (.vbs)", () => {
   });
 
   test("the command writes <name>.saptest.json next to the file, and never over one without --force", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vbs-import-"));
+    const dir = await tmp("vbs-import-");
     const file = join(dir, "Script1.vbs");
     await writeFile(file, ['session.findById("wnd[0]/tbar[0]/okcd").text = "/nZA03"', 'session.findById("wnd[0]").sendVKey 0', "Do While True", "Loop"].join("\r\n"));
     const said: string[] = [];

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseTest } from "../src/record/format.js";
 import { configFor, explainTypeScriptLoad, globToRegExp, resolveConfig } from "../src/runner/config.js";
@@ -11,13 +10,16 @@ import { workflowOf, workflowRevisionPath } from "../src/runner/workflow.js";
 import { runTests } from "../src/runner/run.js";
 import { FakeSap } from "./record-fakes.js";
 import type { Driver } from "../src/core/types.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 const RUNNER = JSON.stringify(resolve(import.meta.dir, "../src/runner/index.ts"));
 const head = `import { expect, test } from ${RUNNER};\n`;
 
 /** A project in a temp dir: files by relative path. */
 async function project(files: Record<string, string>): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "sap-runner-"));
+  const dir = await tmp("sap-runner-");
   for (const [p, text] of Object.entries(files)) {
     await mkdir(dirname(join(dir, p)), { recursive: true });
     await writeFile(join(dir, p), text);
@@ -344,6 +346,17 @@ test.skip("skipped", async () => {});`,
     expect(await readFile(join(dir, "sap-results/orders-displays-order-5000/displays-order-5000.saptest.html"), "utf8")).toContain("<!doctype html>");
   });
 
+  test("a report replaces a link at its path, never writes through it", async () => {
+    const dir = await project(files);
+    const victim = join(dir, "victim.txt");
+    await writeFile(victim, "keep");
+    await mkdir(join(dir, "out"), { recursive: true });
+    await symlink(victim, join(dir, "out/junit.xml"));
+    await cli(dir);
+    expect(await readFile(victim, "utf8")).toBe("keep");
+    expect((await lstat(join(dir, "out/junit.xml"))).isFile()).toBe(true);
+  });
+
   test("html links each trace's page made by the trace hook", async () => {
     const dir = await project(files);
     const made: string[] = [];
@@ -375,6 +388,8 @@ test.skip("skipped", async () => {});`,
       tests: [{ title: "<b>", titlePath: ["<b>"], file: "a.sap.ts", project: "s4", status: "flaky" as const, ms: 5, attempts: [{ status: "failed" as const, ms: 2, error: { message: "first" } }, { status: "passed" as const, ms: 3 }] }],
     };
     expect(htmlReport(run, "/r/sap-results/index.html", new Map())).toContain("&lt;b&gt;");
+    // No script, no request: test titles and errors come from SAP screens.
+    expect(htmlReport(run, "/r/sap-results/index.html", new Map())).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`);
     expect(junitReport(run)).toContain('<testcase name="[s4] › &lt;b&gt;" classname="a.sap.ts" time="0.005"><system-out>flaky: passed on retry 1; first error: first</system-out></testcase>');
   });
 });
@@ -415,6 +430,16 @@ describe("config", () => {
     // An unclosed "{" is a plain character (it used to loop forever).
     expect(globToRegExp("a{b*.ts").test("a{bc.ts")).toBe(true);
     expect(globToRegExp("a{b*.ts").test("abc.ts")).toBe(false);
+    // Wildcards inside braces are wildcards (they used to throw a SyntaxError).
+    const w = globToRegExp("e2e/{*.sap.ts,**/*.sap.js}");
+    expect(["e2e/a.sap.ts", "e2e/a.sap.js", "e2e/x/y/a.sap.js"].every((p) => w.test(p))).toBe(true);
+    expect(w.test("e2e/x/a.sap.ts")).toBe(false);
+    expect(globToRegExp("{a.b,c?}").test("aXb")).toBe(false);
+    // Nested braces: the commas of the outer braces only.
+    const n = globToRegExp("x.{ts,{js,mjs}}");
+    expect(["x.ts", "x.js", "x.mjs"].every((p) => n.test(p))).toBe(true);
+    expect(n.test("x.{js")).toBe(false);
+    expect(globToRegExp("x{a{b}").test("x{ab")).toBe(true);
   });
 
   test("args", () => {
@@ -491,6 +516,14 @@ describe("projects", () => {
     expect(code).toBe(0);
     expect(out).toBe("  [ecc] › a.sap.ts › system\n  [s4] › a.sap.ts › system\nTotal: 2 tests");
     expect(fake.acts.length).toBe(0);
+  });
+
+  test("--list takes the files a run takes: a filter as a regular expression, on the path from the config", async () => {
+    const dir = await project({ "a.sap.ts": `${head}test("one", async () => {});`, "b.sap.ts": `${head}test("two", async () => {});` });
+    const listed = await cli(dir, ["--list", "^b\\."]);
+    expect(listed.out).toBe("  b.sap.ts › two\nTotal: 1 test");
+    // Not the folders above the config: every path there has them.
+    expect((await cli(dir, ["--list", basename(dir)])).out).toBe("Total: 0 tests");
   });
 
   test("test.use and per-test use override the project", async () => {
@@ -599,6 +632,17 @@ describe("the sap fixture", () => {
     expect(wantsSap(async () => 1)).toBe(false);
     expect(wantsSap(async function (f: unknown) { return f; })).toBe(true);
     expect(wantsSap(async (f: unknown) => f)).toBe(true);
+  });
+
+  test("is found past nested patterns, defaults and strings before it", async () => {
+    const { wantsSap } = await import("../src/runner/run.js");
+    type P = { info: { title: string; tags: string[] }; sap: unknown };
+    expect(wantsSap(async ({ info: { title }, sap }: P) => [title, sap])).toBe(true);
+    expect(wantsSap(async ({ info: { tags = [")", "}"] }, sap }: P) => [tags, sap])).toBe(true);
+    expect(wantsSap(async ({ info: { title }, ...rest }: P) => [title, rest])).toBe(true);
+    // A key named sap inside another parameter's pattern is not the fixture.
+    expect(wantsSap(async ({ info: { sap } }: { info: { sap: unknown } }) => sap)).toBe(false);
+    expect(wantsSap(async ({ info: { title } }: P) => title)).toBe(false);
   });
 });
 

@@ -9,6 +9,8 @@ import { normalizeAction } from "../src/core/action.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import type { Assessment } from "../src/core/types.js";
 import type { DiagScreen, DiagWindow } from "../src/diag/index.js";
+import { safeTexts } from "../src/core/safe-text.js";
+import { commitWord, safeWord } from "../src/core/words.js";
 import { assess } from "../src/sapgui/assess.js";
 import type { Control } from "../src/sapgui/facts.js";
 import { assessDiag, resolveTarget } from "../src/sapgui-diag/index.js";
@@ -130,7 +132,61 @@ describe("a word for assigning or distributing work outweighs a safe word, on ev
       for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
   });
   test("a print preview still only shows", () => {
-    for (const [surface, r] of ratings("Print preview")) expect([surface, decide(off, press, r).run]).toEqual([surface, true]);
+    for (const text of ["Print preview", "Header output preview", "Druckvorschau", "Vista previa de impresión"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, true]);
+  });
+  test("a preview strips only its print or output words: any other act word stays (review P0 #2)", () => {
+    for (const text of ["Email Preview", "Trigger Preview", "Execute Print Preview", "Preview of Email", "Preview for Execution", "Mailvorschau", "Fax Preview"]) {
+      expect([text, safeWord("EN", text)]).toEqual([text, undefined]);
+      expect([text, typeof safeTexts("EN", text)]).toEqual([text, "string"]);
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+    }
+  });
+});
+
+describe("a safe word joined to a commit word is a write on every surface (review of the guard-words PR, #2)", () => {
+  test('"Refresh and Settle", "Display and Settle": refused under off on SAP GUI (COM), Web GUI and DIAG', () => {
+    for (const text of ["Refresh and Settle", "Display and Settle", "Refresh and Settle (F5)", "Refresh/Settle"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+  });
+  test("a safe word alone, or beside a part of the screen, still runs", () => {
+    for (const text of ["Refresh", "Refresh (F5)", "Display Details"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, true]);
+  });
+});
+
+describe("posting labels are writes on every surface (follow-up of #126)", () => {
+  test('"Refresh with Posting" and the posting nouns of every language: refused under off on SAP GUI (COM), Web GUI and DIAG', () => {
+    for (const text of ["Refresh with Posting", "Refresh Posting", "Display with Postings", "Refresh with Booking", "Refresh with Bookings", "Aktualisieren mit Buchung", "Aktualisieren mit Buchungen", "Actualiser la comptabilisation", "Actualizar con contabilización", "Posting Run"])
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+  });
+  test("a posting noun that names a field or the record shown is no commit word; the verb still is", () => {
+    for (const text of ["Posting Date", "Posting Key", "Display Posting Details", "Posting Log", "Fecha de contabilización", "Date de comptabilisation"]) expect([text, commitWord(text)]).toEqual([text, undefined]);
+    for (const text of ["Post Date", "Posting Run", "Posting", "Refresh with Posting", "Buchung", "Set Posting Status"]) expect([text, commitWord(text)]).toEqual([text, "post"]);
+  });
+});
+
+describe('a "/" or "+" inside a term joins nothing; a join still does (follow-up of #126)', () => {
+  test('"Other G/L account", "Display A/R Items", "Transaction Code Display On/Off": run under off on SAP GUI (COM), Web GUI and DIAG', () => {
+    for (const text of ["Other G/L account", "Display A/R Items", "Display P/L Statement", "Transaction Code Display On/Off", "Full Screen On/Off (Full Screen: Hide/Show Tree)"]) {
+      expect([text, safeTexts("EN", text)]).toEqual([text, true]);
+      for (const [surface, r] of ratings(text)) expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, true]);
+    }
+  });
+  test("two functions joined, a commit word beside a term, a save key: still refused", () => {
+    // ("Display/Change" as a button is the display/change switch, judged on its own: switchesMode.)
+    expect(typeof safeTexts("EN", "Display/Change")).toBe("string");
+    // A key is no safe word of the label's own (review): "Enter" in "Ctrl+Enter" does not make "Settle" safe.
+    for (const text of ["Settle Ctrl+Enter Order", "Abrechnen Strg+Enter Auftrag", "Settle (Shift+Enter) Item"]) {
+      expect([text, safeTexts("EN", text) === true]).toEqual([text, false]);
+      for (const [surface, r] of ratings(text)) expect([text, surface, decide(off, press, r).run]).toEqual([text, surface, false]);
+    }
+    for (const text of ["Find/Replace", "Select/Deselect", "Display G/L and Settle", "Display G/L/Settle", "Delete G/L account", "G/L Posting", "Display On/Off/Settle", "Display (Ctrl+S)", "Refresh/Settle"]) {
+      expect([text, safeTexts("EN", text) === true]).toEqual([text, false]);
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+    }
+    // Only one capital letter on each side is a term: "AB/CD", "Gl/Ac" and "x/z" join.
+    for (const text of ["Display AB/CD", "Display Gl/Ac", "Display x/z"]) expect([text, typeof safeTexts("EN", text)]).toEqual([text, "string"]);
   });
 });
 

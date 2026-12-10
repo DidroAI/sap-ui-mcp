@@ -3,8 +3,9 @@
  * selecting rows, and the entries of a dropdown.
  */
 import type { Locator } from "playwright-core";
+import { lookCall, ROW_CAP } from "../core/reads.js";
 import { ActionError } from "../core/types.js";
-import { clean, entryList, evalLs, locate } from "./controls.js";
+import { cssId, clean, entryFor, entryList, evalLs, locate } from "./controls.js";
 import { comboEntries, type MarkedControl, markSelector, type Scrolled, scrollControl } from "./page.js";
 import { freshView, kindIn, look } from "./screen.js";
 import type { WebGuiSession } from "./session.js";
@@ -15,6 +16,9 @@ export const notOnScreen = (r: unknown): boolean => typeof r === "string" && / i
 /** "(scrolled to it: rows 40 to 59 of 300 are shown)" */
 export const scrolledNote = (sc: Scrolled): string => ` (scrolled to it: rows ${sc.first} to ${Math.min(sc.first + sc.visible, sc.total) - 1} of ${sc.total} are shown)`;
 
+/** This Web GUI gives no access to a control's scrollbar object: it moves only by its page areas ("next", "prev"). */
+export class NoScrollbar extends ActionError {}
+
 /** Moves a grid, table control, tree or list to a row and waits for the rows. */
 export async function scrollTo(session: WebGuiSession, sid: string, to: number | string): Promise<Scrolled | string> {
   let r: Scrolled | string = "";
@@ -22,19 +26,21 @@ export async function scrollTo(session: WebGuiSession, sid: string, to: number |
     r = await evalLs(session, scrollControl, { sid, to });
     if (typeof r !== "string" && !r.moved) {
       // No access to the scrollbar object in this Web GUI: its page areas still take a click.
-      if (to !== "next" && to !== "prev") throw new ActionError(`This Web GUI does not let the server move ${sid} to a row: scroll with "to":"next" or "prev".`);
-      await session.frame.locator(`[id="${r.bar}-${to === "next" ? "bar" : "spc"}"]`).click({ position: { x: 5, y: 5 }, timeout: 5000 });
+      if (to !== "next" && to !== "prev") throw new NoScrollbar(`This Web GUI does not let the server move ${sid} to a row: scroll with "to":"next" or "prev".`);
+      await session.frame.locator(cssId(`${r.bar}-${to === "next" ? "bar" : "spc"}`)).click({ position: { x: 5, y: 5 }, timeout: 5000 });
     }
   }, 600);
   const done = r as Scrolled | string;
   if (typeof done === "string") {
-    if (done.startsWith("all rows")) return done;
-    throw new ActionError(done);
+    if (!done.startsWith("all rows")) throw new ActionError(done);
+    // More rows than the view shows (ROW_CAP): the read that gives the others.
+    const n = /\(0 to (\d+)\): nothing to scroll$/.exec(done)?.[1];
+    return n && Number(n) >= ROW_CAP ? `${done}; ${lookCall(sid, ROW_CAP, Number(n))} reads the rest` : done;
   }
   if (typeof to === "string" && /^(right|left|rightmost|leftmost)$/.test(to)) return done;
   // Where it is now: the end of the list stops a scroll short of the row asked for.
   const now = await evalLs(session, scrollControl, { sid, to: "here" }).catch(() => "");
-  return typeof now === "string" ? done : { ...done, first: now.from };
+  return typeof now === "string" ? done : { ...done, aimed: done.aimed ?? done.first, first: now.from };
 }
 
 /**
@@ -207,6 +213,24 @@ async function comboKey(loc: Locator): Promise<string> {
 }
 
 /**
+ * The entry of an open dropdown list that `wanted` names: its key, its whole text, or the one text that starts with it
+ * at a word's end ("F2" for "F2 Invoice"), each only when one entry has it; else as entryFor matches (a blank entry,
+ * key:text, whole words of one text). A string says why none is chosen: several fit, or none.
+ */
+export function entryIndex(sid: string, entries: { key: string; text: string }[], wanted: unknown): number | string {
+  type Entry = { key: string; text: string };
+  const want = clean(String(wanted ?? "")).toLowerCase();
+  const low = (s: string) => clean(s).toLowerCase();
+  const fits: ((e: Entry) => boolean)[] = [(e) => low(e.key) === want, (e) => low(e.text) === want, (e) => low(e.text).startsWith(`${want} `)];
+  for (const fit of want ? fits : []) {
+    const all = entries.flatMap((e, i) => (fit(e) ? [i] : []));
+    if (all.length === 1 && all[0] !== undefined) return all[0];
+  }
+  const e = entryFor(sid, entries, wanted);
+  return typeof e === "string" ? e : entries.findIndex((x) => x.key === e.key && x.text === e.text);
+}
+
+/**
  * Chooses an entry of a dropdown, by key or by shown text (whole, then the
  * start, then a part), from the dropdown's own list; and answers with what
  * the dropdown shows after.
@@ -214,7 +238,6 @@ async function comboKey(loc: Locator): Promise<string> {
 export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc: Locator, wanted: unknown): Promise<string> {
   const page = session.page;
   const f = session.frame;
-  const want = clean(String(wanted ?? "")).toLowerCase();
   // This dropdown's own list box (ECC: lsdata key 2; S/4HANA 2025: aria-controls): other dropdowns' lists stay out.
   const listId = await loc
     .evaluate((e) => {
@@ -226,27 +249,23 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
       return k2.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\(.)/g, "$1") || e.getAttribute("aria-controls") || "";
     })
     .catch(() => "");
-  const items = (listId ? f.locator(`[id="${listId}"]`).locator("[ct='LIB_I'],[role='option']") : f.locator("[ct='LIB_I'],[role='option']")).filter({ visible: true });
+  const items = (listId ? f.locator(cssId(listId)).locator("[ct='LIB_I'],[role='option']") : f.locator("[ct='LIB_I'],[role='option']")).filter({ visible: true });
   const before = await comboShown(loc);
   await loc.click();
   // Not tuned: the time the list takes to open (and to load its entries).
   await page.waitForTimeout(session.uiWait(300));
-  // Some lists open from the arrow next to the field.
-  if (!(await items.count())) {
-    await f.locator(`[id="${await loc.getAttribute("id")}-btn"]`).first().click({ timeout: 3000 }).catch(() => {});
+  // Some lists open from the arrow next to the field (a field without an id has none to find: no click waited for).
+  const own = await loc.getAttribute("id").catch(() => null);
+  if (own && !(await items.count())) {
+    await f.locator(cssId(`${own}-btn`)).first().click({ timeout: 3000 }).catch(() => {});
     await page.waitForTimeout(session.uiWait(300));
   }
   const entries = await listed(items);
-  const texts = entries.map((e) => e.text.toLowerCase());
-  const keys = entries.map((e) => e.key.toLowerCase());
-  let idx = keys.indexOf(want);
-  if (idx < 0) idx = texts.findIndex((t) => t === want || t.startsWith(`${want} `));
-  // A part of a text only when one entry has it: the first of several was a guess.
-  if (idx < 0 && want && texts.filter((t) => t.includes(want)).length === 1) idx = texts.findIndex((t) => t.includes(want));
-  if (idx < 0) {
+  const idx = entries.length ? entryIndex(c.sid, entries, wanted) : -1;
+  if (typeof idx === "string" || idx < 0) {
     // Escape closes the open list; with no list open it would be Cancel (F12).
     if (entries.length > 0) await page.keyboard.press("Escape");
-    throw new ActionError(entries.length ? `no entry "${clean(String(wanted ?? ""))}" in ${c.sid}: ${entryList(entries)}` : `the list of ${c.sid} did not open, so nothing was chosen. Look at the screen.`);
+    throw new ActionError(typeof idx === "string" ? idx : `the list of ${c.sid} did not open, so nothing was chosen. Look at the screen.`);
   }
   const chosen = clean(await items.nth(idx).innerText());
   const key = (await items.nth(idx).getAttribute("data-itemkey")) ?? "";

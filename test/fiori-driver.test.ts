@@ -140,13 +140,14 @@ describe("fiori driver: open, Back and unknown keys", () => {
     expect(cleared.clicks).toEqual(["Tab"]);
     // Still there and not taking the key: that is said.
     const covered = on({ ui5Control: { status: "TARGET", note: "sap.m.Input app--X" } }, { ...gone, count: async () => 1 });
-    await expect(covered.d.act({ do: "set", id: "X", value: "1" })).rejects.toThrow("the control is covered, hidden or not ready");
+    await expect(covered.d.act({ do: "set", id: "X", value: "1" })).rejects.toThrow("it is hidden or not ready, and no popup is open");
   });
 
   test("open sets the launchpad's hash and is rated before any control is looked up", async () => {
     const { d, ran } = on({ ui5Open: "OK" });
     expect(await d.assess({ do: "open", app: "#SalesOrder-manage" })).toMatchObject({ risk: "navigate" });
-    expect(ran).toEqual(["ui5Logon"]);
+    // The launchpad is asked whether it has the app (ui5Apps); no control is looked up.
+    expect(ran).toEqual(["ui5Logon", "ui5Apps"]);
     expect(await d.act({ do: "open", app: "SalesOrder-manage" })).toContain("open #SalesOrder-manage; idle");
     expect(ran).toContain("ui5Open(#SalesOrder-manage)");
   });
@@ -336,10 +337,10 @@ describe("fiori: what SAP GUI actions mean in a Fiori tab", () => {
     const had = g.window;
     g.window = { sap: { ui: { getCore: () => ({ mElements: Object.fromEntries(all.map((c) => [c.getId(), c])) }) } } };
     try {
-      expect(ui5RowOf({ handle: "list", row: 1 })).toEqual({ id: "app--list-item1" });
-      expect(ui5RowOf({ handle: "#grid", row: 11 })).toEqual({ id: "app--grid-rows-row1" });
-      expect(ui5RowOf({ handle: "grid", row: 3 })).toEqual({ why: "row 3 of grid is not on screen (rows 10 to 12 are): scroll to it first" });
-      expect(ui5RowOf({ handle: "smart", row: 0 })).toEqual({ id: "app--list-item0" });
+      expect(ui5RowOf({ handle: "list", row: 1 })).toEqual({ id: "app--list-item1", table: "app--list" });
+      expect(ui5RowOf({ handle: "#grid", row: 11 })).toEqual({ id: "app--grid-rows-row1", table: "app--grid" });
+      expect(ui5RowOf({ handle: "grid", row: 3 })).toEqual({ why: 'row 3 of grid is not on screen (rows 10 to 12 are): scroll to it first ({"do":"scroll","id":"grid","to":3})' });
+      expect(ui5RowOf({ handle: "smart", row: 0 })).toEqual({ id: "app--list-item0", table: "app--smart" });
       expect(ui5RowOf({ handle: "list", row: 5 })).toEqual({ why: "list has 2 rows loaded; row 5 is not among them" });
       expect(ui5RowOf({ handle: "text", row: 0 })).toEqual({ why: "text is not a table or a list" });
       expect(ui5RowOf({ handle: "nope", row: 0 })).toBeNull();
@@ -530,9 +531,10 @@ describe("fiori driver: a Web Dynpro app in the launchpad", () => {
   };
   const drive = (focused: boolean) => new FioriDriver(tab(focused), { id: "chrome:T1", surface: "fiori", where: "Chrome tab 1" }, 1, { recordReplay: false, idleTimeoutMs: 2000 });
   test("its frame is not taken for SAP GUI for HTML: with the focus in it, every key but Tab and Shift+Tab is judged commit", async () => {
+    // The Web Dynpro driver judges it; its screen is not read here (the fake frame answers as Web GUI), so blind.
     const enter = await drive(true).assess(normalizeAction({ do: "key", key: "Enter" }));
     expect(enter.risk).toBe("commit");
-    expect(enter.reason).toContain("a frame this server does not read");
+    expect(enter.reason).toBe("key Enter: the focus is on no control this server reads, so what it does is unknown");
     for (const key of ["Escape", "ArrowDown", "Space"]) expect([key, (await drive(true).assess(normalizeAction({ do: "key", key }))).risk]).toEqual([key, "commit"]);
     expect((await drive(true).assess(normalizeAction({ do: "key", key: "Tab" }))).risk).toBe("read");
     expect((await drive(false).assess(normalizeAction({ do: "key", key: "Enter" }))).risk).toBe("navigate");

@@ -24,11 +24,15 @@ export function vbsText(text: string): string {
   return `"${text.replace(/"/g, '""').replace(/[\x00-\x1f\x7f\x85\u2028\u2029]/g, (c) => `" & ChrW(${c.charCodeAt(0)}) & "`)}"`;
 }
 
-/** A VBScript string expression: `"Order " & v_order & " saved"`. */
-export function vbsString(text: string): string {
+/**
+ * A VBScript string expression: `"Order " & v_order & " saved"`. Only the names in `known` (the test's
+ * variables and the values captured so far) are read; any other `${...}` stays text.
+ */
+export function vbsString(text: string, known: ReadonlySet<string>): string {
   const parts: string[] = [];
   let at = 0;
   for (const m of text.matchAll(VAR)) {
+    if (!known.has(m[1] as string)) continue;
     if (m.index > at) parts.push(vbsText(text.slice(at, m.index)));
     parts.push(`v_${m[1]}`);
     at = m.index + m[0].length;
@@ -37,7 +41,8 @@ export function vbsString(text: string): string {
   return parts.join(" & ");
 }
 
-const find = (id: string) => `session.findById(${vbsString(id)})`;
+const NONE: ReadonlySet<string> = new Set();
+const find = (id: string, known: ReadonlySet<string> = NONE) => `session.findById(${vbsString(id, known)})`;
 
 /** A named key ("Enter", "Shift+F3", "Control+s") as an SAP virtual key number. */
 export function vkeyNumber(key: unknown): number | undefined {
@@ -59,20 +64,20 @@ function fullId(s: Step): string | undefined {
   return id?.startsWith("wnd[") ? id : undefined;
 }
 
-function actionLines(s: Step): string[] {
+function actionLines(s: Step, known: ReadonlySet<string>): string[] {
   const a = s.action;
   if (!a) return [];
-  if (a.do === "okcode") return [`${find("wnd[0]/tbar[0]/okcd")}.text = ${vbsString(String(a.value ?? ""))}`, `${find("wnd[0]")}.sendVKey 0`];
+  if (a.do === "okcode") return [`${find("wnd[0]/tbar[0]/okcd")}.text = ${vbsString(String(a.value ?? ""), known)}`, `${find("wnd[0]")}.sendVKey 0`];
   if (a.do === "key") {
     const n = vkeyNumber(a.key);
     return n === undefined ? [oneLine(`' TODO: the key ${String(a.key)} has no SAP virtual key number`)] : [`session.ActiveWindow.sendVKey ${n}`];
   }
   const id = fullId(s);
   if (!id) return [oneLine(`' TODO: step recorded with the short id "${String(a.id ?? "")}" and no full id: replace it with the control's full id (wnd[0]/usr/...)`)];
-  const o = find(id);
+  const o = find(id, known);
   switch (a.do) {
     case "set":
-      return [`${o}.text = ${vbsString(String(a.value ?? ""))}`];
+      return [`${o}.text = ${vbsString(String(a.value ?? ""), known)}`];
     case "press":
       return [`${o}.press`];
     case "focus":
@@ -82,41 +87,41 @@ function actionLines(s: Step): string[] {
     case "check":
       return [`${o}.selected = ${a.value === false || /^(false|0|off|no)$/i.test(String(a.value)) ? "False" : "True"}`];
     case "combo":
-      return [`${o}.key = ${vbsString(String(a.key ?? a.value ?? ""))}`];
+      return [`${o}.key = ${vbsString(String(a.key ?? a.value ?? ""), known)}`];
     case "f4":
       return [`${o}.setFocus`, "session.ActiveWindow.sendVKey 4"];
     case "dblclick":
       return [`${o}.setFocus`, "session.ActiveWindow.sendVKey 2"];
     case "tree": {
-      const node = vbsString(String(a.node ?? ""));
+      const node = vbsString(String(a.node ?? ""), known);
       const call = a.how === "expand" ? "expandNode" : a.how === "collapse" ? "collapseNode" : a.how === "select" ? "selectNode" : "doubleClickNode";
       return [`' Node keys are padded with spaces in some trees: NodeKey finds the real one.`, `${o}.${call} NodeKey(${o}, ${node})`];
     }
     case "grid": {
-      const cell = `${o}.setCurrentCell ${Number(a.row ?? 0)}, ${vbsString(String(a.col ?? ""))}`;
+      const cell = `${o}.setCurrentCell ${Number(a.row ?? 0)}, ${vbsString(String(a.col ?? ""), known)}`;
       // "cell" only puts the cursor on the cell.
       if (a.how === "cell") return [cell];
       return [cell, a.how === "select" ? `${o}.selectedRows = "${Number(a.row ?? 0)}"` : `${o}.doubleClickCurrentCell`];
     }
     case "toolbar": {
-      const button = vbsString(String(a.button ?? ""));
+      const button = vbsString(String(a.button ?? ""), known);
       if (a.value === undefined || a.value === null || String(a.value).trim() === "") return [`${o}.pressToolbarButton ${button}`];
       // An entry of the button's menu: by its function code, or by its text (as the server's driver chooses it).
       const entry = String(a.value).trim();
       const byCode = /^[A-Z0-9&%_+\-=./*]+$/.test(entry);
-      return [`${o}.pressToolbarContextButton ${button}`, `${o}.${byCode ? "selectContextMenuItem" : "selectContextMenuItemByText"} ${vbsString(entry)}`];
+      return [`${o}.pressToolbarContextButton ${button}`, `${o}.${byCode ? "selectContextMenuItem" : "selectContextMenuItemByText"} ${vbsString(entry, known)}`];
     }
     default:
       return [oneLine(`' TODO: "${a.do}" has no SAP GUI scripting equivalent`)];
   }
 }
 
-function actual(c: Check | Capture): string | undefined {
+function actual(c: Check | Capture, known: ReadonlySet<string>): string | undefined {
   const what = "check" in c ? c.check : c.from;
   if (what === "status") return `${find("wnd[0]/sbar")}.Text`;
   if (what === "title") return "session.ActiveWindow.Text";
   if (what === "transaction") return "session.Info.Transaction";
-  if (what === "field" && c.id?.startsWith("wnd[")) return "type" in c && (c.type === "checkbox" || c.type === "radio") ? `LCase(CStr(${find(c.id)}.Selected))` : `${find(c.id)}.Text`;
+  if (what === "field" && c.id?.startsWith("wnd[")) return "type" in c && (c.type === "checkbox" || c.type === "radio") ? `LCase(CStr(${find(c.id, known)}.Selected))` : `${find(c.id, known)}.Text`;
   return undefined;
 }
 
@@ -195,6 +200,7 @@ End Function
 export function exportVbs(test: SapTest): string {
   refuseUnmapped(test);
   if (test.recorded.surface === "fiori") throw new Error("a Fiori recording has no SAP GUI scripting ids: it cannot become a SAP GUI script");
+  if (test.recorded.surface === "webdynpro") throw new Error("a Web Dynpro recording has no SAP GUI scripting ids: it cannot become a SAP GUI script. Export it as sap-ts");
   if (test.recorded.method === "diag") throw new Error("a recording made through the DIAG method names controls by SAP field name, not by SAP GUI scripting id: it cannot become a SAP GUI script");
   const out: string[] = [
     `' ${oneLine(test.name)}`,
@@ -206,10 +212,12 @@ export function exportVbs(test: SapTest): string {
     HEADER,
   ];
   const vars = Object.entries(test.variables);
+  // The names a text may read: the variables, then each value once a step has captured it.
+  const known = new Set(Object.keys(test.variables));
   if (vars.length)
     out.push(
       "' Test data: the defaults are the recorded values.",
-      ...vars.map(([k, v]) => `v_${k} = Var(${vbsText(k)}, ${vbsString(v.value)})${v.description ? `  ' ${oneLine(v.description)}` : ""}`),
+      ...vars.map(([k, v]) => `v_${k} = Var(${vbsText(k)}, ${vbsText(v.value)})${v.description ? `  ' ${oneLine(v.description)}` : ""}`),
       // A secret is never in the recording: without it, the script would type "".
       ...vars.filter(([, v]) => v.secret).map(([k]) => `If v_${k} = "" Then Err.Raise vbObjectError + 1, , ${vbsText(`Give /${k}:<value>: the recording never keeps a secret.`)}`),
       "",
@@ -221,16 +229,17 @@ export function exportVbs(test: SapTest): string {
   test.steps.forEach((s, i) => {
     const n = i + 1;
     out.push(oneLine(`' ${n}. ${human(doing(s))}${s.note ? ` (${s.note})` : ""}`));
-    out.push(...actionLines(s));
+    out.push(...actionLines(s, known));
     if (s.action) out.push(`Landed ${n}, ${vbsText(s.after?.program ?? "")}, ${vbsText(s.after?.screen ?? "")}`);
     for (const c of s.capture ?? []) {
-      const a = actual(c);
-      out.push(a ? `v_${c.var} = Capture(${n}, ${a}, ${vbsString(c.pattern ?? "")})` : `' TODO: capture of \${${c.var}} needs the control's full id`);
+      const a = actual(c, known);
+      out.push(a ? `v_${c.var} = Capture(${n}, ${a}, ${vbsString(c.pattern ?? "", known)})` : `' TODO: capture of \${${c.var}} needs the control's full id`);
+      if (a) known.add(c.var);
     }
     for (const c of s.expect ?? []) {
-      const a = actual(c);
+      const a = actual(c, known);
       const name = c.check === "field" ? (c.label ?? c.id ?? "field") : c.check;
-      out.push(a ? `Expect ${n}, ${vbsString(name)}, ${a}, ${vbsText(c.op)}, ${vbsString(c.value)}` : oneLine(`' TODO: check not exported (${c.check} ${c.op} "${c.value}"): SAP GUI scripting has no equivalent, or the id is not a full id`));
+      out.push(a ? `Expect ${n}, ${vbsString(name, known)}, ${a}, ${vbsText(c.op)}, ${vbsString(c.value, known)}` : oneLine(`' TODO: check not exported (${c.check} ${c.op} "${c.value}"): SAP GUI scripting has no equivalent, or the id is not a full id`));
     }
     out.push("");
   });

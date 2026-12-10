@@ -77,7 +77,7 @@ describe("a set whose text cursor never came", () => {
     expect(f.typed.get(0)).toHaveLength(1);
     expect(f.typed.get(0)?.[0]).toMatchObject({ name: "ZHDR-REF", value: "OK-1" });
     const view = await f.d.look({ compact: true });
-    expect(view).toContain("ZHDR-REF@20=[OK-1] (typed, sent with the next Enter)");
+    expect(view).toContain('txtZHDR-REF  field   = "OK-1"  (edit)  (typed, sent with the next Enter)');
     expect(view).not.toContain("BAD");
   });
 
@@ -334,6 +334,60 @@ describe("a Tab chain", () => {
     // A field set by a click puts the cursor in it: Enter is plain Enter again.
     await f.d.act({ do: "set", id: "ZHDR-REF", value: "R" });
     expect((await enter(f)).run).toBe(true);
+  });
+
+  test("a dropdown chosen with the arrows is left with Tab: Enter after it is judged as after Tab (refused with SAP_WRITE=off)", async () => {
+    // XD01, live 2026-12-06: after the language the Tab went onto "Other communication...", and the Enter pressed it.
+    const kind = el({ kind: "dropdown", name: "ZHDR-KIND", key: "A", valueList: "K", row: 5, col: 20, width: 10 });
+    const f = fakeDriver(screen([main({ elements: [...FIELDS, POST, kind] })]), [
+      { key: "A", value: "Alpha" },
+      { key: "B", value: "Beta" },
+    ]);
+    expect((await enter(f)).run).toBe(true);
+    expect(await f.d.act({ do: "combo", id: "ZHDR-KIND", key: "B" })).toContain('chose B "Beta"');
+    expect(steps(f).at(-1)).toMatchObject({ do: "combo", how: "arrows" });
+    expect((await enter(f)).run).toBe(false);
+    // A field set by a click puts the cursor in it: Enter is plain Enter again.
+    await f.d.act({ do: "set", id: "ZHDR-REF", value: "R" });
+    expect((await enter(f)).run).toBe(true);
+  });
+
+  const kindDd = (over: Partial<DiagElement> = {}) => el({ kind: "dropdown", name: "ZHDR-KIND", key: "A", valueList: "K", row: 5, col: 20, width: 10, ...over });
+  const AB = [
+    { key: "A", value: "Alpha" },
+    { key: "B", value: "Beta" },
+  ];
+  test("the blank entry is left with Tab too: Enter after it is judged as after Tab", async () => {
+    const f = fakeDriver(screen([main({ elements: [...FIELDS, POST, kindDd()] })]), AB);
+    await f.d.act({ do: "combo", id: "ZHDR-KIND", key: "" });
+    expect(steps(f).at(-1)).toMatchObject({ do: "combo", how: "clear" });
+    expect((await enter(f)).run).toBe(false);
+  });
+  test("the host reports that its Tabs ended with a field's caret: Enter after the dropdown is a plain Enter", async () => {
+    const f = fakeDriver(screen([main({ elements: [...FIELDS, POST, kindDd()] })]), AB, undefined, { act: (a) => (a.do === "combo" ? { done: true, caret: true } : undefined) });
+    await f.d.act({ do: "combo", id: "ZHDR-KIND", key: "B" });
+    expect((await enter(f)).run).toBe(true);
+    // No caret reported: as before, refused, and the refusal says how to make it a plain Enter.
+    const g = fakeDriver(screen([main({ elements: [...FIELDS, POST, kindDd()] })]), AB, undefined, { act: (a) => (a.do === "combo" ? { done: true, caret: false } : undefined) });
+    await g.d.act({ do: "combo", id: "ZHDR-KIND", key: "B" });
+    const r = await enter(g);
+    expect(r.run).toBe(false);
+    expect(JSON.stringify(r)).toContain("a set of a field by a click first makes it a plain Enter");
+  });
+  test("a dropdown with a function code: its Tab is judged on the screen SAP sent for the choice, whatever the host reports", async () => {
+    for (const how of ["B", ""]) {
+      let f: Fake | undefined;
+      f = fakeDriver(screen([main({ elements: [...FIELDS, POST, kindDd({ fcode: "ZKIND" })] })]), AB, undefined, {
+        act: (a) => {
+          // The choice goes to SAP at once: its next screen comes during the combo step.
+          if (a.do === "combo" && f) f.steps.set(0, (f.steps.get(0) ?? 0) + 1);
+          return a.do === "combo" ? { done: true, caret: true } : undefined;
+        },
+      });
+      await f.d.act({ do: "combo", id: "ZHDR-KIND", key: how }).catch(() => "");
+      expect(steps(f).at(-1)).toMatchObject({ do: "combo", fcode: true });
+      expect((await enter(f)).run).toBe(false);
+    }
   });
 
   test("refused while a window SAP GUI drew itself is on top: nothing sent", async () => {

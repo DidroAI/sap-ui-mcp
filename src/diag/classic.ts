@@ -18,7 +18,7 @@
  * in the notes.
  */
 import { Budget, OVER } from "./budget.js";
-import type { DiagArea, DiagContainer, DiagElement, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTableRow, DiagTabstrip } from "./screen.js";
+import type { DiagArea, DiagContainer, DiagElement, DiagElementScroll, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTableRow, DiagTabstrip } from "./screen.js";
 import { bagTooltip, clean, cstringAt, cstrings, decode, iconText, keep, keyName } from "./text.js";
 import { type DiagItem, hasId, ID, ITEM, itemKey, UNREAD_IDS } from "./wire.js";
 
@@ -70,6 +70,8 @@ interface Level extends DiagArea {
   /** Where its content is scrolled to, when it is larger than its area. */
   firstRow?: number;
   firstCol?: number;
+  /** Rows of its content, when it scrolls (the scroll item's first number). */
+  rows?: number;
 }
 
 /**
@@ -105,6 +107,8 @@ export interface WindowState {
   menus: DiagMenuEntry[];
   toolbar: DiagKey[];
   keys: DiagKey[];
+  /** The function keys (sub-id 04) were read whole (DiagWindow.keysRead). */
+  keysRead?: boolean;
   elements: DiagElement[];
   tabstrips: DiagTabstrip[];
   tables: DiagTable[];
@@ -224,6 +228,8 @@ export class ClassicState {
   modeEnded?: (internalMode: number, budget: Budget) => void;
   /** What the message being read may still make. */
   private budget = new Budget();
+  /** SAP GUI's last request was read whole by clientValues: the budget not spent, nothing failed. */
+  sentComplete = false;
 
   constructor(private readonly note: (what: string) => void) {}
 
@@ -248,13 +254,14 @@ export class ClassicState {
   }
 
   /** Absolute origin of the innermost container, and the rectangle its content is cut to (end exclusive). */
-  private origin(): { row: number; col: number; top: number; left: number; bottom: number; right: number } {
+  private origin(): { row: number; col: number; top: number; left: number; bottom: number; right: number; scroll?: DiagElementScroll } {
     let row = 0;
     let col = 0;
     let top = 0;
     let left = 0;
     let bottom = Number.MAX_SAFE_INTEGER;
     let right = Number.MAX_SAFE_INTEGER;
+    let scroll: DiagElementScroll | undefined;
     for (const l of this.path) {
       row += l.row;
       col += l.col;
@@ -262,10 +269,12 @@ export class ClassicState {
       left = Math.max(left, col);
       if (l.height) bottom = Math.min(bottom, row + l.height);
       if (l.width) right = Math.min(right, col + l.width);
+      // The innermost area that scrolls on its own and is taller than it shows.
+      if (l.kind !== "table" && l.kind !== "control" && l.firstRow !== undefined && l.height && (l.rows ?? 0) > l.height) scroll = { top: row, bottom: row + l.height, left: col, right: col + (l.width || 0), by: l.firstRow, rows: l.rows as number };
       row -= l.firstRow ?? 0;
       col -= l.firstCol ?? 0;
     }
-    return { row, col, top, left, bottom, right };
+    return { row, col, top, left, bottom, right, ...(scroll ? { scroll } : {}) };
   }
 
   /** The names of the chain: one array for all that is placed in it while it stays the same. */
@@ -379,9 +388,11 @@ export class ClassicState {
    */
   clientValues(items: DiagItem[], budget = new Budget()): SentCell[] {
     this.budget = budget;
+    this.sentComplete = false;
     const w = this.windows[this.windows.length - 1];
     const sent: SentCell[] = [];
     if (!w) return sent;
+    let failed = false;
     const { path, deep } = this;
     this.leave();
     try {
@@ -398,6 +409,7 @@ export class ClassicState {
         }
       }
     } catch (e) {
+      failed = true;
       this.note(`values from SAP GUI not read: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       this.path = path;
@@ -405,6 +417,7 @@ export class ClassicState {
       this.named = undefined;
       this.unlook();
     }
+    this.sentComplete = !failed && !budget.short;
     return sent;
   }
 
@@ -417,7 +430,20 @@ export class ClassicState {
     const out: SentCell[] = [];
     if (!this.take(w.tables.length, "cells SAP GUI sent")) return out;
     const table = w.tables.find((t) => t.row === o.row && t.col === o.col) ?? (w.tables.length === 1 ? w.tables[0] : undefined);
-    if (!table || !this.take(table.rows.length, "cells SAP GUI sent")) return out;
+    if (!table) {
+      // Cells of a table not known here: kept with no table name, so that nobody says the request carried none.
+      for (let i = 0; i + 5 <= v.length && this.take(1, "cells SAP GUI sent"); ) {
+        const line = v.readUInt16BE(i);
+        const column = v.readUInt16BE(i + 2) - 1;
+        let j = i + 5;
+        while (j < v.length && v[j] !== 0) j++;
+        const text = keep(clean(this.text(v.subarray(i + 5, j))).trim());
+        i = j + 1;
+        if (line >= 1 && column >= 0) out.push({ table: "", index: line - 1, column, text });
+      }
+      return out;
+    }
+    if (!this.take(table.rows.length, "cells SAP GUI sent")) return out;
     const first = table.rows[0]?.index ?? 0;
     const rows = new Map<number, DiagTableRow>();
     for (const r of table.rows) if (!rows.has(r.index)) rows.set(r.index, r);
@@ -538,6 +564,7 @@ export class ClassicState {
       w.menus = before.menus;
       w.toolbar = before.toolbar;
       w.keys = before.keys;
+      if (before.keysRead) w.keysRead = true;
       w.guiStatus = before.guiStatus;
       w.guiStatusProgram = before.guiStatusProgram;
     }
@@ -696,6 +723,7 @@ export class ClassicState {
           // A subscreen or tab page larger than its area scrolls on its own.
           level.firstRow = i32(4);
           level.firstCol = i32(5);
+          level.rows = i32(0);
         }
         return;
       }
@@ -813,7 +841,13 @@ export class ClassicState {
       return { vkey: e.vkey, key: keyName(e.vkey), text: keep(it.text), tooltip: keep(e.info.trim() || it.tooltip || ""), icon: keep(it.icon ?? ""), enabled: (e.flags & 0x02) !== 0 };
     });
     if (sid === 0x03) w.toolbar = keys;
-    else if (sid === 0x04) w.keys = keys;
+    else if (sid === 0x04) {
+      w.keys = keys;
+      // Every entry read (the entries fill the item exactly): a key not among them is not active. Cut short by the
+      // budget or a damaged entry, a missing key proves nothing.
+      if (i === v.length) w.keysRead = true;
+      else delete w.keysRead;
+    }
   }
 
   /**
@@ -1019,6 +1053,7 @@ export class ClassicState {
       if ((attr & BIT.valueHelp) !== 0) el.valueHelp = true;
       this.origins.set(el, o.row);
       if (el.row < o.top || el.row >= o.bottom || el.col < o.left || el.col >= o.right) el.scrolledOut = true;
+      if (o.scroll) el.scroll = o.scroll;
       this.element(el, a, body);
       // Its texts are parts of the element's bytes, made into texts of their own to be kept.
       for (const [k, x] of Object.entries(el)) if (typeof x === "string") (el as unknown as Record<string, string>)[k] = keep(x);
@@ -1092,6 +1127,8 @@ export class ClassicState {
         const out = x.row < o.top || x.row >= o.bottom || x.col < o.left || x.col >= o.right;
         if (out) x.scrolledOut = true;
         else delete x.scrolledOut;
+        if (o.scroll) x.scroll = o.scroll;
+        else delete x.scroll;
         here.push(x);
       }
       // Their places changed.
@@ -1159,13 +1196,16 @@ export class ClassicState {
       // The state ("X" or blank), the width shown (2 bytes), 5 bytes that are 0 in every capture (not read),
       // the length of the text (2 bytes), the text: 58 00 04 00 00 00 00 00 00 04 "Done" is a ticked "Done".
       // A box with a function code (it sends a request when ticked) has the code's length at bytes 5 and 7, and the
-      // text starts with it: 58 00 1e 00 00 03 00 03 00 1e "=C1Batch" is a ticked "Batch" with function code C1.
+      // text starts with it, the length not counting it: 58 00 1e 00 00 03 00 03 00 1e "=C1" then 30 characters of
+      // text ("Batch" and blanks) is a ticked "Batch" with function code C1. Read with the code counted in, SE11's
+      // "=CHANGE_RADIO" took 13 of 18: "Datab" for "Database table".
       el.kind = etype === EL.checkbox ? "checkbox" : "radio";
       el.checked = body[0] === 0x58;
       const length = body.length >= 10 ? body.readUInt16BE(8) : 0;
-      let raw = this.text(body.subarray(10, 10 + length));
       const codeLength = body[5] ?? 0;
-      if (codeLength > 1 && raw.startsWith("=")) {
+      const coded = codeLength > 1 && body[10] === 0x3d;
+      let raw = this.text(body.subarray(10, 10 + length + (coded ? codeLength : 0)));
+      if (coded && raw.startsWith("=")) {
         el.fcode = raw.slice(1, codeLength).trim();
         raw = raw.slice(codeLength);
       }
@@ -1287,7 +1327,7 @@ export class ClassicState {
       this.build = undefined;
       return;
     }
-    const table: DiagTable = { name: clean(decode(v.subarray(100, 130), false)).trim() || (level?.name ?? ""), program: clean(decode(v.subarray(60, 100), false)).trim(), title: "", row: o.row, col: o.col, width: level?.width || u16(6), height: level?.height || u16(8), columns: [], rows: [], totalRows: u16(13), visibleRows: u16(15), path: this.names().slice(0, -1) };
+    const table: DiagTable = { name: clean(decode(v.subarray(100, 130), false)).trim() || (level?.name ?? ""), program: clean(decode(v.subarray(60, 100), false)).trim(), title: "", row: o.row, col: o.col, width: level?.width || u16(6), height: level?.height || u16(8), columns: [], rows: [], totalRows: u16(13), visibleRows: u16(15), path: this.names().slice(0, -1) , ...(o.scroll ? { scroll: o.scroll } : {}) };
     const orderAt = u16(17) || 131;
     const widthsAt = u16(29) || orderAt + 2 * count + 2 * (count + 2);
     // A table without a title (ME23N's items) has 0 at 48: its column titles start right after the widths.

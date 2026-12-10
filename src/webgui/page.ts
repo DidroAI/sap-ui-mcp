@@ -27,6 +27,8 @@ export interface LookResult {
    * label: mergeLabels (field-labels.ts) leaves such a field's name alone.
    */
   windows: { id: string; title: string; lines: string[]; named?: string[] }[];
+  /** Buttons the lines name by their tooltip, which starts with the text the button shows ("Hold Document (F5)"): that text ("Hold"), by id. */
+  shown?: Record<string, string>;
 }
 
 /** The full read of one Web GUI frame: every control as a line, by window. */
@@ -50,6 +52,13 @@ export function extractLook(limits: {
       t.startsWith(" ") ? 1 : 0,
       t.endsWith(" ") ? t.length - 1 : t.length,
     );
+  };
+  /** Do two texts say something alike (core/words.ts alike; this code runs in the page, so it is written out here). */
+  const alikeTexts = (a: string, b: string) => {
+    const stop = ["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "f\u00fcr", "mit"];
+    const ws = (s: string) => s.toLowerCase().split(/[^a-z0-9\u00e4\u00f6\u00fc\u00df]+/).filter((w) => w.length > 2 && !stop.includes(w));
+    const y = ws(b);
+    return ws(a).some((p) => y.some((q) => p === q || (p.length >= 4 && q.length >= 4 && p.slice(0, 4) === q.slice(0, 4))));
   };
   const unesc = (s: string) =>
     s
@@ -184,6 +193,20 @@ export function extractLook(limits: {
   const labelEl = new Map<string, Element>();
   const describedBy = new Map<string, string>();
   const labelNamed = new Map<string, string>();
+  /**
+   * The labels SAP ties to a field on screen (not a description written after its field): a field with no label
+   * of its own may stand right of one (rowName). Its text is on that field's line already, so the guard reads
+   * no word it did not read before (a list choice, a question).
+   */
+  const rowLabels: { r: DOMRect; modal: number; text: string; sel?: string }[] = [];
+  /**
+   * A selection screen's texts belong to one criterion ("%_SO_V01_%_APP_%-TEXT", its name; "-TO_TEXT", the "to"
+   * before its upper bound), as a field of one (SO_V01-LOW, %_SO_V01_%_APP_%-OPTI_PUSH): its select-option or
+   * parameter, else "". A "to" names no other field (KSB1's second column: the field right of a criterion is not its
+   * "to"), and a criterion's name no field of another (a field of none, a description, keeps it); see rowName.
+   */
+  const criterion = (sid: string) => /\/[a-z]+%_(.+)_%_APP_%-[A-Z_]+$/.exec(sid)?.[1] ?? /\/[a-z]+([^/]+)-(?:LOW|HIGH)$/.exec(sid)?.[1] ?? "";
+  const LABELLED = /^Gui(C?TextField|PasswordField|ComboBox)$/;
   for (const el of Array.from(
     document.querySelectorAll("[data-ls*=\"Type:'GuiLabel'\"]"),
   )) {
@@ -194,10 +217,13 @@ export function extractLook(limits: {
     if (!t || !visible(el)) continue;
     const own = info(el).sid;
     if (/\/lbl[^/]+$/.test(own) && !labelNamed.has(own)) labelNamed.set(own, t);
-    if (!forId) continue;
-    const k = unesc(forId);
-    const field = document.getElementById(k);
+    const k = forId ? unesc(forId) : "";
+    const field = k ? document.getElementById(k) : null;
     const after = !!field && visible(field) && el.getBoundingClientRect().left >= field.getBoundingClientRect().right - 1;
+    if (!forId) continue;
+    const selText = /%_APP_%-(TO_)?TEXT$/.exec(own);
+    if (!after && field && visible(field) && LABELLED.test(info(field).type) && !/\[\d+,\d+\]$/.test(own) && !selText?.[1])
+      rowLabels.push({ r: el.getBoundingClientRect(), modal: info(el).modal, text: t, ...(selText ? { sel: criterion(own) } : {}) });
     if (after) {
       describedBy.set(k, describedBy.has(k) ? `${describedBy.get(k)} ${t}` : t);
       continue;
@@ -208,26 +234,67 @@ export function extractLook(limits: {
   // Radio buttons: a field with no label of its own to the right of one is named by its text
   // (SM30: "( ) Variant [______]", whose field's tooltip is "extended table maintenance: Name of a selection variant").
   // A checkbox's text names the box, not a field after it ("[ ] Test run" then "Posting date").
+  // Only one of the field's own window: a popup stands over the screen behind it, whose radio buttons may
+  // sit on a popup field's row.
   const selectors = Array.from(document.querySelectorAll("[data-ls*=\"Type:'GuiRadioButton'\"]"))
     .filter((x) => x.tagName !== "INPUT" && !/\[\d+,\d+\]$/.test(info(x).sid) && visible(x))
     .map((x) => {
       const xls = x.getAttribute("data-ls") ?? "";
-      return { r: x.getBoundingClientRect(), text: prop(xls, 4) || norm((x as HTMLElement).innerText) || prop(xls, 5) };
+      return { r: x.getBoundingClientRect(), modal: info(x).modal, text: prop(xls, 4) || norm((x as HTMLElement).innerText) || prop(xls, 5) };
     })
     .filter((x) => x.text);
-  /** The text of the radio button right before a field on its row, if one is there. */
+  /** The text of the radio button of the field's window right before it on its row, if one is there. */
   const besideName = (el: Element) => {
     const f = el.getBoundingClientRect();
+    const modal = info(el).modal;
     let best: { gap: number; text: string } | undefined;
     for (const x of selectors) {
+      if (x.modal !== modal) continue;
       const gap = f.left - x.r.right;
       const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
       if (sameRow && gap >= -1 && gap < 160 && (!best || gap < best.gap)) best = { gap, text: x.text };
     }
     return best?.text ?? "";
   };
-  /** The name of a field: its label, else the label of its SAP name, else "". */
-  const nameOf = (el: Element, sid: string) => labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? "";
+  /**
+   * The label the screen shows left of a field that has none of its own: the nearest one on its row, in its
+   * window, across the fields between (MM03: "Material [M-08] [Flatscreen ...]" names the description field
+   * "Material", as SAP GUI's LeftLabel does), rather than the field's dictionary text ("Material Description").
+   * Only for a read-only field (the description of the one before it): an input keeps its tooltip, the words of
+   * what it takes (FB70's tax code right of "Tax Amount [____]" stays "Tax Code").
+   */
+  const rowName = (el: Element, sid: string) => {
+    const f = el.getBoundingClientRect();
+    const modal = info(el).modal;
+    const own = criterion(sid);
+    let best: { right: number; text: string; mine: boolean } | undefined;
+    for (const x of rowLabels) {
+      // A selection screen's name of another criterion is not this field's.
+      if (x.modal !== modal || x.r.right > f.left + 1 || (own && x.sel !== undefined && x.sel !== own)) continue;
+      const sameRow = x.r.top < f.bottom - 2 && x.r.bottom > f.top + 2;
+      if (sameRow && (!best || x.r.right > best.right)) best = { right: x.r.right, text: x.text, mine: !!own && x.sel === own };
+    }
+    return best ?? { text: "", mine: false };
+  };
+  /**
+   * The row label a field or dropdown with no label of its own takes (rowName), or "": only a read-only one, not a
+   * cell ([col,row]), and not one whose tooltip asks ("...?"): the guard reads a popup's question from its fields' names
+   * (assess.ts commitQuestion). A label drawn apart right before it still names it (field-labels.ts).
+   * A field whose tooltip says something else than the row label is not that label's description: it keeps its
+   * tooltip (VA03: "Net value [9.018,00] [USD]", the currency is "SD Document Currency", not "Net value"; MM03's
+   * description "Material Description" stays "Material"). Same rule as SAP GUI scripting (sapgui/format.ts ownLabels):
+   * there a LeftLabel is dropped when another field owns it; here every row label is one SAP ties to another field
+   * (rowLabels keeps no other), so a text that names no field never names a field here at all.
+   */
+  const rowNamed = (el: Element, sid: string, tip: string, ro: boolean) => {
+    if (!ro || /\[\d+,\d+\]$/.test(sid) || /\?\s*$/.test(tip)) return "";
+    // A selection screen's text of the field's own criterion names it whatever its tooltip ("Selection option").
+    const { text, mine } = rowName(el, sid);
+    return text && tip && !mine && !alikeTexts(tip, text) ? "" : text;
+  };
+  /** The name of a field: its label, else the label of its SAP name (S/4HANA writes some as lbl*NAME), else "". */
+  const nameOf = (el: Element, sid: string) =>
+    labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl*$1")) ?? "";
 
   // SAP's message popup (a message shown in a window of its own): an icon label says its type, and the
   // text is cut over the labels MESSTXT1, MESSTXT2... The view gives it as the status bar's message is
@@ -259,6 +326,8 @@ export function extractLook(limits: {
     if (!named.has(modal)) named.set(modal, []);
     named.get(modal)!.push(sid);
   };
+  /** Buttons the view names by their tooltip, which starts with the text they show: that text, by id. */
+  const shown: Record<string, string> = {};
   const out = (modal: number, line: string) => {
     if (!lines.has(modal)) lines.set(modal, []);
     lines.get(modal)!.push(line);
@@ -404,10 +473,11 @@ export function extractLook(limits: {
           }
         }
         const inTable = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid);
-        const lab = nameOf(el, sid) || (inTable ? (tip ? "" : colTitle) : besideName(el));
-        if (lab && !inTable) nameKept(modal, sid);
+        const own = nameOf(el, sid) || (inTable ? (tip ? "" : colTitle) : besideName(el));
+        if (own && !inTable) nameKept(modal, sid);
         const described = describedBy.get(el.id);
         const ro = fieldLocked(el);
+        const lab = own || rowNamed(el, sid, tip, ro);
         // A password is never written out, whatever type SAP gives the field.
         const secret =
           type === "GuiPasswordField" ||
@@ -419,9 +489,15 @@ export function extractLook(limits: {
           !ro &&
           (el.getAttribute("aria-required") === "true" ||
             /--required\b|Required\b|urEdf2Req/.test(`${el.closest(".lsField")?.className ?? ""} ${el.className} ${lbl?.className ?? ""} ${lbl?.firstElementChild?.className ?? ""}`));
+        // A value help: Web GUI binds F4 to the field itself (lsevents FieldHelpPress sends vkey/4; ECC and S/4HANA 2025,
+        // read-only fields too). Its help icon only shows on hover or focus. Table-control and list cells ([col,row]) are
+        // left unmarked, as in the SAP GUI view; vkey/40 and up are other keys.
+        const ev = el.getAttribute("lsevents") ?? "";
+        const help = ev.indexOf("FieldHelpPress");
+        const f4 = !/\[\d+,\d+\]$/.test(sid) && help >= 0 && /^[^\]]*vkey\/4(?!\d)/.test(ev.slice(help));
         out(
           modal,
-          `${sid}  field  ${lab || tip || norm(el.getAttribute("aria-label")) || norm(el.getAttribute("placeholder"))} = "${val}"${described && !secret ? ` ${described}` : ""}  (${ro ? "read-only" : "edit"})${required ? "  required" : ""}${cursorTold && document.activeElement === el ? "  (cursor here)" : ""}`,
+          `${sid}  field  ${lab || tip || norm(el.getAttribute("aria-label")) || norm(el.getAttribute("placeholder"))} = "${val}"${described && !secret ? ` ${described}` : ""}  (${ro ? "read-only" : "edit"})${required ? "  required" : ""}${f4 ? "  (f4)" : ""}${cursorTold && document.activeElement === el ? "  (cursor here)" : ""}`,
         );
         break;
       }
@@ -473,7 +549,7 @@ export function extractLook(limits: {
         // A dropdown cell of a table control scrolled out sideways is not on the screen.
         const tblC = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
         if (tblC && !inView(el, tblC.getBoundingClientRect())) break;
-        const lab = nameOf(el, sid) || tip;
+        const lab = nameOf(el, sid) || rowNamed(el, sid, tip, fieldLocked(el)) || tip;
         if (nameOf(el, sid)) nameKept(modal, sid);
         // S/4HANA 2025 keeps the field name in key 3 (VBAK-LIFSKSAPMV45A), not the selected key.
         const k3 = prop(ls, 3);
@@ -537,6 +613,8 @@ export function extractLook(limits: {
         if (!t && !tip) break;
         // "Back" with tooltip "Back (F3)": one name, with its key.
         const name = tip && (!t || tip.startsWith(t)) ? tip : t;
+        // "Hold" with tooltip "Hold Document (F5)": the text it shows, for the compact view (`Hold: Hold Document (F5)`).
+        if (t && name === tip && tip !== t) shown[sid] = t;
         // A button SAP shows greyed out takes no click (the role details of a partner that has no role to show).
         const grey = /--disabled\b|Dsbl\b/.test(typeof h.className === "string" ? h.className : "") || el.getAttribute("aria-disabled") === "true";
         out(
@@ -694,7 +772,14 @@ export function extractLook(limits: {
           return `${name}=${headTitle(th)}`;
         });
         const s = scrollInfo(el.id);
-        const shown = m.rows.filter(([, r]) => inView(r.tr, m.box));
+        // The rows SAP drew in the grid's box, also those above or below the page's view: a grid with no
+        // scrollbar of its own holds all its rows, and the page scrolls them (FD10N's 18 rows, 14 in view,
+        // read "no rows 14 to 17": bench FIN-03, S/4HANA Web GUI, 2026-12-06).
+        const inBox = (tr: Element) => {
+          const r = tr.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.bottom > m.box.top + 2 && r.top < m.box.bottom - 2 && r.right > m.box.left + 2 && r.left < m.box.right - 2;
+        };
+        const shown = m.rows.filter(([, r]) => inBox(r.tr));
         const total = Number.isNaN(s.total) ? m.rows.length : s.total;
         const idOfCol = (c: number, i: number) => /\/col([^/]+)$/.exec(m.heads.get(c) ? info(m.heads.get(c)!).sid : "")?.[1] ?? colIds[i] ?? String(c);
         // A title above the column headers (the two lists of "Change Layout").
@@ -1063,9 +1148,10 @@ export function extractLook(limits: {
     if (typeof live === "string" && /^[A-Z0-9_/.]+$/i.test(live)) transaction = live.toUpperCase();
   }
   if (!transaction) {
-    const m = /urltxstr:'\*?([A-Z0-9_/]+)/.exec(
-      document.documentElement.innerHTML,
-    );
+    // Web GUI's start configuration is a script: read there first, the whole page (costly) only when no script has it,
+    // since the transaction lists (SAP_BLOCK_TCODES) check the transaction found.
+    const START = /urltxstr:'\*?([A-Z0-9_/]+)/;
+    const m = START.exec(Array.from(document.scripts, (x) => x.textContent ?? "").join("\n")) ?? START.exec(document.documentElement.innerHTML);
     if (m?.[1]) transaction = `${m[1]} (start)`;
   }
   const windows = [...lines.keys()]
@@ -1087,6 +1173,7 @@ export function extractLook(limits: {
     screen: screen ?? "",
     system,
     windows,
+    shown,
   };
 }
 
@@ -1124,6 +1211,38 @@ export function extractClientPopups(): ClientPopup[] {
     out.push({ id: el.id, title, text, buttons });
   }
   return out;
+}
+
+/**
+ * The text of a message on the page that says the connection to the server dropped ("Server connection not
+ * available"), when one is drawn; "" otherwise. Web GUI draws it over the screen with no scripting id and not as one
+ * of its popup windows (bench 2026-12-07: the view showed the old screen, and every click timed out). Found by its
+ * words at the start of a text, drawn (in view, not hidden, not see-through), and outside SAP's own controls
+ * (`lsdata`, `data-ls`): a status bar, a list line or a field that says the same is the screen's content, not the page's.
+ */
+export function extractConnectionLost(): string {
+  const said =
+    /^\s*(?:server connection (?:is )?not available|(?:the )?connection to (?:the )?server (?:is |was |has been )?(?:lost|interrupted|not available|unavailable)|no connection to (?:the )?server|serververbindung (?:ist )?nicht verfügbar|(?:die )?verbindung zum server (?:ist )?(?:nicht verfügbar|unterbrochen|verloren)|(?:la )?connexion (?:au|avec le) serveur (?:est )?(?:non disponible|indisponible|interrompue|perdue)|(?:la )?conexión (?:con el|al) servidor no (?:está )?disponible)/i;
+  const clean = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, " ").replace(/^ | $/g, "");
+  if (!document.body) return "";
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const t = n.nodeValue ?? "";
+    if (t.length > 200 || !said.test(t)) continue;
+    const el = n.parentElement;
+    if (!el || el.closest("[lsdata],[data-ls],script,style,template")) continue;
+    const check = (el as HTMLElement & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+    if (typeof check === "function" && !check.call(el, { opacityProperty: true, visibilityProperty: true })) continue;
+    const st = getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) continue;
+    // The message with its next lines ("Try again later"), from the nearest box that holds a little more text.
+    let box: HTMLElement = el;
+    for (let i = 0; i < 3 && box.parentElement && box.parentElement !== document.body && clean(box.parentElement.innerText).length <= 200; i++) box = box.parentElement;
+    return clean(box.innerText || t).slice(0, 200);
+  }
+  return "";
 }
 
 /**
@@ -1268,8 +1387,10 @@ export function focusListOwner(): boolean {
   const owner =
     (l.id.endsWith("_TALB") ? document.getElementById(l.id.slice(0, -5)) : null) ??
     Array.from(document.querySelectorAll("[aria-owns],[aria-controls],[data-ls],[lsdata]")).find(
+      // Never the list or an entry of it: the Escape must come from the field.
       (e) =>
-        !l.contains(e) && `${e.getAttribute("aria-owns") ?? ""} ${e.getAttribute("aria-controls") ?? ""}`.split(/\s+/).includes(l.id) || plain(`${e.getAttribute("data-ls") ?? ""}${e.getAttribute("lsdata") ?? ""}`).includes(`'${l.id}'`),
+        !l.contains(e) &&
+        (`${e.getAttribute("aria-owns") ?? ""} ${e.getAttribute("aria-controls") ?? ""}`.split(/\s+/).includes(l.id) || plain(`${e.getAttribute("data-ls") ?? ""}${e.getAttribute("lsdata") ?? ""}`).includes(`'${l.id}'`)),
     );
   if (!(owner instanceof HTMLElement)) return false;
   owner.focus();
@@ -1821,7 +1942,8 @@ export function extractMenus(): MenuEntry[] {
     // ECC: lsdata="{1:'Create',15:'F8',18:{ModalNo:0,SID:'wnd[0]/mbar/menu[0]/menu[3]',Type:'GuiMenu'}}"
     for (const m of execAll(src, /lsdata="(\{1:'[^"]*)"/g)) {
       const ls = m[1] ?? "";
-      const sid = /SID:'((?:[^'\\\\]|\\\\.)*)'/.exec(ls)?.[1] ?? "";
+      // As in a drawn row below: a backslash escapes one character (\x27, \').
+      const sid = /SID:'((?:[^'\\]|\\.)*)'/.exec(ls)?.[1] ?? "";
       add(sid.replace(/\\\\/g, "\\"), prop(ls, 1), prop(ls, 15), greyTag(src.slice(m.index + m[0].length, src.indexOf(">", m.index + m[0].length) + 1)));
     }
     // S/4HANA 2025 writes the template's lsdata as JSON in single quotes.
@@ -1933,7 +2055,10 @@ export function extractFacts(): PageFacts {
     if (typeof live === "string" && /^[A-Z0-9_/.]+$/i.test(live)) transaction = live.toUpperCase();
   }
   if (!transaction && webgui) {
-    const m = /urltxstr:'\*?([A-Z0-9_/]+)/.exec(document.documentElement.innerHTML);
+    // Web GUI's start configuration is a script: read there first, the whole page (costly) only when no script has it,
+    // since the transaction lists (SAP_BLOCK_TCODES) check the transaction found.
+    const START = /urltxstr:'\*?([A-Z0-9_/]+)/;
+    const m = START.exec(Array.from(document.scripts, (x) => x.textContent ?? "").join("\n")) ?? START.exec(document.documentElement.innerHTML);
     if (m?.[1]) transaction = `${m[1]} (start)`;
   }
   const program = sys("DYNPRO").split("/")[0] ?? "";
@@ -2035,6 +2160,8 @@ export interface Scrolled {
   first: number;
   visible: number;
   total: number;
+  /** The first row the scroll aimed at, from 0, within the rows the control can start at. */
+  aimed?: number;
   /** False when this Web GUI gives no access to its scrollbar object: the caller then clicks the scrollbar. */
   moved: boolean;
   /** DOM id of the scrollbar, for the caller's fallback. */
@@ -2071,7 +2198,17 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
     const horizontal = /5:'HORIZONTAL'/.test(ls);
     return owner === root.id && horizontal === sideways && (sideways ? (e as HTMLElement).offsetWidth > 0 : (e as HTMLElement).offsetHeight > 0);
   });
-  if (!bar) return sideways ? `all columns of ${a.sid} are on screen: nothing to scroll sideways` : `all rows of ${a.sid} are on screen: nothing to scroll`;
+  if (!bar) {
+    if (sideways) return `all columns of ${a.sid} are on screen: nothing to scroll sideways`;
+    // No scrollbar: SAP drew every row, and the view reads them all, also those the page shows only when
+    // scrolled (FD10N, bench FIN-03). The row asked for is brought into the page's view, for a screenshot.
+    const grid = /Type:'GuiGridView'/.test(root.getAttribute("data-ls") ?? "");
+    const rows = new Set(Array.from(grid ? root.querySelectorAll("td[lsmatrixrowindex]") : []).map((td) => Number(td.getAttribute("lsmatrixrowindex"))).filter((n) => n > 0));
+    if (grid && typeof a.to === "number") root.querySelector(`td[lsmatrixrowindex='${a.to + 1}']`)?.closest("tr")?.scrollIntoView({ block: "nearest" });
+    // Past the views' cap (core/reads.ts ROW_CAP, 120) the view shows the first rows only: lists.ts adds the read of the rest.
+    if (rows.size > 120) return `all rows of ${a.sid} are drawn (0 to ${rows.size - 1}): nothing to scroll`;
+    return rows.size ? `all rows of ${a.sid} are drawn (0 to ${rows.size - 1}) and in the view: nothing to scroll` : `all rows of ${a.sid} are drawn and in the view: nothing to scroll`;
+  }
   // The scrollbar's object, from the event it handles: it knows where the list is now. The element's
   // lsdata only says where it was when the server last drew it; a grid that scrolls in the page moves on.
   interface Bar {
@@ -2147,7 +2284,7 @@ export function scrollControl(a: { sid: string; to: number | string }): Scrolled
   else if (a.to === "here") want = pos;
   else return `scroll "to" is a row number, "next", "prev", "first" or "last"; sideways "right", "left", "leftmost" or "rightmost"`;
   want = Math.min(Math.max(1, want), Math.max(1, max));
-  const res: Scrolled = { sid: a.sid, from: pos - 1, first: want - 1, visible, total: Number.isNaN(total) ? max + visible - 1 : total, moved: true, bar: bar.id };
+  const res: Scrolled = { sid: a.sid, from: pos - 1, first: want - 1, aimed: want - 1, visible, total: Number.isNaN(total) ? max + visible - 1 : total, moved: true, bar: bar.id };
   if (want === pos) return res;
   if (!live?.scrollToPosition) return { ...res, first: pos - 1, moved: false };
   live.scrollToPosition(want);

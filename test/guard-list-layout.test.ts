@@ -153,7 +153,7 @@ describe("Web GUI: Adopt (Enter) in ECC's Change Layout", () => {
   test("Adopt not bound to Enter, and an unknown button of the dialog, are still refused", () => {
     for (const id of ["wnd[1]/usr/btnLAY_ADOPT", "wnd[1]/usr/btnLAY_TRANS"]) {
       expect([id, web({ do: "press", id }, ECC_LAYOUT_POPUP)]).toEqual([id, "commit"]);
-      expect(refusal({ do: "press", id }, ECC_LAYOUT_POPUP)).toContain("Tell the user which step was refused");
+      expect(refusal({ do: "press", id }, ECC_LAYOUT_POPUP)).toContain("Otherwise tell the user which step was refused");
     }
   });
   test("Adopt on Enter of a popup that asks to save is still a write", () => {
@@ -164,8 +164,8 @@ describe("Web GUI: Adopt (Enter) in ECC's Change Layout", () => {
     const screen = lines(...LIST.split("\n"), "wnd[0]/usr/btnZDOIT  button  Process");
     expect(web({ do: "press", id: "wnd[0]/usr/btnZDOIT" }, screen)).toBe("commit");
     const text = refusal({ do: "press", id: "wnd[0]/usr/btnZDOIT" }, screen);
-    expect(text).toContain("Tell the user which step was refused");
-    expect(text).not.toContain("what you would have saved");
+    expect(text).toContain("Otherwise tell the user which step was refused");
+    expect(text).not.toContain("It is left for the user");
   });
 });
 

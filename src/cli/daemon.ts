@@ -86,6 +86,7 @@ export const SETTINGS = [
   "SAP_LEDGER_DIR",
   "SAP_RECORD",
   "SAP_RECORD_DIR",
+  "SAP_RECORD_TOOLS",
   "SAP_START_URL",
   "SAP_STRUCTURED",
   "SAP_SURFACES",
@@ -225,6 +226,8 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     state: o.state,
     // Each screen goes to a file the agent opens when it needs it: whole, never "as listed before".
     hints: false,
+    // sap-ui-automation record and replay call sap_record and sap_replay; no model reads this tools/list.
+    recordTools: true,
   });
   // The side panel's Start/Stop recording button, once this daemon's relay runs.
   if (extensionMode(o.env)) (await import("../browser/extension/index.js")).panelRecording(panelRecord, recorder);

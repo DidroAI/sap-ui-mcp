@@ -156,6 +156,8 @@ function writeAtomic(file: string, text: string): void {
 export interface SetupResult {
   lines: string[];
   changed: number;
+  /** Agents whose server could not be set up, and the extension helper when it could not be installed. */
+  failed: number;
 }
 
 type RunClaude = (args: string[]) => { status: number | null; stdout?: string; stderr?: string };
@@ -232,6 +234,55 @@ const PROBE = "\u0000";
 /** The entry's SAP_WRITE, from an env edit asked for PROBE: its value, "" when it has none, null when the entry could not be read. */
 const writeOf = (e: EnvEdit): string | null => (e.kind === "conflict" ? e.value : e.kind === "set" ? "" : null);
 
+const TOML_ESCAPES: Record<string, string> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", e: "\u001b", '"': '"', "\\": "\\" };
+/** A TOML basic string ("...") as its value, its escapes read as TOML reads them (\e, \xHH, \uXXXX, \UXXXXXXXX); undefined when one is not TOML's. */
+export function tomlBasic(quoted: string): string | undefined {
+  let out = "";
+  for (let i = 1; i < quoted.length - 1; i++) {
+    const c = quoted[i] as string;
+    if (c !== "\\") {
+      out += c;
+      continue;
+    }
+    const e = quoted[++i] ?? "";
+    const hex = e === "x" ? 2 : e === "u" ? 4 : e === "U" ? 8 : 0;
+    if (hex) {
+      const h = quoted.slice(i + 1, i + 1 + hex);
+      const n = /^[0-9A-Fa-f]+$/.test(h) && h.length === hex ? Number.parseInt(h, 16) : Number.NaN;
+      if (Number.isNaN(n) || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) return undefined;
+      out += String.fromCodePoint(n);
+      i += hex;
+    } else if (e in TOML_ESCAPES) out += TOML_ESCAPES[e];
+    else return undefined;
+  }
+  return out;
+}
+
+/**
+ * A one-line `env = { ... }`: its opening, what is inside the braces, and what follows (spaces, a comment). The
+ * closing brace is the first one outside a string, so a "}" in a value or in the comment is no end
+ * (`env = { A = "x}" } # {x}`). Undefined for another form: a nested table, no closing brace, text after it.
+ */
+function inlineTable(line: string): [string, string, string, string] | undefined {
+  const open = /^\s*env\s*=\s*\{/.exec(line)?.[0];
+  if (open === undefined) return undefined;
+  for (let i = open.length; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      for (i++; i < line.length && line[i] !== '"'; i++) if (line[i] === "\\") i++;
+      if (i >= line.length) return undefined;
+    } else if (c === "'") {
+      i = line.indexOf("'", i + 1);
+      if (i < 0) return undefined;
+    } else if (c === "{") return undefined;
+    else if (c === "}") {
+      const tail = line.slice(i + 1);
+      return /^\s*(?:#.*)?$/.test(tail) ? [line, open, line.slice(open.length, i), tail] : undefined;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Adds `vars` to the env of Codex's `[mcp_servers.sap-ui-automation]` table: into its
  * `[mcp_servers.sap-ui-automation.env]` sub-table, its one-line `env = { ... }`, or as a new
@@ -255,7 +306,7 @@ export function codexSetEnv(text: string, vars: Record<string, string>): EnvEdit
     return i;
   };
   const str = `("(?:[^"\\\\]|\\\\.)*"|'[^']*')`;
-  const unquote = (v: string) => (v.startsWith('"') ? (JSON.parse(v) as string) : v.slice(1, -1));
+  const unquote = (v: string) => (v.startsWith('"') ? tomlBasic(v) : v.slice(1, -1));
   const bare = (k: string) => k.replace(/^["']|["']$/g, "");
   const check = (have: Map<string, string>): EnvEdit | [string, string][] => {
     for (const [k, v] of Object.entries(vars)) {
@@ -272,10 +323,12 @@ export function codexSetEnv(text: string, vars: Record<string, string>): EnvEdit
     const stop = end(sub);
     const have = new Map<string, string>();
     for (const l of lines.slice(sub + 1, stop)) {
-      const m = new RegExp(`^\\s*([A-Za-z0-9_-]+|"[^"]*")\\s*=\\s*(.*?)\\s*$`).exec(l);
+      const m = new RegExp(`^\\s*([A-Za-z0-9_-]+|"[^"]*"|'[^']*')\\s*=\\s*(.*?)\\s*$`).exec(l);
       if (!m) continue;
       const v = new RegExp(`^${str}\\s*(?:#.*)?$`).exec(m[2] ?? "");
-      have.set(bare(m[1] ?? ""), v ? unquote(v[1] ?? "") : (m[2] ?? ""));
+      const u = v ? unquote(v[1] ?? "") : (m[2] ?? "");
+      if (u === undefined) return { kind: "error", reason: "has an env setup does not read" };
+      have.set(bare(m[1] ?? ""), u);
     }
     const r = check(have);
     if (!Array.isArray(r)) return r;
@@ -294,13 +347,15 @@ export function codexSetEnv(text: string, vars: Record<string, string>): EnvEdit
     lines.splice(last(main, stop) + 1, 0, `env = { ${r.map(pair).join(", ")} }`);
     return { kind: "set", text: lines.join(eol) };
   }
-  const m = /^(\s*env\s*=\s*\{)(.*)\}(\s*(?:#.*)?)$/.exec(body[at] ?? "");
+  const m = inlineTable(body[at] ?? "");
   const inner = m?.[2] ?? "";
-  if (!m || /[{}\n]/.test(inner)) return { kind: "error", reason: "has an env setup does not read" };
+  if (!m) return { kind: "error", reason: "has an env setup does not read" };
   const have = new Map<string, string>();
-  for (const p of inner.matchAll(new RegExp(`([A-Za-z0-9_-]+|"[^"]*")\\s*=\\s*(${str.slice(1, -1)}|[^,]+)`, "g"))) {
+  for (const p of inner.matchAll(new RegExp(`([A-Za-z0-9_-]+|"[^"]*"|'[^']*')\\s*=\\s*(${str.slice(1, -1)}|[^,]+)`, "g"))) {
     const v = (p[2] ?? "").trim();
-    have.set(bare(p[1] ?? ""), /^["']/.test(v) ? unquote(v) : v);
+    const u = /^["']/.test(v) ? unquote(v) : v;
+    if (u === undefined) return { kind: "error", reason: "has an env setup does not read" };
+    have.set(bare(p[1] ?? ""), u);
   }
   const r = check(have);
   if (!Array.isArray(r)) return r;
@@ -585,7 +640,8 @@ export function setup(opts: SetupOptions, env: Env = process.env, platform: Node
   lines.push(...attentionLines(rows, folders, helper, { show, s }));
   lines.push(...routeLines(dry ? undefined : opts.routes, rows, env, s, !!opts.extension));
   lines.push(...nextLines(restart, helper, { extension: !!opts.extension, dry, s, route: dry ? undefined : chosenRoute(opts.routes ?? [], env, !!opts.extension) }));
-  return { lines, changed };
+  const failed = rows.filter((r) => r.m?.status === "failed").length + (helper?.status === "failed" ? 1 : 0);
+  return { lines, changed, failed };
 }
 
 interface Render {
@@ -799,7 +855,10 @@ export function parseSetupArgs(args: string[]): SetupArgs | { error: string } {
       const v = args[++i];
       if (!v || v.startsWith("-")) return { error: `${a} needs agent ids, e.g. ${a} claude-code,codex (or '*' for every agent found).` };
       r.named.push(v);
-    } else if (a.startsWith("--agent=")) r.named.push(a.slice(8));
+    } else if (a.startsWith("--agent=")) {
+      if (!a.slice(8).trim()) return { error: `--agent= needs agent ids, e.g. --agent=claude-code,codex (or '*' for every agent found).` };
+      r.named.push(a.slice(8));
+    }
     else if (a.startsWith("-")) return { error: `Unknown option ${a}. setup takes --agent <ids>, --yes, --dry-run, --verbose, --no-skills, --no-mcp, --extension.` };
     else r.named.push(a);
   }
@@ -809,6 +868,8 @@ export function parseSetupArgs(args: string[]): SetupArgs | { error: string } {
 
 export interface SetupCommandIo {
   out: (line: string) => void;
+  /** Usage errors. Default: stderr. */
+  err?: ((line: string) => void) | undefined;
   /** Stdin and stdout are a terminal: the picker may be shown. */
   tty: boolean;
   /** Colour the output (a terminal, NO_COLOR not set). Default: no colour. */
@@ -832,9 +893,10 @@ export function pickChoices(detected: string[]): Choice[] {
 
 /** `setup` from the command line: finds the agents, lets the user pick in a terminal, then sets each one up. */
 export async function setupCommand(args: string[], io: SetupCommandIo): Promise<number> {
+  const err = io.err ?? ((l: string) => console.error(l));
   const p = parseSetupArgs(args);
   if ("error" in p) {
-    io.out(p.error);
+    err(p.error);
     return 2;
   }
   const env = io.env ?? process.env;
@@ -847,7 +909,7 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
   const names = (ids: string[]) => ids.map((id) => AGENTS.find((a) => a.id === id)?.name ?? id).join(", ");
   const sel = selectAgents(p.named, detected, io.tty && !p.yes);
   if ("error" in sel) {
-    io.out(sel.error);
+    err(sel.error);
     return 2;
   }
   let ids: string[];
@@ -875,5 +937,6 @@ export async function setupCommand(args: string[], io: SetupCommandIo): Promise<
   const routes = p.dryRun || !io.route ? undefined : await io.route(p.extension).catch(() => undefined);
   const r = setup({ ...io.options, dryRun: p.dryRun, extension: p.extension, skills: p.skills, mcp: p.mcp, verbose: p.verbose, color, only: ids, routes }, env, platform, home);
   for (const l of r.lines) io.out(l);
-  return 0;
+  // A script or CI sees that an agent it asked for was not set up (the lines above say which, and what to do).
+  return r.failed ? 1 : 0;
 }

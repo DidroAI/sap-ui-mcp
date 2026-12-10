@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -17,13 +16,16 @@ import { fill, FORMAT, inputsOf, parseTest, type SapTest, sameControl, serialize
 import { readReceipt as readReceiptOf } from "../src/record/receipts.js";
 import { hints, Recorder, recorderOptionsFromEnv, stepLine } from "../src/record/recorder.js";
 import { detour, junit, replay, replayAll, resultText, slowerNote, type StepResult } from "../src/record/replay.js";
-import { locate, parseScreen } from "../src/record/screen.js";
+import { locate, parseScreen, withoutUser } from "../src/record/screen.js";
 import { tidy } from "../src/record/tidy.js";
 import { registerRecordTools } from "../src/record/tools.js";
 import { connect } from "../src/sdk/index.js";
 import { createServer } from "../src/server.js";
 import { FAKE_PNG, FakeSap } from "./record-fakes.js";
 import { messyRun } from "./tidy-fixtures.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** Makes a link; false on Windows without the right to make one (EPERM): the test then has nothing to check. */
 async function linked(target: string, path: string, type?: "dir"): Promise<boolean> {
@@ -73,6 +75,18 @@ describe("reading a screen from its text view", () => {
     // A table cell takes its column's title.
     expect(of("ctxtRV45A-MABNR[1,0]")).toEqual(["field", "Material, row 1", "M-08"]);
   });
+  test("a compact view's header: the system without the user", () => {
+    const c = parseScreen('TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  USER JDOE\nWINDOW wnd[0]  "Display"');
+    expect([c.transaction, c.program, c.screen, c.system]).toEqual(["VA03", "SAPMV45A", "4001", "ABA (800)"]);
+  });
+  test("a stored view names no logon user: recordings and run reports are shared", () => {
+    expect(withoutUser('TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  USER JDOE\nWINDOW wnd[0]  "Display"')).toBe('TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)\nWINDOW wnd[0]  "Display"');
+    // DIAG's header goes on with MODE.
+    expect(withoutUser("TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  USER JDOE  MODE 0")).toBe("TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)  MODE 0");
+    // A field that says USER is not the header.
+    const body = 'TRANSACTION SU01  PROGRAM SAPLSUU5  SCREEN 50  SYSTEM ABA (800)\nwnd[0]/usr/ctxtSUID_ST_BNAME-BNAME  field  User = "X  USER Y"';
+    expect(withoutUser(body)).toBe(body);
+  });
   test("the title is the popup's while one is open", () => {
     const p = parseScreen(`${SCREEN}\nWINDOW wnd[1]  "Information"\nwnd[1]/usr/txtMESSTXT1  label  No data`);
     expect(p.title).toBe("Information");
@@ -83,6 +97,83 @@ describe("reading a screen from its text view", () => {
   test("Fiori: the intent, and toasts as the status", () => {
     const f = parseScreen('FIORI  SalesOrder-display  system S4H/100  user X\n  Button "Go" id=btnGo\nTOAST "Sales order 12 saved"');
     expect([f.transaction, f.system, f.status?.text]).toEqual(["SalesOrder-display", "S4H/100", "Sales order 12 saved"]);
+  });
+});
+
+describe("the views' newer notes, each read as what it is", () => {
+  const head = 'TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100)\nWINDOW wnd[0]  "Change Synthetic Order"';
+  const of = (p: ReturnType<typeof parseScreen>, id: string) => {
+    const c = locate(p, id)?.control;
+    return [c?.type, c?.label, c?.value];
+  };
+
+  test("scripting: greyed out, required, selected, an icon, a dropdown's entries, columns off screen, ABAP editor lines", () => {
+    const p = parseScreen(
+      [
+        head,
+        "wnd[0]/usr/btnBT_POST  button  Post  (greyed out: SAP does not offer it now)",
+        'wnd[0]/usr/ctxtZHDR-KUNNR  field  Sold-to = ""  (edit)  required',
+        'wnd[0]/usr/cmbZHDR-TYPE  dropdown  Type = "B" Bulk  (edit)  required  2 options: A:Single, B:Bulk',
+        "wnd[0]/usr/tabsTS/tabpT\\01  tab  Sales (selected)",
+        'wnd[0]/usr/lblICON_STATUS  label  icon "Processed"',
+        "wnd[0]/usr/tblZITEMS  table  rows 3 (visible 3); off screen: columns 2-3; columns: Item | Material | Plant | Batch",
+        'wnd[0]/usr/tblZITEMS/txtZPOS-CHARG[3,0]  field   = "B1"  (read-only)',
+        "wnd[0]/usr/cntlEDIT/shellcont/shell  abap-editor  2 lines, cursor 1:1; lines 1 to 2",
+        "  line 1: REPORT zdemo.",
+        "  line 2: WRITE 'x'.",
+      ].join("\n"),
+    );
+    expect(of(p, "btnBT_POST")).toEqual(["button", "Post", "Post  (greyed out: SAP does not offer it now)"]);
+    expect(of(p, "ctxtZHDR-KUNNR")).toEqual(["field", "Sold-to", ""]);
+    expect(of(p, "cmbZHDR-TYPE")).toEqual(["dropdown", "Type", "B"]);
+    expect(of(p, "tabpT\\01")).toEqual(["tab", "Sales", "selected"]);
+    // An icon says what its tooltip says, and is not a label of anything.
+    expect(of(p, "lblICON_STATUS")).toEqual(["icon", "", "Processed"]);
+    expect(of(p, "txtZPOS-CHARG[3,0]")).toEqual(["field", "Batch, row 1", "B1"]);
+    // The editor's lines are its content, not controls.
+    expect(p.controls.map((c) => c.type)).toEqual(["button", "field", "dropdown", "tab", "icon", "table", "field", "abap-editor"]);
+  });
+
+  test("scripting: a bare name means the field, not the icon beside it", () => {
+    const p = parseScreen([head, 'wnd[0]/usr/lblICON_STATUS  label  icon "Released"', 'wnd[0]/usr/txtICON_STATUS  field  Status = "R"  (read-only)'].join("\n"));
+    expect(locate(p, "ICON_STATUS")?.control.type).toBe("field");
+  });
+
+  test("Web GUI: columns on screen, a tab's notes, a dropdown's entries, a text editor's lines, the cursor", () => {
+    const p = parseScreen(
+      [
+        head,
+        'wnd[0]/usr/tblZITEMS  table  rows 3 (visible 3) "All items"; columns on screen: 1-2; columns: Item | Material | Plant',
+        'wnd[0]/usr/tblZITEMS/ctxtZPOS-WERKS[2,1]  field   = "1000"  (read-only)',
+        'wnd[1]/usr/tabsG_SELONETABSTRIP/tabpTAB001  tab  Material by description  (closed: "select" opens it and shows its fields)  (1 of 3 search helps: "combo" on this id lists them, with "key" chooses one)',
+        'wnd[1]/usr/tabsG_SELONETABSTRIP/tabpTAB002  tab  Material by plant (selected)  (1 of 3 search helps: "combo" on this id lists them, with "key" chooses one)',
+        'wnd[0]/usr/cmbZHDR-TYPE  dropdown  Type = "A" Single  (edit)  2 options: A:Single, B:Bulk',
+        'wnd[0]/usr/ctxtZHDR-KUNNR  field  Sold-to = "2200"  (edit)  required  (cursor here)',
+        "wnd[0]/usr/cntlTEXT/shellcont/shell  text-editor  2 lines",
+        "  line 1: Deliver to gate 1",
+        "  line 2: before noon",
+      ].join("\n"),
+    );
+    expect(of(p, "ctxtZPOS-WERKS[2,1]")).toEqual(["field", "Plant, row 2", "1000"]);
+    expect(of(p, "tabpTAB001")).toEqual(["tab", "Material by description", ""]);
+    expect(of(p, "tabpTAB002")).toEqual(["tab", "Material by plant", "selected"]);
+    expect(of(p, "cmbZHDR-TYPE")).toEqual(["dropdown", "Type", "A"]);
+    expect(of(p, "ctxtZHDR-KUNNR")).toEqual(["field", "Sold-to", "2200"]);
+    expect(p.controls.map((c) => c.type)).toEqual(["table", "field", "tab", "tab", "dropdown", "field", "text-editor"]);
+  });
+
+  test("Fiori: the SHELL line, (f4), ~ handles and a Web Dynpro frame give no controls; the header and toasts are read", () => {
+    const f = parseScreen(
+      [
+        "FIORI  SalesOrder-create  system S4H/100  user X",
+        "SHELL #backBtn Back | #homeBtn Home | #meAreaHeaderButton Profile",
+        '  Input #~soldTo "Sold-To Party": "" (required) (f4)',
+        '  Button #~save "Save"',
+        "FRAME Web Dynpro app ZAPP: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.",
+        'TOAST "Draft saved"',
+      ].join("\n"),
+    );
+    expect([f.transaction, f.system, f.status?.text, f.controls.length, f.method]).toEqual(["SalesOrder-create", "S4H/100", "Draft saved", 0, undefined]);
   });
 });
 
@@ -191,11 +282,11 @@ describe("a step's target", () => {
 // ---- recording through the MCP server ---------------------------------------
 
 async function setup(env: Record<string, string> = {}, sap = new FakeSap(), state?: string) {
-  const dir = await mkdtemp(join(tmpdir(), "saprec-"));
+  const dir = await tmp("saprec-");
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   record.now = () => new Date("2026-01-02T03:04:05Z");
   const policy = policyFromEnv({ SAP_WRITE: "off", ...env });
-  const { server } = createServer({ policy, surfaces: [sap], record, pollMs: 5, state });
+  const { server } = createServer({ recordTools: true, policy, surfaces: [sap], record, pollMs: 5, state });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -747,7 +838,7 @@ describe("exports", () => {
     expect(v).toContain('Landed 4, "SAPMZA01", "200"');
     expect(v).toContain('Expect 8, "Customer", session.findById("wnd[0]/usr/subHEAD:SAPMZA03:0301/ctxtZORD-KUNNR").Text, "equals", v_customer');
     expect(v.split("\r\n").length).toBeGreaterThan(50);
-    expect(vbsString('say "hi" to ${a}!')).toBe('"say ""hi"" to " & v_a & "!"');
+    expect(vbsString('say "hi" to ${a}!', new Set(["a"]))).toBe('"say ""hi"" to " & v_a & "!"');
     expect([vkeyNumber("Enter"), vkeyNumber("Shift+F3"), vkeyNumber("Control+s"), vkeyNumber("Tab")]).toEqual([0, 15, 11, undefined]);
     expect(() => exportTest({ ...t, recorded: { ...t.recorded, surface: "fiori" } }, "vbs")).toThrow("Fiori");
   });
@@ -766,8 +857,8 @@ describe("exports", () => {
     const s = exportTest(t, "playwright-sap").text;
     expect(s).toContain('from "playwright-sap";');
     expect(s).toContain("page.locateSID(id)");
-    expect(tsString("a `b` ${x} $ {y}")).toBe("`a \\`b\\` ${vars.x} $ {y}`");
-    expect(tsString("plain")).toBe('"plain"');
+    expect(tsString("a `b` ${x} $ {y}", new Set(["x"]))).toBe("`a \\`b\\` ${vars.x} $ {y}`");
+    expect(tsString("plain", new Set())).toBe('"plain"');
   });
 
   test("Playwright: what has no id of its own in the page is a fixme, not a wrong click", () => {
@@ -895,7 +986,7 @@ describe("exports", () => {
 describe("links in the recordings folder", () => {
   test("a link at the recording, its temp file or an export is replaced or refused, and its target stays as it was", async () => {
     const s = await setup({ SAP_WRITE: "on" });
-    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const away = await tmp("saprec-away-");
     const before = "the person's own file\n";
     for (const n of ["tmp", "vbs", "json"]) await writeFile(join(away, n), before);
     if (!(await linked(join(away, "tmp"), join(s.dir, "linked.saptest.json.tmp")))) return;
@@ -923,7 +1014,7 @@ describe("links in the recordings folder", () => {
 
   test("sap_replay of a linked recording is refused, and the answer does not name the target", async () => {
     const { call, dir, sap, test: t } = await recordCreateAndDisplay();
-    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const away = await tmp("saprec-away-");
     const path = join(dir, "create-and-display.saptest.json");
     await writeFile(join(away, "elsewhere.saptest.json"), serializeTest(t));
     await rm(path);
@@ -936,8 +1027,8 @@ describe("links in the recordings folder", () => {
   });
 
   test("a trace whose .trace folder is a link gets no screenshots there", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "saprec-trace-"));
-    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const dir = await tmp("saprec-trace-");
+    const away = await tmp("saprec-away-");
     if (!(await linked(away, join(dir, "linked.trace"), "dir"))) return;
     const sap = await connect({ surfaces: [new FakeSap()], trace: { dir, name: "linked", screenshots: true } });
     await sap.okcode("/nZA03");
@@ -969,7 +1060,7 @@ describe("an export does not replace a file unasked", () => {
   };
 
   test("sap-ts: a workflow saved in the library keeps its header; replace:true writes over it", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "saprec-lib-"));
+    const dir = await tmp("saprec-lib-");
     await writeFile(join(dir, "display-order.saptest.json"), serializeTest(recording));
     const fake = new FakeSap();
     const policy = policyFromEnv({ SAP_WRITE: "off" });
@@ -1015,7 +1106,7 @@ describe("an export does not replace a file unasked", () => {
     expect(await exportCommand([file, "--to", "vbs", "--force"], () => {})).toBe(0);
     expect(await readFile(path, "utf8")).toBe(exportTest(recording, "vbs").text);
     // --out to a link: refused, and with --force the link is replaced.
-    const away = await mkdtemp(join(tmpdir(), "saprec-away-"));
+    const away = await tmp("saprec-away-");
     await writeFile(join(away, "mine.txt"), "mine\n");
     if (!(await linked(join(away, "mine.txt"), join(s.dir, "out.vbs")))) return;
     await expect(exportCommand([file, "--to", "vbs", "--out", join(s.dir, "out.vbs")], () => {})).rejects.toThrow("exists");
@@ -1034,6 +1125,13 @@ describe("command line", () => {
     expect(await replayCommand([path, "--var", "customer=3300", "--junit", join(dir, "r.xml")], [sap], policy, (s) => out.push(s))).toBe(0);
     expect(out.join("\n")).toContain("PASS  Create and display");
     expect(await readFile(join(dir, "r.xml"), "utf8")).toContain('failures="0"');
+    // A link at the report's path is replaced, never written through.
+    await writeFile(join(dir, "victim.txt"), "keep");
+    await rm(join(dir, "r.xml"));
+    await symlink(join(dir, "victim.txt"), join(dir, "r.xml"));
+    expect(await replayCommand([path, "--var", "customer=3300", "--junit", join(dir, "r.xml")], [sap], policy, () => {})).toBe(0);
+    expect(await readFile(join(dir, "victim.txt"), "utf8")).toBe("keep");
+    expect((await lstat(join(dir, "r.xml"))).isFile()).toBe(true);
     t.steps[7]!.expect![0]!.value = "nope";
     await writeFile(path, JSON.stringify(t));
     expect(await replayCommand([path, "--json"], [sap], policy, (s) => out.push(s))).toBe(1);
@@ -1061,7 +1159,7 @@ describe("command line", () => {
     const path = join(dir, "create-and-display.saptest.json");
     await writeFile(path, (await readFile(path, "utf8")).replaceAll("customer", "api_token"));
     for (const [args, typed] of [[["--var", "api_token=3300"], "3300"], [[], "2200"]] as const) {
-      const ledgerDir = await mkdtemp(join(tmpdir(), "saprec-ledger-"));
+      const ledgerDir = await tmp("saprec-ledger-");
       const ledger = new Ledger(ledgerDir, "replay", () => new Date("2026-12-05T10:00:00Z"), {});
       expect(await replayCommand([path, ...args], [sap], policyFromEnv({ SAP_WRITE: "on" }), () => {}, ledger)).toBe(0);
       const text = await readFile(join(ledgerDir, "2026-12-05.jsonl"), "utf8");
@@ -1076,7 +1174,7 @@ describe("command line", () => {
     const path = join(dir, "create-and-display.saptest.json");
     const state = join(dir, "state");
     // No state folder given: no receipt anywhere, not in the user's default state folder either.
-    const home = await mkdtemp(join(tmpdir(), "saprec-home-"));
+    const home = await tmp("saprec-home-");
     const saved = { HOME: process.env.HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, LOCALAPPDATA: process.env.LOCALAPPDATA, USERPROFILE: process.env.USERPROFILE };
     Object.assign(process.env, { HOME: home, XDG_STATE_HOME: join(home, "xdg"), LOCALAPPDATA: join(home, "local"), USERPROFILE: home });
     try {
@@ -1123,14 +1221,14 @@ describe("command line", () => {
   });
 
   test("sap_replay saves the recording's receipt in the server's state folder", async () => {
-    const state = await mkdtemp(join(tmpdir(), "saprec-state-"));
+    const state = await tmp("saprec-state-");
     const { call, dir } = await recordCreateAndDisplay({ SAP_WRITE: "on" }, state);
     expect((await call("sap_replay", { name: "Create and display" })).error).toBe(false);
     expect(await readReceipt(state, join(dir, "create-and-display.saptest.json"))).toMatchObject({ latest: { status: "passed", steps: { passed: 9, total: 9 } } });
   });
 
   test("sap_replay: a resumed run (from) writes no receipt, the last full run's stays", async () => {
-    const state = await mkdtemp(join(tmpdir(), "saprec-state-"));
+    const state = await tmp("saprec-state-");
     const { call, dir } = await recordCreateAndDisplay({ SAP_WRITE: "on" }, state);
     const path = join(dir, "create-and-display.saptest.json");
     await call("sap_replay", { name: "Create and display", from: 6 });

@@ -15,8 +15,9 @@
  * steps out. The driver (index.ts) sends them and waits for SAP's answer.
  */
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { containerOf } from "../core/reads.js";
 import { ActionError, type Action } from "../core/types.js";
-import type { DiagControl, DiagElement, DiagElementKind, DiagKey, DiagScreen, DiagTable, DiagTreeNode, DiagWindow } from "../diag/index.js";
+import type { DiagControl, DiagElement, DiagElementKind, DiagElementScroll, DiagKey, DiagScreen, DiagTable, DiagTreeNode, DiagWindow } from "../diag/index.js";
 import { keyName } from "../diag/text.js";
 import { TYPED_VKEYS, tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, gridPitch, type Rect, treePitch } from "./geometry.js";
@@ -54,11 +55,18 @@ export type Step = (
    * Checks, and sends nothing: a text caret shows (SAP GUI shows one only in a field that takes input, never on a
    * button or a box) and, with `y`, is on that row (screen pixels). Else NOT_INPUT. Before typing at the end of a Tab chain.
    */
-  | { do: "caret"; y?: number }
-  /** The mouse wheel over a point, `notches` times (negative: down): SAP GUI scrolls a screen taller than its window. */
-  | { do: "wheel"; x: number; y: number; notches: number }
-  /** A dropdown in one input: click (opens its list), type the entry's text, Enter. `index`: its place in the list. */
-  | { do: "combo"; x: number; y: number; value: string; index?: number; fcode?: boolean; how?: "arrows" | "clear" }
+  | { do: "caret"; y?: number; below?: number }
+  /**
+   * The mouse wheel over a point, `notches` times (negative: down): SAP GUI scrolls a screen taller than its window.
+   * `lines`: the rows a notch must scroll (Windows' wheel setting) for the plan's rows to hold: else WHEEL_LINES, nothing turned.
+   */
+  | { do: "wheel"; x: number; y: number; notches: number; lines?: number }
+  /**
+   * A dropdown in one input: click (opens its list), type the entry's text, Enter. `index`: its place in the list.
+   * `left`, `right`: the dropdown's edges in pixels: after the click the caret must be there (a dropdown that has the
+   * focus has one), else NOT_DROPDOWN and no key is sent (the text and Enter would go to the field the click hit).
+   */
+  | { do: "combo"; x: number; y: number; value: string; index?: number; fcode?: boolean; how?: "arrows" | "clear"; left?: number; right?: number }
   /** A Windows button by its accessible name or description, inside `within` (screen pixels): BM_CLICK, no mouse. */
   | { do: "press"; name: string; within?: Rect }
 ) & { settle?: number };
@@ -87,6 +95,8 @@ export interface Plan {
   /** For a change SAP gets only with the next step: a check on the next screen. */
   later?: (next: DiagScreen) => string | undefined;
   tree?: TreeChange;
+  /** A dropdown's key the plan chooses ("" for the blank entry): kept as typed while SAP has not got it. */
+  chosen?: string;
   /** The name and tooltip of the toolbar button the plan presses, as found on the screen: judged again before it is pressed. */
   pressed?: string[];
   /** A table control SAP GUI scrolls sideways with this input (a cell reached with Tab): its cells' places are not known until SAP's next screen. */
@@ -144,7 +154,11 @@ export function namedControl(s: DiagScreen, raw: string | undefined): Named | un
   const w = activeWindow(s);
   const id = clean(raw);
   if (!id) return undefined;
-  const want = id.toLowerCase().replace(/^shell\s+/, "");
+  // A whole scripting path of another window (behind the popup) names nothing on this one.
+  const wnd = /^wnd\[(\d+)\]/i.exec(id);
+  if (wnd && Number(wnd[1]) !== w.index) return undefined;
+  // A grid's or a tree's scripting id (`cntlRESULT_LIST/shell`, as the compact view and SAP GUI scripting write it): its container.
+  const want = containerOf(id).toLowerCase().replace(/^shell\s+/, "");
   for (const c of w.controls) {
     if (!c.grid && !c.tree) continue;
     const names = [c.container, String(c.id), c.dynpro ? "value-help" : undefined].filter(Boolean).map((x) => lower(x));
@@ -171,6 +185,22 @@ export function namedControl(s: DiagScreen, raw: string | undefined): Named | un
   }
   const e = w.elements.find((x) => x.kind === "dropdown" && !x.hidden && lower(x.name) === want);
   if (e) return { kind: "dropdown", element: e, window: w, id: e.name };
+  // A dropdown as the compact view writes it: scripting's cmbNAME (cmb/NS/NAME for a name with slashes, whose last
+  // part is not its name), or its place @row,col when it has no name of its own.
+  const cmb = /(?:^|\/)cmb(\/[^/]+\/.+)$/.exec(want)?.[1] ?? /^cmb(.+)$/.exec(scripting)?.[1];
+  const pos = /^@(\d+),(\d+)$/.exec(want);
+  // Only the element the guard judges for that id (index.ts lookup): at @row,col the first element that covers the
+  // place, by cmbNAME the one element of that name. A field in front of the dropdown, or a second element of the name,
+  // means it is not the dropdown that is judged: nothing is named here, and the action is refused.
+  if (pos) {
+    const row = Number(pos[1]);
+    const col = Number(pos[2]);
+    const first = w.elements.find((x) => !x.hidden && x.row === row && x.col <= col && col < x.col + Math.max(1, x.width) && x.kind !== "label" && x.kind !== "group");
+    return first?.kind === "dropdown" && first.col === col ? { kind: "dropdown", element: first, window: w, id: first.name || want } : undefined;
+  }
+  if (!cmb) return undefined;
+  const d = w.elements.filter((x) => !x.hidden && x.kind !== "label" && lower(x.name) === cmb);
+  if (d.length === 1 && d[0]?.kind === "dropdown") return { kind: "dropdown", element: d[0], window: w, id: d[0].name || want };
   return undefined;
 }
 
@@ -203,9 +233,15 @@ function need(s: DiagScreen, action: Action, kinds: Named["kind"][], what: strin
 
 /** A toolbar control (its buttons decoded, as the view lists them) on the active window, by its id. */
 export function toolbarControl(s: DiagScreen, raw: string | undefined): DiagControl | undefined {
-  const want = lower(clean(raw)).replace(/^shell\s+/, "");
-  if (!want) return undefined;
-  return activeWindow(s).controls.find((c) => c.buttons && [c.container, String(c.id)].some((x) => x && lower(x) === want));
+  const id = clean(raw);
+  if (!id) return undefined;
+  const w = activeWindow(s);
+  // A whole scripting path of another window (behind the popup) names nothing on this one.
+  const wnd = /^wnd\[(\d+)\]/i.exec(id);
+  if (wnd && Number(wnd[1]) !== w.index) return undefined;
+  // Its scripting id (`cntlGOS/shell`, as the compact view writes it): its container.
+  const want = lower(containerOf(id)).replace(/^shell\s+/, "");
+  return w.controls.find((c) => c.buttons && [c.container, String(c.id)].some((x) => x && lower(x) === want));
 }
 
 /** The toolbar control whose button has this text, tooltip or function code ({CODE} too). */
@@ -493,15 +529,24 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
     };
   }
   if (!e.input) throw new ActionError(`${n.id} is read-only.${closedByStatus(s)}${n.cell ? kinColumn(n.cell.table, n.cell.row, n.cell.table.columns.find((c) => c.name === e.name)?.index ?? -1) : besideNote(n.window, e)}`);
-  const off = n.cell ? offScreenCell(n.cell.table, n.cell.table.columns.find((c) => c.name === e.name)?.index, n.id) : scrolledOutRefusal(n.window, e, n.id);
+  // The combo's click opens the list and its keys type and press Enter: only where the wheel brings it for sure.
+  const place = n.cell ? undefined : onShow({ window: n.window, element: e }, g, true);
+  const off = n.cell ? offScreenCell(n.cell.table, n.cell.table.columns.find((c) => c.name === e.name)?.index, n.id) : place ? undefined : scrolledOutRefusal(n.window, e, n.id);
   if (off) throw new ActionError(off);
-  const shownRow = e.row - scrolledRows(n.window);
+  // A dropdown of a subscreen that scrolls on its own: the wheel brings it where its row is known (scrollerPlace).
+  const at = place?.row ?? e.row;
+  const before = place?.steps ?? [];
+  const shownRow = at - scrolledRows(n.window);
   if (shownRow > lastClickRow(n.window) || shownRow < 0)
     throw new ActionError(`${n.id} is ${shownRow < 0 ? "above what SAP GUI's window shows of the screen" : "at the bottom edge of SAP GUI's window, under its scroll bars"}, where a click lands elsewhere: nothing was done.${edgeRemedy(n.window, shownRow, n.cell ? { table: n.cell.table, index: n.cell.row } : undefined, "choose")}`);
   const asked = clean(String(wanted));
+  // The dropdown's edges in pixels, a cell and a half of slack each side: the caret must come there after the click.
+  const half = Math.floor(g.cells.cw / 2);
+  const slack = Math.round(g.cells.cw * 1.5);
+  const edges = { left: g.at(n.window, at, e.col, 1)[0] - half - slack, right: g.at(n.window, at, e.col + Math.max(1, e.width) - 1, 1)[0] + half + slack };
   if (!asked) {
     if (!now) return { steps: [], note: `${n.id} is already blank`, answer: "no" };
-    const [bx, by] = g.at(n.window, e.row, e.col, e.width);
+    const [bx, by] = g.at(n.window, at, e.col, e.width);
     const blank = (sc: DiagScreen): string | undefined => {
       const m = namedControl(sc, n.id);
       if (m?.kind !== "dropdown") return undefined;
@@ -509,8 +554,9 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
     };
     const fc = !!e.fcode;
     return {
-      steps: [{ do: "combo", x: bx, y: by, value: "", how: "clear", ...(fc ? { fcode: true } : {}), settle: 300 }],
+      steps: [...before, { do: "combo", x: bx, y: by, value: "", how: "clear", ...(fc ? { fcode: true } : {}), ...edges, settle: 300 }],
       note: `chose the blank entry in ${n.id}${fc ? "" : "; sent with the next Enter"}`,
+      chosen: "",
       answer: fc ? "yes" : "maybe",
       ...(fc ? { confirm: (after: DiagScreen | undefined) => (after ? blank(after) : undefined) } : { later: blank }),
     };
@@ -520,7 +566,7 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
   const key = entry ? clean(entry.key) : asked;
   const text = entry ? clean(entry.value) : asked;
   if (sameKey(now, key) || (!entry && lower(now) === lower(text))) return { steps: [], note: `${n.id} already has ${entry ? entryText(entry) : `"${now}"`}`, answer: "no" };
-  const [x, y] = g.at(n.window, e.row, e.col, e.width);
+  const [x, y] = g.at(n.window, at, e.col, e.width);
   const keyAfter = (sc: DiagScreen): string | undefined => {
     const m = namedControl(sc, n.id);
     return m?.kind === "dropdown" ? clean(m.element.key) : undefined;
@@ -537,8 +583,9 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
   const sends = !!e.fcode;
   const index = entry && known ? known.indexOf(entry) : -1;
   return {
-    steps: [{ do: "combo", x, y, value: text, ...(index >= 0 ? { index: index + pick.offset } : {}), ...(pick.how === "arrows" && index >= 0 ? { how: "arrows" } : {}), ...(sends ? { fcode: true } : {}), settle: 300 }],
+    steps: [...before, { do: "combo", x, y, value: text, ...(index >= 0 ? { index: index + pick.offset } : {}), ...(pick.how === "arrows" && index >= 0 ? { how: "arrows" } : {}), ...(sends ? { fcode: true } : {}), ...edges, settle: 300 }],
     note: `chose ${entry ? entryText(entry) : `"${text}"`} in ${n.id}${sends ? "" : "; sent with the next Enter"}`,
+    chosen: entry ? key : text,
     // Without a function code SAP gets the choice with the next step; a request now means the list did not open and the
     // Enter meant for it went to SAP with the screen (what was typed before went too).
     answer: sends ? "yes" : "maybe",
@@ -795,6 +842,23 @@ export function closedByStatus(s: DiagScreen): string {
   return ` The status bar shows ${m.type}: "${clean(m.text)}"${id}: after ${m.type === "E" ? "an error" : "a warning"} SAP keeps the other fields closed. ${m.type === "E" ? "Correct the field it names, then Enter" : "Enter accepts the warning"}; the fields open again, then set this one.`;
 }
 
+/**
+ * After an error, a table whose column takes input in no row on show while it has lines not on show: the line SAP's
+ * message is about, the one it keeps open, may be among those (XD01's taxes, MD-01 2026-12-05: eight countries, six
+ * on show, the classification missing in a seventh; four turns spent on the six closed ones).
+ */
+function closedLines(s: DiagScreen, table: DiagTable, column: number): string {
+  if (s.message?.type !== "E" || !table.rows.length || table.rows.some((r) => r.cells[column]?.input)) return "";
+  const shown = table.rows.map((r) => r.index);
+  const first = Math.min(...shown);
+  const last = Math.max(...shown);
+  const total = table.totalRows ?? 0;
+  const below = total > last + 1;
+  if (!below && first <= 0) return "";
+  const [a, b] = below ? [last + 1, total - 1] : [0, first - 1];
+  return ` No line of ${table.name} on show takes input in this column: the line SAP's message is about may be one not on show (${a === b ? `line ${a}` : `lines ${a} to ${b}`}). Scroll the table there ({"do":"scroll","id":"${table.name}","to":${a}}) and set it.`;
+}
+
 /** The column of a table row that takes input beside a read-only one: of the same structure, its name starting alike (MIGO's SLoc GOITEM-LGOBE for GOITEM-LGORT). */
 function kinColumn(table: DiagTable, index: number, column: number): string {
   const name = table.columns.find((c) => c.index === column)?.name ?? "";
@@ -864,7 +928,136 @@ function belowShown(w: DiagWindow, e: DiagElement): boolean {
 export function scrolledOutRefusal(w: DiagWindow, e: DiagElement | undefined, what: string): string | undefined {
   if (!e?.scrolledOut) return undefined;
   const down = belowShown(w, e);
-  return `${what} is in a part of the screen that SAP GUI has scrolled out of view, where a click lands elsewhere: nothing was done. Scroll it ${down ? "down" : "up"} ({"do":"scroll","id":"screen","to":"${down ? "next" : "prev"}"}), send Enter, then act on it.`;
+  return `${what} is in a part of the screen that SAP GUI has scrolled out of view, where a click lands elsewhere: nothing was done. Scroll it ${down ? "down" : "up"} ({"do":"scroll","id":"screen","to":"${down ? "next" : "prev"}"}), send Enter, then act on it.${ORDER}`;
+}
+
+/** What scrollerPlace needs of an element, or of a table cell (its row, column and width; the table's path and scroll). */
+export type Placed = Pick<DiagElement, "row" | "col" | "width" | "path" | "scroll">;
+
+/** scrollerPlace for a target on SAP GUI's main window area: undefined too when the row it comes to is not on show in the window. */
+function onShow(x: { window: DiagWindow; element: Placed }, g: Geometry, sure = false): ReturnType<typeof scrollerPlace> {
+  const p = scrollerPlace(x.window, x.element, g);
+  if (!p || (sure && !p.sure)) return undefined;
+  const shown = p.row - scrolledRows(x.window);
+  return shown >= 0 && shown <= lastClickRow(x.window) ? p : undefined;
+}
+
+/**
+ * Is the same scroll area? Elements of nested or sibling containers in one subscreen that scrolls share it (its top
+ * and left), whatever their path.
+ */
+export const sameArea = (a: DiagElementScroll | undefined, b: DiagElementScroll | undefined): boolean => !!a && !!b && a.top === b.top && a.left === b.left;
+
+/**
+ * May a set go to a row the wheel brings that is not sure (near the content's end, `scrollerPlace`)? The host clicks
+ * first and checks the caret after, and a caret on a field a row off is on the click's row too: so only where
+ * nothing a click changes lies within two rows of it over its columns in its scroll area (a button, a box, a
+ * dropdown, an input field, an element with a function code; a table cell that takes input or is a button). The
+ * click a row off then lands where no caret comes, and nothing is typed.
+ */
+export function unsureRowClear(w: DiagWindow, e: Placed, self?: DiagElement): boolean {
+  const sc = e.scroll;
+  if (!sc) return false;
+  const lo = e.col;
+  const hi = e.col + Math.max(1, e.width);
+  const over = (col: number, width: number) => col < hi && col + Math.max(1, width) > lo;
+  const near = (row: number) => Math.abs(row - e.row) <= 2;
+  const clicky = (kind: DiagElementKind, input: boolean, fcode?: string) =>
+    kind === "button" || kind === "dropdown" || kind === "checkbox" || kind === "radio" || (kind === "field" && input) || (kind === "other" && !!fcode);
+  if (w.elements.some((o) => o !== self && !o.hidden && sameArea(o.scroll, sc) && near(o.row) && over(o.col, o.width) && clicky(o.kind, o.input, o.fcode))) return false;
+  return !w.tables.some(
+    (t) =>
+      sameArea(t.scroll, sc) &&
+      t.rows.some((r) => near(r.row) && t.columns.some((c) => c.visible && !(r.row === e.row && c.col === e.col) && over(c.col, c.width) && !!r.cells[c.index] && !r.cells[c.index]?.hidden && (r.cells[c.index]?.input || r.cells[c.index]?.kind === "button"))),
+  );
+}
+
+/** Where an action lands: the scroll area of a subscreen that scrolls on its own it lies in (if any), and its row and column as SAP laid it out. */
+export interface AreaSpot {
+  scroll?: DiagElementScroll | undefined;
+  row: number;
+  col: number;
+}
+
+/** The spot of a target: an element, a table cell or a table (its scroll area), a dropdown by id. */
+export function spotOf(t: PlainTarget | undefined, named?: Named): AreaSpot | undefined {
+  if (named?.kind === "dropdown") return named.cell ? { scroll: named.cell.table.scroll, row: named.element.row, col: named.element.col } : { scroll: named.element.scroll, row: named.element.row, col: named.element.col };
+  if (named?.kind === "table") return { scroll: named.table.scroll, row: named.table.row, col: named.table.col };
+  if (t?.kind === "element") return { scroll: t.element.scroll, row: t.element.row, col: t.element.col };
+  if (t?.kind === "cell") return { scroll: t.window.tables.find((tb) => tb.name === t.table)?.scroll, row: t.row, col: t.col };
+  if (t && t.kind !== "key") return { row: t.row, col: t.col };
+  return undefined;
+}
+
+/** Does the plan put the mouse on the screen (a click, a set's click, a dropdown's)? */
+const pointing = (p: Plan) => p.steps.some((x) => x.do === "click" || x.do === "dblclick" || x.do === "f4" || x.do === "set" || x.do === "combo");
+/** Does the plan first turn the wheel to its area's top (scrollerPlace), where its rows are SAP's again? */
+const resetsArea = (p: Plan) => p.steps[0]?.do === "wheel" && p.steps[0].lines !== undefined;
+
+/**
+ * The refusal for a click into a scroll area the wheel moved earlier in this step (`moved`): SAP GUI shows it
+ * scrolled to where that wheel left it, unknown to SAP, so a point computed from SAP's rows lands rows off. Only a
+ * plan that first turns the wheel to the area's top (scrollerPlace) knows its rows again. Undefined: nothing in the way.
+ */
+export function movedAreaRefusal(moved: readonly DiagElementScroll[], spot: AreaSpot | undefined, plan: Plan, what: string): string | undefined {
+  if (!spot || !moved.length || !pointing(plan)) return undefined;
+  const inside = (m: DiagElementScroll) => spot.row >= m.top && spot.row < m.bottom && spot.col >= m.left && (m.right <= m.left || spot.col < m.right);
+  const hit = moved.find((m) => sameArea(m, spot.scroll) || inside(m));
+  if (!hit || (resetsArea(plan) && sameArea(hit, spot.scroll))) return undefined;
+  return `${what} is in a part of the screen that the mouse wheel scrolled in this step, so where it is on the screen is not known until SAP's next screen: nothing was done. Send Enter ({"do":"key","key":0}) first, then act on it.`;
+}
+
+/** Rows a subscreen scrolls per notch of the mouse wheel (Windows' default; live: four notches, twelve rows of XD01's address tab). */
+export const WHEEL_ROWS = 3;
+
+/**
+ * Where an element of a subscreen that scrolls on its own (XD01's address tab, its sales area data) is brought on
+ * show, and the wheel steps that bring it. Where SAP GUI shows such a subscreen is not known from the traffic: SAP
+ * GUI scrolls it by itself to the field with the cursor after SAP's screen, and the wheel scrolls it unknown to SAP
+ * (live 2026-12-05: the view said its first row, SAP GUI showed it two rows down; clicks there missed their fields).
+ * The wheel first scrolls it to its top, where its rows are those SAP laid out; then, for an element under its
+ * bottom, down by whole notches (stopped at the content's end). `row`: the element's row on the screen then.
+ * Undefined when the element is in no such subscreen, or the wheel cannot bring it on show (not tall enough).
+ * `sure`: the row is certain. Where the wheel stops at the content's end is not quite: SAP GUI may show a part of
+ * one more row than SAP's area (MIGO's body, live 2026-12-06: it stopped a row short of SAP's count). So a row
+ * brought by the wheel down to within two rows of that end is not sure: a click (a box, a dropdown) is not made
+ * there, a set only where nothing a click changes lies a row or two off (unsureRowClear), its caret checked.
+ */
+export function scrollerPlace(w: DiagWindow, e: Placed, g: Geometry): { steps: Step[]; row: number; down: number; sure: boolean } | undefined {
+  const sc = e.scroll;
+  if (!sc) return undefined;
+  const h = sc.bottom - sc.top;
+  // Its width not known: where the wheel turns is not known to be inside it.
+  if (h <= 0 || sc.rows <= h || sc.right <= sc.left) return undefined;
+  // Its row with nothing scrolled, and the rows the wheel can scroll at most.
+  const u = e.row + sc.by;
+  if (u < sc.top || u >= sc.top + sc.rows) return undefined;
+  const most = sc.rows - h;
+  const down = u >= sc.bottom ? Math.ceil((u - sc.bottom + 1) / WHEEL_ROWS) : 0;
+  const row = u - Math.min(down * WHEEL_ROWS, most);
+  if (row < sc.top || row >= sc.bottom) return undefined;
+  // The wheel over a column of the subscreen where none of its elements is, on any row: whatever SAP GUI shows there
+  // now, the wheel goes to the subscreen, never into a dropdown or a table of it. Its elements are those of its scroll
+  // area, whatever their container (nested and sibling subscreens in it), and whatever else is drawn in its rows.
+  const inRows = (row: number, height = 1) => row < sc.bottom && row + Math.max(1, height) > sc.top;
+  const mine = w.elements.filter((o) => sameArea(o.scroll, sc) || (!o.hidden && inRows(o.row, o.height)));
+  // A table there takes the wheel for its own rows: never over one.
+  const tables = w.tables.filter((t) => sameArea(t.scroll, sc) || !!t.scroll || inRows(t.row, t.height));
+  const busy = (c: number) => mine.some((o) => c >= o.col - 1 && c <= o.col + Math.max(1, o.width) + 1) || tables.some((t) => c >= t.col - 1 && c <= t.col + t.width + 1);
+  let col = -1;
+  for (let c = sc.right - 3; c > sc.left; c--)
+    if (!busy(c)) {
+      col = c;
+      break;
+    }
+  if (col < 0) return undefined;
+  // The wheel turns on a row of the area that SAP GUI's window shows (the main screen may be scrolled down past its top).
+  const wr = Math.max(sc.top, scrolledRows(w));
+  if (wr >= sc.bottom || wr - scrolledRows(w) > lastClickRow(w)) return undefined;
+  const [x, y] = g.at(w, wr, col, 1);
+  const up = Math.ceil(most / WHEEL_ROWS) + 1;
+  const sure = !down || down * WHEEL_ROWS <= most - 2;
+  return { steps: [{ do: "wheel", x, y, notches: up, lines: WHEEL_ROWS, settle: 150 }, ...(down ? [{ do: "wheel" as const, x, y, notches: -down, lines: WHEEL_ROWS, settle: 200 }] : [])], row, down, sure };
 }
 
 /**
@@ -910,6 +1103,14 @@ export function planScreenScroll(w: DiagWindow, to: unknown, g: Geometry): Plan 
     const out = w.elements.find((e) => e.scrolledOut && !e.hidden);
     const anchor = out ? shownNear(w, out)[0] : undefined;
     if (!out || !anchor) throw new ActionError("This screen fits SAP GUI's window: it does not scroll. A table, grid, tree or list scrolls by its own id.");
+    // Its fields are all in the view, and set, combo and click scroll it to the one they act on by themselves (a click
+    // where the wheel brings it for sure; a set there too, or a row off where nothing a click changes lies: unsureRowClear).
+    const reached = (e: DiagElement) => {
+      const p = scrollerPlace(w, e, g);
+      return !!p && (p.sure || (e.kind === "field" && e.input && unsureRowClear(w, e, e)));
+    };
+    if (out.scroll && w.elements.filter((e) => e.scrolledOut && !e.hidden && e.kind !== "label" && e.kind !== "group").every(reached))
+      return { steps: [], note: `nothing scrolled: every field of the part of the screen that scrolls is in the view already, scrolled out of view or not, and set, combo and click scroll it to their field by themselves. Act on the field directly`, answer: "no" };
     const down = to === undefined || to === "next" || to === "last" || typeof to === "number";
     const [x, y] = g.at(w, anchor.row, anchor.col, Math.max(1, anchor.width));
     return {
@@ -947,7 +1148,15 @@ function belowEdge(w: DiagWindow): boolean {
  * A table row is brought up by scrolling its table only when that can: the row becomes the table's first on show,
  * so when it is that already (or the table's first row is itself under the edge), the screen is scrolled instead.
  */
+/** Enter before the scroll leaves the screen unscrolled for SAP (REP-01: three runs out of three, a turn each). */
+const ORDER = " In this order, in one sap_act: the scroll, Enter, then the action again.";
+
 function edgeRemedy(w: DiagWindow, shown: number, cell?: { table: DiagTable; index: number }, then = "act on it"): string {
+  // A screen SAP lays out to the window (ME51N, ME21N: the wheel and Enter did nothing, three turns, P2P-01
+  // 2026-12-05): its header collapses, and what lies under it moves up. Even where SAP's scroll item says the screen
+  // is taller than the window (P2P-01, 2026-12-06: the scroll was advised, and did nothing, twice in each run).
+  const collapse = shown > 0 ? w.keys.find((k) => /^collapse header\b/i.test(clean(k.text)) && k.enabled !== false) : undefined;
+  if (collapse) return ` Collapse the header ({"do":"key","key":"${collapse.key}"}): what lies under it moves up; then ${then}.`;
   const screen = screenScrolls(w) || belowEdge(w) || shown < 0;
   if (cell && shown >= 0) {
     const rows = cell.table.rows.map((r) => r.row);
@@ -955,9 +1164,9 @@ function edgeRemedy(w: DiagWindow, shown: number, cell?: { table: DiagTable; ind
     const at = cell.table.rows.find((r) => r.index === cell.index)?.row;
     if (first - scrolledRows(w) <= lastClickRow(w) && at !== first) return ` Scroll the table so that the row comes up ({"do":"scroll","id":"${cell.table.name}","to":${cell.index}}), then ${then}.`;
     const already = at === first ? ` The table ${cell.table.name} already shows row ${cell.index} first, so scrolling the table does not help:` : "";
-    return screen ? `${already} Scroll the screen down ({"do":"scroll","id":"screen","to":"next"}), send Enter, then ${then}.` : `${already} Make SAP GUI's window larger (maximize it).`;
+    return screen ? `${already} Scroll the screen down ({"do":"scroll","id":"screen","to":"next"}), send Enter, then ${then}.${ORDER}` : `${already} Make SAP GUI's window larger (maximize it).`;
   }
-  return screen ? ` Scroll the screen ${shown < 0 ? "up" : "down"} ({"do":"scroll","id":"screen","to":"${shown < 0 ? "prev" : "next"}"}), send Enter, then ${then}.` : " Make SAP GUI's window larger (maximize it).";
+  return screen ? ` Scroll the screen ${shown < 0 ? "up" : "down"} ({"do":"scroll","id":"screen","to":"${shown < 0 ? "prev" : "next"}"}), send Enter, then ${then}.${ORDER}` : " Make SAP GUI's window larger (maximize it).";
 }
 
 /** The refusal for a click at a row SAP GUI's window does not show whole. */
@@ -1039,8 +1248,8 @@ export function belowReach(w: DiagWindow, e: DiagElement): { anchor: DiagElement
  * check that the cursor is in a field that takes input (on the row `y`, in pixels, when known): after Tab it may be
  * on a button or a box, where a typed space would press or tick it.
  */
-export const typeHere = (value: string, y?: number): Step[] => [
-  { do: "caret", ...(y !== undefined ? { y } : {}), settle: 0 },
+export const typeHere = (value: string, y?: number, below?: number): Step[] => [
+  { do: "caret", ...(y !== undefined ? { y } : {}), ...(below !== undefined ? { below } : {}), settle: 0 },
   { do: "vk", vk: VK.HOME, settle: 40 },
   { do: "vk", vk: VK.END, shift: true, settle: 40 },
   { do: "vk", vk: VK.DELETE, settle: 40 },
@@ -1201,7 +1410,30 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       if (x.kind === "element" && !x.element.input) throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${besideNote(x.window, x.element)}`);
       // A cell SAP sent closed for input: a click there brings no text cursor (VA01's material of an item already created).
       if (x.kind === "cell" && !x.input && (x.cellKind ?? "field") === "field")
-        throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${table && x.index !== undefined && x.column !== undefined ? kinColumn(table, x.index, x.column) : ""}`);
+        throw new ActionError(`${x.what} is read-only.${closedByStatus(s)}${table && x.index !== undefined && x.column !== undefined ? kinColumn(table, x.index, x.column) + closedLines(s, table, x.column) : ""}`);
+      // A field of a subscreen that scrolls on its own: the wheel brings it where its row is known, then the click.
+      // A cell of a table in such a subscreen (XD01's taxes on its billing tab) likewise.
+      const placed: Placed | undefined = x.kind === "element" ? x.element : table?.scroll ? { row: x.row, col: x.col, width: x.width, path: table.path, scroll: table.scroll } : undefined;
+      // A row that is not sure (near the content's end): only where nothing a click changes lies a row or two off (unsureRowClear).
+      const brought = placed ? onShow({ window: x.window, element: placed }, g) : undefined;
+      const place = brought && placed && (brought.sure || unsureRowClear(x.window, placed, x.kind === "element" ? x.element : undefined)) ? brought : undefined;
+      if (place && placed) {
+        const single = oneLine(String(action.value ?? ""));
+        const [px, py] = g.at(x.window, place.row, x.col, placed.width);
+        const half = Math.floor(g.cells.cw / 2);
+        const row =
+          x.window.elements.some((e) => e !== placed && e.kind === "dropdown" && !e.hidden && e.row === x.row && e.path.join(">") === placed.path.join(">")) ||
+          (!!table && table.rows.some((r) => r.row === x.row && table.columns.some((c) => c.visible && r.cells[c.index]?.kind === "dropdown")));
+        const w = Math.max(1, placed.width);
+        const slack = Math.round(g.cells.cw * 1.5);
+        // The caret's x is asked for on a row with a dropdown, and on a row that is not sure: between the field's edges.
+        const edges = row || !place.sure ? { left: g.at(x.window, place.row, x.col, 1)[0] - half - slack, right: g.at(x.window, place.row, x.col + w - 1, 1)[0] + half + slack } : {};
+        return {
+          steps: [...place.steps, { do: "set", x: px, y: py, value: single.text, ...edges, settle: 150 }],
+          note: `typed into ${x.what}; SAP gets it with the next Enter or function key${single.had ? ` (${ONE_LINE_NOTE})` : ""}`,
+          answer: "no",
+        };
+      }
       // A cell far right of the row's first input on show: a click point drifts to the right across a table (ME21N,
       // live 2026-11-26), Tabs do not. Reached with Tab from that input, in the tables whose Tab stops were checked live.
       const far = x.kind === "cell" && table && x.index !== undefined && x.column !== undefined && x.input ? farReach(table, x.index, x.column) : undefined;
@@ -1219,6 +1451,10 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       // A field scrolled out of view in a subscreen that scrolls on its own: reached with Tab from the field on show
       // before it, when only input fields lie between (SAP GUI scrolls to the field that gets the cursor).
       const reach = x.kind === "element" && x.element.scrolledOut ? scrolledReach(x.window, x.element) : undefined;
+      if (brought && !place && !reach)
+        throw new ActionError(
+          `${x.what} is near the end of a part of the screen that scrolls on its own, where the mouse wheel may stop a row off, and a field, box or button lies within two rows of it over its columns: nothing was done, since the click could land there. Ask the user to fill it in SAP GUI.`,
+        );
       if (reach && x.kind === "element") {
         const [ax, ay] = g.at(x.window, reach.anchor.row, reach.anchor.col, reach.anchor.width);
         const single = oneLine(String(action.value ?? ""));
@@ -1289,7 +1525,16 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
       if (x.kind === "key") return { steps: [keyStep(x.key.vkey)], note: `pressed ${x.what}`, answer: "yes" };
       const off = x.kind === "cell" ? offScreenCell(x.window.tables.find((tb) => tb.name === x.table), x.column, x.what) : undefined;
       if (off) throw new ActionError(off);
-      const low = belowWindow(x);
+      // A click is not checked as a set's caret is: only where the wheel brings the element for sure. A cell of a
+      // table in such a subscreen likewise (XD01's taxes).
+      const cellTable = x.kind === "cell" ? x.window.tables.find((tb) => tb.name === x.table) : undefined;
+      const place =
+        x.kind === "element"
+          ? onShow(x, g, true)
+          : x.kind === "cell" && cellTable?.scroll
+            ? onShow({ window: x.window, element: { row: x.row, col: x.col, width: x.width, path: cellTable.path, scroll: cellTable.scroll } }, g, true)
+            : undefined;
+      const low = place ? undefined : belowWindow(x);
       if (low) throw new ActionError(low);
       if (action.do === "check") {
         const box = boxState(x);
@@ -1320,14 +1565,14 @@ export function planPlain(s: DiagScreen, action: Action, target: PlainTarget | u
         if (fcode && !w.modal) return { steps: [{ do: "okcode", value: fcode }], note: `selected ${x.what}`, answer: "yes" };
       }
       const width = x.kind === "element" ? x.element.width : x.kind === "cell" ? x.width : x.kind === "tab" ? Math.max(1, x.text.length) : 1;
-      const [px, py] = g.at(x.window, x.row, x.col, width);
+      const [px, py] = g.at(x.window, place?.row ?? x.row, x.col, width);
       const twice = action.do === "dblclick";
       const f4 = action.do === "f4";
       // A click on a field only moves the cursor; buttons, tabs, a checkbox with a function code, double-clicks and F4 go
       // to SAP. An element this reader cannot classify may: a short look for SAP's answer.
       const goes = f4 || twice || x.kind === "tab" || (x.kind === "element" && (x.element.kind === "button" || !!x.element.fcode)) || (x.kind === "cell" && x.cellKind === "button");
       const unknown = (x.kind === "element" && x.element.kind === "other") || (x.kind === "cell" && x.cellKind === "other");
-      return { steps: [{ do: f4 ? "f4" : twice ? "dblclick" : "click", x: px, y: py, settle: 150 }], note: `${action.do} on ${x.what}`, answer: goes ? "yes" : unknown ? "maybe" : "no" };
+      return { steps: [...(place?.steps ?? []), { do: f4 ? "f4" : twice ? "dblclick" : "click", x: px, y: py, settle: 150 }], note: `${action.do} on ${x.what}`, answer: goes ? "yes" : unknown ? "maybe" : "no" };
     }
     default:
       throw new ActionError(`"${action.do}" is not supported by the DIAG method.`);

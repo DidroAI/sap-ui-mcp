@@ -3,9 +3,9 @@
  * driver per session, checked each time it is used.
  */
 import { systemAllowed, type Policy } from "./guard.js";
-import { type Driver, NotOpenYet, type SessionInfo, type Surface, type SurfaceName } from "./types.js";
+import { type Driver, messageOf, NotOpenYet, type SessionInfo, type Surface, type SurfaceName } from "./types.js";
 
-const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "fiori"] satisfies SurfaceName[];
+const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "webdynpro", "fiori"] satisfies SurfaceName[];
 
 /** A Web GUI tab and a Fiori tab can carry the same id (the Chrome target): the surface is part of the key. */
 /** A surface and the way it is read ("sapgui (diag)"): SAP GUI can be read two ways at once, and each fails on its own. */
@@ -42,6 +42,15 @@ export interface Attached {
 
 export class Registry {
   private drivers = new Map<string, Driver>();
+  /**
+   * Discoveries run at once (two tool calls): each reads the tabs when it starts. One that started before the last
+   * one applied is older news: it keeps the session list as it is. `opened`: the discoveries started when each driver
+   * opened; a discovery closes only drivers opened before it started.
+   */
+  private started = 0;
+  private applied = 0;
+  private opened = new Map<string, number>();
+  private lastDiscovery: Discovery | undefined;
   private last: SessionInfo[] = [];
   private lastErrors: string[] = [];
   private lastHint: string | undefined;
@@ -59,6 +68,7 @@ export class Registry {
 
   /** Every session the surfaces find now; sessions of systems outside SAP_ALLOW_SYSTEMS are left out. */
   async discover(): Promise<Discovery> {
+    const seq = ++this.started;
     const failed = new Map<string, string[]>();
     /** Surfaces that would have to open their browser window first. */
     const closed: Surface[] = [];
@@ -68,7 +78,7 @@ export class Registry {
           s.discover({ quiet }).catch((e: unknown) => {
             if (quiet && e instanceof NotOpenYet) closed.push(s);
             else {
-              const message = (e as Error).message;
+              const message = messageOf(e);
               failed.set(message, [...(failed.get(message) ?? []), readerOf(s)]);
             }
             return [] as SessionInfo[];
@@ -82,22 +92,30 @@ export class Registry {
     const failures = [...failed.values()].reduce((n, names) => n + names.length, 0);
     const sessions = found.filter((s) => systemAllowed(this.policy, s));
     for (const s of sessions) this.surfaces_.set(s.id.toLowerCase(), readerOf(s));
+    const allFailed = this.surfaces.length > 0 && failures === this.surfaces.length;
+    // The newer list stands: a list number the agent reads must name the session `resolve` finds by it.
+    if (seq < this.applied && this.lastDiscovery) return this.lastDiscovery;
+    this.applied = seq;
     this.last = sessions;
     this.lastErrors = errors;
     this.lastHint = sessions.length || found.length ? undefined : this.surfaces.map((s) => s.whenEmpty?.()).find(Boolean);
+    // Stored before the closes below are awaited: an older discovery that ends meanwhile answers this list.
+    const discovery: Discovery = { sessions, hidden: found.length - sessions.length, errors, allFailed, ...(this.lastHint ? { hint: this.lastHint } : {}) };
+    this.lastDiscovery = discovery;
     // A surface that failed this time says nothing about its sessions: they may still be open.
     const unread = new Set<string>([...failed.values()].flat());
     // Drop drivers of sessions that are gone, or that another surface owns now.
     for (const [key, d] of this.drivers)
-      if (!unread.has(key.split("|", 1)[0] ?? "") && !sessions.some((s) => keyOf(s) === key)) {
+      if ((this.opened.get(key) ?? 0) < seq && !unread.has(key.split("|", 1)[0] ?? "") && !sessions.some((s) => keyOf(s) === key)) {
         this.drivers.delete(key);
+        this.opened.delete(key);
         await d.close().catch(() => {});
       }
     // The active session moves only when it is gone, never because its surface failed once: the next action
     // without a session named would run in another session, maybe on another system.
     const activeUnread = !!this.active && unread.has(this.surfaces_.get(this.active.toLowerCase()) ?? "");
     if (!activeUnread && (!this.active || !sessions.some((s) => s.id === this.active))) this.active = sessions[0]?.id;
-    return { sessions, hidden: found.length - sessions.length, errors, allFailed: this.surfaces.length > 0 && failures === this.surfaces.length, ...(this.lastHint ? { hint: this.lastHint } : {}) };
+    return discovery;
   }
 
   /**
@@ -112,7 +130,7 @@ export class Registry {
     if (n !== undefined && this.last[n - 1]) return this.last[n - 1];
     const exact = this.last.find((s) => s.id.toLowerCase() === r);
     if (exact) return exact;
-    if (n !== undefined || this.surfaces_.has(r) || /^(?:chrome|sapgui|webgui|fiori):/.test(r)) return undefined;
+    if (n !== undefined || this.surfaces_.has(r) || /^(?:chrome|sapgui|webgui|webdynpro|fiori):/.test(r)) return undefined;
     if (SURFACE_NAMES.includes(r)) {
       const of = this.last.filter((s) => s.surface === r);
       return of.find((s) => s.id === this.active) ?? of[0];
@@ -143,6 +161,7 @@ export class Registry {
     const key = keyOf(info);
     const d = this.drivers.get(key);
     this.drivers.delete(key);
+    this.opened.delete(key);
     await d?.close().catch(() => {});
   }
 
@@ -172,6 +191,7 @@ export class Registry {
         d = await surface.open(info);
         this.onOpen?.(d);
         this.drivers.set(key, d);
+        this.opened.set(key, this.started);
       }
       return { driver: d, info: await d.refresh() };
     } catch (e) {

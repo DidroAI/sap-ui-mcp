@@ -10,6 +10,7 @@ import { z } from "zod";
 import { normalizeAction, type NormalizedAction } from "../core/action.js";
 import type { Action } from "../core/types.js";
 import { locate, type ParsedScreen } from "./screen.js";
+import { namesSid } from "../webdynpro/ids.js";
 
 export const FORMAT = "sap-gui-test/1";
 export const FILE_SUFFIX = ".saptest.json";
@@ -167,13 +168,18 @@ export function parseTest(json: string): SapTest {
 /** A screen of one control: what locate() finds on it is that control. */
 const only = (id: string): ParsedScreen => ({ windows: [], controls: [{ id, type: "", rest: "", label: "", value: "", window: "" }], logon: false, text: "" });
 
+/** A Web Dynpro stable id and a handle of it (webdynpro/ids.ts), either way round: never a SAP GUI path. */
+const wdaPair = (a: string, b: string): boolean => !a.startsWith("wnd[") && !b.startsWith("wnd[") && (namesSid(a, b) || namesSid(b, a));
+
 /**
  * Whether two ids name one control by the rules locate() finds a control by
  * (screen.ts): the same id, one a tail of the other after "/", the same last
  * named segment, or the same field name. A numbered control (btn[3]) only by
- * the same id or a tail.
+ * the same id or a tail. A Web Dynpro stable id and its handle.
  */
-export const sameControl = (a: string, b: string): boolean => !!locate(only(a), b) || !!locate(only(b), a);
+/** A Fiori handle (src/fiori/ui5.ts idsOf: a tail cut at "-", ":" or ".") and the whole id it named when recorded. */
+const fioriTail = (x: string, y: string): boolean => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
+export const sameControl = (a: string, b: string): boolean => !!locate(only(a), b) || !!locate(only(b), a) || wdaPair(a, b) || fioriTail(a, b) || fioriTail(b, a);
 
 /** A duration, short: "812 ms", "2.4 s". */
 export const duration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);

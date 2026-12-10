@@ -97,7 +97,8 @@ describe.skipIf(!exe)("Web GUI reader: lists, dropdowns and handles, in a browse
 
   test("the compact view writes it as one line per row of the list, and shortens the button ids", async () => {
     const c = await compactView();
-    expect(c).toContain("btn[3]  button  Back (F3)");
+    // The standard toolbar on one line; an application toolbar button keeps its own.
+    expect(c).toContain("tbar[0]  toolbar  Back {btn[3]} (F3)");
     expect(c).toContain("btn[2]  button  Choose (F2)");
     const at = c.findIndex((l) => l.startsWith("usr  list  "));
     expect(c.slice(at, at + 5)).toEqual([
@@ -112,16 +113,16 @@ describe.skipIf(!exe)("Web GUI reader: lists, dropdowns and handles, in a browse
   test("scroll moves the list through its scrollbar object and says where it is", async () => {
     const f = page.mainFrame();
     expect((await webguiAssessInFrame(f, { do: "scroll", id: "usr", to: 50 })).risk).toBe("read");
-    expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: 50 })).toBe("scrolled wnd[0]/usr: rows 50 to 52 of 201");
+    expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: 50 })).toBe("moved wnd[0]/usr to rows 50 to 52 of 201");
     expect(await page.evaluate(() => (window as unknown as { scrolls: number[] }).scrolls)).toEqual([51]);
     const c = await compactView();
     expect(c).toContain("  row 50: [ ] | T50 | Name 50");
     expect(c.find((l) => l.startsWith("usr  list  "))).toContain('201 rows (visible 3, first 50, below 1 title rows; read them from row 0, 200 at a time: sap_look {"id":"usr","rows":"0-199"})');
-    expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "next" })).toBe("scrolled wnd[0]/usr: rows 53 to 55 of 201");
-    expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "last" })).toBe("scrolled wnd[0]/usr: rows 198 to 200 of 201");
-    expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "next" })).toBe("wnd[0]/usr is already there: rows 198 to 200 of 201");
+    expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "next" })).toBe("moved wnd[0]/usr to rows 53 to 55 of 201");
+    expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "last" })).toBe("moved wnd[0]/usr to rows 198 to 200 of 201 (the end)");
+    expect(await webguiActInFrame(f, { do: "scroll", id: "usr", to: "next" })).toBe("wnd[0]/usr is already there: rows 198 to 200 of 201 (the end)");
     // Without an id: the one control of the screen that scrolls.
-    expect(await webguiActInFrame(f, { do: "scroll", to: "first" })).toBe("scrolled wnd[0]/usr: rows 0 to 2 of 201");
+    expect(await webguiActInFrame(f, { do: "scroll", to: "first" })).toBe("moved wnd[0]/usr to rows 0 to 2 of 201");
   });
 
   test("a range of rows is read by scrolling; title rows stay apart", async () => {

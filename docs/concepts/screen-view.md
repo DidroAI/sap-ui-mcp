@@ -11,26 +11,74 @@ line per control, with SAP's own id, its type, the label next to it, its
 value and its state.
 
 ```
-TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)
+TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "Create Sales Order: Initial Screen"
 okcd  command-field
-btn[3]  button  Back (F3)
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 btn[8]  button  Create with Reference (F8)
-ctxtVBAK-AUART  field  Order Type = "OR"  (edit)
+ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  (f4)
 boxTEXT  group  Organizational Data
-ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)
-ctxtVBAK-VTWEG  field  Distribution Channel = ""  (edit)
-ctxtVBAK-SPART  field  Division = ""  (edit)
+ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)  (f4)
+ctxtVBAK-VTWEG  field  Distribution Channel = ""  (edit)  (f4)
+ctxtVBAK-SPART  field  Division = ""  (edit)  (f4)
 mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, ...
 ```
 
 (Web GUI, transaction VA01.) SAP's messages appear as a `sbar  status`
 line. Checkbox states, tree nodes, ALV grid cells, table controls and
-popups, with what is behind them, are all part of the view. An ALV grid's
-own toolbar buttons are on the next line of that grid, each as text `{id}`.
+popups, with what is behind them, are all part of the view. The standard
+toolbar (the buttons SAP offers), each tab strip and each control's own
+toolbar (an ALV grid's, Services for Object) are one line, each item as
+`Text {id}`: the id in braces is the one to press or select. A button is
+named by the text the screen shows, then its tooltip when that adds words,
+then its key: `Hold: Hold Document (F5)`. A field is named by its own
+label, else by its tooltip; a read-only field with neither of its own
+(a description) by the label on its row. Under a popup, the header
+names the main window's program and screen (SAP GUI scripting: when it has
+read that window before).
 An ABAP editor is an `abap-editor` line, then its visible source as
-`line N:` with N from 1. A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
+`line N:` with N from 1 (a Web GUI text editor of several lines too). A popup is a window of its own (`WINDOW wnd[1]`) after the main one. The ids are
 explained in [Ids and handles](ids.md).
+
+The network reader (DIAG) writes its compact view in the same lines, with
+ids as SAP GUI scripting names them (`ctxtVBAK-VBELN`, `btnBT_HEAD`,
+`tabpT\01`, `cntlGRID1/shell`, `tblSAPMV45ATCTRL_U_ERF_AUFTRAG`), or
+`@row,col` for an element without a name of its own; a read-only text right
+before a field is that field's label. Function keys
+without a button are one `keys  keys` line. Its full view keeps one line per
+screen row (`r3  label  NAME@col="value"`). The ids of both views, and SAP
+names alone (`VBAK-VBELN`, `{HEAD}`), name the same element.
+
+A Web Dynpro app is printed in the same line format. Its header names the
+application, and its windows are `main` and the popups (`popup1`...):
+
+```
+WEBDYNPRO /ZTEST/ORDER  SYSTEM ZTS (100)
+WINDOW main  "Display Test Order 4711"
+fpm_ca_toolbar_element_id_2  button  Edit  (Ctrl+E)
+panel_stack_1_col_1_row_1  tabs  [General Data] | Items | Notes
+fgl2_20ac4711.1  field  Carrier = ""  (edit, required, f4)
+MESSAGES  E: Enter a carrier
+```
+
+See [Web Dynpro](../guides/web-dynpro.md#the-view).
+
+### States
+
+| State | SAP GUI scripting, Web GUI, network reader (compact) | Network reader, full view | Fiori |
+| --- | --- | --- | --- |
+| takes input | `(edit)` | `NAME@col=[value]` | no mark |
+| read-only | `(read-only)` | `NAME@col="value"`; a box `(read-only)` | `(read-only)` |
+| must be filled | `required` | `(required)` | `(required)` |
+| has a value help (`{"do":"f4"}`) | `(f4)`, not on table or list cells | `(f4)` | `(f4)` |
+| greyed out, takes no click | a button: `(greyed out: SAP does not offer it now)`; in a toolbar's line `(greyed out)` | `(greyed out)` | `(disabled)`; the buttons of one parent share a line, `DISABLED #id "text", ...` (compact) |
+| the open tab | `(selected)` | `(selected)` | `(selected)` |
+| an icon (a field that shows one too) | `label  icon "<tooltip>"` | the icon code | |
+| table columns out of view | `off screen: columns 6-9` (scripting), `columns on screen: 1-5` (Web GUI), `right of the edge, open: <titles>` (network reader) | named with the columns on show | |
+| dropdown entries | `N options: K:Text, ...` (network reader: the current key only; SAP does not send the texts) | `sap_look` with its id | |
+
+The network reader marks fewer fields: only those SAP's screen data flags
+for a value help. A field without `(f4)` there can still have one.
 
 ## Asking for a view
 
@@ -45,13 +93,19 @@ explained in [Ids and handles](ids.md).
 | `id` and `rows: "120-180"` | those rows of a grid, table control, tree or list, counted from 0. An ABAP editor's lines are counted from 1, the same numbers as `line N:`. The control is scrolled there (200 rows at most per call: a longer range is cut, with a note) |
 | `id` and `cols: "VBELN,NETWR"` | only these columns of a grid or table control, by id, title, field part (`POSNR` for `VBAP-POSNR`) or position from 0; without `rows`, the first 50 rows. A name that matches no column gives every column, with a note |
 | `rows` or `cols` without `id` | the only grid, table, tree or list of the screen; with several, the screen and their ids |
+| `query: "Payment Terms"` | only the lines that hold the text or a part of an id, in any case (`"a\|b"`: either), with the header, the status bar and the lines they sit in (a section, a form, a table above its rows). Not in the compact view: the full view, in the same call. With `full`, the full view; with `id`, that control's rows |
 
 The same reads run inside `sap_act`: a step `{"do":"look","id":"GRID1","rows":"0-60"}`
 answers as `sap_look` does, on the screen after the step before it. It is
 never judged by the guard, and changes no other step's verdict.
 
-`sap_look` with an `id` reads one control and does not count as a view of
-the screen: the next diff is still counted from the last whole view.
+`sap_look` with an `id` reads one control, and with a `query` part of the
+screen: neither counts as a view of the screen: the next diff is still counted from the last whole view.
+On a Fiori page a `query` searches the whole page, also the part scrolled out
+of view: a line drawn off screen ends with `(off screen: below)` (or `above`),
+and the answer names the scroll that brings it into view. When nothing
+matches and some sections have not loaded their tables yet, the answer names
+them.
 
 ## What an answer holds
 
@@ -65,7 +119,7 @@ than the screen, the answer holds the changes only:
 set wnd[0]/usr/ctxtVBAK-VKORG
 
 CHANGED 1 of 18 lines (same screen; every other line is unchanged):
-~ ctxtVBAK-VKORG  field  Sales Organization = "1000"  (edit)
+~ ctxtVBAK-VKORG  field  Sales Organization = "1000"  (edit)  (f4)
 ```
 
 | Mark | Line |
@@ -82,15 +136,36 @@ compact view leaves out.
 
 - A control whose rows changed for the most part (a list that was scrolled)
   is given whole.
+- Fiori: a step that changes the route but not the app (Go, a draft saved)
+  is answered with a diff too when most lines are shared. Its header says
+  `(same app, the page changed; ...)` and its `~ PAGE` line shows the new
+  page. The PAGE line's route leaves out the launchpad's `sap-*`
+  parameters and an active entity's null `DraftUUID`; a draft's guid keeps
+  its last group (`guid'…c67bb740e000'`).
+- Each action's `n. <note>` line leaves out a wait that ended in under 5 s
+  (`; idle (waitForUI5, 1012 ms)`). On Fiori it leaves out the type and id
+  of the control when the id is the one the agent wrote: `1. press`.
+- A field whose value differs from the last value the agent saw on the
+  same page or screen, which the agent did not enter, ends with
+  `(set by SAP)`: SAP's own defaulting or derivation, not the agent's
+  doing. It is marked also when it first comes back into view after a
+  section select, a tab or a scroll of the page, and a line under the
+  answer says what the mark means: SAP's doing, as for any user making
+  that entry, so no reason to stop or ask unless the task is about the
+  field. Not marked: a field not seen before on the page, a read-only
+  field, the agent's own entry (also as SAP formats it on Enter), and what
+  changed after a press or a click (the values seen before it are not
+  compared).
 - The whole screen is always sent on a new transaction, a new screen or a
   new popup, and when the changes are not much shorter than it (a diff
   longer than 60% of the whole view, or longer than the view it would
   replace, is not used).
 - An action's answer does not give again what the agent was given on a
-  visit to a screen while it stays the same. On the network reader (DIAG), a
-  table's or a grid's columns and a window's menu, keys and toolbar say
-  `as listed before` (`columns as before` in a diff) when they are the ones
-  given last; another screen, or other ones in between, and they come whole.
+  visit to a screen while it stays the same. A window's menu bar, standard
+  toolbar and `keys` line, and on the network reader (DIAG) a table's or a
+  grid's columns, say `as listed before` (`columns as before` in a diff) when
+  they are the ones given last; another screen, or other ones in between, and
+  they come whole.
   On Web GUI and SAP GUI scripting, a table's or grid's columns and a list's
   row hint are said once per visit. `sap_look`, `"full": true` and
   `SAP_VIEW=full` give the network reader's screen whole, and the CLI's
@@ -98,6 +173,15 @@ compact view leaves out.
 - The `NUMBERS` line the server adds to an answer that shows an amount is
   whole the first time in a session, then the notation alone
   (`NUMBERS 1.234,56  (decimal comma)`) while it stays the same.
+- The header counts the changed lines of the new view against its lines;
+  lines that are gone are counted apart: `CHANGED 15 of 18 lines (30 gone)`.
+- On Fiori, a page where more than half the lines changed (a section tab, a
+  scroll) comes whole, and a whole view after one with the same launchpad
+  shell bar says `SHELL as before` in place of that line.
+- A full Fiori view past the view budget is cut at a line and ends with
+  `NOTE the full view has … characters, cut after the first …`: it names the
+  control the cut falls in and the ids after it; `sap_look` with each `id`
+  reads the rest.
 - After a popup closes, the changes are counted from the view the agent got
   before the popup, and the header says so.
 - When the status bar holds an error, a warning or a termination, that is
@@ -125,13 +209,17 @@ Nothing the screen shows is left out without a way to get it:
 | In the compact view | To get the rest |
 | --- | --- |
 | Buttons that differ only by their field (`Multiple selection` on a selection screen) share a line: `btn%_S{VBELN,AUART}_%_APP_%-VALU_PUSH` | one id per name in braces: `btn%_SVBELN_%_APP_%-VALU_PUSH` |
+| The standard toolbar, a tab strip, a control's toolbar: one line each, `Text {id}`; a greyed-out button of the standard toolbar is left out | `full: true` gives a line per button or tab |
+| An empty read-only text field that only names what another field holds (no label of its own, or that of a field with a value or input) is left out | `full: true` |
+| A table control's legend names the columns that hold a value in the rows shown, take input or hold buttons, with their ids; the others by title only | `sap_look` with the table's `id`, or `full: true` |
 | A dropdown shows its current entry and, with up to 12 entries, the entries; a longer one their number: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
 | A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |
 | A grid names the columns that are empty in every row shown once, with their titles | `full: true` gives every cell |
-| Behind a popup, the main window keeps values, checked boxes, the selected tab and the status bar | `full: true`; buttons and menus there cannot be used until the popup closes |
+| Behind a popup, the main window keeps values (5 read-only ones at most), checked boxes, the selected tab and the status bar; a popup behind the popup in front keeps its elements, not its keys | `full: true`; nothing behind the popup in front can be used until it closes |
 | A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |
 | The menu bar is one line with the menus' names | Web GUI (and the `diag` method): `sap_look` with `id: "mbar"` lists every entry with its id |
+| Network reader: the function keys without a button, the first 12, on one `keys` line | `full: true` lists every key |
 
 ## Long lists
 
@@ -168,6 +256,14 @@ Limits of long lists:
   by scrolling the tree first.
 - On Fiori, `sap_look` with an `id` reads that one control whole (also the
   part of a table below the fold); with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
+- On Fiori, a table whose rows have not come yet does not read as empty:
+  one still loading says `(loading: its rows are not read yet; look again)`,
+  and one an object page's lazy section has not bound yet says `(rows not
+  loaded yet: select its section)`, where a loaded table gives its row count.
+  A look waits up to 3 s for such tables on screen first.
+- On Web Dynpro, a table or tree shows the rows the page has drawn;
+  `sap_look` with its `id` and `rows` scrolls it there to read others, and
+  leaves it scrolled.
 - On SAP GUI for Windows (scripting), long lists were run on SAP GUI 8.00
   against ECC 6.0: an ALV grid of 162 rows and a classic list of 501 lines
   ([SAP GUI for Windows](../guides/sap-gui-windows.md#limits)).

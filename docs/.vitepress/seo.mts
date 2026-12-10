@@ -30,7 +30,7 @@ export function softwareJsonLd(version: string, description: string, url = PRODU
     applicationCategory: "DeveloperApplication",
     operatingSystem: "Windows, macOS, Linux",
     softwareVersion: version,
-    softwareRequirements: "Node.js 22 or later, or Docker; SAP GUI for Windows with scripting (or network reader), or Google Chrome for Web GUI and Fiori",
+    softwareRequirements: "Node.js 22 or later, or Docker; SAP GUI for Windows with scripting (or network reader), or Google Chrome for Web GUI, Fiori and Web Dynpro",
     license: "https://opensource.org/licenses/MIT",
     downloadUrl: NPM,
     codeRepository: REPO,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/index.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
 import { assessDiag, cellPoint, findTarget, greyedRefusal, noTargetText, resolveTarget, typedMisses, withTyped } from "../../src/sapgui-diag/index.js";
 import { diagView } from "../../src/diag/index.js";
 
@@ -178,7 +178,16 @@ describe("ids written nearly right resolve by the shared rule (core/ids.ts)", ()
   });
   test("an id that means nothing is refused with the closest ids of the screen", () => {
     expect(resolveTarget(s, { do: "set", id: "VBAK-AURT", value: "OR" } as never)).toBeUndefined();
-    expect(noTargetText(s, "VBAK-AURT")).toStartWith('No control "VBAK-AURT" on this screen (closest: VBAK-AUART, ');
+    expect(noTargetText(s, "VBAK-AURT")).toStartWith('No control "VBAK-AURT" on this screen (closest: txtVBAK-AUART, ');
+  });
+  test("a cell of a table row not on show says so, with the scroll (O2C-08: SE16N's row 1 after a read left the table at row 6)", () => {
+    const t = (s.windows[0] as DiagWindow).tables[0] as DiagTable;
+    const col = t.columns[0]?.name as string;
+    const on = t.rows.map((r) => r.index);
+    const away = { ...s, windows: [{ ...(s.windows[0] as DiagWindow), tables: [{ ...t, totalRows: 50, rows: t.rows.map((r) => ({ ...r, index: r.index + 20 })) }] }] } as DiagScreen;
+    expect(noTargetText(away, `${col}[${on[0]}]`)).toStartWith(`Row ${on[0]} of table ${t.name} is not on show (rows ${Math.min(...on) + 20} to ${Math.max(...on) + 20} are). Scroll the table to it first ({"do":"scroll","id":"${t.name}","to":${on[0]}})`);
+    // Past the table's last row: the usual answer.
+    expect(noTargetText(away, `${col}[60]`)).toStartWith(`No control "${col}[60]"`);
   });
 });
 
@@ -244,6 +253,14 @@ describe("typed values in the view and after the step", () => {
     expect(typedMisses(cell, after, [{ table: "TC_ITEMS", index: 2, column: 0, text: "M-03" }])[0]).toMatch(/it went into \S+ .*of the same row instead, where it has to be cleared/);
     // Sent as typed: SAP is the one that did not take it.
     expect(typedMisses(cell, after, [{ table: "TC_ITEMS", index: 2, column: 1, text: "M-03" }])[0]).toContain("SAP changed it or did not take it");
+    // XD01's tax classification (MD-01, 2026-12-06): the request carried no cell of the table at all, so the typing
+    // never reached it; said so, not "SAP did not take it". Not when the request's cells were of a table not known,
+    // nor when the request was not read.
+    expect(typedMisses(cell, after, [], true)).toEqual(['RV45A-MABNR[2]: SAP GUI sent nothing of table TC_ITEMS with this step, so the "M-03" typed there never reached SAP (the click may have landed beside the cell). Type it again; if it is lost again, ask the user to fill it in SAP GUI.']);
+    // Typed at the cursor, with no click: no click to blame.
+    expect(typedMisses([{ ...(cell[0] as (typeof cell)[0]), atCursor: true }], after, [], true)[0]).not.toContain("click");
+    expect(typedMisses(cell, after, [{ table: "", index: 2, column: 1, text: "M-03" }], true)[0]).toContain("SAP changed it or did not take it");
+    expect(typedMisses(cell, after, [])[0]).toContain("SAP changed it or did not take it");
     // Another screen: nothing to compare.
     w.dynpro = "4001";
     expect(typedMisses(typed, after)).toEqual([]);

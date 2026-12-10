@@ -27,14 +27,19 @@ import { type Column, pickColumns } from "./reads.js";
 import { ActionError } from "./types.js";
 
 export interface RowSource {
-  /** Scrolls the control so that `row` (from 0) is the first row shown, or as near as the list allows. */
-  scrollTo(row: number): Promise<void>;
+  /**
+   * Scrolls the control so that `row` (from 0) is the first row shown, or as near as the list allows.
+   * False when it did not scroll on purpose (a warning in the status bar): the read says why itself.
+   */
+  scrollTo(row: number): Promise<void | boolean>;
   /**
    * The control's lines of the full view, under the header and window lines
    * (`controlBlock`), with the full view they come from; undefined when the
    * control is gone.
    */
   block(): Promise<{ block: string; screen: string } | undefined>;
+  /** True when scrollTo moved nothing (a warning in the status bar, no scrollbar object): only what is on show was read. */
+  stuck?(): boolean;
 }
 
 export interface Row {
@@ -525,12 +530,19 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   let page: Page | undefined;
   let read: ReadPage | undefined;
   let next = from;
-  for (let n = 0; n < MAX_PAGES && next <= to; n++) {
-    await source.scrollTo(next);
+  // The lowest row a page of a table control started at: rows above it were never on the screen.
+  let lowest = Number.MAX_SAFE_INTEGER;
+  // Why the read stopped short: the source did not scroll on purpose, SAP left the table where it was, or the page limit.
+  let unscrolled = false;
+  let held = false;
+  let pages = 0;
+  for (; pages < MAX_PAGES && next <= to; pages++) {
+    if ((await source.scrollTo(next)) === false) unscrolled = true;
     const now = await source.block();
     if (!now) throw new ActionError(`No control "${id}" on this screen any more. Look at the screen again.`);
     read = pageOf(now.block, now.screen);
     page = read;
+    lowest = Math.min(lowest, read.first);
     if (read.kind === "other") throw new ActionError(`"${id}" has no rows to read: "rows" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     // A classic list has title rows above the lines that scroll: read apart, see readList.
     if (read.kind === "list") return readList(source, id, from, to, read, cols, skipped, prior?.kind === "list" ? prior : undefined);
@@ -542,8 +554,11 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
       got.set(r.n, r);
       progress = true;
     }
-    // The end of the list, or a control that does not move.
-    if (!progress || last < next) break;
+    // The end of the list, or a control that does not move (it starts short of the row aimed at).
+    if (!progress || last < next) {
+      held = read.first < next;
+      break;
+    }
     next = last + 1;
     // An editor's last line is `total` (lines from 1); a grid's last row is `total - 1`.
     if (page.total !== undefined && next >= page.total + (read.kind === "editor" ? 1 : 0)) break;
@@ -553,16 +568,17 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
   // A table control goes back to where the screen had it: a read changes nothing on the screen (MM03 "Select
   // View(s)": a read left it scrolled, live 2026-11-23). Its rows keep their numbers either way.
   let at = read.first;
-  if (table && prior?.kind === "table" && prior.first !== read.first) {
-    await source.scrollTo(prior.first);
-    at = prior.first;
-  }
+  // A scroll SAP refused (false) left it where the read did: the answer says so, and which row a cell id counts from.
+  if (table && prior?.kind === "table" && prior.first !== read.first && (await source.scrollTo(prior.first)) !== false) at = prior.first;
   // The head says where the table is now.
   if (table) page = { ...page, head: page.head.replace(/; row 0 here is row \d+ of the table\)$/, ")").replace(/(\(visible [^()]*?)(?:, first \d+)?\)/, (_m, v: string) => `${v}${at ? `, first ${at}` : ""})`) };
+  // Nothing scrolled: what is not on show was not read, and is not said to be blank, missing or scrolled to.
+  const stuck = source.stuck?.() ?? false;
   let said = "";
   if (cols?.length) {
     const only = onlyColumns({ ...page, rows: [...got.values()] }, cols);
-    if (only.said) said = ` ${only.said}.`;
+    const miss = stuck && only.said ? /no column (.+?)(?: in this \w+, so|:)/.exec(only.said)?.[1] : undefined;
+    if (only.said) said = miss ? ` Column ${miss} is not on show: not read.` : ` ${only.said}.`;
     page = only;
     got.clear();
     for (const r of only.rows) got.set(r.n, r);
@@ -583,10 +599,54 @@ export async function readRows(source: RowSource, id: string, from: number, to: 
       ? ` Rows ${lastFilled + 1} to ${end} hold nothing: SAP counts ${page.total} rows in this table, blank lines included.`
       : "";
   const unit = page.kind === "editor" ? "lines" : "rows";
+  if (stuck) {
+    const last = Math.min(to, (page.total ?? to + 1) - 1);
+    const out: string[] = [];
+    for (let n = from, a = -1; n <= last + 1; n++) {
+      const missing = n <= last && !got.has(n);
+      if (missing && a < 0) a = n;
+      if (!missing && a >= 0) {
+        out.push(a === n - 1 ? `${a}` : `${a} to ${n - 1}`);
+        a = -1;
+      }
+    }
+    const notShown = out.length ? ` ${unit === "rows" ? "Rows" : "Lines"} ${out.join(", ")} are not on show: not read.` : "";
+    const head = rows.length ? `${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};` : "";
+    return [...page.frame, page.head, ...page.titles, ...(table ? foldEmpty(rows) : rows.map((r) => r.text)), `  (${`${head}${notShown}${where}${skipped}${said}`.trim()})`].join("\n");
+  }
+  // A table control SAP did not scroll up to `from` (an error in the status bar holds the screen): its rows
+  // above are not read, which is not "they hold nothing" (bench MD-01, Web GUI ECC, 2026-12-06).
+  const span = (a: number, b: number) => (a === b ? `Row ${a} is` : `Rows ${a} to ${b} are`);
+  // A source that did not scroll on purpose says why itself: the rows are only named.
+  const above =
+    table && from < lowest && lowest !== Number.MAX_SAFE_INTEGER
+      ? ` ${span(from, Math.min(to, lowest - 1))} not read${unscrolled ? "." : `: SAP did not scroll the table there; it starts at row ${lowest}.`}`
+      : "";
+  const readTo = rows.length ? (rows[rows.length - 1]?.n ?? -1) : -1;
+  const limited = pages >= MAX_PAGES && next <= to;
+  const short = table && !blank && end !== undefined && rows.length && readTo < end;
+  const after = !short
+    ? ""
+    : unscrolled
+      ? ` ${span(readTo + 1, end)} not read.`
+      : limited
+      ? ` ${span(readTo + 1, end)} not read in one call: read from row ${readTo + 1}.`
+      : held
+        ? ` ${span(readTo + 1, end)} not read: SAP did not scroll the table there.`
+        : ` ${span(readTo + 1, end)} not read: the table did not draw them.`;
+  const unreached = `${above}${after}`;
+  // Rows count from 0: the last row is said, so that no read is aimed past it (REP-02, ME2N: rows "43-60" of 43).
+  const lastRow = page.total === undefined ? undefined : page.total - (page.kind === "editor" ? 0 : 1);
+  const theEnd = lastRow !== undefined && rows.length && rows[rows.length - 1]?.n === lastRow ? " (the end)" : "";
+  const range = lastRow === undefined ? (page.total ?? "fewer") : page.total === 0 ? `no ${unit}` : page.kind === "editor" ? `lines 1 to ${lastRow}` : `rows 0 to ${lastRow}`;
   const note = rows.length
-    ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total};${scrolledTo}${blank}${where}${skipped}${said})`
-    : table && page.total !== undefined && from < page.total
-      ? `  (rows ${from} to ${Math.min(to, page.total - 1)} hold nothing on the screen: SAP counts ${page.total} rows in this table, blank lines included. If you expect values here, look at the table with its id: it may be outside the part of the page that is drawn.${skipped})`
-      : `  (no ${unit} ${from} to ${to}: the control has ${page.total ?? "fewer"} ${unit}${skipped ? `.${skipped}` : ""})`;
+    ? `  (${unit} ${rows[0]?.n} to ${rows[rows.length - 1]?.n}${total}${theEnd};${scrolledTo}${unreached}${blank}${where}${skipped}${said})`
+    : unreached
+      ? `  (${unreached.trim()}${skipped})`
+      : table && page.total !== undefined && from < page.total
+        ? `  (rows ${from} to ${Math.min(to, page.total - 1)} hold nothing on the screen: SAP counts ${page.total} rows in this table, blank lines included. If you expect values here, look at the table with its id: it may be outside the part of the page that is drawn.${skipped})`
+        : page.total !== undefined && from < page.total
+          ? `  (${unit} ${from} to ${Math.min(to, lastRow ?? to)} were not read: the control did not draw them; it has ${range}${skipped ? `.${skipped}` : ""})`
+          : `  (no ${unit} ${from} to ${to}: the control has ${typeof range === "string" ? range : `${range} ${unit}`}${skipped ? `.${skipped}` : ""})`;
   return [...page.frame, page.head, ...page.titles, ...(table ? foldEmpty(rows) : rows.map((r) => r.text)), note].join("\n");
 }

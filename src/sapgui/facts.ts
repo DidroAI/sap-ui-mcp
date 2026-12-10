@@ -13,7 +13,11 @@ export interface Control {
   name: string;
   text?: string;
   tip?: string;
+  /** A field with no text that shows an icon: the icon's name (IconName), e.g. "S_TL_Y". */
+  icon?: string;
   changeable?: boolean;
+  /** The classic ABAP Debugger's value fields (ABDBG-V1VALUE): typed into since the last roundtrip (GuiVComponent.Modified). */
+  modified?: boolean;
   selected?: boolean;
   /** A field or dropdown the user must fill (not read for a table control's cells). */
   required?: boolean;
@@ -40,6 +44,8 @@ export interface Control {
   scroll?: { position: number; maximum: number; pageSize: number };
   /** Tab strip: the id of its open tab (GuiTabStrip.SelectedTab), when SAP GUI gives it. */
   selectedTab?: string;
+  /** A button of a toolbar that SAP GUI put behind its "More (Alt+F12)": not drawn, still pressed by its id. */
+  more?: boolean;
   /** Menu bar: the menus' names. */
   menus?: string[];
   /** GuiShell: GridView, Tree, TextEdit, Toolbar, AbapEditor, HTMLViewer, ... */
@@ -49,7 +55,7 @@ export interface Control {
   /** `nodes` are the nodes on show from the `first` one on (0 when absent), up to the host's limit. */
   tree?: { shown: number; headers: string[]; nodes: TreeNode[]; first?: number };
   /** A toolbar's buttons, or an ALV grid's own toolbar; `type` as SAP GUI names it: Button, Menu, ButtonAndMenu, ... */
-  buttons?: { id: string; text: string; tip: string; type?: string }[];
+  buttons?: { id: string; text: string; tip: string; type?: string; disabled?: boolean }[];
   /**
    * An ABAP editor's source, the visible window only. Lines are numbered from
    * 1 (the editor's gutter): `lines[0]` is the text of line `first`.
@@ -83,6 +89,8 @@ export interface Screen {
   screen: string;
   system?: string;
   client?: string;
+  /** The logon user (Info.User), for the compact view's header. */
+  user?: string;
   /** The window that has the focus: the topmost popup, or "wnd[0]". */
   activeWindow?: string;
   /** Id of the control that has the keyboard focus (the active window's GuiFocus), when SAP GUI gives one. */
@@ -106,12 +114,37 @@ export interface SessionFacts {
   language?: string;
   activeWindow?: string;
   windows?: { id: string; title: string }[];
+  /** This session is the ABAP Debugger: the session it debugs and where that one stopped. */
+  debugger?: DebuggerFacts;
+}
+
+export interface DebuggerFacts {
+  /** The number of the session it debugs (its title, "ABAP Debugger(1)"). */
+  session?: number;
+  program?: string;
+  /** The include of the line, when the program stopped in ABAP code (not a screen's flow logic). */
+  include?: string;
+  screen?: string;
+  line?: string;
+  /** "PAI", "PBO" for a screen's flow logic; "MODULE (PAI) BELEG_LESEN" for ABAP code. */
+  event?: string;
+  /** The classic debugger (SAPMSSY3): in the debugged session's own window, which answers while the program is stopped. */
+  classic?: boolean;
+  /** The new debugger runs exclusive ("(Exclusive)" in its title): its steps do not commit the program's database work. */
+  exclusive?: boolean;
 }
 
 export interface SessionsFacts {
   /** Id of the session the user is in, or "". */
   active: string;
-  connections: { id: string; description: string; disabledByServer: boolean; sessions: SessionFacts[] }[];
+  connections: {
+    id: string;
+    description: string;
+    disabledByServer: boolean;
+    sessions: SessionFacts[];
+    /** Sessions that answer no scripting call (stopped in the ABAP Debugger): the id when the host read it before. */
+    stopped?: { id?: string }[];
+  }[];
 }
 
 export interface DoctorLocal {
@@ -132,4 +165,6 @@ export interface Transport {
   request<T>(op: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
   /** Stops the host. A promise, when it waits for the process to end. */
   close(): void | Promise<void>;
+  /** Gives up the request in flight with this error and stops the host (it is stuck in a call that does not return). */
+  abort?(e: Error): void;
 }

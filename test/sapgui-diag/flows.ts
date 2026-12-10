@@ -67,6 +67,7 @@ function connection() {
     screen: (mode: number) => (synthetic && synthetic.mode === mode ? synthetic : real.screen(mode)),
     screens: () => (synthetic ? new Map([[synthetic.mode, synthetic]]) : real.screens()),
     sentCells: (mode: number) => (synthetic ? [] : real.sentCells(mode)),
+    sentRead: (mode: number) => !synthetic && real.sentRead(mode),
   };
   const c = { n: 0, target: { host: "sap.test", service: "3200" }, decoder, open: true, traffic: new Traffic(), steps: new Map<number, number>(), typed: new Map(), messages: new Map<number, { step: number; line: string }[]>() };
   const onScreen = (screen: DiagScreen, mode: number) => {
@@ -198,7 +199,7 @@ export const FLOWS: Flow[] = [
       [2, "E: Sales document 98765432 is not in the database"],
       [2, "VBAK-VBELN"],
       [3, "Display Standard Order 4711: Overview"],
-      [3, 'KUAGV-KUNNR@17="CUST-01"'],
+      [3, 'txtKUAGV-KUNNR  field  Sold-To Party = "CUST-01"'],
       [3, "4.596.000,00"],
       [3, "EUR"],
       [3, "S: Consider the subsequent documents"],
@@ -323,7 +324,7 @@ export const FLOWS: Flow[] = [
       },
       { phase: "input", tool: "sap_act", args: { action: { do: "key", key: 11 } } },
       { phase: "input", tool: "sap_act", args: { action: { do: "key", key: 3 } } },
-      { phase: "input", tool: "sap_act", args: { action: { do: "press", id: "{NO}" } } },
+      { phase: "input", tool: "sap_act", args: { action: { do: "press", id: "btnSPOP-OPTION2" } } },
     ],
     facts: [
       [1, "Enter G/L Account Document"],
@@ -337,7 +338,7 @@ export const FLOWS: Flow[] = [
       [4, "Refused"],
       [5, "Exit Editing"],
       [5, "Do you want to exit editing?"],
-      [5, "{NO}"],
+      [5, "btnSPOP-OPTION2  button  No"],
       [6, "Enter G/L Account Document"],
     ],
   },

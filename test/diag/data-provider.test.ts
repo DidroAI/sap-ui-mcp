@@ -47,7 +47,7 @@ describe("a toolbar control", () => {
     ]);
   });
   test("one line: by text, else quick info; a menu and what SAP greys out are marked", () => {
-    expect(diagView(s, { compact: true })).toContain("r2  toolbar BOX (shell 102): Open all | Totals (menu) | Delete (greyed out)  (read only)");
+    expect(diagView(s, { compact: true })).toContain("cntlBOX/shell  toolbar  Open all | Totals (menu) | Delete (greyed out)  (read only)");
     expect(diagView(s)).toContain("r2  toolbar BOX (shell 102): Open all: Open all nodes | Totals (menu) | Delete (greyed out)");
   });
 });
@@ -72,8 +72,8 @@ describe("an HTML control", () => {
     q.document("SAPHTMLP://h/abc/P.htm", `<body><p>${long}</p></body>`);
     q.verb(html, "ShowData", "C", ["P.htm", "", 1], true);
     const s = decode(q);
-    const compact = diagView(s, { compact: true }).split("\n").find((l) => l.includes("html BOX")) ?? "";
-    expect(compact).toMatch(/^r2 {2}html BOX \(shell 102\) {2}"Line 0\. .*" {2}\(\d+ characters more: sap_look full=true shows them\)$/);
+    const compact = diagView(s, { compact: true }).split("\n").find((l) => l.includes("  html  ")) ?? "";
+    expect(compact).toMatch(/^cntlBOX\/shell {2}html {2}"Line 0\. .*" {2}\(\d+ characters more: sap_look full=true shows them\)$/);
     expect(diagView(s)).toContain("Line 79.");
   });
   test("a page with no text says nothing; an image is read as known, not noted", () => {
@@ -171,5 +171,49 @@ describe("a toolbar in a docking container (ME23N's help pane)", () => {
     const s = docked("ZPOP", 200, true);
     expect(s.windows[1]?.controls.filter((c) => c.kind === "toolbar")).toEqual([]);
     expect(diagView(s)).not.toContain("toolbar (shell 105)");
+  });
+});
+
+describe("a grid or tree docked to the screen whose content is not read (VA03's document flow)", () => {
+  // O2C-08, 2026-12-06: the flow's header page and toolbar were shown, its tree not at all: the agent tried "shell 117",
+  // "117", "html" and the toolbar's id as a tree before the screenshot. The tree is now named, as not read.
+  function flow(popup = false, filled = false): DiagScreen {
+    const q = new Queue();
+    const gui = q.object("2-");
+    q.verb(gui, "CreateControl", "C", [101, "SAPGUI.DOCKINGCTRL.1", 0, 0], true);
+    q.verb(gui, "LinkControl", "C", [101, popup ? "ZPOP" : "ZPROG", popup ? 200 : 100]);
+    q.verb(gui, "CreateControl", "C", [102, "SAPGUI.SplitterCtrl.1", 0, 101], true);
+    const html = q.verb(gui, "CreateControl", "C", [105, "SAP.HTMLControl.1", 0, 102], true);
+    const tree = q.verb(gui, "CreateControl", "C", [106, "SAP.TableTreeControl.1", 0, 102], true);
+    q.document("SAPHTMLP://h/abc/TOP.htm", "<body><p>Business partner 4711 Example GmbH</p></body>");
+    q.verb(html, "ShowData", "C", ["TOP.htm", "", 1], true);
+    if (filled) {
+      q.table("SAPR3://NODES", [{ name: "NODE_KEY", length: 12, type: "C" }, { name: "RELATKEY", length: 12, type: "C" }, { name: "RELATSHIP", length: 4, type: "I" }, { name: "ISFOLDER", length: 1, type: "C" }, { name: "TEXT", length: 30, type: "C" }], [["          1", "", 0, "", "Order 1"]]);
+      q.verb(q.object("2-"), "SetDataFromUrl", "C", ["A", "B", "SAPR3://NODES"]);
+      q.verb(tree, "AddR3Table", "C", [{ at: q.object("") }]);
+    }
+    const d = new DiagDecoder();
+    d.push(1, message([rfcItem(6, q.build())], { info: 2 }));
+    const pop = popup ? [windowStart({ index: 1, row: 2, col: 2, rows: 4, cols: 30 }), areaSize(4, 30), sessionInfo(0x0d, "ZPOP".padEnd(40)), sessionInfo(0x0e, "0200"), title("Question"), END] : [END];
+    d.push(1, message([...screenHead(), ...pop]));
+    const s = d.screen();
+    if (!s) throw new Error("no screen");
+    return s;
+  }
+  test("the tree is named, as not read, with the screenshot as the way in", () => {
+    const v = diagView(flow(), { compact: true });
+    expect(v).toContain('shell 105  html  "Business partner 4711 Example GmbH"');
+    expect(v).toContain("shell 106  tree  (its content is not read: sap_screenshot shows it)");
+  });
+  test("a tree whose nodes came before its screen is shown with them (it was left out)", () => {
+    const v = diagView(flow(false, true));
+    expect(v).toContain("tree (shell 106)  1 nodes on show");
+    expect(v).toContain("Order 1");
+    expect(v).not.toContain("its content is not read");
+  });
+  test("never put on a popup", () => {
+    const s = flow(true);
+    expect(s.windows[1]?.controls.some((c) => c.id === 106)).toBe(false);
+    expect(diagView(s)).not.toContain("shell 106");
   });
 });

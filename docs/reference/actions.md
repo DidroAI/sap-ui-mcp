@@ -27,14 +27,15 @@ level of the call, beside `session` and `full`:
 | --- | --- | --- |
 | `do` | one of the 16 verbs below, required | every action |
 | `id` | string | the control, as the view shows it (a handle, a full id, or a field's SAP name). Required for `set`, `press`, `click`, `select`, `check`, `combo`, `f4`, `focus`, `dblclick`, `tree`, `grid`, `toolbar` |
-| `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row` |
-| `key` | number or string | `key`, `combo` |
+| `value` | string, number or boolean | `set`, `check`, `okcode`, `select` with `row`, `select` on a tab strip (the tab) |
+| `key` | number, string or object | `key`, `combo`; `open` on Fiori (an object's key) |
 | `node` | string | `tree` (a number is turned into text) |
 | `how` | string | `tree`, `grid` |
 | `row` | whole number, 0 or more | `grid`, `select`, `check`, `set` on a grid, `dblclick` |
 | `col` | string | `grid`, `tree`, `set` on a grid (a number is turned into text) |
-| `button` | string | `toolbar` |
+| `button` | string | `toolbar`; `press` on a Web Dynpro menu button (the entry) |
 | `app` | string | `open` |
+| `config` | string | `open` on Web Dynpro (the application configuration) |
 | `to` | whole number or string | `scroll` |
 | `timeout` | number, in seconds | any action on SAP GUI for Windows and Web GUI: how long to wait for SAP (default 180, and 60 with the network reader), up to 600 |
 | `timing` | boolean | any action: add a line that says where the time went (also `SAP_TIMINGS=on`). Not part of the action, and not in the schema |
@@ -79,10 +80,16 @@ An `okcode` that opens a transaction (`/nVA03`) needs no `expect`: the
 batch goes on into that transaction's first screen, so one call can open
 the transaction and fill its first screen.
 
+An entry `{"do":"look"}` (with `id`, `rows`, `cols` as `sap_look` takes
+them) is a read, not one of the verbs: it answers as `sap_look` does, on
+the screen after the step before it, and the guard does not judge it.
+
 The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or
 A, or the screen changes, unless `expect` names it; when `expect` is not
-met; and when SAP is still working. An unknown key in `expect`, an entry
+met; and when SAP is still working. A warning an Enter raised on its own
+screen is accepted with Enter first (up to 3, each judged by the guard);
+an action that may write does not run after it in the same batch. An unknown key in `expect`, an entry
 that is not a valid action, or a `/o...` command refuses the whole batch
 before anything runs.
 
@@ -109,8 +116,9 @@ Types a value into a field.
 - On a checkbox or a radio button it acts as `check`; on a dropdown, as
   `combo` with `key` = `value`.
 - In a text editor, `"\n"` in the value is a line break.
-- Password fields are never typed into. The command field (`okcd`) is
-  refused: use `okcode`.
+- Password fields are never typed into. On the command field (`okcd`), a
+  command (`/nVA03`, `/oVA03`, `/*VA03`) runs as `okcode`; anything else
+  there is refused: use `okcode`.
 - With `row` and `col` on a grid that takes input (an editable ALV), or on
   a table control: that cell.
 - On an ABAP editor in SAP GUI for Windows, `row` replaces that line
@@ -119,6 +127,13 @@ Types a value into a field.
 - On SAP GUI for Windows with the network reader, a typed value reaches SAP
   only with the next Enter or function key. Until then the view marks it
   `(typed, sent with the next Enter)`.
+- On a Fiori object page, a field's id as the display view shows it
+  (`PurchasingGroup::Field`) also takes `set`, `combo` and `check` once
+  Edit ran: Edit, the fields and a section select go in one call. Edit
+  waits until the page is in edit mode; in display mode the field is
+  refused as read-only, and the answer says to press Edit first.
+- A Fiori row id the view showed stays good after Edit draws the table
+  again: the action goes to the row of the same object.
 
 ### press, click
 
@@ -130,8 +145,8 @@ Presses a button.
 
 - `btn[N]` in a toolbar is function key N: `press` on it and `key` N do the
   same.
-- `click` is the same as `press` on SAP GUI for Windows (scripting) and on
-  Fiori. The network reader takes it as a click at the control. Web GUI
+- `click` is the same as `press` on SAP GUI for Windows (scripting), on
+  Fiori and on Web Dynpro. The network reader takes it as a click at the control. Web GUI
   takes `click` on a button as `press`, and on a tab or a radio button as
   `select`; on anything else, use `press`.
 - On Web GUI, `press` on `wnd[N]/close` closes a popup that has no button
@@ -162,7 +177,10 @@ Sends a key.
 Key names: `Enter` (`Return`), `Escape` (`Esc`), `Tab`, `Backspace`,
 `Delete` (`Del`), `Insert`, `Space`, `Home`, `End`, `PageUp`, `PageDown`,
 `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` (`Up`, `Down`, `Left`,
-`Right`), `Back`, `F1` to `F24`. Modifiers: `Control` (`Ctrl`), `Alt`,
+`Right`), `Back`, `F1` to `F24`, and SAP's names for function keys:
+`Execute` (8), `Save` (11), `Cancel` (12), `Exit` (15, Shift+F3). A key as
+the view prints it after a button's text (`"Next page (Shift+F11)"`) is
+that key. Modifiers: `Control` (`Ctrl`), `Alt`,
 `Shift`, `Meta` (`Cmd`, `Command`), joined with `+`. A letter or a digit is
 a key only with Control, Alt or Meta (`Control+S`); alone it would type
 text. Names are not case-sensitive.
@@ -186,12 +204,19 @@ text. Names are not case-sensitive.
 
 Selects a tab, a radio button, a menu entry, a list item, or an open menu's
 entry. With `row`, selects that row of a table control or a grid by its row
-selector; `"value": false` deselects it.
+selector; `"value": false` deselects it. On a tab strip, `value` names the
+tab (its id, name or title): that tab is selected, and judged as that tab.
 
 ```json
 {"do": "select", "id": "tabpT\\08"}
+{"do": "select", "id": "tabsTAXI_TABSTRIP_OVERVIEW", "value": "tabpT\\02"}
 {"do": "select", "id": "tblSAPMV45ATCTRL_U_ERF_AUFTRAG", "row": 2}
 ```
+
+- On a Fiori object page, a section by its title (`"Plants"`, from the
+  `SECTIONS` line). The page stays on it until what loads above it is
+  drawn, and the view starts at the section, so a `look` or a `set` on
+  it can follow in the same call.
 
 ### check
 
@@ -326,7 +351,7 @@ Moves a grid, table control, tree, list or ABAP editor.
 | a whole number | that row, counted from 0. An ABAP editor uses its line number from 1 |
 | `next`, `prev` | one page down or up (also `down`, `up`, `previous`) |
 | `first`, `last` | the top or the end (also `top`, `bottom`, `start`, `end`) |
-| `right`, `left`, `rightmost`, `leftmost` | a table control's columns, sideways. Web GUI only |
+| `right`, `left`, `rightmost`, `leftmost` | a table control's or a list's columns, sideways. Web GUI and SAP GUI for Windows |
 
 - Without `to`: `next`.
 - Without `id`: the one control of the screen that scrolls; if there are
@@ -338,13 +363,29 @@ Moves a grid, table control, tree, list or ABAP editor.
 
 ### open
 
-Fiori only. Opens a launchpad app by its intent: the part of the app's
-address after `#`, with parameters if needed.
+Fiori and Web Dynpro. On Fiori, opens a launchpad app by its intent: the
+part of the app's address after `#`, with parameters if needed.
 
 ```json
 {"do": "open", "app": "#SalesOrder-manage"}
 {"do": "open", "app": "#SalesOrder-display?SalesOrder=4711"}
+{"do": "open", "app": "#Customer-manage", "key": "USCU_S04"}
+{"do": "open", "app": "Customer", "key": {"Customer": "USCU_S04"}}
 ```
+
+- `key` opens one object of the app: its id, or its properties
+  (`"SupplierInvoice=5100000383,FiscalYear=2019"` or an object). The server
+  reads the object page's route, the key properties and their types from
+  the running app (its router, manifest and OData metadata), reads the
+  object once, and opens its page in display mode. A property that is not
+  a key finds the one object that has it. When there is no such page or
+  object, or the object has a draft, the app's list is filtered by the
+  key instead, and the answer says why.
+- `app` may also be an app's title or a business object (`"Customer"`):
+  the server looks it up in the user's own launchpad catalogs and opens
+  the one app it names (of a business object, its only app, else its
+  "manage" app, else its "display" app). Otherwise the answer lists the
+  apps that match.
 
 - Never a URL: the server sets the launchpad's hash, so the tab stays on
   its launchpad and its logon.
@@ -352,31 +393,44 @@ address after `#`, with parameters if needed.
   checked against the intent (and, for `#Shell-startGUI?sap-ui2-tcode=...`,
   against the decoded transaction code as well). An intent that carries a
   function code or skip-first-screen parameter (`DYNP_OKCODE`, `okcode`,
-  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write.
+  `DYNP_NO1ST`, or a `*`-prefixed `sap-ui2-tcode`) counts as a write, and
+  so does an address that opens edit mode (`preferredMode=edit` or
+  `create`, `change_mode=EDIT`, a draft's key such as
+  `IsActiveEntity=false`), written or added by the launchpad's target
+  mapping.
 - When the user may not open the app, the answer holds the launchpad's
   error popup.
+- On a Web Dynpro tab, opens an application by its name at its first
+  screen, with `config` for its configuration:
+  `{"do": "open", "app": "/SCMTMS/FRE_ORDER", "config": "/SCMTMS/FRE_ORDER_CFG"}`.
+  The server builds the address on the tab's own host, with its client
+  and language; an address, a path or a parameter is refused. Navigation
+  for the guard; the transaction lists judge the application. Inside a
+  launchpad it is refused: use the intent.
 - On any other surface it is refused: open a transaction with `okcode`.
 
 ## Support by surface
 
-| Verb | SAP GUI, scripting | SAP GUI, network reader (`diag`) | Web GUI | Fiori |
-| --- | --- | --- | --- | --- |
-| `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs |
-| `press` | buttons | buttons, toolbar keys | yes | yes |
-| `click` | as `press` | yes | no: use `press` | as `press` |
-| `key` | yes | yes | yes | its own key list |
-| `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes |
-| `check` | yes | checkboxes, radio buttons | yes, also rows | yes |
-| `combo` | yes | cached value list by key or text (types when uncached) | yes | yes |
-| `okcode` | yes | yes | yes | in a Web GUI app inside the launchpad; elsewhere `/n<intent>` opens that app and `/n` the home page |
-| `f4` | yes | fields | fields, dropdowns | yes |
-| `focus` | yes | fields, grid rows, tree nodes | yes | no |
-| `dblclick` | yes (F2) | yes | yes | yes |
-| `tree` | yes | yes | yes | in a Web GUI app inside the launchpad |
-| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed |
-| `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad |
-| `scroll` | up and down, and an ABAP editor by line | up and down | up, down, sideways | tables and the page |
-| `open` | no | no | no | yes |
+| Verb | SAP GUI, scripting | SAP GUI, network reader (`diag`) | Web GUI | Fiori | Web Dynpro |
+| --- | --- | --- | --- | --- | --- |
+| `set` | fields, text editors, an ABAP editor line (`row` from 1), table and grid cells (`row`, `col`) | fields, table cells, grid cells, dropdowns | fields, text editors, grid cells (`row`, `col`), calendars | inputs | fields, dropdowns, checkboxes |
+| `press` | buttons | buttons, toolbar keys | yes | yes | buttons, links; a menu entry with `button`; a tab or step by `value` |
+| `click` | as `press` | yes | no: use `press` | as `press` | as `press` |
+| `key` | yes | yes | yes | its own key list | its own key list, and a button's hotkey |
+| `select` | yes, also rows | yes, also rows and nodes | yes, also rows, menu paths | yes | tabs and roadmap steps by `value`, radio buttons, rows |
+| `check` | yes | checkboxes, radio buttons | yes, also rows | yes | yes |
+| `combo` | yes | cached value list by key or text (types when uncached) | yes | yes | yes |
+| `okcode` | yes | yes | yes | in a Web GUI app inside the launchpad; elsewhere `/n<intent>` opens that app and `/n` the home page | no |
+| `f4` | yes | fields | fields, dropdowns | yes | fields |
+| `focus` | yes | fields, grid rows, tree nodes | yes | yes | no |
+| `dblclick` | yes (F2) | yes | yes | yes | buttons and links |
+| `tree` | yes | yes | yes | in a Web GUI app inside the launchpad | by `row`: expand, collapse, select |
+| `grid` | `double`, `select`, `cell`; needs `row` and `col` | yes | yes | in a Web GUI app inside the launchpad; elsewhere a table row is selected or pressed | no: use `select` with `row` |
+| `toolbar` | yes | yes | yes | in a Web GUI app inside the launchpad | no |
+| `scroll` | up, down, a table control or a list sideways, and an ABAP editor by line | up and down | up, down, sideways | tables and the page | tables and trees |
+| `open` | no | no | no | yes | yes, by the application's name |
+
+Web Dynpro's verbs are explained in [Web Dynpro](../guides/web-dynpro.md#actions).
 
 Fiori hands `okcode`, `tree`, `grid` and `toolbar` to the Web GUI screen
 when a Web GUI app is open inside the launchpad. Without one, an `okcode`

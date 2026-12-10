@@ -78,7 +78,7 @@ const pathOf = (out: string) => /(?:screen|full answer|screenshot): (\S+)$/m.exe
 const DIAG_SCREEN = [
   "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
   'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
-  'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")',
+  'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look with id "mbar")',
   "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)",
   "toolbar: Display document flow (F5) | Status overview (Ctrl+F12) | Display sales summary (Shift+F7) | Display sold-to party (F6)",
   'r0  Order  VBAK-VBELN@17="4711"  Net value  VBAK-NETWR@56="2.880.000,00"',
@@ -147,6 +147,15 @@ describe("look", () => {
     expect((await run(["look", "--print"])).out).toBe(SCREEN);
     await run(["look", "--id", "cntlGRID/shell", "--rows=2-3", "--cols", "A,B"]);
     expect(surface.log.at(-1)).toEqual({ op: "look", options: { compact: true, id: "cntlGRID/shell", rows: { from: 2, to: 3 }, cols: ["A", "B"] } });
+  });
+  test("--query prints the lines that hold it, with where they are", async () => {
+    const { surface, run } = setup({ SAP_WRITE: "off" });
+    surface.add({ id: "chrome:1", system: "XYZ" }, { view: SCREEN });
+    const r = await run(["look", "--query", "order type"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('QUERY "order type": 1 of');
+    expect(r.out).toContain('ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
+    expect(r.out).not.toContain("ctxtZHDR-ORG");
   });
   test("a second look of the same screen with --diff says nothing changed", async () => {
     const { surface, run } = setup();
@@ -217,7 +226,7 @@ describe("act", () => {
     expect((await run(["okcode", "/nZT02"])).code).toBe(0);
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nZT02" }]);
     // open reaches sap_act, which says where it works (this fake session is a Web GUI tab).
-    expect((await run(["open", "#SalesOrder-manage"])).err).toContain("open works in a Fiori launchpad tab only");
+    expect((await run(["open", "#SalesOrder-manage"])).err).toContain("open works in a Fiori launchpad or Web Dynpro tab only");
     expect((await run(["okcode"])).code).toBe(2);
     expect((await run(["open", "a", "b"])).code).toBe(2);
   });
@@ -264,7 +273,7 @@ describe("act", () => {
   test("usage errors exit 2 and change nothing", async () => {
     const { surface, run } = setup();
     surface.add({ id: "chrome:1", system: "XYZ" });
-    for (const argv of [["act"], ["act", "{nope"], ["act", "tree", "x"], ["act", "set", "a", "b", "c"], ["look", "--bogus"], ["confirm"]]) {
+    for (const argv of [["act"], ["act", "{nope"], ["act", "tree", "x"], ["act", "set", "a", "b", "c"], ["look", "--bogus"], ["confirm"], ["look", "--id", "--full"], ["look", "--query"], ["sessions", "extra"], ["screenshot", "out.png"]]) {
       expect([argv, (await run(argv)).code]).toEqual([argv, 2]);
     }
     expect(surface.log).toEqual([]);

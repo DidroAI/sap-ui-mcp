@@ -124,7 +124,7 @@ suite("Web GUI table control half below the bottom of the page, in a browser", f
 // As ECC drew XD01's Taxes table: every row in the page, and a scrollbar that does not move (its maximum is 1).
 suite("Web GUI table control with all its rows in the page, half below its bottom, in a browser", true, ({ frame }) => {
   test("scroll to a row SAP shows but the page does not: the page moves, and the answer says so", async () => {
-    expect(await webguiActInFrame(frame(), { do: "scroll", id: "tblZTAXES", to: 3 })).toStartWith(`scrolled ${T}: rows 0 to 5 of 13 (the page, to show the table; its rows did not move)`);
+    expect(await webguiActInFrame(frame(), { do: "scroll", id: "tblZTAXES", to: 3 })).toStartWith(`moved the page to show ${T}: rows 0 to 5 of 13; its rows did not move`);
     expect(rowsOf((await webguiLookInFrame(frame(), true)) ?? "")).toContain("  row 3: Country=ES; Tax classification=1");
     // In view now: nothing moves.
     expect(await webguiActInFrame(frame(), { do: "scroll", id: "tblZTAXES", to: 3 })).toStartWith(`${T} is already there: rows 0 to 5 of 13`);

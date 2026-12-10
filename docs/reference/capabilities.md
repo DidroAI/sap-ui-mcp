@@ -1,5 +1,5 @@
 ---
-title: "Capabilities by method: SAP GUI scripting, the network reader, Web GUI and Fiori"
+title: "Capabilities by method: SAP GUI scripting, the network reader, Web GUI, Fiori and Web Dynpro"
 description: "What each way of reaching SAP can do (reads, edits, new sessions, recording, replay, recovery, restrictions), and whether each is lab-verified, implemented or unsupported, with the test or dated run behind it."
 ---
 
@@ -9,7 +9,8 @@ What each method can do, and how sure that is. A method is a way the
 server reaches SAP ([Surfaces](../concepts/surfaces.md)): SAP GUI for
 Windows through **scripting**, SAP GUI for Windows through the **network
 reader** (DIAG, experimental), **Web GUI** in Chrome, and **Fiori** in
-Chrome. Every cell links to its evidence: a test, a dated run on a real
+Chrome; **Web Dynpro** in Chrome has a table of its own
+([below](#web-dynpro)). Every cell links to its evidence: a test, a dated run on a real
 system, or the code or page that says no.
 
 | Mark | Means |
@@ -95,9 +96,31 @@ synthetic screens.
 | Writes refused under `SAP_WRITE=off` | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/sapgui/surface.test.ts "Save is refused while writes are off, in every form") | [lab-verified, 2026-11-20 and 25](../guides/network-reader.md#limits "batches, the guard, record and replay") | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webgui-assess.test.ts "a button that is not known to be safe is a commit") | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/fiori-risk.test.ts "a Save button is refused with writes off and runs with writes on") |
 | Nothing runs on a logon screen | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/sapgui/surface.test.ts "on the logon screen every action is refused, in assess and in act") | [implemented, the logon program only](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/words.test.ts "program SAPMSYST, but not its start menu (screen 40)") | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webgui-reader.test.ts "the logon page: nothing is read out, and every action is refused") | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/fiori-driver.test.ts "every action is refused, in assess and in act") |
 | A password field is never typed into | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/sapgui/surface.test.ts "a password field is never typed into") | [not checked: the view hides it](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/diag/view.test.ts "hidden content is not in the view") | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webgui-reader.test.ts "set never types a password") | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/fiori-reader.test.ts "a password input is never typed into") |
-| What the method refuses | [lists do not scroll sideways](../concepts/screen-view.md#long-lists "Lists scroll down and up, not sideways") | [inputs it cannot be sure of](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/sapgui-diag/guard-input.test.ts "focus, f4, check and set on a button are refused before any input"): [the list](actions.md#what-the-network-reader-refuses "refuses an action when it cannot be sure what") | [`click`: use `press`](actions.md#support-by-surface "no: use") | [`focus`, and verbs Fiori has no control for](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/fiori/driver.ts "for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, scroll or open.") |
+| What the method refuses | [lists do not scroll sideways](../concepts/screen-view.md#long-lists "Lists scroll down and up, not sideways") | [inputs it cannot be sure of](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/sapgui-diag/guard-input.test.ts "focus, f4, check and set on a button are refused before any input"): [the list](actions.md#what-the-network-reader-refuses "refuses an action when it cannot be sure what") | [`click`: use `press`](actions.md#support-by-surface "no: use") | [verbs Fiori has no control for](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/fiori/driver.ts "for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, focus, scroll or open.") |
 | SNC-encrypted connections | [not checked](../faq.md#does-it-work-with-snc-encrypted-connections "Does it work with SNC-encrypted connections?") | [unsupported](../guides/network-reader.md#limits "It cannot read connections encrypted with SNC.") | [unsupported: not SAP GUI](../concepts/surfaces.md "SAP GUI for HTML (Web GUI)") | [unsupported: not SAP GUI](../concepts/surfaces.md "SAP Fiori") |
-| Where it runs | [Windows only](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/surfaces.test.ts "not on Windows: no SAP GUI surface unless named") | [Windows only](../guides/network-reader.md#limits "It runs on Windows, like SAP GUI for Windows.") | [Windows, macOS, Linux; Chrome, not Firefox or Safari](../guides/chrome.md#limits "Firefox and Safari are not"); [in Docker, headless](../guides/docker.md "with a headless Chromium for SAP GUI for HTML (Web GUI) and SAP Fiori") | [Windows, macOS, Linux; Chrome, not Firefox or Safari](../guides/chrome.md#limits "Firefox and Safari are not"); [in Docker, headless](../guides/docker.md "with a headless Chromium for SAP GUI for HTML (Web GUI) and SAP Fiori") |
+| Where it runs | [Windows only](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/surfaces.test.ts "not on Windows: no SAP GUI surface unless named") | [Windows only](../guides/network-reader.md#limits "It runs on Windows, like SAP GUI for Windows.") | [Windows, macOS, Linux; Chrome, not Firefox or Safari](../guides/chrome.md#limits "Firefox and Safari are not"); [in Docker, headless](../guides/docker.md "with a headless Chromium for SAP GUI for HTML (Web GUI), SAP Fiori and Web Dynpro") | [Windows, macOS, Linux; Chrome, not Firefox or Safari](../guides/chrome.md#limits "Firefox and Safari are not"); [in Docker, headless](../guides/docker.md "with a headless Chromium for SAP GUI for HTML (Web GUI), SAP Fiori and Web Dynpro") |
+
+## Web Dynpro
+
+Web Dynpro ABAP and FPM apps in Chrome ([Web Dynpro](../guides/web-dynpro.md)).
+Its live checks, read-only on SAP S/4HANA, are not dated here yet.
+
+| Capability | Web Dynpro |
+| --- | --- |
+| List the open sessions | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-surface.test.ts "a Web Dynpro tab is listed as webdynpro, with its app, title, system and client") |
+| The screen view (`sap_look`) | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-reader.test.ts "an object page: toolbar with hotkeys and a menu, tabs, a form with labels"), [reported live, undated](../guides/web-dynpro.md#limits "Checked live on SAP S/4HANA (SAP TM display apps, value helps, popups, trees, menus), read-only.") |
+| One control by id, with `rows` | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-act.test.ts "sap_look with rows reads the rows asked for") |
+| Type, tick, choose, select | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-act.test.ts "set: types the value and leaves the field with Tab, which is when Web Dynpro takes it; then the focus is back in it") |
+| Value help | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-guard.test.ts "a value help reads: its Go, its fields, its rows, its other buttons; a commit word still commits") |
+| Open an app (`open`) | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-surface.test.ts "open: an application at its first screen, on the tab's host, with its client and language; it runs with writes off") |
+| A new session (`newSession`, `/o`) | [unsupported](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts "A Web Dynpro tab runs one app and has no transactions") |
+| Recording | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "the recording keeps handles in its actions and the stable ids whole in its targets") |
+| Replay | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "it replays with writes off: the app opened fresh first, each control found by its stable id") |
+| Export | [sap-ts and tidy; Playwright and VBS refuse](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "exported as a *.sap.ts test: opens the app, then the handles") |
+| Writes refused under `SAP_WRITE=off` | [implemented](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-guard.test.ts "every rule that commits refuses; every press of the object page is judged") |
+| Nothing runs on a logon screen | [implemented †](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-surface.test.ts "SAP's logon page at a Web Dynpro address: listed without a system, read as the logon, nothing acted on") |
+| `SAP_ALLOW_TCODES`, `SAP_BLOCK_TCODES` | [implemented, by application](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/webdynpro-sdk.test.ts "SAP_BLOCK_TCODES and SAP_ALLOW_TCODES judge the application opened") |
+| Inside the Fiori launchpad | [implemented, as part of the Fiori session](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/fiori-fidelity.test.ts "the look reads the Web Dynpro frame below the launchpad's lines") |
 
 The guard and what it catches: [Safety model](../concepts/safety.md).
 What each verb does on each surface: [Actions](actions.md#support-by-surface).

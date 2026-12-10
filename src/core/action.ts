@@ -13,18 +13,25 @@
  *   virtual key), or a key name in one spelling ("Enter", "Shift+Tab",
  *   "Control+s");
  * - an `okcode` action has a trimmed string `value`;
- * - an `open` action has a trimmed string `app`;
+ * - an `open` action has a trimmed string `app`, and its `key`, when given, is one id (a string) or the object's key
+ *   properties by name (a frozen object of strings, `openKey`);
  * - no string holds a carriage return or a line feed, except the `value` of
  *   a `set`: a text editor has lines. There a line break is one "\n", and
  *   none stands at either end. A surface types it into a control that has
  *   lines and writes a space in its place into a field that has one
  *   (`oneLine`), never the Enter key: "OR\n/nSE38" must not run a command;
- * - `value` and `key` are a string, a number, a boolean or absent.
+ * - `value` and `key` are a string, a number, a boolean or absent (open's `key` as above).
  * Anything else is refused with an ActionError.
  */
 import { type Action, ActionError } from "./types.js";
 
 /** Every `do` the server accepts. Each surface supports a subset and says so when it does not. */
+/**
+ * The name of a Web Dynpro application or configuration: "/SCMTMS/FRE_ORDER", "FPM_TEST_OVP". Letters, digits
+ * and "_", in an optional /namespace/: nothing that could add a path or a parameter to the address it opens.
+ */
+export const WDA_NAME = /^(?:\/[A-Za-z0-9_]{1,20}\/)?[A-Za-z0-9_]{1,40}$/;
+
 export const VERBS = ["set", "press", "click", "key", "select", "check", "combo", "okcode", "f4", "focus", "dblclick", "tree", "grid", "toolbar", "scroll", "open"] as const;
 export type Verb = (typeof VERBS)[number];
 
@@ -39,6 +46,24 @@ export const STEP_VERBS = [...VERBS, LOOK] as const;
 
 /** Older names that are still accepted, and the verb they mean. */
 export const VERB_ALIASES: Readonly<Record<string, Verb>> = { fill: "set", double: "dblclick" };
+
+/**
+ * Is this id the command field? "okcd", "wnd[0]/tbar[0]/okcd", with or without a
+ * session prefix, and Web GUI's own element, "ToolbarOkCode" or "#ToolbarOkCode".
+ */
+export function isCommandField(id: unknown): boolean {
+  if (typeof id !== "string") return false;
+  const s = id.trim().toLowerCase();
+  return /(^|[/#])okcd$/.test(s) || /(^|[/#])(toolbar)?okcode$/.test(s);
+}
+
+/** A command that leaves for a transaction or a session: "/nFB50", "/oVA03", "/*SE38", "/n". */
+const COMMAND = /^\/[nNoO*]/;
+
+/** Okcodes that were a set on the command field (normalizeAction). */
+const FROM_SET = new WeakSet<object>();
+/** What the answer adds to the line of an okcode that was sent as a set on the command field: it submitted already. */
+export const setAsOkcode = (a: Action): string => (FROM_SET.has(a) ? " (set on the command field ran as okcode: it submitted, no Enter needed)" : "");
 
 /** An action after `normalizeAction`. */
 export interface NormalizedAction extends Action {
@@ -147,7 +172,7 @@ const scalar = (v: unknown) => v === undefined || v === null || typeof v === "st
 export function normalizeAction(input: unknown): NormalizedAction {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new ActionError('An action is an object, e.g. {"do":"press","id":"btn[8]"}.');
   const raw = input as Record<string, unknown>;
-  if (typeof raw.do !== "string") throw new ActionError(`An action needs "do": one of ${VERBS.join(", ")}.`);
+  if (typeof raw.do !== "string") throw new ActionError('An action needs "do", e.g. {"do":"set","id":"<id from sap_look>","value":"1000"}; an app opens with {"do":"open","app":"#SalesOrder-manage"}.');
   const named = raw.do.trim().toLowerCase();
   const verb = VERB_ALIASES[named] ?? (VERBS as readonly string[]).find((v) => v === named);
   if (!verb) throw new ActionError(`Unknown action "${stripBreaks(raw.do).slice(0, 40)}". Use one of: ${VERBS.join(", ")}.`);
@@ -156,12 +181,18 @@ export function normalizeAction(input: unknown): NormalizedAction {
   for (const [k, v] of Object.entries(raw)) {
     if (k === "do" || v === undefined) continue;
     if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    // open's key may name its properties: {"Customer":"USCU_S04"} (openKey reads it).
+    if (verb === "open" && k === "key" && v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = v;
+      continue;
+    }
     if (typeof v === "string") out[k] = verb === "set" && k === "value" ? keepLines(v) : stripBreaks(v);
     else if (scalar(v)) out[k] = v;
     else throw new ActionError(`"${k}" must be a string, a number or a boolean.`);
   }
   for (const k of ["id", "node", "how", "col", "button"]) {
-    if (out[k] === null) delete out[k];
+    // An empty "button" names no entry: dropped, so every surface reads the action as the plain press its act runs.
+    if (out[k] === null || (k === "button" && typeof out[k] === "string" && !out[k].trim())) delete out[k];
     else if (out[k] !== undefined && typeof out[k] !== "string") {
       // A tree node key or a column may arrive as a number: SAP's are text.
       if (typeof out[k] === "number" && (k === "node" || k === "col" || k === "button")) out[k] = String(out[k]);
@@ -172,6 +203,15 @@ export function normalizeAction(input: unknown): NormalizedAction {
     throw new ActionError(`${verb} needs "id": the id of a control from sap_look, e.g. {"do":"${verb}","id":"btn[8]"}.`);
   if (out.row !== undefined && out.row !== null && !(typeof out.row === "number" && Number.isInteger(out.row) && out.row >= 0))
     throw new ActionError('"row" must be a whole number, 0 or more.');
+
+  // "set" on the command field with a command (/nFB50, /oVA03, /*SE38) means that command: it is the okcode the
+  // guard judges (transaction lists, function codes), never typed text (bench FIN-01, FIN-02: refused, 1 turn each).
+  // A batch's Enter right after it does not run (batch.ts): the okcode submits.
+  if (verb === "set" && isCommandField(out.id) && typeof out.value === "string" && !/\n/.test(out.value) && COMMAND.test(out.value.trim())) {
+    const okcode = Object.freeze({ do: "okcode", value: out.value.trim() }) as NormalizedAction;
+    FROM_SET.add(okcode);
+    return okcode;
+  }
 
   if (verb === "scroll" && out.to !== undefined && out.to !== null) {
     // A row counted from 0, or a direction.
@@ -188,15 +228,50 @@ export function normalizeAction(input: unknown): NormalizedAction {
     delete out.value;
   }
   if (verb === "open") {
-    // A Fiori launchpad app by its intent; the Fiori surface checks its shape (never a URL).
-    if (typeof out.app !== "string" || !out.app.trim()) throw new ActionError('open needs "app": the intent of a Fiori launchpad app, e.g. {"do":"open","app":"#SalesOrder-manage"}.');
+    // A Fiori launchpad app by its intent, or a Web Dynpro application by its name; each surface checks its shape (never a URL).
+    if (typeof out.app !== "string" || !out.app.trim())
+      throw new ActionError('open needs "app": the intent of a Fiori launchpad app ({"do":"open","app":"#SalesOrder-manage"}) or, in a Web Dynpro tab, the application ({"do":"open","app":"/ZNS/ZAPP"}).');
     out.app = out.app.trim();
+    if (out.config !== undefined && (typeof out.config !== "string" || !WDA_NAME.test(out.config.trim())))
+      throw new ActionError('open\'s "config" is the name of a Web Dynpro application configuration, e.g. "/ZNS/ZAPP_CFG".');
+    if (typeof out.config === "string") out.config = out.config.trim();
+    if (out.key === null) delete out.key;
+    if (out.key !== undefined) {
+      if (/&\//.test(out.app as string))
+        throw new ActionError('open\'s "key" goes with an app alone, e.g. {"do":"open","app":"#Customer-manage","key":"USCU_S04"}: not with an address that has its own "&/" route.');
+      out.key = openKey(out.key);
+    }
   }
   if (verb === "okcode") {
     if (typeof out.value !== "string" || !out.value.trim()) throw new ActionError('okcode needs "value", a string, e.g. {"do":"okcode","value":"/nVA03"}.');
     out.value = out.value.trim();
   }
   return Object.freeze({ ...out, do: verb }) as NormalizedAction;
+}
+
+const OPEN_KEY_HELP = 'open\'s "key" is the object\'s id ("USCU_S04"), or its key properties: "SupplierInvoice=5100000383,FiscalYear=2019" or {"SupplierInvoice":"5100000383","FiscalYear":"2019"}.';
+const KEY_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,59}$/;
+
+/**
+ * open's key as one id (a string) or its properties by name (frozen, values as strings). "A=1,B=2" names them;
+ * any other text is the id. Names are OData property names; values hold no line break and at most 120 characters.
+ */
+export function openKey(key: unknown): string | Readonly<Record<string, string>> {
+  const value = (v: unknown): string => {
+    if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") throw new ActionError(OPEN_KEY_HELP);
+    const t = stripBreaks(String(v)).trim();
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+    if (!t || t.length > 120 || /[\u0000-\u001f]/.test(t)) throw new ActionError(OPEN_KEY_HELP);
+    return t;
+  };
+  if (typeof key === "string" && /^\s*[A-Za-z_][A-Za-z0-9_]*\s*=[^=,]*(?:,\s*[A-Za-z_][A-Za-z0-9_]*\s*=[^=,]*)*$/.test(key))
+    return openKey(Object.fromEntries(key.split(",").map((p) => [p.slice(0, p.indexOf("=")).trim(), p.slice(p.indexOf("=") + 1).trim()])));
+  if (key && typeof key === "object" && !Array.isArray(key)) {
+    const entries = Object.entries(key);
+    if (!entries.length || entries.length > 8 || entries.some(([k]) => !KEY_NAME.test(k) || k === "__proto__" || k === "constructor" || k === "prototype")) throw new ActionError(OPEN_KEY_HELP);
+    return Object.freeze(Object.fromEntries(entries.map(([k, v]) => [k, value(v)])));
+  }
+  return value(key);
 }
 
 /** A stable text of a normalised action, to compare two of them and to show the user. */

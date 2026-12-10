@@ -41,7 +41,7 @@ import {
 } from "./daemon.js";
 
 export const AGENT_HELP = `Agent CLI (look prints a short summary and writes the whole screen to a file; act prints its whole answer, as sap_act gives it):
-  sap-ui-automation look [--full] [--diff] [--id <id> [--rows 0-50] [--cols A,B]] [--print]
+  sap-ui-automation look [--full] [--diff] [--id <id> [--rows 0-50] [--cols A,B]] [--query <text>] [--print]
   sap-ui-automation act '<json action>' [--full]     e.g. act '{"do":"set","id":"ctxtVBAK-VBELN","value":"4711"}'
   sap-ui-automation act '[<json action>, ...]'       one screen's actions in one call, e.g. act '[{"do":"set","id":"ctxtVBAK-VKORG","value":"1000"},{"do":"key","key":0}]'
   sap-ui-automation act set <id> <value> | press <id> | key <n> | okcode <cmd> | select <id> | check <id> [true|false]
@@ -80,7 +80,7 @@ interface Parsed {
   flags: Map<string, string | true>;
 }
 
-const VALUE_FLAGS = new Set(["session", "id", "rows", "cols"]);
+const VALUE_FLAGS = new Set(["session", "id", "rows", "cols", "query"]);
 const BOOL_FLAGS = new Set(["full", "diff", "print", "person"]);
 
 function parse(argv: string[]): Parsed {
@@ -100,7 +100,7 @@ function parse(argv: string[]): Parsed {
     const name = a.slice(2, eq < 0 ? undefined : eq);
     if (VALUE_FLAGS.has(name)) {
       const v = eq >= 0 ? a.slice(eq + 1) : argv[++i];
-      if (v === undefined) throw new Usage(`--${name} needs a value.`);
+      if (v === undefined || (eq < 0 && v.startsWith("--"))) throw new Usage(`--${name} needs a value (--${name}=<value> for one that starts with --).`);
       flags.set(name, v);
     } else if (BOOL_FLAGS.has(name) && eq < 0) flags.set(name, true);
     else throw new Usage(`Unknown option --${name}.`);
@@ -194,6 +194,7 @@ function callOf(cmd: string, p: Parsed): Call {
   switch (cmd) {
     case "sessions":
       only(p, [], cmd);
+      if (p.positional.length) throw new Usage(`sessions takes no arguments, not "${p.positional[0]}"; to pick one: sap-ui-automation use <number>.`);
       return { tool: "sap_sessions", args: {}, kind: "list", print, tag: cmd };
     case "new-session":
       only(p, ["session", "print"], cmd);
@@ -202,17 +203,18 @@ function callOf(cmd: string, p: Parsed): Call {
     case "use": {
       only(p, ["print"], cmd);
       const ref = p.positional[0];
-      if (!ref || p.positional.length > 1) throw new Usage("use takes one session: a number, id, system, transaction, or sapgui, webgui, fiori (sap-ui-automation sessions lists them).");
+      if (!ref || p.positional.length > 1) throw new Usage("use takes one session: a number, id, system, transaction, or sapgui, webgui, webdynpro, fiori (sap-ui-automation sessions lists them).");
       return { tool: "sap_use", args: { session: ref }, kind: "screen", print, tag: cmd };
     }
     case "look": {
-      only(p, ["session", "full", "diff", "id", "rows", "cols", "print"], cmd);
-      if (p.positional.length) throw new Usage(`look takes options only (--id, --rows, --cols, --full, --diff), not "${p.positional[0]}".`);
+      only(p, ["session", "full", "diff", "id", "rows", "cols", "query", "print"], cmd);
+      if (p.positional.length) throw new Usage(`look takes options only (--id, --rows, --cols, --query, --full, --diff), not "${p.positional[0]}".`);
       const args: Record<string, unknown> = {};
-      for (const k of ["id", "rows", "cols"]) if (p.flags.has(k)) args[k] = p.flags.get(k);
+      for (const k of ["id", "rows", "cols", "query"]) if (p.flags.has(k)) args[k] = p.flags.get(k);
       if (p.flags.get("full")) args.full = true;
       if (p.flags.get("diff")) args.diff = true;
-      return { tool: "sap_look", args: withSession(args), kind: "screen", print, tag: cmd };
+      // A query's answer is the few lines it found: printed, as grep prints them.
+      return { tool: "sap_look", args: withSession(args), kind: "screen", print: print || p.flags.has("query"), tag: cmd };
     }
     case "act": {
       only(p, ["session", "full", "print"], cmd);
@@ -224,10 +226,11 @@ function callOf(cmd: string, p: Parsed): Call {
     // `okcode /nVA03` and `open #SalesOrder-manage`: agents write them as commands of their own.
     case "okcode":
     case "open":
-      if (p.positional.length !== 1) throw new Usage(cmd === "okcode" ? "okcode takes one command, e.g. okcode /nVA03." : "open takes one app intent, e.g. open '#SalesOrder-manage'.");
+      if (p.positional.length !== 1) throw new Usage(cmd === "okcode" ? "okcode takes one command, e.g. okcode /nVA03." : "open takes one app: a Fiori intent, e.g. open '#SalesOrder-manage', or a Web Dynpro app's name, e.g. open /SCMTMS/FRE_ORDER.");
       return callOf("act", { ...p, positional: [cmd, ...p.positional] });
     case "screenshot":
       only(p, ["session"], cmd);
+      if (p.positional.length) throw new Usage(`screenshot takes --session only, not "${p.positional[0]}".`);
       return { tool: "sap_screenshot", args: withSession({}), kind: "image", print, tag: cmd };
     case "record": {
       only(p, ["session", "print", "person"], cmd);

@@ -52,8 +52,8 @@ describe("FIORI-01: a grid table with a selection plugin", () => {
     page();
     const view = ui5Look({ compact: true });
     expect(view).toContain('Title #title "Items"');
-    expect(view).toContain("Row #items-rows-row0 row: [ ] Item 0");
-    expect(view).toContain("Row #items-rows-row1 row: [x] Item 1");
+    expect(view).toContain("Row #row0 row: [ ] Item 0");
+    expect(view).toContain("Row #row1 row: [x] Item 1");
     expect(view).not.toContain("not read");
   });
   test("check asks the plugin too", () => {
@@ -76,7 +76,7 @@ describe("FIORI-01: a grid table with a selection plugin", () => {
       expect(view).toContain("Before");
       expect(view).toContain("After");
     }
-    expect(ui5Look({ compact: true })).toContain("my.app.Odd #odd [not read: Unsupported operation: this control cannot be read]");
+    expect(ui5Look({ compact: true })).toContain("Odd #odd [not read: Unsupported operation: this control cannot be read]");
   });
 });
 

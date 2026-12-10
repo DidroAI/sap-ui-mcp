@@ -20,19 +20,23 @@
  */
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, nearMiss, severalText } from "../core/ids.js";
+import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL } from "../core/words.js";
-import { assess, toolbarEntry } from "./assess.js";
-import type { Control, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
-import { esc, forAgent, fullView, listsOnly } from "./format.js";
+import { assess, kindRefusal, stripTab, toolbarEntry } from "./assess.js";
+import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
+import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
-import { allControls, relativeId, resolve, resolveStrict } from "./resolve.js";
+import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
 import { cellParts, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
+import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debuggerPosition, EXIT_RUNNING, isClassicDebugger, isDebugger, moveName, NOT_EXCLUSIVE, OWN_SECONDS, sourceAround } from "./debugger.js";
 
 const PREFIX = "sapgui:";
+/** How soon after an action returned a read that finds the classic debugger takes the stop as that action's. */
+const ARM_MS = 5000;
 /** How long a screen read may serve the step that follows it (assess, then act). */
 const FRESH_MS = 1500;
 /** A step in SAP can run long (a report, a large list): actions get more time than reads. */
@@ -60,14 +64,141 @@ export const isRow = (row: unknown): row is number => Number.isInteger(row) && (
 
 const SET_TYPES = new Set(["GuiTextField", "GuiCTextField"]);
 
-/** Types SAP GUI scripting can "Select" (a tab, a radio button, a menu entry). */
-const SELECT_TYPES = new Set(["GuiTab", "GuiRadioButton", "GuiMenu", "GuiContextMenu", "GuiTableRow"]);
-
 export interface SapguiOptions {
   /** Default: process.platform. */
   platform?: string;
   /** Default: the PowerShell host. Tests pass a fake. */
   transport?: Transport;
+  /** The host that watches an action for a breakpoint. Default: a second PowerShell host. Tests pass a fake. */
+  watchTransport?: Transport;
+  /** When the watch first asks, then how often, in ms. Default: 2000, 3000. */
+  watchMs?: { first: number; every: number };
+}
+
+/** The main window's place, as the last read with no popup open saw it: see mainScreen. */
+export interface MainScreen {
+  transaction: string;
+  program: string;
+  screen: string;
+  title: string;
+  /** The ids of the main window's screen area (usrOf): another dynpro under the same title has others. */
+  usr: string;
+}
+
+/** The ids of the controls of the main window's screen area, which a popup over it leaves readable. */
+function usrOf(screen: Screen): string {
+  const main = screen.windows.find((w) => w.id === "wnd[0]");
+  return (main?.controls ?? [])
+    .map((c) => c.id)
+    .filter((id) => id.startsWith("wnd[0]/usr/"))
+    .sort()
+    .join("\n");
+}
+
+/** The main window's place when `screen` is read with no popup open (the session's Program is then the main window's). */
+export function mainOf(screen: Screen): MainScreen | undefined {
+  if ((screen.activeWindow ?? "wnd[0]") !== "wnd[0]" || screen.windows.length > 1 || !screen.program) return undefined;
+  return { transaction: screen.transaction, program: screen.program, screen: screen.screen, title: screen.windows[0]?.title ?? "", usr: usrOf(screen) };
+}
+
+/**
+ * The main window's program and screen while a popup is open. SAP GUI scripting names the program of the
+ * active window only (Info.Program: the popup's, SAPLSPO4 300), where the Web GUI and DIAG views name the
+ * main window's. It is the one `last` saw with no popup open, when the transaction, the main window's title
+ * and the controls of its screen area are all still the same: an action may have moved the main window to
+ * another dynpro under the same title before it opened the popup, with no read in between. Else unknown, and
+ * the header keeps the popup's. The header's PROGRAM and SCREEN key the screen for core/views.ts (hints,
+ * diffs) and cli/route.ts (the logon screen): a key of the wrong screen is worse than the popup's own.
+ */
+export function mainScreen(screen: Screen, last: MainScreen | undefined): { program: string; screen: string } | undefined {
+  if (!last || (screen.activeWindow ?? "wnd[0]") === "wnd[0]") return undefined;
+  const main = screen.windows.find((w) => w.id === "wnd[0]");
+  if (!main || last.transaction !== screen.transaction || last.title !== main.title || last.usr !== usrOf(screen)) return undefined;
+  return { program: last.program, screen: last.screen };
+}
+
+/** The header's system, client and user: the screen read names the system, the client and the user (the session too). */
+export function sapguiIdentity(screen: Screen, info: SessionInfo, main?: { program: string; screen: string }): { system?: string; client?: string; user?: string; program?: string; screen?: string } {
+  const system = screen.system || info.system;
+  const client = screen.client || info.client;
+  const user = screen.user || info.user;
+  return { ...(system ? { system } : {}), ...(client ? { client } : {}), ...(user ? { user } : {}), ...(main ?? {}) };
+}
+
+export { DEBUGGER_PROGRAM } from "./debugger.js";
+
+/** Where the debugged program stopped: "SAPMV45A screen 0102, line 19 (PAI)", "SAPMV45A include MV45AI0B, line 19 (MODULE (PAI) BELEG_LESEN)". */
+export function stoppedAt(d: DebuggerFacts | undefined): string {
+  if (!d?.program) return "";
+  return `${d.program}${d.include ? ` include ${d.include}` : ""}${d.screen ? ` screen ${d.screen}` : ""}${d.line ? `, line ${d.line}` : ""}${d.event ? ` (${d.event})` : ""}`;
+}
+
+/**
+ * What the agent is told about a session that waits in the ABAP Debugger; `debuggerId` without the prefix.
+ * `first`: the agent's own step stopped there just now, so the agent may step it on (`own`: how, below).
+ */
+export function stoppedText(debuggerId: string, at: string, first: boolean, own?: OwnStopText): string {
+  const where = debuggerId ? `the ABAP Debugger (session ${PREFIX}${debuggerId})${at ? `, at ${at}` : ""}` : "the ABAP Debugger, or another SAP GUI window that holds it";
+  if (first && debuggerId) {
+    const head = `The step stopped at a breakpoint: this session waits in ${where}; SAP GUI answers nothing about it until the debugger lets it go, so do not retry it until then. In session "${PREFIX}${debuggerId}" sap_look reads source, stack and variables.`;
+    if (own?.readOnly) return `${head} ${NOT_EXCLUSIVE}`;
+    // Exit is found by its text: in another logon language it is not, and F8 is the way out.
+    const done = own?.exit
+      ? `When done: menu Debugger > Exit (Application continues running), {"do":"select","id":"${own.exit}"}, runs the program on and closes the debugger.`
+      : `When done: F8; once the program runs to its end this debugger window stays open, idle, until this session leaves its transaction (/n).`;
+    return `${head} Keys F5 step, F6 step over, F7 return, F8 continue to the next breakpoint. ${done}`;
+  }
+  return `${first ? "The step stopped at a breakpoint: this session" : "This session"} waits in ${where}, and SAP GUI answers nothing about it until the debugger lets it go. ${debuggerId ? `Read the debugger with sap_look and session "${PREFIX}${debuggerId}". ` : ""}Tell the user what you found: they continue (F8) or exit it. Do not retry this session until then.`;
+}
+
+/** A debugger left idle once its program ended: it answers nothing until the session it debugged leaves the transaction. */
+export function idleText(debugged: string | undefined): string {
+  return `This ABAP Debugger is idle: its program ran to the end${debugged ? ` and session "${PREFIX}${debugged}" answers again` : ""}. SAP GUI answers nothing about this window until ${debugged ? "that session" : "the debugged session"} leaves its transaction (/n), which closes it; closing the window would close the whole connection. Work in ${debugged ? `"${PREFIX}${debugged}"` : "the debugged session"}.`;
+}
+
+/** How the agent's own stop is said: `exit` the id of Debugger > Exit (Application continues running), found by its text; `readOnly` a non-exclusive debugger with writes off. */
+export interface OwnStopText {
+  exit?: string;
+  readOnly?: boolean;
+}
+
+/**
+ * A stop of the ABAP Debugger that a step this server sent caused: `held` the session it holds, `at` when the server
+ * last saw the debugger stand there, `place` where. Only a stop whose place the server read is the agent's.
+ */
+export interface OwnStop {
+  held: string;
+  at: number;
+  place: DebuggerFacts;
+}
+
+/**
+ * How long a stop stays the agent's without the server seeing it: the user may move it on in their window and stop
+ * at the same place again (their own Save), and nothing tells the server. A stop the server has not seen for this
+ * long is the user's.
+ */
+export const OWN_MS = OWN_SECONDS * 1000;
+
+/** Stops of the ABAP Debugger this server knows of, by the debugger's session id; shared by the drivers of one surface. */
+export interface DebugStops {
+  /** Debugger → its stop, when a step this server sent stopped there: moving that step on is the agent's. */
+  own: Map<string, OwnStop>;
+  /** Debugger → the session it debugged, once that program ran to its end and the debugger stayed open, idle. */
+  idle: Map<string, string>;
+  /** Session id → its number (SessionNumber, what a debugger's title names), as discovery or the session last said. */
+  numbers?: Map<string, number>;
+  /** Debuggers whose stop was the agent's until the server lost sight of it for OWN_MS: said so when refused. */
+  expired?: Set<string>;
+  /**
+   * Debugger → what to say, once the agent's Exit closed its window: until the id answers again (SAP GUI reuses ids
+   * for later windows), its reads fail as for a stopped session while the program runs on.
+   */
+  exited?: Map<string, string>;
+}
+
+/** The same stop: program, include, screen and event, and the line when both say it (the classic debugger's arrow may be scrolled out of view). */
+export function samePlace(a: DebuggerFacts, b: DebuggerFacts): boolean {
+  return a.program === b.program && a.include === b.include && a.screen === b.screen && a.event === b.event && (a.line === undefined || b.line === undefined || a.line === b.line);
 }
 
 function sessionInfo(s: SessionFacts, where: string): SessionInfo {
@@ -76,9 +207,34 @@ function sessionInfo(s: SessionFacts, where: string): SessionInfo {
   if (s.client) info.client = s.client;
   if (s.user) info.user = s.user;
   if (s.transaction) info.transaction = s.transaction;
-  const title = s.busy ? "(busy)" : s.windows?.[0]?.title;
+  const at = stoppedAt(s.debugger);
+  const title = s.debugger
+    ? `${s.debugger.classic ? "Classic ABAP Debugger" : `ABAP Debugger${s.debugger.session ? ` of session ${s.debugger.session}` : ""}`}${at ? `, stopped at ${at}` : ""}`
+    : s.busy
+      ? "(busy)"
+      : s.windows?.[0]?.title;
   if (title) info.title = title;
   return info;
+}
+
+/**
+ * The debuggers that may hold a connection's stopped sessions: those whose debugged session answers no call (an
+ * answering session with its number is not stopped).
+ */
+export function holdingDebuggers(con: SessionsFacts["connections"][number]): SessionFacts[] {
+  if (!con.stopped?.length) return [];
+  // The classic debugger holds no other session: it runs in the debugged session's own window, which answers.
+  return con.sessions.filter((s) => s.debugger && !s.debugger.classic && !con.sessions.some((o) => !o.debugger && s.debugger?.session !== undefined && o.sessionNumber === s.debugger.session));
+}
+
+/**
+ * The debugger that holds a stopped session: the one whose title names the session's number; with the number not
+ * known, the connection's only such debugger. Undefined when it cannot be told which.
+ */
+export function holdingDebugger(con: SessionsFacts["connections"][number], number?: number): SessionFacts | undefined {
+  const all = holdingDebuggers(con);
+  if (number !== undefined) return all.find((s) => s.debugger?.session === number);
+  return all.length === 1 ? all[0] : undefined;
 }
 
 /** What the host's failure means for the model. */
@@ -96,6 +252,10 @@ function explain(e: unknown): Error {
       return new ActionError(LOGON_REFUSAL);
     case "PASSWORD":
       return new ActionError(`${e.message}: this server never types a password. Type it yourself.`);
+    case "STOPPED": {
+      const [id = "", , at = ""] = e.message.split("|");
+      return new ActionError(stoppedText(id.trim(), at.trim(), false));
+    }
     case "BUSY":
       return new ActionError('SAP GUI is still busy with the last step. Look again in a moment (sap_look); a long step can be given more time with "timeout" (seconds).');
     case "NOT_FOUND":
@@ -153,19 +313,234 @@ class SapguiDriver implements Driver {
   private last: { at: number; screen: Screen; typed?: boolean } | undefined;
   /** Trees longer than the host reads at once: the node each is read from, until the screen changes. */
   private treeFrom: Record<string, number> = {};
+  /** The main window as the last read with no popup open saw it: the compact view's header under a popup (mainScreen). */
+  private main: MainScreen | undefined;
+  /**
+   * When an action this server sent from outside the debugger returned: if a read right after it (ARM_MS) finds the
+   * classic debugger, that step stopped there (the classic debugger answers at once, in the same window), so moving
+   * it on is the agent's. Cleared by any read and by an act that failed.
+   */
+  private armed: number | undefined;
+  /** The read right after the agent's own step in the debugger answered: its place becomes the stop's. */
+  private adopt = false;
+  /** Said once with the next look: this session's own step stopped in the classic debugger (classicStopText). */
+  private stopNote: string | undefined;
 
   constructor(
     info: SessionInfo,
     private host: Transport,
+    /** A second host, asked while an action waits: did it stop at a breakpoint? (Not given: not watched.) */
+    private watch?: () => Transport,
+    /** When the watch first asks, then how often (tests make it short). */
+    private watchMs: { first: number; every: number } = { first: 2000, every: 3000 },
+    /** The debugger stops this server knows of, shared with the surface's other drivers. */
+    private debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() },
+    /** SAP_WRITE=off: said in the texts of a stop (the guard decides). */
+    private writesOff = false,
   ) {
     this.info = info;
     this.sid = info.id.slice(PREFIX.length);
   }
 
+  /**
+   * The action's request, watched: a step that stops at a breakpoint never returns from SAP GUI (the call waits
+   * until the debugger lets the session go), and no other call answers about that session meanwhile. A second
+   * host reads the sessions on threads with a time limit; once this session does not answer and an ABAP
+   * Debugger holds it, the stuck host is stopped and the agent is told.
+   */
+  private async watched<T>(request: Promise<T>): Promise<T> {
+    const watch = this.watch;
+    if (!watch) return request;
+    let timer: NodeJS.Timeout | undefined;
+    let over = false;
+    const pause = (ms: number) =>
+      new Promise<void>((r) => {
+        timer = setTimeout(r, ms);
+        timer.unref?.();
+      });
+    const watcher = async (): Promise<never> => {
+      await pause(this.watchMs.first);
+      while (!over) {
+        const held = await this.heldByDebugger(watch()).catch(() => undefined);
+        if (held !== undefined && !over) {
+          // The server sent this step and the guard judged it: the agent may move it on in the debugger, the one
+          // whose title names this session's number (another stopped session's debugger is the user's).
+          if (held.debugger && held.place) {
+            this.debug.own.set(held.debugger, { held: this.sid, at: Date.now(), place: held.place });
+            this.debug.idle.delete(held.debugger);
+            this.debug.expired?.delete(held.debugger);
+            this.debug.exited?.delete(held.debugger);
+          }
+          const e = new ActionError(held.text);
+          this.host.abort?.(e);
+          throw e;
+        }
+        await pause(this.watchMs.every);
+      }
+      return new Promise<never>(() => {});
+    };
+    try {
+      return await Promise.race([request, watcher()]);
+    } finally {
+      over = true;
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * What to tell the agent when this session waits in the ABAP Debugger, and the debugger when it is known to hold
+   * this session (its title names this session's number); undefined while the session answers, or while no
+   * debugger may hold it (a long step).
+   */
+  private async heldByDebugger(side: Transport): Promise<{ text: string; debugger?: string; place?: DebuggerFacts } | undefined> {
+    const facts = await side.request<SessionsFacts>("sessions", {}, 20_000);
+    const con = facts.connections.find((c) => this.sid.startsWith(`${c.id}/`));
+    if (!con || con.sessions.some((s) => s.id === this.sid)) return undefined;
+    const all = holdingDebuggers(con);
+    const number = this.debug.numbers?.get(this.sid);
+    const mine = number === undefined ? undefined : all.find((s) => s.debugger?.session === number);
+    if (mine) {
+      // Where it stopped, as the server first saw it: a later read elsewhere is someone else's step. No place read:
+      // the agent's stop cannot be told from another one there, so it is not the agent's.
+      const place = mine.debugger;
+      if (!place?.program) return { text: stoppedText(mine.id, "", false) };
+      const readOnly = this.writesOff && !place.exclusive;
+      const exit = readOnly ? undefined : await exitEntry(side, mine.id);
+      return { text: stoppedText(mine.id, stoppedAt(place), true, { readOnly, ...(exit ? { exit } : {}) }), debugger: mine.id, place };
+    }
+    // A debugger whose title names no number may be this session's: said, but not the agent's to step.
+    const maybe = number === undefined ? all : all.filter((s) => s.debugger?.session === undefined);
+    if (!maybe.length) return undefined;
+    const one = maybe.length === 1 ? maybe[0] : undefined;
+    return { text: stoppedText(one?.id ?? "", one ? stoppedAt(one.debugger) : "", false) };
+  }
+
+  /**
+   * A move of the program the debugger holds (F5, F6, F7, F8, Exit with the program running on). SAP GUI answers
+   * the key once the program stops again, quickly; when the program runs to the end of its dialog step instead, the
+   * call never returns (live, ECC, 2026-12-07): a second host watches until the debugged session answers again,
+   * then the stuck host is stopped. The answer is the new place and its source, or that the program ended.
+   */
+  private async debuggerStep(now: Screen, action: Action, move: DebuggerMove, target: Control | undefined, timeoutMs: number): Promise<string> {
+    const before = debuggerPosition(now);
+    const send = action.do === "key" ? { do: "key", key: vkeyNumber(action.key ?? action.value) } : { do: move === "exit" ? "select" : "press", id: target?.id };
+    this.last = undefined;
+    this.treeFrom = {};
+    // The agent moves its own stop: the read once the step answered takes the new place as the stop's. A step that
+    // failed leaves the place as it was: a later read elsewhere is then not the agent's.
+    const mine = this.debug.own.get(this.sid);
+    if (mine) mine.at = Date.now();
+    if (before.classic) {
+      // The classic debugger answers every step at once, in the debugged session's own window (live, ECC, 2026-12-07).
+      await this.ask("act", { action: send }, timeoutMs);
+      const screen = await this.adopting();
+      if (isClassicDebugger(screen)) {
+        const at = debuggerPosition(screen);
+        const source = sourceAround(screen, at.line);
+        return `${moveName(move)}: stopped at ${stoppedAt(at) || "a place the debugger does not show"}${source.length ? `\n${source.join("\n")}` : ""}`;
+      }
+      return `${moveName(move)}: the program ran on and left the debugger; this session shows ${screen.transaction || "its"} screen ${screen.program} ${screen.screen} again.`;
+    }
+    const end = await this.stepWatched(this.ask("act", { action: send }, timeoutMs), before);
+    const debugged = end.debugged ?? this.debug.own.get(this.sid)?.held;
+    if (move === "exit" || end.ended) {
+      this.debug.own.delete(this.sid);
+      const back = debugged ? ` Session "${PREFIX}${debugged}" answers again: read it with sap_look.` : " Call sap_sessions.";
+      // The debugger's window is gone with Exit; after the last step it stays, idle, until the transaction ends.
+      if (move === "exit") {
+        this.debug.exited?.set(this.sid, `This ABAP Debugger closed with Exit.${debugged ? ` Work in session "${PREFIX}${debugged}" once its program is done.` : " Call sap_sessions."}`);
+        return `${moveName(move)}: the debugger closed and the program runs on without it.${debugged ? ` Session "${PREFIX}${debugged}" is yours again once it is done: read it with sap_look.` : " Call sap_sessions."}`;
+      }
+      this.debug.idle.set(this.sid, debugged ?? "");
+      return `${moveName(move)}: the program ran to the end of its step.${back} This debugger window stays open, idle, until that session leaves its transaction (/n).`;
+    }
+    const screen = await this.adopting();
+    if (!isDebugger(screen)) return `${moveName(move)}: done`;
+    const at = debuggerPosition(screen);
+    const source = sourceAround(screen, at.line);
+    return `${moveName(move)}: stopped at ${stoppedAt(at) || "a place the debugger does not show"}${source.length ? `\n${source.join("\n")}` : ""}`;
+  }
+
+  /**
+   * The step's request, watched by a second host: `ended` once the debugged session answers again (not busy), with
+   * its id; otherwise the request's own end (the debugger answers with the program stopped again).
+   */
+  private async stepWatched(request: Promise<unknown>, before: DebuggerFacts): Promise<{ ended: boolean; debugged?: string }> {
+    let decided: { ended: boolean; debugged?: string } | undefined;
+    const req = request.then(
+      () => ({ ended: false }),
+      (e: unknown) => {
+        if (decided) return decided;
+        throw e;
+      },
+    );
+    const watch = this.watch;
+    if (!watch) return req;
+    let timer: NodeJS.Timeout | undefined;
+    let over = false;
+    const pause = (ms: number) =>
+      new Promise<void>((r) => {
+        timer = setTimeout(r, ms);
+        timer.unref?.();
+      });
+    const watcher = async (): Promise<{ ended: boolean; debugged?: string }> => {
+      await pause(this.watchMs.first);
+      while (!over) {
+        const end = await this.stepEnded(watch(), before).catch(() => undefined);
+        if (end && !over) {
+          decided = end;
+          this.host.abort?.(new ActionError("the debugger step was watched to its end"));
+          return end;
+        }
+        await pause(this.watchMs.every);
+      }
+      return new Promise<never>(() => {});
+    };
+    try {
+      return await Promise.race([req, watcher()]);
+    } finally {
+      over = true;
+      clearTimeout(timer);
+    }
+  }
+
+  /** Has the debugged program ended its step (its session answers, not busy), or stopped elsewhere (the debugger answers with another place)? */
+  private async stepEnded(side: Transport, before: DebuggerFacts): Promise<{ ended: boolean; debugged?: string } | undefined> {
+    const facts = await side.request<SessionsFacts>("sessions", {}, 20_000);
+    const con = facts.connections.find((c) => this.sid.startsWith(`${c.id}/`));
+    if (!con) return undefined;
+    const known = this.debug.own.get(this.sid)?.held;
+    const debugged = con.sessions.find((s) => !s.debugger && !s.busy && (s.id === known || (before.session !== undefined && s.sessionNumber === before.session)));
+    if (debugged) return { ended: true, debugged: debugged.id };
+    const me = con.sessions.find((s) => s.id === this.sid);
+    if (me?.debugger && stoppedAt(me.debugger) !== stoppedAt(before)) return { ended: false };
+    return undefined;
+  }
+
+  /** The screen right after the agent's own step answered: its place becomes the stop's (keepOwn). */
+  private async adopting(): Promise<Screen> {
+    this.adopt = true;
+    try {
+      return await this.screen();
+    } finally {
+      this.adopt = false;
+    }
+  }
+
   private async ask<T>(op: string, params: Record<string, unknown> = {}, timeoutMs = READ_TIMEOUT_MS): Promise<T> {
     try {
-      return await this.host.request<T>(op, { session: this.sid, ...params }, timeoutMs);
+      const r = await this.host.request<T>(op, { session: this.sid, ...params }, timeoutMs);
+      // The id answers: whatever window holds it now is not the debugger an Exit closed.
+      this.debug.exited?.delete(this.sid);
+      return r;
     } catch (e) {
+      // A debugger left idle once its program ended answers nothing: say that, not that it holds a session.
+      if (e instanceof HostError && e.code === "STOPPED" && this.debug.idle.has(this.sid)) throw new ActionError(idleText(this.debug.idle.get(this.sid) || undefined));
+      // The debugger the agent closed with Exit, its program still running: say that, not that it holds a session.
+      const gone = this.debug.exited?.get(this.sid);
+      if (e instanceof HostError && e.code === "STOPPED" && gone) throw new ActionError(gone);
+      // A debugger that answers nothing runs its program on (someone moved the stop on): that stop is over.
+      if (e instanceof HostError && e.code === "STOPPED") this.debug.own.delete(this.sid);
       throw explain(e);
     }
   }
@@ -177,20 +552,93 @@ class SapguiDriver implements Driver {
     // A tree that is gone takes its place in the paging with it.
     if (paged && !Object.keys(this.treeFrom).every((id) => screen.windows.some((w) => w.controls.some((c) => c.id === id)))) this.treeFrom = {};
     this.last = { at: Date.now(), screen };
+    const armed = this.armed !== undefined && Date.now() - this.armed <= ARM_MS;
+    this.armed = undefined;
+    const place = isClassicDebugger(screen) && armed ? debuggerPosition(screen) : undefined;
+    // This session's own step stopped in the classic debugger, in its own window; only with its place read.
+    if (place?.program) {
+      this.debug.own.set(this.sid, { held: this.sid, at: Date.now(), place });
+      this.debug.idle.delete(this.sid);
+      this.debug.expired?.delete(this.sid);
+      this.stopNote = classicStopText(stoppedAt(place), this.writesOff);
+    } else if (isDebugger(screen)) this.keepOwn(screen);
+    else if (this.debug.own.get(this.sid)?.held === this.sid) this.debug.own.delete(this.sid);
+    const main = mainOf(screen);
+    if (main) this.main = main;
     return screen;
   }
 
+  /**
+   * The agent's stop, read again: kept while the debugger stands where the server last saw it, and the server saw
+   * it within OWN_MS; otherwise someone else moved it (the user, in their window) and it is theirs.
+   */
+  private keepOwn(screen: Screen): void {
+    const mine = this.debug.own.get(this.sid);
+    if (!mine || this.expire()) return;
+    const place = debuggerPosition(screen);
+    // A place that cannot be read is not known to be the agent's.
+    if (!place.program) {
+      this.debug.own.delete(this.sid);
+      return;
+    }
+    if (this.adopt) {
+      // The agent's own step just answered: wherever it went is the stop's place now.
+      mine.at = Date.now();
+      mine.place = place;
+      return;
+    }
+    if (!samePlace(mine.place, place)) {
+      this.debug.own.delete(this.sid);
+      return;
+    }
+    mine.at = Date.now();
+    mine.place = place.line === undefined && mine.place.line !== undefined ? { ...place, line: mine.place.line } : place;
+  }
+
+  /** Drops the agent's stop the server has not seen for OWN_MS, remembered so the refusal says why; true when it did. */
+  private expire(): boolean {
+    const mine = this.debug.own.get(this.sid);
+    if (!mine || Date.now() - mine.at <= OWN_MS) return false;
+    this.debug.own.delete(this.sid);
+    this.debug.expired?.add(this.sid);
+    return true;
+  }
+
+  /** Whether moving this debugger's stop on is the agent's (a stop its own step caused, seen within OWN_MS), and whether it was until it expired. */
+  private ownStop(): [own: boolean, expired: boolean] {
+    this.expire();
+    return [this.debug.own.has(this.sid), !!this.debug.expired?.has(this.sid)];
+  }
+
   async refresh(): Promise<SessionInfo> {
-    this.info = sessionInfo(await this.ask<SessionFacts>("info"), this.info.where);
+    const facts = await this.ask<SessionFacts>("info");
+    if (facts.sessionNumber) this.debug.numbers?.set(this.sid, facts.sessionNumber);
+    this.info = sessionInfo(facts, this.info.where);
     return this.info;
+  }
+
+  closed(): string | undefined {
+    return this.debug.exited?.get(this.sid);
   }
 
   async look(options: LookOptions): Promise<string> {
     // Right after "set" or "focus" the screen is the last read with that change: SAP GUI has not gone to the server.
-    const screen = await this.screen(this.last?.typed === true);
+    // A debugger left idle once its program ended: what it is, as the answer (F8 to the end is no error).
+    const screen = await this.screen(this.last?.typed === true).catch((e: unknown) => {
+      if (!options.id && e instanceof ActionError && this.debug.idle.has(this.sid)) return e.message;
+      throw e;
+    });
+    if (typeof screen === "string") return screen;
     const full = fullView(screen);
     // The compact view leaves out what SAP GUI adds around the transaction (forAgent); the full view keeps all.
-    if (!options.id) return options.compact ? compact(fullView(forAgent(screen))) : full;
+    if (!options.id) {
+      const note = this.stopNote;
+      this.stopNote = undefined;
+      const said = (view: string) => (note ? `${note}\n${view}` : view);
+      if (!options.compact) return said(full);
+      const agent = forAgent(screen);
+      return said(compact(fullView(agent), { identity: sapguiIdentity(screen, this.info, mainScreen(screen, this.main)), shown: shownTexts(agent) }));
+    }
     const target = this.strict(screen, options.id);
     const missing = () => new ActionError(`No control "${options.id}" on this screen. Use an id from sap_look (the screen may have changed).`);
     if (!target) throw missing();
@@ -236,6 +684,10 @@ class SapguiDriver implements Driver {
   /** Moves a grid, a table control, a list or a long tree; answers where it is now. */
   private async scroll(target: Control, to: number | string, timeoutMs = ACT_MS): Promise<string> {
     const id = target.id;
+    const sideways = to === "right" || to === "left" || to === "rightmost" || to === "leftmost";
+    // A grid's view reads every column, on screen or not; a tree or an editor has no columns to move.
+    if (sideways && target.type === "GuiShell" && target.sub === "GridView") return `nothing to scroll sideways: the view reads every column of ${id}, on screen or not; a cell is set or selected by its column name`;
+    if (sideways && target.type === "GuiShell") throw new ActionError(`${id} does not scroll sideways: only a table control or a list moves its columns.`);
     if (target.type === "GuiShell" && target.sub === "Tree" && target.tree) {
       // SAP GUI gives every node on show whatever the tree is scrolled to: only a tree longer than one read is paged.
       const t = target.tree;
@@ -249,14 +701,25 @@ class SapguiDriver implements Driver {
       this.last = undefined;
       return `scrolled ${id}: nodes ${first} to ${Math.min(first + page, t.shown) - 1} of ${t.shown}`;
     }
-    const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && target.scroll);
+    // A list's `scroll` says only that its vertical scrollbar moves: a short, wide list still scrolls sideways (the host answers when it cannot).
+    const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && (target.scroll || sideways));
     if (!scrolls) throw new ActionError(`${id} does not scroll: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     this.last = undefined;
     const r = await this.ask<{ from?: number; first?: number; visible?: number; total?: number }>("act", { action: { do: "scroll", id, to } }, timeoutMs);
     if (r.first === undefined) return `scrolled ${id}`;
+    // Sideways: the horizontal scrollbar counts the columns that scroll; the view says which are on screen now.
+    if (sideways) return r.first === (r.from ?? r.first) ? `${id} cannot move further ${to.replace(/most$/, "")}` : `scrolled ${id} sideways: the view lists the columns on screen now`;
     const last = Math.min((r.first ?? 0) + (r.visible ?? 1), r.total ?? Number.MAX_SAFE_INTEGER) - 1;
     const unit = target.sub === "AbapEditor" ? "lines" : "rows";
-    return r.first === r.from ? `${id} is already there: ${unit} ${r.first} to ${last} of ${r.total}` : `scrolled ${id}: ${unit} ${r.first} to ${last} of ${r.total}`;
+    const from = r.from ?? r.first;
+    const aimed = unit === "rows" ? scrollAim(to, from, r.visible, r.total) : undefined;
+    // SAP kept the control short of the row asked for: an error or a warning in the status bar holds the screen.
+    let why = "";
+    if (r.first === from && aimed !== undefined && aimed !== r.first) {
+      const bar = (await this.screen().catch(() => undefined))?.windows.flatMap((w) => w.controls).find((c) => c.type === "GuiStatusbar" && (c.messageType === "E" || c.messageType === "W"));
+      if (bar) why = `SAP holds the screen while the status bar shows the ${bar.messageType === "E" ? "error" : "warning"} "${bar.text ?? ""}": ${bar.messageType === "E" ? "correct the field it is about, then Enter" : "Enter accepts it"}; then scroll`;
+    }
+    return scrollAnswer({ id, unit, from, first: r.first, last, total: r.total, aimed, why });
   }
 
   /** The control an action's id means: on the screen read, or asked from SAP GUI (menu entries are not in the read). */
@@ -274,6 +737,8 @@ class SapguiDriver implements Driver {
     // A read of the last moment serves (the server reads the screen after every action of a batch, then judges the next).
     const screen = await this.screen(true);
     if (isLogonScreen(screen.program, screen.screen)) throw new ActionError(LOGON_REFUSAL);
+    // The ABAP Debugger: its own allowlist (debugger.ts); a non-exclusive one is only read with writes off.
+    if (isDebugger(screen)) return assessDebugger(screen, action, await this.target(screen, action), ...this.ownStop());
     // Tab and Space have no virtual key: they are judged as what they become (a focus, a tick, a row selection).
     if (action.do === "key" && localKey(action.key ?? action.value)) {
       const instead = this.keyAction(screen, action);
@@ -284,7 +749,8 @@ class SapguiDriver implements Driver {
     // An id written nearly right (ctxtX for txtX, MS_MATNR for MS_MATNR-LOW): the guard judged that control, the act goes to it.
     // Not a table column named with a row: act sends it to that row's cell, not to the cell the column was found by.
     const column = action.row !== undefined && !!cellParts(target?.id ?? "");
-    return target && !column && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
+    // A tab strip's tab (assess.ts stripTab) is already the control acted on: kept.
+    return target && !column && !rated.resolved && typeof action.id === "string" && nearMiss(target.id, relativeId(action.id)) ? { ...rated, resolved: target.id } : rated;
   }
 
   /**
@@ -315,6 +781,13 @@ class SapguiDriver implements Driver {
     // Never on the logon screen: not a key, not a field, not a button.
     const now = await this.screen(true);
     if (isLogonScreen(now.program, now.screen)) throw new ActionError(LOGON_REFUSAL);
+    if (isDebugger(now)) {
+      // Judged again here: nothing outside the allowlist reaches SAP GUI, whatever called act.
+      const target = await this.target(now, action);
+      assessDebugger(now, action, target, ...this.ownStop());
+      const move = debuggerMove(action, target);
+      if (move) return this.debuggerStep(now, action, move, target, timeoutMs);
+    }
     if (doing === "okcode") {
       if (typeof action.value !== "string") throw new ActionError('okcode needs "value", e.g. {"do":"okcode","value":"/nVA03"}');
       return this.run({ do: "okcode", value: action.value }, `okcode ${action.value}`, timeoutMs);
@@ -350,7 +823,7 @@ class SapguiDriver implements Driver {
       const column = tableOfColumn(screen, action.id);
       if (column) return this.act({ ...action, id: column.table.id, col: column.col });
     }
-    if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id)))}. Use an id from sap_look (the screen may have changed).`);
+    if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
     const id = target.id;
     switch (doing) {
       case "set":
@@ -393,10 +866,15 @@ class SapguiDriver implements Driver {
         if (target.type === "GuiShell" && target.sub === "GridView" && action.row !== undefined) return this.act({ ...action, do: action.col === undefined ? "select" : "grid", how: "select" });
         if (target.type === "GuiTableControl" && action.row !== undefined) return this.act({ ...action, do: "grid", how: action.col === undefined ? "select" : "cell" });
         // A tab is clicked to open it: that is "select" (live, MM02's tabs, 2026-11-25).
-        if (target.type === "GuiTab") return this.act({ ...action, do: "select" });
-        if (target.type !== "GuiButton") throw new ActionError(`${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`);
+        if (target.type === "GuiTab" || target.type === "GuiTabStrip") return this.act({ ...action, do: "select" });
+        {
+          const kind = kindRefusal(action, target);
+          if (kind) throw new ActionError(kind);
+        }
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
       case "select": {
+        // A tab strip with the tab in "value": that tab, found as assess found it (the guard judged that tab).
+        if (target.type === "GuiTabStrip") return this.act({ ...action, do: "select", id: stripTab(screen, target, action.value).id });
         // A row of a table control or of an ALV grid, as a click on its row selector does.
         if (action.row !== undefined) {
           const on = action.value === undefined || !(action.value === false || action.value === "false" || action.value === "" || action.value === 0);
@@ -409,12 +887,8 @@ class SapguiDriver implements Driver {
         }
         if (target.type === "GuiButton") return this.act({ ...action, do: "press" });
         if (target.type === "GuiCheckBox") return this.act({ ...action, do: "check" });
-        if (target.type === "GuiTableControl" || (target.type === "GuiShell" && target.sub === "GridView"))
-          throw new ActionError(`${id} is a ${target.type === "GuiTableControl" ? "table" : "grid"}: "select" needs "row", e.g. {"do":"select","id":"${id}","row":0}.`);
-        if (!SELECT_TYPES.has(target.type))
-          throw new ActionError(
-            `${id} is a ${target.type}, which cannot be selected: "select" takes a tab, a radio button, a menu entry, or a table or grid row with "row". Use "set" for a field, "check" for a checkbox, "dblclick" for a list entry, "focus" to put the cursor on it.`,
-          );
+        const kind = kindRefusal(action, target);
+        if (kind) throw new ActionError(kind);
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
       }
       case "focus":
@@ -522,7 +996,16 @@ class SapguiDriver implements Driver {
     const local = prior && Date.now() - prior.at < FRESH_MS ? typed(prior.screen, action) : undefined;
     // Another screen may follow: a tree's paging belongs to the screen it was asked on.
     if (!local) this.treeFrom = {};
-    await this.ask("act", { action }, timeoutMs);
+    // Sent from outside the debugger: a stop in the classic debugger that a read right after finds is this step's.
+    const arm = !local && !!prior && !isDebugger(prior.screen);
+    this.armed = undefined;
+    // The number a debugger's title names: which debugger holds this session if the step stops (asked once).
+    if (!local && this.watch && !this.debug.numbers?.has(this.sid)) {
+      const n = await this.ask<SessionFacts>("info").then((f) => f.sessionNumber, () => undefined);
+      if (n) this.debug.numbers?.set(this.sid, n);
+    }
+    await this.watched(this.ask("act", { action }, timeoutMs));
+    if (arm) this.armed = Date.now();
     // Typing into a field or moving the cursor stays in SAP GUI: the screen is the one read, with that change.
     if (local) this.last = { at: Date.now(), screen: local, typed: true };
     return note;
@@ -633,10 +1116,62 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
   return out;
 }
 
+/**
+ * The ids of a connection's sessions that answer nothing: those the host read before they stopped, then, for the
+ * ones it never read (it was started again since), the ids discovery saw there earlier that are gone now.
+ */
+export function stoppedIds(con: SessionsFacts["connections"][number], seen: Set<string>): string[] {
+  const stopped = con.stopped ?? [];
+  const known = stopped.flatMap((s) => (s.id ? [s.id] : []));
+  const answering = new Set(con.sessions.map((s) => s.id));
+  const unread = stopped.length - known.length;
+  const before = [...seen].filter((id) => id.startsWith(`${con.id}/`) && !answering.has(id) && !known.includes(id));
+  // Seen ids of sessions closed since are no longer listed once nothing is stopped.
+  if (!stopped.length) for (const id of before) seen.delete(id);
+  return [...known, ...before.slice(0, unread)];
+}
+
+/**
+ * The id of Debugger > Exit (Application continues running) in a debugger, found by its text (menu entries are
+ * not in a read: asked one by one, menu[12] first, where ECC has it); undefined in another logon language.
+ */
+export async function exitEntry(side: Transport, debuggerId: string): Promise<string | undefined> {
+  for (const i of [12, ...Array.from({ length: 20 }, (_, k) => k).filter((k) => k !== 12)]) {
+    const id = `wnd[0]/mbar/menu[0]/menu[${i}]`;
+    const r = await side.request<{ found?: boolean; control?: Control }>("describe", { session: debuggerId, control: id }, 5000).catch(() => undefined);
+    if (r?.found && EXIT_RUNNING.test((r.control?.text ?? "").trim())) return id;
+    if (!r?.found && i !== 12) return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Drops the debugger stops discovery shows are over: a stop the debugger no longer holds (the debugged session
+ * answers: the user moved it on), an idle debugger that closed. Only the server's own stop may be stepped on as its own.
+ */
+export function forget(debug: DebugStops, con: SessionsFacts["connections"][number], stopped: string[]): void {
+  const answering = (id: string) => con.sessions.some((s) => s.id === id && !s.busy && !s.debugger);
+  const inCon = (id: string) => id.startsWith(`${con.id}/`);
+  for (const [dbg, { held }] of debug.own) {
+    if (inCon(dbg) && (answering(held) || (!stopped.includes(dbg) && !con.sessions.some((s) => s.id === dbg && s.debugger)))) debug.own.delete(dbg);
+  }
+  for (const dbg of [...debug.idle.keys()]) if (inCon(dbg) && !stopped.includes(dbg)) debug.idle.delete(dbg);
+  // A window answers at the id an Exit closed (SAP GUI reuses ids): the Exit is over.
+  for (const dbg of [...(debug.exited?.keys() ?? [])]) if (con.sessions.some((s) => s.id === dbg)) debug.exited?.delete(dbg);
+}
+
 export function sapguiSurface(env: Record<string, string | undefined>, options: SapguiOptions = {}): Surface {
   const windows = (options.platform ?? process.platform) === "win32";
   let host = options.transport;
   const transport = (): Transport => (host ??= new PsHost(env));
+  // The second host that watches an action for a breakpoint: started on the first action that takes a while.
+  let side = options.watchTransport;
+  const watch = (): Transport => (side ??= new PsHost(env));
+  // Every session id discovery has seen: a host started after a session stopped cannot read that session's id.
+  const seen = new Set<string>();
+  const debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() };
+  // For the texts of a stop only: the guard decides (core/guard.ts).
+  const writesOff = (env.SAP_WRITE?.trim() || "on").toLowerCase() !== "on";
   return {
     name: "sapgui",
     async discover() {
@@ -652,23 +1187,36 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
         throw e;
       }
       // Connections are open, yet scripting sees no session: the SAP system does not allow it.
-      const visible = facts.connections.reduce((n, c) => n + c.sessions.length, 0);
+      const visible = facts.connections.reduce((n, c) => n + c.sessions.length + (c.stopped?.length ?? 0), 0);
       if (!visible && facts.connections.length) throw new Error(SCRIPTING_OFF);
       const out: SessionInfo[] = [];
-      for (const con of facts.connections)
+      for (const con of facts.connections) {
         con.sessions.forEach((s, i) => {
+          if (s.sessionNumber) debug.numbers?.set(s.id, s.sessionNumber);
           const n = s.sessionNumber || i + 1;
           // A connection opened by connection string has no description: name it by its system.
           const name = con.description || (s.system ? `${s.system}${s.client ? ` (${s.client})` : ""}` : con.id);
           out.push(sessionInfo(s, `SAP GUI ${name}, session ${n}`));
         });
+        // A session stopped in the ABAP Debugger answers nothing: listed by the id it had, so the agent knows why.
+        const stopped = stoppedIds(con, seen);
+        for (const id of stopped) {
+          const name = con.description || con.id;
+          const dbg = holdingDebugger(con, debug.numbers?.get(id));
+          const idle = debug.idle.get(id);
+          const title = debug.exited?.has(id) ? "(ABAP Debugger closed with Exit; its program runs on)" : idle !== undefined ? `(ABAP Debugger, idle: its program ended; it closes when ${idle ? `${PREFIX}${idle}` : "the debugged session"} leaves its transaction with /n)` : dbg ? `(stopped in the ABAP Debugger, session ${PREFIX}${dbg.id})` : "(does not answer)";
+          out.push({ id: PREFIX + id, surface: "sapgui", where: `SAP GUI ${name}`, title });
+        }
+        forget(debug, con, stopped);
+      }
+      for (const s of out) seen.add(s.id.slice(PREFIX.length));
       // The session the user is in comes first: the registry makes the first one active.
       const active = PREFIX + facts.active;
       return [...out.filter((s) => s.id === active), ...out.filter((s) => s.id !== active)];
     },
     async open(session) {
       if (!windows) throw new Error("SAP GUI for Windows needs Windows.");
-      return new SapguiDriver(session, transport());
+      return new SapguiDriver(session, transport(), watch, options.watchMs, debug, writesOff);
     },
     async doctor() {
       if (!windows)
@@ -676,7 +1224,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
       return doctor(transport(), () => powershellPolicy(env));
     },
     async close() {
-      await host?.close();
+      await Promise.all([host?.close(), side?.close()]);
     },
   };
 }

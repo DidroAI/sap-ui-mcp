@@ -57,7 +57,7 @@ describe("DIAG: pending input", () => {
   test("a typed value is shown as typed and not yet SAP's, look after look, until a key sends it", async () => {
     const o = await openDiag(ORDER_EN, "entry");
     expect(await o.driver.act(set(ORDER_EN.entry.field.name, "4711"))).toBe(`set ${ORDER_EN.entry.field.name} = "4711" (typed, sent with the next Enter)`);
-    for (let i = 0; i < 2; i++) expect(await o.driver.look({ compact: true })).toContain(`${ORDER_EN.entry.field.name}@20=[4711] (typed, sent with the next Enter)`);
+    for (let i = 0; i < 2; i++) expect(await o.driver.look({ compact: true })).toContain(`txt${ORDER_EN.entry.field.name}  field  Order = "4711"  (edit)  (typed, sent with the next Enter)`);
     expect(o.world.place).toBe("entry");
     expect(o.world.inputs.map((x) => x.do)).toEqual(["set"]);
   });
@@ -84,6 +84,6 @@ describe("DIAG: pending input", () => {
     const o = await openDiag(ORDER_EN, "filtered");
     await o.driver.act(set(FILTER, "M-03"));
     await o.driver.act(ENTER);
-    expect(await o.driver.look({ compact: true })).toContain(`${FILTER}@20=[M-03]\n`);
+    expect(await o.driver.look({ compact: true })).toContain(`txt${FILTER}  field  Material = "M-03"  (edit)\n`);
   });
 });

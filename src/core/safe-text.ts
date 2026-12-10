@@ -10,12 +10,13 @@
  * - "Close" leaves the screen alone only when every other word names a part
  *   of the screen ("Close", "Close Dialog", "Fenster schließen"). "Close
  *   Order", "Close Task and Show Next" act on what they name.
- * - Only a key in parentheses is taken off a label ("Display   (F7)"). Other
- *   text in parentheses is read with the rest: a tooltip there counts.
+ * - Only a key at its end is taken off a label ("Display   (F7)", "Expand Items
+ *   Ctrl+F3"). Other text in parentheses is read with the rest: a tooltip there counts.
  */
-import { actWord, plainText, SAFE_WORDS, safeMeaning, safeWord } from "./words.js";
+import { actWord, JOINED_RE, outsidePreview, plainText, SAFE_WORDS, SHOW_FIRST_RE, SHOW_LAST_RE, safeMeaning, safeWord, visible, withoutTerms } from "./words.js";
 
-const clean = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+/** One space, and none of the characters that show nothing (core/words.ts visible). */
+const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The words of these rows of SAFE_WORDS, as patterns. */
 const wordsOf = (...means: string[]) =>
@@ -23,38 +24,41 @@ const wordsOf = (...means: string[]) =>
     .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
     .map((w) => escapeRe(w).replace(/ /g, "\\s+"));
 
-/** A key in parentheses at the end of a label: "(F8)", "(Ctrl+S)", "(Shift+F3)", "(Enter)", "(Strg+Bild↑)": only keys, never other words. */
-const SHORTCUT =
-  /\(\s*(?:(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\s*\+\s*)*(?:f\d{1,2}|enter|eingabe|entrée|intro|esc|escape|page\s*up|page\s*down|bild\s*(?:↑|↓|auf|ab|hoch|runter)|pos1|home|end|entf|del|tab|[a-z0-9])\s*\)\s*$/iu;
+/** A modifier of a key combination: "Ctrl+", "Shift+", "Strg+". */
+const MODIFIER = "(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\\s*\\+\\s*";
+const KEY = "(?:f\\d{1,2}|enter|eingabe|entrée|intro|esc|escape|page\\s*up|page\\s*down|bild\\s*(?:↑|↓|auf|ab|hoch|runter)|pos1|home|end|entf|del|tab|[a-z0-9])";
+/**
+ * A key at the end of a label: in parentheses, "(F8)", "(Ctrl+S)", "(Shift+F3)", "(Enter)", "(Strg+Bild↑)"; or
+ * without them, a combination with a modifier after a space, as ME2xN's item area buttons give it ("Expand Items
+ * Ctrl+F3", gate 2026-12-07 P3: "F3" was read as a word beside the safe one). Only keys, never other words.
+ */
+const SHORTCUT = new RegExp(`(?:\\(\\s*(?:${MODIFIER})*${KEY}\\s*\\)|(?<=\\s)(?:${MODIFIER})+${KEY})\\s*$`, "iu");
 
 /** A label without the key it names at its end: "Display   (F7)" -> "Display". Any other parentheses stay. */
 export const withoutShortcut = (text: string | undefined) => clean(text).replace(SHORTCUT, "").trim();
 
-const PREVIEW_WORDS = wordsOf("preview", "print preview");
+/** The modifiers SHORTCUT knows, in SAP's English: "Strg" is Ctrl, "Umsch", "Maj" and "Mayús" are Shift. */
+const MODIFIER_NAME: Record<string, string> = { ctrl: "ctrl", strg: "ctrl", control: "ctrl", shift: "shift", umsch: "shift", umschalt: "shift", maj: "shift", mayús: "shift", mayus: "shift", alt: "alt" };
+const KEY_NAME: Record<string, string> = { eingabe: "enter", entrée: "enter", intro: "enter", esc: "escape", pos1: "home", entf: "del" };
+
 /**
- * A preview with the words that say what it previews: up to two words before
- * it ("Print preview", "Header output preview"), a German compound
- * ("Ausgabevorschau"), "de impresión" after it ("Vista previa de impresión").
+ * The key a label names at its end, the one withoutShortcut takes off, in SAP's English: "Anzeigen Strg+S" ->
+ * "Ctrl+S", "Display   (Umsch+F3)" -> "Shift+F3", "Back (F3)" -> "F3". One parser for both, so a key taken off
+ * a label is always read as its key (a Save key is Save in every language).
  */
-const PREVIEW_RE = new RegExp(
-  `(?<![\\p{L}\\p{N}])((?:\\p{L}+[\\s-]+){0,2})(\\p{L}*?)(?:${PREVIEW_WORDS.join("|") || "(?!)"})((?:\\s+(?:of|for|de|del|du|des|d')\\s*(?:la\\s+|l')?\\p{L}+)?)(?![\\p{L}\\p{N}])`,
-  "giu",
-);
-/** What a preview may show without issuing it: print and output words ("Print preview", "Druckvorschau"), not mail, fax or execute. */
-const PREVIEWED_RE = /^(?:print\p{L}*|output|\p{L}*(?:druck|ausgabe)\p{L}*|imprim\p{L}*|impression|sortie|édition|impresión|salida|emisión)$/iu;
-/**
- * The text without its previews: a print or output word that only says what
- * a preview shows ("Print preview", "Header output preview") goes with it;
- * any other stays ("Print without preview", "Preview and print", "Email
- * Preview", "Execute Print Preview").
- */
-const outsidePreview = (text: string): string =>
-  text.replace(PREVIEW_RE, (_m: string, before: string, prefix: string, after: string) => {
-    const words = before.split(/[\s-]+/).filter(Boolean);
-    while (words.length && actWord(words[words.length - 1]) && PREVIEWED_RE.test(words[words.length - 1] ?? "")) words.pop();
-    const own = prefix && actWord(prefix) && !PREVIEWED_RE.test(prefix) ? prefix : "";
-    return ` ${words.join(" ")} ${own} ${actWord(after) ? "" : after} `;
-  });
+export function labelKey(text: string | undefined): string | undefined {
+  const m = SHORTCUT.exec(clean(text));
+  if (!m) return undefined;
+  const parts = m[0].replace(/[()\s]/g, "").toLowerCase().split("+");
+  const key = parts.pop() ?? "";
+  const mods = [...new Set(parts.map((p) => MODIFIER_NAME[p] ?? p))].sort((a, b) => ["ctrl", "shift", "alt"].indexOf(a) - ["ctrl", "shift", "alt"].indexOf(b));
+  const k = KEY_NAME[key] ?? key;
+  const name = /^bild/.test(k) ? (/[↑]|auf|hoch/.test(k) ? "pageup" : "pagedown") : k;
+  return [...mods.map((x) => x[0]!.toUpperCase() + x.slice(1)), name.length === 1 || /^f\d/.test(name) ? name.toUpperCase() : name[0]!.toUpperCase() + name.slice(1)].join("+");
+}
+
+/** Does the key at the end of a label save ("... Ctrl+S", "... (Strg+S)")? Its words then cannot make it safe. */
+export const labelSaves = (text: string | undefined): boolean => labelKey(text) === "Ctrl+S";
 
 /**
  * "Display Job Log", "Show Print Requests", "Jobprotokoll anzeigen": a label
@@ -64,9 +68,6 @@ const outsidePreview = (text: string): string =>
  * act words name what is shown, not what is done. "Display Output" and
  * "Display Background Jobs" keep theirs: the act word is the object itself.
  */
-const SHOW_FIRST_RE = /^(?:display|show|view|afficher|visualiser|visualizar|mostrar|ver)\s+\p{L}/iu;
-const SHOW_LAST_RE = /\s(?:anzeigen|ansehen)$/iu;
-const JOINED_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann|with|mit|avec|con)(?![\p{L}\p{N}])|[&+/,;]/iu;
 const SHOWN_NOUN = "logs?|details?|overview|requests?|status|list|history|messages?|flow|documents?|dates?|protocol|journal|historial|protokoll|detalles?";
 const SHOWN_PAIR_RE = new RegExp(`(?<![\\p{L}\\p{N}])(\\p{L}+)\\s+(?:${SHOWN_NOUN})(?![\\p{L}\\p{N}])`, "giu");
 const SHOWN_COMPOUND_RE = /(?<![\p{L}\p{N}])\p{L}+(?:protokoll|übersicht|liste|historie|status|details?)(?![\p{L}\p{N}])/giu;
@@ -74,6 +75,136 @@ const withoutShownRecords = (text: string): string => {
   if (!(SHOW_FIRST_RE.test(text) || SHOW_LAST_RE.test(text)) || JOINED_RE.test(text)) return text;
   return text.replace(SHOWN_PAIR_RE, (m: string, word: string) => (actWord(word) ? m.slice(word.length) : m)).replace(SHOWN_COMPOUND_RE, " record ");
 };
+
+/**
+ * F8 and F2 are counted safe (core/words.ts SAFE_VKEYS): on a selection screen F8 is Execute, and a report reads;
+ * F2 is Choose, which opens what the cursor is on. But both are the program's own keys: a program may bind any
+ * function to them ("Settle (F8)", "Process (F8)" in SM35, "Process (F2)"). So the key decides for the button or
+ * key bound to it only where the words say no more than the key's own name (ownKeyDecides):
+ * - F8: Execute and what it runs: "Execute", "Execute Report", "Execute Transaction" (SUIM), "Test/Execute" (SE37),
+ *   "Online" (SE16N), "List" (SM12), "Test" (SE51); Change or Edit alone, or with an object known to switch to
+ *   change mode (CHANGE_MODES): "Change (F8)" (XD03's initial popup), "Change Element" (MD04), "Edit cost element"
+ *   (FS00); Save is a step of its own. Any other object decides by itself ("Change Price", "Change Password": a write).
+ * - F2: F8's names, or Choose, Select, Details, Navigate, Analysis or Item and the objects they name (NAMED), no
+ *   other word: "Choose", "Selection Options", "Item Detail", "Select Individual Object", "Analyze session".
+ *   "Settle Item (F2)" is not: "settle" is on neither list.
+ * - No words at all: F2 opens what the cursor is on (a list's line, a table's row), and stays safe. F8 with no
+ *   words (no button, an icon alone) is trusted only on a selection screen (SELECTION_SCREEN_ID): anywhere else
+ *   it may be any function, and the screens of SAP's own dialogs bind one there without a button (DIAG reads
+ *   "Execute Search" on VA03's initial screen, "Mass Processing" in SE14, "Create" in SM59).
+ * On SAP GUI and DIAG, Execute is also known in it, nl, ja and other languages SAP ships (EXECUTES_ELSEWHERE);
+ * in a language none of these name, F8 with words decides by them, and words not known to be safe are a write.
+ * Any other words decide by themselves (a safe word, or else a write), on every surface. A commit word is judged
+ * before the key everywhere ("Change Status", "Release"). The system toolbar's keys (Enter, Back, Exit, Cancel,
+ * paging, find) are SAP's own and still decide by the key.
+ */
+const EXECUTES = new Set("execute|ausführen|exécuter|ejecutar|test|testen|tester|probar|online|list|liste|lista".split("|"));
+/**
+ * Execute in logon languages the word tables do not cover. SAP GUI and DIAG ran F8 there before the rule
+ * above, so they still do (ownKeyDecides); Web GUI, which judges such a language by Back, Exit and Cancel only, does not.
+ */
+const EXECUTES_ELSEWHERE = new Set("esegui|eseguire|uitvoeren|wykonaj|spustit|provést|végrehajtás|suorita|utför|udfør|utfør|yürüt|выполнить|执行|執行|実行|실행".split("|"));
+const PROGRAM_WORDS = new Set(["program", "programm", "programme", "programa", "report", "bericht", "rapport", "informe", "environment", "transaction", "transaktion", "transacción"]);
+const CHANGES = new Set(["change", "edit", "ändern", "bearbeiten", "modifier", "modificar", "editar"]);
+/** What Change or Edit on F8 may name and still only switch to change mode: MD04's element, FS00's cost element. */
+const CHANGE_MODES = new Set(["", "element", "cost element", "kostenart"]);
+const PICKS = new Set(
+  "choose select selection pick detail details navigate analysis analyze analyse item auswählen auswahl wählen navigieren analysieren choisir sélectionner sélection détail détails naviguer analyser seleccionar selección elegir detalle detalles navegar analizar análisis".split(" "),
+);
+/** What Change, Edit and F2's names may name besides themselves: objects and the words between, never a verb. */
+const NAMED = new Set(
+  "options individual object session element of condition document item line entry list cost selected messages the a optionen objekt einzelobjekt element position positionen zeile eintrag beleg der die das des von options objet élément poste ligne entrée de du des la le les opciones objeto elemento posición línea entrada documento del el los las".split(" "),
+);
+
+/** A label's words, bare: "Execute   (F8)" -> "execute", "Close  (Period close)" -> "close period close". */
+const bareWords = (text: string | undefined): string =>
+  withoutShortcut(plainText(text))
+    .replace(/[()]/g, " ")
+    .replace(/\.\.\.|…/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+/** Bare words (lower case, one space) that are F8's own name: "execute", "execute report", "test/execute", "change element". */
+export function namesF8(words: string, elsewhere = false): boolean {
+  const w = words.split(/[\s/]+/).filter(Boolean);
+  const executes = (x: string) => EXECUTES.has(x) || (elsewhere && EXECUTES_ELSEWHERE.has(x));
+  if (w.some(executes) && w.every((x) => executes(x) || PROGRAM_WORDS.has(x))) return true;
+  // Change or Edit alone, or with an object known to switch to change mode ("Change Element", "Element ändern").
+  if (CHANGES.has(w[0] ?? "")) return CHANGE_MODES.has(w.slice(1).join(" "));
+  if (CHANGES.has(w[w.length - 1] ?? "")) return CHANGE_MODES.has(w.slice(0, -1).join(" "));
+  return false;
+}
+
+/**
+ * The names SAP gives Enter's function that are not safe words themselves: "Copy (Enter)" (a hit list, S/4's
+ * Change Layout), "Adopt (Enter)" (ALV's Change Layout on ECC: the English of "Übernehmen", as "Copy" is on other
+ * releases). Bare words, as namesF8 takes them. They are only Enter where the popup is a list's view dialog or a
+ * value help's hit list (each surface's enterNamesHold): in SE38's "Copy Program" popup Enter copies the program.
+ */
+const ENTER_NAMES = new Set(["copy", "adopt", "übernehmen", "copier", "reprendre", "copiar", "aceptar"]);
+export const namesEnter = (words: string): boolean => ENTER_NAMES.has(words);
+/** Every text given is empty or Enter's own name (namesEnter): "Copy   (Enter)". */
+export const onlyEnterNames = (...texts: (string | undefined)[]): boolean => {
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.length > 0 && words.every(namesEnter);
+};
+
+/**
+ * The function that switches a screen between display and change mode, and nothing else: "Switch Between Display
+ * and Change (F6)" (BP), "Display <-> Change" (VA02, ME23N), "Anzeigen <-> Ändern", "Afficher <-> Modifier". The rule
+ * for a change-mode switch is F8's (namesF8: "Change (F8)", "Change Element"): it saves nothing, Save is a step of its
+ * own. To change mode SAP locks the object, as "Change (F8)" does; to display mode it releases the lock, and with
+ * unsaved input it first asks whether to save, a popup the guard judges on its own (commitQuestion).
+ * Every word must be a display word, a change word or the words that join them, with one of each.
+ */
+const MODE_DISPLAY = new Set("display anzeigen afficher visualiser visualizar mostrar".split(" "));
+const MODE_GLUE = new Set(
+  "switch toggle between and or mode to <-> <=> -> <- ↔ - wechseln umschalten zwischen und oder modus basculer entre et ou mode cambiar alternar y o modo".split(" "),
+);
+/** Bare words (namesF8's) that are the display/change switch's own name. */
+const switchName = (words: string): boolean => {
+  const w = words.split(/[\s/]+/).filter(Boolean);
+  return w.some((x) => MODE_DISPLAY.has(x)) && w.some((x) => CHANGES.has(x)) && w.every((x) => MODE_DISPLAY.has(x) || CHANGES.has(x) || MODE_GLUE.has(x)) && !actsIn(words);
+};
+/** Every text given is empty or the display/change switch's own name, and one is: "", "Switch Between Display and Change   (F6)". */
+export const switchesMode = (...texts: (string | undefined)[]): boolean => {
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.length > 0 && words.every(switchName);
+};
+
+/** "Execute", "Ausführen", "Exécuter", "Ejecutar", "Start", "Run": what F8 does on a selection screen (it runs the report). */
+const EXECUTE_RE = /(?<![\p{L}\p{N}])(?:execute|exec\.?|run|start|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/giu;
+/**
+ * The word that acts in the texts of a safe key's button or key, Execute aside (F8 runs the selection): "Print" in
+ * "Print (Enter)", "Copy" in "Copy (F2)". The scripting and DIAG surfaces hold such a key back.
+ */
+export const keyActs = (...texts: (string | undefined)[]): string | undefined => actsIn(texts.map(withoutShortcut).join(" ").replace(EXECUTE_RE, " "));
+
+/** Bare words that are F2's own name: F8's, or "choose", "selection options", "item detail", "analyze session". */
+export function namesF2(words: string, elsewhere = false): boolean {
+  if (namesF8(words, elsewhere)) return true;
+  const w = words.split(/[\s/]+/).filter(Boolean);
+  return w.some((x) => PICKS.has(x)) && w.every((x) => PICKS.has(x) || NAMED.has(x)) && !actsIn(words);
+}
+
+/**
+ * The id or name of a generated selection screen's element: the label of a parameter or a select-option,
+ * "%_S_KUNNR_%_APP_%-TEXT" (SAP GUI and Web GUI ids end with it, DIAG names are it).
+ */
+export const SELECTION_SCREEN_ID = /_%_APP_%-/;
+
+/**
+ * Does the key (2 or 8) decide for the control bound to it, or for itself where no control is? Only where each
+ * of its texts is empty or the key's own name (namesF8, namesF2, Execute known in more languages: SAP GUI and
+ * DIAG); with no words at all, F8 only on a selection screen (`selectionScreen`). Any other key: yes.
+ */
+export function ownKeyDecides(vkey: number, selectionScreen: boolean, ...texts: (string | undefined)[]): boolean {
+  if (vkey !== 2 && vkey !== 8) return true;
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (!words.length) return vkey === 2 || selectionScreen;
+  return words.every((w) => (vkey === 8 ? namesF8(w, true) : namesF2(w, true)));
+}
 
 /** Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. */
 export const actsIn = (text: string | undefined): string | undefined => actWord(withoutShownRecords(outsidePreview(clean(text))));
@@ -123,6 +254,7 @@ function closesView(text: string): boolean {
 export function safeText(language: string | undefined | null, text: string | undefined): true | string | undefined {
   const t = withoutShortcut(text);
   if (!t) return undefined;
+  if (labelSaves(text) && safeMeaning(language, t)) return `its key ${labelKey(text)} is Save`;
   // SAP's "&" may mark a mnemonic ("Ca&ncel") or join two functions ("Details&Assign"): every reading is
   // judged, and a reason from any of them wins.
   const judged = (t.includes("&") ? [plainText(t), t.replace(/&/g, " ")] : [t]).map((r) => safeReading(language, clean(r)));
@@ -130,18 +262,23 @@ export function safeText(language: string | undefined | null, text: string | und
 }
 
 function safeReading(language: string | undefined | null, t: string): true | string | undefined {
-  if (!t || !safeMeaning(language, t)) return undefined;
+  const means = t ? safeMeaning(language, t) : undefined;
+  if (!means) return undefined;
   const act = actsIn(t);
   if (act) return `"${act}" names a function that acts beyond the screen`;
   EXIT_RE.lastIndex = 0;
   const exit = EXIT_RE.exec(t)?.[0];
   if (exit && !closesView(t)) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
   // "Refresh and Settle", "Details and Assign": every part joined to the safe one must be safe or a part of the screen.
-  const other = t
-    .split(PARTS_RE)
-    .map((x) => x.trim())
-    .find((x) => /\p{L}/u.test(x) && !safeWord(language, x) && !closesView(x));
-  if (other !== undefined && other !== t) return `"${other}" beside the safe word is not known to be safe`;
+  // A "/" or "+" in a term joins nothing ("Other G/L account", "On/Off", "(Ctrl+F10)": withoutTerms). "No" is safe
+  // only as the whole label, its tail only declines ("No, do not save"): nothing is joined to it.
+  if (means === "no") return true;
+  const joined = withoutTerms(t);
+  // A key taken out may have been the only safe word ("Settle Ctrl+Enter Order"): the label's own words must hold one.
+  if (!safeMeaning(language, joined)) return "only a key in it is a safe word";
+  const parts = joined.split(PARTS_RE);
+  const other = parts.length < 2 ? undefined : parts.map((x) => x.trim()).find((x) => /\p{L}/u.test(x) && !safeWord(language, x) && !closesView(x));
+  if (other !== undefined) return `"${other}" beside the safe word is not known to be safe`;
   return true;
 }
 

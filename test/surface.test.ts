@@ -8,20 +8,23 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
 import { type Action, ActionError, type Assessment } from "../src/core/types.js";
 import { goOnText } from "../src/record/tools.js";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { codeFromEnv, createServer, type ServerOptions, withNextStep } from "../src/server.js";
+import { greyedOut } from "../src/sapgui-diag/index.js";
 import { confirmRemovedLogNote } from "../src/stdio.js";
 import { FakeSurface } from "./fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
 
+/** The record tools are listed here, so that the checks on every tool cover them (the default is in server.test.ts). */
 async function setup(env: Record<string, string> = {}, more: Partial<ServerOptions> = {}) {
   const surface = new FakeSurface("webgui");
-  const { server } = createServer({ policy: policyFromEnv(env), surfaces: [surface], ...more });
+  const { server } = createServer({ policy: policyFromEnv(env), surfaces: [surface], recordTools: true, ...more });
   const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -108,6 +111,12 @@ describe("descriptions as instructions", () => {
     const head = (client.getInstructions() ?? "").slice(0, 512);
     for (const w of ["SAP GUI", "Web GUI", "Fiori", "VA01", "ALV", "popup", "sap_look", "okcode /n<transaction>", "never logs on"]) expect([w, head.includes(w)]).toEqual([w, true]);
   });
+  test("the instructions start with /n only where it drops no unsaved input of a session the agent did not open", async () => {
+    const { client } = await setup();
+    const head = (client.getInstructions() ?? "").slice(0, 512);
+    expect(head).toContain("okcode /n<transaction> on a session you opened or one that shows no unsaved input");
+    expect(head).toContain("otherwise, or with no transaction, start with sap_look");
+  });
   test("sap_act exposes action and batch guidance on their input fields", async () => {
     const { client } = await setup();
     const act = (await client.listTools()).tools.find(t => t.name === "sap_act")!;
@@ -130,7 +139,7 @@ describe("descriptions as instructions", () => {
 
 describe("the code: line", () => {
   const recording = async (code?: boolean) => {
-    const dir = mkdtempSync(join(tmpdir(), "sap-surface-"));
+    const dir = tmp.sync("sap-surface-");
     const s = await setup({}, { record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), ...(code === undefined ? {} : { code }) });
     s.surface.add({ id: "chrome:1", system: "ABA", transaction: "VA03" }, { assess, view: "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102\nctxtVBAK-VBELN  field  Order = \"\"  (edit)" });
     return s;
@@ -265,6 +274,13 @@ describe("error answers say what to do next", () => {
       expect(r.text).toContain("W: Check the date");
     }
     expect(withNextStep("No control ctxtX.")).toBe("No control ctxtX.");
+    // Web Dynpro: no status bar, no wnd[1]; a message that already says what to do next gets nothing more.
+    expect(withNextStep("field _cfg_element_2 is read-only: it cannot be typed into.", "webdynpro")).toBe("field _cfg_element_2 is read-only: it cannot be typed into.\nNext: read MESSAGES and any popup WINDOW in the screen below and answer the popup first. Otherwise the app does not offer it in this state.");
+    const greyed = 'button next_step_cp "Next" is greyed out: SAP does not offer it on this screen now, so nothing was sent. Look at the screen for what is offered, or what has to be filled in first.';
+    expect(withNextStep(greyed, "webdynpro")).toBe(greyed);
+    // SAP GUI's greyed-out answer still gets the hint: a pending warning or popup keeps the control closed.
+    const diag = greyedOut('btn[11] "Save"');
+    expect(withNextStep(diag)).toStartWith(`${diag}\nNext: read the status bar and any popup`);
   });
   test("a failed replay says how to go on (from, repair); the schema no longer does", async () => {
     const text = goOnText(4);
@@ -278,7 +294,7 @@ describe("error answers say what to do next", () => {
 describe("structuredContent: SAP_STRUCTURED=on only", () => {
   const VIEW = 'TRANSACTION VA02  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM ABA (800)\nWINDOW wnd[0]  "Change Standard Order 4711"\nctxtVBAK-VBELN  field  Order = "4711"  (edit)\nsbar  status  S: Ready';
   const make = async (on: boolean, env: Record<string, string> = {}) => {
-    const dir = mkdtempSync(join(tmpdir(), "sap-structured-"));
+    const dir = tmp.sync("sap-structured-");
     const s = await setup(env, { structured: on, record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
     s.surface.add({ id: "chrome:1", system: "ABA", client: "800", user: "DEMO", transaction: "VA02", title: "Change Standard Order 4711" }, { assess, view: VIEW });
     return s;

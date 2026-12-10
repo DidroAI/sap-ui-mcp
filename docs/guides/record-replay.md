@@ -20,6 +20,11 @@ agent run ──record──▶ <name>.saptest.json ──replay──▶ pass /
                                            Playwright spec · Gherkin feature
 ```
 
+The agent's tools for this, `sap_record`, `sap_replay` and `sap_history`,
+are listed only with `SAP_RECORD_TOOLS=on` in the server's settings
+([Configuration](../reference/configuration.md#recording-and-files)). The
+CLI's `record` and `replay` work without it.
+
 To record what a person does by hand in Web GUI instead of an agent:
 [Record a person](record-a-person.md).
 
@@ -153,7 +158,8 @@ Every flag: [CLI commands](../reference/cli.md#replay). Every parameter:
 
 The first failing step stops the run; the steps after it are reported as
 skipped. The result names the step, the phase it failed in, the reason,
-and shows the screen there in the compact view:
+and shows the screen there in the compact view (without the logon user
+of its header, as the screens a trace keeps):
 
 | Phase | Means | Look at |
 | --- | --- | --- |
@@ -458,7 +464,7 @@ arguments (`cscript //nologo test.vbs /order:4711`), `Landed` after each step
 each check, `Capture` for each capture, exit code 1 at the first failure.
 
 A Web GUI recording exports to VBS as well, because Web GUI carries the same
-scripting ids. A Fiori recording does not.
+scripting ids. A Fiori or Web Dynpro recording does not.
 
 ### Playwright
 
@@ -571,6 +577,20 @@ the replay waits for a whole one, or fails the step with "screen damaged in
 transit". Record and replay through the network reader were run against
 SAP GUI for Windows 8.00 on ECC 6.0, read-only
 ([Network reader](network-reader.md#limits)).
+
+## On Web Dynpro
+
+A step on a Web Dynpro screen records the handle the agent wrote in its
+action and the whole stable id of the control it acted on in its target.
+A replay opens the recorded application fresh at its first screen, unless
+the recording starts with an `open`; if it cannot open it, the run stops.
+Each step acts on the recorded control when the screen has it, else on
+what the handle names now, and says so in a warning. Every step goes
+through the guard. A failure leaves the app as it is: a Web Dynpro tab has
+no `/n`. The `sap-ts` export starts with `sap.open(app)`; the Playwright and
+VBS exports refuse a Web Dynpro recording. Record and replay through the
+SDK were run read-only on SAP S/4HANA (SAP TM's display app). See
+[Web Dynpro](web-dynpro.md#recording-replay-and-the-sdk).
 
 ## How it works
 

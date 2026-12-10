@@ -30,6 +30,7 @@ import { isLogonScreen } from "../core/words.js";
 import { fioriSurface } from "../fiori/index.js";
 import { sapguiSurface } from "../sapgui/index.js";
 import { webguiSurface } from "../webgui/index.js";
+import { webdynproSurface } from "../webdynpro/index.js";
 import { type Style, style } from "./style.js";
 
 type Env = Record<string, string | undefined>;
@@ -101,12 +102,12 @@ export const browserChosen = (env: Env, extension = false): boolean => extension
 export function routesOf(surfaces: Surface[], env: Env, extension = false): RouteId[] {
   const out: RouteId[] = [];
   if (surfaces.some((s) => s.name === "sapgui" && !s.method)) out.push("scripting");
-  if (surfaces.some((s) => s.name === "webgui" || s.name === "fiori")) out.push(browserRoute(env, extension));
+  if (surfaces.some((s) => s.name === "webgui" || s.name === "webdynpro" || s.name === "fiori")) out.push(browserRoute(env, extension));
   return browserChosen(env, extension) ? out.reverse() : out;
 }
 
 /** The surfaces a route reads through. */
-export const surfacesOf = (route: RouteId, surfaces: Surface[]): Surface[] => surfaces.filter((s) => (route === "scripting" ? s.name === "sapgui" && !s.method : s.name === "webgui" || s.name === "fiori"));
+export const surfacesOf = (route: RouteId, surfaces: Surface[]): Surface[] => surfaces.filter((s) => (route === "scripting" ? s.name === "sapgui" && !s.method : s.name === "webgui" || s.name === "webdynpro" || s.name === "fiori"));
 
 /** A sentence that ends with a period and starts with a capital. */
 function sentence(text: string): string {
@@ -230,6 +231,14 @@ export function readOf(view: string, info: Pick<SessionInfo, "title">): ScreenRe
     const title = (lines.map((l) => /^PAGE (.*)/.exec(l)?.[1]).find(Boolean) ?? info.title ?? "").replace(/\s*\(#[^)]*\)$/, "");
     if (transaction && title) return { kind: "read", transaction, title };
     return { kind: "unread", why: transaction ? "the page has no title" : "the launchpad shows no app" };
+  }
+  const wda = /^WEBDYNPRO (\S+)/.exec(head);
+  if (wda) {
+    if (/SAP logon page/.test(note ?? "")) return { kind: "logon" };
+    const app = wda[1] === "?" ? "" : (wda[1] ?? "");
+    const title = lines.map((l) => /^WINDOW main\s+"(.*)"/.exec(l)?.[1]).find((t) => t !== undefined) ?? info.title ?? "";
+    if (app && title) return { kind: "read", transaction: app, title };
+    return { kind: "unread", why: app ? "the page has no title" : "the page does not name its Web Dynpro app" };
   }
   return { kind: "unread", why: "the view does not name a transaction" };
 }
@@ -390,6 +399,7 @@ export async function setupRoutes(env: Env, extension: boolean, platform: NodeJS
   const surfaces: Surface[] = [];
   if (platform === "win32" && want("sapgui") && (env.SAP_GUI_METHOD ?? "").trim().toLowerCase() !== "diag") surfaces.push(sapguiSurface(e));
   if (want("webgui")) surfaces.push(webguiSurface(e));
+  if (want("webdynpro")) surfaces.push(webdynproSurface(e));
   if (want("fiori")) surfaces.push(fioriSurface(e));
   try {
     return await Promise.all(routesOf(surfaces, e, extension).map((r) => probeRoute(r, surfaces, { env: e, quick: true })));

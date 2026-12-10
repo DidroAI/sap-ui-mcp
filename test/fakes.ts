@@ -16,6 +16,10 @@ export interface FakeSession {
   broken?: string;
   /** The compact view `look` answers with; default: one line naming the transaction. */
   view?: string;
+  /** The full view `look` answers with; default: "FULL " and the transaction or view. */
+  fullView?: string;
+  /** The compact view a look with `page` (a search: the whole page, also scrolled away) answers with; default: `view`. */
+  pageView?: string;
   /** What `look` with an id answers; default: "ONE <id>" and the rows asked for. */
   lookId?: (o: LookOptions) => string;
   /** What `act` throws, to play an action that cannot run. */
@@ -70,10 +74,11 @@ export class FakeSurface implements Surface {
       valid: async () => s.valid !== false && this.sessions.includes(s),
       look: async (options) => {
         // The plain compact look is what every test before the look options counted: it stays without options.
-        log.push(options.compact && !options.id ? { op: "look" } : { op: "look", options });
+        log.push(options.compact && !options.id && !options.page ? { op: "look" } : { op: "look", options });
         if (options.id && s.lookId) return s.lookId(options);
         if (options.id) return `ONE ${options.id}${options.rows ? ` rows ${options.rows.from}-${options.rows.to}` : ""}`;
-        if (!options.compact) return `FULL ${s.view ?? s.info.transaction ?? ""}`;
+        if (!options.compact) return s.fullView ?? `FULL ${s.view ?? s.info.transaction ?? ""}`;
+        if (options.page && s.pageView !== undefined) return s.pageView;
         return s.view ?? `SCREEN ${s.info.transaction ?? ""}`;
       },
       assess: async (a) => {

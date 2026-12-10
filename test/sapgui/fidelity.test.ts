@@ -113,11 +113,12 @@ describe("tabs", () => {
         `${S}/tabpB  tab  Address (selected)`,
         `${S}/tabpC  tab  Overview`,
         `${S}/tabpD  tab  Roles`,
-        `${S}/tabpB/ssubBODY/ctxtZADR-CITY  field  City = "Springfield"  (edit)`,
+        `${S}/tabpB/ssubBODY/ctxtZADR-CITY  field  City = "Springfield"  (edit)  (f4)`,
         "wnd[0]/usr/btnAFTER  button  Check",
       ].join("\n"),
     );
-    expect(compact(fullView(forAgent(screen())))).toContain("tabpB  tab  Address (selected)\ntabpC  tab  Overview\ntabpD  tab  Roles\nctxtZADR-CITY");
+    // The compact view: the strip on one line, the open tab marked, its body after it.
+    expect(compact(fullView(forAgent(screen())))).toContain("tabsSTRIP  tabs  Header {tabpA}, Address {tabpB} (selected), Overview {tabpC}, Roles {tabpD}\nctxtZADR-CITY");
   });
 
   test("the open tab the host names wins; a name that is no tab of the strip is not used", () => {
@@ -157,7 +158,7 @@ describe("required", () => {
 
   test("a field or dropdown the user must fill says so, as the Web GUI view does", () => {
     const full = fullView(screen());
-    expect(line(full, "wnd[0]/usr/ctxtZHDR-TYPE")).toBe('wnd[0]/usr/ctxtZHDR-TYPE  field  Type = ""  (edit)  required');
+    expect(line(full, "wnd[0]/usr/ctxtZHDR-TYPE")).toBe('wnd[0]/usr/ctxtZHDR-TYPE  field  Type = ""  (edit)  required  (f4)');
     expect(line(full, "wnd[0]/usr/txtZHDR-NOTE")).toBe('wnd[0]/usr/txtZHDR-NOTE  field  Note = ""  (edit)');
     expect(line(full, "wnd[0]/usr/cmbZHDR-AREA")).toBe('wnd[0]/usr/cmbZHDR-AREA  dropdown  Area = ""   (edit)  required  1 options: N:North');
     const view = compact(fullView(forAgent(screen())));
@@ -421,5 +422,42 @@ describe("list trees", () => {
     const view = fullView(s);
     expect(view).toContain("  User Name | TESTER  {node 1}");
     expect(view).toContain("  Client | 100  {node 2}");
+  });
+});
+
+describe("value help", () => {
+  const screen = (): Screen =>
+    one([
+      c("wnd[0]/usr/ctxtZHDR-PLANT", "GuiCTextField", { text: "", label: "Plant", changeable: true }),
+      c("wnd[0]/usr/ctxtZHDR-ORG", "GuiCTextField", { text: "N1", label: "Org", changeable: false }),
+      c("wnd[0]/usr/txtZHDR-NOTE", "GuiTextField", { text: "", label: "Note", changeable: true }),
+      c("wnd[0]/usr/pwdZHDR-PIN", "GuiPasswordField", { text: "", label: "PIN", changeable: true }),
+      c("wnd[0]/usr/tblZPROGTC", "GuiTableControl", { rowCount: 1, visibleRowCount: 1, columns: ["Material"] }),
+      c("wnd[0]/usr/tblZPROGTC/ctxtZITM-MATNR[0,0]", "GuiCTextField", { text: "M1", changeable: true }),
+    ]);
+
+  test('a field with a value help (GuiCTextField) says "(f4)", read-only too; a table cell does not', () => {
+    const full = fullView(screen());
+    expect(line(full, "wnd[0]/usr/ctxtZHDR-PLANT")).toBe('wnd[0]/usr/ctxtZHDR-PLANT  field  Plant = ""  (edit)  (f4)');
+    expect(line(full, "wnd[0]/usr/ctxtZHDR-ORG")).toBe('wnd[0]/usr/ctxtZHDR-ORG  field  Org = "N1"  (read-only)  (f4)');
+    expect(line(full, "wnd[0]/usr/txtZHDR-NOTE")).toBe('wnd[0]/usr/txtZHDR-NOTE  field  Note = ""  (edit)');
+    expect(line(full, "wnd[0]/usr/pwdZHDR-PIN")).not.toContain("(f4)");
+    expect(line(full, "wnd[0]/usr/tblZPROGTC/ctxtZITM-MATNR[0,0]")).not.toContain("(f4)");
+    const view = compact(fullView(forAgent(screen())));
+    expect(view).toContain('ctxtZHDR-PLANT  field  Plant = ""  (edit)  (f4)');
+    expect(view).toContain('ctxtZHDR-ORG  field  Org = "N1"  (read-only)  (f4)');
+  });
+
+  test("the guard rates f4, set and Save as before", () => {
+    const actions: Action[] = [
+      { do: "f4", id: "wnd[0]/usr/ctxtZHDR-PLANT" },
+      { do: "set", id: "wnd[0]/usr/ctxtZHDR-PLANT", value: "1000" },
+      { do: "key", key: 11 },
+    ];
+    expect(verdicts(screen(), actions)).toEqual([
+      ["f4", "wnd[0]/usr/ctxtZHDR-PLANT", "read", true],
+      ["set", "wnd[0]/usr/ctxtZHDR-PLANT", "navigate", true],
+      ["key", 11, "commit", false],
+    ]);
   });
 });

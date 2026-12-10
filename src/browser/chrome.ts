@@ -423,7 +423,16 @@ async function connected(env: Env, options: OpenOptions = {}): Promise<Connectio
     key: pending,
     promise: open(env, key, options).then(
       (c) => {
+        const before = connection;
+        // A quiet and a normal call for the same browser race: the first live connection stays (its caller uses its pages); this one is let go.
+        if (before && before.key === c.key && before.browser !== c.browser && before.browser.isConnected()) {
+          if (c.sapWindow?.launched && before.sapWindow) before.sapWindow.launched = true;
+          void c.browser.close().catch(() => {});
+          return before;
+        }
+        // One browser at a time: one for another environment is let go, so its socket does not keep the process alive.
         connection = c;
+        if (before && before.browser !== c.browser && before.browser.isConnected()) void before.browser.close().catch(() => {});
         return c;
       },
     ),
@@ -671,7 +680,8 @@ export async function chromeDoctor(env: Record<string, string | undefined>): Pro
     });
   const origins = allowedOrigins(env);
   if (origins) out.push({ ok: true, check: "Origins", detail: `only tabs of ${origins.join(", ")} are looked at (SAP_ALLOW_ORIGINS)` });
-  const tabs = await chromeTabs(env).catch(() => []);
+  // Quiet: doctor opens no window in a SAP window's Chrome that runs without one.
+  const tabs = await chromeTabs(env, { quiet: true }).catch(() => []);
   out.push({ ok: true, check: "Chrome tabs", detail: tabs.length ? `${tabs.length} web page tab(s) open${origins ? " at these origins" : ""}` : "no web page open (chrome:// pages are not counted)" });
   return out;
 }
@@ -764,7 +774,14 @@ export interface OpenedWindow {
  * front when it runs. Only for SAP_BROWSER=launch without SAP_CHROME_CDP.
  */
 export async function openSapWindow(env: Record<string, string | undefined>): Promise<OpenedWindow> {
-  if (!usesSapWindow(env)) throw new Error(env.SAP_CHROME_CDP?.trim() ? "SAP_CHROME_CDP is set: the server uses that Chrome and opens no window of its own." : "SAP_BROWSER=attach: the server uses your everyday Chrome and opens no window of its own.");
+  if (!usesSapWindow(env))
+    throw new Error(
+      env.SAP_CHROME_CDP?.trim()
+        ? "SAP_CHROME_CDP is set: the server uses that Chrome and opens no window of its own."
+        : extensionMode(env)
+          ? "SAP_BROWSER=extension: the server uses your Chrome through the SAP UI MCP extension and opens no window of its own. Open SAP in that Chrome."
+          : "SAP_BROWSER=attach: the server uses your everyday Chrome and opens no window of its own.",
+    );
   const c = await chrome(env);
   if (!c.sapWindow) throw new Error("The SAP window could not be opened.");
   const opened = await ensureWindow(c, env);

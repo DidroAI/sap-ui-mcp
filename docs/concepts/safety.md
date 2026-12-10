@@ -90,13 +90,24 @@ both `Shell-startGUI` and the transaction). A Web GUI app open inside the
 launchpad is checked too, however it was reached (a tile, a link, a menu
 inside it): by the transaction its frame shows or, while the frame loads,
 the one its address starts. A list may name either one.
+`#Shell-startWDA?sap-ui2-wd-app-id=...` is checked the same way, by its
+leading Web Dynpro application name; while a list is set, an address that
+names no Web Dynpro application is refused.
+
+On Web Dynpro the "transaction" is the application (such as
+`/SCMTMS/FRE_ORDER`), in a tab of its own and inside the launchpad, where
+the launchpad's intent is checked as well. A Web Dynpro tab has no `/n`:
+from an application the lists refuse, the agent opens one they allow by
+its name (`{"do":"open","app":"/NS/APP"}`).
 
 ## The command field
 
 The command field (`okcd`) takes commands through `{"do":"okcode"}` only.
-`set`, `focus` or any other action on the field itself is refused, on every
-surface, so that a command cannot go round the guard: typing `/11` or
-`=SAVE` there and pressing Enter would pass none of the rules above.
+`set` with a command that opens a transaction or a session (`/nFB50`,
+`/oVA03`, `/*SE38`) is read as that okcode and judged as one. Any other
+`set`, `focus` or action on the field itself is refused, on every surface,
+so that a command cannot go round the guard: typing `/11` or `=SAVE` there
+and pressing Enter would pass none of the rules above.
 
 ## What counts as a write
 
@@ -104,7 +115,9 @@ Each surface classifies an action before it runs:
 
 - **read:** value help, expanding a tree node, scrolling a list, listing a
   dropdown's entries;
-- **navigate:** typing, Enter, tabs, Back, Execute (F8);
+- **navigate:** typing, Enter, tabs, Back, Execute (F8). A `select`,
+  `press` or `click` on a tab strip with a tab in `value` is judged as that
+  tab;
 - **commit:** anything that may save, and anything not known to be safe.
 
 Only commits are subject to `SAP_WRITE`.
@@ -186,7 +199,8 @@ has no Save, the transaction's own buttons and menu entries count as
 navigate (item conditions, schedule lines, a list of orders). SAP offers no
 way to save there. Still commits: anything named with a commit word, functions
 that act beyond the screen (print, issue output, start, execute...),
-"Close" with a word that is not a part of the screen ("Close Order"), the
+"Close" with a word that is not a part of the screen ("Close Order"), a
+submenu named for a write (Delete, Issue Output, Background, Generate), the
 System and Help menus, and the toolbar buttons of grids and trees.
 
 ### HTML viewers (Web GUI)
@@ -201,13 +215,33 @@ id. The refusal names the toolbar button to press instead.
 ### Execute (F8)
 
 Execute counts as navigate on purpose. It runs reports and lists (VA05,
-ME2N...), which read. In Web GUI, Execute on a selection screen is a commit
+ME2N...), which read. F8 counts as Execute only where its button says
+Execute, or Execute and the report it runs; with no words (no button, an
+icon alone) only on a selection screen. Other words decide by themselves
+("Settle (F8)" is a write). On DIAG, an F8 missing from the function keys
+read whole is not active and runs nothing. F2 (and a double-click,
+which SAP receives as F2) counts as Choose where it has no words or its
+words are Choose, Select, Details and what they name; other words decide
+("Process (F2)" is a write). In Web GUI, Execute on a selection screen is a commit
 when the screen shows that the report updates: a "Test Run" box that is not
 ticked (tick it, and the report runs without writing), an "Update Run"
 choice that is selected, or a title that names what the report does and not
 a list ("Deletion of Jobs", "Batch Input: Process All Sessions"). A report
 that updates without any of these signs still runs: put known update
 programs in `SAP_BLOCK_TCODES`.
+
+### Display and change mode (SAP GUI, Web GUI, DIAG)
+
+The button that switches a screen between display and change mode
+("Switch Between Display and Change" in BP, "Display <-> Change") counts as
+navigate when its words say nothing else. It saves nothing: to change mode
+SAP locks the object, as "Change (F8)" does, and Save is a step of its own;
+leaving change mode with unsaved input brings SAP's "save?" popup, whose Yes
+is a commit. Other buttons of a screen in change mode stay commits unless
+they are known to be safe. On SAP GUI scripting, with `SAP_WRITE=off`, the
+refusal of a view button on a screen in change mode (a "Change" title, Save
+on offer) says to switch to display mode first, where the transaction's
+buttons read, and to Cancel SAP's save popup rather than answer No.
 
 ### Fiori
 
@@ -217,8 +251,13 @@ its text, its press handlers and where it sits. An OData action behind a
 button is a commit. In a draft-enabled app, typing into a field saves the
 draft on the server at once: that is not counted as a commit; activating
 the draft (Save, Create) is. Opening an app is navigation; an intent that
-carries a function code for a transaction (`DYNP_OKCODE`) counts as a
-write. It fails closed there too:
+carries a function code for a transaction (`DYNP_OKCODE`), or that opens
+edit mode (`preferredMode=edit`, a draft's key), counts as a write. So
+does an intent the launchpad starts in edit or create mode by its target
+mapping's default parameters: the URL it resolves to is judged too, and an
+intent the launchpad does not resolve counts as a write. A link or tile to
+such an address counts as a write as well. An object opened by its key opens
+in display mode, and one with a draft is not opened. It fails closed there too:
 
 - `combo`, `set` and `check` on a control that is not a field are judged
   as pressing it;
@@ -240,6 +279,34 @@ write. It fails closed there too:
   `#Shell-logoff`, also written with `\`, `..` or tabs) logs off;
 - when a frame does not answer which control has the focus, Enter, Space,
   Delete and Backspace are writes.
+
+### Web Dynpro
+
+On Web Dynpro (SAP TM, MDG, SRM and other FPM apps) the same rule reads
+a control's stable id, its text, its design and the window it is in. It
+fails closed there too:
+
+- Edit and Change are writes: they lock the object for other users, and
+  some apps save a draft. So are SAP TM's planning and charges functions
+  (Carrier Selection, Optimizer, Schedule, Assign, Fixing, Calculate,
+  Subcontracting...), whatever safe word their text also holds;
+- the page footer's main toolbar (Save) and an app's activation functions
+  are writes, except their Cancel and Close; so is an emphasized, accept
+  or reject button, and Yes, OK or Continue on a popup that asks;
+- only FPM's own framework ids count as safe by id (Go, search, expand
+  and collapse all, help, settings, export, the wizard's Previous), matched
+  whole; an app's own toolbar ids (`fpm_ca_toolbar_element_id_2`) mean
+  nothing. The wizard's Next into its last step, where FPM saves, is a
+  write;
+- the initial screen's Continue, and Enter in its fields, are navigation
+  only when the title says the app displays;
+- No, Cancel and Close decline a popup; a value help only reads;
+- a hotkey counts as pressing its button (Ctrl+E is Edit); Enter in a form
+  field outside a search or a value help, Ctrl+S, and a key on a control
+  the server does not read are writes;
+- a menu entry is a write when the menu's own text writes or acts.
+
+The whole table is in [Web Dynpro](../guides/web-dynpro.md#what-the-guard-allows).
 
 ## A write goes only to the screen the agent saw
 

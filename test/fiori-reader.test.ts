@@ -57,7 +57,7 @@ describe("ui5Look", () => {
     expect(lines).toContain('Input #Name "Name": "Widget" (required)');
     expect(lines).toContain('CheckBox #Approved "Approved" [x] checked');
     expect(lines).toContain('Select #Status = "Alpha"');
-    expect(lines).toContain('Button #Locked "Unlock" (disabled)');
+    expect(lines).toContain('DISABLED #Locked "Unlock"');
     expect(lines).toContain('Button #Save "Save"');
     // the label has no line of its own, the layout-only page neither
     expect(lines.some((l) => l.includes("Name-label"))).toBe(false);
@@ -70,7 +70,10 @@ describe("ui5Look", () => {
     const b = new FakeControl({ type: "sap.m.Button", id: "app.demo::Other--table::Add", isA: ["sap.m.Button"], props: { text: "Add" } });
     installPage([a, b]);
     expect(ui5Look({ compact: true })).toContain('Button #List--table::Add "Add"');
-    expect(ui5Control({ handle: "Add", op: "facts" }).facts?.id).toBe("app.demo::List--table::Add");
+    // "Add" names both: none is guessed, each is named by its handle.
+    const r = ui5Control({ handle: "Add", op: "facts" });
+    expect([r.status, r.facts, r.several]).toEqual(["SEVERAL", undefined, ['Button #List--table::Add "Add"', 'Button #Other--table::Add "Add"']]);
+    expect(ui5Control({ handle: "List--table::Add", op: "facts" }).facts?.id).toBe("app.demo::List--table::Add");
   });
   test("a password is never written out", () => {
     for (const compact of [true, false]) {
@@ -202,7 +205,7 @@ describe("ui5Look: FILTERS, the values a list report's filter bar holds", () => 
     const sup = new FakeControl({ type: "sap.ui.comp.smartfilterbar.SFBMultiInput", id: "listReportFilter-filterItemControl_BASIC-Supplier", isA: ["sap.m.MultiInput", "sap.m.InputBase"], parent: bar, props: { value: "" }, methods: { getTokens: () => [], getValue: () => "" } });
     installPage([bar, po, sup], { title: "Manage Purchase Orders", hash: "#PurchaseOrder-manage&/" });
     const lines = ui5Look({ compact: true }).split("\n");
-    expect(lines[1]).toBe('FILTERS Purchase Order "=4500000509"  (set in the filter bar, maybe from before: they apply with Go)');
+    expect(lines[1]).toBe('FILTERS Purchase Order "=4500000509"  (set in the filter bar, maybe from before: they apply with Go; set "" clears one)');
   });
 });
 
@@ -282,7 +285,7 @@ describe("ui5Control facts: review round 3, verifier", () => {
 
 describe("ui5Look: a Web Dynpro app in the launchpad is said in one line", () => {
   afterAll(removePage);
-  test("the view says the frame is there and is not read", () => {
+  test("the view says the frame is there and is read below (the Web Dynpro reader's WEBDYNPRO FRAME)", () => {
     const box = new FakeControl({
       type: "sap.ushell.appIntegration.IframeApplicationContainer",
       id: "__container1",
@@ -291,7 +294,7 @@ describe("ui5Look: a Web Dynpro app in the launchpad is said in one line", () =>
     const web = new FakeControl({ type: "sap.ushell.appIntegration.IframeApplicationContainer", id: "__container2", props: { applicationType: "TR", currentAppUrl: "/sap/bc/gui/sap/its/webgui?~transaction=SU3" } });
     installPage([box, web]);
     const lines = ui5Look({ compact: true }).split("\n");
-    expect(lines).toContain("FRAME Web Dynpro app Z_WDA_DEMO: not read (this server reads UI5 and SAP GUI for HTML, not Web Dynpro); nothing in it can be acted on. sap_screenshot shows it.");
+    expect(lines).toContain("FRAME Web Dynpro app Z_WDA_DEMO: see WEBDYNPRO FRAME below");
     expect(lines.filter((l) => l.startsWith("FRAME"))).toHaveLength(1);
     expect(ui5Look({ compact: false })).toContain("FRAME Web Dynpro app Z_WDA_DEMO");
   });

@@ -63,7 +63,7 @@ export async function extensionRelay(env: Env = process.env): Promise<ExtensionR
     await r.start();
     if (panel) r.setPanel(panel);
     if (recordWiring) {
-      recordThrough(r, recordWiring.handler, recordWiring.recorder);
+      unwire = recordThrough(r, recordWiring.handler, recordWiring.recorder);
       if (recordWiring.last) r.recording(recordWiring.last);
     }
     startedAt = Date.now();
@@ -267,6 +267,10 @@ type PanelRecorder = Pick<Recorder, "onChange" | "refusePerson">;
 
 /** The side panel's Start/Stop recording in this process, and the last recording state; kept for a relay started later. */
 let recordWiring: { handler: RecordHandler; recorder: PanelRecorder; last?: RecordingState } | undefined;
+/** Ends the running relay's subscription to the recorder: a relay that stopped hears no more notes. */
+let unwire: (() => void) | undefined;
+/** Ends the subscription that keeps the last recording state for a relay started later. */
+let unwatch: (() => void) | undefined;
 
 /**
  * Wires a relay to this process's recorder: the side panel's Start and Stop (record/panel.ts), the
@@ -283,8 +287,12 @@ export function recordThrough(r: ExtensionRelay, handler: RecordHandler, recorde
 export function panelRecording(handler: RecordHandler, recorder: PanelRecorder): void {
   const wiring: { handler: RecordHandler; recorder: PanelRecorder; last?: RecordingState } = { handler, recorder };
   recordWiring = wiring;
-  recorder.onChange((state) => (wiring.last = state));
-  if (relay) recordThrough(relay, handler, recorder);
+  unwatch?.();
+  unwatch = recorder.onChange((state) => (wiring.last = state));
+  if (relay) {
+    unwire?.();
+    unwire = recordThrough(relay, handler, recorder);
+  }
 }
 
 /** The SAP systems registered in the extension: what sap_systems lists and sap_logon opens. */
@@ -335,7 +343,7 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
       ? { ok: true, check: "SAP systems", detail: systems.map((x) => `${x.name}${x.logon === "password" ? " (logs on by itself)" : x.logon === "sso" ? " (single sign-on)" : ""}`).join(", ") }
       : { ok: false, check: "SAP systems", detail: "none registered in the extension", fix: "Open your SAP system in your browser, click the extension's icon and \"Add This SAP Page\"." },
   ];
-  const helper = nativeHostAnswers();
+  const helper = nativeHostAnswers(process.platform, homedir(), env);
   // Windows: a registry key that could not be written. It matters for the browser the extension runs in.
   const runsIn = brandOfUserAgent(info.userAgent) === "edge" ? "Microsoft Edge" : "Google Chrome";
   out.push(
@@ -352,6 +360,8 @@ export async function extensionDoctor(env: Env = process.env, waitMs: number = d
 export async function stopExtensionRelay(): Promise<void> {
   const r = relay ?? (starting ? await starting.catch(() => undefined) : undefined);
   relay = undefined;
+  unwire?.();
+  unwire = undefined;
   await r?.close();
 }
 

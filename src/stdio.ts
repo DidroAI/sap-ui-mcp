@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { disconnectChrome, extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "./browser/chrome.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "./core/guard.js";
+import { messageOf } from "./core/types.js";
 import { viewModeFromEnv } from "./core/views.js";
 import { createServer, SERVER_NAME } from "./server.js";
 import { ledgerFromEnv, stateHome } from "./ledger.js";
@@ -59,6 +60,6 @@ export async function serveStdio(env: Record<string, string | undefined> = proce
         m.panelRecording(panelRecord, recorder);
         return m.extensionRelay(env);
       })
-      .catch((e) => process.stderr.write(`${SERVER_NAME}: ${(e as Error).message}\n`));
+      .catch((e) => process.stderr.write(`${SERVER_NAME}: ${messageOf(e)}\n`));
   await server.connect(new StdioServerTransport());
 }

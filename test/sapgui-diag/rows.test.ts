@@ -134,3 +134,25 @@ describe("look at one control", () => {
     await expect(lookControl({ screen: () => screen({ controls: [tree] }), scrollTo: async () => {} }, { compact: true, id: "NOPE" })).rejects.toThrow("It has: TREE_CONT");
   });
 });
+
+describe("look at a control without rows, by the id the view gives it (O2C-08: \"shell 117\" was refused)", () => {
+  const long = Array.from({ length: 120 }, (_, i) => `Word${i}`).join(" ");
+  const html: DiagControl = { id: 117, kind: "html", type: "SAP.HTMLControl.1", text: long };
+  const flow: DiagControl = { id: 118, kind: "tree", type: "SAP.TableTreeControl.1", tree: { headers: [], nodes: [] } };
+  const s = screen({ controls: [html, flow] });
+  const look = (id: string) => lookControl({ screen: () => s, scrollTo: async () => {} }, { compact: true, id });
+  test("an HTML page by \"shell N\", N or its kind: its text whole", async () => {
+    for (const id of ["shell 117", "117", "html"]) {
+      const out = await look(id);
+      expect(out).toContain("html (shell 117)");
+      expect(out).toContain("Word119");
+      expect(out).not.toContain("characters more");
+    }
+  });
+  test("a tree whose content is not read: said so, with the screenshot as the way in", async () => {
+    expect(await look("shell 118")).toContain("tree (shell 118)  (its content is not read: sap_screenshot shows it)");
+  });
+  test("an id that names nothing is still refused", async () => {
+    await expect(look("shell 119")).rejects.toThrow('No control "shell 119"');
+  });
+});

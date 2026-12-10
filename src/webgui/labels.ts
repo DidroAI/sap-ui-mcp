@@ -28,10 +28,12 @@ const HINTS = [/Press Enter to trigger an action and Arrow Down to open the menu
  * "Ctrl+S", "Escape", "Enter", "Strg+S", "Umsch+F8". A letter or digit alone
  * is no shortcut ("Type (A)"): it needs a modifier.
  */
-const MOD = "(?:Ctrl|Control|Strg|Shift|Umsch|Umschalt|Alt)";
+const MOD = "(?:Ctrl|Control|Strg|Shift|Umschalt|Umsch|Maj|Mayús|Mayus|Alt)";
 const KEY = `(?:(?:${MOD}\\s*\\+\\s*)*(?:F(?:[1-9]|1[0-9]|2[0-4])|Enter|Return|Escape|Esc|Page\\s?Up|Page\\s?Down|Bild\\s?auf|Bild\\s?ab|Tab|Space)|(?:${MOD}\\s*\\+\\s*)+[A-Z0-9])`;
 const KEY_ONLY = new RegExp(`^${KEY}$`, "i");
 const KEY_IN_PARENS = new RegExp(`\\(\\s*(${KEY})\\s*\\)`, "gi");
+/** A combination after a space at the end of a name, as ME2xN's item area writes it: "Expand Items Ctrl+F3", "Anzeigen Strg+S". */
+const KEY_AFTER_SPACE = new RegExp(`\\s((?:${MOD}\\s*\\+\\s*)+\\S+)\\s*$`, "i");
 
 /** Notes the page code appends to a button line after its name: not part of the name. */
 const NOTE = /^\((?:behind ">>"|greyed out\b.*)\)$/;
@@ -39,7 +41,7 @@ const NOTE = /^\((?:behind ">>"|greyed out\b.*)\)$/;
 /**
  * The shortcut a button's name ends with, as written: "Back (F3)" -> "F3",
  * "Company Code  ((Ctrl+F2))" -> "Ctrl+F2", "PO History  (Purchase Order
- * History (F5))" -> "F5", "Save As Template  (Saves ... (Ctrl+F10))  (behind ">>")"
+ * History (F5))" -> "F5", "Display Ctrl+S" -> "Ctrl+S", "Save As Template  (Saves ... (Ctrl+F10))  (behind ">>")"
  * -> "Ctrl+F10". The last key in parentheses wins, notes of the reader left out.
  */
 export function shortcutText(text: string): string | undefined {
@@ -50,6 +52,11 @@ export function shortcutText(text: string): string | undefined {
   KEY_IN_PARENS.lastIndex = 0;
   for (let m = KEY_IN_PARENS.exec(name); m; m = KEY_IN_PARENS.exec(name)) last = m[1];
   KEY_IN_PARENS.lastIndex = 0;
+  // None in parentheses: a combination after a space at its end ("Display Ctrl+S"), when it is a key.
+  if (!last) {
+    const k = KEY_AFTER_SPACE.exec(name)?.[1];
+    if (k && KEY_ONLY.test(k)) last = k;
+  }
   return last?.replace(/\s+/g, "");
 }
 

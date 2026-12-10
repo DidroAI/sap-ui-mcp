@@ -150,19 +150,27 @@ export function methodDenied(method) {
 // A scope is { patterns, paused }: the match patterns of the shared sites.
 
 // Chrome match patterns: <scheme>://<host><path>, scheme * = http|https,
-// host * or *.domain or exact, optional :port (none = any port).
+// host * or *.domain or exact (an IPv6 address in brackets), optional :port (none = any port).
 export function patternMatches(pattern, url) {
-  const m = /^(\*|https?):\/\/(\*|\*\.[^/:*]+|[^/:*]+)(?::(\d+|\*))?(\/.*)$/.exec(pattern);
+  const m = /^(\*|https?):\/\/(\*|\*\.[^/:*]+|\[[0-9a-fA-F:.]+\]|[^/:*]+)(?::(\d+|\*))?(\/.*)$/.exec(pattern);
   if (!m) return false;
   const [, scheme, host, port, path] = m;
   if (scheme !== "*" && scheme + ":" !== url.protocol) return false;
   const h = url.hostname.toLowerCase();
-  const ph = host.toLowerCase();
+  let ph = host.toLowerCase();
   if (ph === "*") return false; // bare wildcards never count (see isBareWildcard)
+  if (ph.startsWith("[")) {
+    // The address as URL writes it ([0:0::1] is [::1]), as url.hostname is.
+    try {
+      ph = new URL(`http://${ph}/`).hostname;
+    } catch {
+      return false;
+    }
+  }
   if (ph.startsWith("*.")) {
     const base = ph.slice(2);
     if (h !== base && !h.endsWith("." + base)) return false;
-  } else if (h !== ph && h !== `[${ph}]` && `[${h}]` !== ph) return false;
+  } else if (h !== ph) return false;
   if (port && port !== "*") {
     const up = url.port || (url.protocol === "https:" ? "443" : "80");
     if (up !== port) return false;

@@ -45,11 +45,24 @@ const FRONT_MS = 1500;
 const POLL_MS = 25;
 /** The second look before "nothing was sent" is said (see `sentLate`). */
 const LATE_MS = 400;
+/**
+ * A request of Web GUI's still open this long with no other request starting or ending, while Web GUI takes
+ * input again (its page unlocked), is no step: the wait ends without it (see `waitIdle`). Web GUI locks its
+ * page for the whole round trip of a step, so a long step is never cut short by this.
+ */
+const STALE_MS = 10_000;
 /** How long a click, a focus or a key may wait for its control. */
 const ACTION_TIMEOUT_MS = 10_000;
 
 interface Traffic {
+  /** Web GUI's requests under way: `open.size`. */
   inflight: number;
+  /**
+   * Those requests, with when each started. A request is counted out when it ends by being one of them, not
+   * by its frame's address then: the launchpad moves its Web GUI frame to a /sap(…)/ address, and a request
+   * that ended after that was counted in and never out (bench O2C-01: every wait of VF01 ran to its timeout).
+   */
+  open: Map<Request, number>;
   /** POST requests started so far: each Web GUI round trip is one POST. */
   posts: number;
   /**
@@ -135,7 +148,7 @@ function valueOnly(r: Request): boolean {
 function watch(page: Page): Traffic {
   let t = trafficOf.get(page);
   if (t) return t;
-  const traffic: Traffic = { inflight: 0, posts: 0, others: 0, lastChange: Date.now(), failed: undefined, postAt: [], lastEnd: 0, maxGap: 0, opened: [], openedAt: 0 };
+  const traffic: Traffic = { inflight: 0, open: new Map(), posts: 0, others: 0, lastChange: Date.now(), failed: undefined, postAt: [], lastEnd: 0, maxGap: 0, opened: [], openedAt: 0 };
   t = traffic;
   page.on("request", (r) => {
     if (!fromWebGui(r)) {
@@ -144,13 +157,14 @@ function watch(page: Page): Traffic {
     }
     const now = Date.now();
     if (traffic.inflight === 0 && traffic.lastEnd) traffic.maxGap = Math.max(traffic.maxGap, now - traffic.lastEnd);
-    traffic.inflight++;
+    traffic.open.set(r, now);
+    traffic.inflight = traffic.open.size;
     if (r.method() === "POST" && !valueOnly(r)) traffic.postAt[traffic.posts++] = now;
     traffic.lastChange = now;
   });
   const done = (r: Request) => {
-    if (!fromWebGui(r)) return;
-    traffic.inflight = Math.max(0, traffic.inflight - 1);
+    if (!traffic.open.delete(r)) return;
+    traffic.inflight = traffic.open.size;
     traffic.lastChange = Date.now();
     traffic.lastEnd = traffic.lastChange;
   };
@@ -160,11 +174,12 @@ function watch(page: Page): Traffic {
   });
   page.on("requestfinished", done);
   page.on("requestfailed", (r) => {
+    const ours = traffic.open.has(r);
     done(r);
     // A round trip (a POST) that got no answer: the connection is down. A request the page itself
     // cancelled (a navigation) is not a failure.
     const error = r.failure()?.errorText ?? "";
-    if (fromWebGui(r) && r.method() === "POST" && error && !/ERR_ABORTED/.test(error)) traffic.failed = { at: Date.now(), error };
+    if (ours && r.method() === "POST" && error && !/ERR_ABORTED/.test(error)) traffic.failed = { at: Date.now(), error };
   });
   trafficOf.set(page, t);
   return t;
@@ -398,6 +413,13 @@ export class WebGuiSession {
    */
   unsettled = false;
   /**
+   * Set when a wait ended with a request of the page still open that is no step (`staleMs`): the milliseconds
+   * it waited without traffic. The action's answer says so.
+   */
+  lingered: number | undefined;
+  /** How long an open request with no traffic around it is waited for while Web GUI takes input (ms). */
+  staleMs = STALE_MS;
+  /**
    * How long Web GUI must send nothing before a step counts as over. One
    * step can be two round trips with a timer between them (a field's check,
    * then the button's function): 300 ms bridges that in a tab in front, and
@@ -433,6 +455,10 @@ export class WebGuiSession {
   dateFormat: string | undefined;
   /** The last full view read, for the step that follows it (assess, then act). */
   view: { at: number; text: string } | undefined;
+  /** The system, client and user the page names (its session facts), for the compact view's header. */
+  identity: { system?: string; client?: string; user?: string } = {};
+  /** The last read's buttons named by their tooltip: the text each shows, by id (compact view: `Hold: Hold Document (F5)`). */
+  shown: Record<string, string> = {};
   /** What the agent typed into the transaction since its last success message (see unsaved.ts). */
   readonly unsaved = new Unsaved();
   /** Where the time of the current (or last) action went. */
@@ -729,6 +755,11 @@ export class WebGuiSession {
         if (gone) throw new ActionError(endedText(gone));
       }
       const quiet = this.traffic.inflight === 0 && Date.now() - this.traffic.lastChange >= quietMs;
+      if (!quiet && this.traffic.inflight > 0 && Date.now() - this.traffic.lastChange >= this.staleMs && (await this.lingering())) {
+        this.lingered = this.staleMs;
+        await this.frame.waitForLoadState("domcontentloaded").catch(() => {});
+        return;
+      }
       if (!quiet && answered && !this.slow && this.traffic.inflight === 0) {
         const st = await this.state();
         const over = st.locked === false && st.calm && this.traffic.inflight === 0;
@@ -758,6 +789,27 @@ export class WebGuiSession {
     throw new ActionError(
       `SAP was still working after ${Math.round(this.idleTimeoutMs / 1000)} s. The step may still finish: look at the screen again in a moment (sap_look), or give a long step more time with "timeout" (seconds, up to ${MAX_IDLE_TIMEOUT_MS / 1000}).`,
     );
+  }
+
+  /**
+   * Requests are open but none started or ended for `staleMs`: are they no step? They are when Web GUI takes
+   * input again: its page is unlocked (or, where it does not say, shows no loading sign), on two looks in a
+   * row. They are then forgotten, so the next wait does not wait for them again; one that ends later is not
+   * counted twice. Seen live: an icon sheet the launchpad's Web GUI frame asked for, not counted out when it
+   * ended (bench O2C-01, VF01). A POST is never forgotten: a step's round trip is one, and where the page does
+   * not say it is locked, a long report looks the same as a request that lingers.
+   */
+  private async lingering(): Promise<boolean> {
+    if ([...this.traffic.open.keys()].every((r) => r.method() === "POST")) return false;
+    for (let i = 0; i < 2; i++) {
+      if (i) await this.pause(this.pollMs);
+      const { locked, busy } = await this.state();
+      if (!(locked === false || (locked === undefined && !busy))) return false;
+    }
+    if (Date.now() - this.traffic.lastChange < this.staleMs) return false;
+    for (const r of [...this.traffic.open.keys()]) if (r.method() !== "POST") this.traffic.open.delete(r);
+    this.traffic.inflight = this.traffic.open.size;
+    return this.traffic.inflight === 0;
   }
 
   /**

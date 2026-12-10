@@ -95,7 +95,9 @@ describe("the extension asks, the server answers", () => {
     expect(fn("tryPort")).toContain("requests = Array.isArray(m.requests)");
     expect(fn("tryPort")).toContain("finish({ ok: true, chan: c, requests });");
     expect(fn("adopt")).toContain("serverRequests = r.requests || [];");
-    expect(fn("teardown")).toContain("serverRequests = [];");
+    expect(fn("dropConnection")).toContain("serverRequests = [];");
+    expect(fn("teardown")).toContain("await dropConnection();");
+    expect(fn("reconnect")).toContain("await dropConnection();");
     expect(fn("panelState")).toContain('serverRecords: !!ws && serverRequests.includes("record"),');
   });
 
@@ -171,6 +173,24 @@ describe("recordingDisabled", () => {
     expect(calls).toEqual([{ action: "stop" }]);
     fake.send({ type: "settings", recordingDisabled: false });
     await ask({ op: "record", action: "start", tabId: 5 });
+    expect(relay.recordingRefused).toBeUndefined();
+  });
+
+  test("stays when the extension goes, until the next one sends its own settings", async () => {
+    const { relay, fake } = await panelSetup(async () => ON);
+    fake.send({ type: "settings", recordingDisabled: true });
+    const deadline = Date.now() + 2000;
+    while (!relay.recordingRefused && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(relay.recordingRefused).toContain("recordingDisabled");
+    fake.client.close();
+    await fake.client.closed;
+    while (relay.extensionInfo().connected && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    // A worker that restarts pairs before it says its policy: person recordings stay refused meanwhile.
+    expect(relay.recordingRefused).toContain("recordingDisabled");
+    const again = await FakeExtension.connect(relay, [WEBGUI]);
+    expect(relay.recordingRefused).toContain("recordingDisabled");
+    again.send({ type: "settings", recordingDisabled: false });
+    while (relay.recordingRefused && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(relay.recordingRefused).toBeUndefined();
   });
 
@@ -254,18 +274,18 @@ function personSurface(surface: "webgui" | "fiori" = "webgui") {
   return { surface: s, person };
 }
 
-async function serverWith(surface: "webgui" | "fiori" = "webgui") {
+async function serverWith(surface: "webgui" | "fiori" = "webgui", recordTools = true) {
   const dir = await mkdtemp(join(tmpdir(), "sap-panel-record-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const p = personSurface(surface);
-  const created = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [p.surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), pollMs: 5 });
+  const created = createServer({ recordTools, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [p.surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test"), pollMs: 5 });
   const client = new McpClient({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([created.server.connect(a), client.connect(b)]);
   const call = async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
   const notes: RecordingState[] = [];
   created.recorder.onChange((n) => notes.push(n));
-  return { ...created, ...p, dir, call, notes };
+  return { ...created, ...p, dir, call, notes, client };
 }
 
 const enter: Post = { post: "vkey/0/ses[0]" };
@@ -290,6 +310,15 @@ describe("Start and Stop on the server", () => {
       ["on", 1, "person", "chrome:T5"],
       ["off", 1, "person", "chrome:T5"],
     ]);
+  });
+
+  test("with the record tools off (the default), Start and Stop record and save as before", async () => {
+    const { panelRecord, person, dir, client } = await serverWith("webgui", false);
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("sap_record");
+    expect(await panelRecord({ action: "start", session: "chrome:T5", name: "by hand" })).toMatchObject({ state: "on" });
+    await person([{ content: "/nZA03", post: "okcode/ses[0]" }, enter, screen], { do: "okcode", value: "/nZA03" });
+    expect(await panelRecord({ action: "stop" })).toMatchObject({ state: "off", steps: 1 });
+    expect(parseTest(await readFile(join(dir, "by-hand.saptest.json"), "utf8")).steps.length).toBe(1);
   });
 
   test("Start without a name, twice in the same second: two recordings, no clash", async () => {
@@ -494,8 +523,8 @@ describe("the side panel", () => {
     expect(bg).toContain('if (m.type === "recording") return setRecording(recordingOf(m));');
     expect(bg).toMatch(/setBadgeText\(\{ text: on \? "REC" : "" \}\)/);
     // The server gone, its recording is gone: no badge left behind.
-    const teardown = bg.slice(bg.indexOf("async function teardown("), bg.indexOf("\n}\n", bg.indexOf("async function teardown(")));
-    expect(teardown).toContain("setRecording(null);");
+    const drop = bg.slice(bg.indexOf("async function dropConnection("), bg.indexOf("\n}\n", bg.indexOf("async function dropConnection(")));
+    expect(drop).toContain("setRecording(null);");
     expect(JSON.parse(readFileSync(resolve(ext, "manifest.json"), "utf8")).version).toBe("0.4.7");
   });
 });

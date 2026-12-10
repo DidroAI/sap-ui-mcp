@@ -46,15 +46,16 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
     },
   },
   {
+    // Also the noun ("Refresh with Posting", "Buchung", "Comptabilisation"), but not where it names a field (POSTING_FIELD).
     means: "post",
     words: {
-      en: ["post", "book"],
-      de: ["buchen", "verbuchen"],
-      fr: ["comptabiliser"],
-      es: ["contabilizar"],
-      pt: ["lançar", "contabilizar"],
-      it: ["registrare", "contabilizzare"],
-      nl: ["boeken"],
+      en: ["post", "posts", "posting", "postings", "book", "booking", "bookings"],
+      de: ["buchen", "verbuchen", "buchung", "buchungen", "verbuchung"],
+      fr: ["comptabiliser", "comptabilisation", "comptabilisations"],
+      es: ["contabilizar", "contabilización", "contabilizaciones"],
+      pt: ["lançar", "contabilizar", "lançamento", "lançamentos", "contabilização", "contabilizações"],
+      it: ["registrare", "contabilizzare", "contabilizzazione", "contabilizzazioni"],
+      nl: ["boeken", "boeking", "boekingen"],
     },
   },
   {
@@ -182,6 +183,14 @@ export const COMMIT_WORDS: WordRow<CommitLanguage>[] = [
       pt: ["encerrar sessão", "encerrar a sessão", "efetuar logoff", "terminar sessão", "terminar a sessão", "finalizar sessão", "finalizar a sessão", "fim de sessão", "fim da sessão", "sair do sistema", "desconectar"],
       it: ["disconnetti", "disconnettersi", "chiudi sessione", "chiudere la sessione", "termina sessione", "terminare la sessione"],
       nl: ["afmelden", "uitloggen", "sessie beëindigen", "sessie afsluiten"],
+    },
+  },
+  {
+    // The repository and Customizing: recording an object in a transport request, or undoing a modification of SAP's code.
+    means: "change the repository",
+    words: {
+      en: ["include in request", "include in transport", "include in transport request", "reset modification", "reset modifications"],
+      de: ["in auftrag aufnehmen", "in transportauftrag aufnehmen", "modifikation zurücksetzen", "modifikationen zurücksetzen"],
     },
   },
   {
@@ -500,7 +509,28 @@ const SAFE_RE = [
   { means: "show information", re: new RegExp(`(?<![\\p{L}\\p{N}])\\p{L}+(${SAFE_COMPOUND_ENDS_DE.join("|")})(?![\\p{L}\\p{N}])`, "iu") },
 ];
 
-const spaced = (s: string | undefined) => (s ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+/**
+ * Characters that show nothing and split a word for a regex: a soft hyphen (U+00AD, "Sa\u00ADve"), the zero-width
+ * space, joiners and word joiner (U+200B-U+200D, U+2060), the byte order mark (U+FEFF), and every other format
+ * character (\p{Cf}: direction marks, invisible operators) or the combining grapheme joiner (U+034F). SAP and
+ * UI5 hyphenate long labels with soft hyphens. Taken out before any word is matched, on every surface.
+ */
+const INVISIBLE = /[\p{Cf}\u034F]/gu;
+/**
+ * A text as the word tables read it: without the characters that show nothing (INVISIBLE), and with fullwidth
+ * and compatibility letters folded (NFKC): "Sa\u00ADve" and "Ｓａｖｅ" are "Save", "ﬁ" is "fi". A fullwidth or
+ * ligature letter shows as the letter and splits no word for the reader, only for a regex.
+ */
+export const visible = (s: string | undefined): string => (s ?? "").replace(INVISIBLE, "").normalize("NFKC").replace(INVISIBLE, "");
+const spaced = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
+
+/** Every string of a value read as `visible` reads it (arrays and plain objects copied): for a surface's facts before it judges them. */
+export function folded<T>(v: T): T {
+  if (typeof v === "string") return visible(v) as T;
+  if (Array.isArray(v)) return v.map(folded) as T;
+  if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, folded(x)])) as T;
+  return v;
+}
 /** An "&" before a letter or a digit marks a mnemonic in SAP's menus ("S&ave", "Log &Off"); "&&" is a written "&". */
 const MNEMONIC = /&&|&(?=[\p{L}\p{N}])/gu;
 
@@ -515,22 +545,99 @@ export function plainText(s: string | undefined): string {
 const clean = plainText;
 
 /**
- * Every way a text may be read, so that a check fails closed: an "&" may mark a mnemonic ("S&ave") or join
- * two words ("Save&Close"). The commit checks match each; a text is safe only when none holds a commit.
+ * The abbreviations SAP writes where a label is short ("Inv. Cancel", "Canc. Billing Doc.", "Storn.", "Lösch."),
+ * with the word each stands for: a commit word, or the object a cancel word reverses ("Inv." is invoice: "Inv.
+ * Cancel" cancels one). Only with their dot, which also ends a "sentence" for the cancel rule (cancelsDocument):
+ * read without it, "Inv. Cancel" was a bare Cancel. Where one abbreviation stands for two words, it reads as the
+ * one that writes ("Rev." reverse, not revision; "Del." delete), but for "Del." before what a delivery has
+ * ("Del. date", "Del. schedule") and "Rel."/"Rev." before what a release or revision has ("Rel. Notes", "Rev.
+ * Date"). "Disp." stays unknown: display, dispatch or Disposition (MRP). The words written out serve the commit
+ * and act checks only, never a safe word: an abbreviation never makes a label safe ("Canc." is no dialog Cancel).
  */
-function readings(s: string | undefined): string[] {
-  const t = spaced(s);
-  if (!t.includes("&")) return t ? [t] : [];
-  return [plainText(t), spaced(t.replace(/&/g, " "))].filter(Boolean);
+const ABBREVIATIONS: Record<string, string> = {
+  inv: "invoice",
+  canc: "cancel",
+  cncl: "cancel",
+  rev: "reverse",
+  revers: "reverse",
+  del: "delete",
+  dele: "delete",
+  dlt: "delete",
+  chg: "change",
+  chng: "change",
+  rel: "release",
+  rls: "release",
+  appr: "approve",
+  apprv: "approve",
+  rej: "reject",
+  pst: "post",
+  upd: "update",
+  crt: "create",
+  compl: "complete",
+  blk: "block",
+  storn: "storno",
+  lösch: "löschen",
+  loesch: "löschen",
+  sich: "sichern",
+  speich: "speichern",
+  buch: "buchen",
+  freig: "freigeben",
+  genehm: "genehmigen",
+  suppr: "supprimer",
+  annul: "annuler",
+  elim: "eliminar",
+  contab: "contabilizar",
+};
+const ABBREVIATION_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.keys(ABBREVIATIONS).join("|")})\\.(?=(\\s*)(\\p{L}*))`, "giu");
+/** What a delivery has: "Del." before one of these is delivery ("Del. date", "Del. schedule"). */
+const DELIVERY_NOUNS = /^(date|dates|schedule|schedules|sched|address|addr|note|notes|qty|quantity|time|priority|prio|plant|type|types|terms)$/iu;
+/** What a release or a revision has: "Rel."/"Rev." before one of these is release notes or a revision ("Rel. Notes", "Rev. Date"). */
+const RELEASE_NOUNS = /^(notes|note|date|dates|level|lvl|no|nr|number|version|vers)$/iu;
+/** The text with its abbreviations written out ("Inv. Cancel" -> "invoice Cancel"), or undefined when it has none. */
+function expanded(t: string): string | undefined {
+  let any = false;
+  const out = t.replace(ABBREVIATION_RE, (m: string, abbr: string, space: string, next: string) => {
+    const a = abbr.toLowerCase();
+    if ((a === "del" || a === "dele") && DELIVERY_NOUNS.test(next)) return m;
+    if ((a === "rel" || a === "rev") && RELEASE_NOUNS.test(next)) return m;
+    any = true;
+    return `${ABBREVIATIONS[a] ?? abbr}${space ? "" : " "}`;
+  });
+  return any ? spaced(out) : undefined;
 }
+
+/**
+ * Every way a text may be read, so that a check fails closed: an "&" may mark a mnemonic ("S&ave") or join
+ * two words ("Save&Close"), camel case joins words ("ReleaseToAccounting": read apart for a commit word only),
+ * and an abbreviation stands for its word ("Inv. Cancel": ABBREVIATIONS; with `expand`, for the commit and act
+ * checks only). The commit checks match each; a text is safe only when none holds a commit.
+ */
+function readings(s: string | undefined, camel = false, expand = camel): string[] {
+  const t = spaced(s);
+  const base = !t.includes("&") ? (t ? [t] : []) : [plainText(t), spaced(t.replace(/&/g, " "))].filter(Boolean);
+  // For a commit word: words run together in camel case ("ReleaseToAccounting", a function name shown as its text) read apart too.
+  const apart = camel ? base.map((x) => x.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")) : [];
+  const all = [...base, ...apart.filter((x) => !base.includes(x))];
+  if (!expand) return all;
+  return [...all, ...all.map(expanded).filter((x): x is string => !!x && !all.includes(x))];
+}
+
+/**
+ * A posting noun that names a field or a record shown, not a function: "Posting Date", "Posting Key", "Posting
+ * Details", "Posting Log", "Fecha de contabilización". Only the nouns: "Post Date", "Posting Run" stay commits.
+ */
+const POSTING_NOUN = /^(?:posting|postings|booking|bookings|buchung|buchungen|verbuchung|comptabilisations?|contabilización|contabilizaciones|lançamentos?|contabilização|contabilizações|contabilizzazion[ei]|boekingen|boeking)$/iu;
+const FIELD_AFTER = /^\s+(?:date|dates|period|periods|key|keys|year|month|day|time|details?|logs?|overview|list|history|messages?)(?![\p{L}\p{N}])/iu;
+const FIELD_BEFORE = /(?<![\p{L}\p{N}])(?:date|fecha|data|période|periodo|período|clé|clave|chiave|chave)\s+(?:de|del|di|da|du|della|do)\s*$/iu;
+const namesField = (t: string, m: RegExpExecArray) => POSTING_NOUN.test(m[0]) && (FIELD_AFTER.test(t.slice(m.index + m[0].length)) || FIELD_BEFORE.test(t.slice(0, m.index)));
 
 /** What a text means, if it means a commit: "save", "delete", "cancel a document"... */
 export function commitWord(...texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
-    for (const t of readings(text)) {
+    for (const t of readings(text, true)) {
       for (const { means, re } of COMMIT_RE) {
         re.lastIndex = 0;
-        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means)) return means;
+        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m))) return means;
       }
       if (cancelsDocument(t)) return "cancel a document";
     }
@@ -566,7 +673,7 @@ export function languageCovered(raw: string | undefined | null): boolean {
 export function safeWord(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
   // A function that acts outweighs a safe word ("Show and Assign", "Exe. Check", "Print Overview"); a
   // preview's own words aside ("Print preview", "Header output preview").
-  if (texts.flatMap(readings).some((t) => actWord(withoutPreviews(t)))) return undefined;
+  if (texts.flatMap((t) => readings(t, false, true)).some((t) => actWord(outsidePreview(t)))) return undefined;
   return safeMeaning(language, ...texts);
 }
 
@@ -578,7 +685,7 @@ export function safeWord(language: string | undefined | null, ...texts: (string 
 export function safeMeaning(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
   if (!languageCovered(language)) return undefined;
   if (commitWord(...texts)) return undefined;
-  const all = texts.flatMap(readings);
+  const all = texts.flatMap((t) => readings(t));
   for (const t of all) {
     for (const { means, re } of SAFE_RE) {
       if (re.test(t)) return means;
@@ -587,34 +694,34 @@ export function safeMeaning(language: string | undefined | null, ...texts: (stri
   return undefined;
 }
 
+const PREVIEW_WORDS = SAFE_WORDS.filter((r) => r.means === "preview" || r.means === "print preview")
+  .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
+  .map((w) => escapeRe(w).replace(/ /g, "\\s+"));
 /**
- * A preview, with the words of its row in SAFE_WORDS ("print preview", "vista previa") or a German compound
- * ("Ausgabevorschau"), and what it is of ("Vista previa de impresión").
+ * A preview with the words that may say what it previews: up to two words before it ("Print preview", "Header
+ * output preview"), the start of a German compound ("Druckvorschau", "Mailvorschau"), "of" and one word after it
+ * ("Vista previa de impresión").
  */
 const PREVIEW_RE = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:${SAFE_WORDS.filter((r) => r.means === "preview" || r.means === "print preview")
-    .flatMap((r) => Object.values(r.words).flat())
-    .map((w) => escapeRe(w).replace(/ /g, "\\s+"))
-    .join("|")}|\\p{L}*vorschau)(?![\\p{L}\\p{N}])(\\s+(?:of|for|de|del|du|des|d')\\s*(?:la\\s+|l')?\\p{L}+)?`,
+  `(?<![\\p{L}\\p{N}])((?:\\p{L}+[\\s-]+){0,2})(\\p{L}*?)(?:${PREVIEW_WORDS.join("|") || "(?!)"})((?:\\s+(?:of|for|de|del|du|des|d')\\s*(?:la\\s+|l')?\\p{L}+)?)(?![\\p{L}\\p{N}])`,
   "giu",
 );
+/** What a preview may show without issuing it: print and output, as nouns ("Print preview", "Druckvorschau"); not a verb ("Imprimir vista previa"), mail, fax or execute. */
+const PREVIEWED_RE = /^(?:print|printout|printing|output|\p{L}*(?:druck|ausgabe)|impression|sortie|édition|impresión|salida|emisión)$/iu;
 /**
- * The text without its previews, each with up to two act words right before it or one after "of", which
- * only say what it shows ("Print preview", "Header output preview", "Vista previa de impresión"). "Print
- * without preview" and "Preview and print" keep their act word.
+ * The text without its previews, the one rule of every surface: a print or output word that only says what a
+ * preview shows goes with it ("Print preview", "Header output preview", "Ausgabevorschau", "Vista previa de
+ * impresión"); any other word stays, to be weighed ("Email Preview", "Execute Print Preview", "Mailvorschau",
+ * "Preview of Email", "Print without preview", "Preview and print").
  */
-function withoutPreviews(t: string): string {
-  let out = "";
-  let from = 0;
-  PREVIEW_RE.lastIndex = 0;
-  for (let m = PREVIEW_RE.exec(t); m; m = PREVIEW_RE.exec(t)) {
-    const words = t.slice(from, m.index).split(" ").filter(Boolean);
-    for (let n = 0; n < 2 && words.length && actWord(words[words.length - 1]); n++) words.pop();
-    const of = m[1] ?? "";
-    out += `${words.join(" ")} ${actWord(of) ? "" : of} `;
-    from = m.index + m[0].length;
-  }
-  return out + t.slice(from);
+export function outsidePreview(text: string): string {
+  return text.replace(PREVIEW_RE, (_m: string, before: string, prefix: string, after: string) => {
+    const words = before.split(/[\s-]+/).filter(Boolean);
+    while (words.length && PREVIEWED_RE.test(words[words.length - 1] ?? "")) words.pop();
+    const own = prefix && !PREVIEWED_RE.test(prefix) ? prefix : "";
+    const of = PREVIEWED_RE.test(after.trim().split(/[\s']+/).pop() ?? "") ? "" : after;
+    return ` ${words.join(" ")} ${own} ${of} `;
+  });
 }
 
 // ---- screens that only display, and functions that act --------------------------------
@@ -638,6 +745,11 @@ export function displayTitle(language: string | undefined | null, title: string 
   if (!languageCovered(language)) return false;
   const t = clean(title);
   return DISPLAY_TITLE_RE.test(t) && !CHANGE_TITLE_RE.test(t) && !commitWord(t);
+}
+
+/** Does a window title say that the screen changes an object ("Change Organization: 17300031")? Covered languages only. */
+export function changeTitle(language: string | undefined | null, title: string | undefined): boolean {
+  return languageCovered(language) && CHANGE_TITLE_RE.test(clean(title));
 }
 
 /**
@@ -792,6 +904,19 @@ export function removesViewCriterion(language: string | undefined | null, text: 
   return commitWord(t) === "delete" && VIEW_CRITERION_RE.test(t) && !actWord(t);
 }
 
+/**
+ * The popup that chooses a selection option for a field (F2 on a selection field: "Define Selection Options", in
+ * ALV's filter values too): its Enter ("Copy") puts the chosen option (=, >, <, ...) into the field and nothing
+ * else. Bench REP-07 (gate 2026-12-07 P4): its "Copy (Enter)" was refused with writes off. Its Delete Row stays a
+ * commit word; a title that also names a commit word is not this popup.
+ */
+const OPTION_DIALOG_RE =
+  /^(?:(?:define|maintain|choose|select)\s+)?selection\s+options?$|^selektionsoptionen(?:\s+(?:festlegen|pflegen|auswählen|wählen))?$|^(?:(?:définir|choisir)\s+(?:les\s+)?)?options?\s+de\s+sélection$|^(?:(?:definir|seleccionar)\s+)?opciones\s+de\s+selección$/iu;
+export function optionDialog(language: string | undefined | null, title: string | undefined): boolean {
+  if (!languageCovered(language) || commitWord(title)) return false;
+  return OPTION_DIALOG_RE.test(clean(title));
+}
+
 /** Is a popup's title that of a dialog that only changes how a list looks: filter, sort, layout (not saving one)? */
 export function viewDialog(language: string | undefined | null, title: string | undefined): boolean {
   if (commitWord(title)) return false;
@@ -800,19 +925,86 @@ export function viewDialog(language: string | undefined | null, title: string | 
 }
 
 /**
+ * SAP's own ALV list programs: the full-screen grid (SAPLSLVC_FULLSCREEN) and the classic list (SAPLKKBL). Every
+ * report that shows its list through ALV (REUSE_ALV_GRID_DISPLAY...) is on them, a Z report too, and its own buttons
+ * share the application toolbar with ALV's standard functions. So the program says only that ALV's functions may be
+ * there; the words must be ALV's own names for them (ALV_TOTALS_RE), never a word a report may give its own button.
+ */
+const ALV_PROGRAMS: ReadonlySet<string> = new Set(["SAPLSLVC_FULLSCREEN", "SAPLKKBL"]);
+/**
+ * ALV's standard texts for its totals functions (&UMC "Add Up Values", &SUM "Subtotals..."), and their translations.
+ * Not a bare "Total", "Totals" or "Summe": a report's own button may carry those and do anything. Where a surface
+ * shows the function code (&UMC, &SUM in a grid's toolbar), the code decides (SAFE_CODES), not these words.
+ */
+const ALV_TOTALS_RE = /^(?:add up values|subtotals|summieren|zwischensummen|totaliser|sous-totaux|totalizar|subtotales)$/iu;
+/**
+ * A function of the application toolbar of an ALV list that is ALV's own totals function, by its standard text on a
+ * screen of ALV's own program. Bench INV-06 (MB51): "Add Up Values (Shift+F7)" was refused with writes off. The
+ * leftover: a report's own button given exactly ALV's text ("Add Up Values") is taken for ALV's.
+ */
+export function alvTotals(program: string | undefined, text: string | undefined): boolean {
+  if (!ALV_PROGRAMS.has((program ?? "").trim().toUpperCase())) return false;
+  const t = clean(text).replace(/\([^()]*\)\s*$/, "").replace(/\.\.\.|…/g, "").trim();
+  return ALV_TOTALS_RE.test(t);
+}
+
+/**
+ * Report transactions whose list only displays what was selected, with no function of their own that writes:
+ * MB51 lists material documents (RM07DOCS). Its buttons that name a document open that document to display it.
+ */
+const DISPLAY_LISTS: ReadonlySet<string> = new Set(["MB51"]);
+const DOCUMENT_KEY_RE = /^(?:material|accounting|purchasing|purchase order|sales|billing|financial)?\s*(?:document|doc\.)$/iu;
+/**
+ * A button of a display list (DISPLAY_LISTS) that names only the document of the chosen line: "Material
+ * Document (Ctrl+Shift+F7)", "Accounting Document" in MB51. Bench INV-06: refused with writes off.
+ */
+export function documentKey(tcode: string | undefined, text: string | undefined): boolean {
+  if (!DISPLAY_LISTS.has((tcode ?? "").trim().split(/\s+/)[0]?.toUpperCase() ?? "")) return false;
+  const t = clean(text).replace(/\([^()]*\)\s*$/, "").trim();
+  return DOCUMENT_KEY_RE.test(t) && !commitWord(t) && !actWord(t);
+}
+
+/**
  * Does a button's text name something it only shows, whatever noun follows:
  * "Display deletion log", "Show reversal document", "Löschprotokoll
  * anzeigen"? The display verb opens it (at the start; German at the end), and
- * no "and" joins a second verb ("Display and release"). There a commit word
- * is the name of what is shown. Trusted only in a covered language, and used
+ * nothing joins a second function (JOINED_RE: "Display and release", "Display
+ * order/delete", "Display, save"). There a commit word is the name of what is shown. Trusted only in a covered language, and used
  * only on a screen that only displays (the surfaces' isDisplayScreen).
  */
-const SHOW_FIRST_RE = /^(display|show|view|afficher|visualiser|visualizar|mostrar|ver)\s+\p{L}/iu;
-const SHOW_LAST_RE = /\s(anzeigen|ansehen)$/iu;
-const JOINED_RE = /(?<![\p{L}\p{N}])(and|und|et|y|e|&|\+|\/)(?![\p{L}\p{N}])/iu;
+export const SHOW_FIRST_RE = /^(?:display|show|view|afficher|visualiser|visualizar|mostrar|ver)\s+\p{L}/iu;
+export const SHOW_LAST_RE = /\s(?:anzeigen|ansehen)$/iu;
+/** A word or sign that joins a second function to the first ("and", "or", "then", "with", "&", "+", "/", ",", ";"), anywhere. */
+export const JOINED_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann|with|mit|avec|con)(?![\p{L}\p{N}])|[&+/,;]/iu;
+/** A key combination, whose "+" joins nothing: "Ctrl+F5", "Shift+F5", "Strg+Umsch+S". Not "Ctrl+Delete". */
+const KEY_COMBO_RE = /(?<![\p{L}\p{N}])(?:(?:ctrl|control|strg|shift|umschalt|umsch|maj|mayús|mayus|alt)\s*\+\s*)+(?:f(?:[1-9]|1\d|2[0-4])|enter|return|escape|esc|tab|space|[a-z0-9])(?![\p{L}\p{N}])/giu;
+/** Ctrl+S saves: never taken out as a mere key. */
+const SAVE_COMBO_RE = /^(?:ctrl|control|strg)\s*\+\s*s$/iu;
+/** One capital letter on each side of a "/": an abbreviation ("G/L", "A/R", "P/L"), not two functions. */
+const LETTERS_TERM_RE = /(?<![\p{L}\p{N}])\p{Lu}\/\p{Lu}(?![\p{L}\p{N}])/gu;
+/** Two states of one switch ("Full Screen On/Off", "Anzeige ein/aus"), not two functions. */
+const ON_OFF_RE = /(?<![\p{L}\p{N}])(?:on\/off|off\/on|ein\/aus|an\/aus)(?![\p{L}\p{N}])/giu;
+/**
+ * A text without the "/" and "+" that join nothing, so that only real joins are left: a key combination is taken
+ * out ("Ctrl+F5"; not Ctrl+S, which saves), and "G/L", "A/R", "On/Off" lose their "/". For the join checks only:
+ * commit and act words are read in the whole text.
+ */
+export function withoutTerms(text: string): string {
+  return text
+    .replace(KEY_COMBO_RE, (k) => (SAVE_COMBO_RE.test(k) ? k : " "))
+    .replace(LETTERS_TERM_RE, (t) => t.replace("/", ""))
+    .replace(ON_OFF_RE, (t) => t.replace("/", ""));
+}
 export function showsOnly(language: string | undefined | null, text: string | undefined): boolean {
   if (!languageCovered(language)) return false;
-  const t = clean(text)
+  // Its keys and terms are left out ("... Ctrl+F5", "(Shift+F5)  (behind \">>\")", "G/L"): they join nothing (withoutTerms).
+  const keyless = (s: string) => withoutTerms(s).replace(/\(\s*\)/g, " ").replace(/\s+/g, " ").trim();
+  // SAP's "&" is a mnemonic or joins two functions ("Display order&post"): a join in any reading counts.
+  if (JOINED_RE.test(keyless(spaced(text)).replace(/&&/g, "").replace(/\([^()]*\)\s*$/, ""))) return false;
+  // A shortcut or a tooltip at the end ("(Shift+F5)") is left out, unless one names a commit ("Display log (Delete)",
+  // also before a Web GUI note: "Display log (Delete)  (behind \">>\")").
+  if ([...clean(text).matchAll(/\(([^()]*)\)/g)].some((m) => commitWord(m[1]))) return false;
+  const t = keyless(clean(text))
     .replace(/\([^()]*\)\s*$/, "")
     .replace(/\.\.\.|…/g, "")
     .trim();
@@ -830,17 +1022,17 @@ export function showsOnly(language: string | undefined | null, text: string | un
  * compounds ("Nachrichtenausgabe"); the others from the start of a word.
  */
 const ACT_WORDS: Record<SafeLanguage, string> = {
-  en: "print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|exe\\.?|runs?|start\\p{L}*|process\\p{L}*|repeat\\p{L}*|generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*|(?:re)?assigns?|distribute|distributes",
+  en: "print\\p{L}*|output|issu\\p{L}*|execut\\p{L}*|exec\\.?|exe\\.?|runs?|(?:re)?start\\p{L}*|process\\p{L}*|repeat\\p{L}*|(?:re-?)?generat\\p{L}*|transfer\\p{L}*|copy|copies|trigger\\p{L}*|mass|background|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow\\p{L}*|archiv\\p{L}*|reorgani[sz]\\p{L}*|convert\\p{L}*|clos\\p{L}* period|period-end|subscri\\p{L}*|(?:re)?assigns?|distribute|distributes",
   de: "\\p{L}*(druck|ausgabe|ausgeben|ausführ(?!lich)|starten|verarbeit|wiederhol|generier|übertrag|umbuch|kopier|einplan|auslös|massen|hintergrund|batch-input|job|mail|fax|workflow|archivier|reorganis|abschluss|verschieben|umsetz|abonnier|zuordnen|zuweisen|verteilen)\\p{L}*|ausf\\.?",
-  fr: "imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|exéc\\.?|lancer|lancement|démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|générer|génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*|(?:ré)?affecter|(?:ré)?attribuer|distribuer|répartir",
-  es: "imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|ejec\\.?|iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|generar|generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre|(?:re)?asignar|distribuir|repartir",
+  fr: "imprim\\p{L}*|impression|sortie|édit\\p{L}*|exécut\\p{L}*|exéc\\.?|lancer|lancement|(?:re)?démarr\\p{L}*|trait\\p{L}*|répét\\p{L}*|(?:ré)?générer|(?:ré)?génération|transf\\p{L}*|copier|copie|planifi\\p{L}*|déclench\\p{L}*|masse|arrière-plan|batch input|jobs?|e?-?mail\\p{L}*|télécopie|workflow|archiv\\p{L}*|clôtur\\p{L}*|(?:ré)?affecter|(?:ré)?attribuer|distribuer|répartir",
+  es: "imprim\\p{L}*|impresión|salida|emit\\p{L}*|emisión|ejecut\\p{L}*|ejec\\.?|(?:re)?iniciar|inicio|proces\\p{L}*|tratamiento|repet\\p{L}*|(?:re)?generar|(?:re)?generación|transf\\p{L}*|traslad\\p{L}*|copiar|copia|planificar|programar|desencaden\\p{L}*|masiv\\p{L}*|fondo|batch input|jobs?|e?-?mail\\p{L}*|fax|workflow|archiv\\p{L}*|cierre|(?:re)?asignar|distribuir|repartir",
 };
 const ACT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.values(ACT_WORDS).join("|")})(?![\\p{L}\\p{N}])`, "iu");
 
 /** Does a text name a function that acts beyond the screen (print, issue output, run, schedule...)? The word, or undefined. */
 export function actWord(...texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
-    for (const t of readings(text)) {
+    for (const t of readings(text, false, true)) {
       const m = ACT_RE.exec(t);
       if (m) return m[0].toLowerCase();
     }
@@ -948,7 +1140,7 @@ export function commitBesides(skip: readonly string[], ...texts: (string | undef
  * whatever SAP_WRITE says.
  */
 export function endsLogon(...texts: (string | undefined)[]): boolean {
-  return texts.flatMap(readings).some((c) => {
+  return texts.flatMap((t) => readings(t)).some((c) => {
     LOG_OFF_RE.lastIndex = 0;
     for (let m = LOG_OFF_RE.exec(c); m; m = LOG_OFF_RE.exec(c)) if (!negated(c.slice(0, m.index), "log off")) return true;
     return false;
@@ -1004,7 +1196,9 @@ export const SAVE_VKEYS: ReadonlySet<number> = new Set([11]);
  * (VA05, ME2N, FBL1N...), which read. A report that updates the database
  * usually has a test-run flag and asks before posting, but not always:
  * the README says so, and SAP_BLOCK_TCODES is the tool for known update
- * programs.
+ * programs. F8 and F2 are the program's own keys, though: they decide only
+ * where the words of their button say no more than their own names, and F8
+ * with no words only on a selection screen (core/safe-text.ts ownKeyDecides).
  */
 export const SAFE_VKEYS: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 8, 12, 15, 71, 80, 81, 82, 83, 84]);
 
@@ -1031,7 +1225,7 @@ export const SAFE_CODES: ReadonlySet<string> = new Set([
   ..."&OL0 &OAD".split(" "),
 ]);
 
-const bare = (code: string | undefined) => (code ?? "").trim().toUpperCase().replace(/^=/, "");
+const bare = (code: string | undefined) => visible(code).trim().toUpperCase().replace(/^=/, "");
 
 /** Does a function code save, post or delete? */
 export function commitCode(code: string | undefined): boolean {
@@ -1064,6 +1258,39 @@ export function isLogonScreen(program: string | undefined, screen: string | numb
 
 export const LOGON_REFUSAL = "This server never logs on; log on yourself, then ask again";
 
+/**
+ * Why a command that starts the ABAP Debugger ("/h", "/hs" for system programs too) is judged as a write: in
+ * the debugger a person may change values, jump over code and end the program, so it is never a plain read.
+ */
+export function debuggerCommand(code: string): string | undefined {
+  return /^\/hs?$/i.test(code.trim()) ? "starts the ABAP Debugger, where values can be changed and code skipped" : undefined;
+}
+
+/**
+ * What the agent is told when writes are off and it sent /h or /hs: not the hand-off of a write for the user to
+ * save (there is none: nothing was typed), but what the command does and who may do it.
+ */
+export function debuggerCommandRefusal(code: string): string {
+  const c = code.trim().toLowerCase();
+  return `${c} was not sent: it switches on the ABAP Debugger for this session, where values can be changed and code skipped, and writes are off. If debugging is needed, ask the user to switch it on (${c}) and run the step; you may then read the debugger (sap_look).`;
+}
+
+/** The program the ABAP Debugger's own session runs (the new debugger, of SAP NetWeaver 7.0 and later). */
+export const DEBUGGER_PROGRAM = "RSTPDAMAIN";
+
+/** The classic ABAP Debugger's program: it takes over the debugged session's own window (or Web GUI tab). */
+export const CLASSIC_DEBUGGER_PROGRAM = "SAPMSSY3";
+
+/**
+ * Is this screen the ABAP Debugger's, new or classic? By its program, which does not depend on the logon language;
+ * a window title "ABAP Debugger(1) (Exclusive)" counts only where the program is not said.
+ */
+export function isDebuggerScreen(program: string | undefined, title?: string): boolean {
+  const p = (program ?? "").trim().toUpperCase();
+  if (p) return p === DEBUGGER_PROGRAM || p === CLASSIC_DEBUGGER_PROGRAM;
+  return /^\s*ABAP Debugger\b/i.test(title ?? "");
+}
+
 export const CLOSES_SESSIONS = "closes SAP sessions; unsaved data is lost";
 
 /** What starts a transaction in the command field: "/n", "/o", "/*", or "*" with parameters ("*SE38 RS38M-PROGRAMM=Z"), and the spaces after it. */
@@ -1089,7 +1316,7 @@ const TCODE = /^[A-Z0-9_.]+/;
  * "SHELL-STARTGUI"); then the rest. No name for a command ("/h", "/11", "/i") or a function code ("=SAVE").
  */
 export function okcodeStart(value: string): { starts: string[]; name: string; rest: string } {
-  let s = value.trim().toUpperCase();
+  let s = visible(value).trim().toUpperCase();
   const starts: string[] = [];
   for (let m = START.exec(s); m && !namespaced(s, starts.length > 0); m = START.exec(s)) {
     starts.push(m[0].trim());
@@ -1129,7 +1356,7 @@ export type Okcode =
   | { kind: "unknown"; code: string };
 
 export function okcodeKind(value: string | undefined): Okcode {
-  const u = (value ?? "").trim().toUpperCase();
+  const u = visible(value).trim().toUpperCase();
   if (!u) return { kind: "empty" };
   const key = /^\/(\d+)$/.exec(u);
   if (key) return { kind: "key", key: Number(key[1]) };
@@ -1157,4 +1384,18 @@ export function isoDateAs(value: string, format: string | undefined): string | u
   if (!f || new Set([f[1], f[3], f[4]]).size !== 3) return undefined;
   const part = (p: string | undefined) => (p === "YYYY" ? y : p === "MM" ? mo : d);
   return [part(f[1]), part(f[3]), part(f[4])].join(f[2] ?? ".");
+}
+
+/** Words that say nothing about what a text names ("Maximum no. of hits" and "Row Index of Internal Tables" share only "of"). */
+const NAME_STOP = new Set(["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "für", "mit"]);
+const nameWords = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^a-z0-9äöüß]+/)
+    .filter((w) => w.length > 2 && !NAME_STOP.has(w));
+/** Do two texts say something alike: a word in common, or words that start the same (Valid / Validity)? */
+export function alike(a: string, b: string): boolean {
+  const x = nameWords(a);
+  const y = nameWords(b);
+  return x.some((p) => y.some((q) => p === q || (p.length >= 4 && q.length >= 4 && p.slice(0, 4) === q.slice(0, 4))));
 }

@@ -7,16 +7,18 @@ import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
 import { ActionError, type Action, type Assessment } from "../src/core/types.js";
 import { LOGON_REFUSAL } from "../src/core/words.js";
 import { WHOLE_SCREEN } from "../src/core/views.js";
-import { agentName, createServer, labelOn, statusTop, UNCHANGED, withStatus } from "../src/server.js";
+import { recordToolsOn } from "../src/record/tools.js";
+import { agentName, createServer, labelOn, recordToolsOff, statusTop, UNCHANGED, withStatus } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
 
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
 
 /** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` counts it). */
-async function setup(env: Record<string, string> = {}, canAsk = false) {
+/** `recordTools`: list sap_record, sap_replay and sap_history; default: what SAP_RECORD_TOOLS says (off in tests). */
+async function setup(env: Record<string, string> = {}, canAsk = false, recordTools?: boolean) {
   const surface = new FakeSurface("webgui");
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5 });
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [surface], pollMs: 5, ...(recordTools === undefined ? {} : { recordTools }) });
   const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
   const asked: unknown[] = [];
   if (canAsk)
@@ -71,7 +73,7 @@ describe("one normalised action for assess and act", () => {
 test.each(["field is a password field: this server never types a password. Type it yourself.", "This server never logs on; log on yourself, then ask again"])(
   "a driver refusal during act leaves credential input out of the session history: %s",
   async refusal => {
-    const { surface, call } = await setup();
+    const { surface, call } = await setup({}, false, true);
     const session = surface.add({ id: "chrome:1", transaction: "VA03" });
     await call("sap_act", { do: "key", key: "Enter" });
     session.failAct = new Error(refusal);
@@ -89,8 +91,7 @@ describe("the command field", () => {
     const { surface, call } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "SE38" });
     surface.add({ id: "chrome:1", system: "ABA" });
     for (const action of [
-      { do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nSE38" },
-      { do: "set", id: "okcd", value: "/nSE38" },
+      { do: "set", id: "wnd[0]/tbar[0]/okcd", value: "SE38" },
       { do: "focus", id: "#ToolbarOkCode" },
       { do: "dblclick", id: "tbar[0]/okcd" },
     ]) {
@@ -100,11 +101,21 @@ describe("the command field", () => {
     }
     expect(surface.log).toEqual([]);
   });
+  test("set with a command (/n, /o, /*) is that okcode, judged as one: the lists refuse a blocked transaction", async () => {
+    const { surface, call } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "SE38" });
+    surface.add({ id: "chrome:1", system: "ABA" });
+    for (const value of ["/nSE38", "/oSE38", "/*SE38"]) {
+      const r = await call("sap_act", { action: { do: "set", id: "okcd", value } });
+      expect([value, r.error, r.text.includes("SE38 is blocked")]).toEqual([value, true, true]);
+    }
+    // Judged, never acted on.
+    expect(surface.log.filter((e) => (e as { op: string }).op === "act")).toEqual([]);
+  });
 });
 
 describe("the transaction a session is in", () => {
   test.each(["single", "batch"])("a %s action landing in a blocked transaction is reported, left with /n and excluded from drafts", async mode => {
-    const { surface, call } = await setup({ SAP_BLOCK_TCODES: "SE38" });
+    const { surface, call } = await setup({ SAP_BLOCK_TCODES: "SE38" }, false, true);
     surface.add(
       { id: "chrome:1", system: "ABA", transaction: "SESSION_MANAGER" },
       {
@@ -519,7 +530,7 @@ describe("the SDK line in the answer", () => {
     const no = await setup({ SAP_WRITE: "off" });
     no.surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "VA02" }, { assess });
     expect((await no.call("sap_act", { action: { do: "key", key: 11 } })).text).not.toContain("code:");
-    const refused = await call("sap_act", { action: { do: "set", id: "okcd", value: "/nSE38" } });
+    const refused = await call("sap_act", { action: { do: "set", id: "okcd", value: "SE38" } });
     expect(refused.error).toBe(true);
     expect(refused.text).not.toContain("code:");
     // Its cost: one short line, about a dozen tokens (some 4 characters a token).
@@ -540,7 +551,7 @@ describe("the SDK line in the answer", () => {
   });
 
   test('sap_record {"op":"code"} with no recording on: a draft of the actions that ran on the session, the last 200', async () => {
-    const { surface, call } = await setup();
+    const { surface, call } = await setup({}, false, true);
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     expect((await call("sap_record", { op: "code" })).text).toContain("no action ran");
     await call("sap_act", { action: { do: "okcode", value: "/nVA03" } });
@@ -646,7 +657,7 @@ describe("a failed action says where the session is, compared with the screen as
   const base = [
     "TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001  SYSTEM XYZ (100)  USER TESTER  MODE 0",
     'WINDOW 0  "Display Order 4711: Overview"  area 26x185',
-    'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look id "mbar")',
+    'menu: Sales document | Edit | Goto | Extras | Environment | System | Help  (every entry: sap_look with id "mbar")',
     "keys: Item (F2) | Back (F3) | Display material (F8) | Select (F9) | Cancel (F12) | Exit (Shift+F3) | Header (Shift+F4)",
     'r0  Order  VBAK-VBELN@17="4711"',
   ].join("\n");
@@ -756,6 +767,20 @@ describe("the extension's side panel", () => {
     expect(labelOn(view, "wnd[0]/tbar[0]/btn[11]")).toBe("Save (Ctrl+S)");
     expect(labelOn(view, "btn[3]")).toBe("");
     expect(labelOn(undefined, "x")).toBe("");
+    // A button or a tab of a line that holds several: its text before its id.
+    const folded = "tbar[0]  toolbar  Back {btn[3]} (F3), Cancel {btn[12]} (F12)\ntabsHEAD  tabs  Sales {tabpT\\01} (selected), Shipping, Billing {tabpT\\02}";
+    expect(labelOn(folded, "btn[12]")).toBe("Cancel");
+    expect(labelOn(folded, "wnd[0]/tbar[0]/btn[3]")).toBe("Back");
+    expect(labelOn(folded, "tabpT\\02")).toBe("Shipping, Billing");
+    // A whole id names the toolbar and the window too: another toolbar's or a popup's button is not Back nor Cancel.
+    expect(labelOn(folded, "wnd[0]/tbar[1]/btn[3]")).toBe("");
+    expect(labelOn(folded, "tbar[1]/btn[3]")).toBe("");
+    expect(labelOn(folded, "wnd[1]/tbar[0]/btn[12]")).toBe("");
+    expect(labelOn(folded, "wnd[0]/usr/tabsHEAD/tabpT\\01")).toBe("Sales");
+    const popup = `WINDOW wnd[0]  "Main"\n${folded}\nWINDOW wnd[1]  "Popup"\nwnd[1]/tbar[0]  toolbar  Continue {wnd[1]/tbar[0]/btn[0]} (Enter)`;
+    expect(labelOn(popup, "wnd[1]/tbar[0]/btn[12]")).toBe("");
+    expect(labelOn(popup, "wnd[0]/tbar[0]/btn[12]")).toBe("Cancel");
+    expect(labelOn(popup, "wnd[1]/tbar[0]/btn[0]")).toBe("Continue");
   });
 
   test("the panel hears the agent's name and policy, then each step: ran or refused", async () => {
@@ -876,6 +901,104 @@ describe("parallel sessions", () => {
     expect(opened.text).toContain('Original session: "source". New session: "child".');
     expect((await call("sap_look", { session: "source" })).text).toContain("order A");
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
+  });
+
+  test("newSession with actions: the actions run in the new session, guarded there (bench INV-09: refused, a turn lost)", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "VA03" }, { view: "order A", openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, {
+        onAct: (a, s) => {
+          if (a.do === "okcode") s.info.transaction = "MMBE";
+          s.view = `stock ${String(a.value ?? a.do)}`;
+        },
+        assess: (a) => (a.do === "press" ? { risk: "commit", reason: "may write" } : { risk: "navigate", reason: "" }),
+      });
+      return { id: "child", verified: true };
+    } });
+    const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }, { do: "press", id: "btn[8]" }] });
+    expect(r.text).toContain('New session "child" opened at MMBE; the one before is "source".');
+    // The set ran in the new session; the press may write and writes are off: refused there, as in any batch.
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }, { do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }]);
+    expect(r.error).toBe(true);
+    expect((await call("sap_look", { session: "source" })).text).toContain("order A");
+  });
+
+  test("newSession with actions on SAP GUI: /o, then the actions in the new mode", async () => {
+    const source = "sapgui:/app/con[0]/ses[0]";
+    const child = "sapgui:/app/con[0]/ses[1]";
+    const surface = new FakeSurface("sapgui");
+    surface.add({ id: source, transaction: "SMEN" }, { onAct: () => {
+      surface.add({ id: child, transaction: "MMBE" }, { view: "stock list" });
+    } });
+    const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "off" }), structured: true });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = (await client.callTool({ name: "sap_act", arguments: { session: source, newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] } })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: unknown };
+      expect(result.content[0]?.text).toContain(`New session "${child}" opened at MMBE`);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({ sessionOpen: { source, child, outcome: "opened" } });
+      expect(surface.acts()).toEqual([{ do: "okcode", value: "/oMMBE" }, { do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("newSession with a step the batch refuses: refused before the session opens, nothing ran", async () => {
+    const { surface, call } = await setup();
+    let opened = 0;
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      opened++;
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (_, s) => { s.info.transaction = "VA03"; } });
+      return { id: "child", verified: true };
+    } });
+    const r = await call("sap_act", { session: "source", newSession: "VA03", actions: [{ do: "okcode", value: "/oVA02" }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain('Refused: action 1 of 1: "/oVA02" opens a new session');
+    expect(r.text).toContain("Nothing ran: no session was opened.");
+    const bad = await call("sap_act", { session: "source", newSession: "VA03", actions: [{ do: "set", id: "x", value: "1" }, { do: "fly" }] });
+    expect(bad.error).toBe(true);
+    expect(bad.text).toContain("Action 2 of 2:");
+    expect(opened).toBe(0);
+    expect(surface.acts()).toEqual([]);
+  });
+
+  test("newSession with actions on SAP GUI when no new mode is found: an error, the actions did not run", async () => {
+    const source = "sapgui:/app/con[0]/ses[0]";
+    const surface = new FakeSurface("sapgui");
+    surface.add({ id: source, transaction: "SMEN" }, { view: "menu" });
+    const { server } = createServer({ surfaces: [surface], policy: policyFromEnv({ SAP_WRITE: "off" }), structured: true, pollMs: 1 });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const result = (await client.callTool({ name: "sap_act", arguments: { session: source, newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] } })) as { isError?: boolean; content: { text?: string }[] };
+      const all = result.content.map((c) => c.text ?? "").join("\n");
+      expect(result.isError).toBe(true);
+      expect(all).toContain("Could not verify a new session");
+      expect(surface.acts()).toEqual([{ do: "okcode", value: "/oMMBE" }]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  test("newSession with a plain look opens the session only; another key beside it gives the form to send", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (_, s) => { s.info.transaction = "MMBE"; } });
+      return { id: "child", verified: true };
+    } });
+    const bad = await call("sap_act", { session: "source", newSession: "MMBE", do: "set", id: "x", value: "1" });
+    expect(bad.error).toBe(true);
+    expect(bad.text).toContain('beside newSession: put the actions in "actions", e.g. {"newSession":"MMBE","actions":[');
+    expect(surface.acts()).toEqual([]);
+    const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "look" }] });
+    expect(r.error).toBe(false);
+    expect(r.text).toContain('New session: "child"');
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }]);
   });
 
   test("a tab awaiting sign-in can be recovered by ID without sending the transaction", async () => {
@@ -1057,13 +1180,58 @@ describe("an action's answer needs no sap_look after it", () => {
   });
   test("sap_act says to act on its answer, sap_look what it is for, and tools/list stays within its budget", async () => {
     for (const write of ["off", "on"]) {
-      const { client } = await setup({ SAP_WRITE: write });
+      const { client } = await setup({ SAP_WRITE: write }, false, false);
       const tools = (await client.listTools()).tools;
       expect(tools.find((t) => t.name === "sap_act")?.description).toContain("act on the answer; do not call sap_look.");
       expect(tools.find((t) => t.name === "sap_look")?.description).toContain("only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full)");
       expect(client.getInstructions()).toContain("sap_look only for what it lacks");
-      // Read on every call: 10,295 characters when this was set (SAP-54), the same number of tools.
-      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(10_500);
+      // Read on every call: 10,295 characters when this was set (SAP-54), the same number of tools; open's "key" (an
+      // object by its id) added 31; sap_look's "query" (lines with a text, as grep) 104; open's key as an object
+      // ({"Customer":"USCU_S04"}, as the docs show it) 112. 2026-12-09: sap_record, sap_replay and sap_history off by
+      // default (0 calls in 176 Fiori bench runs, ~1.75k tokens on every model call) and sap_act's text trimmed: 6,008.
+      expect(JSON.stringify(tools).length).toBeLessThanOrEqual(6_050);
+      expect(client.getInstructions()?.length ?? 0).toBeLessThanOrEqual(1_150);
     }
+  });
+});
+
+describe("sap_record, sap_replay and sap_history are listed only on request", () => {
+  const RECORD = ["sap_history", "sap_record", "sap_replay"];
+  test("off by default: not listed, not in the instructions, and a call says how to turn them on", async () => {
+    const saved = { r: process.env.SAP_RECORD_TOOLS, c: process.env.SAP_CODE_TOOLS };
+    delete process.env.SAP_RECORD_TOOLS;
+    delete process.env.SAP_CODE_TOOLS;
+    try {
+      const { client, call, surface } = await setup();
+      surface.add({ id: "chrome:1", system: "ABA", transaction: "VA03" });
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const n of RECORD) expect(names).not.toContain(n);
+      expect(names).toEqual(["sap_sessions", "sap_use", "sap_look", "sap_act", "sap_screenshot"]);
+      expect(client.getInstructions()).not.toContain("sap_record");
+      expect(client.getInstructions()).not.toContain("sap_history");
+      for (const n of RECORD) {
+        const r = await call(n, { op: "start", name: "x" });
+        expect(r.error).toBe(true);
+        expect(r.text).toBe(recordToolsOff(n));
+        expect(r.text).toContain("SAP_RECORD_TOOLS=on");
+        expect(r.text).toContain("sap-ui-automation record start");
+      }
+      // Nothing was acted on, nothing recorded.
+      expect(surface.acts()).toEqual([]);
+    } finally {
+      for (const [k, v] of [["SAP_RECORD_TOOLS", saved.r], ["SAP_CODE_TOOLS", saved.c]] as const) if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  test("SAP_RECORD_TOOLS=on lists them and names them in the instructions; SAP_CODE_TOOLS=on too (a workflow starts from sap_history)", async () => {
+    expect(recordToolsOn({})).toBe(false);
+    for (const v of ["off", "1", "yes", ""]) expect(recordToolsOn({ SAP_RECORD_TOOLS: v })).toBe(false);
+    expect(recordToolsOn({ SAP_RECORD_TOOLS: "on" })).toBe(true);
+    expect(recordToolsOn({ SAP_RECORD_TOOLS: " ON " })).toBe(true);
+    expect(recordToolsOn({ SAP_CODE_TOOLS: "on" })).toBe(true);
+    const { client } = await setup({}, false, true);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    for (const n of RECORD) expect(names).toContain(n);
+    expect(client.getInstructions()).toContain("Record and repeat a regression test: sap_record, then sap_replay.");
   });
 });

@@ -17,10 +17,27 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "extension");
 const LEFT_OUT = new Set(["STORE.md", "REVIEW.md", "PROTOCOL.md", "README.md"]);
 
-const arg = (name) => {
-  const i = process.argv.indexOf(name);
-  return i > 0 ? process.argv[i + 1] : undefined;
-};
+const USAGE = "Usage: node scripts/pack-extension.mjs [--key path/to/key.pem] [--out file.zip]";
+/** --key and --out, each with a value (--key x or --key=x); anything else stops the script. */
+function options(argv) {
+  const got = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const eq = a.indexOf("=");
+    const name = eq < 0 ? a : a.slice(0, eq);
+    if (name !== "--key" && name !== "--out") fail(`Unknown argument ${a}.`);
+    const v = eq < 0 ? argv[++i] : a.slice(eq + 1);
+    if (!v || (eq < 0 && v.startsWith("-"))) fail(`${name} needs a value.`);
+    got[name] = v;
+  }
+  return got;
+}
+function fail(message) {
+  console.error(`${message}\n${USAGE}`);
+  process.exit(2);
+}
+const opts = options(process.argv.slice(2));
+const arg = (name) => opts[name];
 
 /** Every file of the extension folder, as zip paths with "/". */
 function files(dir) {

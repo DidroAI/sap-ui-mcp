@@ -58,16 +58,16 @@ control, with SAP's own ids, the label next to each field, its value and
 whether it can be edited:
 
 ```
-TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)
+TRANSACTION VA01  PROGRAM SAPMV45A  SCREEN 101  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "Create Sales Order: Initial Screen"
 okcd  command-field
-btn[3]  button  Back (F3)
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 btn[8]  button  Create with Reference (F8)
-ctxtVBAK-AUART  field  Order Type = "OR"  (edit)
+ctxtVBAK-AUART  field  Order Type = "OR"  (edit)  (f4)
 boxTEXT  group  Organizational Data
-ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)
-ctxtVBAK-VTWEG  field  Distribution Channel = ""  (edit)
-ctxtVBAK-SPART  field  Division = ""  (edit)
+ctxtVBAK-VKORG  field  Sales Organization = ""  (edit)  (f4)
+ctxtVBAK-VTWEG  field  Distribution Channel = ""  (edit)  (f4)
+ctxtVBAK-SPART  field  Division = ""  (edit)  (f4)
 mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, ...
 ```
 
@@ -79,7 +79,7 @@ only what changed:
 set wnd[0]/usr/ctxtVBAK-VKORG
 
 CHANGED 1 of 18 lines (same screen; every other line is unchanged):
-~ ctxtVBAK-VKORG  field  Sales Organization = "1000"  (edit)
+~ ctxtVBAK-VKORG  field  Sales Organization = "1000"  (edit)  (f4)
 ```
 
 [The screen view](../concepts/screen-view.md) explains every part of it.

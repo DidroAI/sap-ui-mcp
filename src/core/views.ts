@@ -7,7 +7,8 @@
  * closed leads back to the screen below it, which the agent saw before the
  * popup: the changes are then counted from that view, and the header says so.
  */
-import { diagColumns, diffViews, isFioriView, LISTED, popupOver, sameScreen } from "./diff.js";
+import { diagColumns, diffViews, isFioriView, LISTED, popupOver, sameApp, sameScreen } from "./diff.js";
+import { markSetBySap, SetBySap } from "./setbysap.js";
 
 export type ViewMode = "diff" | "full";
 
@@ -69,6 +70,8 @@ export class Views {
   private bySession = new Map<string, Given[]>();
   /** Per session: the long hints given on the screen it is on (`hintsOnce`). */
   private hints = new Map<string, HintMemory>();
+  /** Per session: the fields' values as the agent saw them, to mark what SAP changed by itself (setbysap.ts). */
+  private bySap = new SetBySap();
 
   /**
    * `shorten` false gives every view with its hints whole, as the CLI needs: it saves the screen to a file the
@@ -78,6 +81,11 @@ export class Views {
     readonly mode: ViewMode = "diff",
     private readonly shorten = true,
   ) {}
+
+  /** An action ran on the session (setbysap.ts: what it did tells SAP's changes from the agent's in the next views). */
+  ran(session: string, action: { do: string; id?: unknown; key?: unknown; value?: unknown; row?: unknown }): void {
+    this.bySap.ran(session, action, this.lastComplete(session));
+  }
 
   /** The agent was given this (compact) view of the session; `complete`: the view before its hints. */
   remember(session: string, view: string, complete = view, full = false): void {
@@ -100,6 +108,14 @@ export class Views {
     return this.bySession.get(session)?.at(-1)?.view;
   }
 
+  /**
+   * The view the agent got last as the driver read it, before its hints: a line said "as listed before" (the
+   * standard toolbar) still names its buttons there, for what reads a label off it (server.ts labelOn).
+   */
+  lastComplete(session: string): string | undefined {
+    return this.bySession.get(session)?.at(-1)?.complete;
+  }
+
   /** Is `view` (as the driver reads it) the one the agent was given last? */
   unchanged(session: string, view: string): boolean {
     return this.bySession.get(session)?.at(-1)?.complete === view;
@@ -108,6 +124,7 @@ export class Views {
   forget(session: string): void {
     this.bySession.delete(session);
     this.hints.delete(session);
+    this.bySap.forget(session);
   }
 
   /**
@@ -143,13 +160,20 @@ export class Views {
     // A diff counted from the view after a full one: the compact view did not go out whole, so the agent still holds
     // the full view's columns. Said so for the next answer too, until the view goes out whole.
     let carried = false;
+    // The fields SAP changed since the agent last saw them on this page (setbysap.ts), marked in what goes out.
+    const bySap = this.bySap.seen(session, complete);
+    let diffed = false;
     if (!whole && this.mode === "diff") {
       for (let i = kept.length - 1; i >= 0; i--) {
         const prev = kept[i] as Given;
+        // Another route of the same app (a Go, a draft saved): a diff too, when most lines are shared (bench
+        // 2026-12-08: such a step sent the whole ~2k view again).
+        let route = false;
         if (!sameScreen(prev.view, view)) {
           // Popups that opened over this screen and closed again: the screen below never left.
           if (popupOver(prev.view, view)) continue;
-          break;
+          if (!sameApp(prev.view, view)) break;
+          route = true;
         }
         // The popups that closed since: the top window of each view given after this screen.
         const closed = [...new Set(kept.slice(i + 1).map((v) => v.view.split("\n").filter((l) => l.startsWith("WINDOW ") || l.startsWith("POPUP ")).at(-1) ?? "").filter(Boolean))];
@@ -157,21 +181,32 @@ export class Views {
         // listed before" of the other surfaces compare as the legend they stand for: else the diff printed the
         // whole old legend as removed (VA02, ME21N, FB50, live 2026-11-25) and came out longer than the view.
         const before = diagWhole(prev.view, prev.complete);
-        const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true });
+        const d = diffViews(before, legendsOf(before, diagWhole(view, complete)), "", closed, { wholeHeads: prev.full === true, ...(route ? { route } : {}) });
         // Weighed against the whole view, before its hints (shortening it must not turn a short diff into a
         // whole view), and shorter than the view that would go out instead.
-        if (d.text.length <= complete.length * WORTH_IT && d.text.length < view.length) {
+        // A Fiori page where most lines changed (a section tab, a scroll): the page whole, not a diff longer to read
+        // than the page (bench 2026-12-07: 0.42 looks a run followed a diff).
+        const most = isFioriView(view) && d.total !== undefined && d.changed * 2 > d.total;
+        if (!most && d.text.length <= complete.length * WORTH_IT && d.text.length < view.length) {
           answer = d.text;
+          diffed = true;
           carried = prev.full === true;
         }
         break;
       }
-      if (answer === view) answer = fioriPopupFirst(view);
+      if (answer === view) {
+        // The launchpad's shell bar, as the agent was given it on the view before: said once (3.6% of what Fiori
+        // answers held, bench 2026-12-07). The diff compares the line as read (chromeOf, diagWhole).
+        const shell = view.split("\n").find((l) => l.startsWith("SHELL "));
+        const last = kept[kept.length - 1];
+        if (this.shorten && shell && last && last.complete.split("\n").includes(shell)) view = view.replace(shell, SHELL_AS_BEFORE);
+        answer = fioriPopupFirst(view);
+      }
     }
     // The hints this view's run counted as given did not go out: they start over.
     if (carried) this.hints.delete(session);
     this.remember(session, view, complete, carried);
-    return { text: answer, whole: answer === view };
+    return { text: markSetBySap(answer, bySap, isFioriView(complete), diffed), whole: answer === view };
   }
 }
 
@@ -236,12 +271,22 @@ export interface HintMemory {
 }
 
 /**
- * A DIAG window's menu bar, keys, toolbar or greyed-out keys line
- * (src/diag/view.ts windowLines): its kind, "menu", "keys", "toolbar" or
- * "greyed out".
+ * A window's menu bar, standard toolbar or function keys line: the compact
+ * view's `mbar  menubar  `, `tbar[0]  toolbar  `, `keys  keys  ` (every
+ * surface), or the DIAG full view's `menu: `, `keys: `, `toolbar: `,
+ * `greyed out (SAP does not offer...): ` (src/diag/view.ts windowLines).
+ * `kind` keys it; `head` is what the line keeps when its rest is "as listed
+ * before".
  */
-function chromeOf(line: string): string | undefined {
-  return /^(menu|keys|toolbar|greyed out)(?=: | \(SAP does not offer)/.exec(line)?.[1];
+/** A Fiori view's shell bar line, when it is as on the view before. */
+const SHELL_AS_BEFORE = "SHELL as before";
+
+function chromeOf(line: string): { kind: string; head: string } | undefined {
+  if (line.startsWith("SHELL ")) return { kind: "SHELL", head: "SHELL " };
+  const compact = /^(?:wnd\[\d+\]\/)?(mbar {2}menubar|tbar\[0\] {2}toolbar|keys {2}keys) {2}/.exec(line);
+  if (compact) return { kind: compact[1] as string, head: compact[0] };
+  const kind = /^(menu|keys|toolbar|greyed out)(?=: | \(SAP does not offer)/.exec(line)?.[1];
+  return kind ? { kind, head: `${kind}: ` } : undefined;
 }
 
 /**
@@ -300,13 +345,13 @@ export function hintsOnce(text: string, memory: HintMemory, brief = true): strin
   const out = lines
     .map((line) => {
       window = /^WINDOW (\S+)/.exec(line)?.[1] ?? window;
-      // DIAG: a window's menu bar, keys and toolbar, as the agent was given them last on this visit (chromeOf).
+      // A window's menu bar, standard toolbar and keys, as the agent was given them last on this visit (chromeOf).
       const chrome = chromeOf(line);
       if (chrome && memory.chrome) {
-        const key = `${window} ${chrome}`;
+        const key = `${window} ${chrome.kind}`;
         const same = memory.chrome.get(key) === line;
         memory.chrome.set(key, line);
-        return brief && same && line.length > 80 ? `${chrome}: ${LISTED}` : line;
+        return brief && same && line.length > 80 ? `${chrome.head}${LISTED}` : line;
       }
       if (/^\S+ {2}(?:table|grid) {2}/.test(line)) table = line.split("  ")[0] ?? "";
       // A table control's columns on a line of their own, under its line (ME21N: 700 characters).

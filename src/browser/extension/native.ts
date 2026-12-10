@@ -107,6 +107,37 @@ export function hostManifest(launcher: string): Record<string, unknown> {
   };
 }
 
+/** Characters cmd.exe reads as more than a path, even in quotes: the launcher's own path may have none. */
+const CMD_UNSAFE = /["&|<>^%\r\n]/;
+
+/**
+ * host.bat: the Node.js that installed it, else whichever is on PATH (an upgrade may have moved the first).
+ * In a .bat file `%` starts a variable even in quotes: it is doubled. A Node.js path with a quote or a line
+ * break cannot be written: then node from PATH.
+ */
+export function windowsLauncher(runtime: string, script: string): string {
+  const bat = (x: string) => `"${x.replace(/%/g, "%%")}"`;
+  const fallback = `node ${bat(script)} %*\r\n`;
+  if (/["\r\n]/.test(runtime)) return `@echo off\r\n${fallback}`;
+  return `@echo off\r\nif exist ${bat(runtime)} (\r\n  ${bat(runtime)} ${bat(script)} %*\r\n) else (\r\n  ${fallback})\r\n`;
+}
+
+/**
+ * host.sh: the Node.js (or Bun) that installed it, else node from the usual places (Homebrew, Volta, the
+ * newest nvm version): an upgrade removes the first, and Chrome starts the helper with a bare PATH.
+ */
+export function posixLauncher(runtime: string, script: string): string {
+  const q = (x: string) => `'${x.replace(/'/g, "'\\''")}'`;
+  return (
+    `#!/bin/sh\n# sap-ui-automation helper for the Chrome extension (written by \`sap-ui-automation extension install\`)\n` +
+    `if [ -x ${q(runtime)} ]; then exec ${q(runtime)} ${q(script)} "$@"; fi\n` +
+    `PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:$HOME/.volta/bin"\n` +
+    // nvm keeps each version in its own folder: the newest one. One assignment, so a $HOME with spaces stays whole.
+    `if ! command -v node >/dev/null 2>&1; then n="$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V -r | head -n 1)"; if [ -n "$n" ]; then PATH="$PATH:$n"; fi; fi\n` +
+    `exec node ${q(script)} "$@"\n`
+  );
+}
+
 /** Copies the host next to the pairing file and registers it with every Chromium browser found. */
 export function installNativeHost(options: InstallOptions = {}): InstallResult {
   const platform = options.platform ?? process.platform;
@@ -114,6 +145,8 @@ export function installNativeHost(options: InstallOptions = {}): InstallResult {
   const env = options.env ?? process.env;
   const path = platform === "win32" ? win32 : posix;
   const hostDir = path.join(path.dirname(pairingFile(platform, env, home)), "native-host");
+  // Chrome starts host.bat through cmd.exe: a folder cmd would read as more than a path cannot hold it.
+  if (platform === "win32" && CMD_UNSAFE.test(hostDir)) throw new Error(`The helper cannot be installed in ${hostDir}: cmd.exe cannot run a file whose path has " & | < > ^ or %`);
   mkdirSync(hostDir, { recursive: true, mode: 0o700 });
   const script = path.join(hostDir, "host.mjs");
   copyFileSync(bundledHostScript(), script);
@@ -121,22 +154,10 @@ export function installNativeHost(options: InstallOptions = {}): InstallResult {
   let launcher: string;
   if (platform === "win32") {
     launcher = path.join(hostDir, "host.bat");
-    // The Node.js that installed it, else whichever is on PATH (an upgrade may have moved the first).
-    writeFileSync(launcher, `@echo off\r\nif exist "${runtime}" (\r\n  "${runtime}" "${script}" %*\r\n) else (\r\n  node "${script}" %*\r\n)\r\n`);
+    writeFileSync(launcher, windowsLauncher(runtime, script));
   } else {
     launcher = path.join(hostDir, "host.sh");
-    const q = (x: string) => `'${x.replace(/'/g, "'\\''")}'`;
-    // The Node.js (or Bun) that installed it, else node from the usual places (Homebrew, Volta, the newest
-    // nvm version): an upgrade removes the first, and Chrome starts the helper with a bare PATH.
-    writeFileSync(
-      launcher,
-      `#!/bin/sh\n# sap-ui-automation helper for the Chrome extension (written by \`sap-ui-automation extension install\`)\n` +
-        `if [ -x ${q(runtime)} ]; then exec ${q(runtime)} ${q(script)} "$@"; fi\n` +
-        `PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:$HOME/.volta/bin"\n` +
-        // nvm keeps each version in its own folder: the newest one.
-        `if ! command -v node >/dev/null 2>&1; then for n in $(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V -r); do PATH="$PATH:$n"; break; done; fi\n` +
-        `exec node ${q(script)} "$@"\n`,
-    );
+    writeFileSync(launcher, posixLauncher(runtime, script));
     chmodSync(launcher, 0o755);
   }
   const manifest = JSON.stringify(hostManifest(launcher), null, 2);
@@ -243,7 +264,7 @@ export function nativeHostAnswers(platform: NodeJS.Platform = process.platform, 
   if (platform === "win32") launcher = win32.join(win32.dirname(pairingFile(platform, env, home)), "native-host", "host.bat");
   if (!launcher || !existsSync(launcher)) return { ok: false, error: "not installed" };
   // The launcher's path comes from a manifest or the profile folder: a path cmd would read as more than a path is refused.
-  if (!(win32.isAbsolute(launcher) || posix.isAbsolute(launcher)) || /["&|<>^%\r\n]/.test(launcher)) return { ok: false, error: `the helper's path cannot be run safely: ${launcher}` };
+  if (!(win32.isAbsolute(launcher) || posix.isAbsolute(launcher)) || CMD_UNSAFE.test(launcher)) return { ok: false, error: `the helper's path cannot be run safely: ${launcher}` };
   const body = Buffer.from(JSON.stringify({ cmd: "hello" }));
   const head = Buffer.alloc(4);
   head.writeUInt32LE(body.length);

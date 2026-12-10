@@ -111,6 +111,12 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["smart link with onAssign", { type: "sap.ui.comp.navpopover.SmartLink", id: "__link12", text: "4711", handlers: ["onAssign"] }, "commit", "control with a press handler that is not known to be safe"],
   ["smart link with its own handler", { type: "sap.ui.comp.navpopover.SmartLink", id: "__link13", text: "4711", handlers: ["_linkPressed"] }, "navigate", "link"],
   ["link to an app with onAssign", { type: "sap.m.Link", id: "__link14", text: "4711", href: "#SalesOrder-display", handlers: ["onAssign"] }, "commit", "button that is not known to be safe"],
+  // An address that starts the app in edit or create mode (a draft), on a link or a tile, as open judges it.
+  ["link to create mode", { type: "sap.m.Link", id: "__link20", text: "Create", href: "#SalesOrder-manageSalesOrderV2?preferredMode=create" }, "commit", "address opens the app in edit mode (a draft)"],
+  ["tile to create mode", { type: "sap.m.GenericTile", id: "__tile20", text: "Create Sales Orders", href: "#SalesOrder-manageSalesOrderV2?preferredMode=create" }, "commit", "address opens the app in edit mode (a draft)"],
+  ["link to a draft", { type: "sap.m.Link", id: "__link21", text: "4711", href: "#X-manage&/C_X(ID='1',IsActiveEntity=false)" }, "commit", "address opens the app in edit mode (a draft)"],
+  ["tile to a draft", { type: "sap.m.GenericTile", id: "__tile21", text: "Draft", href: "#X-manage&/C_X(ID='1',IsActiveEntity=false)" }, "commit", "address opens the app in edit mode (a draft)"],
+  ["link to a Web Dynpro app in edit mode", { type: "sap.m.Link", id: "__link22", text: "Questions", href: "#Q-manage?change_mode=EDIT" }, "commit", "address opens the app in edit mode (a draft)"],
   ["tile whose address runs a function", { type: "sap.m.GenericTile", id: "__tile9", text: "Goods Receipt", href: "#Shell-startGUI?sap-ui2-tcode=*MIGO%20DYNP_OKCODE=POST" }, "commit", "address carries a function code or does not decode"],
   // review S9(d): OK or the emphasized button of a question that is not known to be safe
   ["emphasized OK of a question", button("OK", { buttonType: "Emphasized", ...dialog("Confirmation", "Assign order 4711 to supplier 100?", "sap.m.MessageBox") }), "commit", "confirms a question"],
@@ -153,6 +159,18 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["Issue Output Preview", button("Issue Output Preview"), "commit", "button that is not known to be safe"],
   ["Issue Output (Preview)", button("Issue Output (Preview)"), "commit", "button that is not known to be safe"],
   ["Execute in Preview Mode", button("Execute in Preview Mode"), "commit", "button that is not known to be safe"],
+  // review P0 #2: only a print or output word goes with a preview
+  ["Email Preview", button("Email Preview"), "commit", "button that is not known to be safe"],
+  ["Trigger Preview", button("Trigger Preview"), "commit", "button that is not known to be safe"],
+  ["Execute Print Preview", button("Execute Print Preview"), "commit", "button that is not known to be safe"],
+  ["Mailvorschau", button("Mailvorschau"), "commit", "button that is not known to be safe"],
+  ["Preview of Email", button("Preview of Email"), "commit", "button that is not known to be safe"],
+  // follow-up of #126: a second function joined to the safe word, a posting noun; a "/" in a term joins nothing
+  ["Refresh and Settle", button("Refresh and Settle"), "commit", "button that is not known to be safe"],
+  ["Refresh/Settle", button("Refresh/Settle"), "commit", "button that is not known to be safe"],
+  ["Display and Settle", button("Display and Settle"), "commit", "button that is not known to be safe"],
+  ["Refresh with Posting", button("Refresh with Posting"), "commit", "text says it writes"],
+  ["Other G/L Account", button("Other G/L Account"), "navigate", "text says it does not write"],
   // review round 2, F4: a question in a popover or an action sheet; a question that also says input will be lost
   ["OK of a question in a popover", button("OK", dialog("Question", "Assign order 4711 to supplier 100?", "sap.m.Popover")), "commit", "confirms a question"],
   ["emphasized OK of a question in a popover", button("OK", { buttonType: "Emphasized", ...dialog("Question", "Assign order 4711 to supplier 100?", "sap.m.Popover") }), "commit", "confirms a question"],
@@ -213,7 +231,7 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
     "commit",
     "address carries a function code or does not decode",
   ],
-  ["link whose javascript: address a tab splits", { type: "sap.m.Link", id: "__link28", text: "Delete", href: "java\tscript:del()#SalesOrder-x" }, "commit", "text says it writes"],
+  ["link whose javascript: address a tab splits", { type: "sap.m.Link", id: "__link28", text: "Delete", href: "java\tscript:del()#SalesOrder-x" }, "commit", "address runs a script"],
   // review round 2, F3: a table's Export is a split menu button; exporting reads
   [
     "V4 table Export (a split menu button)",
@@ -652,7 +670,9 @@ describe("review round 3, verifier: allow lists that fail closed", () => {
       for (const t of ["Undo Posting", "Pay Invoice", "Retry"]) expect([h, t, assessControl(link(t, [h]), EN).risk]).toEqual([h, t, "commit"]);
     expect(assessControl(link("4711", ["onItemLinkPress"]), EN).risk).toBe("navigate");
     expect(assessControl(link("4711", ["onRetryLinkPress"]), EN).risk).toBe("commit");
-    expect(assessControl(link("Undo Posting", ["onDetailLinkPress"]), EN).risk).toBe("navigate");
+    expect(assessControl(link("Pay Invoice", ["onDetailLinkPress"]), EN).risk).toBe("navigate");
+    // "Posting" is a commit word (follow-up of #126): the text decides before the handler's name.
+    expect(assessControl(link("Undo Posting", ["onDetailLinkPress"]), EN).risk).toBe("commit");
     // A sign is no value: "+1" may vote or add.
     expect(assessControl(link("+1", ["onLinkPress"]), EN).risk).toBe("commit");
     // The cost, accepted: a link named for its object, on a name, is refused with writes off.

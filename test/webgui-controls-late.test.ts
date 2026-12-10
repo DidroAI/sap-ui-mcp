@@ -302,6 +302,61 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect((await inPage<number[] | undefined>("window.scrolls")) ?? []).toEqual([]);
   });
 
+  test("a read under a warning in the status bar scrolls nothing, not even sideways for \"cols\": a scroll would confirm the warning", async () => {
+    await open();
+    await plantColumn();
+    await page.evaluate(() => {
+      const m = document.createElement("div");
+      m.id = "wnd[0]/sbar_msg";
+      m.setAttribute("lsdata", "{0:'Delivery\\x20date\\x20lies\\x20in\\x20the\\x20past',1:'WARNING'}");
+      m.textContent = "Delivery date lies in the past";
+      document.body.appendChild(m);
+    });
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 1 }, cols: ["Plnt"] });
+    expect(got).toContain("not scrolled: the status bar shows a warning");
+    // The column is only scrolled out: not said to be missing, nor the table said to be scrolled.
+    expect(got).toContain("Column Plnt is not on show: not read.");
+    expect(got).not.toContain("no column Plnt");
+    expect(got).not.toContain("scrolled there");
+    expect(await page.locator("#PLANT0").count()).toBe(0);
+    expect(await inPage<number[] | undefined>("window.scrolls")).toBeUndefined();
+  });
+
+  test("a read under a warning asking for rows past those on show scrolls nothing down either, and says they were not read", async () => {
+    await open();
+    await page.evaluate(() => {
+      const m = document.createElement("div");
+      m.id = "wnd[0]/sbar_msg";
+      m.setAttribute("lsdata", "{0:'Delivery\\x20date\\x20lies\\x20in\\x20the\\x20past',1:'WARNING'}");
+      m.textContent = "Delivery date lies in the past";
+      document.body.appendChild(m);
+      document.getElementById("tbl1_vscroll")?.setAttribute("lsdata", "{0:1,1:5,3:2,6:'tbl1',10:8}");
+    });
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 5, to: 7 } });
+    expect(got).toContain("not scrolled: the status bar shows a warning");
+    // A scroll was not even tried (it would have found no scrollbar object here and said so instead).
+    expect(got).not.toContain("does not let the server move");
+    expect(got).toContain("Rows 5 to 7 are not on show: not read.");
+    expect(got).not.toContain("hold nothing");
+    expect((await inPage<number[] | undefined>("window.scrolls")) ?? []).toEqual([]);
+  });
+
+  test("a read where the server cannot move the scrollbar answers with what is on show, and says how to scroll", async () => {
+    await open();
+    // A vertical bar with more rows than on show, and no scrollbar object to move.
+    await page.evaluate(() => document.getElementById("tbl1_vscroll")?.setAttribute("lsdata", "{0:1,1:5,3:2,6:'tbl1',10:6}"));
+    const got = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 0, to: 5 } });
+    expect(got).toContain("not scrolled: this Web GUI does not let the server move tblZTC_ITEMS to a row");
+    expect(got).toContain('"to":"next"');
+    // Rows past those on show were not read: not said to hold nothing.
+    expect(got).toContain("are not on show: not read.");
+    expect(got).not.toContain("hold nothing");
+    expect(got).not.toContain("scrolled there");
+    const later = await view(session, { compact: true, id: "tblZTC_ITEMS", rows: { from: 3, to: 5 } });
+    expect(later).toContain("Rows 3 to 5 are not on show: not read.");
+    expect(later).not.toContain("hold nothing");
+  });
+
   test("the rows of a dropdown button's menu are named by their scripting id, judged and pressed", async () => {
     await open();
     const mine = "wnd[0]/shellcont/shell/dbtnSELECT/mnu/menu5113NEW:POS_BY_USER_QUERY";

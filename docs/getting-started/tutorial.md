@@ -101,15 +101,13 @@ npx sap-ui-automation look --print
 ```
 
 ```text
-TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101
+TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "SAP Easy Access"
 mbar  menubar  Menu {menu[0]}, Edit {menu[1]}, Favorites {menu[2]}, Extras {menu[3]}, System {menu[4]}, Help {menu[5]}
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 okcd  command-field
-btn[3]  button  Back   (F3)
-btn[15]  button  Exit   (Shift+F3)
-btn[12]  button  Cancel   (F12)
-btn[16]  button  User menu   (Shift+F10)
-btn[17]  button  SAP menu   (Ctrl+F10)
+btn[16]  button  User menu (Shift+F10)
+btn[17]  button  SAP menu (Ctrl+F10)
 cntlIMAGE_CONTAINER/shell  tree  9 nodes shown
   [+] Favorites  {node 1}
   [-] SAP menu  {node 2}
@@ -123,10 +121,11 @@ cntlIMAGE_CONTAINER/shell  tree  9 nodes shown
 ```
 
 This is the view an agent reads ([The screen view](../concepts/screen-view.md)):
-a header with the transaction, program and screen number, the window and
-its title, then one line per control. Each line starts with the
-control's id, which actions name: `okcd` is the command field, `btn[3]` is
-Back (F3). Without `--print`, `look` writes the screen to a file and prints
+a header with the transaction, program, screen number, system and user,
+the window and its title, then one line per control. Each line starts
+with the control's id, which actions name: `okcd` is the command field.
+The standard toolbar is one line, each button with its id in braces:
+`btn[3]` is Back (F3). Without `--print`, `look` writes the screen to a file and prints
 only the header and the file's path: that keeps whole screens out of an
 agent's context until it needs them.
 
@@ -147,13 +146,13 @@ npx sap-ui-automation okcode /nVA03
 okcode /nVA03
 
 This is the whole screen.
-TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102
+TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102  SYSTEM ABA (800)  USER JDOE
 WINDOW wnd[0]  "Display Sales Order: Initial Screen"
 mbar  menubar  Sales document {menu[0]}, Edit {menu[1]}, Goto {menu[2]}, Environment {menu[3]}, System {menu[4]}, Help {menu[5]}
+tbar[0]  toolbar  Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)
 okcd  command-field
-btn[3]  button  Back   (F3)
 …
-ctxtVBAK-VBELN  field  Order = ""  (edit)
+ctxtVBAK-VBELN  field  Order = ""  (edit)  (f4)
 boxRV45S-SUCH  group  Search Criteria
 …
 screen: .sap-gui/screens/1-act.txt
@@ -170,7 +169,7 @@ npx sap-ui-automation act set ctxtVBAK-VBELN 12345
 set ctxtVBAK-VBELN = "12345"
 
 CHANGED 1 of 22 lines on VA03 · "Display Sales Order: Initial Screen" (same screen; every other line is unchanged):
-~ ctxtVBAK-VBELN  field  Order = "12345"  (edit)
+~ ctxtVBAK-VBELN  field  Order = "12345"  (edit)  (f4)
 screen: .sap-gui/screens/2-act.txt
 ```
 
@@ -189,12 +188,12 @@ TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001
 NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)
 WINDOW wnd[0]  "Display Standard Order 12345: Overview"
 …
-ctxtVBAK-VBELN  field  Standard Order = "12345"  (read-only)
+ctxtVBAK-VBELN  field  Standard Order = "12345"  (read-only)  (f4)
 txtVBAK-NETWR  field  Net value = "1,250.00"  (read-only)
-ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)
+ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)  (f4)
 txtVBKD-BSTKD  field  Purch. Order No. = "PO-4471"  (read-only)
 …
-ctxtKUAGV-KUNNR  field  Sold-To Party = "100001"  (read-only)
+ctxtKUAGV-KUNNR  field  Sold-To Party = "100001"  (read-only)  (f4)
 txtKUAGV-TXTPA  field  Sold-To Party = "Customer A / Street 1 / 00000 City"  (read-only)
 …
 screen: .sap-gui/screens/3-act.txt
@@ -276,12 +275,12 @@ TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001
 NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)
 WINDOW wnd[0]  "Display Standard Order 12345: Overview"
 …
-ctxtVBAK-VBELN  field  Standard Order = "12345"  (read-only)
+ctxtVBAK-VBELN  field  Standard Order = "12345"  (read-only)  (f4)
 txtVBAK-NETWR  field  Net value = "1,250.00"  (read-only)
-ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)
+ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)  (f4)
 txtVBKD-BSTKD  field  Purch. Order No. = "PO-4471"  (read-only)
 …
-ctxtKUAGV-KUNNR  field  Sold-To Party = "100001"  (read-only)
+ctxtKUAGV-KUNNR  field  Sold-To Party = "100001"  (read-only)  (f4)
 txtKUAGV-TXTPA  field  Sold-To Party = "Customer A / Street 1 / 00000 City"  (read-only)
 …
 screen: .sap-gui/screens/6-act.txt
@@ -395,12 +394,12 @@ TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 4001
 NUMBERS 1,234.56  (decimal point: "1,000" is one thousand, "1.000" is one)
 WINDOW wnd[0]  "Display Standard Order 12346: Overview"
 …
-ctxtVBAK-VBELN  field  Standard Order = "12346"  (read-only)
+ctxtVBAK-VBELN  field  Standard Order = "12346"  (read-only)  (f4)
 txtVBAK-NETWR  field  Net value = "480.00"  (read-only)
-ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)
+ctxtVBAK-WAERK  field  Net value = "EUR"  (read-only)  (f4)
 txtVBKD-BSTKD  field  Purch. Order No. = "PO-4502"  (read-only)
 …
-ctxtKUAGV-KUNNR  field  Sold-To Party = "100002"  (read-only)
+ctxtKUAGV-KUNNR  field  Sold-To Party = "100002"  (read-only)  (f4)
 txtKUAGV-TXTPA  field  Sold-To Party = "Customer B / Street 2 / 00000 City"  (read-only)
 …
 ```
@@ -443,7 +442,7 @@ Screen at the failure:
 TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 102
 WINDOW wnd[0]  "Display Sales Order: Initial Screen"
 …
-ctxtVBAK-VBELN  field  Order = "99999999"  (edit)
+ctxtVBAK-VBELN  field  Order = "99999999"  (edit)  (f4)
 …
 sbar  status  E: SD document 99999999 is not in the database or has been archived
 …
@@ -567,7 +566,8 @@ Other clients take `SAP_WRITE=off` in their `env` block
 > for order 12346 and tell me why it fails. Then replay it so that it
 > passes.
 
-Each command of this page is one tool call:
+Each command of this page is one tool call. The record tools are listed
+only with `SAP_RECORD_TOOLS=on` in the server's settings:
 
 | Command | MCP tool |
 | --- | --- |

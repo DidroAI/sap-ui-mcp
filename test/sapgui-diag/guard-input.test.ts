@@ -162,7 +162,7 @@ describe("a choice in a dropdown with a function code is judged as set is (revie
     expect(assess(m, { do: "combo", id: "ZHDR-ACTION" }).risk).toBe("read");
   });
   test("on a screen that only displays, a choice that sends a function code moves to another view, as set does", () => {
-    const shows = screen([main({ title: "Display Standard Order 1: Overview", keys: [{ vkey: 3, key: "F3", text: "Back", tooltip: "", icon: "", enabled: true }], elements: [el({ kind: "dropdown", name: "ZHDR-VIEW", text: "", fcode: "TAB01", row: 4, col: 20, width: 12 })] })]);
+    const shows = screen([main({ title: "Display Standard Order 1: Overview", keys: [{ vkey: 3, key: "F3", text: "Back", tooltip: "", icon: "", enabled: true }], keysRead: true, elements: [el({ kind: "dropdown", name: "ZHDR-VIEW", text: "", fcode: "TAB01", row: 4, col: 20, width: 12 })] })]);
     expect(assess(shows, { do: "combo", id: "ZHDR-VIEW", key: "B" }).risk).toBe("navigate");
     expect(assess(shows, { do: "set", id: "ZHDR-VIEW", value: "B" }).risk).toBe("navigate");
   });
@@ -487,7 +487,7 @@ describe("recheck: a box ticked and not sent is held back like a typed value", (
     const f = fake(screen());
     await f.d.act({ do: "check", id: "ZHDR-FLAG" });
     expect(acts(f)).toEqual(["click"]);
-    expect(await f.d.look({ compact: true })).toContain("[x] Flag ZHDR-FLAG@20 (ticked, sent with the next Enter)");
+    expect(await f.d.look({ compact: true })).toContain("chkZHDR-FLAG  checkbox  [x] Flag  (ticked, sent with the next Enter)");
     await expect(f.d.act({ do: "scroll", id: "TC_ITEMS", to: "next" })).rejects.toThrow("ZHDR-FLAG ticked) has not reached SAP yet");
     expect(await f.d.look({ compact: true, id: "TC_ITEMS", rows: { from: 20, to: 25 } })).toContain("not reached SAP yet, and scrolling would send them");
     expect(acts(f)).toEqual(["click"]);
@@ -510,7 +510,7 @@ describe("live 2026-11-20: ids an agent wrote the scripting way", () => {
   });
   test("an id that names nothing is said so with the closest ids, not refused as a write", async () => {
     const f = fake(screen());
-    await expect(f.d.assess({ do: "select", id: "ZHDR-NOTX" })).rejects.toThrow('No control "ZHDR-NOTX" on this screen (closest: ZHDR-NOTE');
+    await expect(f.d.assess({ do: "select", id: "ZHDR-NOTX" })).rejects.toThrow('No control "ZHDR-NOTX" on this screen (closest: txtZHDR-NOTE');
     await expect(f.d.assess({ do: "dblclick", id: "lbl[9,40]" })).resolves.toMatchObject({ risk: "navigate" });
     expect(acts(f)).toEqual([]);
   });
@@ -557,5 +557,27 @@ describe("a key the input host cannot type is refused before the guard", () => {
     const f = fake(screen());
     expect((await f.d.assess({ do: "key", key: "Control+F" })).risk).toBeDefined();
     expect((await f.d.assess({ do: "key", key: 86 })).risk).toBeDefined();
+  });
+});
+
+describe("review P0 7: the grid toolbar button found is judged by its own words, not only by commit words", () => {
+  const found = async (name: string, code: string) => {
+    const f = fake(screen(), [{ name, tip: "", enabled: true, x: 600, y: 250 }]);
+    expect(assessDiag(screen(), { do: "toolbar", id: "GRID_CONT", button: code }).risk).toBe("navigate");
+    await expect(f.d.act({ do: "toolbar", id: "GRID_CONT", button: code })).rejects.toThrow("which may write to SAP: nothing was pressed");
+    expect(acts(f)).toEqual([]);
+  };
+  test("a safe ALV code whose words start a button that prints, processes, exports or closes a period: refused", async () => {
+    await found("Details and Print", "&DETAIL");
+    await found("Details and Process", "&DETAIL");
+    await found("Refresh and Export", "&REFRESH");
+    await found("Refresh and Close Period", "&REFRESH");
+  });
+  test("the button the code means is pressed", async () => {
+    for (const [name, code] of [["Details", "&DETAIL"], ["Refresh", "&REFRESH"], ["Set Filter", "&MB_FILTER"]]) {
+      const f = fake(screen(), [{ name: name as string, tip: "", enabled: true, x: 600, y: 250 }]);
+      await f.d.act({ do: "toolbar", id: "GRID_CONT", button: code as string });
+      expect(acts(f)).toEqual(["press"]);
+    }
   });
 });

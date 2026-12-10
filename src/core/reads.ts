@@ -11,12 +11,14 @@
  */
 import { ActionError } from "./types.js";
 
-/** What a read asks for: `sap_look`'s "id", "rows", "cols" and "full". */
+/** What a read asks for: `sap_look`'s "id", "rows", "cols", "full" and "query". */
 export interface ReadArgs {
   id?: string;
   rows?: string;
   cols?: string;
   full?: boolean;
+  /** Only the lines that hold this text (core/query.ts). */
+  query?: string;
 }
 
 /**
@@ -59,6 +61,8 @@ export function readArgsOf(raw: unknown): ReadArgs | undefined {
   if (rows) out.rows = rows;
   if (cols) out.cols = cols;
   if (r.full === true) out.full = true;
+  const query = typeof r.query === "string" ? r.query.trim() : undefined;
+  if (query) out.query = query;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -86,6 +90,62 @@ export function readRange(rows: string): { from: number; to: number; note?: stri
   return { from, to, ...(notes.length ? { note: `("rows" ${notes.join("; ")})` } : {}) };
 }
 
+/** The characters a full view of a Fiori page may have (bench 2026-12-07: 70-97k, past what the agent's tool result takes). */
+export const FULL_CAP = VIEW_BUDGET;
+
+/**
+ * A full view cut to `cap` characters at a line end, with what goes on: the control the cut falls in (its
+ * innermost container with an id) and the controls after it at each level around it, each read whole with sap_look "id". The
+ * view as it is when it fits.
+ */
+export function cutFull(view: string, cap = FULL_CAP): string {
+  if (view.length <= cap) return view;
+  const end = view.lastIndexOf("\n", cap);
+  const head = view.slice(0, end > 0 ? end : cap);
+  const before = head.split("\n");
+  const rest = view.slice(head.length).split("\n").filter((l) => l.trim());
+  const indent = (l: string) => /^ */.exec(l)?.[0].length ?? 0;
+  // An id on a line of a view: "id=<id>" (full), "#<id>" (compact), "<id>  <kind>" (SAP GUI, Web GUI).
+  const idOf = (l: string) => /(?:^|\s)(?:id=|#)(\S+)/.exec(l)?.[1] ?? /^(\S+) {2}\S/.exec(l)?.[1];
+  const what = (l: string) => {
+    const t = l.trim();
+    const type = t.split(/\s/, 1)[0] ?? "";
+    return `${type.replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} ${idOf(l)}`;
+  };
+  // The containers the cut falls in, innermost first: each line above it less indented than the one before. Named:
+  // the innermost table, list, section, panel, form or dialog among them, else the innermost.
+  const chain: string[] = [];
+  for (let k = before.length - 1, at = indent(rest[0] ?? ""); k >= 0 && at > 0; k--) {
+    const l = before[k] as string;
+    if (!l.trim() || indent(l) >= at) continue;
+    at = indent(l);
+    if (idOf(l)) chain.push(l);
+  }
+  const container = (l: string) => {
+    const [type = "", kind = ""] = l.trim().split(/\s+/, 2);
+    return /(Table|List|Tree|Section|Panel|Form|Dialog|Popover)$/.test(type.split(".").pop() ?? "") || /^(grid|table|tree|list)$/.test(kind);
+  };
+  const inside = chain.find(container) ?? chain[0];
+  // After it: the controls left out that are not inside it, at every level of its ancestors (a footer bar after the
+  // table, a section after the one the table is in), in order. A control named is read whole, so what is inside it
+  // is not named.
+  const ids: string[] = [];
+  let floor = inside ? indent(inside) : Number.POSITIVE_INFINITY;
+  for (const l of rest) {
+    const id = idOf(l);
+    if (!id || indent(l) > floor) continue;
+    floor = indent(l);
+    if (!ids.includes(id)) ids.push(id);
+  }
+  const parts = [
+    inside ? `the cut is inside ${what(inside)}: sap_look {"id":"${idOf(inside)}"} reads it whole (a table: add "rows")` : "",
+    ids.length
+      ? `after it ${ids.length === 1 ? "comes one more, read by its id" : `come ${ids.length} more, each read by its id`}: ${ids.slice(0, 10).join(", ")}${ids.length > 10 ? ", ..." : ""}`
+      : "",
+  ].filter(Boolean);
+  return `${head}\nNOTE the full view has ${view.length.toLocaleString("en-US")} characters, cut after the first ${head.length.toLocaleString("en-US")}${parts.length ? `: ${parts.join("; ")}` : ""}.`;
+}
+
 /** "VBELN, 'NETWR'" or ["VBELN","NETWR"]: the column names, trimmed. */
 export function readCols(cols: string): string[] {
   return cols
@@ -99,6 +159,13 @@ export function lookCall(id: string, from: number, to: number): string {
   const end = Math.min(to, from + MAX_READ_ROWS - 1);
   return `sap_look ${JSON.stringify({ id, rows: from === end ? String(from) : `${from}-${end}` })}`;
 }
+
+/**
+ * The container a scripting id of a custom control names (`cntlRESULT_LIST/shell`, a tree in a docking container
+ * `cntlG_CUSTOM_MAIN/shellcont[1]/shell`, also in a whole path `wnd[0]/usr/cntlGRID1/shell`): `RESULT_LIST`. DIAG
+ * names its grids and trees by container; any other id is given back as it is.
+ */
+export const containerOf = (id: string): string => /(?:^|\/)cntl([^/]+)\/(?:shellcont\[\d+\]\/)?shell$/i.exec(id.trim())?.[1] ?? id;
 
 /** A control of a view that has rows: its id as an action takes it, its kind, and the line its head is on. */
 export interface RowControl {
@@ -140,7 +207,8 @@ export function rowControl(view: string, id: string): RowControl | undefined {
   const want = id.trim().toLowerCase();
   if (!want) return undefined;
   const all = rowControls(view);
-  return all.find((c) => c.id.toLowerCase() === want) ?? all.find((c) => c.id.toLowerCase().endsWith(`/${want}`) || want.endsWith(`/${c.id.toLowerCase()}`));
+  const bare = containerOf(want).toLowerCase();
+  return all.find((c) => c.id.toLowerCase() === want) ?? all.find((c) => c.id.toLowerCase().endsWith(`/${want}`) || want.endsWith(`/${c.id.toLowerCase()}`)) ?? all.find((c) => containerOf(c.id).toLowerCase() === bare);
 }
 
 /** The row lines of a control of a view (`  row N...`), with their numbers. */
@@ -156,6 +224,37 @@ export function rowLines(view: string, c: RowControl): { n: number; text: string
   return out;
 }
 
+/**
+ * Where a scroll asked for would put the first row: `to` (a row from 0, "next", "prev", "first", "last") from
+ * `from`, a page of `visible` rows, `total` rows; within the rows the control can start at. Undefined when
+ * not known ("here", sideways, no page size).
+ */
+export function scrollAim(to: unknown, from: number, visible: number | undefined, total: number | undefined): number | undefined {
+  if (visible === undefined || total === undefined || Number.isNaN(visible) || Number.isNaN(total) || visible < 1) return undefined;
+  const max = Math.max(0, total - visible);
+  const want = typeof to === "number" ? to : to === "next" ? from + visible : to === "prev" ? from - visible : to === "first" ? 0 : to === "last" ? max : undefined;
+  return want === undefined ? undefined : Math.max(0, Math.min(Math.floor(want), max));
+}
+
+/**
+ * A scroll's answer, the same on every surface: "moved X to rows 40 to 59 of 120", "X is already there: rows
+ * ...", or "X did not move" when SAP kept it short of the row asked for (`aimed`). Rows count from 0; the
+ * last row of the control is said ("the end") so that no read is aimed past it. Said wrongly, an agent was
+ * told "already there: rows 6 to 11" for "to 0" on a table that SAP did not move, and looked again and again
+ * (bench MD-01, Web GUI ECC, 2026-12-06).
+ */
+export function scrollAnswer(a: { id: string; unit?: "rows" | "lines"; from: number; first: number; last: number; total: number | undefined; aimed?: number | undefined; why?: string }): string {
+  const unit = a.unit ?? "rows";
+  const of = a.total === undefined || Number.isNaN(a.total) ? "" : ` of ${a.total}`;
+  const end = a.total !== undefined && !Number.isNaN(a.total) && a.last >= a.total - 1 ? " (the end)" : "";
+  const where = `${unit} ${a.first} to ${a.last}${of}${end}`;
+  // Short of a row past the end is the end, not a scroll SAP refused (a page size one off says so too).
+  const atEnd = a.total !== undefined && a.last >= a.total - 1;
+  if (a.first === a.from && a.aimed !== undefined && a.aimed !== a.first && !(a.aimed > a.first && atEnd))
+    return `${a.id} did not move: it still shows ${where}, not ${unit.slice(0, -1)} ${a.aimed}${a.why ? `. ${a.why}` : ""}`;
+  return a.first === a.from ? `${a.id} is already there: ${where}` : `moved ${a.id} to ${where}`;
+}
+
 /** The most rows a scroll's answer lists. */
 export const SCROLL_ROWS = 15;
 
@@ -168,13 +267,14 @@ export const SCROLL_ROWS = 15;
  * "" when there is nothing to add.
  */
 export function scrollAddition(note: string, view: string, shown: string): string {
-  const m = /(?:^|\b)(?:scrolled (\S+?)|(\S+) is already there): (?:rows|lines) (\d+) to (\d+)(?: of (\d+))?/.exec(note);
+  // "moved the page to show X: rows ..." (Web GUI: the rows below the page came into view) is a scroll that moved.
+  const m = /(?:^|\b)(?:scrolled (\S+?): |moved the page to show (\S+?): |moved (\S+) to |(\S+) is already there: )(?:rows|lines) (\d+) to (\d+)(?: of (\d+))?/.exec(note);
   if (!m) return "";
-  const id = (m[1] ?? m[2] ?? "").replace(/:$/, "");
-  const from = Number(m[3]);
-  const to = Number(m[4]);
-  const total = m[5] === undefined ? undefined : Number(m[5]);
-  if (m[2] !== undefined) {
+  const id = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").replace(/:$/, "");
+  const from = Number(m[5]);
+  const to = Number(m[6]);
+  const total = m[7] === undefined ? undefined : Number(m[7]);
+  if (m[4] !== undefined) {
     const off: string[] = [];
     if (from > 0) off.push(`rows 0 to ${from - 1} (${lookCall(id, 0, from - 1)})`);
     if (total !== undefined && to + 1 < total) off.push(`rows ${to + 1} to ${total - 1} (${lookCall(id, to + 1, total - 1)})`);

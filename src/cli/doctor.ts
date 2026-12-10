@@ -1,6 +1,6 @@
 /**
  * `doctor`: what the server can reach on this machine, as a short report a person or an agent can
- * act on. One block per area (Chrome serves Web GUI and Fiori, so its checks appear once), one line
+ * act on. One block per area (Chrome serves Web GUI, Fiori and Web Dynpro, so its checks appear once), one line
  * per check (✓ passed, ✗ failed, – not checked), and under a failed one its fix after a →. Then the
  * routes (src/cli/route.ts): how far each is from a first verified read of the SAP screen, with its
  * one next action after a → (the fix of the check that holds it is said there, not twice), and the
@@ -14,8 +14,9 @@ import { probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMod
 import { diagNotStarted, type SessionProbe } from "../sapgui-diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
-  webgui: "Browser: Web GUI and Fiori",
-  fiori: "Browser: Web GUI and Fiori",
+  webgui: "Browser: Web GUI, Fiori, Web Dynpro",
+  webdynpro: "Browser: Web GUI, Fiori, Web Dynpro",
+  fiori: "Browser: Web GUI, Fiori, Web Dynpro",
   sapgui: "SAP GUI for Windows",
   "sapgui (diag)": "SAP GUI for Windows: network reader (DIAG)",
 };
@@ -43,6 +44,16 @@ export interface DoctorOptions {
  * logged on by then; how to log on in a headless SAP window is the route's → step before it.
  */
 const READY = "Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)";
+
+/** doctorReport, then stops what the checks started (the surfaces' hosts, the Chrome connection), even when it throws. */
+export async function doctorAndClose(surfaces: Surface[], version: string, disconnect: () => Promise<void>, platform: NodeJS.Platform = process.platform, options: DoctorOptions = {}): Promise<DoctorReport> {
+  try {
+    return await doctorReport(surfaces, version, platform, options);
+  } finally {
+    for (const s of surfaces) await s.close?.().catch(() => {});
+    await disconnect().catch(() => {});
+  }
+}
 
 export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, options: DoctorOptions = {}): Promise<DoctorReport> {
   const env = options.env ?? process.env;

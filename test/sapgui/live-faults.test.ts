@@ -119,6 +119,10 @@ describe("sapgui: a toolbar's menu button (ME23N's document overview, Selection 
     expect((await d.assess({ do: "toolbar", id: "shell[0]", button: "REFRESH", value: "Delete" })).risk).toBe("commit");
     expect((await d.assess({ do: "toolbar", id: "shell[0]", button: "SELECT", value: "Purchase orders" })).risk).toBe("navigate");
   });
+  test("an entry that names an edit stays a write on the query menu, also in fullwidth letters (SAP-10)", async () => {
+    const { d } = await on(overview);
+    for (const value of ["Change query", "Ｃｈａｎｇｅ query", "Ｍａｉｎｔａｉｎ queries"]) expect([value, (await d.assess({ do: "toolbar", id: "shell[0]", button: "SELECT", value })).risk]).toEqual([value, "commit"]);
+  });
 });
 
 describe("sapgui: a field SAP keeps closed is refused with the reason (FB50, live 2026-11-25)", () => {
@@ -171,8 +175,8 @@ describe("sapgui: a click on a grid's cell selects its row (FB02, live 2026-11-2
   test("the guard judges it as selecting a row, not as an unknown press", async () => {
     const { d } = await on(grid);
     expect(await d.assess({ do: "click", id: "cntlCTRL_CONTAINERBSEG/shell", row: 1, col: "KTONR" })).toMatchObject({ risk: "navigate" });
-    // Without a row it stays unknown: under writes off it is refused.
-    expect((await d.assess({ do: "click", id: "cntlCTRL_CONTAINERBSEG/shell" })).risk).not.toBe("navigate");
+    // Without a row a grid is no button: refused before any risk, with what to use instead, and nothing is sent.
+    await expect(d.assess({ do: "click", id: "cntlCTRL_CONTAINERBSEG/shell" })).rejects.toThrow('is a GuiShell, not a button: use "select" for a tab');
   });
 });
 

@@ -14,6 +14,11 @@ export function keyName(k: unknown): string {
 }
 
 const lastSegment = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+/** The SAP name in a control's id ("VBAK-VBELN"); none in a Web Dynpro stable id ("page_header.btn_save"). */
+const techOf = (id: string) => {
+  const last = lastSegment(id);
+  return /[.:]/.test(last) ? "" : last.replace(/^[a-z]+(?=[A-Z])/, "");
+};
 
 /**
  * Refuses a recording with a step a person did that maps to no action (`unmapped`): an export would skip it
@@ -34,11 +39,32 @@ export const SECRET_VALUE = "(secret: never recorded, give it when you run the t
 /** `"Standard Order" (VBAK-VBELN)`: the label a tester sees, and the field name a consultant looks for. */
 export function controlName(s: Step): string {
   const id = String(s.target?.id ?? s.action?.id ?? "");
-  const tech = lastSegment(id).replace(/^[a-z]+(?=[A-Z])/, "");
+  const tech = techOf(id);
   const label = s.target?.label;
   // The field name helps a consultant find a field; a tab or a button has none worth showing.
   const named = ["field", "checkbox", "radio", "dropdown"].includes(s.target?.type ?? "") && /[A-Z]/.test(tech);
-  return label ? `"${label}"${named ? ` (${tech})` : ""}` : tech || id;
+  return label ? `"${label}"${named ? ` (${tech})` : ""}` : tech || s.target?.handle || id;
+}
+
+const SCROLL_WORDS: Readonly<Record<string, string>> = {
+  next: "Scroll down",
+  down: "Scroll down",
+  prev: "Scroll up",
+  up: "Scroll up",
+  first: "Scroll to the top",
+  top: "Scroll to the top",
+  last: "Scroll to the bottom",
+  bottom: "Scroll to the bottom",
+  right: "Scroll right",
+  left: "Scroll left",
+  rightmost: "Scroll to the far right",
+  leftmost: "Scroll to the far left",
+};
+
+/** A scroll's `to`: a row counted from 0, or a direction (`next` when absent). */
+function scrolling(to: unknown): string {
+  if (typeof to === "number" || (typeof to === "string" && /^\d+$/.test(to.trim()))) return `Scroll to row ${Number(to) + 1}`;
+  return SCROLL_WORDS[String(to ?? "next").trim().toLowerCase()] ?? `Scroll ${String(to)}`;
 }
 
 /** What the tester does at this step, as one sentence without a full stop. */
@@ -52,6 +78,8 @@ export function doing(s: Step): string {
       const t = /^\/[nN](\S+)$/.exec(v)?.[1];
       return t ? `Start transaction ${t.toUpperCase()} (enter ${v} in the command field)` : `Enter ${v} in the command field`;
     }
+    case "open":
+      return `Open the application ${String(a.app ?? "")}${typeof a.config === "string" ? ` (configuration ${a.config})` : ""}`;
     case "set":
       return `Enter "${v}" in the field ${what}`;
     case "key":
@@ -60,7 +88,8 @@ export function doing(s: Step): string {
     case "click":
       return `Press the button ${what}`;
     case "select":
-      return s.target?.type === "tab" ? `Open the tab ${what}` : `Select ${what}`;
+      if (s.target?.type === "tabs" && typeof a.value === "string") return `Open the tab "${a.value}"`;
+      return s.target?.type === "tab" ? `Open the tab ${what}` : `Select ${a.row !== undefined ? `row ${Number(a.row) + 1} of ` : ""}${what}`;
     case "check":
       return `${a.value === false || a.value === "false" ? "Clear" : "Tick"} the checkbox ${what}`;
     case "combo":
@@ -78,7 +107,7 @@ export function doing(s: Step): string {
     case "toolbar":
       return `Press the toolbar button ${String(a.button ?? "")} of ${what}`;
     case "scroll":
-      return `Scroll ${String(a.how ?? "down")}`;
+      return scrolling(a.to);
     default:
       return `${a.do} ${what}`;
   }
@@ -90,7 +119,7 @@ export function checkText(c: Check): string {
   if (c.check === "title") return `The window title ${verb} "${c.value}"`;
   if (c.check === "transaction") return `The transaction ${verb} ${c.value}`;
   if (c.check === "text") return `The screen ${c.op === "matches" ? "matches" : "shows"} "${c.value}"`;
-  const tech = lastSegment(c.id ?? "").replace(/^[a-z]+(?=[A-Z])/, "");
+  const tech = techOf(c.id ?? "");
   return `The ${c.type === "checkbox" ? "checkbox" : "field"} ${c.label ? `"${c.label}"${tech ? ` (${tech})` : ""}` : tech || (c.id ?? "")} ${c.type === "checkbox" && c.op === "equals" ? (c.value === "true" ? "is ticked" : "is not ticked") : `${verb} "${c.value}"`}`;
 }
 
@@ -116,4 +145,4 @@ export const oneLine = (text: string): string => text.replace(/\r\n|[\x00-\x1f\x
 export const human = (text: string) => text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "<$1>");
 
 export const systemOf = (t: SapTest) => `${t.recorded.system ?? "the SAP system"}${t.recorded.client ? `, client ${t.recorded.client}` : ""}`;
-export const surfaceName = (t: SapTest) => (t.recorded.surface === "sapgui" ? "SAP GUI for Windows" : t.recorded.surface === "webgui" ? "SAP GUI for HTML (Web GUI)" : "SAP Fiori");
+export const surfaceName = (t: SapTest) => (t.recorded.surface === "sapgui" ? "SAP GUI for Windows" : t.recorded.surface === "webgui" ? "SAP GUI for HTML (Web GUI)" : t.recorded.surface === "webdynpro" ? "Web Dynpro" : "SAP Fiori");

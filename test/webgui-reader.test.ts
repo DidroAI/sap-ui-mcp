@@ -12,7 +12,7 @@ import { normalizeAction } from "../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../src/core/guard.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../src/webgui/index.js";
-import { extractFacts, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
+import { extractFacts, extractLook, extractMenus, focusedControl, markControl, normalizeLsdata } from "../src/webgui/page.js";
 import { vkeyNumber } from "../src/webgui/keys.js";
 import { vkey } from "../src/webgui/reader.js";
 import { fastWebGuiFrame, openTestPage, sharedChrome } from "./shared-chrome.js";
@@ -29,7 +29,9 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
 <input id="F1" value="AB" lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZHDR-TYPE", "GuiCTextField")}}">
 <label id="L2" lsdata="{1:'F2',3:'Net\\x20value',19:${sid("wnd[0]/usr/lblZHDR-NETWR", "GuiLabel")}}">Net value</label>
 <input id="F2" value="1.250,00" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZHDR-NETWR", "GuiTextField")}}">
-<input id="F3" title="Reference" value="R1" lsdata='{"0":"x","20":{"ModalNo":0,"SID":"wnd[0]/usr/txtZHDR-REF","Type":"GuiTextField"}}'>
+<input id="F2C" title="Currency of the net value" value="EUR" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZHDR-WAERK", "GuiTextField")}}">
+<input id="F2D" title="Sales Office" value="" lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZHDR-VKBUR", "GuiTextField")}}">
+<br><input id="F3" title="Reference" value="R1" lsdata='{"0":"x","20":{"ModalNo":0,"SID":"wnd[0]/usr/txtZHDR-REF","Type":"GuiTextField"}}'>
 <span class="lsCheckBox lsCheckBox--checked" lsdata="{4:'Complete',9:${sid("wnd[0]/usr/chkZHDR-DONE", "GuiCheckBox")}}">Complete</span>
 <span aria-selected="true" lsdata="{2:'Sales',9:${sid("wnd[0]/usr/tabsTS/tabpT\\\\01", "GuiTab")}}">Sales</span>
 <span lsdata="{2:'Shipping',9:${sid("wnd[0]/usr/tabsTS/tabpT\\\\02", "GuiTab")}}">Shipping</span>
@@ -60,6 +62,11 @@ const EXPECTED = [
   "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
   'wnd[0]/usr/ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)',
   'wnd[0]/usr/txtZHDR-NETWR  field  Net value = "1.250,00"  (read-only)',
+  // No label of its own: the one on its row, as the screen shows it (not its tooltip, the dictionary text).
+  'wnd[0]/usr/txtZHDR-WAERK  field  Net value = "EUR"  (read-only)',
+  // One that takes input keeps its tooltip, the words of what it takes: the label on its row is another field's.
+  'wnd[0]/usr/txtZHDR-VKBUR  field  Sales Office = ""  (edit)',
+  // Nothing on its row: its tooltip.
   'wnd[0]/usr/txtZHDR-REF  field  Reference = "R1"  (edit)',
   "wnd[0]/usr/chkZHDR-DONE  checkbox  [x] Complete",
   "wnd[0]/usr/tabsTS/tabpT\\01  tab  Sales (selected)",
@@ -135,15 +142,88 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     expect((await webguiLookInFrame(page.mainFrame(), false))?.split("\n")).toEqual(EXPECTED);
   });
 
+  test("the reader keeps the text a button shows where the view names it by its tooltip, for the compact view", async () => {
+    const r = (await page.evaluate(`(${extractLook})({ grid: 100, tree: 100 })`)) as { shown?: Record<string, string> };
+    // "Back" with tooltip "Back (F3)": the view says "Back (F3)", the compact view "Back (F3)" too (the tooltip adds no word).
+    expect(r.shown?.["wnd[0]/tbar[0]/btn[3]"]).toBe("Back");
+    expect(r.shown?.["wnd[0]/usr/btnBT_DEL"]).toBeUndefined();
+  });
+
+  test("a popup field whose tooltip asks keeps the question as its name, and Yes still writes", async () => {
+    const p = await newPage();
+    await p.setContent(`<!doctype html><html lang="en"><body>
+<div id="cuaheader" lsdata="{1:'Change\\x20Synthetic\\x20Order'}">Change Synthetic Order</div>
+<input id="ToolbarOkCode" lsdata="{0:'FREETEXT',20:${sid("wnd[0]/tbar[0]/okcd", "GuiOKCodeField")}}">
+<div ct="PW" id="P1" lsdata="{0:'x',5:${sid("wnd[1]", "GuiModalWindow", 1)}}"><span id="P1-ttltxt">Information</span>
+<div><label id="LA" lsdata="{1:'FA',3:'Document',19:${sid("wnd[1]/usr/lblZPOP-BELNR", "GuiLabel", 1)}}">Document</label>
+<input id="FA" value="4711" readonly lsdata="{0:'x',20:${sid("wnd[1]/usr/txtZPOP-BELNR", "GuiTextField", 1)}}">
+<input id="FB" title="Do you want to post the document?" value="" readonly lsdata="{0:'x',20:${sid("wnd[1]/usr/txtZPOP-QUESTION", "GuiTextField", 1)}}"></div>
+<div lsdata="{0:'Yes',28:${sid("wnd[1]/usr/btnSPOP-OPTION1", "GuiButton", 1)}}">Yes</div>
+<div lsdata="{0:'No',28:${sid("wnd[1]/usr/btnSPOP-OPTION2", "GuiButton", 1)}}">No</div></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT02'}"></div>
+</body></html>`);
+    const f = p.mainFrame();
+    const view = (await webguiLookInFrame(f, false))?.split("\n") ?? [];
+    expect(view).toContain('wnd[1]/usr/txtZPOP-BELNR  field  Document = "4711"  (read-only)');
+    // Not "Document", the label on its row: the guard reads the popup's question from it (assess.ts commitQuestion).
+    expect(view).toContain('wnd[1]/usr/txtZPOP-QUESTION  field  Do you want to post the document? = ""  (read-only)');
+    expect((await webguiAssessInFrame(f, { do: "press", id: "btnSPOP-OPTION1" })).risk).toBe("commit");
+    expect((await webguiAssessInFrame(f, { do: "press", id: "btnSPOP-OPTION2" })).risk).toBe("navigate");
+    await p.close();
+  });
+
+  test("a selection screen's texts name no field of another criterion", async () => {
+    const p = await newPage();
+    const ro = (id: string) => `<input title="Selection option" value="" readonly lsdata="{0:'x',20:${sid(`wnd[0]/usr/txt${id}`, "GuiTextField")}}">`;
+    await p.setContent(`<!doctype html><html lang="en"><body>
+<div id="cuaheader" lsdata="{1:'Synthetic\\x20Selection'}">Synthetic Selection</div>
+<div><label lsdata="{1:'LOW',3:'Value',19:${sid("wnd[0]/usr/lbl%_SO_V01_%_APP_%-TEXT", "GuiLabel")}}">Value</label>
+${ro("%_SO_V01_%_APP_%-OPTI_PUSH")}
+<input id="LOW" value="" lsdata="{0:'x',20:${sid("wnd[0]/usr/txtSO_V01-LOW", "GuiTextField")}}">
+<label lsdata="{1:'HIGH',3:'to',19:${sid("wnd[0]/usr/lbl%_SO_V01_%_APP_%-TO_TEXT", "GuiLabel")}}">to</label>
+<input id="HIGH" value="" lsdata="{0:'x',20:${sid("wnd[0]/usr/txtSO_V01-HIGH", "GuiTextField")}}">
+${ro("%_SO_U01_%_APP_%-OPTI_PUSH")}</div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT03'}"></div>
+</body></html>`);
+    const view = (await webguiLookInFrame(p.mainFrame(), false))?.split("\n") ?? [];
+    // Its own criterion's name, on its row.
+    expect(view).toContain('wnd[0]/usr/txt%_SO_V01_%_APP_%-OPTI_PUSH  field  Value = ""  (read-only)');
+    // KSB1's second column: not the first one's "to" nor its name, its tooltip.
+    expect(view).toContain('wnd[0]/usr/txt%_SO_U01_%_APP_%-OPTI_PUSH  field  Selection option = ""  (read-only)');
+    await p.close();
+  });
+
+  test("a read-only field takes the label on its row only where its tooltip says something alike (VA03's currency)", async () => {
+    const p = await newPage();
+    await p.setContent(`<!doctype html><html lang="en"><body>
+<div id="cuaheader" lsdata="{1:'Display\\x20Synthetic\\x20Order'}">Display Synthetic Order</div>
+<div><label id="LN" lsdata="{1:'FN',3:'Net\\x20value',19:${sid("wnd[0]/usr/lblZHDR-NETWR", "GuiLabel")}}">Net value</label>
+<input id="FN" value="9.018,00" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZHDR-NETWR", "GuiTextField")}}">
+<input id="FW" title="SD Document Currency" value="USD" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZHDR-WAERK", "GuiCTextField")}}"></div>
+<div><label id="LM" lsdata="{1:'FM',3:'Material',19:${sid("wnd[0]/usr/lblZMAT-MATNR", "GuiLabel")}}">Material</label>
+<input id="FM" value="M-08" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZMAT-MATNR", "GuiCTextField")}}">
+<input id="FD" title="Material Description" value="Flatscreen" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZMAT-MAKTX", "GuiTextField")}}"></div>
+<div id="sysInfoAreaMenuItemSAPITS_MBAR_TRANSACTION" lsdata="{0:'abc',1:'Transaction',13:'ZT04'}"></div>
+</body></html>`);
+    const view = (await webguiLookInFrame(p.mainFrame(), false))?.split("\n") ?? [];
+    // Not "Net value": the currency is a field of its own (O2C-10, P2P-08 named it by the amount's label).
+    expect(view).toContain('wnd[0]/usr/ctxtZHDR-WAERK  field  SD Document Currency = "USD"  (read-only)');
+    // MM03: the description is the material's, named as the screen shows it.
+    expect(view).toContain('wnd[0]/usr/txtZMAT-MAKTX  field  Material = "Flatscreen"  (read-only)');
+    await p.close();
+  });
+
   test("the compact view shortens the ids", async () => {
     const lines = (await webguiLookInFrame(page.mainFrame(), true))?.split("\n") ?? [];
     expect(lines).toContain('ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
     // A popup is open: behind it the view keeps what the screen shows (the selected tab), not what cannot be used (the other tabs).
-    expect(lines).toContain("tabpT\\01  tab  Sales (selected)");
-    expect(lines).not.toContain("tabpT\\02  tab  Shipping");
+    expect(lines).toContain("tabsTS  tabs  Sales {tabpT\\01} (selected)");
+    expect(lines.some((l) => l.includes("Shipping"))).toBe(false);
+    // The header in the shape of every surface: the page's system, client and user.
+    expect(lines[0]).toBe("TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100)  USER TESTER");
     // Buttons of the screen behind cannot be pressed while the popup is open: the full view has them.
     expect(lines.some((l) => l.includes("Save"))).toBe(false);
-    expect(lines).toContain("  (10 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)");
+    expect(lines).toContain("  (11 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)");
     expect(lines.length).toBeLessThan(EXPECTED.length);
   });
 

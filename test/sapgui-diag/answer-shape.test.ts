@@ -30,7 +30,7 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     const overview = answer("va03-lookup", 3);
     const again = answer("va03-lookup", 5);
     expect(again.split("\n")[0]).toBe(UNCHANGED);
-    for (const line of ["Item VBAP-POSNR | Material RV45A-MABNR", "keys: Item (F2) | Back (F3)", "toolbar: Display document flow (F5)", 'menu: Sales document | Edit | Goto', 'WINDOW 0  "Display Standard Order 4711: Overview"  area 26x185', "sbar  status  S: Consider the subsequent documents  (V1 081)", "  row 1 r19: Item=20; Material=WIDGET-B; Order Quantity=12"]) {
+    for (const line of ["Item VBAP-POSNR | Material RV45A-MABNR", "keys  keys  Item (F2)", "tbar[0]  toolbar  Save {btn[11]} (F11), Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3)", "btn[5]  button  Display document flow (F5)", "mbar  menubar  Sales document, Edit, Goto", 'WINDOW wnd[0]  "Display Standard Order 4711: Overview"', "sbar  status  S: Consider the subsequent documents  (V1 081)", "  row 1 r19: Item=20; Material=WIDGET-B; Order Quantity=12"]) {
       expect(overview).toContain(line);
       expect(again).toContain(line);
     }
@@ -39,17 +39,20 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
   test("FB50: the second batch is answered with the changes, the table's columns as before", () => {
     const second = answer("fb50-entry", 3);
     expect(second).toStartWith("Ran 5 actions.");
-    expect(second).toContain("CHANGED 6 of 18 lines on FB50");
-    expect(second).toContain('~ r11  table TABLE "2 Items ( No entry variant selected )"  14 rows (2 with data on show), 9 columns as before');
+    expect(second).toContain("CHANGED 6 of 32 lines on FB50");
+    expect(second).toContain('~ tblSAPLFSKBTABLE  table  rows 14 (2 with data on show) "2 Items ( No entry variant selected )", 9 columns as before');
     expect(second).toContain("row 1 r14: G/L acct=[113100]; Short Text=Sample Bank (domestic)");
     expect(second).not.toContain("G/L acct ACGL_ITEM-HKONT |");
-    expect(second).not.toContain("keys:");
+    expect(second).not.toContain("keys  keys");
   });
-  test("FB50: the popup's own keys are given; the screen below is only named, blocked", () => {
+  test("FB50: the popup's own keys are given; the screen below is shortened as on the other surfaces", () => {
     const popup = answer("fb50-entry", 5);
-    expect(popup).toContain('WINDOW 0  "Enter G/L Account Document: Company Code 1000"  area 26x185\n(blocked by the popup: 13 lines not shown; sap_look full=true shows them)\nWINDOW 1 popup');
-    expect(popup).not.toContain("menu:");
-    expect(popup).toContain("keys: Continue (Enter) | Cancel (F12)");
+    // Its values (the read-only ones up to 5) say where the popup came from; the rest is counted.
+    expect(popup).toContain('txtACGL_HEAD-BKTXT  field  Doc.Header Text = "ZTEST-0001"  (edit)');
+    // The table's line behind the popup, as on the other surfaces (a table's own line is kept); its rows are counted.
+    expect(popup).toContain('txtACGL_HEAD-BUKRS  field  Company Code = "1000"  (read-only)\ntblSAPLFSKBTABLE  table  rows 14 (2 with data on show) "2 Items ( No entry variant selected )", 9 columns: as listed before\n  (20 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)\nWINDOW wnd[1]  "Exit Editing"');
+    expect(popup).not.toContain("mbar");
+    expect(popup).toContain("btn[0]  button  Continue (Enter)\nbtn[12]  button  Cancel (F12)");
   });
   test("NUMBERS: whole in a session's first answer that shows an amount, then in brief", () => {
     const numbers = (flow: string) => (answers.get(flow) ?? []).map((m) => m.answer.split("\n").find((l) => l.startsWith("NUMBERS ")));
@@ -62,16 +65,24 @@ describe("DIAG flows: whole views whole; what an action's answer does not say ag
     ]);
     const fb50 = numbers("fb50-entry");
     expect(fb50[0]).toStartWith('NUMBERS 1.234,56  (decimal comma: "1.000" is one thousand');
-        // The popup (5th answer) shows no amount: the document behind it is blocked, not printed.
-    expect(fb50.slice(1)).toEqual(["NUMBERS 1.234,56  (decimal comma)", "NUMBERS 1.234,56  (decimal comma)", undefined, undefined, undefined]);
+    // The popup (5th answer) shows the document's amounts behind it, as the other surfaces do.
+    expect(fb50.slice(1)).toEqual(["NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)", "NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)", undefined, "NUMBERS 1.234,56  (decimal comma; dates DD.MM.YYYY)", undefined]);
+  });
+});
+
+describe("DIAG flows: what the agent entered is its own", () => {
+  test("no answer marks a field \"(set by SAP)\": every value that changed was entered by the flow, or is read-only", () => {
+    expect([...answers.values()].flat().filter((m) => m.answer.includes("(set by SAP)")).map((m) => m.answer)).toEqual([]);
   });
 });
 
 describe("DIAG flows: what the answers cost", () => {
   test("no more than measured (characters of every answer of every flow)", () => {
-    // 22,478 when last measured (22,872 before the okcd and f4 marks, the blocked window and folded keys), on the synthetic screens of test/diag/scenarios.ts. A change that adds to the answers
-    // raises it: run bun test/dev/diag-tokens.ts --show to see where, and raise the bound only when the text is worth its tokens.
+    // 23,597 when last measured, on the synthetic screens of test/diag/scenarios.ts: the compact view in the grammar of
+    // the other surfaces, one control per line with its scripting id and state, and the standard toolbar (22,478 with
+    // DIAG's row lines). A change that adds to the answers raises it: run bun test/dev/diag-tokens.ts --show to see
+    // where, and raise the bound only when the text is worth its tokens.
     const total = [...answers.values()].flat().reduce((sum, m) => sum + m.answer.length, 0);
-    expect(total).toBeLessThan(23_500);
+    expect(total).toBeLessThan(24_500);
   });
 });

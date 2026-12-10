@@ -46,12 +46,12 @@ describe("diffViews", () => {
   test("a changed line, a new line and a line that is gone", () => {
     const d = diffViews(view({ extra: ["lblOLD  label  Old"] }), view({ type: "AB", status: "E: Order type AB is not defined" }));
     expect(d.text.split("\n")).toEqual([
-      'CHANGED 3 of 16 lines on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):',
+      'CHANGED 2 of 16 lines (1 gone) on ZT01 · "Synthetic Order: Overview" (same screen; every other line is unchanged):',
       '~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)',
       "+ sbar  status  E: Order type AB is not defined",
       "- lblOLD  label  Old",
     ]);
-    expect(d.changed).toBe(3);
+    expect([d.changed, d.gone]).toEqual([2, 1]);
   });
   test("a few rows of a control changed: its line for context, then the rows", () => {
     const d = diffViews(view(), view({ rows: ["  row 0: a | b", "  row 1: c | CHANGED", "  row 2: e | f", "  row 3: g | h"] }));
@@ -137,6 +137,12 @@ describe("fields that a message closed", () => {
       "+ sbar  status  W: The date lies in the future",
     ]);
     expect(d.changed).toBe(5);
+  });
+
+  test('fields with a value help ("(f4)") fold as the others', () => {
+    const f4 = (v: string) => v.replace(/^(\S*ctxt\S*  field  .*)$/gm, "$1  (f4)");
+    const d = diffViews(f4(view({ type: "AB" })), ro(f4(view({ type: "AB", status: "W: The date lies in the future" }))));
+    expect(d.text).toContain("~ 4 fields closed for input (read-only now), values as before: ctxtZHDR-TYPE, ctxtZHDR-ORG, ctxtZHDR-CHAN, ...");
   });
 
   test("the fields open again in one line when the message is answered", () => {

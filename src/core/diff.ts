@@ -26,10 +26,15 @@ const keyOf = (line: string): string => line.split("  ", 1)[0] ?? line;
 /**
  * A Fiori view (src/fiori): a `FIORI` header, a `PAGE title (hash)` line, then one line per control, nested
  * by indentation, each with its `#id`; popups are `POPUP` lines. Its lines are keyed by that id (a line
- * without one by its first word), each line on its own: the indentation is nesting, not the rows of a grid.
+ * without one by its first word; the disabled buttons of a parent, one `DISABLED #a "A", #b "B"` line, by its first id), each line on its own: the indentation is nesting, not the rows of a grid.
  */
 export const isFioriView = (view: string): boolean => view.startsWith("FIORI");
-const fioriKey = (line: string): string => /(?:^|\s)#(\S+)/.exec(line)?.[0].trim() ?? line.trim().split(/\s/, 1)[0] ?? line;
+const fioriKey = (line: string): string => {
+  // A DISABLED line by its first button: each group pairs with itself, not with the group in the same place.
+  const off = /^\s*DISABLED (#[^\s,]+)/.exec(line);
+  if (off) return `DISABLED ${off[1]}`;
+  return /(?:^|\s)#(\S+)/.exec(line)?.[0].trim() ?? line.trim().split(/\s/, 1)[0] ?? line;
+};
 
 interface Block {
   key: string;
@@ -88,6 +93,100 @@ export interface DiffOptions {
    * grid's or tree's columns are given whole, never "as before" (the full view lists columns the compact leaves out).
    */
   wholeHeads?: boolean;
+  /** The view before was of another route of the same app (sameApp): the header says so, and its `~ PAGE` line shows where. */
+  route?: boolean;
+}
+
+/** What marks a field SAP changed by itself, not the agent. */
+export const SET_BY_SAP = "(set by SAP)";
+
+/**
+ * What the mark means, once under an answer that has one (bench 2026-12-08, MD-02/MD-05: agents asked the user about
+ * SAP's own defaulting as an effect the task did not mention).
+ */
+export const SET_BY_SAP_MEANS = `${SET_BY_SAP}: SAP filled or changed it itself, as for anyone making this entry: not your change, nor an effect to stop or ask about. Go on unless the task is about that field.`;
+
+/** A field's id on its line: SAP GUI, Web GUI, DIAG and Web Dynpro (`id  field  ...`), or a Fiori input, box or dropdown. */
+const FIELD = /^(\S+) {2}(?:field|checkbox|radio|dropdown) {2}/;
+const FIORI_FIELD =
+  /^\s*(?:[\w]+\.)*(?:Input|MultiInput|SFBMultiInput|TextArea|CheckBox|RadioButton|Switch|ComboBox|MultiComboBox|Select|SmartField|DatePicker|DateTimePicker|TimePicker|DateRangeSelection|DynamicDateRange|StepInput|MaskInput) #(\S+)/;
+export const fieldId = (line: string, fiori: boolean): string | undefined => (fiori ? FIORI_FIELD : FIELD).exec(line)?.[1];
+
+/** What a field's line holds as values: its quoted texts and its boxes, not its state ("(read-only)", "(f4)", a Fiori binding). */
+export const valuesOf = (line: string): string => valueParts(withoutCtx(line)).join(" ");
+
+/**
+ * The quoted texts (with their \-escapes) and the boxes ("[x]", "[ ]") of a line, in order. A scan: a regular
+ * expression for them is slow on a line of many unclosed quotes. A quote left open ends no text, as the expression did.
+ */
+function valueParts(line: string): string[] {
+  const out: string[] = [];
+  // Once a quote is left open to the end, every later quote is too (each was escaped in that scan): boxes only.
+  let open = false;
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === "[" && (line[i + 1] === "x" || line[i + 1] === " ") && line[i + 2] === "]") {
+      out.push(line.slice(i, i + 3));
+      i += 3;
+    } else if (c === '"' && !open) {
+      let j = i + 1;
+      while (j < line.length && line[j] !== '"') j += line[j] === "\\" ? 2 : 1;
+      if (j >= line.length) {
+        open = true;
+        i++;
+        continue;
+      }
+      out.push(line.slice(i, j + 1));
+      i = j + 1;
+    } else i++;
+  }
+  return out;
+}
+
+/** A line without its `{ctx:...}` bindings; a scan, as a regular expression is slow on many unclosed "{ctx:". */
+function withoutCtx(line: string): string {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = line.indexOf("{ctx:", at);
+    if (start < 0) return out + line.slice(at);
+    const end = line.indexOf("}", start);
+    if (end < 0) return out + line.slice(at);
+    out += line.slice(at, start);
+    at = end + 1;
+  }
+}
+
+/**
+ * Is the control of a view's line one the agent acted on (`acted`, as it wrote the id)? The same id; a path or an app
+ * prefix before it (`wnd[0]/usr/ctxtX`, `app--X`); a field's SAP name (`X`, the view's `txtX`); or a part inside it
+ * or around it (a Fiori smart field `X::Field` and its input `X::Field-input`).
+ */
+export function sameControl(line: string, acted: string): boolean {
+  const a = line.replace(/^#/, "");
+  const b = acted.replace(/^#/, "").replace(/^id=/, "");
+  if (!a || !b) return false;
+  // A part inside it; a criterion's -HIGH field is not its name's (the resolver takes -LOW).
+  const part = (x: string, y: string) => x.startsWith(`${y}-`) && x.slice(y.length) !== "-HIGH";
+  if (a === b || part(a, b) || part(b, a)) return true;
+  if (["/", "--", "::"].some((sep) => a.endsWith(`${sep}${b}`) || b.endsWith(`${sep}${a}`))) return true;
+  // A Fiori handle cut at "-", ":" or "." (src/fiori/ui5.ts idsOf), against the whole id the act ran with.
+  const tail = (x: string, y: string) => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
+  if (tail(a, b) || tail(b, a)) return true;
+  // A SAP GUI field as the resolver takes it (src/sapgui/resolve.ts): by its SAP name (VBKD-BSTKD for txtVBKD-BSTKD),
+  // with another type before it (ctxtRF05L-BELNR for txtRF05L-BELNR), a criterion by its name (MS_MATNR, its -LOW
+  // field) or its field without the report's prefix (WERKS-LOW for MS_WERKS-LOW).
+  const x = sapName(a);
+  const y = sapName(b);
+  if (!x || !y) return false;
+  if (x === y || x === `${y}-LOW` || y === `${x}-LOW`) return true;
+  return /-(?:LOW|HIGH)$/.test(x) && /-(?:LOW|HIGH)$/.test(y) && (x.endsWith(`_${y}`) || y.endsWith(`_${x}`));
+}
+
+/** A SAP GUI field's name in an id (`wnd[0]/usr/ctxtVBKD-BSTKD`, `txtVBKD-BSTKD`, `VBKD-BSTKD`): without its path and type. */
+function sapName(id: string): string | undefined {
+  return /^(?:.*\/)?(?:txt|ctxt|chk|rad|cmb|pwd)?([A-Z0-9_%][A-Z0-9_%-]*)$/.exec(id)?.[1];
 }
 
 /** What a table's or a grid's columns become when the agent was given them last on the same visit to a screen. */
@@ -103,10 +202,14 @@ export const LISTED = "as listed before";
  * on a line of 2,000 characters.
  */
 export function diagColumns(line: string): { head: string; legend: string; control: string } | undefined {
-  const kind = /^(?:r\d+ {2})?(table|grid) (?=\S)/.exec(line);
-  if (!kind) return undefined;
+  // The compact view's table control, in the grammar of the other surfaces: `tblSAPMV45ATCTRL  table  rows 2 (...), 109 columns: ...`.
+  const tbl = /^(\S+) {2}table {2}/.exec(line);
+  const kind = tbl ? undefined : /^(?:r\d+ {2})?(table|grid) (?=\S)/.exec(line);
+  if (!kind && !tbl) return undefined;
   const at = line.indexOf(" columns: ");
   if (at < 0 || !/, \d+$/.test(line.slice(0, at))) return undefined;
+  if (tbl) return { head: line.slice(0, at + 10), legend: line.slice(at + 10), control: `table ${tbl[1]}` };
+  if (!kind) return undefined;
   const rest = line.slice(kind[0].length);
   const name = kind[1] === "table" ? rest.split(" ", 1)[0] : rest.split("  ", 1)[0];
   return { head: line.slice(0, at + 10), legend: line.slice(at + 10), control: `${kind[1]} ${name}` };
@@ -146,6 +249,27 @@ export function popupOver(over: string, view: string): boolean {
 /** Do the two views show the same screen: same transaction, program, screen number, and the same windows with the same titles? */
 export function sameScreen(a: string, b: string): boolean {
   return frame(a) === frame(b);
+}
+
+/** The app intent of a Fiori view's PAGE line (`#Customer-manage` of `PAGE t (#Customer-manage&/C_X(...))`), or "". */
+const intentOf = (page: string): string => {
+  const at = page.indexOf(" (#");
+  return at < 0 ? "" : (/^#[^&?/,)\s]+/.exec(page.slice(at + 2))?.[0] ?? "");
+};
+
+/**
+ * Two Fiori views of one app whose route changed (a Go, a draft saved, an object page of its list): the same header
+ * and popups, and PAGE lines of the same app intent. Their diff is worth giving when most lines are shared (views.ts).
+ */
+export function sameApp(a: string, b: string): boolean {
+  if (!isFioriView(a) || !isFioriView(b)) return false;
+  const wa = windows(a);
+  const wb = windows(b);
+  const page = (l: string) => (l.startsWith("PAGE ") ? `PAGE ${intentOf(l)}` : l);
+  if (wa.length !== wb.length || (a.split("\n", 1)[0] ?? "") !== (b.split("\n", 1)[0] ?? "")) return false;
+  const pa = wa.find((l) => l.startsWith("PAGE "));
+  if (!pa || !intentOf(pa)) return false;
+  return wa.every((l, i) => page(l) === page(wb[i] as string));
 }
 
 interface Flip {
@@ -191,8 +315,12 @@ const GONE = "\u0000";
 export interface ViewDiff {
   /** The diff as text, with its header line. */
   text: string;
-  /** Lines of the diff that are changes. */
+  /** Lines of the new view that are new or changed. */
   changed: number;
+  /** Lines of the old view that are gone. */
+  gone?: number;
+  /** Lines of the new view. */
+  total?: number;
 }
 
 /**
@@ -211,7 +339,10 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
   if (prev === next) return { text: `NO CHANGE${on}${back} (${total} lines, exactly as ${names ? "you saw them before it" : "in your last view"}).`, changed: 0 };
   const before = new Map(blocks(prev).map((b) => [b.key, b]));
   const out: string[] = [];
+  // Lines of the new view that are new or changed, and lines of the old one that are gone: counted apart, "of" the
+  // new view's lines (bench 2026-12-07: "CHANGED 48 of 45 lines" counted the gone lines too).
   let changed = 0;
+  let gone = 0;
   const seen = new Set<string>();
   // Fields whose only change is that they closed for input, or opened again (see foldFlips).
   const closed: Flip[] = [];
@@ -251,25 +382,25 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
       rowLines.push(`${was === undefined ? "+" : "~"} ${r}`);
       rowChanges++;
     }
-    const gone = old.rows.filter((r) => !newKeys.has(rowKey(r)));
-    rowChanges += gone.length;
-    if (rowChanges * 2 > Math.max(b.rows.length, 1) + 1) {
+    const goneRows = old.rows.filter((r) => !newKeys.has(rowKey(r)));
+    if ((rowChanges + goneRows.length) * 2 > Math.max(b.rows.length, 1) + 1) {
       // Most rows changed (a scroll, a new list): the control as it is now.
       out.push(`~ ${changedHead(old.head, b.head, o)}`, ...b.rows.map((r) => `  ${r}`));
       changed += 1 + b.rows.length;
       continue;
     }
-    out.push(headChanged ? `~ ${changedHead(old.head, b.head, o)}` : `= ${contextHead(b.head, o)}`, ...rowLines, ...gone.map((r) => `- ${r}`));
+    out.push(headChanged ? `~ ${changedHead(old.head, b.head, o)}` : `= ${contextHead(b.head, o)}`, ...rowLines, ...goneRows.map((r) => `- ${r}`));
     changed += rowChanges + (headChanged ? 1 : 0);
+    gone += goneRows.length;
   }
   for (const [k, b] of before)
     if (!seen.has(k)) {
       out.push(`- ${b.head}`);
-      changed += 1 + b.rows.length;
+      gone += 1 + b.rows.length;
     }
   let lines = foldFlips(foldFlips(out, closed, "closed for input (read-only now), values as before"), opened, "open for input again (edit), values as before").filter((l) => l !== GONE);
   if (isFioriView(next)) lines = foldGone(lines);
-  return { text: [`CHANGED ${changed} of ${total} lines${on}${back} (${from}same screen; every other line is unchanged):`, ...lines].join("\n"), changed };
+  return { text: [`CHANGED ${changed} of ${total} lines${gone ? ` (${gone} gone)` : ""}${on}${back} (${from}${o.route ? "same app, the page changed" : "same screen"}; every other line is unchanged):`, ...lines].join("\n"), changed, gone, total };
 }
 
 /** From this many lines on, the lines of a Fiori view that are gone share one line of the diff. */

@@ -74,3 +74,28 @@ describe("a text before a field SAP names with a label of its own (CS03, MM03, F
     expect(mergeLabels(["wnd[0]/usr/lblX-T  label  Title", 'wnd[0]/usr/txtX-T  field  Title = "Mr"  (edit)'], new Set(["wnd[0]/usr/txtX-T"]))).toEqual(['wnd[0]/usr/txtX-T  field  Title = "Mr"  (edit)']);
   });
 });
+
+describe("a popup's question stays a label of its own (the guard reads it from the labels)", () => {
+  const lines = ["wnd[1]/usr/txtZQ-TEXT  label  Do you want to post the document?", 'wnd[1]/usr/ctxtZQ-F  field   = ""  (edit)'];
+  test("a question or a commit word on a popup is not merged into the field after it", () => {
+    expect(mergeLabels(lines)).toEqual(lines);
+    const post = ["wnd[1]/usr/lblZQ-A  label  Post document", 'wnd[1]/usr/ctxtZQ-A  field  Post document = ""  (edit)'];
+    expect(mergeLabels(post)).toEqual(post);
+  });
+  test("on the main window it is merged as any label", () => {
+    expect(mergeLabels(lines.map((l) => l.replace("wnd[1]", "wnd[0]")))).toEqual(['wnd[0]/usr/ctxtZQ-F  field  Do you want to post the document? = ""  (edit)']);
+  });
+});
+
+describe("a label named for its field (lblNAME, lbl*NAME), not right before it", () => {
+  test("goes when the field carries its text", () => {
+    const lines = ["wnd[1]/usr/lbl*ZOBJ-LANG  label  Language", "wnd[1]/usr/txtZOBJ-LANG_TEXT  label  English", 'wnd[1]/usr/ctxtZOBJ-LANG  field  Language = "EN"  (edit)'];
+    expect(mergeLabels(lines, new Set(["wnd[1]/usr/ctxtZOBJ-LANG"]))).toEqual(lines.slice(1));
+  });
+  test("stays when the field says something else, or the field is in another container", () => {
+    const other = ["wnd[0]/usr/lblZX-A  label  Language", "wnd[0]/usr/txtZX-B  label  English", 'wnd[0]/usr/ctxtZX-A  field  Lang. key = "EN"  (edit)'];
+    expect(mergeLabels(other, new Set(["wnd[0]/usr/ctxtZX-A"]))).toEqual(other);
+    const apart = ["wnd[0]/usr/lblZX-A  label  Language", "wnd[0]/usr/txtZX-B  label  English", 'wnd[0]/usr/subS/ctxtZX-A  field  Language = "EN"  (edit)'];
+    expect(mergeLabels(apart, new Set(["wnd[0]/usr/subS/ctxtZX-A"]))).toEqual(apart);
+  });
+});

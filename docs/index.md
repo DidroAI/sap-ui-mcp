@@ -1,12 +1,12 @@
 ---
 layout: home
-title: "SAP UI MCP: an MCP server for SAP GUI, Web GUI and Fiori"
+title: "SAP UI MCP: an MCP server for SAP GUI, Web GUI, Fiori and Web Dynpro"
 titleTemplate: false
-description: "Let Claude, Codex, Cursor and other AI agents see and interact with the SAP screens you have open: SAP GUI for Windows, Web GUI and Fiori."
+description: "Let Claude, Codex, Cursor and other AI agents see and interact with the SAP screens you have open: SAP GUI for Windows, Web GUI, Fiori and Web Dynpro."
 hero:
   name: SAP UI MCP
   text: Let AI agents see and interact with SAP screens
-  tagline: SAP GUI for Windows, Web GUI and Fiori, in a compact text view. Runs locally or in Docker, under your SAP authorisations.
+  tagline: SAP GUI for Windows, Web GUI, Fiori and Web Dynpro, in a compact text view. Runs locally or in Docker, under your SAP authorisations.
   actions:
     - theme: brand
       text: Choose your setup
@@ -16,13 +16,13 @@ hero:
       link: /getting-started/tutorial
 features:
   - title: The screens you already have open
-    details: Finds your SAP GUI, Web GUI and Fiori sessions and works in them as you, under your SAP authorisations. It never sees a password. You log on, or the Chrome extension types the password from your OS keychain.
+    details: Finds your SAP GUI, Web GUI, Fiori and Web Dynpro sessions and works in them as you, under your SAP authorisations. It never sees a password. You log on, or the Chrome extension types the password from your OS keychain.
   - title: A compact, complete view
     details: One line per control with SAP's own ids, labels, values and whether they can be edited. After an action on the same screen, only what changed.
   - title: Guarded by default, read-only on demand
     details: Acts under your SAP authorisations in the system you point it at. SAP_WRITE=off makes it read-only; system, transaction and origin allow lists keep agents in bounds.
   - title: Runs locally or in Docker, no telemetry
-    details: Nothing leaves your machine except what your MCP client sends to the model provider you chose. Run Web GUI and Fiori locally in Chrome or in a headless Chromium container.
+    details: Nothing leaves your machine except what your MCP client sends to the model provider you chose. Run Web GUI, Fiori and Web Dynpro locally in Chrome or in a headless Chromium container.
   - title: Record, replay, SDK tests and workflows
     details: Record an agent's run, replay it with no model, write parameterised TypeScript tests and reusable workflows, inspect HTML traces, or export to Cloud ALM, Playwright, VBS and Gherkin.
   - title: Every MCP client, plus an agent CLI

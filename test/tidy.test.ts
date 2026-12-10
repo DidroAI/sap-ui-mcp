@@ -1,7 +1,6 @@
 /** record/tidy.ts and the tidy export: each rule, the dry replay that verifies it, and the messy run through the runner on two systems. */
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { normalizeAction } from "../src/core/action.js";
 import { policyFromEnv } from "../src/core/guard.js";
@@ -15,6 +14,9 @@ import { resolveConfig } from "../src/runner/config.js";
 import { runTests } from "../src/runner/run.js";
 import { FakeSap } from "./record-fakes.js";
 import { messyRun, quirkyFake, recording, unmarkedRun } from "./tidy-fixtures.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 const RUNNER = resolve(import.meta.dir, "../src/runner/index.ts");
 const writes = policyFromEnv({ SAP_WRITE: "on" });
@@ -178,6 +180,7 @@ describe("verifyTidy", () => {
     });
     fake.open = async () => picky;
     const r = await recording("needs a look", fake);
+    tmp.track(r.dir);
     for (const a of [
       { do: "okcode", value: "/nZA03" },
       { do: "okcode", value: "/nZA01" },
@@ -198,7 +201,7 @@ describe("verifyTidy", () => {
 describe("the messy run as code, through the runner", () => {
   /** Writes the code into a project that imports the runner from this checkout, and runs it on `fake`. */
   async function runCode(code: string, fake: FakeSap) {
-    const dir = await mkdtemp(join(tmpdir(), "sap-tidy-run-"));
+    const dir = await tmp("sap-tidy-run-");
     await writeFile(join(dir, "messy.sap.ts"), code.replace('"sap-ui-automation/test"', JSON.stringify(RUNNER)));
     return runTests({ config: resolveConfig({ use: { write: "on" }, expectTimeout: 300}, dir), surfaces: [fake] });
   }

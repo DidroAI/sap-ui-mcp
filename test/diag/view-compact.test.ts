@@ -16,6 +16,8 @@
 import { describe, expect, test } from "bun:test";
 import type { DiagControl, DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
+import { resolveTarget } from "../../src/sapgui-diag/index.js";
+import { namedControl } from "../../src/sapgui-diag/plan.js";
 
 const key = (vkey: number, k: string, text: string, tooltip = ""): DiagKey => ({ vkey, key: k, text, tooltip, icon: "", enabled: true });
 
@@ -49,7 +51,7 @@ const GRID: DiagControl = {
 describe("a grid in the compact view", () => {
   test("one title per column; the empty ones by id after the others; an icon's quick info as text", () => {
     const lines = diagView(screenOf({ controls: [GRID] }), { compact: true }).split("\n");
-    expect(lines).toContain("r11  grid GRIDCONTROL (shell 132)  1 rows, 4 columns: BNFPO=Item of requisition | MATNR=Material | ICON=Status; empty in the rows on show: STATUSICON");
+    expect(lines).toContain("cntlGRIDCONTROL/shell  grid  1 rows; columns: BNFPO=Item of requisition | MATNR=Material | ICON=Status; empty in these rows: STATUSICON");
     expect(lines).toContain("  row 0: 10 | DPC2015 | Release possible");
   });
   test("the full view keeps every title and every column", () => {
@@ -71,7 +73,7 @@ describe("a grid in the compact view", () => {
     expect(all.some((l) => l.startsWith("  ..."))).toBe(false);
     const many = diagView(screenOf({ controls: [sent(400)] }), { compact: true }).split("\n");
     expect(many.filter((l) => l.startsWith("  row ")).length).toBe(50);
-    expect(many.at(-1)).toBe('  ... 350 more rows: sap_look {"id":"GRIDCONTROL","rows":"50-249"} reads them (200 at a time)');
+    expect(many.at(-1)).toBe('  ... 350 more rows: sap_look {"id":"cntlGRIDCONTROL/shell","rows":"50-249"} reads them (200 at a time)');
   });
 });
 
@@ -92,10 +94,35 @@ const TABLE = {
   path: [],
 } as unknown as DiagTable;
 
+describe("a wide grid in the compact view", () => {
+  test("its first 15 columns, the others by id, as on the other surfaces", () => {
+    const columns = Array.from({ length: 20 }, (_, i) => ({ name: `C${i}`, title: `Title ${i}`, titles: [`Title ${i}`], tooltip: "", width: 5, position: i }));
+    const wide = { ...GRID, grid: { columns, rows: [{ index: 0, cells: columns.map((_, i) => `v${i}`) }], totalRows: 1 } } as unknown as DiagControl;
+    const lines = diagView(screenOf({ controls: [wide] }), { compact: true }).split("\n");
+    expect(lines).toContain('cntlGRIDCONTROL/shell  grid  1 rows; columns: C0=Title 0 | C1=Title 1 | C2=Title 2 | C3=Title 3 | C4=Title 4 | C5=Title 5 | C6=Title 6 | C7=Title 7 | C8=Title 8 | C9=Title 9 | C10=Title 10 | C11=Title 11 | C12=Title 12 | C13=Title 13 | C14=Title 14; 5 more columns, read with sap_look id and "cols" (ids or titles): C15, C16, C17, C18, C19');
+    expect(lines).toContain("  row 0: v0 | v1 | v2 | v3 | v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11 | v12 | v13 | v14");
+    // The full view keeps them all.
+    expect(diagView(screenOf({ controls: [wide] }))).toContain("v19");
+  });
+});
+
+describe("a grid's and a table control's id: the one the compact view writes, SAP GUI scripting's, and DIAG's own", () => {
+  const s = screenOf({ controls: [GRID], tables: [TABLE] });
+  const ids = diagView(s, { compact: true }).split("\n").filter((l) => /^\S+ {2}(grid|table) {2}/.test(l)).map((l) => l.split("  ")[0]);
+  test("the view writes scripting's ids", () => expect(ids).toEqual(["tblSAPLFSKBTABLE", "cntlGRIDCONTROL/shell"]));
+  test("each names the control its old id names, for actions and reads", () => {
+    for (const id of ["cntlGRIDCONTROL/shell", "wnd[0]/usr/cntlGRIDCONTROL/shell", "cntlGRIDCONTROL/shellcont[1]/shell", "GRIDCONTROL", "shell 132"]) expect(namedControl(s, id)).toMatchObject({ kind: "grid", id: "GRIDCONTROL" });
+    for (const id of ["tblSAPLFSKBTABLE", "wnd[0]/usr/tblSAPLFSKBTABLE", "TABLE"]) expect(namedControl(s, id)).toMatchObject({ kind: "table", id: "TABLE" });
+    // A row of the grid by either id.
+    expect(resolveTarget(s, { do: "press", id: "cntlGRIDCONTROL/shell[0]" })).toEqual(resolveTarget(s, { do: "press", id: "GRIDCONTROL[0]" }) as never);
+    expect(resolveTarget(s, { do: "press", id: "cntlGRIDCONTROL/shell[0]" })).toMatchObject({ kind: "gridrow", index: 0 });
+  });
+});
+
 describe("a table control in the compact view", () => {
   test("right of the edge, the open columns by title only (cells that hold something keep their name)", () => {
-    const head = diagView(screenOf({ tables: [TABLE] }), { compact: true }).split("\n").find((l) => l.includes(" table ")) ?? "";
-    expect(head).toBe('r11  table TABLE "0 Items"  12 rows (1 with data on show), 6 columns: G/L acct ACGL_ITEM-HKONT | Amount ACGL_ITEM-WRBTR | Assignment ACGL_ITEM-ZUONR | Cost center ACGL_ITEM-KOSTL | right of the edge, open: Order | (1 more, empty and read-only in the rows on show)');
+    const head = diagView(screenOf({ tables: [TABLE] }), { compact: true }).split("\n").find((l) => l.includes("  table  ")) ?? "";
+    expect(head).toBe('tblSAPLFSKBTABLE  table  rows 12 (1 with data on show) "0 Items", 6 columns: G/L acct ACGL_ITEM-HKONT | Amount ACGL_ITEM-WRBTR | Assignment ACGL_ITEM-ZUONR | Cost center ACGL_ITEM-KOSTL | right of the edge, open: Order | (1 more, empty and read-only in the rows on show)');
   });
   test("the full view names them all", () => {
     const head = diagView(screenOf({ tables: [TABLE] })).split("\n").find((l) => l.includes(" table ")) ?? "";
@@ -107,20 +134,42 @@ describe("keys in the compact view", () => {
   const keys = [key(0, "Enter", "Enter"), key(1, "F1", "Help"), key(3, "F3", "Back"), key(4, "F4", "Possible Entries"), key(11, "F11", "Post"), key(71, "Ctrl+F", "Find"), key(84, "Ctrl+G", "Find Next"), key(86, "Ctrl+P", "Print"), key(74, "Ctrl+N", "New GUI Window"), key(82, "PageDown", "Next Page"), key(30, "Ctrl+F6", "Delete acct assg.template")];
   test("the keys every screen has are left out", () => {
     const lines = diagView(screenOf({ keys }), { compact: true }).split("\n");
-    expect(lines.find((l) => l.startsWith("keys:"))).toBe("keys: Enter (Enter) | Back (F3) | Post (F11) | Delete acct assg.template (Ctrl+F6)");
+    // Save (Post here), Back, Exit and Cancel on the standard toolbar's line, as SAP GUI shows them; the others without
+    // Enter, Help, F4, Find, Print, New GUI Window and the page keys.
+    expect(lines).toContain("tbar[0]  toolbar  Post {btn[11]} (F11), Back {btn[3]} (F3)");
+    expect(lines.find((l) => l.startsWith("keys  "))).toBe("keys  keys  Delete acct assg.template (Ctrl+F6)");
     expect(diagView(screenOf({ keys })).split("\n").find((l) => l.startsWith("keys:"))).toContain("Possible Entries (F4)");
   });
-  test("SAP Easy Access: no keys and no toolbar", () => {
+  test("SAP Easy Access: its toolbars as on any screen (SAP menu, Log Off), no keys line", () => {
     const lines = diagView(screenOf({ program: "SAPLSMTR_NAVIGATION", keys, toolbar: [key(35, "Ctrl+F11", "SAP menu")] }), { compact: true }).split("\n");
-    expect(lines.some((l) => l.startsWith("keys:") || l.startsWith("toolbar:"))).toBe(false);
+    expect(lines).toContain("btn[35]  button  SAP menu (Ctrl+F11)");
+    expect(lines.some((l) => l.startsWith("keys"))).toBe(false);
+  });
+});
+
+describe("a field's label from the field before it", () => {
+  const el = (e: Partial<DiagElement>): DiagElement => ({ kind: "field", name: "", text: "", row: 2, col: 2, width: 10, input: false, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
+  test("never a dropdown's or an input field's for a read-only field; a field of the same kind and state keeps it", () => {
+    // ME23N: the document number after the Order Type dropdown is not "Order Type".
+    const elements = [
+      el({ kind: "label", name: "", text: "Order Type", col: 1, width: 10 }),
+      el({ kind: "dropdown", name: "MEPO_TOPLINE-BSART", key: "NB", text: "NB", input: true, col: 12, width: 20 }),
+      el({ name: "MEPO_TOPLINE-EBELN", text: "4500017209", col: 34, width: 10 }),
+      el({ kind: "label", name: "", text: "Amount", row: 3, col: 1 }),
+      el({ name: "ZAMT", text: "125,40", row: 3, col: 12 }),
+      el({ name: "ZCUR", text: "EUR", row: 3, col: 24, width: 5 }),
+    ];
+    const lines = diagView(screenOf({ elements }), { compact: true }).split("\n");
+    expect(lines).toContain('txtMEPO_TOPLINE-EBELN  field   = "4500017209"  (read-only)');
+    expect(lines).toContain('txtZCUR  field  Amount = "EUR"  (read-only)');
   });
 });
 
 describe("a selection screen's texts", () => {
   const el = (e: Partial<DiagElement>): DiagElement => ({ kind: "field", name: "", text: "", row: 2, col: 2, width: 10, input: false, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
-  test("are plain text in the compact view", () => {
+  test("are the labels of the fields after them in the compact view", () => {
     const elements = [el({ name: "%_SAUART_%_APP_%-TEXT", text: "Order Type", col: 2 }), el({ name: "SAUART-LOW", text: "", input: true, col: 34, width: 4 }), el({ name: "%_SAUART_%_APP_%-TO_TEXT", text: "to", col: 53, width: 2 }), el({ name: "SAUART-HIGH", input: true, col: 59, width: 4 })];
-    expect(diagView(screenOf({ elements }), { compact: true }).split("\n")).toContain('r2  Order Type  SAUART-LOW@34=[]  to  SAUART-HIGH@59=[]');
+    expect(diagView(screenOf({ elements }), { compact: true }).split("\n").slice(-2)).toEqual(['txtSAUART-LOW  field  Order Type = ""  (edit)', 'txtSAUART-HIGH  field  to = ""  (edit)']);
     expect(diagView(screenOf({ elements })).split("\n")).toContain('r2  %_SAUART_%_APP_%-TEXT@2="Order Type"  SAUART-LOW@34=[]  %_SAUART_%_APP_%-TO_TEXT@53="to"  SAUART-HIGH@59=[]');
   });
 });
