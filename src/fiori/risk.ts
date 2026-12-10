@@ -37,8 +37,10 @@
  * Cancel delete a draft or leave it: they stay allowed.
  */
 import { decodeRounds } from "../core/guard.js";
+import { safeTexts } from "../core/safe-text.js";
+import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
+import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, outsidePreview, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -74,8 +76,9 @@ const ID_MESSAGES = /(?:--|::)(showMessages|MessageButton)$/;
  */
 const ID_SHELL = /(?:^|-)(openCatalogBtn|userSettingsBtn|recentActivitiesBtn|frequentActivitiesBtn|aboutBtn|ActionModeBtn|sideMenuExpandCollapseBtn)$|^shellbar:(toggle-search|search|notifications|overflow|product-switch)$/;
 /** "Discard" on the question the Cancel of a draft asks. Fiori elements gives that button no stable id. */
-const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf verwerfen|änderungen verwerfen|descartar|desechar)$/i;
-const ID_LEAVES_DRAFT = /::StandardAction::(Cancel|Discard)\b|(?:--|::)(cancel|discard)$/i;
+const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf verwerfen|änderungen verwerfen|descartar|desechar|rejeter)$/i;
+/** The Cancel or Discard of a Fiori elements draft: what it opens is the question "Discard all changes?". */
+const FE_LEAVES_DRAFT = /::StandardAction::(Cancel|Discard)\b/;
 const HANDLER_COMMIT = /save|create|post|delet|submit|approv|reject|release|activat|commit|send/i;
 
 const BUTTON_LIKE = /Button$|MenuItem$|ActionListItem$|ActionSelect$|sap\.m\.Link$/;
@@ -108,31 +111,6 @@ const commitText = (s: string | undefined) => commitWord(s);
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const wordsRe = (words: string[], flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, flags);
 const wordsOf = (...means: string[]) => SAFE_WORDS.filter((r) => means.includes(r.means)).flatMap((r) => Object.values(r.words).flat());
-/** A preview shows what would be printed or issued ("Print Preview", "Output Preview", "Ausgabevorschau"). */
-const PREVIEW = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:${[...wordsOf("print preview", "preview").map((w) => escapeRe(w).replace(/ /g, "\\s+")), "\\p{L}*vorschau"].join("|")})(?![\\p{L}\\p{N}])`,
-  "giu",
-);
-/**
- * The text without its previews, each with the act word right before it ("Print Preview", "Output Preview"):
- * that act word names what is shown, nothing is issued. "Print with Preview", "Print Without Preview",
- * "Issue Output Preview" and "Preview and Print" keep an act word.
- */
-function withoutPreview(text: string): string {
-  const s = text.replace(/\s+/g, " ");
-  let out = "";
-  let from = 0;
-  PREVIEW.lastIndex = 0;
-  for (let m = PREVIEW.exec(s); m; m = PREVIEW.exec(s)) {
-    let before = s.slice(from, m.index);
-    const t = before.trimEnd();
-    const cut = t.lastIndexOf(" ") + 1;
-    if (actWord(t.slice(cut))) before = t.slice(0, cut);
-    out += `${before} `;
-    from = m.index + m[0].length;
-  }
-  return out + s.slice(from);
-}
 /** The words that leave a view: Close, Exit, Schließen, Fermer, Cerrar... */
 const EXIT = wordsRe(wordsOf("exit"), "giu");
 /** "Terminer", "Finalizar": in a Fiori app the last step of a wizard or a task (Finish), not leaving a screen. */
@@ -179,12 +157,14 @@ export function closesView(text: string): boolean {
 /**
  * A safe word, and nothing that acts: "Print Overview", "Copy Details", "Execute Check" name a function that
  * acts (actWord), whatever safe word names its object; a preview issues nothing. "Close Order" closes the order.
+ * Without an exit word, the rule of every surface (core safeTexts): each part joined to the safe word is safe too
+ * ("Refresh and Settle").
  */
 const safeText = (f: ControlFacts, ctx: RuleContext) => {
   if (!safeWord(ctx.language, f.text) || FINISH.test(f.text)) return false;
-  if (actWord(withoutPreview(f.text))) return false;
+  if (actWord(outsidePreview(f.text))) return false;
   EXIT.lastIndex = 0;
-  return !EXIT.test(f.text) || closesView(f.text);
+  return EXIT.test(f.text) ? closesView(f.text) : safeTexts(ctx.language, f.text) === true;
 };
 /** "OK" (the same in every language) or "Continue": the button only agrees with what the dialog says. */
 const agrees = (f: ControlFacts, ctx: RuleContext) => /^ok$/i.test(f.text.trim()) || (safeWord(ctx.language, f.text) === "enter" && !actWord(f.text));
@@ -212,6 +192,18 @@ const handlerWords = (handler: string) => {
 };
 /** A handler named for a write: HANDLER_COMMIT ("onApprove"), or a commit word in its name read as words ("onCancelInvoice"). */
 const handlerWrites = (h: string) => HANDLER_COMMIT.test(h) || !!commitWord(handlerWords(h).join(" "));
+/**
+ * The same, without the words of the event the handler answers: a SelectDialog's "onConfirm" or "handleValueHelpConfirm"
+ * names its confirm, not a write; "onConfirmRelease" still writes.
+ */
+const handlerWritesBesides = (h: string, event: RegExp) => {
+  const w = handlerWords(h)
+    .filter((x) => !event.test(x))
+    .join(" ");
+  return HANDLER_COMMIT.test(w) || !!commitWord(w);
+};
+const CONFIRM_EVENT = /^confirm(ed)?$/;
+const DISCARD_EVENT = /^(confirm(ed)?|discard(ed)?)$/;
 /** A listener the page gives no name (an XML handler with arguments, ".onPay($event)"; an arrow function): the reader's mark for it. */
 export const ANONYMOUS = "(anonymous)";
 /** A link's press that names nothing else: "onLinkPress", "handleLinkPress", "onLinkPressed", "pressLink"; or no name at all. */
@@ -297,14 +289,24 @@ const bodyOf = (d: NonNullable<ControlFacts["dialog"]>) => (d.title && d.text.st
  * MessageBox.confirm. A value help asks nothing.
  */
 const asks = (f: ControlFacts, ctx: RuleContext) =>
-  !!f.dialog && !f.inValueHelp && (f.dialog.asks === true || asksIn(ctx, `${f.dialog.title} ${f.dialog.text}`) || QUESTION_ICON.test(f.dialog.icon ?? ""));
+  !!f.dialog &&
+  !f.inValueHelp &&
+  (f.dialog.asks === true || (f.dialog.semicolon === true && !languageCovered(ctx.language)) || asksIn(ctx, `${f.dialog.title} ${f.dialog.text}`) || QUESTION_ICON.test(f.dialog.icon ?? ""));
 /** A table or a list as a whole: a press on it lands on one of its rows, which opens that row's object. */
 const TABLE_LIKE = /\.(Table|List|Tree|TreeTable|AnalyticalTable|GridList|SmartTable)$/;
 /**
- * The button of the popover that the Cancel or Discard action of a draft opened (it asks "Discard all
- * changes?" and holds that one button; what opened it decides, in any language), or "Discard" in a popup.
+ * The button of the popover that the Cancel or Discard action of a Fiori elements draft opened (it asks "Discard
+ * all changes?" and holds that one button; what opened it decides, in any language), or "Discard" in a popup.
+ * Not a button whose text or press handler says it writes ("Save Draft", "onPost"; the French "Rejeter" is
+ * Discard there; "onDiscardConfirm" names its event), nor one of several buttons of that popover: judged by the
+ * rules below. An app's own "--cancel" may cancel an order: the Yes of its question is judged as any.
  */
-const discardsDraft = (f: ControlFacts) => isButton(f) && !!f.dialog && ((/Popover$/.test(f.dialog.type) && ID_LEAVES_DRAFT.test(f.dialog.openedBy ?? "")) || (DISCARD_TEXT.test(f.text.trim()) && !commitText(f.text)));
+const discardsDraft = (f: ControlFacts) =>
+  isButton(f) &&
+  !!f.dialog &&
+  !(f.handlers ?? []).some((h) => handlerWritesBesides(h, DISCARD_EVENT)) &&
+  ((/Popover$/.test(f.dialog.type) && FE_LEAVES_DRAFT.test(f.dialog.openedBy ?? "") && (f.dialog.buttons?.length ?? f.dialog.buttonCount ?? 1) <= 1 && (DISCARD_TEXT.test(f.text.trim()) || !commitText(f.text))) ||
+    (DISCARD_TEXT.test(f.text.trim()) && !commitText(f.text)));
 /** Answers to whether to leave a page and lose its unsaved input: they leave it, or stay. */
 const LEAVE_ANSWER =
   /^(leave|leave page|leave this page|leave anyway|stay|stay on page|keep editing|verlassen|seite verlassen|bleiben|auf seite bleiben|weiter bearbeiten|quitter|quitter la page|rester|rester sur la page|salir|salir de la página|abandonar|abandonar página|permanecer|quedarse|discard|discard changes|verwerfen|änderungen verwerfen|rejeter|descartar)$/i;
@@ -399,6 +401,22 @@ const safeDialog = (f: ControlFacts, ctx: RuleContext) => {
   if (!d || d.buttons?.length !== 1) return false;
   return TELLS_ICON.test(d.icon ?? "") || (d.type === "sap.m.MessageBox" && !d.icon);
 };
+/** A barcode scanner button's text. */
+const SCAN_TEXT = /^(scan|scan barcode|barcode|scannen|barcode scannen)$/i;
+/** The only words a scan handler's name may hold: a word it lacks ("onScanReceive", "onScanGoodsReceipt") may post. */
+const SCAN_HANDLER_WORD = /^(on|handle|scan|scanning|scanner|barcode|qr|code|button|btn|press|pressed|click|clicked|open|dialog)$/;
+/** Press handlers, all named, each for scanning and nothing else ("onClickScanningButton", "onScan"): an allow-list. */
+const scanOnly = (f: ControlFacts) => {
+  const hs = (f.handlers ?? []).filter((h) => h !== "");
+  return (
+    hs.length > 0 &&
+    hs.every((h) => {
+      const words = handlerWords(h);
+      return h !== ANONYMOUS && words.some((w) => /^scan(ning|ner)?$/.test(w)) && words.every((w) => SCAN_HANDLER_WORD.test(w)) && !namedWrites(h);
+    })
+  );
+};
+
 /** What a refusal of a dialog's button tells the agent to do instead. */
 const DIALOG_HINT = "if you only want it gone, press its Cancel or Close, or key Escape";
 
@@ -427,6 +445,8 @@ export const RULES: Rule[] = [
   { name: "launchpad entry that only opens something (id)", risk: "navigate", when: (f) => ID_SHELL.test(f.id) && !endsLogon(f.text) },
   // A link or a tile whose address SAP reads as a function to run ("#Shell-startGUI?sap-ui2-tcode=*VA02%20DYNP_OKCODE=SICH").
   { name: "address carries a function code or does not decode", risk: "commit", when: (f) => !!address(f) && !!runsFunction(address(f) ?? "") },
+  // A link or a tile to an address that starts the app in edit or create mode makes a draft at once, as open does.
+  { name: "address opens the app in edit mode (a draft)", risk: "commit", when: (f) => !!address(f) && !!opensEditMode(address(f) ?? "") },
   // A "javascript:" address runs its script on the click, whatever the handlers say ("javascript:approve(4711)");
   // only one that does nothing ("javascript:void(0)") leaves the press to the handlers.
   { name: "address runs a script", risk: "commit", when: (f) => runsScript(f) },
@@ -434,8 +454,18 @@ export const RULES: Rule[] = [
   // "onReleaseOrder"): a press or a select runs it.
   { name: "row or tile whose press handler writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && (f.handlers ?? []).some(handlerWrites) },
   // Choosing an entry of a SelectDialog confirms the dialog, and its confirm handler runs: in a dialog named for a write
-  // or an act ("Assign Processor", "Release To"), that is the write. A value list ("Select Currency") only picks.
-  { name: "entry of a select dialog that writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && !!f.dialog && /SelectDialog$/.test(kindOf(f.dialog)) && !f.inValueHelp && (!!commitText(`${f.dialog.title} ${f.dialog.text}`) || !!actWord(f.dialog.title)) },
+  // or an act ("Assign Processor", "Release To"), or whose confirm handler is ("onAssignEmployee"), that is the write.
+  // A value list ("Select Currency") only picks.
+  {
+    name: "entry of a select dialog that writes",
+    risk: "commit",
+    when: (f) =>
+      ROW_LIKE.test(f.type) &&
+      !!f.dialog &&
+      /SelectDialog$/.test(kindOf(f.dialog)) &&
+      !f.inValueHelp &&
+      (!!commitText(`${f.dialog.title} ${f.dialog.text}`) || !!actWord(f.dialog.title) || (f.dialog.confirms ?? []).some((h) => handlerWritesBesides(h, CONFIRM_EVENT) || !!actWord(handlerWords(h).join(" ")))),
+  },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
   { name: "field", risk: "navigate", when: (f) => isField(f) },
   { name: "button that only opens its menu", risk: "navigate", when: (f) => f.menuOnly === true },
@@ -474,6 +504,10 @@ export const RULES: Rule[] = [
       BUTTON_LIKE.test(f.type) && !/Link$/.test(f.type) && !!f.dialog && DIALOG_LIKE.test(f.dialog.type) && (!f.dialog.buttons || f.dialog.buttons.includes(f.text) || STRONG_TYPE.test(f.buttonType ?? "")) && !declines(f, ctx) && !safeDialog(f, ctx),
   },
   { name: "button of a filter bar or value help", risk: "read", when: (f) => isButton(f) && (!!f.inFilterBar || !!f.inValueHelp) },
+  // "Scan" beside a field opens the barcode scanner, which scans into the field; the driver closes it when it runs no
+  // app code. Only with press handlers all named for scanning and for nothing that writes (bench 2026-12-07, INV-01:
+  // set's Tab put the focus on it, and Enter was refused in every run).
+  { name: "opens the barcode scanner", risk: "navigate", when: (f) => isButton(f) && !f.dialog && SCAN_TEXT.test(f.text.trim()) && scanOnly(f) },
   { name: "text says it does not write", risk: "navigate", when: (f, ctx) => (isButton(f) || isPressable(f)) && safeText(f, ctx) },
   { name: "emphasized button of a footer toolbar", risk: "commit", when: (f) => isButton(f) && !!f.inFooter && STRONG_TYPE.test(f.buttonType ?? "") },
   { name: "emphasized button of a dialog", risk: "commit", when: (f) => isButton(f) && !!f.dialog && DIALOG_LIKE.test(f.dialog.type) && STRONG_TYPE.test(f.buttonType ?? "") },
@@ -617,14 +651,42 @@ function runsFunction(app: string): string | undefined {
 }
 
 /**
+ * Fiori elements start an app in edit or create mode when its address says so (preferredMode=edit or create: a
+ * draft is made at once), and show a draft in edit mode (IsActiveEntity=false, a DraftUUID that is not all zeros).
+ */
+const EDIT_MODE = /[?&]preferredMode=(?!display(?:&|$))|[?&]mode=(?:edit|create)\b|[?&]change_mode=edit\b|IsActiveEntity=false|DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')/i;
+
+/** Why an address opens an app in edit mode, or undefined; read decoded as runsFunction reads it. Exported for tests. */
+export function opensEditMode(app: string): string | undefined {
+  const rounds = decodeRounds(app) ?? [];
+  return [app, ...rounds].some((t) => EDIT_MODE.test(t)) ? "the address opens the app in edit mode (a draft)" : undefined;
+}
+
+/**
+ * Why the address the launchpad resolved an intent to (its target mapping's URL, with the mapping's default parameters:
+ * "...?preferredMode=create", Web Dynpro's "change_mode=EDIT") starts the app writing, or undefined.
+ */
+export function targetWrites(url: string): string | undefined {
+  const why = runsFunction(url) ?? opensEditMode(url);
+  return why ? `the launchpad starts it with ${why.replace(/^the address /, "an address that ")}` : undefined;
+}
+
+/**
  * The launchpad intent of an open action: "#SalesOrder-manage", with or
  * without "#", with parameters ("?SalesOrder=4711") and an inner route
  * ("&/Detail/1"). Never a URL: the tab stays on the launchpad it is on.
  */
+/** An open action's key as one short text: "USCU_S04", "SalesOrder=4711,Item=10". */
+export function keyText(key: unknown): string {
+  const t = typeof key === "object" && key ? Object.entries(key).map(([k, v]) => `${k}=${String(v)}`).join(",") : String(key);
+  return t.slice(0, 80);
+}
+
 export function intentOf(app: unknown): string | undefined {
   if (typeof app !== "string") return undefined;
   const h = app.trim().replace(/^#?/, "#");
-  return /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+(?:[?&~/][^\s#]*)?$/.test(h) && !/[<>"'`\\]|\/\/|javascript:/i.test(h) ? h : undefined;
+  // "'" is allowed: OData keys in an inner route are quoted ("&/C_Customer('USCU_S04')").
+  return /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+(?:[?&~/][^\s#]*)?$/.test(h) && !/[<>"`\\]|\/\/|javascript:/i.test(h) ? h : undefined;
 }
 
 /**
@@ -688,7 +750,7 @@ function fieldRuns(f: ControlFacts, enter: boolean): string | undefined {
  * control. A whole line pasted from sap_look ("navpopover.SmartLink #__link0-__clone1") is named with the
  * id it holds; a text with spaces is told apart from an id.
  */
-export function noControl(id: string): ActionError {
+export function noControl(id: string, close: string[] = []): ActionError {
   const want = id.trim();
   const pasted = /^[\w.$:-]+\s+#(\S+)$/.exec(want)?.[1];
   const hint = pasted
@@ -696,7 +758,59 @@ export function noControl(id: string): ActionError {
     : /\s/.test(want)
       ? " An id has no spaces: it is the text after # on the control's line, not the text the control shows."
       : "";
-  return new ActionError(`No control "${want}" on this screen.${hint} Take the id from sap_look (the text after # in the compact view); the screen may have changed.`);
+  return new ActionError(`No control "${want}" on this screen${closestText(close)}.${hint} Take the id from sap_look (the text after # in the compact view); the screen may have changed.`);
+}
+
+/** The refusal of an id several controls answer to: nothing is guessed, each is named with its handle. */
+export function severalControls(id: string, several: string[]): ActionError {
+  return new ActionError(`"${id.trim()}" names several controls${several.length ? `: ${several.join(", ")}` : ""}. Nothing was done. Use the id of the one you mean (the text after #).`);
+}
+
+/** The ids of a compact Fiori view (the text after #), each with its control's type when the line names one. */
+export function viewHandles(view: string): { id: string; type: string }[] {
+  const out: { id: string; type: string }[] = [];
+  for (const line of view.split("\n")) {
+    if (/^(PAGE|FIORI|FILTERS|DRAFT|SCROLL) /.test(line)) continue;
+    for (const m of line.matchAll(/(?:^|\s)(?:([\w.]+) )?#([^\s"]+)/g)) {
+      const id = (m[2] ?? "").replace(/[:;,)]+$/, "");
+      if (id) out.push({ id, type: m[1] && !/^\d+$/.test(m[1]) ? m[1] : "" });
+    }
+  }
+  return out;
+}
+
+/**
+ * The `n` ids of a Fiori view closest to `want`, for the refusal of an id that names nothing: first those that end
+ * with it at a "-", ":" or "." ("__clone19" for ":ColumnListItem-__clone19"), then those that hold it, then those it
+ * holds ("responsiveTable" for "responsiveTable-0"), then by edits of the last part; rows and shorter ids first. With the
+ * control's type: ":ColumnListItem-__clone19 (ColumnListItem)".
+ */
+export function closestFioriIds(handles: { id: string; type: string }[], want: string, n = 4): string[] {
+  const w = want.trim().replace(/^#/, "").replace(/^:+/, "").toLowerCase();
+  if (!w) return [];
+  // A row before the controls in it: a "__cloneN" names a row and each of its cells.
+  const rowFirst = (h: { type: string }) => (/(ListItem|Row)$/.test(h.type) ? 0 : 1);
+  const lastPart = (x: string) => x.slice(Math.max(x.lastIndexOf("-"), x.lastIndexOf(":"), x.lastIndexOf(".")) + 1);
+  const seen = new Set<string>();
+  return handles
+    .filter((h) => !seen.has(h.id) && !!seen.add(h.id))
+    .map((h) => {
+      const id = h.id.toLowerCase().replace(/^:+/, "");
+      const at = id.length - w.length - 1;
+      const a = lastPart(id);
+      const b = lastPart(w);
+      const edits = Math.min(distance(id, w) / Math.max(id.length, w.length, 1), 0.05 + distance(a, b) / Math.max(a.length, b.length, 1));
+      let d = edits;
+      if (id === w) d = 0;
+      else if (id.endsWith(w) && at >= 0 && /[-:.~]/.test(id.charAt(at))) d = Math.min(d, 0.02);
+      else if (w.length >= 3 && id.includes(w)) d = Math.min(d, 0.1);
+      else if (id.length >= 4 && w.includes(id)) d = Math.min(d, 0.2);
+      return { h, d };
+    })
+    .filter((x) => x.d <= 0.5)
+    .sort((a, b) => a.d - b.d || rowFirst(a.h) - rowFirst(b.h) || a.h.id.length - b.h.id.length)
+    .slice(0, n)
+    .map((x) => `${x.h.id}${x.h.type ? ` (${x.h.type})` : ""}`);
 }
 
 /**
@@ -735,9 +849,9 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
       }
     }
     if (k.name === "enter" || k.name === "space") {
-      // Enter and Space press the focused button; Enter also presses the default button of an open dialog.
+      // Enter and Space press the focused button or list entry (a SelectDialog's entry confirms it); Enter also presses the default button of an open dialog.
       for (const f of k.name === "enter" ? [...focused, ctx.dialogDefault, ...(ctx.alsoDefaults ?? [])] : focused) {
-        if (!f || !(isButton(f) || isPressable(f) || ID_LOGOFF.test(f.id))) continue;
+        if (!f || !(isButton(f) || isPressable(f) || ROW_LIKE.test(f.type) || ID_LOGOFF.test(f.id))) continue;
         const a = pressOf(f, ctx);
         if (a.risk === "commit") return { risk: "commit", reason: `${k.press} would press ${a.reason}`, ...(a.closes ? { closes: true } : {}) };
       }
@@ -749,7 +863,11 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     if (!app) return { risk: "read", reason: "open without a launchpad intent" };
     // A transaction started with a function code runs that function: not a plain navigation.
     const runs = runsFunction(app);
-    return runs ? { risk: "commit", reason: `open ${app.slice(0, 80)}: ${runs}` } : { risk: "navigate", reason: `open ${app.slice(0, 80)}` };
+    if (runs) return { risk: "commit", reason: `open ${app.slice(0, 80)}: ${runs}` };
+    // Edit mode makes a draft at once: nothing for the user to save on a page they see; said as what to do instead.
+    const edits = opensEditMode(app);
+    if (edits) return { risk: "commit", reason: `open ${app.slice(0, 80)}: ${edits}`, refusal: `open ${app.slice(0, 80)} was not run: ${edits}. Open the app in display mode: its intent without preferredMode, and "key" for one object.` };
+    return { risk: "navigate", reason: `open ${app.slice(0, 80)}${action.key !== undefined ? ` with key ${keyText(action.key)}` : ""}` };
   }
   if (d === "okcode" || d === "tree" || d === "grid" || d === "toolbar") return { risk: "read", reason: `"${d}" needs a Web GUI screen` };
   // An id the screen does not have: said as such, before any risk is judged. Nothing runs, so nothing can be written.

@@ -56,6 +56,15 @@ table control has a `VerticalScrollbar`, so `e2e.mjs` also scrolls a grid,
 reads a range of rows and lists a dropdown's entries through the shipped
 host.
 
+The shipped host reads sessions on threads of its own with a time limit,
+because a session stopped in the ABAP Debugger answers no call. The fake
+lives on one thread, so `fake-host.ps1` switches those reads off, except
+with `SAPGUI_MCP_FAKE_THREADS=1`: then each thread binds a fake of its own,
+built from the same world file. `e2e.mjs` runs that host on
+`fixtures/debugger-world.json` (written by hand): a session marked
+`"stopped"` that answers no call for 30 s, the new debugger's session and
+a classic debugger's.
+
 CI runs `e2e.mjs` on the Windows runners (Node 22 and 24), and a failed
 check fails the build. It runs the server with `SAP_WRITE=off`, because
 some checks are off's refusals. An action's answer shows only what changed

@@ -418,6 +418,28 @@ If the connection to SAP drops, the action says the request failed; a Web
 GUI page then needs a reload. A session that timed out shows as a `WINDOW
 browser` with a note.
 
+### A session is stopped in the ABAP Debugger
+
+When a step reaches a breakpoint (yours, or after `/h`), SAP GUI answers
+no scripting call about that session until the debugger lets it go. The
+action says where it stopped and which session is the debugger, and
+`sap_sessions` marks the stopped session. The agent reads the debugger
+with `sap_look` on its session, and on its own stop may step: F5 to F8,
+Debugger > Exit (Application continues running), tabs, scrolling, a
+variable name to display. Changing values, jumps, breakpoints and scripts
+are refused. A stop is the agent's only while it stays where the agent's
+step left it and the server saw it within 60 seconds; otherwise it is yours.
+With `SAP_WRITE=off` a non-exclusive debugger (the classic one, or no
+"(Exclusive)" in its title) is only read (no step, tab or scroll), and
+`/h` is refused. After F8
+runs to the end, the idle debugger window stays open until the debugged
+session leaves its transaction (`/n`).
+
+In Web GUI and on the DIAG method (network reader) the agent only reads a
+debugger screen (new or classic), with writes on or off, and does not step
+it; you do. Not every system stops Web GUI in the debugger after `/h`: if
+the next step answers as usual, it did not.
+
 ### Why was an id refused?
 
 An id that names several controls is refused with the list of them; the

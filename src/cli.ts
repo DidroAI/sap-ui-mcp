@@ -16,14 +16,14 @@ import { inspectStatus } from "./browser/inspect.js";
 import { browserMode, chromeHeadless } from "./browser/launch.js";
 import { AGENT_COMMANDS, AGENT_HELP, agentCommand, daemonRunning } from "./cli/agent.js";
 import { DIAG_ROUTER_HELP, diagRouterCommand } from "./cli/diag-router.js";
-import { doctorReport } from "./cli/doctor.js";
+import { doctorAndClose } from "./cli/doctor.js";
 import { setupRoutes } from "./cli/route.js";
 import { EXTENSION_HELP, extensionCommand } from "./cli/extension.js";
 import { init } from "./cli/init.js";
 import { AGENT_IDS } from "./cli/agents.js";
 import { setupCommand } from "./cli/setup.js";
 import { useColor } from "./cli/style.js";
-import { installSkills, SKILL_TARGETS, type SkillTarget } from "./cli/skills.js";
+import { installSkills, skillTargetsOf } from "./cli/skills.js";
 import { policyFromEnv } from "./core/guard.js";
 import { Registry } from "./core/registry.js";
 import { exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
@@ -111,6 +111,7 @@ Environment:
   SAP_RECORD_DIR=./sap-tests            where sap_record writes recordings and exports (default: sap-tests in the working directory)
   SAP_DOWNLOAD_DIR=./sap-downloads     Web GUI: where a file SAP exports "to a local file" is copied (default: downloads in SAP_RECORD_DIR when set)
   SAP_RECORD=on                         record every session from its first action, without sap_record start
+  SAP_RECORD_TOOLS=on                   list sap_record, sap_replay and sap_history to the agent (off: fewer tokens per call)
   SAP_LEDGER=on|off                     a local log of every action sent to SAP or refused (on, the default); see ledger
   SAP_LEDGER_DIR=/path                  where the ledger goes (default: the user's local state folder)`;
 
@@ -149,7 +150,7 @@ async function main(argv: string[]): Promise<number> {
             ? "Checking… (if the browser asks whether to allow remote debugging, click Allow)\n"
             : "Checking…\n",
       );
-    const report = await doctorReport(surfaces, SERVER_VERSION, process.platform, { env });
+    const report = await doctorAndClose(surfaces, SERVER_VERSION, disconnectChrome, process.platform, { env });
     console.log(report.text);
     return report.ok ? 0 : 1;
   }
@@ -182,6 +183,10 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   if (cmd === "sessions") {
+    if (argv.length > 1) {
+      console.error(`sessions takes no arguments, not "${argv[1]}"; to pick one: sap-ui-automation use <number>.`);
+      return 2;
+    }
     const r = new Registry(surfacesOf(), policyFromEnv());
     const { sessions, hidden, errors, allFailed, hint } = await r.discover();
     sessions.forEach((s, i) => console.log(sessionLine(s, i, false)));
@@ -227,11 +232,9 @@ function installCommand(args: string[]): number {
     console.error("Usage: sap-ui-automation install --skills [--target claude|codex|cursor|all] [--global] [--dry-run]");
     return 2;
   }
-  const i = args.indexOf("--target");
-  const raw = (i >= 0 ? args[i + 1] : args.find((a) => a.startsWith("--target="))?.slice(9)) ?? "claude";
-  const targets = raw === "all" ? [...SKILL_TARGETS] : raw.split(",").filter((t): t is SkillTarget => (SKILL_TARGETS as readonly string[]).includes(t));
-  if (!targets.length) {
-    console.error(`Unknown --target "${raw}": use claude, codex, cursor or all.`);
+  const targets = skillTargetsOf(args);
+  if ("error" in targets) {
+    console.error(targets.error);
     return 2;
   }
   const r = installSkills({ targets, global: args.includes("--global"), dryRun: args.includes("--dry-run") });

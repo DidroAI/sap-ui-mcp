@@ -26,7 +26,7 @@ interface Tool {
 const systems: SystemsAccess = { list: async () => [], logon: async () => ({ state: "needs_user", system: "x" }) as never };
 
 /** tools/list as a client sees it, for one configuration of the server. */
-async function discover(o: { write?: "on" | "off"; extension?: boolean; codeTools?: boolean; structured?: boolean } = {}): Promise<Tool[]> {
+async function discover(o: { write?: "on" | "off"; extension?: boolean; codeTools?: boolean; recordTools?: boolean; structured?: boolean } = {}): Promise<Tool[]> {
   const before = process.env.SAP_CODE_TOOLS;
   if (o.codeTools) process.env.SAP_CODE_TOOLS = "on";
   else delete process.env.SAP_CODE_TOOLS;
@@ -37,6 +37,7 @@ async function discover(o: { write?: "on" | "off"; extension?: boolean; codeTool
       record: { dir: "/nonexistent-docs-test", auto: false, by: "docs test" },
       structured: o.structured ?? false,
       ...(o.extension ? { systems } : {}),
+      ...(o.recordTools ? { recordTools: true } : {}),
     });
     const client = new Client({ name: "docs-test", version: "0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -55,11 +56,12 @@ describe("docs/reference/tools.md and MCP discovery", async () => {
   const byName = sections(md, 2);
   const plain = await discover();
   const extension = await discover({ extension: true });
+  const record = await discover({ recordTools: true });
   const code = await discover({ codeTools: true });
   const off = [...(await discover({ write: "off", extension: true })), ...(await discover({ write: "off", codeTools: true }))];
   const structured = await discover({ structured: true, codeTools: true });
-  const all = new Map<string, Tool>([...plain, ...extension, ...code].map((t) => [t.name, t]));
-  const listed = (name: string) => (plain.some((t) => t.name === name) ? "always" : extension.some((t) => t.name === name) ? "SAP_BROWSER=extension" : "SAP_CODE_TOOLS=on");
+  const all = new Map<string, Tool>([...plain, ...extension, ...record, ...code].map((t) => [t.name, t]));
+  const listed = (name: string) => (plain.some((t) => t.name === name) ? "always" : extension.some((t) => t.name === name) ? "SAP_BROWSER=extension" : record.some((t) => t.name === name) ? "SAP_RECORD_TOOLS=on" : "SAP_CODE_TOOLS=on");
 
   test("the first table lists every tool, and when it is listed", () => {
     const [overview] = tables(md);

@@ -35,6 +35,11 @@ export interface Ui5LookOptions {
   rows?: { from: number; to: number };
   /** With id, on a table: only these columns, by title (or the tail of the column's id). */
   cols?: string[];
+  /**
+   * The whole page as drawn, also what is scrolled away (a search reads it so): each line of a control outside the
+   * viewport ends with OFF_SCREEN's mark (core/query.ts), " (off screen: above)" or " (off screen: below)".
+   */
+  page?: boolean;
 }
 
 export function ui5Look(opts: Ui5LookOptions): string {
@@ -51,12 +56,46 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const H = innerHeight;
   // One control, whole: what is rendered counts, in the viewport or not.
   const whole = !!opts.id;
+  // The whole page (a search): the same, and each line drawn outside the viewport says where it is.
+  const anywhere = whole || !!opts.page;
+  /**
+   * Object pages scrolled down: their title and anchor bar stay on top of the scrolled area and hide what is under
+   * them. Each such area with the line its cover ends at, and the sections whose content is kept whole (below).
+   */
+  const clips: [Element, number, Element[]][] = [];
+  /** Under an object page's sticky title, and left out of this (compact) view: what is above was scrolled away. */
+  let coveredOut = false;
+  /**
+   * Covered by an object page's sticky title and left out. Only the compact view leaves anything out, and never
+   * a control of the selected section or of a section partly in view: gate 2026-12-08 P8, a short last section
+   * (Items, selected) lay under the title after a scroll, and the view printed its heading with its table left out,
+   * the full view too.
+   */
+  const covered = (el: Element, r: DOMRect): boolean => {
+    for (const [area, top, kept] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el) && !kept.some((k) => k.contains(el))) return true;
+    return false;
+  };
   const visible = (el: Element | null) => {
     if (!el) return false;
     const r = el.getBoundingClientRect();
     // Some containers have zero width while their content shows (NumericContent in OVP cards).
-    if (!(r.width > 0 || r.height > 0) || (!whole && !(r.bottom > 0 && r.right > 0 && r.top < H && r.left < W))) return false;
+    if (!(r.width > 0 || r.height > 0) || (!anywhere && !(r.bottom > 0 && r.right > 0 && r.top < H && r.left < W))) return false;
+    // Under an object page's sticky title: hidden. Bench 2026-12-07 (MD-05): after select "Plants" the view began with
+    // the two sections above it, and the agent read the page again to find the section it had selected.
+    if (!anywhere && opts.compact && covered(el, r)) {
+      coveredOut = true;
+      return false;
+    }
     return (el as C).checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false;
+  };
+  /** Where a control drawn outside the viewport is: above it (or under an object page's sticky title), below, or "". */
+  const offScreen = (el: Element): string => {
+    const r = el.getBoundingClientRect();
+    for (const [area, top] of clips) if (r.bottom <= top + 1 && area !== el && area.contains(el)) return "above";
+    if (r.bottom <= 0) return "above";
+    if (r.top >= H) return "below";
+    if (r.right <= 0 || r.left >= W) return "aside";
+    return "";
   };
   const typeName = (c: C): string => c.getMetadata().getName();
   const isA = (c: C, t: string) => {
@@ -72,7 +111,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
         /^sap\.(m|f|ui\.core|ui\.layout\.form|ui\.layout|uxap|ui\.comp|ui\.mdc|ui\.table|ui\.unified|suite\.ui\.commons|suite\.ui\.microchart|ushell\.gen\.ui5\.webcomponents(?:-fiori)?\.dist|ushell\.ui\.launchpad|ushell\.ui\.shell|ushell\.ui|viz\.ui5\.controls|fe\.macros|fe\.core)\./,
         "",
       )
-      .replace(/^sap\./, "");
+      .replace(/^sap\./, "")
+      // The class alone: "smartfilterbar.SFBMultiInput" is SFBMultiInput, an app's "z.app.controls.Tile" is Tile.
+      .replace(/^.*\./, "");
 
   const TEXT_PROPS = [
     "title",
@@ -155,6 +196,211 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const labelIds = new Set<string>();
   const reg = El?.registry ?? sap.ui.getCore().mElements;
   const allControls: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  /**
+   * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
+   * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
+   * leading ":" left out, 4 characters or more, labels left out). Of several controls, the one on screen. Several on
+   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed (a row and
+   * the controls in it name the row). A control's handle is the shortest tail that names it, kept while the app is
+   * the same and it still names it.
+   */
+  const idsOf = (controls: C[], seen: (x: C) => boolean) => {
+    const byId = new Map<string, C>();
+    for (const x of controls) {
+      const id = String(x?.getId?.() ?? "");
+      if (id && !byId.has(id)) byId.set(id, x);
+    }
+    const cut = (ch: string) => ch === "-" || ch === ":" || ch === ".";
+    let tails: Map<string, C[]> | null = null;
+    const tailsOf = (t: string): C[] => {
+      if (!tails) {
+        const m = new Map<string, C[]>();
+        for (const [id, x] of byId)
+          for (let i = 1; i < id.length; i++) {
+            if (!cut(id.charAt(i - 1))) continue;
+            const k = id.slice(i);
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        tails = m;
+      }
+      return tails.get(t) ?? [];
+    };
+    const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+    // The tails after "--" or "::" of each squeezed id, built once per read as the tails are: a look asks for many handles.
+    let sq: Map<string, C[]> | null = null;
+    const squeezedOf = (h: string): C[] => {
+      if (!sq) {
+        const m = new Map<string, C[]>();
+        for (const x of controls) {
+          const s = `--${squeeze(String(x?.getId?.() ?? ""))}`;
+          if (!s.includes("~")) continue;
+          for (let i = 2; i <= s.length; i++) {
+            const at = s.slice(i - 2, i);
+            const k = s.slice(i);
+            if ((at !== "--" && at !== "::") || !k.includes("~")) continue;
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        }
+        sq = m;
+      }
+      return sq.get(h) ?? [];
+    };
+    const shown = (x: C) => {
+      try {
+        return !!seen(x);
+      } catch {
+        return false;
+      }
+    };
+    const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
+      const u = Array.from(new Set(hits));
+      if (!u.length) return null;
+      const vis = u.filter(shown);
+      if (vis.length === 1) return { one: vis[0] };
+      if (!vis.length && u.length === 1) return { one: u[0] };
+      const many = vis.length ? vis : u;
+      // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
+      const rows = many.filter((x) => {
+        try {
+          return !!x.isA?.("sap.m.ListItemBase");
+        } catch {
+          return false;
+        }
+      });
+      const row = rows.length === 1 ? rows[0] : null;
+      const inRow = (x: C) => {
+        for (let p = x, i = 0; p && i < 40; p = p.getParent?.(), i++) if (p === row) return true;
+        return false;
+      };
+      if (row && many.every(inRow)) return { one: row };
+      return { several: many };
+    };
+    // What each handle names, asked once per read: the look asks again for the handles it tries.
+    const asked = new Map<string, { one?: C; several?: C[] }>();
+    const find = (raw: unknown): { one?: C; several?: C[] } => {
+      const h = String(raw ?? "")
+        .trim()
+        .replace(/^#/, "")
+        .replace(/^id=/, "");
+      if (!h) return {};
+      const exact = byId.get(h);
+      if (exact) return { one: exact };
+      const known = asked.get(h);
+      if (known) return known;
+      const r = resolve(h);
+      asked.set(h, r);
+      return r;
+    };
+    const resolve = (h: string): { one?: C; several?: C[] } => {
+      const after = tailsOf(h).filter((x) => {
+        const id = String(x.getId());
+        const sep = id.slice(id.length - h.length - 2, id.length - h.length);
+        return sep === "--" || sep === "::";
+      });
+      const squeezed = h.includes("~") ? squeezedOf(h) : [];
+      const named = pick([...after, ...squeezed]);
+      if (named) return named;
+      const t = h.replace(/^:+/, "");
+      if (t.length < 4) return {};
+      const whole = byId.get(t);
+      const label = (x: C) => {
+        try {
+          return !!x.isA?.("sap.m.Label");
+        } catch {
+          return false;
+        }
+      };
+      return pick([...(whole ? [whole] : []), ...tailsOf(t)].filter((x) => !label(x))) ?? {};
+    };
+    const w = window as C;
+    let app = "";
+    try {
+      app = `${location.pathname ?? ""}${String(location.hash ?? "").split(/[&?]/)[0]}`;
+    } catch {
+      /* no address */
+    }
+    if (!w.__sapMcpIds || w.__sapMcpIds.app !== app || w.__sapMcpIds.n > 5000) w.__sapMcpIds = { app, n: 0, of: {} };
+    const memo: { n: number; of: Record<string, string> } = w.__sapMcpIds;
+    const handle = (x: C): string => {
+      const id = String(x?.getId?.() ?? "");
+      if (!id) return id;
+      const kept = memo.of[id];
+      if (kept && find(kept).one === x) return kept;
+      const tries: string[] = [];
+      for (let i = id.length - 1; i > 0; i--) {
+        if (!cut(id.charAt(i - 1))) continue;
+        const t = id.slice(i);
+        if (!cut(t.charAt(0)) && !/^\d+$/.test(t)) tries.push(t);
+      }
+      const parts = id.split(/(--|::)/);
+      for (let k = parts.length - 1; k >= 0; k -= 2) {
+        const t = parts.slice(k).join("");
+        const s = squeeze(t);
+        if (s !== t) tries.push(s);
+      }
+      tries.sort((p, q) => p.length - q.length);
+      for (const t of tries)
+        if (t.length < id.length && find(t).one === x) {
+          memo.of[id] = t;
+          memo.n++;
+          return t;
+        }
+      return id;
+    };
+    return { find, handle, control: (id: string): C => byId.get(id) };
+  };
+  // ---- end of ids
+  const ids = idsOf(allControls, (x: C) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
+  // The rows of the lists and tables on the page, by id, with their table and the object each shows (its path without
+  // its draft keys): a row's id the agent read stays good after the table draws its rows anew (ui5Control's redrawnRow).
+  try {
+    const rows: Record<string, [string, string]> = (w.__sapMcpRows ??= {});
+    for (const x of allControls) {
+      if (!isA(x, "sap.m.ListItemBase")) continue;
+      const path = x.getBindingContext?.()?.getPath?.();
+      const t = x.getParent?.();
+      if (!path || typeof t?.getItems !== "function") continue;
+      rows[x.getId()] = [t.getId(), String(path).replace(/,?\s*(?:DraftUUID=(?:guid)?'[^']*'|DraftUUID=[0-9a-f-]{36}|IsActiveEntity=(?:true|false))/gi, "").replace(/\(\s*,/g, "(")];
+    }
+    const ids = Object.keys(rows);
+    for (const k of ids.slice(0, Math.max(0, ids.length - 3000))) delete rows[k];
+  } catch {
+    /* rows that cannot answer are not kept */
+  }
+  // The title of an object page (and its anchor bar) is laid over the top of the page's scrolled area: what is under
+  // it is cut off. Read from the page as drawn: the layout's own parts beside that area that cover its top.
+  for (const opl of allControls) {
+    try {
+      if (!isA(opl, "sap.uxap.ObjectPageLayout")) continue;
+      const d: Element | null = opl.getDomRef?.() ?? null;
+      const area = d ? Array.from(d.children).find((k) => (k as Element).classList?.contains?.("sapUxAPObjectPageWrapper")) : undefined;
+      if (!d || !area) continue;
+      const ar = area.getBoundingClientRect();
+      if (!(ar.width > 0)) continue;
+      let top = ar.top;
+      for (const k of Array.from(d.children)) {
+        if (k === area) continue;
+        const r = k.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.top <= ar.top + 4 && r.bottom > top && r.bottom < ar.bottom) top = r.bottom;
+      }
+      if (top <= ar.top) continue;
+      // Kept whole: the selected section, and each section not all under the title (its heading shows).
+      const selected = opl.getSelectedSection?.() ?? "";
+      const kept: Element[] = [];
+      for (const sec of opl.getSections?.() ?? []) {
+        const sd: Element | null = sec?.getDomRef?.() ?? null;
+        if (sd && (sec.getId?.() === selected || sd.getBoundingClientRect().bottom > top + 1)) kept.push(sd);
+      }
+      clips.push([area, top, kept]);
+    } catch {
+      /* a layout that cannot answer cuts nothing */
+    }
+  }
   for (const c of allControls) {
     try {
       if (isA(c, "sap.m.Label") || isA(c, "sap.ui.comp.smartfield.SmartLabel")) {
@@ -271,22 +517,17 @@ export function ui5Look(opts: Ui5LookOptions): string {
 
   // ---- walk the visible controls in document order
   let doms = Array.from(document.querySelectorAll("[data-sap-ui]"));
-  /**
-   * An id with the app component's prefix ("application-<object>-<action>-component---") written as "~": the
-   * compact handle of a control no tail of whose id is unique (the rows of an overview page's cards).
-   */
-  const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
   /** With id: the control read alone. */
   let root: C = null;
   if (opts.id) {
     const h = opts.id.replace(/^#/, "").replace(/^id=/, "");
-    root = allControls.find((x) => x.getId() === h);
+    // The id, or a handle that names one control: ui5Control's rule (idsOf).
+    root = ids.find(h).one ?? null;
+    // An object-page section by its title, as the SECTIONS line names it ("Messages"): the section is read whole.
     if (!root) {
-      const hits = allControls.filter((x) => {
-        const id: string = x.getId();
-        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
-      });
-      root = hits.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? hits[0];
+      const want = norm(h).replace(/\s*\(selected\)$/, "");
+      const secs = allControls.filter((x) => isA(x, "sap.uxap.ObjectPageSection") && x.getVisible?.() !== false && norm(x.getTitle?.()) === want);
+      root = secs.find((x) => x.getDomRef?.()?.getBoundingClientRect?.().width > 0) ?? secs[0] ?? null;
     }
     const rd: Element | null = root?.getDomRef?.() ?? null;
     if (!rd) return "";
@@ -299,24 +540,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const shellBarOf = (c: C) => /webcomponents.*\.ShellBar$/.test(typeName(c.getParent?.() ?? c)) && (isA(c, "sap.m.Button") || /(Avatar|ShellAppTitle)$/.test(typeName(c)));
   const shownField = new Set<Element>();
   const lines: string[] = [];
-  // Compact id: the shortest tail of the id (cut at "--" or "::") that no other control's id ends with, or
-  // that only this control of those on screen ends with: a page the app keeps behind the one shown (a list
-  // report behind its object page) has the same action ids, and the id is found among the controls on screen
-  // first (ui5Control). Live 2026-11-23: "Copy" was named by its 150-character id for that reason.
-  const tailOwners = new Map<string, C[]>();
-  const tails = (id: string): string[] => {
-    const parts = id.split(/(--|::)/);
-    const out: string[] = [];
-    for (let k = parts.length - 1; k >= 2; k -= 2) out.push(parts.slice(k).join(""));
-    return out;
-  };
-  if (opts.compact)
-    for (const c of allControls)
-      for (const t of tails(c.getId?.() ?? "")) {
-        const owners = tailOwners.get(t);
-        if (owners) owners.push(c);
-        else tailOwners.set(t, [c]);
-      }
+  /** Compact: the disabled buttons under each emitted parent, said on one line (at: its place in lines). */
+  const disabledUnder = new Map<Element | null, { at: number; indent: string; items: string[] }>();
   const onScreen = (x: C) => {
     try {
       return x.getDomRef?.()?.getBoundingClientRect?.().width > 0;
@@ -324,24 +549,15 @@ export function ui5Look(opts: Ui5LookOptions): string {
       return false;
     }
   };
-  /** Controls with their ids squeezed, made once when a handle needs them. */
-  let squeezed: [C, string][] | null = null;
-  const squeezedOwners = (h: string): C[] => {
-    squeezed ??= allControls.map((x): [C, string] => [x, squeeze(String(x.getId?.() ?? ""))]);
-    return squeezed.filter(([, s]) => s === h || s.endsWith(`--${h}`) || s.endsWith(`::${h}`)).map(([x]) => x);
-  };
-  /** A handle names this control alone, or alone among those on screen (ui5Control picks the one on screen). */
-  const names = (owners: C[], id: string) => owners.length === 1 || (owners.filter(onScreen).length === 1 && owners.filter(onScreen)[0].getId() === id);
+  /**
+   * Compact id: the shortest tail of the id, cut at "-", ":" or ".", that names the control as ui5Control reads it
+   * (`idsOf`): alone, or alone among those on screen (a list report the app keeps behind its object page has the
+   * same action ids). Kept while the app is the same, so a page's lines keep their ids from one view to the next.
+   */
   const handleOf = (id: string) => {
     if (!opts.compact) return id;
-    // The shortest tail that names it. An app component's prefix in it ("application-<object>-<action>-component---",
-    // up to 55 characters, on the rows of an overview page's cards) is written "~" where the handle stays unique.
-    for (const t of [...tails(id), id]) {
-      const sq = squeeze(t);
-      if (sq !== t && names(squeezedOwners(sq), id)) return sq;
-      if (t !== id && names(tailOwners.get(t) ?? [], id)) return t;
-    }
-    return id;
+    const x = ids.control(id);
+    return x ? ids.handle(x) : id;
   };
   /** Text a person sees in an element: no screen-reader-only text, no icon glyphs. */
   const shownText = (d: Element): string => {
@@ -375,7 +591,33 @@ export function ui5Look(opts: Ui5LookOptions): string {
         /* next */
       }
     }
-    return "";
+    return iconText(x);
+  };
+  /**
+   * A cell that shows only an icon, or icons in a box: what the icon says, its tooltip or its alt text, as the
+   * full view gives it (Manage Customer Line Items' "Due Net (Symbol)" is "Overdue", "Clearing Status" "Open":
+   * gate 2026-12-07 P5, those cells were blank in the compact row). A pressable icon is not read: its tooltip
+   * names what it does, not what the cell holds.
+   */
+  const iconText = (x: C): string => {
+    const icons: C[] = [];
+    try {
+      if (x?.isA?.("sap.ui.core.Icon") || x?.isA?.("sap.m.Image")) icons.push(x);
+      else for (const o of x?.findAggregatedObjects?.(true, (y: C) => !!(y?.isA?.("sap.ui.core.Icon") || y?.isA?.("sap.m.Image"))) ?? []) icons.push(o);
+    } catch {
+      return "";
+    }
+    const said: string[] = [];
+    for (const i of icons) {
+      try {
+        if (i.getVisible?.() === false || i.hasListeners?.("press")) continue;
+        const t = norm(i.getTooltip_AsString?.() ?? "") || norm(typeof i.getAlt === "function" ? (i.getAlt() ?? "") : "");
+        if (t && !said.includes(t)) said.push(t);
+      } catch {
+        /* next */
+      }
+    }
+    return said.join(", ");
   };
   /**
    * The cells of a table row, one per column the header shows: a responsive table's row holds a cell for
@@ -463,6 +705,23 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
     } catch {
       /* no header */
+    }
+    return "";
+  };
+  /**
+   * A table still reading its rows ("loading": busy, or its OData request out), or one an object page's lazy section
+   * has not bound yet ("unloaded": no binding, no rows, no context). Both read as empty, and "No data" was taken for
+   * the answer (bench 2026-12-08, MD-02/MD-04: three other methods read Plants or Sales Areas before they loaded).
+   */
+  const tableLoad = (c: C): "loading" | "unloaded" | "" => {
+    try {
+      const b = c.getBinding?.("items") ?? c.getBinding?.("rows");
+      const p = c.getParent?.();
+      if (c.getBusy?.() === true || b?.bPendingRequest === true || ((isA(p, "sap.ui.comp.smarttable.SmartTable") || isA(p, "sap.ui.mdc.Table")) && p.getBusy?.() === true)) return "loading";
+      if (b || (typeof c.getItems === "function" && c.getItems().length) || c.getBindingContext?.()) return "";
+      for (let q = p, i = 0; q && i < 10; q = q.getParent?.(), i++) if (isA(q, "sap.uxap.ObjectPageSubSection")) return "unloaded";
+    } catch {
+      /* not known: as read */
     }
     return "";
   };
@@ -557,6 +816,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
     return titles.length ? `SECTIONS ${titles.join(" | ")}  (select one by its title: {"do":"select","id":"${titles.find((t) => !t.endsWith("(selected)")) ?? titles[0]}"})` : "";
   };
+  /** The hint on an object page's Edit is said once. */
+  let editSaid = false;
   /** One control's line. A control that throws while it is read costs its own line only, never the view. */
   const readControl = (el: Element): void => {
       if (!visible(el)) return;
@@ -603,10 +864,13 @@ export function ui5Look(opts: Ui5LookOptions): string {
       }
       // depth: the nearest emitted ancestor
       let depth = 0;
+      /** The nearest emitted ancestor: the disabled buttons under one share a line. */
+      let under: Element | null = null;
       for (let p = el.parentElement; p; p = p.parentElement) {
         const d = shown.get(p);
         if (d !== undefined) {
           depth = d + 1;
+          under = p;
           break;
         }
       }
@@ -671,6 +935,16 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (isA(c, "sap.m.TileContent") || (isA(c, "sap.m.NumericContent") && norm(String(c.getValue?.() ?? "")) === "1234")) return;
         // The one button a menu button renders is the menu button again.
         if (/-internalBtn$/.test(c.getId()) && isA(c.getParent?.(), "sap.m.MenuButton") && (pr.text || pr.tooltip || c.getParent().getTooltip_AsString?.())) return;
+        // A split menu button's split button, its main part and its arrow: the menu button's line, the arrow on it.
+        if (isA(c, "sap.m.SplitButton") && isA(c.getParent?.(), "sap.m.MenuButton")) return;
+        if (isA(c, "sap.m.Button") && isA(c.getParent?.(), "sap.m.SplitButton") && isA(c.getParent().getParent?.(), "sap.m.MenuButton")) return;
+        // A filter bar's item wrapper whose field's line carries the same label.
+        if (isA(c, "sap.ui.comp.filterbar.FilterItem") && !st.length && Object.keys(pr).every((k) => k === "label" || k === "tooltip")) {
+          const f: C = c.getControl?.();
+          if (f && labelFor(f) === norm(String(pr.label ?? ""))) return;
+        }
+        // The launchpad's side menu toggle: apps open by their hash, not through it.
+        if (/(^|-)sideMenuExpandCollapseBtn$/.test(c.getId())) return;
         // Column headers are on the table's line already.
         if (el.closest("th, .sapMListTblHeaderCell, .sapUiTableColHdrCnt") && !isA(c, "sap.m.CheckBox") && !isA(c, "sap.m.Button")) return;
         // A search field is a field: empty, with its placeholder from UI5's texts, it has no property to show
@@ -696,6 +970,20 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (shellAt < 0) {
           shellAt = lines.length;
           lines.push("");
+        }
+        return;
+      }
+      // Disabled buttons under one parent: one line, where the first stood, each with its id and what it says.
+      if (opts.compact && !popup && !row && (isA(c, "sap.m.Button") || isA(c, "sap.m.MenuButton")) && st.includes("(disabled)")) {
+        const said = String(pr.text ?? pr.title ?? pr.tooltip ?? "");
+        const icon = !said && typeof c.getIcon?.() === "string" ? String(c.getIcon()).replace("sap-icon://", "") : "";
+        const item = [`#${h}`, said ? `"${said}"` : icon ? `icon=${icon}` : "", ...st.filter((x) => x !== "(disabled)")].filter(Boolean).join(" ");
+        const g = disabledUnder.get(under);
+        if (g) g.items.push(item);
+        else {
+          const indent = "  ".repeat(Math.min(depth, 6));
+          disabledUnder.set(under, { at: lines.length, indent, items: [item] });
+          lines.push(indent);
         }
         return;
       }
@@ -751,11 +1039,20 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (href && href !== "#") bits.push(`(goes to ${href.slice(0, 80)})`);
         else if (pop && pop !== "None") bits.push("(opens a popup)");
       }
+      // A split menu button: its press runs the default action, its arrow (said here, it has no line) opens the menu.
+      if (opts.compact && isA(c, "sap.m.MenuButton") && (c.getButtonMode?.() ?? c.getProperty?.("buttonMode")) === "Split") {
+        const sb: C = allControls.find((x) => isA(x, "sap.m.SplitButton") && x.getParent?.() === c);
+        const arrow: C = sb?._getArrowButton?.() ?? allControls.find((x) => /-arrowButton$/.test(String(x?.getId?.() ?? "")) && x.getParent?.() === sb);
+        if (arrow) bits.push(`(menu: #${handleOf(arrow.getId())})`);
+      }
       if (isTable) {
         const head = tableHead(c);
         const n = c.getBinding?.("items")?.getLength?.() ?? c.getBinding?.("rows")?.getLength?.();
+        const load = tableLoad(c);
         if (head) bits.push(`columns: ${head}`);
-        if (n != null) bits.push(`(${n} rows)`);
+        if (load === "loading") bits.push("(loading: its rows are not read yet; look again)");
+        else if (load === "unloaded") bits.push("(rows not loaded yet: select its section)");
+        else if (n != null) bits.push(`(${n} rows)`);
         if (staleTable(c, el)) bits.push("(STALE: the filters changed after these rows were read; press Go to read them again)");
       }
       // Charts: the data points behind the bars (the SVG only carries axis labels).
@@ -781,6 +1078,12 @@ export function ui5Look(opts: Ui5LookOptions): string {
               : "  (press a row to open it; its links: sap_look with the row's id)";
         }
         bits.push(`row: ${sel}${row}${hint}`);
+      }
+      // An object page's Edit: what follows it in the same call (bench 2026-12-07: a turn after each Edit only to read
+      // the ids of the fields it opened).
+      if (opts.compact && isA(c, "sap.m.Button") && /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(c.getId())) && !editSaid) {
+        editSaid = true;
+        bits.push("(after it, set/combo/check take the field ids shown here, in the same call too)");
       }
       if (popup) bits.unshift("POPUP");
       const b = binding(c);
@@ -837,30 +1140,60 @@ export function ui5Look(opts: Ui5LookOptions): string {
     // The rows the page holds: every loaded item of a list or responsive table; the rows a grid table draws.
     type R = { n: number; c: C };
     let held: R[] = [];
+    /** A grid table's rows fixed at its bottom (an analytical table's total row): they are not rows of the range. */
+    let bottom: R[] = [];
     if (typeof t.getItems === "function") held = (t.getItems() as C[]).filter((x) => !isA(x, "sap.m.GroupHeaderListItem")).map((c, n) => ({ n, c }));
-    else held = (t.getRows() as C[]).filter((r) => !!r.getBindingContext?.()).map((c) => ({ n: Number(c.getIndex?.() ?? 0), c }));
+    else {
+      const drawn = (t.getRows() as C[]).filter((r) => !!r.getBindingContext?.()).map((c) => ({ n: Number(c.getIndex?.() ?? 0), c }));
+      let fixed = 0;
+      try {
+        const mode = t.getRowMode?.();
+        fixed = Number((typeof mode === "object" && mode?.getFixedBottomRowCount?.()) || t.getFixedBottomRowCount?.() || 0);
+      } catch {
+        fixed = 0;
+      }
+      const analytical = isA(t, "sap.ui.table.AnalyticalTable");
+      const isBottom = (r: R, i: number) => {
+        if (i >= drawn.length - fixed) return true;
+        if (r.c.isTotalSummary?.() === true) return true;
+        // Live 2026-12-06 (REP-06): an analytical table's total row is drawn last with the last index, after a gap.
+        const prev = drawn[i - 1];
+        return analytical && i === drawn.length - 1 && i > 0 && total != null && r.n === total - 1 && !!prev && r.n > prev.n + 1;
+      };
+      for (const [i, r] of drawn.entries()) (isBottom(r, i) ? bottom : held).push(r);
+    }
+    /**
+     * The total row of an analytical table is counted in its binding's length. A plain grid table's rows fixed at the
+     * bottom are rows of its data (the last ones): said as such, and counted.
+     */
+    const sums = grid && bottom.some((r) => isA(t, "sap.ui.table.AnalyticalTable") || r.c.isTotalSummary?.() === true);
+    const rowsTotal = total != null && sums ? total - bottom.length : total;
     const from = opts.rows?.from ?? 0;
     const to = opts.rows?.to ?? from + 49;
     const inRange = held.filter((r) => r.n >= from && r.n <= to);
     const first = held[0]?.n ?? 0;
     const last = held.length ? (held[held.length - 1]?.n ?? 0) : -1;
-    if (opts.rows && (to > last || from < first)) {
-      const more = total != null && total > last + 1;
-      if (grid) notes.push(`NOTE rows ${from}-${to}: the table shows rows ${first}-${last}${total != null ? ` of ${total}` : ""}; only the rows on screen can be read. Scroll the table there ({"do":"scroll","id":"${handleOf(t.getId())}","how":"down"}), then read again.`);
+    if (opts.rows && (to > last || from < first) && !(rowsTotal != null && from >= first && last >= Math.min(to, rowsTotal - 1))) {
+      const more = rowsTotal != null && rowsTotal > last + 1;
+      if (grid) notes.push(`NOTE rows ${from}-${to}: the table shows rows ${first}-${last}${rowsTotal != null ? ` of ${rowsTotal}` : ""}; only the rows on screen can be read. Scroll the table there ({"do":"scroll","id":"${handleOf(t.getId())}","to":${Math.min(from, Math.max(0, (rowsTotal ?? from + 1) - 1))}}), then read again.`);
       else
         notes.push(
-          `NOTE rows ${from}-${to}: the page has loaded rows 0-${last}${total != null ? ` of ${total}` : ""}${more ? `; to load more, scroll to the end of the list ({"do":"scroll","id":"${handleOf(t.getId())}","how":"bottom"}) or press its "More" button, then read again` : ""}.`,
+          `NOTE rows ${from}-${to}: the page has loaded rows 0-${last}${rowsTotal != null ? ` of ${rowsTotal}` : ""}${more ? `; to load more, scroll to the end of the list ({"do":"scroll","id":"${handleOf(t.getId())}","how":"bottom"}) or press its "More" button, then read again` : ""}.`,
         );
     }
-    const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${total != null ? `${total} rows, ` : ""}${held.length} loaded${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
+    const count = rowsTotal != null ? `${rowsTotal} rows${sums ? " and a total row" : ""}, ` : "";
+    const head = `${short(typeName(t))} #${handleOf(t.getId())}${titles.length ? ` columns: ${keep.map((i) => titles[i]).join(" | ")}` : ""} (${count}${held.length} ${grid ? "drawn" : "loaded"}${inRange.length ? `; rows ${inRange[0]?.n}-${inRange[inRange.length - 1]?.n} here` : ""})`;
+    const load = tableLoad(t);
+    if (load) notes.unshift(`NOTE ${load === "loading" ? "the table is still loading: its rows are not read yet; read it again" : "the table's rows are not loaded yet: select its section, then read it again"}.`);
     const out = [...notes, head];
-    for (const r of inRange) {
+    const line = (r: R) => {
       const cells = rowCells(r.c);
       const dom: Element | null = r.c.getDomRef?.() ?? null;
-      const txt = cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
-      out.push(`  row ${r.n} #${handleOf(r.c.getId())}: ${txt}`);
-    }
+      return cells ? keep.map((i) => cellText(cells[i])).join(" | ") : dom ? shownText(dom) || norm(r.c.getTitle?.() ?? r.c.getText?.() ?? "") : "";
+    };
+    for (const r of inRange) out.push(`  row ${r.n} #${handleOf(r.c.getId())}: ${line(r)}`);
     if (!inRange.length) out.push("  (no row of these is loaded)");
+    for (const r of bottom) out.push(sums ? `  total #${handleOf(r.c.getId())}: ${line(r)}` : `  row ${r.n} (fixed at the bottom) #${handleOf(r.c.getId())}: ${line(r)}`);
     const title = norm(document.title);
     return `PAGE ${title}\n${out.join("\n")}`;
   };
@@ -869,8 +1202,13 @@ export function ui5Look(opts: Ui5LookOptions): string {
     if (table !== null) return table;
   }
   for (const el of doms) {
+    const at = lines.length;
     try {
       readControl(el);
+      if (opts.page && !whole && lines.length > at) {
+        const where = offScreen(el);
+        if (where) for (let k = at; k < lines.length; k++) if (k !== shellAt) lines[k] += ` (off screen: ${where})`;
+      }
     } catch (e) {
       let who = el.id;
       try {
@@ -882,6 +1220,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
       lines.push(`${who} [not read: ${norm((e as Error)?.message ?? e).slice(0, 120)}]`);
     }
   }
+  // The placeholder holds its indentation, and "(off screen: …)" when that was added.
+  for (const g of disabledUnder.values()) lines[g.at] = `${g.indent}DISABLED ${g.items.join(", ")}${(lines[g.at] ?? "").slice(g.indent.length)}`;
   if (shellAt >= 0) {
     if (shell.length) lines[shellAt] = `SHELL ${shell.join(" | ")}`;
     else lines.splice(shellAt, 1);
@@ -923,13 +1263,36 @@ export function ui5Look(opts: Ui5LookOptions): string {
   if (best) {
     const top = Math.round(best.scrollTop);
     const end = top + best.clientHeight;
-    const more = [top > 10 ? "above" : "", end < best.scrollHeight - 10 ? "below" : ""].filter(Boolean);
+    const more = [top > 10 ? (coveredOut ? "above (the part under the page's title is left out)" : "above") : "", end < best.scrollHeight - 10 ? "below" : ""].filter(Boolean);
     if (more.length) lines.push(`SCROLL shown ${top}-${end} of ${best.scrollHeight} px, more ${more.join(" and ")}: {"do":"scroll","how":"${more.includes("below") ? "down" : "up"}"}`);
   }
   const title = norm(document.title);
   // The launchpad's state keys change on every filter edit and say nothing: left out, so the line stays the same.
   // Two of them can stand side by side (?sap-iapp-state--history=..&sap-iapp-state=..): each is taken out with the "&" after it.
   const hash = location.hash.replace(/(?<=[?&])sap-[ix]app-state(--history)?=[^&/]*&?/g, "").replace(/[?&]$/, "");
+  // The route as the PAGE line shows it (bench 2026-12-08: ~1.5k tokens a run of OData keys): the launchpad's own
+  // sap-* parameters go, an active entity's null DraftUUID and IsActiveEntity=true go, and in the compact view a
+  // draft's guid keeps its last group (the part that tells two drafts apart; an address with "guid'…" still reads as a
+  // draft, risk.ts). An object's own key is kept whole, a UUID too (a RAP app's ID=…): the agent may need it.
+  const route = ((): string => {
+    // The intent's parameters, before the inner route ("&/"): the launchpad's own sap-* ones left out.
+    const at = hash.indexOf("&/");
+    const [head, inner] = at < 0 ? [hash, ""] : [hash.slice(0, at), hash.slice(at)];
+    const q = head.indexOf("?");
+    const params = q < 0 ? [] : head.slice(q + 1).split("&").filter((p) => p && !/^sap-/.test(p));
+    return `${q < 0 ? head : head.slice(0, q)}${params.length ? `?${params.join("&")}` : ""}${inner}`
+      .replace(/,?DraftUUID=guid'0{8}-0{4}-0{4}-0{4}-0{12}'/gi, "")
+      .replace(/,?IsActiveEntity=true/gi, "")
+      .replace(/\(,/g, "(")
+      .replace(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?([0-9a-f]{12})/gi, (g: string, last: string, at: number, all: string) => {
+        // A draft's: DraftUUID=…, or one in the route's path (/isSharedDraft=false/…). A key's value (ID=…,
+        // Obj(guid'…')) stays whole, and every guid in the full view.
+        const before = all.slice(0, at);
+        const key = /(\w+)=(?:guid')?$/.exec(before)?.[1];
+        const draft = key ? /^DraftUUID$/i.test(key) : !/(?:guid'|\()$/.test(before);
+        return opts.compact && draft ? `…${last}` : g;
+      });
+  })();
   // A draft: the server holds it, and it locks the document. Said on every view of the page (live 2026-11-23:
   // an Edit left a draft behind and nothing said it was there).
   let draft = "";
@@ -969,7 +1332,37 @@ export function ui5Look(opts: Ui5LookOptions): string {
         /* a control that cannot answer is left out */
       }
     }
-    if (said.length) filters = `FILTERS ${said.slice(0, 10).join("; ")}  (set in the filter bar, maybe from before: they apply with Go)\n`;
+    if (said.length) filters = `FILTERS ${said.slice(0, 10).join("; ")}  (set in the filter bar, maybe from before: they apply with Go; set "" clears one)\n`;
+  }
+  // The filters of a smart filter bar that are not in the bar, only in "Adapt Filters": how many (the whole view), or
+  // each by label and an id that finds it (the bar read alone). A set on one puts it in the bar (ui5Control).
+  const notInBar = (fb: C, withIds = true): [string, string][] => {
+    const out: [string, string][] = [];
+    try {
+      for (const it of (fb.getAllFilterItems?.(false) ?? []) as C[]) {
+        if (it.getVisibleInFilterBar?.() !== false || it.getVisible?.() === false) continue;
+        const ctl = it.getControl?.();
+        const id = String(ctl?.getId?.() ?? "");
+        if (!id) continue;
+        // The shortest tail that names this control (ui5Control's rule, idsOf), else the id.
+        const handle = withIds ? ids.handle(ctl) : id;
+        out.push([norm(it.getLabel?.() ?? it.getName?.() ?? ""), handle]);
+      }
+    } catch {
+      /* a bar that cannot say */
+    }
+    return out;
+  };
+  let more = "";
+  if (!opts.id) {
+    for (const fb of allControls) {
+      if (!isA(fb, "sap.ui.comp.filterbar.FilterBar") || !onScreen(fb)) continue;
+      const n = notInBar(fb, false).length;
+      if (n) more += `FILTERS ${n} more in "Adapt Filters", not in the bar: sap_look {"id":"${handleOf(fb.getId())}"} lists them; a set on one puts it in the bar\n`;
+    }
+  } else if (root && isA(root, "sap.ui.comp.filterbar.FilterBar")) {
+    const hidden = notInBar(root);
+    if (hidden.length) lines.push(`NOT IN THE BAR (a set on one puts it there): ${hidden.map(([l, h]) => `${l} #${h}`).join(" | ")}`);
   }
   // The launchpad shows its home page while the address names an app that did not open (its logon expired,
   // live 2026-11-23: "PAGE Home (#PurchaseOrder-manage)"): the page is named as what it is.
@@ -980,8 +1373,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
   } catch {
     home = false;
   }
-  const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${hash.slice(0, 120)} was asked for and has not opened` : hash.slice(0, 120);
-  return `PAGE ${title} (${where})\n${draft}${filters}${lines.join("\n")}`;
+  const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
+  return `PAGE ${title} (${where})\n${draft}${filters}${more}${lines.join("\n")}`;
 }
 
 /** What the risk rule needs to know about a control (see risk.ts). */
@@ -1005,10 +1398,24 @@ export interface ControlFacts {
   /**
    * The dialog or popover the control sits in; its icon names the kind of a message box ("sys-help-2": a question,
    * "error"; a dialog's state as its icon). `buttons`: the texts of its buttons, in order. `asks`: its whole text
-   * holds a question mark, also where `text` (its start and its end) cuts it out. `kind`: the popup around it, where
-   * that is another control (a ViewSettingsDialog, a SelectDialog around their sap.m.Dialog).
+   * holds a question mark, also where `text` (its start and its end) cuts it out; `semicolon`: a ";" there, which
+   * Greek writes for one. `kind`: the popup around it, where that is another control (a ViewSettingsDialog, a
+   * SelectDialog around their sap.m.Dialog). `confirms`: for an entry of a SelectDialog, its confirm handlers.
+   * `buttonCount`: a popover with no footer buttons, the buttons in its content.
    */
-  dialog?: { type: string; title: string; text: string; openedBy?: string; icon?: string; buttons?: string[]; asks?: boolean; kind?: string };
+  dialog?: {
+    type: string;
+    title: string;
+    text: string;
+    openedBy?: string;
+    icon?: string;
+    buttons?: string[];
+    buttonCount?: number;
+    asks?: boolean;
+    semicolon?: boolean;
+    kind?: string;
+    confirms?: string[];
+  };
   /** A sap.m.MenuButton whose press only opens its menu (not the split kind, whose main part runs an action). */
   menuOnly?: boolean;
   /** Names of the control's press handlers (a split menu button's default action too), where the page shows them. */
@@ -1023,14 +1430,14 @@ export interface ControlFacts {
   enterHandlers?: string[];
   /** Names of a search field's search handlers. */
   searchHandlers?: string[];
-  /** Names of a field's change, select and selectionChange handlers: they run as the value is left, picked or ticked. */
+  /** Names of a field's change, select, selectionChange and selectionFinish handlers: they run as the value is left, picked or ticked. */
   changeHandlers?: string[];
 }
 
 export interface ControlRequest {
   /** Id from the view: full id or compact tail, with or without "#". Empty: the focused control. */
   handle: string;
-  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "scroll";
+  op: "facts" | "click" | "dblclick" | "fill" | "select" | "check" | "combo" | "f4" | "focus" | "scroll";
   value?: unknown;
   how?: string;
 }
@@ -1041,17 +1448,27 @@ export interface ControlResult {
    * TWOSTEP: marked, open it and pick the option. FOCUSENTER: marked, focus
    * it and press Enter. Others: why not.
    */
-  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "NOUI5" | "NOTFOUND" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
+  status: "TARGET" | "DONE" | "TWOSTEP" | "FOCUSENTER" | "FACTS" | "SHOWN" | "NOUI5" | "NOTFOUND" | "SEVERAL" | "NODOM" | "NOITEM" | "DISABLED" | "NOTFIT";
   note: string;
   facts?: ControlFacts;
   /** For Enter: the default button of the open dialog. */
   dialogDefault?: ControlFacts;
   /** fill: finish with Enter instead of Tab (search fields). */
   enter?: boolean;
+  /** fill: the text to type in place of the value (a range in a filter, as UI5 takes it: "a...b"). */
+  text?: string;
   /** With facts: the logon language of the page (`sap.ui.getCore().getConfiguration().getLanguage()`), e.g. "en-US". */
   language?: string;
   /** dblclick: the marked element opens what the control opens with one click (a row's navigation arrow): click it once. */
   single?: boolean;
+  /** A press of an object page's Edit: the driver waits until the page is in edit mode. */
+  edit?: boolean;
+  /** select of an object-page section: its id, for the driver to see that the page stays there. */
+  section?: string;
+  /** FACTS for a handle: the whole id of the control it names, the one an action on it goes to. */
+  id?: string;
+  /** SEVERAL: the controls the handle answers to, as the compact view writes them (type, #handle, text). */
+  several?: string[];
 }
 
 export function ui5Control(a: ControlRequest): ControlResult {
@@ -1183,6 +1600,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const href = prop(c, "href") || prop(c, "url") || prop(c, "targetURL");
     if (href && href !== "#") f.href = String(href);
     if (prop(c, "enabled") === false) f.enabled = false;
+    // The popup around the dialog (a SelectDialog around its sap.m.Dialog): choosing an entry of it runs its confirm.
+    let popup: C = null;
     for (let p = c, i = 0; p && i < 60; p = p.getParent?.(), i++) {
       const t = name(p);
       if (p.sParentAggregationName === "footer" || /::FooterBar\b/.test(p.getId?.() ?? "")) f.inFooter = true;
@@ -1197,8 +1616,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
           title: text(p.getTitle?.() ?? ""),
           text: all.length > 400 ? `${all.slice(0, 250)} … ${all.slice(-150)}` : all,
         };
-        // A question the cut leaves out still asks (the "?" of risk.ts, in any script).
-        if (all.length > 400 && /\?(?=[\s"'”’»)\]]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u.test(all)) f.dialog.asks = true;
+        // A question the cut leaves out still asks (risk.ts QUESTION, in any script; QUESTION_SEMICOLON, the Greek ";").
+        if (all.length > 400 && /\?(?=[\s"'”’»)\]?!\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|$)|[？¿؟՞፧‽⸮\u037e⁇⁈⁉﹖]/u.test(all)) f.dialog.asks = true;
+        else if (all.length > 400 && /;(?=[\s"'”’»)\]]|$)/u.test(all)) f.dialog.semicolon = true;
         const STATE_ICON: Record<string, string> = { Error: "error", Warning: "alert", Success: "sys-enter-2", Information: "information" };
         const icon = (typeof p.getIcon === "function" ? String(p.getIcon() ?? "").replace("sap-icon://", "") : "") || (STATE_ICON[String(prop(p, "state") ?? "")] ?? "");
         if (icon) f.dialog.icon = icon;
@@ -1213,6 +1633,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
           btns = [];
         }
         if (btns.length) f.dialog.buttons = btns.map((b) => text(prop(b, "text") ?? "") || text(b.getTooltip_AsString?.()));
+        // A popover's buttons in its content (the draft's Discard; an app's own question): how many.
+        else if (d && isA(p, "sap.m.Popover")) f.dialog.buttonCount = d.querySelectorAll(".sapMPopoverCont .sapMBtn").length;
         // The control a popover was opened by (the footer's Cancel, for the question "Discard all changes?").
         let by: C = null;
         try {
@@ -1224,8 +1646,14 @@ export function ui5Control(a: ControlRequest): ControlResult {
         if (byId_) f.dialog.openedBy = String(byId_);
         // A ViewSettingsDialog keeps its sap.m.Dialog ("<id>-dialog") outside its own tree: known by that id.
         const outer: C = /-dialog$/.test(p.getId?.() ?? "") ? byId(String(p.getId()).replace(/-dialog$/, "")) : null;
-        if (outer && OUTER_POPUP.test(name(outer))) f.dialog.kind = name(outer);
-      } else if (f.dialog && !f.dialog.kind && OUTER_POPUP.test(t)) f.dialog.kind = t;
+        if (outer && OUTER_POPUP.test(name(outer))) {
+          f.dialog.kind = name(outer);
+          popup = outer;
+        }
+      } else if (f.dialog && !f.dialog.kind && OUTER_POPUP.test(t)) {
+        f.dialog.kind = t;
+        popup = p;
+      }
     }
     const names: string[] = [];
     const read = (x: C, events: string[]) => {
@@ -1249,6 +1677,13 @@ export function ui5Control(a: ControlRequest): ControlResult {
       let owner: C = lists(c) ? c : isA(c, "sap.m.ListItemBase") || isRow ? (c.getParent?.() ?? null) : null;
       for (let i = 0; owner && i < 3 && !lists(owner); i++) owner = owner.getParent?.() ?? null;
       if (isA(owner, "sap.m.ListBase")) read(owner, [...(owner === c ? [] : ["itemPress"]), "selectionChange", "select"]);
+      // An entry of a SelectDialog: choosing it confirms the dialog ("onAssignProcessor" of a dialog titled "Select").
+      if (f.dialog && (isA(c, "sap.m.ListItemBase") || isRow) && /SelectDialog$/.test(name(popup))) {
+        const own = names.splice(0);
+        read(popup, ["confirm"]);
+        if (names.length) f.dialog.confirms = names.splice(0);
+        names.push(...own);
+      }
       if (isA(owner, "sap.ui.table.Table")) {
         read(owner, ["cellClick", "rowSelectionChange"]);
         if (isRow) {
@@ -1262,11 +1697,12 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     if (names.length) f.handlers = names.splice(0);
     // What a field runs: an input's submit on Enter ("onPostGoodsReceipt" of a scan field), a search field's search,
-    // and change or select as the value is left, picked or ticked.
+    // and change or select as the value is left, picked or ticked (a multi-select dropdown's selectionFinish too: combo
+    // and set fire it).
     for (const [key, events] of [
       ["enterHandlers", ["submit"]],
       ["searchHandlers", ["search"]],
-      ["changeHandlers", ["change", "select", "selectionChange"]],
+      ["changeHandlers", ["change", "select", "selectionChange", "selectionFinish"]],
     ] as const) {
       try {
         read(c, [...events]);
@@ -1343,6 +1779,166 @@ export function ui5Control(a: ControlRequest): ControlResult {
       return false;
     }
   };
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori-short-ids.test.ts holds them equal)
+  /**
+   * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
+   * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
+   * leading ":" left out, 4 characters or more, labels left out). Of several controls, the one on screen. Several on
+   * screen, or several and none on screen: `several`, and the action is refused with them, never guessed (a row and
+   * the controls in it name the row). A control's handle is the shortest tail that names it, kept while the app is
+   * the same and it still names it.
+   */
+  const idsOf = (controls: C[], seen: (x: C) => boolean) => {
+    const byId = new Map<string, C>();
+    for (const x of controls) {
+      const id = String(x?.getId?.() ?? "");
+      if (id && !byId.has(id)) byId.set(id, x);
+    }
+    const cut = (ch: string) => ch === "-" || ch === ":" || ch === ".";
+    let tails: Map<string, C[]> | null = null;
+    const tailsOf = (t: string): C[] => {
+      if (!tails) {
+        const m = new Map<string, C[]>();
+        for (const [id, x] of byId)
+          for (let i = 1; i < id.length; i++) {
+            if (!cut(id.charAt(i - 1))) continue;
+            const k = id.slice(i);
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        tails = m;
+      }
+      return tails.get(t) ?? [];
+    };
+    const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
+    // The tails after "--" or "::" of each squeezed id, built once per read as the tails are: a look asks for many handles.
+    let sq: Map<string, C[]> | null = null;
+    const squeezedOf = (h: string): C[] => {
+      if (!sq) {
+        const m = new Map<string, C[]>();
+        for (const x of controls) {
+          const s = `--${squeeze(String(x?.getId?.() ?? ""))}`;
+          if (!s.includes("~")) continue;
+          for (let i = 2; i <= s.length; i++) {
+            const at = s.slice(i - 2, i);
+            const k = s.slice(i);
+            if ((at !== "--" && at !== "::") || !k.includes("~")) continue;
+            const o = m.get(k);
+            if (o) o.push(x);
+            else m.set(k, [x]);
+          }
+        }
+        sq = m;
+      }
+      return sq.get(h) ?? [];
+    };
+    const shown = (x: C) => {
+      try {
+        return !!seen(x);
+      } catch {
+        return false;
+      }
+    };
+    const pick = (hits: C[]): { one?: C; several?: C[] } | null => {
+      const u = Array.from(new Set(hits));
+      if (!u.length) return null;
+      const vis = u.filter(shown);
+      if (vis.length === 1) return { one: vis[0] };
+      if (!vis.length && u.length === 1) return { one: u[0] };
+      const many = vis.length ? vis : u;
+      // A row and the controls in it ("__clone19": a ColumnListItem and its cells) name the row: the agent writes it so.
+      const rows = many.filter((x) => {
+        try {
+          return !!x.isA?.("sap.m.ListItemBase");
+        } catch {
+          return false;
+        }
+      });
+      const row = rows.length === 1 ? rows[0] : null;
+      const inRow = (x: C) => {
+        for (let p = x, i = 0; p && i < 40; p = p.getParent?.(), i++) if (p === row) return true;
+        return false;
+      };
+      if (row && many.every(inRow)) return { one: row };
+      return { several: many };
+    };
+    // What each handle names, asked once per read: the look asks again for the handles it tries.
+    const asked = new Map<string, { one?: C; several?: C[] }>();
+    const find = (raw: unknown): { one?: C; several?: C[] } => {
+      const h = String(raw ?? "")
+        .trim()
+        .replace(/^#/, "")
+        .replace(/^id=/, "");
+      if (!h) return {};
+      const exact = byId.get(h);
+      if (exact) return { one: exact };
+      const known = asked.get(h);
+      if (known) return known;
+      const r = resolve(h);
+      asked.set(h, r);
+      return r;
+    };
+    const resolve = (h: string): { one?: C; several?: C[] } => {
+      const after = tailsOf(h).filter((x) => {
+        const id = String(x.getId());
+        const sep = id.slice(id.length - h.length - 2, id.length - h.length);
+        return sep === "--" || sep === "::";
+      });
+      const squeezed = h.includes("~") ? squeezedOf(h) : [];
+      const named = pick([...after, ...squeezed]);
+      if (named) return named;
+      const t = h.replace(/^:+/, "");
+      if (t.length < 4) return {};
+      const whole = byId.get(t);
+      const label = (x: C) => {
+        try {
+          return !!x.isA?.("sap.m.Label");
+        } catch {
+          return false;
+        }
+      };
+      return pick([...(whole ? [whole] : []), ...tailsOf(t)].filter((x) => !label(x))) ?? {};
+    };
+    const w = window as C;
+    let app = "";
+    try {
+      app = `${location.pathname ?? ""}${String(location.hash ?? "").split(/[&?]/)[0]}`;
+    } catch {
+      /* no address */
+    }
+    if (!w.__sapMcpIds || w.__sapMcpIds.app !== app || w.__sapMcpIds.n > 5000) w.__sapMcpIds = { app, n: 0, of: {} };
+    const memo: { n: number; of: Record<string, string> } = w.__sapMcpIds;
+    const handle = (x: C): string => {
+      const id = String(x?.getId?.() ?? "");
+      if (!id) return id;
+      const kept = memo.of[id];
+      if (kept && find(kept).one === x) return kept;
+      const tries: string[] = [];
+      for (let i = id.length - 1; i > 0; i--) {
+        if (!cut(id.charAt(i - 1))) continue;
+        const t = id.slice(i);
+        if (!cut(t.charAt(0)) && !/^\d+$/.test(t)) tries.push(t);
+      }
+      const parts = id.split(/(--|::)/);
+      for (let k = parts.length - 1; k >= 0; k -= 2) {
+        const t = parts.slice(k).join("");
+        const s = squeeze(t);
+        if (s !== t) tries.push(s);
+      }
+      tries.sort((p, q) => p.length - q.length);
+      for (const t of tries)
+        if (t.length < id.length && find(t).one === x) {
+          memo.of[id] = t;
+          memo.n++;
+          return t;
+        }
+      return id;
+    };
+    return { find, handle, control: (id: string): C => byId.get(id) };
+  };
+  // ---- end of ids
+  const ids = idsOf(all, shownNow);
   /** The object page layout a control sits in. */
   const layoutOf = (x: C): C => {
     let p: C = x;
@@ -1370,28 +1966,100 @@ export function ui5Control(a: ControlRequest): ControlResult {
     });
     return named.find((x) => shownNow(layoutOf(x))) ?? named[0] ?? null;
   };
+  /** An object's path without its draft keys: the same row in display and in edit mode. */
+  const objectPath = (p: unknown) =>
+    String(p ?? "")
+      .replace(/,?\s*(?:DraftUUID=(?:guid)?'[^']*'|DraftUUID=[0-9a-f-]{36}|IsActiveEntity=(?:true|false))/gi, "")
+      .replace(/\(\s*,/g, "(");
+  const redrawnRow = (handle: string): C => {
+    const rows = (window as C).__sapMcpRows as Record<string, [string, string]> | undefined;
+    if (!rows) return null;
+    const t = handle.replace(/^:+/, "");
+    if (t.length < 4) return null;
+    const keys = Object.keys(rows).filter((id) => id === t || (id.length > t.length && id.endsWith(t) && /[-:.]/.test(id.charAt(id.length - t.length - 1))));
+    const seen = new Set(keys.map((k) => (rows[k] ?? []).join("|")));
+    const first = keys[0] ? rows[keys[0]] : undefined;
+    if (seen.size !== 1 || !first?.[1]) return null;
+    const items: C[] = byId(first[0])?.getItems?.() ?? [];
+    const now = items.filter((x) => objectPath(x.getBindingContext?.()?.getPath?.()) === first[1]);
+    return now.length === 1 ? now[0] : null;
+  };
+  const EDITABLE = ["sap.m.InputBase", "sap.m.ComboBoxBase", "sap.m.Select", "sap.m.CheckBox", "sap.m.Switch", "sap.m.DynamicDateRange", "sap.m.RadioButtonGroup"];
+  const isWrapper = (x: C) => isA(x, "sap.ui.comp.smartfield.SmartField") || isA(x, "sap.ui.mdc.field.FieldBase") || /\.(macros\.Field|FieldWrapper)$/.test(name(x));
+  /** The field a wrapper draws for input now, shown and not read-only; null in display mode. */
+  const inputOf = (x: C, depth = 0): C => {
+    if (!isWrapper(x) || depth > 2) return null;
+    const inner: C[] = [];
+    for (const get of ["getInnerControls", "getContent", "getContentEdit"]) {
+      try {
+        const v = x[get]?.();
+        inner.push(...(Array.isArray(v) ? v : v ? [v] : []));
+      } catch {
+        /* not this wrapper's */
+      }
+    }
+    try {
+      const v = x.getAggregation?.("_content");
+      inner.push(...(Array.isArray(v) ? v : v ? [v] : []));
+    } catch {
+      /* no inner content */
+    }
+    for (const k of inner) {
+      if (!k || k === x) continue;
+      const deeper = inputOf(k, depth + 1);
+      if (deeper) return deeper;
+      if (EDITABLE.some((t) => isA(k, t)) && prop(k, "editable") !== false && prop(k, "enabled") !== false) return k;
+    }
+    return null;
+  };
+  /**
+   * Said when a field is read-only because the page is shown for display: its Edit button is on screen. Bench
+   * 2026-12-07: every object-page edit spent a turn after Edit only to read the ids of the fields it opened.
+   */
+  const displayHint = (): string => {
+    const edit = all.find((x) => /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(x.getId?.() ?? "")) && isA(x, "sap.m.Button") && x.getVisible?.() !== false && x.getDomRef?.()?.getBoundingClientRect?.().width > 0);
+    if (!edit) return "";
+    const id = String(edit.getId()).split(/--|::/).pop() ?? "edit";
+    return `: the page is in display mode. Press Edit first ({"do":"press","id":"${id}"}); this same id then takes the value, also later in the same call`;
+  };
   let c: C = null;
+  let several: C[] = [];
   // The focus in a frame of this page (the app in an iframe of the launchpad) is that frame's: nothing here has it.
   if (!h) c = /^i?frame$/i.test(document.activeElement?.tagName ?? "") ? null : controlOf(document.activeElement);
   else {
-    c = all.find((x) => x.getId() === h);
-    if (!c) {
-      // "~" in a handle of the view stands for the app component's prefix (ui5Look's squeeze).
-      const squeeze = (id: string) => id.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
-      const hits = all.filter((x) => {
-        const id: string = x.getId();
-        return id.endsWith(`--${h}`) || id.endsWith(`::${h}`) || (h.includes("~") && (`--${squeeze(id)}`.endsWith(`--${h}`) || squeeze(id).endsWith(`::${h}`)));
-      });
-      const vis = hits.filter(shownNow);
-      c = (vis.length ? vis : hits)[0];
-    }
+    // The id, or a handle that names one control (idsOf: ui5Look's and ui5RowOf's rule too), so the control judged is
+    // the control acted on. A handle several controls answer to names none of them, but a row and its cells name the row ("__clone19").
+    const found = ids.find(h);
+    c = found.one ?? null;
+    several = found.several ?? [];
     if (!c && (a.op === "facts" || a.op === "select" || a.op === "click")) c = sectionByTitle(h);
+    // A row the view showed that the page has drawn again (a table bound anew after Edit gives its rows new ids,
+    // "__clone904" then "__clone1375"): the row of the same table that shows the same object, if there is one alone.
+    if (!c && !several.length) c = redrawnRow(h);
+    // A field's wrapper (a smart field, an mdc field) stands for the field it draws for input: the id the display
+    // view shows ("ShippingCondition::Field") takes set, combo and check once Edit ran, in the same call.
+    if (c) c = inputOf(c) ?? c;
   }
+  // Several controls, none by itself: said with the handle of each (the action is refused, never guessed).
+  if (!c && several.length)
+    return {
+      status: "SEVERAL",
+      note: h,
+      several: several.slice(0, 6).map((x) => {
+        let said = "";
+        try {
+          said = text(x.getText?.() ?? x.getTitle?.() ?? "");
+        } catch {
+          /* no text */
+        }
+        return `${name(x).replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${ids.handle(x)}${said ? ` "${said}"` : ""}`;
+      }),
+    };
   if (a.op === "facts") {
     const dd = dialogDefault();
     const lang = language();
     if (!c) return { status: h ? "NOTFOUND" : "FACTS", note: h, ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
-    return { status: "FACTS", note: "", facts: factsOf(c), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
+    return { status: "FACTS", note: "", facts: factsOf(c), ...(h ? { id: String(c.getId()) } : {}), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
   }
 
   for (const old of Array.from(document.querySelectorAll(`[${ATTR}]`))) old.removeAttribute(ATTR);
@@ -1419,6 +2087,25 @@ export function ui5Control(a: ControlRequest): ControlResult {
     let target: Element | null = null;
     if (h) {
       if (!c) return { status: "NOTFOUND", note: h };
+      // To a row, by its number (from 0): a grid table shows it first; a list or responsive table brings it into view.
+      if (/^\d+$/.test(how)) {
+        const n = Number(how);
+        let t: C = c;
+        for (let i = 0; i < 3 && t && !t.getItems && !t.getRows; i++) t = t.getTable?.() ?? t._oTable;
+        if (t && typeof t.setFirstVisibleRow === "function") {
+          const total = t.getBinding?.("rows")?.getLength?.();
+          t.setFirstVisibleRow(total != null ? Math.max(0, Math.min(n, total - 1)) : n);
+          const first = Number(t.getFirstVisibleRow?.() ?? n);
+          return { status: "DONE", note: `scrolled ${name(t)} ${t.getId()} to row ${n}: row ${first} is the first shown${total != null ? ` of ${total}` : ""}` };
+        }
+        if (t && typeof t.getItems === "function") {
+          const items: C[] = t.getItems().filter((x: C) => !isA(x, "sap.m.GroupHeaderListItem"));
+          const it = items[n];
+          if (!it) return { status: "NOITEM", note: `${t.getId()} has ${items.length} rows loaded; row ${n} is not among them (scroll to the end of the list, "how":"bottom", to load more)` };
+          it.getDomRef?.()?.scrollIntoView?.({ block: "center" });
+          return { status: "DONE", note: `scrolled to row ${n} of ${t.getId()}` };
+        }
+      }
       const d: Element | null = c.getDomRef?.() ?? null;
       if (!d) return { status: "NODOM", note: `${name(c)} ${c.getId()} is not on screen` };
       if (how === "to" || how === "show") {
@@ -1454,36 +2141,36 @@ export function ui5Control(a: ControlRequest): ControlResult {
 
   if (!c) return { status: "NOTFOUND", note: h };
   /** The control as the compact view names it: its short type and its shortest tail that finds it again (answers of a batch echo it). */
-  const shortId = (x: C): string => {
-    const id: string = x.getId();
-    const parts = id.split(/(--|::)/);
-    for (let k = parts.length - 1; k >= 2; k -= 2) {
-      const tail = parts.slice(k).join("");
-      const owners = all.filter((y) => {
-        const yid: string = y.getId();
-        return yid === tail || yid.endsWith(`--${tail}`) || yid.endsWith(`::${tail}`);
-      });
-      if (owners.length === 1 || (owners.filter(shownNow).length === 1 && shownNow(x))) return tail;
-    }
-    const squeeze = (y: string) => y.replace(/(^|-)application-[\w.]+-[\w.]+-component---/g, "$1~");
-    const sq = squeeze(id);
-    if (sq !== id) {
-      const sqAll = all.map((y): [C, string] => [y, squeeze(String(y.getId()))]);
-      const sqParts = sq.split(/(--|::)/);
-      for (let k = sqParts.length - 1; k >= 0; k -= 2) {
-        const tail = sqParts.slice(k).join("");
-        if (!tail.includes("~")) continue;
-        const owners = sqAll.filter(([, s]) => s === tail || s.endsWith(`--${tail}`) || s.endsWith(`::${tail}`)).map(([y]) => y);
-        if (owners.length === 1 || (owners.filter(shownNow).length === 1 && shownNow(x))) return tail;
-      }
-    }
-    return id;
-  };
-  const what = `${name(c).replace(/^sap\.(m|f|ui\.core|uxap|ui\.comp|ui\.mdc|ui\.table)\./, "")} #${shortId(c)}`;
+  const shortId = (x: C): string => ids.handle(x);
+  const what = `${name(c).split(".").pop()} #${shortId(c)}`;
   if (prop(c, "enabled") === false) return { status: "DISABLED", note: `${what} is disabled` };
 
   // ---- dropdown entry through the control's API
   const pick = a.value == null ? "" : String(a.value);
+  // A field's wrapper that draws no field for input: shown for display (or kept read-only by the app).
+  const wrapperReadOnly = isWrapper(c) && (prop(c, "editable") === false || prop(c, "contextEditable") === false || /^(Display|ReadOnly|Disabled)$/.test(String(prop(c, "editMode") ?? "")));
+  if (wrapperReadOnly && (a.op === "fill" || a.op === "combo" || a.op === "check" || a.op === "f4" || (a.op === "select" && pick))) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
+  /**
+   * A dropdown's entry by key or text, then by the start of its text, then by a part of it. `only`: a start or a part
+   * must name one entry ("Standard PO" is not "Standard PO DFPS" when both are there).
+   */
+  const entryOf = (items: C[], want: string, only = false): C => {
+    const exact = items.find((x: C) => norm(x.getKey?.()) === norm(want) || norm(x.getText?.()) === norm(want));
+    if (exact || !want) return exact;
+    for (const fits of [(t: string) => t.startsWith(norm(want)), (t: string) => t.includes(norm(want))]) {
+      const hits = items.filter((x: C) => fits(norm(x.getText?.())));
+      if (hits.length) return only && hits.length > 1 ? undefined : hits[0];
+    }
+    return undefined;
+  };
+  const noEntry = (items: C[], want: string): ControlResult => {
+    const list = items
+      .slice(0, 40)
+      .map((x: C) => `${x.getKey?.() ?? ""}:${text(x.getText?.())}`)
+      .join(", ");
+    const several = want && items.filter((x: C) => norm(x.getText?.()).includes(norm(want))).length > 1;
+    return { status: "NOITEM", note: `${several ? `"${want}" is in more than one entry of ${what}: send its key` : `no entry "${want}" in ${what}`}. Entries (key:text): ${list}${items.length > 40 ? `, ... (${items.length} in all)` : ""}` };
+  };
   const listLike = isA(c, "sap.m.Select") || isA(c, "sap.m.ComboBox") || isA(c, "sap.m.MultiComboBox");
   if (a.op === "combo" || (a.op === "select" && listLike && pick)) {
     if (!listLike) {
@@ -1493,7 +2180,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
       if (!dropdown) return { status: "NOTFIT", note: `${what} is not a dropdown: combo picks an entry of a list, and nothing was done. To press it, use {"do":"press","id":"${shortId(c)}"}.` };
       return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), what, "TWOSTEP");
     }
-    if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only` };
+    if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
     const items: C[] = (c.getSelectableItems?.() ?? c.getItems?.() ?? []).filter((x: C) => x.getEnabled?.() !== false);
     if (a.op === "combo" && !pick) {
       const list = items
@@ -1502,17 +2189,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
         .join(", ");
       return { status: "DONE", note: `${what}: nothing chosen. Entries (key:text): ${list}${items.length > 60 ? `, ... (${items.length} in all)` : ""}` };
     }
-    const it =
-      items.find((x: C) => norm(x.getKey?.()) === norm(pick) || norm(x.getText?.()) === norm(pick)) ??
-      (pick ? items.find((x: C) => norm(x.getText?.()).startsWith(norm(pick))) : undefined) ??
-      (pick ? items.find((x: C) => norm(x.getText?.()).includes(norm(pick))) : undefined);
-    if (!it) {
-      const list = items
-        .slice(0, 40)
-        .map((x: C) => `${x.getKey?.() ?? ""}:${text(x.getText?.())}`)
-        .join(", ");
-      return { status: "NOITEM", note: `no entry "${pick}" in ${what}. Entries (key:text): ${list}${items.length > 40 ? `, ... (${items.length} in all)` : ""}` };
-    }
+    const it = entryOf(items, pick);
+    if (!it) return noEntry(items, pick);
     if (isA(c, "sap.m.MultiComboBox")) {
       c.addSelectedItem(it);
       c.fireSelectionChange?.({ changedItem: it, selected: true });
@@ -1540,16 +2218,16 @@ export function ui5Control(a: ControlRequest): ControlResult {
     }
     opl.scrollToSection(section.getId(), 0);
     const title = text(section.getTitle?.()) || text(top.getTitle?.());
-    return { status: "DONE", note: `section "${title}" of the object page` };
+    return { status: "DONE", note: `section "${title}" of the object page`, section: section.getId() };
   }
 
   if (a.op === "fill") {
     // A password is never typed by this server.
     if (isPassword(c)) return { status: "NOTFIT", note: `${what} is a password field: this server never types a password. Type it yourself.` };
-    if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only` };
+    if (prop(c, "editable") === false) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
     // "" on a field that holds tokens (a filter's values, "=24"): the tokens go, as the user removes them one by one.
     // Typing nothing left them there (live 2026-11-20: the agent then fought with Backspace and Delete).
-    if ((a.value === "" || a.value == null) && typeof c.getTokens === "function" && typeof c.removeAllTokens === "function") {
+    if ((a.value === "" || a.value == null) && !isA(c, "sap.m.MultiComboBox") && typeof c.getTokens === "function" && typeof c.removeAllTokens === "function") {
       const tokens = c.getTokens() as C[];
       if (tokens.length) {
         c.removeAllTokens();
@@ -1558,12 +2236,83 @@ export function ui5Control(a: ControlRequest): ControlResult {
         return { status: "DONE", note: `${what}: removed ${tokens.length} value${tokens.length > 1 ? "s" : ""} (${tokens.map((t) => `"${text(t.getText?.())}"`).slice(0, 10).join(", ")})` };
       }
     }
+    // A filter of a smart filter bar that is not in the bar (only in "Adapt Filters"): put in the bar, then typed into
+    // (bench 2026-12-07: about 1 turn a run went to Adapt Filters, and a set on such a filter failed as "hidden").
+    const item = all.find((x) => isA(x, "sap.ui.comp.filterbar.FilterItem") && x.getControl?.() === c);
+    if (item && item.getVisibleInFilterBar?.() === false && typeof item.setVisibleInFilterBar === "function") {
+      item.setVisibleInFilterBar(true);
+      return { status: "SHOWN", note: `${what}: put in the filter bar` };
+    }
+    // A multi-select dropdown takes no typed text: what was typed was dropped on leaving it, and the set said nothing
+    // (bench 2026-12-09, REP-02: "NB" in Purchasing Doc. Type). Its entries are picked through its API, as combo does;
+    // "a, b" picks each; "" clears them.
+    if (isA(c, "sap.m.MultiComboBox")) {
+      const items: C[] = (c.getSelectableItems?.() ?? c.getItems?.() ?? []).filter((x: C) => x.getEnabled?.() !== false);
+      if (!pick.trim()) {
+        const had: C[] = c.getSelectedItems?.() ?? [];
+        if (!had.length) return { status: "DONE", note: `${what}: nothing was chosen` };
+        if (typeof c.removeAllSelectedItems === "function") c.removeAllSelectedItems();
+        else c.setSelectedItems?.([]);
+        for (const x of had) c.fireSelectionChange?.({ changedItem: x, selected: false });
+        c.fireSelectionFinish?.({ selectedItems: [] });
+        return { status: "DONE", note: `${what}: cleared ${had.map((x) => `"${text(x.getText?.())}"`).join(", ")}` };
+      }
+      const whole = entryOf(items, pick, true);
+      const parts = whole ? [pick] : pick.split(/\s*[,;]\s*/).filter(Boolean);
+      const chosen: C[] = [];
+      for (const want of parts) {
+        const x = whole ?? entryOf(items, want, true);
+        if (!x) return noEntry(items, want);
+        chosen.push(x);
+      }
+      // set: the field holds these entries and no other (a variant's or an earlier pick stayed chosen, and the list
+      // was filtered on both). An entry already chosen is not picked again.
+      const had: C[] = c.getSelectedItems?.() ?? [];
+      const drop = had.filter((x) => !chosen.includes(x));
+      for (const x of drop) {
+        if (typeof c.removeSelectedItem === "function") c.removeSelectedItem(x);
+        else c.setSelectedItems?.((c.getSelectedItems?.() ?? []).filter((y: C) => y !== x));
+        c.fireSelectionChange?.({ changedItem: x, selected: false });
+      }
+      for (const x of chosen) {
+        if (had.includes(x) || (c.getSelectedItems?.() ?? []).includes(x)) continue;
+        c.addSelectedItem(x);
+        c.fireSelectionChange?.({ changedItem: x, selected: true });
+      }
+      c.fireSelectionFinish?.({ selectedItems: c.getSelectedItems?.() ?? [] });
+      const names = (xs: C[]) => xs.map((x) => `"${text(x.getText?.())}"`).join(", ");
+      return { status: "DONE", note: `chose ${names([...new Set(chosen)])} in ${what}${drop.length ? ` (removed ${names(drop)})` : ""}` };
+    }
+    // A range of dates or numbers in a filter's multi-input ("01/01/2019 - 12/31/2019", "100 to 200"): typed as UI5
+    // takes a range there, "a...b", which becomes one "between" condition. Text stays as it is ("EWM17-CU01", "A - B").
+    const range = typeof a.value === "string" && !a.value.includes("...") && isA(c, "sap.m.MultiInput") && item ? /^\s*(\d[\d.,/:-]*?)\s*(?:\s-\s|\s–\s|\sto\s|\.\.|–)\s*(\d[\d.,/:-]*)\s*$/i.exec(a.value) : null;
+    const typed = range ? `${range[1]}...${range[2]}` : undefined;
+    // A filter that takes values from its value help only (a date of a smart filter bar: its input is read-only): the
+    // value goes through the filter's own check of typed values (its token validator), as a typed one would, and
+    // becomes its token. Live 2026-12-06: "01/01/2019...12/31/2019" became the "between" condition the value help makes.
+    if (item && isA(c, "sap.m.MultiInput") && c.getValueHelpOnly?.() === true && a.value != null && String(a.value).trim()) {
+      const want = typed ?? String(a.value).trim();
+      for (const v of (c._aTokenValidators ?? []) as C[]) {
+        let tok: C;
+        try {
+          tok = typeof v === "function" ? v({ text: want }) : null;
+        } catch {
+          tok = null;
+        }
+        if (!tok?.getText) continue;
+        c.addToken(tok);
+        c.fireTokenUpdate?.({ type: "added", addedTokens: [tok], removedTokens: [] });
+        return { status: "DONE", note: `${what}: added "${text(tok.getText())}"${typed ? " (a range)" : ""}` };
+      }
+      return { status: "NOTFIT", note: `${what} takes values from its value help only, and it did not take "${want}": open it with f4` };
+    }
     let d: Element | null = c.getFocusDomRef?.() ?? null;
     if (!d?.matches?.("input,textarea")) d = (c.getDomRef?.() as Element | null)?.querySelector?.("input:not([type=checkbox]):not([type=radio]),textarea") ?? null;
     if (!d) return { status: "NOTFIT", note: `${what} is not an input field` };
     if ((d as HTMLInputElement).type === "password") return { status: "NOTFIT", note: `${what} is a password field: this server never types a password. Type it yourself.` };
     const r = mark(d, what);
     if (isA(c, "sap.m.SearchField")) r.enter = true;
+    if (typed) r.text = typed;
     return r;
   }
 
@@ -1594,6 +2343,9 @@ export function ui5Control(a: ControlRequest): ControlResult {
     if (cur === want) return { status: "DONE", note: `${what} is already ${want ? "checked" : "unchecked"}` };
     return mark(dom, `${what} -> ${want ? "checked" : "unchecked"}`);
   }
+
+  // The focus on the control (its input), nothing pressed: what a key then lands on.
+  if (a.op === "focus") return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), what);
 
   if (a.op === "f4") {
     const vhi = c.getDomRef?.("vhi") ?? (c.getDomRef?.() as Element | null)?.querySelector?.("[id$='-vhi']");
@@ -1673,7 +2425,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
     dom = quietCell(c);
     if (!dom && isA(c, "sap.m.ColumnListItem") && /Navigation|Active|Detail/.test(c.getType?.() ?? "")) return mark(c.getDomRef?.(), what, "FOCUSENTER");
   }
-  return mark(dom ?? c.getDomRef?.(), what);
+  const r = mark(dom ?? c.getDomRef?.(), what);
+  // An object page's Edit (Fiori elements' standard action): the page needs a moment to open its fields for input.
+  if (r.status === "TARGET" && a.op === "click" && isA(c, "sap.m.Button") && /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(c.getId()))) r.edit = true;
+  return r;
 }
 
 /**
@@ -1729,7 +2484,33 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     }
     try {
       const comps = sap.ui.require?.("sap/ui/core/Component")?.registry?.all?.() ?? {};
-      for (const c of Object.values(comps) as C[]) for (const m of Object.values(c?.oModels ?? {}) as C[]) if (m?.hasPendingRequests?.()) return "OData request";
+      for (const c of Object.values(comps) as C[])
+        for (const m of Object.values(c?.oModels ?? {}) as C[])
+          if (m?.hasPendingRequests?.()) {
+            unsent.clear();
+            return "OData request";
+          }
+      // A change typed into a draft that the app has not sent yet: Fiori elements sends it (and reads its side effects
+      // back) a moment after the field is left. Read before, a page showed checkboxes flip and flip back that nobody
+      // touched (bench 2026-12-07, MD-02 and MD-05). An app that holds its changes until Save (a deferred group) sends
+      // nothing: the same changes, unsent for PENDING_QUIET_MS, are marked on the model as held and not waited for
+      // again, by this call or a later one, until they change.
+      if (Date.now() - t0 < PENDING_CHANGES_MS)
+        for (const c of Object.values(comps) as C[])
+          for (const m of Object.values(c?.oModels ?? {}) as C[]) {
+            if (!/v2\.ODataModel$/.test(m?.getMetadata?.()?.getName?.() ?? "") || !m.hasPendingChanges?.()) continue;
+            let sig = "pending";
+            try {
+              sig = JSON.stringify(m.getPendingChanges?.() ?? null).slice(0, 4000);
+            } catch {
+              /* "pending" */
+            }
+            if (m.__sapMcpHeldChanges === sig) continue;
+            const seen = unsent.get(m);
+            if (seen?.sig !== sig) unsent.set(m, { sig, since: Date.now() });
+            if (Date.now() - (unsent.get(m)?.since ?? 0) < PENDING_QUIET_MS) return "OData change not sent yet";
+            m.__sapMcpHeldChanges = sig;
+          }
     } catch {
       /* next */
     }
@@ -1737,6 +2518,18 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     const b = Array.from(document.querySelectorAll(".sapUiLocalBusyIndicator, .sapMBusyDialog, .sapMBusyIndicator")).filter(
       (e) => (e as HTMLElement).offsetWidth > 0 && getComputedStyle(e).visibility !== "hidden" && !(e as HTMLElement).closest(".sapUiHidden"),
     );
+    // A table reading its rows is busy at once; its busy indicator shows only after a delay (1 s by default), and a
+    // V4 model has no pending-request state: read before, the table showed no rows.
+    try {
+      const El = sap.ui.require?.("sap/ui/core/Element");
+      for (const e of Array.from(document.querySelectorAll(".sapMList, .sapUiTable")) as HTMLElement[]) {
+        if (!(e.offsetWidth > 0) || b.includes(e)) continue;
+        const t: C = El?.getElementById?.(e.id) ?? sap.ui.getCore().byId?.(e.id);
+        if (t?.getBusy?.() === true || (t?.getBinding?.("items") ?? t?.getBinding?.("rows"))?.bPendingRequest === true) b.push(e);
+      }
+    } catch {
+      /* the busy indicators only */
+    }
     // With a popup open, only what is busy inside it holds the user up (a footer button stays busy behind its own popover).
     const popups = Array.from(document.querySelectorAll(".sapMDialog, .sapMPopover")).filter((e) => (e as HTMLElement).offsetWidth > 0);
     const top = popups[popups.length - 1];
@@ -1750,6 +2543,12 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   };
   /** The controls that show a busy sign now (their ids), for the note. */
   let busyIds = "";
+  /** How long changes the app has not sent are waited for (busyNow), at most. */
+  const PENDING_CHANGES_MS = 3000;
+  /** Changes unsent and the same this long, with no request, are held by the app until Save: not waited for. */
+  const PENDING_QUIET_MS = 1000;
+  /** Each model's unsent changes as last seen, and since when they are the same. */
+  const unsent = new Map<C, { sig: string; since: number }>();
   /** A busy sign that stays the same this long, with nothing else pending, is not waited for: a tile that never loads, a button kept busy. */
   const SAME_BUSY_MS = 5000;
   let sameSince = 0;
@@ -1778,6 +2577,9 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   let quiet = 0;
   let last = "";
   const need = how === "waitForUI5" ? 1 : 3;
+  // A waitForUI5 that ran out used the time up: the busy state still gets its own look (a second), so that a page
+  // whose autowaiter never settles (a poll) and that shows nothing busy reads as idle, not as "not settled".
+  const deadline = Math.max(t0 + o.timeoutMs, Date.now() + 1000);
   for (;;) {
     last = busyNow();
     quiet = last ? 0 : quiet + 1;
@@ -1788,9 +2590,71 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         sameSince = Date.now();
       } else if (Date.now() - sameSince >= SAME_BUSY_MS) return `idle (${how}, ${Date.now() - t0} ms; still shown as busy and not waited for: ${busyIds || "a busy indicator"})`;
     } else sameSince = 0;
-    if (Date.now() - t0 > o.timeoutMs) return `busy: ${last === "busy control" && busyIds ? `${busyIds} is busy` : last || "not settled"} after ${Date.now() - t0} ms`;
+    if (Date.now() > deadline) return `busy: ${last === "busy control" && busyIds ? `${busyIds} is busy` : last || "not settled"} after ${Date.now() - t0} ms`;
     await new Promise((r) => setTimeout(r, 150));
   }
+}
+
+/**
+ * The tables on screen that read as empty only because their rows have not come: still loading (busy, or their OData
+ * request out), or not bound yet by an object page's lazy section. Their ids; a look waits for them briefly. With a
+ * popup open, only the tables inside it; on an object page, not the ones under its sticky title (they are not shown,
+ * and lazy loading skips them).
+ */
+export function ui5TablesLoading(): string[] {
+  const sap = (window as C).sap;
+  if (!sap?.ui?.getCore) return [];
+  const El = sap.ui.require?.("sap/ui/core/Element");
+  const isA = (c: C, t: string) => !!c && typeof c.isA === "function" && c.isA(t);
+  const popups = Array.from(document.querySelectorAll(".sapMDialog, .sapMPopover")).filter((e) => (e as HTMLElement).offsetWidth > 0);
+  const top = popups[popups.length - 1];
+  const out: string[] = [];
+  for (const e of Array.from(document.querySelectorAll(".sapMList, .sapUiTable")) as HTMLElement[]) {
+    try {
+      if (!(e.offsetWidth > 0) || (top && !top.contains(e))) continue;
+      const r = e.getBoundingClientRect();
+      if (r.bottom <= 0 || r.top >= innerHeight) continue;
+      const c: C = El?.getElementById?.(e.id) ?? sap.ui.getCore().byId?.(e.id);
+      if (!c) continue;
+      const b = c.getBinding?.("items") ?? c.getBinding?.("rows");
+      const p = c.getParent?.();
+      let opl: C = null;
+      let sub = false;
+      for (let q = p, i = 0; q && i < 14; q = q.getParent?.(), i++) {
+        if (isA(q, "sap.uxap.ObjectPageSubSection")) sub = true;
+        if (isA(q, "sap.uxap.ObjectPageLayout")) {
+          opl = q;
+          break;
+        }
+      }
+      const loading = c.getBusy?.() === true || b?.bPendingRequest === true || ((isA(p, "sap.ui.comp.smarttable.SmartTable") || isA(p, "sap.ui.mdc.Table")) && p.getBusy?.() === true);
+      const unloaded = !loading && sub && !b && !(typeof c.getItems === "function" && c.getItems().length) && !c.getBindingContext?.();
+      if (!loading && !unloaded) continue;
+      // Under the object page's sticky title and anchor bar: not on screen.
+      const root: Element | null = opl?.getDomRef?.() ?? null;
+      const area = root && !top ? Array.from(root.children).find((k) => k.classList?.contains?.("sapUxAPObjectPageWrapper")) : undefined;
+      if (root && area) {
+        const ar = area.getBoundingClientRect();
+        let covered = ar.top;
+        for (const k of Array.from(root.children)) {
+          if (k === area) continue;
+          const kr = k.getBoundingClientRect();
+          if (kr.width > 0 && kr.height > 0 && kr.top <= ar.top + 4 && kr.bottom > covered && kr.bottom < ar.bottom) covered = kr.bottom;
+        }
+        // Not so in the selected section or one whose heading shows: the view keeps those (ui5Look's covered).
+        const sel = opl.getSelectedSection?.() ?? "";
+        const kept = (opl.getSections?.() ?? []).some((sec: C) => {
+          const sd: Element | null = sec?.getDomRef?.() ?? null;
+          return !!sd && sd.contains(e) && (sec.getId?.() === sel || sd.getBoundingClientRect().bottom > covered + 1);
+        });
+        if (r.bottom <= covered + 8 && !kept) continue;
+      }
+      out.push(String(c.getId()));
+    } catch {
+      /* not known: not waited for */
+    }
+  }
+  return out;
 }
 
 /**
@@ -1807,7 +2671,15 @@ export function ui5Open(hash: string): "OK" | "SAME" | "NOSHELL" {
     /* no launchpad */
   }
   if (!container) return "NOSHELL";
-  if (decodeURIComponent(location.hash) === decodeURIComponent(hash)) return "SAME";
+  // An address that does not decode (a "%" alone) is compared as it is.
+  const decoded = (h: string) => {
+    try {
+      return decodeURIComponent(h);
+    } catch {
+      return h;
+    }
+  };
+  if (decoded(location.hash) === decoded(hash)) return "SAME";
   location.hash = hash;
   return "OK";
 }
@@ -1999,4 +2871,106 @@ export function ui5Logon(): boolean {
   } catch {
     return true;
   }
+}
+
+/**
+ * Closes SAPUI5's own barcode scanner dialog (sap.ndc.BarcodeScanner, "Scan a Barcode"), which an Enter on a Scan
+ * button next to a field opens (bench 2026-12-06: INV-01, INV-08, INV-09). The tab has no camera; the dialog only
+ * asks for a barcode. Closed with the library's closeScanDialog, as its Cancel button does: that runs none of the app's
+ * code (its scan handlers, reached through "/callBackHandler" of the library's model, get no result and no
+ * "cancelled"). "KEPT" when that is not certain in this SAPUI5 (closeScanDialog or the dialog's afterClose mentions
+ * either, or an app listens to afterClose); "NONE" when no such dialog is open. Runs in the browser.
+ */
+export function ui5CloseScanner(): "NONE" | "CLOSED" | "KEPT" {
+  const sap = (window as C).sap;
+  if (!sap?.ui?.getCore) return "NONE";
+  try {
+    const El = sap.ui.require?.("sap/ui/core/Element") ?? sap.ui.core?.Element;
+    const dialog: C = El?.getElementById?.("sapNdcBarcodeScannerDialog") ?? sap.ui.getCore().byId?.("sapNdcBarcodeScannerDialog");
+    if (!dialog?.isOpen?.()) return "NONE";
+    const scanner: C = sap.ui.require?.("sap/ndc/BarcodeScanner");
+    const close = scanner?.closeScanDialog;
+    if (typeof close !== "function" || !dialog.isA?.("sap.m.Dialog")) return "KEPT";
+    const runsApp = (f: unknown) => /callBackHandler|cancelled|onFn(Success|Fail)/.test(String(f));
+    const after: C[] = dialog.mEventRegistry?.afterClose ?? [];
+    if (runsApp(close) || after.length > 1 || after.some((l: C) => runsApp(l?.fFunction))) return "KEPT";
+    close.call(scanner);
+    return El?.getElementById?.("sapNdcBarcodeScannerDialog")?.isOpen?.() ? "KEPT" : "CLOSED";
+  } catch {
+    return "KEPT";
+  }
+}
+
+/** Is a dialog or a popover open in this frame? Runs in the browser. */
+export function ui5PopupOpen(): boolean {
+  const sap = (window as C).sap;
+  try {
+    const im: C = sap?.ui?.require?.("sap/m/InstanceManager");
+    return !!im && ((im.getOpenDialogs?.() ?? []).length > 0 || (im.getOpenPopovers?.() ?? []).length > 0);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the object page on screen is open for input: "edit" (its "ui" model says editable, as Fiori elements V2
+ * and V4 set it), "display", "popup" when a dialog or popover is open (a question Edit asks: another user's lock,
+ * unsaved changes), "none" when no object page says. Runs in the browser.
+ */
+export function ui5EditState(): "edit" | "display" | "popup" | "none" {
+  const sap = (window as C).sap;
+  if (!sap?.ui?.getCore) return "none";
+  try {
+    const im: C = sap.ui.require?.("sap/m/InstanceManager");
+    if (im && ((im.getOpenDialogs?.() ?? []).length > 0 || (im.getOpenPopovers?.() ?? []).length > 0)) return "popup";
+  } catch {
+    /* no instance manager */
+  }
+  const El = sap.ui.require?.("sap/ui/core/Element") ?? sap.ui.core?.Element;
+  const reg = El?.registry ?? sap.ui.getCore().mElements;
+  const all: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
+  let state: "edit" | "display" | "none" = "none";
+  for (const c of all) {
+    try {
+      if (!c?.isA?.("sap.uxap.ObjectPageLayout") || !(c.getDomRef?.()?.getBoundingClientRect?.().width > 0)) continue;
+      const ui = c.getModel?.("ui");
+      const v = ui?.getProperty?.("/editable") ?? ui?.getProperty?.("/isEditable");
+      if (v === true) return "edit";
+      if (v === false) state = "display";
+    } catch {
+      /* a page that cannot answer says nothing */
+    }
+  }
+  return state;
+}
+
+/**
+ * Where an object-page section is after select: "there" when its top is right below the page's sticky title (or the
+ * page cannot scroll further that way), "moved" when content drawn since (lazy loading above it) pushed it away and it
+ * was scrolled to again, "gone" when it is not on screen. Runs in the browser.
+ */
+export function ui5SectionPlace(id: string): "there" | "moved" | "gone" {
+  const sap = (window as C).sap;
+  const El = sap?.ui?.require?.("sap/ui/core/Element") ?? sap?.ui?.core?.Element;
+  const sec: C = El?.getElementById ? El.getElementById(id) : sap?.ui?.getCore?.()?.byId?.(id);
+  const d: Element | null = sec?.getDomRef?.() ?? null;
+  if (!d) return "gone";
+  let opl: C = sec;
+  for (let i = 0; opl && i < 12 && !opl.isA?.("sap.uxap.ObjectPageLayout"); i++) opl = opl.getParent?.();
+  const root: Element | null = opl?.getDomRef?.() ?? null;
+  const area = root ? Array.from(root.children).find((k) => (k as Element).classList?.contains?.("sapUxAPObjectPageWrapper")) : undefined;
+  if (!root || !area || typeof opl.scrollToSection !== "function") return "there";
+  const ar = area.getBoundingClientRect();
+  let top = ar.top;
+  for (const k of Array.from(root.children)) {
+    if (k === area) continue;
+    const r = k.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && r.top <= ar.top + 4 && r.bottom > top && r.bottom < ar.bottom) top = r.bottom;
+  }
+  const off = d.getBoundingClientRect().top - top;
+  const canDown = area.scrollTop + area.clientHeight < area.scrollHeight - 2;
+  const canUp = area.scrollTop > 2;
+  if (Math.abs(off) <= 40 || (off > 0 && !canDown) || (off < 0 && !canUp)) return "there";
+  opl.scrollToSection(id, 0);
+  return "moved";
 }

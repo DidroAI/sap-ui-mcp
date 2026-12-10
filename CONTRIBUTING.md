@@ -18,8 +18,8 @@ DIAG tests run on synthetic traffic written with `test/diag/build.ts`
 ## Set up
 
 You need [Bun](https://bun.sh) 1.4.4 or later (the tests and the lockfile;
-CI uses 1.4.4) and Node.js 22 or later (the built server runs on plain Node;
-CI runs 22 and 24).
+CI and the Docker image use 1.4.5) and Node.js 22 or later (the built
+server runs on plain Node; CI runs 22 and 24).
 
 ```sh
 git clone https://github.com/DidroAI/sap-ui-mcp.git
@@ -55,6 +55,7 @@ src/core/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW
    ├── sapgui, diag  src/sapgui-diag/   ──▶ local SAProuter on 127.0.0.1 ──▶ DIAG decoder (src/diag)
    │                                        and keyboard/mouse input through PowerShell
    ├── webgui        src/webgui/        ──▶ Chrome DevTools protocol (src/browser, playwright-core)
+   ├── webdynpro     src/webdynpro/     ──▶ Chrome DevTools protocol (src/browser, playwright-core)
    └── fiori         src/fiori/         ──▶ Chrome DevTools protocol (src/browser, playwright-core)
 ```
 
@@ -88,8 +89,9 @@ in `surfacesFromEnv`.
 | `src/core/` | what every surface shares: the `Surface` and `Driver` types, actions, the guard, the commit and safe words, the compact view, ids, diffs, the registry of sessions, the per-session queue |
 | `src/sapgui/` | SAP GUI for Windows through scripting; `ps/` is the PowerShell host |
 | `src/sapgui-diag/`, `src/diag/` | SAP GUI without scripting: the local SAProuter, input through PowerShell, and the DIAG decoder |
-| `src/webgui/`, `src/fiori/` | Web GUI and Fiori in Chrome |
+| `src/webgui/`, `src/webdynpro/`, `src/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome |
 | `src/record/` | record, replay, export |
+| `src/sdk/`, `src/runner/`, `src/trace/` | the SDK, the test runner, the trace page |
 | `src/server.ts`, `src/surfaces.ts` | the MCP tools, and which surfaces run on this machine |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
 | `src/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |

@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import type { Surface } from "../core/types.js";
 import { configFor, type ReporterName, type ResolvedConfig } from "./config.js";
 import { reporters, type TraceHtml } from "./reporters.js";
-import { collect, findTestFiles, plan, runTests } from "./run.js";
+import { collect, plan, runTests, selectFiles } from "./run.js";
 
 export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html]
                          [--var name=value] [--grep re] [--retries n] [--list] [--update-locks]
@@ -109,8 +109,8 @@ export async function testCommand(argv: string[], o: TestCommandOptions = {}): P
   for (const [r] of config.reporter) if (!["list", "junit", "json", "html"].includes(r)) throw new Error(`Unknown reporter "${r}": use list, junit, json, html.`);
 
   if (args.list) {
-    const files = findTestFiles(config.testDir, config.testMatch, [config.outputDir]).filter((f) => !args.filters.length || args.filters.some((x) => f.includes(x)));
-    const { tests, broken } = await collect(files);
+    // The same files a run takes.
+    const { tests, broken } = await collect(selectFiles(config, args.filters));
     const planned = plan(tests, config, { ...(args.grep ? { grep: args.grep } : {}), projects: args.projects });
     for (const p of planned) print(`  ${[p.project && `[${p.project.name}]`, p.file, ...p.titlePath].filter(Boolean).join(" › ")}${p.skip ? " (skipped)" : ""}`);
     for (const b of broken) print(`  cannot load ${b.file}: ${b.error.message}`);

@@ -1,6 +1,6 @@
 /** record/code-tools.ts: the checks on code an agent saves, the gate, and running it through the runner. */
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -18,11 +18,15 @@ import { Recorder, recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { resolveConfig } from "../src/runner/config.js";
 import { runIsolatedWorkflow, workflowEnv } from "../src/runner/isolated-workflow.js";
 import { workflowRevisionPath } from "../src/runner/workflow.js";
+import { callOf } from "../src/sdk/code.js";
 import { LOCK_FORMAT } from "../src/sdk/lock.js";
 import { createServer } from "../src/server.js";
 import { FakeSap } from "./record-fakes.js";
 import { check } from "../src/record/workflow-types.js";
 import { messyRun, quirkyFake, unmarkedRun } from "./tidy-fixtures.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 /** The problems of the code's imports, names and line breaks; empty when it passes. */
 const staticProblems = (src: string): string[] => staticFacts(src).problems;
 
@@ -44,7 +48,7 @@ async function connected(server: McpServer) {
 
 /** The code tools alone on a fake, with recordings in a temp directory. */
 async function tools(fake: FakeSap, env: Record<string, string> = { SAP_WRITE: "on" }, library?: string, ledger?: Ledger) {
-  const dir = library ?? await mkdtemp(join(tmpdir(), "sap-code-"));
+  const dir = library ?? await tmp("sap-code-");
   const policy = policyFromEnv(env);
   const registry = new Registry([fake], policy, ledger && ((d) => ledger.watch(d)));
   await registry.discover();
@@ -60,7 +64,7 @@ describe("the gate", () => {
     const registry = new Registry([new FakeSap()], policyFromEnv({}));
     const recorder = new Recorder({ dir: tmpdir(), auto: false, by: "test" });
     for (const env of [{}, { SAP_CODE_TOOLS: "off" }, { SAP_CODE_TOOLS: "1" }, { SAP_CODE_TOOLS: "yes" }]) expect(registerCodeTools(server, registry, policyFromEnv({}), recorder, undefined, env)).toBe(false);
-    const { server: full } = createServer({ policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: tmpdir() }, "test") });
+    const { server: full } = createServer({ recordTools: true, policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: tmpdir() }, "test") });
     const { client } = await connected(full);
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toContain("sap_record");
@@ -242,7 +246,7 @@ describe("static checks", () => {
 });
 
 describe("commit parity", () => {
-  test("finds the calls that may write", () => {
+  test("finds the calls that may write", async () => {
     const code = wrap(
       [
         "  await sap.save();",
@@ -256,16 +260,99 @@ describe("commit parity", () => {
         '  await sap.okcode("/11");',
       ].join("\n"),
     );
-    const lines = commitCalls(code).map((x) => Number(/^line (\d+)/.exec(x)?.[1]));
+    const lines = (await commitCalls(code)).map((x) => Number(/^line (\d+)/.exec(x)?.[1]));
     expect(lines.sort((a, b) => a - b)).toEqual([4, 5, 6, 8, 10, 11, 12]);
-    expect(commitCalls(code).some((x) => x.includes("Enter") || x.includes("Continue"))).toBe(false);
+    expect((await commitCalls(code)).some((x) => x.includes("Enter") || x.includes("Continue"))).toBe(false);
   });
 
-  test("a press of a control the recording wrote with counts as a write (Yes on SAP's save question)", () => {
+  test("read from the parse: a comment or a string is no call, a const or an unknown argument is", async () => {
+    const quiet = wrap(['  // await sap.save();', '  /* sap.key(11) */', '  const note = "call sap.save() later";', '  await sap.key("Enter");'].join("\n"));
+    expect(await commitCalls(quiet)).toEqual([]);
+    const code = wrap(
+      [
+        "  const SAVE = 11;",
+        "  const label = true ? \"Save\" : \"Post\";",
+        "  await sap.key(SAVE);",
+        "  await sap.button(label).press();",
+        "  const { save } = sap;",
+        "  const f = sap.save;",
+        '  await sap.act({ do: "press", id: "wnd[0]/tbar[0]/btn[11]" });',
+        '  await sap.act({ do: "okcode", value: "SAVE" });',
+        "  let k = 0;",
+        "  await sap.key(k);",
+        "  for (const b of [\"Back\"]) await sap.button(b).press();",
+        "  const k2 = sap.key;",
+        "  await sap.key.call(sap, 0);",
+        "  const { press } = sap;",
+      ].join("\n"),
+    );
+    const found = await commitCalls(code);
+    const at = (line: number) => found.filter((x) => x.startsWith(`line ${line + 3}:`));
+    expect(at(3)).toEqual(["line 6: key 11 (Save)"]);
+    expect(at(4)).toEqual(['line 7: the button "Save" (save)', 'line 7: the button "Post" (post)']);
+    expect(at(5)).toEqual(["line 8: sap.save()"]);
+    expect(at(6)).toEqual(["line 9: sap.save()"]);
+    expect(at(7)).toEqual(["line 10: press wnd[0]/tbar[0]/btn[11] (Save)"]);
+    expect(at(8)).toEqual(["line 11: okcode SAVE (Save)"]);
+    // Not known before the run: it may be a write.
+    expect(at(10)).toEqual(["line 13: .key(k) (not known before the run: write the value itself)"]);
+    expect(at(11)).toEqual(["line 14: .button(b) (not known before the run: write the value itself)"]);
+    // A method taken as a value: its calls are not read, so it may be a write.
+    expect(at(12)).toEqual(["line 15: sap.key (a method taken as a value: call it directly, with the value itself)"]);
+    expect(at(13)).toEqual(["line 16: sap.key (a method taken as a value: call it directly, with the value itself)"]);
+    expect(at(14)).toEqual(["line 17: press (a method taken as a value: call it directly, with the value itself)"]);
+    expect(found).toHaveLength(12);
+  });
+
+  test("an action's do is read as the run reads it: any case, trimmed, a const, wrapped, or not known", async () => {
+    const one = async (line: string) => commitCalls(wrap(line));
+    const save = ["line 4: key 11 (Save)"];
+    expect(await one('  await sap.act({ do: "Key", key: 11 });')).toEqual(save);
+    expect(await one('  await sap.act({ do: " key", key: 11 });')).toEqual(save);
+    expect(await one('  await sap.act({ do: "key" as const, key: 11 });')).toEqual(save);
+    expect(await one('  await sap.act({ do: ("key"), key: 11 });')).toEqual(save);
+    expect(await one('  await sap.act({ do: "key", value: 11 });')).toEqual(save);
+    expect(await commitCalls(wrap('  const d = "key";\n  await sap.act({ do: d, key: 11 });'))).toEqual(["line 5: key 11 (Save)"]);
+    expect(await one('  await sap.act({ do: "PRESS", id: "wnd[0]/tbar[0]/btn[11]" });')).toEqual(["line 4: press wnd[0]/tbar[0]/btn[11] (Save)"]);
+    expect(await one('  await sap.act({ do: "set" as string, key: 11 });')).toEqual([]);
+    // A `do` not known before the run may be a key, a press or an okcode.
+    expect(await commitCalls(wrap('  let d = "key";\n  await sap.act({ do: d, key: 11 });'))).toEqual(["line 5: key 11 (Save)"]);
+    expect(await commitCalls(wrap('  let p = "press";\n  await sap.act({ do: p, id: "wnd[0]/tbar[0]/btn[11]" });'))).toEqual(["line 5: press wnd[0]/tbar[0]/btn[11] (Save)"]);
+    expect(await commitCalls(wrap('  let o = "okcode";\n  await sap.act({ do: o, value: "SAVE" });'))).toEqual(["line 5: okcode SAVE (Save)"]);
+  });
+
+  test("wrapped calls and a method passed on are read", async () => {
+    for (const line of ["  await (sap.key)(11);", "  await sap.key!(11);"]) expect(await commitCalls(wrap(line))).toEqual(["line 4: key 11 (Save)"]);
+    expect(await commitCalls(wrap('  await (sap.press)("wnd[0]/tbar[0]/btn[11]");'))).toEqual(["line 4: press wnd[0]/tbar[0]/btn[11] (Save)"]);
+    expect(await commitCalls(wrap('  await (sap.okcode)("SAVE");'))).toEqual(["line 4: okcode SAVE (Save)"]);
+    expect(await commitCalls(wrap("  await (true ? sap.key : sap.key)(11);"))).toHaveLength(2);
+    expect(await commitCalls(wrap("  const s = sap;\n  const k = s.key;"))).toEqual(["line 5: s.key (a method taken as a value: call it directly, with the value itself)"]);
+  });
+
+  test("read-only code with data named key, button or press is no write", async () => {
+    const read = await unmarkedRun();
+    const noWrite = { ...read, steps: read.steps.filter((s) => s.risk !== "commit") };
+    const fiori = wrap(`  await ${callOf({ do: "open", app: "#SalesOrder-manage", key: { SalesOrder: "1" } })}`);
+    expect(fiori).toContain('{"key":{"SalesOrder":"1"}}');
+    expect((await checkCode(fiori, noWrite)).problems).toEqual([]);
+    const vars = 'const vars = { order: "1" };\n';
+    for (const body of [
+      '  await sap.open("SalesOrder-display", { key: vars.order });',
+      '  const r = { key: "A" };\n  const k = r.key;\n  expect(r.key === "A").toBe(true);',
+      "  const out = { key: (await sap.status()).text };\n  expect(out.key).toBe(\"x\");",
+      '  const rows = ["A"].map((key) => ({ key, text: key }));',
+      "  const row = { button: 1, press: 2 };\n  console.log(row.button, row.press);\n  if (row.button) {}",
+      "  const { key } = { key: 1 };",
+    ])
+      expect(await commitCalls(`${vars}${wrap(body)}`)).toEqual([]);
+    expect((await checkCode(wrap('  const r = { key: "A" };\n  expect(r.key === "A").toBe(true);'), noWrite)).ok).toBe(true);
+  });
+
+  test("a press of a control the recording wrote with counts as a write (Yes on SAP's save question)", async () => {
     const code = ['  await sap.key("Enter");', '  await sap.press("wnd[1]/usr/btnSPOP-OPTION1");', '  await sap.press("btnSPOP-OPTION2");'].join("\n");
-    expect(commitCalls(code)).toEqual([]);
-    expect(commitCalls(code, ["wnd[1]/usr/btnSPOP-OPTION1"])).toEqual(['line 2: wnd[1]/usr/btnSPOP-OPTION1 (a control the recording wrote with)']);
-    expect(commitCalls('  await sap.press("SPOP-OPTION1");', ["wnd[1]/usr/btnSPOP-OPTION1"])).toHaveLength(1);
+    expect(await commitCalls(code)).toEqual([]);
+    expect(await commitCalls(code, ["wnd[1]/usr/btnSPOP-OPTION1"])).toEqual(['line 2: wnd[1]/usr/btnSPOP-OPTION1 (a control the recording wrote with)']);
+    expect(await commitCalls('  await sap.press("SPOP-OPTION1");', ["wnd[1]/usr/btnSPOP-OPTION1"])).toHaveLength(1);
   });
 
   test("a write the recording does not have is refused; one it has is not", async () => {
@@ -309,7 +396,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
 
   test("run: a secret-named input is *** in the ledger of the session it acts on", async () => {
     const fake = quirkyFake();
-    const ledgerDir = await mkdtemp(join(tmpdir(), "sap-code-ledger-"));
+    const ledgerDir = await tmp("sap-code-ledger-");
     const ledger = new Ledger(ledgerDir, "mcp", () => new Date("2026-12-05T10:00:00Z"), {});
     const { dir, call } = await tools(fake, undefined, undefined, ledger);
     const t = await messyRun(quirkyFake());
@@ -608,7 +695,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
 
   test.skipIf(process.platform === "win32")("linked workflows and state directories stay outside the library", async () => {
     const { dir, call } = await tools(new FakeSap());
-    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const outside = await tmp("sap-external-");
     const file = join(outside, "elsewhere.sap.ts");
     await writeFile(file, wrap(""));
     await symlink(file, join(dir, "link.sap.ts"));
@@ -625,7 +712,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
   test.skipIf(process.platform === "win32")("a linked sap-results folder gets no trace and no screenshot", async () => {
     const fake = new FakeSap();
     const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
-    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const outside = await tmp("sap-external-");
     await symlink(outside, join(dir, "sap-results"), "dir");
     const code = `${HEAD}\ntest.use({ screenshots: true });\n\ntest("look", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n});\n`;
     expect((await call("sap_workflow_save", { name: "look", code })).error).toBe(false);
@@ -737,7 +824,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
   test("a string as a name reaches no session insides: refused at the save and at the run, nothing written outside the library", async () => {
     const fake = new FakeSap();
     const { dir, call } = await tools(fake, { SAP_WRITE: "off" });
-    const outside = await mkdtemp(join(tmpdir(), "sap-code-outside-"));
+    const outside = await tmp("sap-code-outside-");
     const body = `  await sap.okcode("/nZA03");\n  const { "recorder": r } = sap as any;\n  r.path = ${JSON.stringify(join(outside, "written-by-workflow.txt"))};`;
     const saved = await call("sap_workflow_save", { name: "probe", code: wrap(body) });
     expect([saved.error, saved.text]).toEqual([true, expect.stringContaining('line 5: the string "recorder" is not allowed in a test')]);
@@ -777,7 +864,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
   }, 30_000);
 
   test("a workflow's worker gets the guard's settings as its environment, not the server's", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-code-env-"));
+    const dir = await tmp("sap-code-env-");
     const file = join(dir, "env.sap.ts");
     const runner = join(import.meta.dir, "../src/runner/index.ts");
     await writeFile(file, `import { test } from ${JSON.stringify(runner)};\ntest("env", () => { throw new Error("ENV " + JSON.stringify(process.env)); });\n`);
@@ -837,7 +924,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
 
   test.skipIf(process.platform === "win32")("a linked recording of the name is refused as a link, and the answer does not name its target", async () => {
     const { dir, call } = await tools(new FakeSap());
-    const outside = await mkdtemp(join(tmpdir(), "sap-external-"));
+    const outside = await tmp("sap-external-");
     const real = join(outside, "real.saptest.json");
     await writeFile(real, serializeTest(await unmarkedRun()));
     const link = join(dir, "unmarked-create.saptest.json");
@@ -853,9 +940,9 @@ describe("sap_workflow_save and sap_workflow_run", () => {
 
 describe("sap_record code with tidy", () => {
   test("answers the tidied draft, the removal log and the TODO list", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "sap-code-rec-"));
+    const dir = await tmp("sap-code-rec-");
     await writeFile(join(dir, "messy-create.saptest.json"), serializeTest(await messyRun()));
-    const { server } = createServer({ policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
+    const { server } = createServer({ recordTools: true, policy: policyFromEnv({}), surfaces: [new FakeSap()], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
     const { call } = await connected(server);
     const r = await call("sap_record", { op: "code", tidy: true, name: "messy create" });
     expect(r.error).toBe(false);
@@ -870,7 +957,7 @@ describe("sap_record code with tidy", () => {
 test("a fresh client discovers required inputs and executes the editable workflow", async () => {
   const fake = new FakeSap();
   const policy = policyFromEnv({ SAP_WRITE: "off" });
-  const dir = await mkdtemp(join(tmpdir(), "sap-workflow-"));
+  const dir = await tmp("sap-workflow-");
   async function agent() {
     const registry = new Registry([fake], policy);
     const server = new McpServer({ name: "t", version: "0" });
@@ -926,7 +1013,7 @@ test("a fresh client discovers required inputs and executes the editable workflo
 
 describe("the workflow checker", () => {
   test("a worker that never answers is stopped, and the save is told to retry", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "checker-"));
+    const dir = await tmp("checker-");
     const hang = join(dir, "hang.mjs");
     await writeFile(hang, "setInterval(() => {}, 1000);\n");
     const t = Date.now();

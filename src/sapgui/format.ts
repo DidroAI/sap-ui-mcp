@@ -14,6 +14,7 @@
  * code as {<code>}. A password field never shows its content. The Web GUI
  * reader writes the same format, and core/compact.ts shortens both.
  */
+import { alike } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 
 /** Containers and frames: they hold controls and show nothing themselves. */
@@ -33,6 +34,8 @@ const SKIP = new Set([
 
 /** A button SAP shows greyed out: the Web GUI reader's words (webgui/page.ts), so that both views say it alike. */
 export const GREYED_BUTTON = "(greyed out: SAP does not offer it now)";
+/** A toolbar button SAP GUI put behind "More": the note says why it is not on screen. */
+export const MORE_BUTTON = '(behind "More")';
 
 /** What marks a field with a value help (F4): {"do":"f4"} opens it. The DIAG, Web GUI and Fiori views write the same. */
 export const F4 = "(f4)";
@@ -186,7 +189,8 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
   if (t === "GuiButton") {
     // "Back" with tooltip "Back   (F3)": one name, with its key, as the Web GUI view writes it (not "Back  (Back   (F3))").
     const name = tip && (!text || tip.startsWith(text)) ? tip : text;
-    return [`${id}  button  ${name}${text && tip && !tip.startsWith(text) ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}`];
+    // Behind the toolbar's "More (Alt+F12)" (facts.ts `more`): not drawn, still pressed by its id.
+    return [`${id}  button  ${name}${text && tip && !tip.startsWith(text) ? `  (${tip})` : ""}${c.changeable === false ? `  ${GREYED_BUTTON}` : ""}${c.more ? `  ${MORE_BUTTON}` : ""}`];
   }
   // A tab that shows an icon only is named by its tooltip; forTabs marks the open one.
   if (t === "GuiTab") return [`${id}  tab  ${text || tip}${c.selected ? " (selected)" : ""}`];
@@ -422,8 +426,10 @@ const criterion = (name: string) => /^%_(.+)_%_APP_%-[A-Z_]+$/.exec(name)?.[1] ?
  * - a selection screen's text of another criterion: KSB1's second column (the unit right of "Value TranCurr
  *   [__] to [__]") is not "to". It goes: the field keeps its tooltip, if any.
  * - the label of another field on its row, for a field that takes input: FB70's tax code right of "Tax Amount
- *   [____]" takes its tooltip, the words of what it takes, when it has one. A read-only field keeps it: the
- *   description of the field before it (MM03: Material [M-08] [Flatscreen ...]).
+ *   [____]" takes its tooltip, the words of what it takes, when it has one. A read-only field keeps it when its
+ *   tooltip says something alike: the description of the field before it (MM03: Material [M-08] [Flatscreen ...],
+ *   "Material Description"); else its tooltip (VA03: the currency right of "Net value [9.018,00]" is "SD Document
+ *   Currency").
  *
  * Copies: the screen read stays as it was.
  */
@@ -449,7 +455,8 @@ function ownLabels(controls: Control[]): Control[] {
     if (of && !of.some((x) => x.of === own) && of.some((x) => x.to || own)) return { ...c, label: "" };
     const k = KIND.exec(last(c.id));
     const home = parentOf(c.id);
-    if (c.changeable !== true || !esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
+    if (!esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
+    if (c.changeable !== true && alike(esc(c.tip), label)) return c;
     for (const [field, text] of labels) if (text === label && fields.has(field) && field !== `${home}/${k[2]}` && parentOf(field) === home) return { ...c, label: "" };
     return c;
   });

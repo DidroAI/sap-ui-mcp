@@ -5,12 +5,17 @@ description: "Every tool of the sap-ui-automation MCP server, what it does and w
 
 # MCP tools
 
-The server's tools, under the server name `sap-ui-automation`. Most are
-always listed: they find the open SAP sessions, read and act on them, and
-turn what the agent did into a test. Two more list and log on to the
-systems registered in the Chrome extension (`SAP_BROWSER=extension`), and
-three save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
-[Configuration](configuration.md#recording-and-files)).
+The server's tools, under the server name `sap-ui-automation`. Five are
+always listed: they find the open SAP sessions and read and act on them.
+Three turn what the agent did into a test when you turn them on
+(`SAP_RECORD_TOOLS=on`): they are off by default because every tool's
+description is sent to the model on every call. Two more list and log on
+to the systems registered in the Chrome extension (`SAP_BROWSER=extension`),
+and three save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
+which lists the record tools too,
+[Configuration](configuration.md#recording-and-files)). Without the record
+tools, the CLI (`sap-ui-automation record`, `replay`) and the extension's
+Start recording button still record.
 
 | Tool | Does | Listed |
 | --- | --- | --- |
@@ -19,9 +24,9 @@ three save and run test code when you turn them on (`SAP_CODE_TOOLS=on`,
 | [`sap_look`](#sap-look) | the screen as text | always |
 | [`sap_act`](#sap-act) | one action, or several (`actions`), then the new screen | always |
 | [`sap_screenshot`](#sap-screenshot) | a PNG of the window or tab | always |
-| [`sap_history`](#sap-history) | the session's recent actions and what each led to | always |
-| [`sap_record`](#sap-record) | records the run as a test | always |
-| [`sap_replay`](#sap-replay) | runs a recorded test again, with no model | always |
+| [`sap_history`](#sap-history) | the session's recent actions and what each led to | `SAP_RECORD_TOOLS=on` |
+| [`sap_record`](#sap-record) | records the run as a test | `SAP_RECORD_TOOLS=on` |
+| [`sap_replay`](#sap-replay) | runs a recorded test again, with no model | `SAP_RECORD_TOOLS=on` |
 | [`sap_systems`](#sap-systems) | lists the SAP systems registered in the Chrome extension | `SAP_BROWSER=extension` |
 | [`sap_logon`](#sap-logon) | opens a registered system and logs on; the server never sees the password | `SAP_BROWSER=extension` |
 | [`sap_library`](#sap-library) | find workflows or read their editable TypeScript | `SAP_CODE_TOOLS=on` |
@@ -34,7 +39,7 @@ and [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main
 The parameter tables below are the tools' input schemas: a test
 ([`test/docs-reference.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/docs-reference.test.ts))
 compares this page with what the server lists over MCP, by default, with
-the extension and with `SAP_CODE_TOOLS=on`. Older clients can still call
+the extension, with `SAP_RECORD_TOOLS=on` and with `SAP_CODE_TOOLS=on`. Older clients can still call
 `sap_code_library`, `sap_code_save` and `sap_code_test`: they are the
 same tools as `sap_library`, `sap_workflow_save` and `sap_workflow_run`,
 and are not listed.
@@ -88,8 +93,8 @@ system, not the open web.
 
 ## sap_sessions
 
-Lists the SAP sessions open on this machine: SAP GUI windows, Web GUI and
-Fiori tabs in Chrome.
+Lists the SAP sessions open on this machine: SAP GUI windows, and Web GUI,
+Web Dynpro and Fiori tabs in Chrome.
 
 Parameters: none.
 
@@ -141,6 +146,7 @@ See [The screen view](../concepts/screen-view.md).
 | `id` | string | no | one control, whole: all entries of a dropdown, all rows read of a grid, table, tree or list. `"mbar"` lists every menu entry |
 | `rows` | string | no | with `id`: a range of rows counted from 0, such as `"120-180"` (also `"120"`, `"120 to 180"`, `"120..180"`). The control is scrolled there. At most 200 rows per call |
 | `cols` | string | no | with `id`, for a grid or a table control: only these columns, by id or title, comma-separated (`"VBELN,NETWR"`). Without `rows`: rows 0 to 49 |
+| `query` | string | no | only the lines that hold this text or a part of an id, in any case (`"a\|b"`: either), with the header, the status bar and the lines they sit in. Not in the compact view: the full view, in the same call. With `full`, the full view; with `id`, that control's rows |
 
 Returns: text.
 
@@ -150,7 +156,12 @@ Returns: text.
   reads the rest.
 - With `id`, only that control. What the server holds as "the screen you
   saw last" does not change.
-- `rows` or `cols` without `id` is an error.
+- With `query`, the lines found, under a `QUERY "...": 3 of 120 lines match`
+  line; none found says so, with what to try. Like `id`, it does not change
+  what the server holds as the screen you saw last.
+- `rows` or `cols` without `id` read the only grid, table, tree or list of
+  the screen. With several or none, the answer names them and shows the
+  screen; it is not an error.
 - On Fiori, `id` reads one control whole, including the part of a table
   below the fold; with `rows` and `cols`, those rows of a table, among the rows the page has loaded, and its columns by title; rows beyond the loaded ones are said first, with how to load more.
 
@@ -180,7 +191,7 @@ The action's fields go at the top level of the call:
 | `to` | number or string | `scroll` |
 | `app` | string | `open` (Fiori, Web Dynpro) |
 | `timeout` | number | seconds the step may take, up to 600 (SAP GUI and Web GUI; default 180, and 60 with the network reader) |
-| `newSession` | transaction code | open another SAP GUI or Web GUI session of the source logon, e.g. `VA03`. Send separately from other actions. |
+| `newSession` | transaction code | open another SAP GUI or Web GUI session of the source logon, e.g. `VA03`. With `actions`, they run in the new session. |
 | `actions` | list of actions, at most 20 | several actions in one call, in place of `do` and its fields ([below](#several-actions-in-one-call)) |
 | `session` | string | the session; default the active one |
 | `full` | boolean | answer with the whole screen, not the changes |
@@ -226,8 +237,13 @@ Other answers:
   leaves ([The agent prepares, you save](../concepts/safety.md#the-agent-prepares-you-save)).
   In a headless SAP window the reason says "Tell the user
   what you would have saved; do not look for another way" and how to leave.
+  An action refused only because nothing says it is safe (a button the
+  server does not know) instead names the controls that only move or read
+  (a tab, Back, Display), each judged on its own.
   Leaving with `/n` discards unsaved edits: preserve existing work unless
   the user authorizes discarding it.
+  With a popup open, the refusal says to close the popup first
+  (Cancel/Escape) before leaving: SAP takes no `/n` while it is open.
 - **Not run, the screen moved:** `Not run: it may write, and SAP is not on
   the screen you last saw: it is now ...`, then the screen. A write runs
   only on the screen the server last showed the agent; sent again, it runs
@@ -358,7 +374,7 @@ Windows the window must not be minimized.
 
 ## sap_history
 
-The session's recent actions on this server, oldest first, each with what
+Listed only with `SAP_RECORD_TOOLS=on` (or `SAP_CODE_TOOLS=on`). The session's recent actions on this server, oldest first, each with what
 it led to: the screen and SAP's message, or the error. For an agent that
 finished a task and wants to keep the steps that worked
 ([Reusable workflows](../guides/workflows.md)).
@@ -379,7 +395,7 @@ has none.
 
 ## sap_record
 
-Records what `sap_act` does as a repeatable test, and marks what the test
+Listed only with `SAP_RECORD_TOOLS=on` (or `SAP_CODE_TOOLS=on`). Records what `sap_act` does as a repeatable test, and marks what the test
 must check. Explicit recording begins with `start`. Recent history is available after ordinary actions. Guide: [Recording and replay](../guides/record-replay.md).
 
 | Parameter | Type | Used by | Meaning |
@@ -427,7 +443,7 @@ a variable with no value (`${password}`) that a replay asks for.
 
 ## sap_replay
 
-Runs a recording again on the session, step by step, with no model: the
+Listed only with `SAP_RECORD_TOOLS=on` (or `SAP_CODE_TOOLS=on`). Runs a recording again on the session, step by step, with no model: the
 same actions on the same ids, under the same write setting and transaction
 lists as `sap_act`.
 
@@ -607,7 +623,8 @@ when it applies).
 5. An empty line, then the screen: `This is the whole screen.` and the
    whole compact view (it starts with `TRANSACTION ...` or the Fiori app's
    header), or on the same screen
-   `CHANGED n of m lines (same screen; every other line is unchanged):` followed
+   `CHANGED n of m lines (same screen; every other line is unchanged):` (Fiori,
+   another route of the same app: `same app, the page changed`) followed
    by `~`, `+`, `-` and `=` lines, or `NO CHANGE on the screen (n lines, exactly as in your last view).`. A
    diff that left out an E, W or A status bar line ends with
    `= sbar  status  <type>: <message>`.
@@ -627,12 +644,16 @@ default should not cost tokens.
 | Tool | `structuredContent` |
 | --- | --- |
 | `sap_sessions` | `{sessions: [{n, active, id, surface, system, client, user, transaction, title, where}]}` |
-| `sap_act` | `{ran, total, stopped?: {why, text}, screen: {transaction, program, number, title, popup}, status?: {type, text}, sessionOpen?: boolean}` |
+| `sap_act` | `{ran, total, stopped?: {why, text}, screen: {transaction, program, number, title, popup}, status?: {type, text}, sessionOpen?: {source, child?, outcome}}` |
 | `sap_replay` | `{passed, steps: [{n, outcome, ms, failures}], variables}` |
 | `sap_record` | `{recording, name?, steps?}`, after every op |
 | `sap_workflow_run` | `{outputs: {name: "value"}}` on success, empty outputs for workflows without declared results |
 
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
-`lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`. A single
-action that fails or is refused carries no structured content; a batch
-carries it on a failure too.
+`lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
+(the action closed the session), `read` (a read step failed before more
+actions). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+`ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
+session's id. A single action that fails or is refused carries no
+structured content, except `sessionOpen` on a `newSession` that did not
+open; a batch carries it on a failure too.

@@ -8,12 +8,13 @@ import { ROW_CAP } from "../core/compact.js";
 import { names, resolveId, severalText, shortIds } from "../core/ids.js";
 import { dateFormatOf } from "../core/notation.js";
 import { ActionError } from "../core/types.js";
-import { LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
+import { isDebuggerScreen, LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
+import { WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import type { FocusFacts } from "./assess.js";
-import { evalLs } from "./controls.js";
+import { cssId, evalLs } from "./controls.js";
 import { mergeLabels } from "./field-labels.js";
 import { buttonLine } from "./labels.js";
-import { type ClientPopup, extractClientPopups, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
+import { type ClientPopup, extractClientPopups, extractConnectionLost, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
 import { endedText, extractEnded, type WebGuiSession } from "./session.js";
 
 /** The rows of a grid a view reads (those drawn, at most): the classic views' cap, core/compact.ts ROW_CAP. */
@@ -69,7 +70,7 @@ export async function readViewer(
 async function framesOf(f: Frame, ids: { sid: string; dom: string }[]): Promise<{ sid: string; frame: Frame }[]> {
   const res: { sid: string; frame: Frame }[] = [];
   for (const { sid, dom } of ids) {
-    const handle = await f.$(`iframe[id="${dom}"]`);
+    const handle = await f.$(cssId(dom, "iframe"));
     const fr = await handle?.contentFrame();
     if (fr) res.push({ sid, frame: fr });
   }
@@ -103,9 +104,10 @@ function clientPopupLines(pops: ClientPopup[]): string[] {
  * the logoff page (see loggedOff). A part that cannot be read says "" or false.
  */
 const BEFORE_ACT = `(() => {
-  const out = { ended: "", logon: false, screen: false };
+  const out = { ended: "", logon: false, screen: false, program: "", title: "", connection: "" };
   try { out.ended = (${extractEnded})(); } catch {}
-  try { out.logon = (${extractFacts})().logon === true; } catch {}
+  try { out.connection = (${extractConnectionLost})(); } catch {}
+  try { const f = (${extractFacts})(); out.logon = f.logon === true; out.program = f.program || ""; out.title = f.title || ""; } catch {}
   try { out.screen = !!document.querySelector("#ToolbarOkCode, [lsdata], [data-ls]"); } catch {}
   return out;
 })()`;
@@ -116,10 +118,17 @@ const BEFORE_ACT = `(() => {
  * tab is not on the logoff page.
  */
 export async function checkBeforeAct(session: WebGuiSession): Promise<void> {
-  const before = await session.frame.evaluate<{ ended: string; logon: boolean; screen: boolean }>(BEFORE_ACT).catch(() => ({ ended: "", logon: false, screen: false }));
+  const before = await session.frame
+    .evaluate<{ ended: string; logon: boolean; screen: boolean; program?: string; title?: string; connection?: string }>(BEFORE_ACT)
+    .catch(() => ({ ended: "", logon: false, screen: false, program: "", title: "", connection: "" }));
   // A session that has ended takes nothing more: said at once, not after a wait.
   if (before.ended) throw new ActionError(endedText(before.ended));
+  // The connection to SAP dropped: no click goes through until the tab is reloaded. Said at once, not after a 10 s timeout.
+  const lost = before.connection || (await outerConnectionLost(session));
+  if (lost) throw new ActionError(connectionText(lost));
   if (before.logon) throw new ActionError(LOGON_REFUSAL);
+  // The ABAP Debugger is read, never driven (debugger.ts).
+  if (isDebuggerScreen(before.program, before.title)) throw new ActionError(WEBGUI_IN_DEBUGGER);
   // A Web GUI screen in this frame is not the logoff page; else every frame of the tab is looked at.
   if (!before.screen && (await loggedOff(session))) throw new ActionError(LOGGED_OFF);
 }
@@ -137,6 +146,34 @@ export async function loggedOff(session: WebGuiSession): Promise<boolean> {
   const title = await page.title().catch(() => "");
   const body = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
   return /log\s*off|logged off|abgemeldet|déconnecté|desconectado/i.test(`${title} ${body}`);
+}
+
+/** What a dropped connection means, after the page's own words; reloading is the user's (this server never logs on). */
+const DROPPED = "The connection to SAP dropped: this page takes no input until it is reloaded.";
+const RELOAD = "Ask the user to check the network and reload the tab (input not saved is lost), then look again.";
+
+/** The error for an action while the page says the connection dropped. */
+export const connectionText = (said: string): string => `Web GUI shows "${said.replace(/"/g, "'")}". ${DROPPED} Nothing was sent. ${RELOAD}`;
+
+/** The view's line for it, right below the header. */
+export const connectionLine = (said: string): string => `NOTE Web GUI shows "${said.replace(/"/g, "'")}". ${DROPPED} The screen below is from before. ${RELOAD}`;
+
+/** A read of the page for the message, bounded: a page that hangs counts as showing none ("" after 2 s). */
+const lostIn = (f: Frame): Promise<string> =>
+  Promise.race([f.evaluate(extractConnectionLost).catch(() => ""), new Promise<string>((r) => setTimeout(() => r(""), 2000))]);
+
+/**
+ * The connection message of the page around the Web GUI frame (a launchpad, a frame set), when the session's
+ * frame is not the tab's top: the message may be drawn there. "" when none, or the session's frame is the top.
+ */
+function outerConnectionLost(session: WebGuiSession): Promise<string> {
+  const top = session.page.mainFrame();
+  return session.frame === top ? Promise.resolve("") : lostIn(top);
+}
+
+/** The connection message the page shows, in the session's frame or the page around it; "" when none. */
+export async function connectionLost(session: WebGuiSession): Promise<string> {
+  return (await lostIn(session.frame)) || (await outerConnectionLost(session));
 }
 
 export const LOGGED_OFF =
@@ -169,6 +206,18 @@ export const viewIds = (view: string): string[] =>
     .filter((l) => l.startsWith("wnd["))
     .map(idOf);
 
+/** The name each control of a view shows (a field's label, a button's or a tab's text), by id: for "closest" suggestions. */
+export function idLabels(view: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const l of view.split("\n")) {
+    if (!l.startsWith("wnd[")) continue;
+    const [id = "", kind = "", rest = ""] = l.split("  ");
+    const name = (/^(field|dropdown)$/.test(kind) ? (/^(.*?) ?= "/.exec(rest)?.[1] ?? "") : /^(button|tab|radio|checkbox)$/.test(kind) ? rest.replace(/^\[[ x]\] /, "").replace(/ \(selected\)$/, "") : "").trim();
+    if (name) out.set(id, name.length > 40 ? `${name.slice(0, 40)}...` : name);
+  }
+  return out;
+}
+
 /** What kind of control a line of the view says `sid` is ("grid", "table", "tree", "list", "field" ...), "" when the view has no such line. */
 export function kindIn(view: string, sid: string): string {
   return lineOf(view, sid)?.split("  ")[1] ?? "";
@@ -193,6 +242,9 @@ export function scrollables(view: string): string[] {
  */
 export function resolveIn(view: string, ident: string): string {
   const ids = viewIds(view);
+  // A container the compact view prints a line for (a tab strip "tabsTABSPR1", the toolbar "tbar[0]"): its full id.
+  const box = containerIn(ids, ident);
+  if (box) return box;
   const r = resolveId(ids, ident);
   // "cntlGRID1/shell" on a screen without that grid named the one other "shell" (the menu tree of SAP Easy
   // Access, live 2026-11-23): a shell is named by its container, which must be in the id found.
@@ -212,6 +264,90 @@ export function resolveIn(view: string, ident: string): string {
   return want;
 }
 
+/**
+ * The full id of a container that `ident` names, when no control of the view has its last segment: a tab strip
+ * (`tabsITEM_DETAIL`) or a toolbar (`tbar[0]`). The compact view prints a line for a tab strip and the
+ * toolbar, so their handles are read like any id (sap_look), and a tab strip takes a "select" of one of its tabs
+ * (tabOfStrip). Undefined when it names none, or several in the topmost window.
+ */
+function containerIn(ids: string[], ident: string): string | undefined {
+  const want = ident.trim();
+  const tail = want.slice(want.lastIndexOf("/") + 1);
+  // Only the containers the compact view prints: another (cntlGRID1, a subscreen) is read by its control's id.
+  if (!/^(tabs[^/]+|tbar\[\d+\])$/.test(tail) || ids.some((id) => id.slice(id.lastIndexOf("/") + 1) === tail)) return undefined;
+  const boxes = new Set<string>();
+  for (const id of ids) {
+    const parts = id.split("/");
+    for (let i = 2; i < parts.length; i++) boxes.add(parts.slice(0, i).join("/"));
+  }
+  let hits = [...boxes].filter((b) => b === want || names(b, want.replace(/^wnd\[\d+\]\//, "")) && (!/^wnd\[/.test(want) || b.startsWith(want.slice(0, want.indexOf("/") + 1))));
+  const top = Math.max(...hits.map((b) => Number(/^wnd\[(\d+)\]/.exec(b)?.[1] ?? 0)));
+  hits = hits.filter((b) => b.startsWith(`wnd[${top}]/`));
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** The tabs of a tab strip as the view lists them: id, title, selected. */
+function tabsOf(view: string, strip: string): { id: string; title: string; selected: boolean }[] {
+  const out: { id: string; title: string; selected: boolean }[] = [];
+  for (const l of view.split("\n")) {
+    const id = idOf(l);
+    if (!id.startsWith(`${strip}/`) || id.slice(strip.length + 1).includes("/") || l.split("  ")[1] !== "tab") continue;
+    const title = (l.split("  ")[2] ?? "").replace(/\s*\(selected\)$/, "");
+    out.push({ id, title, selected: / \(selected\)$/.test(l.split("  ")[2] ?? "") });
+  }
+  return out;
+}
+
+/**
+ * A select, press or click on a tab strip (`tabsTABSPR1`) means one of its tabs: the one `value` names, by its id
+ * (`tabpSP13`, `tabsTABSPR1/tabpSP13`) or its title ("MRP 1"). Its full id, which the guard judges and the act
+ * selects; undefined when `id` is no tab strip. A strip with no tab named is refused with its tabs: a click on the
+ * strip itself selects nothing (bench 2026-12-06, MD-05: "selected tabsTABSPR1" and the tab stayed).
+ */
+export function tabOfStrip(view: string, action: { do: string; id?: unknown; value?: unknown }): string | undefined {
+  if (!["select", "press", "click"].includes(action.do) || typeof action.id !== "string") return undefined;
+  const strip = containerIn(viewIds(view), action.id);
+  if (!strip || !/^tabs/.test(strip.slice(strip.lastIndexOf("/") + 1))) return undefined;
+  const tabs = tabsOf(view, strip);
+  if (!tabs.length) return undefined;
+  const want = typeof action.value === "string" ? action.value.trim() : "";
+  const low = want.toLowerCase();
+  const hit = want
+    ? (tabs.find((t) => t.id === want || names(t.id, want.replace(/^wnd\[\d+\]\//, ""))) ??
+      tabs.find((t) => t.title.toLowerCase() === low) ??
+      (tabs.filter((t) => t.title.toLowerCase().startsWith(low)).length === 1 ? tabs.find((t) => t.title.toLowerCase().startsWith(low)) : undefined))
+    : undefined;
+  if (hit) return hit.id;
+  const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  const first = tabs.find((t) => !t.selected) ?? tabs[0];
+  throw new ActionError(
+    `${action.id.trim()} is a tab strip${want ? ` with no tab "${want}"` : ""}: select one of its tabs by its id, e.g. {"do":"select","id":"${tail(first?.id ?? "")}"}. Tabs: ${tabs.map((t) => `${tail(t.id)} ${t.title}${t.selected ? " (selected)" : ""}`).join(", ")}.`,
+  );
+}
+
+/**
+ * The refusal for an action on a container the compact view prints (the toolbar `tbar[0]`, a tab strip with no tab
+ * named): it is no control, so the answer names what it holds, not "No control" with ids it does not mean.
+ * Undefined when `ident` names no such container.
+ */
+export function containerRefusal(view: string, action: { do: string; id?: unknown }): string | undefined {
+  // Only the actions on a control itself ("toolbar" names its button beside the id).
+  if (typeof action.id !== "string" || !/^(press|click|select|dblclick|set|check|combo|f4|focus)$/.test(action.do)) return undefined;
+  const ident = action.id;
+  const box = containerIn(viewIds(view), ident);
+  if (!box) return undefined;
+  const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  const strip = /^tabs/.test(tail(box));
+  const kids = view
+    .split("\n")
+    .filter((l) => idOf(l).startsWith(`${box}/`) && !idOf(l).slice(box.length + 1).includes("/") && l.split("  ")[1] === (strip ? "tab" : "button"))
+    .map((l) => `${tail(idOf(l))} ${(l.split("  ")[2] ?? "").trim()}`.trim());
+  const list = kids.length ? ` ${strip ? "Tabs" : "Buttons"}: ${kids.slice(0, 12).join(", ")}${kids.length > 12 ? ", ..." : ""}.` : "";
+  return strip
+    ? `${ident.trim()} is a tab strip: select one of its tabs by its id.${list}`
+    : `${ident.trim()} is a toolbar: press one of its buttons by its id.${list}`;
+}
+
 /** The full view, read again unless one was read a moment ago. */
 export async function freshView(session: WebGuiSession): Promise<string> {
   const v = session.view;
@@ -222,10 +358,11 @@ export async function freshView(session: WebGuiSession): Promise<string> {
 /**
  * The full view: a header line, a WINDOW line per window, then one line per
  * control. A read fails while Web GUI replaces the page under it: then it
- * waits for the new screen and reads once more.
+ * waits for the new screen and reads once more. `gridRows` raises the
+ * rows a grid gives past the views' cap (a read of rows a grid drew whole).
  */
-export async function look(session: WebGuiSession): Promise<string> {
-  return (await lookRead(session)).text;
+export async function look(session: WebGuiSession, gridRows?: number): Promise<string> {
+  return (await lookRead(session, false, gridRows)).text;
 }
 
 /**
@@ -233,19 +370,19 @@ export async function look(session: WebGuiSession): Promise<string> {
  * facts, and Web GUI's lock. With `ended`, a page whose session has ended
  * is not read: `ended` then says what it says, and `text` is "".
  */
-export async function lookRead(session: WebGuiSession, ended = false): Promise<ScreenRead> {
+export async function lookRead(session: WebGuiSession, ended = false, gridRows?: number): Promise<ScreenRead> {
   let r: ScreenRead;
   try {
-    r = await read(session, ended);
+    r = await read(session, ended, gridRows);
   } catch (e) {
     if (!/context was destroyed|navigat|detached|Target closed/i.test((e as Error).message) || session.page.isClosed()) throw e;
     await session.waitIdle().catch(() => {});
-    r = await read(session, ended);
+    r = await read(session, ended, gridRows);
   }
   // A grid that was just scrolled far fetches its rows after the scroll: for a moment it has rows and draws none.
   for (let i = 0; i < 20 && r.text.includes(NONE_DRAWN); i++) {
     await session.page.waitForTimeout(250);
-    r = await read(session, ended);
+    r = await read(session, ended, gridRows);
   }
   if (!r.ended) {
     session.view = { at: Date.now(), text: r.text };
@@ -327,6 +464,8 @@ interface Snapshot {
   popups: ClientPopup[];
   viewers: { sid: string; dom: string }[];
   locked?: boolean;
+  /** The page's message that the connection to the server dropped (extractConnectionLost); "" when none. */
+  connection?: string;
 }
 
 /**
@@ -336,15 +475,16 @@ interface Snapshot {
  * dialogs, the HTML viewers, and the lock. A part that may fail on its own
  * fails as before: the controls fail the read, the rest reads as nothing.
  */
-const snapshotScript = (ended: boolean): string => `(() => {
+const snapshotScript = (ended: boolean, gridRows = MAX_GRID_ROWS): string => `(() => {
   const out = { ended: "", popups: [], viewers: [] };
   ${ended ? `try { out.ended = (${extractEnded})(); } catch {}
   if (out.ended) return out;` : ""}
   try { out.facts = (${extractFacts})(); } catch {}
   if (out.facts && out.facts.logon) return out;
   try { (${normalizeLsdata})(); } catch {}
-  out.look = (${extractLook})(${JSON.stringify({ grid: MAX_GRID_ROWS, tree: MAX_TREE_NODES })});
+  out.look = (${extractLook})(${JSON.stringify({ grid: gridRows, tree: MAX_TREE_NODES })});
   try { out.popups = (${extractClientPopups})(); } catch {}
+  try { out.connection = (${extractConnectionLost})(); } catch {}
   try { out.viewers = (${extractViewerIds})(); } catch {}
   try {
     const ls = window.oLS;
@@ -383,9 +523,10 @@ async function systemFromCookie(f: Frame): Promise<string> {
   return id.system ? `${id.system} (${id.client})` : "";
 }
 
-async function read(session: WebGuiSession, ended: boolean): Promise<ScreenRead> {
+async function read(session: WebGuiSession, ended: boolean, gridRows?: number): Promise<ScreenRead> {
   const f = session.frame;
-  const s = await f.evaluate<Snapshot>(ended ? SNAPSHOT_UNLESS_ENDED : SNAPSHOT);
+  const script = gridRows !== undefined && gridRows > MAX_GRID_ROWS ? snapshotScript(ended, gridRows) : ended ? SNAPSHOT_UNLESS_ENDED : SNAPSHOT;
+  const s = await f.evaluate<Snapshot>(script);
   if (s.ended) return { text: "", ended: s.ended, facts: undefined, locked: undefined };
   const facts = s.facts;
   if (facts?.logon) {
@@ -397,6 +538,9 @@ async function read(session: WebGuiSession, ended: boolean): Promise<ScreenRead>
   // S/4HANA's Web GUI has no system information area: the session's facts (its status bar, else its cookie) name the system.
   const system = r.system || (facts?.system ? `${facts.system}${facts.client ? ` (${facts.client})` : ""}` : await systemFromCookie(f));
   const out = [`TRANSACTION ${r.transaction}  PROGRAM ${r.program}  SCREEN ${r.screen}${system ? `  SYSTEM ${system}` : ""}`];
+  // A dropped connection first (bench 2026-12-07: drawn over the screen, it was seen only in a screenshot).
+  const connection = s.connection || (await outerConnectionLost(session));
+  if (connection) out.push(connectionLine(connection));
   // Web GUI's own dialogs first: while one is open, nothing below reacts.
   out.push(...clientPopupLines(s.popups));
   // The viewers' frames are found only for a screen that has one.

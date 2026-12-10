@@ -32,8 +32,8 @@ import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { ownKeyDecides, SELECTION_SCREEN_ID, safeTexts } from "../core/safe-text.js";
-import { actWord, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, discardsInput, displayScreen, endsLogon, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, visible } from "../core/words.js";
+import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
@@ -94,6 +94,9 @@ class NotInput extends ActionError {
     this.caret = caret ?? (m ? [Number(m[1]), Number(m[2])] : undefined);
   }
 }
+
+/** The input host's POPUP: SAP GUI has a window over the session's that the traffic did not describe. */
+class PopupOpen extends ActionError {}
 
 /** An action that would land on another screen than the one the guard judged it on. */
 const SCREEN_CHANGED =
@@ -278,6 +281,13 @@ function selectionScreen(w: DiagWindow): boolean {
   return w.guiStatusProgram.toUpperCase() === "RSSYSTDB" || w.elements.some((e) => SELECTION_SCREEN_ID.test(e.name ?? ""));
 }
 
+/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a value help's hit list or the choice of a selection option. */
+function enterNamesHold(w: DiagWindow, language: string | undefined): boolean {
+  if (!w.modal) return false;
+  const hitList = (!!w.list || w.controls.some((c) => c.kind === "grid" && !c.area)) && !w.elements.some((e) => e.kind === "button");
+  return viewDialog(language, w.title) || optionDialog(language, w.title) || hitList;
+}
+
 function keyOf(w: DiagWindow, n: number): DiagKey | undefined {
   return [...w.toolbar, ...w.keys].find((k) => k.vkey === n);
 }
@@ -301,7 +311,8 @@ function displayOnly(s: DiagScreen): boolean {
   const main = s.windows[0];
   if (!main || !displayScreen(s.session.language, main.title, s.session.tcode)) return false;
   const keys = [...main.toolbar, ...main.keys];
-  // The keys must have been read: without them, a missing Save proves nothing.
+  // The keys must have been read whole and nothing lost since (F8's rule in assessKey): else a missing Save proves nothing.
+  if (!main.keysRead || s.damaged || s.unread?.some((u) => u.startsWith("menu entries"))) return false;
   return keys.length > 0 && !keys.some((k) => SAVE_VKEYS.has(k.vkey) && k.enabled);
 }
 
@@ -318,7 +329,27 @@ function actedOn(s: DiagScreen, action: Action, found: Target | undefined): Targ
   return { kind: "element", element: e, window: n.window, row: e.row, col: e.col, what: `dropdown ${e.name || `@${e.row},${e.col}`}` };
 }
 
+/**
+ * The ABAP Debugger (the new one, RSTPDAMAIN, or the classic one, SAPMSSY3, in the debugged session's window): read,
+ * never driven, with writes on or off, as in Web GUI. Enter, F8, a value typed into a variable or the Script tab change
+ * what the stopped step saves, and this method has no allow list for them (sapgui/debugger.ts is scripting's).
+ */
+export const DIAG_IN_DEBUGGER =
+  "This is the ABAP Debugger: on the DIAG method the agent only reads it (sap_look); the user steps it in SAP GUI. Tell them what you see; they continue (F8) or exit it.";
+
+function inDebugger(s: DiagScreen): boolean {
+  return isDebuggerScreen(s.windows[0]?.program, s.windows[0]?.title) || s.windows.some((w) => isDebuggerScreen(w.program));
+}
+
 export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: DiagContext = {}): Assessment {
+  if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
+  const a = judgeDiag(s, action, found, ctx);
+  // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
+  const w = active(s);
+  return a.risk === "commit" && (w.modal || w.index > 0) ? { ...a, popup: clean(w.title) } : a;
+}
+
+function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx: DiagContext): Assessment {
   const w = active(s);
   const target = actedOn(s, action, found);
   const lang = s.session.language;
@@ -367,9 +398,19 @@ export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: D
     const q = n === 0 || (k && !/^(no|cancel|back|exit)$/.test(means ?? "")) ? commitQuestion(s) : undefined;
     if (q && n !== 12 && n !== 3 && n !== 15) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
+    // The transaction's display/change switch on the application toolbar ("Switch Between Display and Change (F6)" in
+    // BP): it saves nothing, and with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
+    const toggle = w.modal ? undefined : w.toolbar.find((x) => x.vkey === n);
+    if (toggle && switchesMode(toggle.text, toggle.tooltip)) return { risk: "navigate", reason: `${named} switches between display and change mode` };
     // A key's words decide before the key: "Close Period" on F8 is no Execute (core/safe-text.ts).
     const outweighs = k ? safeTexts(lang, k.text, k.tooltip) : undefined;
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
+    // Enter whose words act ("Print (Enter)") is held back, as on SAP GUI; Enter's own names ("Copy", "Adopt") only in a
+    // list's view dialog or a hit list (enterNamesHold): in SE38's "Copy Program" popup Enter copies the program.
+    // "Adopt" is no act word, but as Enter's name it is Copy's twin: held back where Copy is.
+    const names = n === 0 && k && onlyEnterNames(k.text, k.tooltip);
+    const act = n === 0 && k ? (keyActs(k.text, k.tooltip) ?? (names ? clean(k.text || k.tooltip).toLowerCase() : undefined)) : undefined;
+    if (act && !(names && enterNamesHold(w, lang))) return commit(`${named}: "${act}" names a function that acts beyond the screen, so it is treated as a write`);
     if (k && safeWord(lang, k.text, k.tooltip)) return { risk: "navigate", reason: named };
     // DIAG reads every key the screen's status has active: one not among them runs nothing (SAP says the function
     // cannot be chosen). Only when the function keys were read whole and nothing was lost since: a list cut short by
@@ -378,6 +419,11 @@ export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: D
     // F8 and F2 are the program's own keys: they decide only where the words say no more than their own names, and F8
     // with no words only on a selection screen (core/safe-text.ts ownKeyDecides); "Process (F8)" is judged by its words.
     if (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(w), k?.text, k?.tooltip)) return { risk: "navigate", reason: named };
+    // ALV's own totals on a screen of ALV's own program, and a document key of a list that only displays (core/words.ts).
+    // Only a key of the application toolbar (w.toolbar), as on the other surfaces (tbar[1]): not a function key alone.
+    const bar = w.modal ? undefined : w.toolbar.find((x) => x.vkey === n);
+    if (bar && [bar.text, bar.tooltip].some((t) => alvTotals(w.program, t))) return { risk: "navigate", reason: `${named} totals a column of ALV's list` };
+    if (bar && [bar.text, bar.tooltip].some((t) => documentKey(s.session.tcode, t)) && !actWord(bar.text, bar.tooltip)) return { risk: "navigate", reason: `${named} displays the document of the chosen line` };
     if (k && shows && !actWord(k.text, k.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     if (!clean(k?.text) && !clean(k?.tooltip)) return commit(`${named} has no words on this screen, so what it does is unknown`);
     return commit(`${named} is not known to be safe, so it is treated as a write`);
@@ -474,7 +520,8 @@ export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: D
           return commit(`${how} (a function code that saves, posts or deletes)`);
         default:
           if (!k.code.startsWith("/") && /^[A-Z0-9_]+$/.test(k.code) && MENU_PROGRAMS.has(w.program.toUpperCase())) return { risk: "navigate", reason: how };
-          return commit(`${how} (a command or function code that the server cannot classify)`);
+          if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
+      return commit(`${how} (a command or function code that the server cannot classify)`);
       }
     }
     case "key": {
@@ -1341,6 +1388,7 @@ export class DiagDriver implements Driver {
 
   async assess(given: Action): Promise<Assessment> {
     const s = this.judging(this.screen());
+    if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
     this.judged = { action: JSON.stringify(given), step: this.conn.steps.get(this.mode) ?? 0 };
     const action = tableCell(s, given);
     const target = resolveTarget(s, action);
@@ -1465,7 +1513,7 @@ export class DiagDriver implements Driver {
   /** Sends one input to the host. */
   private async send(session: number | undefined, main: boolean, step: Step): Promise<{ caret?: boolean } | undefined> {
     return await this.host.request<{ caret?: boolean } | undefined>("act", { session, main, action: step }, READ_TIMEOUT_MS).catch((e) => {
-      throw e instanceof HostError ? (e.code === "NOT_INPUT" ? new NotInput(e.message) : new ActionError(e.message)) : e;
+      throw e instanceof HostError ? (e.code === "NOT_INPUT" ? new NotInput(e.message) : e.code === "POPUP" ? new PopupOpen(e.message) : new ActionError(e.message)) : e;
     });
   }
 
@@ -1498,7 +1546,7 @@ export class DiagDriver implements Driver {
       if (i === plan.steps.length - 1) last = traffic.mark();
       const r = await this.send(session, main, step).catch(async (e: unknown) => {
         // SAP GUI shows a popup the traffic did not describe (a message SAP GUI draws itself, such as a termination): say what to do.
-        if (main && e instanceof ActionError && /a popup is open/.test(e.message))
+        if (main && e instanceof PopupOpen)
           throw new ActionError(`${e.message}. SAP GUI shows a popup this reader did not get from the traffic (a message SAP GUI draws itself): see it with sap_screenshot, and close it with Enter ({"do":"key","key":0}) or Cancel (key 12).`);
         // The text cursor came to another row of the same table: aimed again once by that many rows (nothing was typed yet).
         const first = e instanceof NotInput ? e : undefined;
@@ -1702,6 +1750,7 @@ export class DiagDriver implements Driver {
     let s = this.screen();
     const action = tableCell(s, given);
     if (isLogonScreen(s.windows[0]?.program, s.windows[0]?.dynpro)) throw new ActionError(LOGON_REFUSAL);
+    if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
     await this.idle();
     // SAP ended a step (or SAP GUI was used) after the action was chosen: it would land on a screen it was not judged on.
     if (judged !== undefined) {
@@ -1793,7 +1842,7 @@ export class DiagDriver implements Driver {
     // A table cell by the table's own row number: a row that is not on show is scrolled to first.
     const cell = /^(.+)\[(\d+)\]$/.exec(String(action.id ?? ""));
     if (cell && !resolveTarget(s, action)) {
-      const table = active(s).tables.find((t) => t.columns.some((c) => c.name === cell[1]));
+      const table = active(s).tables.find((t) => t.columns.some((c) => c.name.toUpperCase() === cell[1]?.toUpperCase()));
       if (table && !table.rows.some((r) => r.index === Number(cell[2])) && (table.totalRows === undefined || Number(cell[2]) < table.totalRows)) {
         const said = await this.scrollTo(table.name, Number(cell[2]), o);
         s = this.screen();
@@ -1832,7 +1881,11 @@ export class DiagDriver implements Driver {
           const pressed = clean(p.pressed[0] || p.pressed[1]);
           // One that also writes ("Save and log off") is refused whatever the word was rated (ending throws).
           if (logsOff) ending(`the button "${clean(p.pressed.find((t) => endsLogon(t)))}" found for "${String(action.button ?? "")}"`, besidesLogoff(...p.pressed));
-          if ((commitWord(...p.pressed) && rated.risk !== "commit") || (logsOff && !rated.closes))
+          // Its words as a button's words are read: a commit word, a safe word outweighed ("Refresh and Close Period"), or
+          // a word that acts ("Details and Print") not outweighed by a safe one ("Print Preview").
+          const own = safeTexts(s.session.language, ...p.pressed);
+          const writes = !!commitWord(...p.pressed) || typeof own === "string" || (own !== true && !!actWord(...p.pressed));
+          if ((writes && rated.risk !== "commit") || (logsOff && !rated.closes))
             throw new ActionError(`The button found for "${String(action.button ?? "")}" is "${pressed}", which ${logsOff ? "ends the logon" : "may write to SAP"}: nothing was pressed. Name it by its own text so that it is judged as what it is.`);
         }
         plan = p;
@@ -1969,7 +2022,7 @@ export class DiagDriver implements Driver {
   /** A dropdown's entry chosen without a function code stays in SAP GUI until the next Enter: kept like a typed value, by its key. */
   private keepChosen(s: DiagScreen, action: Action, plan: Plan): void {
     if (plan.answer === "yes" || !plan.steps.length) return;
-    const key = plan.note.startsWith("chose the blank entry") ? "" : (/^chose ([^ "]+) "/.exec(plan.note)?.[1] ?? /^chose "([^"]*)"/.exec(plan.note)?.[1]);
+    const key = plan.chosen;
     let t: Target | undefined;
     try {
       t = resolveTarget(s, { do: "focus", id: String(action.id ?? "") });
@@ -2116,9 +2169,11 @@ const stderrLog = (m: string): void => {
 const SYNC_MS = 20_000;
 
 /** Resolves with p, or after ms. */
-function within(p: Promise<unknown>, ms: number): Promise<void> {
+export function within(p: Promise<unknown>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([p, new Promise((r) => (timer = setTimeout(r, ms)))]).then(() => clearTimeout(timer));
+  return Promise.race([p, new Promise((r) => (timer = setTimeout(r, ms)))])
+    .then(() => undefined)
+    .finally(() => clearTimeout(timer));
 }
 
 const MB = (n: number) => `${Math.round(n / (1 << 20))} MB`;

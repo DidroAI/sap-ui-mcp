@@ -72,7 +72,8 @@ export function callOf(a: Action, on = "sap"): string {
       if (typeof a.app !== "string") return generic();
       const r = rest(a, ["app"]);
       if (!Object.keys(r).length) return `${on}.open(${q(a.app)})`;
-      return Object.keys(r).length === 1 && typeof r.config === "string" ? `${on}.open(${q(a.app)}, ${q({ config: r.config })})` : generic();
+      const known = Object.keys(r).every((k) => (k === "config" && typeof r.config === "string") || (k === "key" && (typeof r.key === "string" || (!!r.key && typeof r.key === "object"))));
+      return known ? `${on}.open(${q(a.app)}, ${q(r)})` : generic();
     }
     case "scroll":
       if (!id || a.to === undefined) return generic();

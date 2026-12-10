@@ -69,8 +69,13 @@ round the guard.
 ## Fiori
 
 Fiori controls are named by their SAPUI5 ids. The compact view shortens an
-id to its shortest tail, cut at `--` or `::`, that no other control's id
-ends with; `full: true` prints the whole id. A launchpad app is opened by
+id to its shortest tail, cut at `-`, `:` or `.`, that names that control:
+no other control's id ends with it, or no other one on screen
+(`fin.ar.lineitems.display.SmartFilterBar-btnGo` is `btnGo`). A control
+keeps its handle while the app is the same and the handle still names it.
+`full: true` prints the whole id; actions take either, and act on the
+whole id of the control the guard judged. A handle that names several
+controls is refused with the list of them. A launchpad app is opened by
 its intent (`#SalesOrder-manage`), not by an id; see [Chrome and Edge: Web GUI and Fiori](../guides/chrome.md#opening-a-fiori-app).
 
 ## Web Dynpro

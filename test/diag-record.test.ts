@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -15,12 +14,15 @@ import { locate, parseScreen } from "../src/record/screen.js";
 import { createServer } from "../src/server.js";
 import { FakeDiagSap } from "./diag-record-fakes.js";
 import { FakeSap } from "./record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 async function setup(sap: Surface = new FakeDiagSap(), env: Record<string, string> = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "sapdiagrec-"));
+  const dir = await tmp("sapdiagrec-");
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   const policy = policyFromEnv(env);
-  const { server } = createServer({ policy, surfaces: [sap], record });
+  const { server } = createServer({ recordTools: true, policy, surfaces: [sap], record });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

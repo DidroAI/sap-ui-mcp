@@ -12,7 +12,7 @@ import { faqJsonLd, softwareJsonLd, writeLlmsTxt } from "./seo.mts";
 const SITE = process.env.DOCS_SITE_URL?.replace(/\/+$/, "");
 const BASE = process.env.DOCS_BASE ? `/${process.env.DOCS_BASE.replace(/^\/+|\/+$/g, "")}/` : "/";
 const NAME = "SAP UI MCP";
-const DESCRIPTION = "Let an AI agent see and interact with the SAP screens you have open: SAP GUI for Windows, Web GUI and Fiori. Runs on your machine, under your SAP authorisations.";
+const DESCRIPTION = "Let an AI agent see and interact with the SAP screens you have open: SAP GUI for Windows, Web GUI, Fiori and Web Dynpro. Runs on your machine, under your SAP authorisations.";
 const VERSION: string = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
 
 /** The page's address under SITE, as VitePress serves it with cleanUrls. */

@@ -6,7 +6,7 @@
  * Name: REG-<method>-<n>, what was wrong, and where it was fixed.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -21,6 +21,7 @@ import { parseScreen } from "../../src/record/screen.js";
 import { parseGrid } from "../../src/sdk/locators.js";
 import { webguiSurface } from "../../src/webgui/index.js";
 import { cookieIdentity } from "../../src/webgui/screen.js";
+import { devToolsActivePort } from "../devtools-port.js";
 import { areaLevel, areaName, elem, elementList, END, message, RESET, screenHead, tableControl } from "../diag/build.js";
 import { openDiag } from "./methods/diag.js";
 import { SapGuiWorld } from "./methods/sapgui.js";
@@ -152,6 +153,9 @@ describe("SDK", () => {
     expect({ titles: loaded.titles, total: loaded.total, rows: loaded.rows.map((r) => r.cells) }).toEqual({ titles: ["Item", "Amount (EUR)"], total: undefined, rows: [["10", "5,00"], ["20", ""]] });
     const stale = parseGrid("Table #table columns: Item | Status (12 rows, 12 loaded) (STALE: the filters changed after these rows were read; press Go to read them again)", "table");
     expect({ titles: stale.titles, total: stale.total }).toEqual({ titles: ["Item", "Status"], total: 12 });
+    // A grid table with a total row (bench 2026-12-07): its count, then what it draws; the total row is no row.
+    const grid = parseGrid(["AnalyticalTable #items columns: Entry | Amount (30 rows and a total row, 12 drawn; rows 0-0 here)", "  row 0 #items-rows-row0: 94 | 1.00 USD", "  total #items-rows-row12:  | 9.00 USD"].join("\n"), "items");
+    expect({ titles: grid.titles, total: grid.total, rows: grid.rows.map((r) => r.cells) }).toEqual({ titles: ["Entry", "Amount"], total: 30, rows: [["94", "1.00 USD"]] });
   });
 
   test("REG-sdk-1: the SAP GUI and Web GUI formats read as before", () => {
@@ -239,7 +243,7 @@ describe.skipIf(!CHROME)("Web GUI", () => {
         const tab = context.pages()[0] ?? (await context.newPage());
         await tab.goto(new URL("/sap/bc/gui/sap/its/webgui?sap-client=100", site.url).href);
         expect((await context.cookies()).map((c) => c.name)).toContain("SAP_SESSIONID_S4H_300");
-        const [port] = (await readFile(join(dir, "DevToolsActivePort"), "utf8")).split("\n");
+        const { port } = await devToolsActivePort(dir);
         const found = await webguiSurface({ SAP_CHROME_CDP: `http://127.0.0.1:${port}` }).discover();
         const info = found.find((s) => s.url?.includes("/sap/bc/gui/sap/its/webgui"));
         expect(info).toBeDefined();

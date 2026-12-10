@@ -7,14 +7,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import type { Transport } from "../../src/sapgui/facts.js";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rmSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CAPTURE_WARNING, Capture, diagPort, sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
 import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
 import { Traffic } from "../../src/sapgui-diag/traffic.js";
 import { END, idItem, message, rfcCall, rfcItem, screenHead, windowStart } from "../diag/build.js";
+import { tempDirs } from "../tmp.js";
+
+const tmp = tempDirs();
 
 const open: (Server | Socket | { close(): void })[] = [];
 afterEach(() => {
@@ -318,7 +320,7 @@ describe("an action runs on the screen it was judged on", () => {
 
 describe("the capture is opt-in and never stops reading or the logon", () => {
   test("a capture folder that cannot be made: the logon goes on, the screens are read, doctor says why", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "diagcap-"));
+    const dir = await tmp("diagcap-");
     const blocker = join(dir, "file");
     await writeFile(blocker, "x");
     const logged: string[] = [];
@@ -329,7 +331,7 @@ describe("the capture is opt-in and never stops reading or the logon", () => {
     expect(logged.some((m) => m.includes("capture"))).toBe(true);
   });
   test("a write that fails stops the capture, not the decoding", () => {
-    const dir = mkdtempSync(join(tmpdir(), "diagcap-"));
+    const dir = tmp.sync("diagcap-");
     const c = new Capture(dir, "x.bin");
     expect(c.on).toBe(true);
     rmSync(dir, { recursive: true, force: true });
@@ -338,14 +340,14 @@ describe("the capture is opt-in and never stops reading or the logon", () => {
     expect(c.failed).toContain("failed and was stopped");
   });
   test("a capture that is on is said, with what the file holds", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "diagcap-"));
+    const dir = await tmp("diagcap-");
     const logged: string[] = [];
     await lab("Synthetic Order: Overview", { SAP_DIAG_CAPTURE: dir }, (m) => logged.push(m));
     expect(logged).toContain(CAPTURE_WARNING);
     expect(CAPTURE_WARNING).toContain("logon");
   });
   test("a capture file that cannot be made private: a warning, and the capture goes on", () => {
-    const dir = mkdtempSync(join(tmpdir(), "diagcap-"));
+    const dir = tmp.sync("diagcap-");
     const c = new Capture(dir, "x.bin", () => {
       throw new Error("icacls failed");
     });
@@ -354,7 +356,7 @@ describe("the capture is opt-in and never stops reading or the logon", () => {
     expect(c.failed).toBeUndefined();
   });
   test("the file is restricted once, when it is made", () => {
-    const dir = mkdtempSync(join(tmpdir(), "diagcap-"));
+    const dir = tmp.sync("diagcap-");
     const seen: string[] = [];
     const c = new Capture(dir, "x.bin", (f) => seen.push(f));
     c.write(0, Buffer.from("a"));
@@ -362,7 +364,7 @@ describe("the capture is opt-in and never stops reading or the logon", () => {
     expect(c.warning).toBeUndefined();
   });
   test.skipIf(process.platform === "win32")("the capture file is readable by its owner only", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "diagcap-"));
+    const dir = await tmp("diagcap-");
     const c = new Capture(dir, "x.bin");
     c.write(1, Buffer.from("logon"));
     expect(statSync(join(dir, "x.bin")).mode & 0o777).toBe(0o600);

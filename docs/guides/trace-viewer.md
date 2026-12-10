@@ -16,8 +16,8 @@ trust it with more.
   for each test to `sap-results/<test>/`.
 - **Scripts:** `connect({ trace: { dir, name, screenshots: true } })`; `sap.close()`
   returns the trace's path.
-- **Agents:** `sap_record` with `SAP_RECORD_DIR` ([Recording and
-  replay](record-replay.md)).
+- **Agents:** `sap_record` (with `SAP_RECORD_TOOLS=on`) and
+  `SAP_RECORD_DIR` ([Recording and replay](record-replay.md)).
 
 A trace is a `.saptest.json` file (format `sap-gui-test/1`), the same as a
 recording: every step has `ms` (how long it took) and `at` (when it

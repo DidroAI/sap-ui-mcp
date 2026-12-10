@@ -206,8 +206,6 @@ export function exportSapTs(test: SapTest, options: SapTsOptions = {}): string {
   const lines: string[] = [];
   if (kept.length) lines.push("const vars = {", ...kept.flatMap(([k, v]) => [...(v.description ? comment(v.description).map((l) => `  ${l}`) : []), `  ${k}: ${varValue(k, v)},`]), "};", ...secretChecks(kept));
   // A replay opens the start transaction fresh when the recording does not begin with an okcode: so does the test.
-  const first = test.steps[0]?.action;
-  const t = test.start.transaction;
   const start = startLine(test);
   if (start) lines.push(start);
   for (const s of test.steps) {

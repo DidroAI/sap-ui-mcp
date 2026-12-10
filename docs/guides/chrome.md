@@ -262,10 +262,16 @@ tab and log on; its address contains `/sap/bc/gui/sap/its/webgui`.
 - **Menus.** `sap_look` with `id: "mbar"` lists every menu entry with its
   id.
 - **When SAP does not answer.** An action waits up to 180 seconds (or its
-  `timeout`, up to 600), then says that SAP is still working. If the
+  `timeout`, up to 600), then says that SAP is still working. Web GUI
+  locks its page while SAP works on a step; a request of the page still
+  open after 10 seconds without traffic, with the page unlocked, is not
+  waited for: the action answers with the screen and says so. If the
   connection to SAP drops, the action says that the request failed; the
-  page then needs a reload. A session that timed out shows as a `WINDOW
-  browser` with a note.
+  page then needs a reload. When Web GUI draws its "Server connection not
+  available" message over the screen, the view says so under its header
+  (`NOTE Web GUI shows ...`), and every action is refused at once with
+  nothing sent: reload the tab (input not saved is lost). A session that
+  timed out shows as a `WINDOW browser` with a note.
 
 ## Fiori
 
@@ -279,10 +285,20 @@ need them (`"#SalesOrder-display?SalesOrder=4711"`). The server sets the
 launchpad's hash, as a bookmark of the app does, so the tab stays on the
 launchpad it is on and on its logon; a URL is refused.
 
+With `"key"` it opens one object of the app, in display mode:
+`{"do": "open", "app": "#Customer-manage", "key": "USCU_S04"}`. The route,
+the keys and their types come from the app itself, so it works in any app
+built with Fiori elements, with no setup. When it cannot (another kind of
+app, no such object, an object with a draft), the app's list is filtered
+by the key. `"app"` may also be the app's title or a business object
+(`"Customer"`), looked up in the user's launchpad catalogs.
+
 Opening an app is navigation for the guard, and `SAP_ALLOW_TCODES` and
 `SAP_BLOCK_TCODES` are checked against the intent before it is opened. An
 intent that carries a function code for a transaction (`DYNP_OKCODE`)
-counts as a write. When the user may not open the app, the launchpad says
+counts as a write, and so does an address that opens edit mode
+(`preferredMode=edit`), written or added by the launchpad when it resolves
+the intent. When the user may not open the app, the launchpad says
 so in a popup, and the answer holds it.
 
 ### Working in an app

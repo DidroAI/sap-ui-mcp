@@ -238,7 +238,8 @@ const lines = (view: string) => view.split("\n");
 /** The agent's line of a field: `Input #id "Label": "value"`, or with nothing after the colon when blank. */
 const fieldLine = (f: Field) => (f.value ? `Input #${f.key} "${f.label}": "${f.value}" (read-only)` : `Input #${f.key} "${f.label}": (read-only)`);
 /** A table's rows in the agent's view: under the table, one line each. */
-const rowLines = (name: string, t: Items) => t.rows.map((r, i) => `  ColumnListItem #${name}-row-${i} row: ${r.join(" | ")}`);
+// A row's handle is the shortest tail of its id that names it alone (ui5.ts idsOf): "row-0", one table on the page.
+const rowLines = (_name: string, t: Items) => t.rows.map((r, i) => `  ColumnListItem #row-${i} row: ${r.join(" | ")}`);
 
 async function readsInView(c: Ctx, s: Scenario, keys: (f: Field) => boolean) {
   const { sap, ids } = await c.sap(s, "display");
@@ -258,7 +259,7 @@ async function rowsInView(c: Ctx, s: Scenario, at: "display" | "filtered") {
   const name = at === "display" ? "items" : "filtered";
   const view = lines(await sap.look());
   expect(view).toContain(`Table #${name} columns: ${t.columns.join(" | ")} (${t.rows.length} rows)`);
-  const shown = view.filter((l) => l.startsWith(`  ColumnListItem #${name}-row-`)).map((l) => l.trimEnd());
+  const shown = view.filter((l) => l.startsWith("  ColumnListItem #row-")).map((l) => l.trimEnd());
   expect(shown).toEqual(rowLines(name, t).map((l) => l.trimEnd()));
   const grid = sap.grid(at === "display" ? ids.table : ids.filtered);
   expect((await grid.state()).rows).toEqual([]);
@@ -313,7 +314,7 @@ export const fiori: MethodFixture = {
         const { sap, view } = await readsInView(c, ORDER_DE, () => true);
         expect(view).toContain(`TOAST "${ORDER_DE.display.status.text}"`);
         expect((await sap.status().state()).text).toBe(ORDER_DE.display.status.text);
-        expect(view.filter((l) => l.startsWith("  ColumnListItem #items-row-")).map((l) => l.trimEnd())).toEqual(rowLines("items", ORDER_DE.display.items).map((l) => l.trimEnd()));
+        expect(view.filter((l) => l.startsWith("  ColumnListItem #row-")).map((l) => l.trimEnd())).toEqual(rowLines("items", ORDER_DE.display.items).map((l) => l.trimEnd()));
       },
     },
     "fill a field and press Enter": {

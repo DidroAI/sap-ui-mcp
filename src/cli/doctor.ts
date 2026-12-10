@@ -45,6 +45,16 @@ export interface DoctorOptions {
  */
 const READY = "Ready. Ask your agent to look at your SAP screen. (Agent does not list the sap-ui-automation tools? Run npx -y sap-ui-automation setup, then restart the agent.)";
 
+/** doctorReport, then stops what the checks started (the surfaces' hosts, the Chrome connection), even when it throws. */
+export async function doctorAndClose(surfaces: Surface[], version: string, disconnect: () => Promise<void>, platform: NodeJS.Platform = process.platform, options: DoctorOptions = {}): Promise<DoctorReport> {
+  try {
+    return await doctorReport(surfaces, version, platform, options);
+  } finally {
+    for (const s of surfaces) await s.close?.().catch(() => {});
+    await disconnect().catch(() => {});
+  }
+}
+
 export async function doctorReport(surfaces: Surface[], version: string, platform: NodeJS.Platform = process.platform, options: DoctorOptions = {}): Promise<DoctorReport> {
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();

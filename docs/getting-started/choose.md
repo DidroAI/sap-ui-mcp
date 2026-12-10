@@ -1,5 +1,5 @@
 ---
-title: "Choose your setup for SAP GUI, Web GUI or Fiori"
+title: "Choose your setup for SAP GUI, Web GUI, Fiori or Web Dynpro"
 description: "Four questions to pick what to install: which SAP screens, which Chrome, whether SAP GUI scripting is allowed, and which agent you use."
 ---
 
@@ -15,16 +15,16 @@ and says what to change.
 
 | You work in | Your computer | Go to |
 | --- | --- | --- |
-| SAP GUI for HTML (Web GUI) or SAP Fiori, in a browser | Windows, macOS or Linux | [Which Chrome?](#which-chrome) |
+| SAP GUI for HTML (Web GUI), SAP Fiori or Web Dynpro apps, in a browser | Windows, macOS or Linux | [Which Chrome?](#which-chrome) |
 | SAP GUI for Windows | Windows | [Is SAP GUI scripting allowed?](#is-sap-gui-scripting-allowed) |
 | SAP GUI for Java | macOS or Linux | not supported: use Web GUI or Fiori if your system offers them |
 
-Several at once is fine: on Windows the server looks for SAP GUI, Web GUI
-and Fiori sessions together.
+Several at once is fine: on Windows the server looks for SAP GUI, Web GUI,
+Web Dynpro and Fiori sessions together.
 
 ## Which Chrome?
 
-Web GUI and Fiori run in Google Chrome or Microsoft Edge (Edge works in
+Web GUI, Fiori and Web Dynpro run in Google Chrome or Microsoft Edge (Edge works in
 every mode, less tested; Chromium and Brave too). Pick a browser mode
 (`SAP_BROWSER`):
 
@@ -84,4 +84,5 @@ with the output of `doctor`.
 | SAP GUI for Windows | yes | no | no | SAP GUI scripting and the network reader (experimental), both by default |
 | Web GUI | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker |
 | Fiori | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker |
+| Web Dynpro | yes | yes | yes | Chrome (`launch`, `attach`, `extension`) or Docker ([guide](../guides/web-dynpro.md)) |
 | SAP GUI for Java | no | no | no | not supported |

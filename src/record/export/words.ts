@@ -46,6 +46,27 @@ export function controlName(s: Step): string {
   return label ? `"${label}"${named ? ` (${tech})` : ""}` : tech || s.target?.handle || id;
 }
 
+const SCROLL_WORDS: Readonly<Record<string, string>> = {
+  next: "Scroll down",
+  down: "Scroll down",
+  prev: "Scroll up",
+  up: "Scroll up",
+  first: "Scroll to the top",
+  top: "Scroll to the top",
+  last: "Scroll to the bottom",
+  bottom: "Scroll to the bottom",
+  right: "Scroll right",
+  left: "Scroll left",
+  rightmost: "Scroll to the far right",
+  leftmost: "Scroll to the far left",
+};
+
+/** A scroll's `to`: a row counted from 0, or a direction (`next` when absent). */
+function scrolling(to: unknown): string {
+  if (typeof to === "number" || (typeof to === "string" && /^\d+$/.test(to.trim()))) return `Scroll to row ${Number(to) + 1}`;
+  return SCROLL_WORDS[String(to ?? "next").trim().toLowerCase()] ?? `Scroll ${String(to)}`;
+}
+
 /** What the tester does at this step, as one sentence without a full stop. */
 export function doing(s: Step): string {
   const a = s.action;
@@ -86,7 +107,7 @@ export function doing(s: Step): string {
     case "toolbar":
       return `Press the toolbar button ${String(a.button ?? "")} of ${what}`;
     case "scroll":
-      return `Scroll ${String(a.how ?? "down")}`;
+      return scrolling(a.to);
     default:
       return `${a.do} ${what}`;
   }

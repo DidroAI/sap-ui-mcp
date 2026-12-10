@@ -97,6 +97,33 @@ export interface Assessment {
    * guard judged, and the answer says what was read.
    */
   resolved?: string;
+  /**
+   * `resolved` is the whole id of the handle the agent wrote (a Fiori id's tail), not an id written nearly right:
+   * the answer and the code line keep what the agent wrote.
+   */
+  named?: boolean;
+  /**
+   * The intent an open action named by an app's title or business object stands for, read from the user's
+   * launchpad ("Manage Customer Master" -> "#Customer-manage"). The server opens it, and the transaction lists
+   * judge it, as if the agent had written it (core/guard.ts `asJudged`, `decide`).
+   */
+  app?: string;
+  /**
+   * The title of the popup (modal window) the action is judged on, when one is open. SAP takes no command
+   * (not /n either) and no Back while it is, so a refusal there says to close it first (core/guard.ts `decide`).
+   */
+  popup?: string;
+  /**
+   * For a function refused only because it is not known to be safe: the way the same function reads, when the
+   * surface knows one ("switch to display mode first": a view button of BP's change screen). The refusal says it
+   * in place of the general way round it (core/guard.ts `UNSURE`, `decide`).
+   */
+  instead?: string;
+  /**
+   * With writes off, the whole refusal in place of the hand-off of a write to the user (core/guard.ts `decide`):
+   * for an action that is no write the user could save, such as /h, which starts the ABAP Debugger.
+   */
+  refusal?: string;
 }
 
 export interface LookOptions {
@@ -116,6 +143,12 @@ export interface LookOptions {
   rows?: { from: number; to: number };
   /** With `rows`, for a grid or a table control: only these columns (column ids or titles). */
   cols?: string[];
+  /**
+   * Without `id`: the whole page, also what is scrolled out of view, for a search (sap_look "query"). A surface
+   * whose view already holds the whole screen ignores it; Fiori marks each line drawn outside the viewport
+   * (core/query.ts OFF_SCREEN).
+   */
+  page?: boolean;
   /**
    * A look for the server's own bookkeeping (the recorder), not one the agent reads: it takes nothing as the state.
    * On the DIAG method, a lost answer stays for the agent's next look or action to see (the guard stops on it).
@@ -139,6 +172,8 @@ export interface Driver {
   valid?(): Promise<boolean>;
   /** The screen as text: a header line, then one line per control. */
   look(options: LookOptions): Promise<string>;
+  /** Once an action closed this driver's own window (the ABAP Debugger's Exit): why, said instead of a screen; it is not read again. */
+  closed?(): string | undefined;
   /** Classify an action before it runs, from the current screen. The action is normalised (core/action.ts). */
   assess(action: Action): Promise<Assessment>;
   /** Run one action, the same normalised object `assess` saw; returns a one-line note of what was done. Throws ActionError when it cannot. */
@@ -227,6 +262,17 @@ export interface Surface {
   whenEmpty?(): string | undefined;
   /** Stops what the surface started (host processes, listeners) when the server shuts down. */
   close?(): Promise<void>;
+}
+
+/** What a thrown value says: an Error's message, a string as it is, anything else as JSON. Never "undefined". */
+export function messageOf(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  try {
+    return JSON.stringify(e) ?? String(e);
+  } catch {
+    return String(e);
+  }
 }
 
 /** An action that could not run: the message is meant for the model. */

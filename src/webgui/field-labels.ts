@@ -33,7 +33,7 @@
  *   from its labels.
  */
 
-import { commitWord } from "../core/words.js";
+import { alike, commitWord } from "../core/words.js";
 
 const LABEL = /^(\S+) {2}label {2}(.+)$/;
 const FIELD = /^(\S+) {2}(field|dropdown) {2}(.*?)( ?= ".*)$/;
@@ -50,20 +50,6 @@ const labelName = (id: string) => /^lbl\*?(.+)$/.exec(last(id))?.[1];
 const asks = (id: string, text: string) => /^wnd\[[1-9]\d*\]\//.test(id) && (/\?\s*$/.test(text) || !!commitWord(text));
 /** A table cell (…[col,row]) is not a field a label stands in front of. */
 const isCell = (id: string) => /\[\d+,\d+\]$/.test(id);
-
-/** Words that say nothing about what a text names ("Maximum no. of hits" and "Row Index of Internal Tables" share only "of"). */
-const STOP = new Set(["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "für", "mit"]);
-const words = (s: string) =>
-  s
-    .toLowerCase()
-    .split(/[^a-z0-9äöüß]+/)
-    .filter((w) => w.length > 2 && !STOP.has(w));
-/** Do two texts say something alike: a word in common, or words that start the same (Valid / Validity)? */
-function alike(a: string, b: string): boolean {
-  const x = words(a);
-  const y = words(b);
-  return x.some((p) => y.some((q) => p === q || (p.length >= 4 && q.length >= 4 && p.slice(0, 4) === q.slice(0, 4))));
-}
 
 /** The field line with `label` as its label. */
 function relabel(line: string, label: string): string {

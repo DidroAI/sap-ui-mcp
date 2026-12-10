@@ -2,7 +2,7 @@
  * Recordings made the way an agent makes them, on the fake SAP of
  * record-fakes.ts: for the tidy tests and the code tools.
  */
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { normalizeAction } from "../src/core/action.js";
 import type { Action, Driver } from "../src/core/types.js";
@@ -20,6 +20,8 @@ export function quirkyFake(): FakeSap {
 }
 
 export interface Rec {
+  /** The recorder's folder: the runs below remove it once stopped; who calls `recording` removes it. */
+  dir: string;
   recorder: Recorder;
   driver: Driver;
   fake: FakeSap;
@@ -33,6 +35,7 @@ export async function recording(name: string, fake: FakeSap): Promise<Rec> {
   const driver = await fake.open();
   await recorder.start(driver, driver.info, name);
   return {
+    dir,
     recorder,
     driver,
     fake,
@@ -81,13 +84,14 @@ export async function messyRun(fake = quirkyFake()): Promise<SapTest> {
   await act({ do: "select", id: "wnd[0]/usr/tabsTS/tabpT\\02" });
   await recorder.assert(driver, { check: "field", id: "wnd[0]/usr/subHEAD:SAPMZA03:0301/ctxtZORD-KUNNR" });
   await recorder.assert(driver, { check: "field", id: "wnd[0]/usr/tabsTS/tabpT\\02/tblITEMS/txtZPOS-MENGE[2,0]" });
-  return (await recorder.stop()).test;
+  return stopped(r);
 }
 
 /** An agent that marks nothing: create an order, then display it by its number. */
 export async function unmarkedRun(fake = new FakeSap()): Promise<SapTest> {
   fake.next = 19097;
-  const { act, recorder } = await recording("unmarked create", fake);
+  const r = await recording("unmarked create", fake);
+  const { act } = r;
   await act({ do: "okcode", value: "/nZA01" });
   await act({ do: "set", id: "wnd[0]/usr/ctxtZORD-KUNNR", value: "2200" });
   await act({ do: "set", id: "wnd[0]/usr/txtZORD-MENGE", value: "3" });
@@ -96,5 +100,14 @@ export async function unmarkedRun(fake = new FakeSap()): Promise<SapTest> {
   await act({ do: "okcode", value: "/nZA03" });
   await act({ do: "set", id: "wnd[0]/usr/ctxtZORD-VBELN", value: "19097" });
   await act({ do: "key", key: 0 });
-  return (await recorder.stop()).test;
+  return stopped(r);
+}
+
+/** Stops the recording and removes its folder: the test is returned in memory. */
+async function stopped(r: Rec): Promise<SapTest> {
+  try {
+    return (await r.recorder.stop()).test;
+  } finally {
+    await rm(r.dir, { recursive: true, force: true });
+  }
 }

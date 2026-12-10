@@ -33,9 +33,118 @@ change the tools or the view format.
   Tabs of Edge and other Chromium browsers are classified the same way.
 - `doctor`: the browser block is headed `Browser: Web GUI, Fiori, Web Dynpro`
   and names the Web Dynpro tabs it finds.
+- Fiori: `focus` puts the focus on a control's input, a read. `open` with an
+  app's title, or with an intent the launchpad cannot open, opens nothing and
+  names the apps of that title or with those words, each with its `open`. A
+  `set` on a filter that is not in the filter bar adds it to the bar first;
+  date ranges are set as one value. A grid table (`sap.ui.table`) reads rows
+  by range, up to 120 per read: rows off screen are scrolled to and read, and
+  the table goes back; those rows carry no id (scroll to one, then act on it
+  with `{"id":<table>,"row":n}`). An analytical table's total row is said as
+  such and not counted; a plain table's row fixed at the bottom is a row.
+  The full view of a Fiori page past the view budget is cut at a line, with a
+  `NOTE` that names the control the cut falls in and the ids after it, each
+  read whole with `sap_look` `id`.
+- SAP GUI: `scroll` `right`, `left`, `rightmost` and `leftmost` move a
+  table control's or a list's columns by a screen; a grid answers that its
+  view reads every column. Toolbar buttons SAP GUI puts behind "More
+  (Alt+F12)" are read, marked `(behind "More")`, and can be pressed.
 
 ### Changed
 
+- **Breaking for agents that record:** `sap_record`, `sap_replay` and
+  `sap_history` are no longer listed by default. They were called 0 times
+  in 176 Fiori bench runs, yet their descriptions cost about 1,750 tokens
+  on every model call. `SAP_RECORD_TOOLS=on` lists them again
+  (`SAP_CODE_TOOLS=on` does too: a workflow starts from `sap_history`).
+  A call to one of them while off says how to turn them on. The CLI
+  (`sap-ui-automation record`, `replay`) and the extension's Start
+  recording button record as before, with no setting. `sap_act`'s schema
+  says the same in fewer words (ABAP editor notes shortened, the session
+  field's text shared by `sap_look` and `sap_screenshot` cut by half).
+  tools/list is 6,008 characters instead of 10,377, and the instructions
+  1,138 instead of 1,240 (writes off): about 1.95k tokens less on every model call,
+  ~24k per run on the Fiori bench (12.4 calls per run).
+
+- Fiori: the compact view writes each SAPUI5 id as its shortest tail cut
+  at `-`, `:` or `.` (was `--` or `::` only) that names the control:
+  `fin.ar.lineitems.display.SmartFilterBar-btnGo` is `btnGo`,
+  `…SmartFilterBar-filterItemControl_BASIC-Customer` is `Customer`. A
+  control keeps its handle while the app is the same and the handle still
+  names it. Actions take the short or the whole id; the server acts with
+  the whole id of the control the guard judged. A handle several controls
+  answer to (two visible buttons ending in `--Add`) is refused with each of
+  them, where before the first was taken; a row and the controls in it
+  name the row (`__clone19`), and a handle two UI5 frames answer to (the
+  app's iframe and the launchpad) is refused with both. A table's short id
+  with `row` or `col` is resolved before the guard too. `sap_history` and
+  recordings keep the handle the agent wrote; a recorded step's target has
+  the whole id. Ids were 28-39% of a Fiori view's tokens; this cuts them by
+  about a third, ~14k tokens per run on the Fiori bench.
+
+- Fiori compact view: lines the agent never used in 88 bench runs are left
+  out, and the full view keeps them all. A split menu button's inner split
+  button, main part and arrow have no line: the menu button's line names
+  the arrow, `(menu: #arrowButton)`. A filter bar item's wrapper, whose
+  field's line has the same label, has none, nor the launchpad's side menu
+  toggle. Disabled buttons of one parent share one line with their ids,
+  `DISABLED #ChangeButton "Edit Line Items", #ButtonBlockDunning "Block for
+  Dunning"`. A type is its class alone (`SFBMultiInput`, was
+  `smartfilterbar.SFBMultiInput`). Every control still resolves by its id,
+  and the guard judges it as before. About 8% fewer view characters, ~10k
+  tokens per run on the Fiori bench.
+
+- Fiori: a step that changes the route inside one app (Go, a draft saved)
+  is answered with a diff when most lines of both views are shared, where
+  before the whole view went out again. The diff's header says `same app,
+  the page changed`, and its `~ PAGE` line names the new page. The PAGE
+  line's route is shorter: no `sap-*` launchpad parameters, no null
+  `DraftUUID` or `IsActiveEntity=true`, and in the compact view a draft's
+  guid cut to its last group (an object's own key, a UUID too, stays whole,
+  and the full view keeps every guid). Each `DISABLED` line of a diff pairs
+  with the line of the same first button. An action's log line leaves out a wait that ended in under 5 s,
+  and on Fiori the control's type and id when they are the ones the agent
+  wrote (`1. press`); a type in a note is its class alone.
+
+- `SAP_WRITE=off`: a refusal only because nothing says the action is safe
+  no longer says "do not look for another way". It says to use the
+  control that only moves or reads (a tab, Back, Display), each judged on
+  its own; a real write still says it.
+- `SAP_WRITE=off` on Fiori: a button whose text is Scan (or Barcode) and whose
+  press handlers are all named for scanning only (`onScan`,
+  `onClickScanningButton`) opens the barcode scanner and runs. A handler with
+  any other word (`onScanReceive`, `onScanGoodsReceipt`), with no name, or a
+  Scan button in a dialog is still a write.
+- The diff header counts the lines of the new view and the gone ones apart:
+  `CHANGED 15 of 18 lines (30 gone)`. A Fiori page where more than half the
+  lines changed comes whole. A whole Fiori view after one with the same
+  launchpad shell bar says `SHELL as before`.
+- Fiori waits for a change typed into a draft that the app has not sent yet
+  before it reads; changes the app holds until Save are waited for once.
+
+- `SAP_WRITE=off`: the button that switches a screen between display and
+  change mode ("Switch Between Display and Change" in BP, "Display/Change",
+  "Display <-> Edit") is navigate on SAP GUI, Web GUI and DIAG when its
+  words say nothing else and no popup is open. It saves nothing: to change
+  mode SAP takes the lock, and leaving change mode with unsaved input brings
+  SAP's save popup, judged on its own (Yes is a write). On SAP GUI
+  scripting, a refused view button of a screen in change mode ("Change ..."
+  title, Save on offer) says to switch to display mode first.
+- Fiori: `sap_act` with `app` and no `do`, with a look, or beside `actions`
+  opens the app first (only in a Fiori or Web Dynpro tab; an app already on
+  screen is not opened again). `select`, `press`, `click`, `dblclick` and
+  `check` with a table's id and `row` are judged and act on that row. After
+  a key that opened SAPUI5's "Scan a Barcode" dialog, the dialog is closed
+  when that runs none of the app's code, and the answer says so.
+- Web GUI: `click` on a checkbox or dropdown names the action to use
+  (`check`, `combo`).
+- Scroll and read answers changed wording: "moved X to rows a to b of N",
+  "X is already there", "X did not move ... not row K" with the status-bar
+  message that holds the screen, "(the end)" on the last row; a read names
+  the rows it did not read and why, and "the control has no rows". SAP GUI
+  reads the position back after the roundtrip. Web GUI reads every row a
+  grid drew, also below the page's view and past 120 rows of a grid with no
+  scrollbar.
 - DIAG: the menu line ends `(every entry: sap_look with id "mbar")`.
 - Recorder and replay: in DIAG, the command field is `okcd`; a toolbar
   control is known by its shell number (`shell 102`, the container's name
@@ -220,6 +329,14 @@ change the tools or the view format.
   (`--var api_token=...`, `sap_replay` and `sap_workflow_run` `variables`).
   Other typed values are kept.
   Only your user can read the ledger.
+- With `SAP_WRITE=off` and a popup open, a refused write says how to go on
+  without it: close the popup first (Cancel/Escape), never `/n` or Back,
+  which SAP does not take while a popup is open. A write the user can see is
+  still left for them on the screen.
+- `set` on the command field with a command (`/nFB50`, `/oVA03`, `/*SE38`)
+  runs it as `{"do":"okcode"}`, judged by the guard as one, and the answer's
+  line says so (no Enter needed). Anything else typed there is still
+  refused, and the refusal's example is the agent's own command.
 - DIAG (network reader), compact view: the lines of SAP GUI scripting and
   Web GUI, one control per line, `ctxtVBAK-VBELN  field  Order = "5000"
   (read-only)  (f4)`, in place of a line per screen row. Ids as scripting
@@ -287,6 +404,80 @@ change the tools or the view format.
 
 ### Fixed
 
+- SAP GUI on the DIAG method: the ABAP Debugger (new and classic) is
+  read-only, with writes on or off, as in Web GUI: the agent reads it and
+  the user steps it. A display screen counts as one only when its function
+  keys were read whole, nothing was damaged and no menu entries are unread.
+  A grid toolbar button found for a safe code is refused when its own words
+  write ("Refresh and Close Period", "Details and Print").
+- Fiori: `open` of `#Shell-startWDA?sap-ui2-wd-app-id=...` checks the Web
+  Dynpro application it starts against `SAP_BLOCK_TCODES` and
+  `SAP_ALLOW_TCODES` before the launchpad opens it, as `Shell-startGUI`
+  checks its transaction. Only the leading application name counts
+  (`/ZTEST/ORDER/`, `/ZTEST/ORDER;x` and `ZTEST/ORDER` are `/ZTEST/ORDER`).
+  An address that does not decode, or names no Web Dynpro application, is
+  refused while a list is set.
+- SDK: under `SAP_ALLOW_LOGOFF=off` in the process environment,
+  `connect({ allowLogoff: true })` or an `env` saying on no longer lets a
+  script log off. Unset, it stays a default the options may change.
+- SDK: `sap.grid(id)` is "not visible" only when the grid is not on the
+  screen; a look that fails otherwise (`Drift`, a closed session) throws, so
+  `.not.toBeVisible()` no longer passes on it. A regex with `/g` or `/y` in
+  `expect` gives the same answer on every reading (`/y` stays anchored at
+  the start), and `toEqual` compares values (key order, `Map`, `Date`,
+  `NaN`), not their JSON; a key that holds `undefined` still counts as
+  missing.
+- Fiori: `set` on a multi-select dropdown (`MultiComboBox`, a filter bar's
+  multi-select) picks its entries through the control; `"a, b"` picks each and
+  `""` clears them. The field then holds exactly those entries: one chosen
+  before (by a variant) is removed, and the answer names it. It typed the
+  value, which the control dropped, and said nothing. A value it has no
+  entry for fails with the entries. The guard reads such a control's
+  `selectionFinish` handler as a change handler.
+- `sap_look` with `query`: a text found only in the status bar (or the
+  `PAGE` or `WINDOW` line) is said to be there, not "no line matches".
+- Guard, every surface: a preview excuses only the print or output words
+  that say what it shows. "Email Preview", "Execute Print Preview",
+  "Preview of Email" and "Mailvorschau" are writes under `SAP_WRITE=off`
+  (Fiori, Web Dynpro and the safe-word check let some of them run). One
+  rule in `core/words.ts` (`outsidePreview`) replaces four copies. Web
+  Dynpro and Web GUI judge a safe word as SAP GUI and DIAG do ("Refresh
+  and Settle" is a write; Web GUI let it run, and now refuses
+  "Display/Change" or "Find/Replace" as SAP GUI does). On a display screen,
+  "Display order/delete", "Display order, save" or "Display order&post"
+  no longer pass as a button that only shows: any join (`/`, `+`, `&`,
+  `,`, `;`, "or", "then", "with") counts, as in the safe-word check. A
+  key combination ("Display deletion log Ctrl+F5") is no join.
+- Guard, every surface: "posting" and its nouns ("Buchung",
+  "comptabilisation", "contabilización", "lançamento", "boeking") are
+  commit words, so "Refresh with Posting" is a write under
+  `SAP_WRITE=off`; one that names a field or the record shown ("Posting
+  Date", "Posting Details") is not. Fiori judges a safe word as the other
+  surfaces do: "Refresh and Settle" is a write there too. A "/" or "+"
+  inside a term joins nothing: "Other G/L account", "Transaction Code
+  Display On/Off" and a key combination inside a label read again; "Ctrl+S"
+  stays a save.
+- SAP GUI: `select` (or `press`) on a tab strip with a tab in `value`
+  (`{"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}`, its
+  name or title) selects that tab and is judged as that tab: navigation,
+  also with `SAP_WRITE=off`. A value that names no tab is refused with the
+  strip's tabs, as Web GUI does. `press` or `select` on a control that
+  takes neither (a user area, a container) says what to use instead,
+  not that it may write.
+- Web GUI: a "Server connection not available" message drawn over the
+  screen is named in the view, right below its header, and an action is
+  refused at once with what happened and what to do (ask the user to
+  reload the tab), not after "The click on the control did not go
+  through within 10 s".
+- SAP GUI: a table cell named by its SAP name with column and row, no type
+  prefix (`RV130-SELKZ[3,0]`), names that cell.
+- Fiori: a table cell that shows only an icon gives the icon's tooltip.
+- `SAP_WRITE=off`: a key written after a space at the end of a label
+  (ME2xN's "Expand Items Ctrl+F3") is the button's key, not a word, so
+  those buttons run; a Save key there (`... Ctrl+S`, `... Strg+S`, with
+  or without parentheses) is Save on every surface. The popup that chooses
+  a selection option ("Define Selection Options") runs its Copy (Enter)
+  and Enter; its Delete Row stays a write.
 - `SAP_WRITE=off`: soft hyphens and zero-width characters no longer hide
   a word that writes ("Save" with a soft hyphen inside).
 - `SAP_WRITE=off`: abbreviations read as the words they stand for when
@@ -347,6 +538,41 @@ change the tools or the view format.
   error says why: `Not retried: it sent sap.key(11), which may have written
   to SAP`. Runs that only read and navigate, and saves the guard refused,
   are retried as before.
+- Guard, with `SAP_WRITE=off`: dialogs that only change what a list shows
+  run. Execute (Enter) in ALV's filter values ("Determine Values for Filter
+  Criteria"), Copy (Enter) in S/4's Change Layout (its field list of column
+  names was read as a question), ALV's Add Up Values on ALV's own list, and
+  MB51's Material Document and Accounting Document. Saving a layout or a
+  variant, and a popup that asks to save, are still writes.
+- Guard, with `SAP_WRITE=off`: Enter named Copy or Adopt counts as plain
+  Enter only in a list's view dialog (Change Layout, Filter, Sort) or a value
+  help's hit list. Elsewhere, such as SE38's "Copy Program" popup, it does
+  the copy and is a write, on SAP GUI, Web GUI and DIAG. DIAG also holds back
+  an Enter whose words act ("Print (Enter)"), as SAP GUI does.
+- An id that names nothing is answered with the closest ids of the screen,
+  by the SAP name written as a part of one (`KUNNR`: `ctxtDD_KUNNR-LOW`)
+  and by the label the screen shows, each with its label:
+  `(closest: ctxtDD_KUNNR-LOW (Customer account))`. Web GUI says it for an
+  action too, not only for `sap_look`; an id of another screen gets none.
+  On an action, only ids that differ by at most half their name are named.
+- `sap_act` with `newSession` and `actions`: the actions run in the new
+  session once it is open, guarded as any batch. The call was refused, and
+  the agent opened the session and acted in two calls. A step the batch
+  refuses (a `/o`, a command or list the policy refuses, a step that does
+  not parse) is refused before the session opens.
+- Web GUI: `select` on a tab strip (`tabsTABSPR1`) with a tab's id or title
+  as `value` selects that tab, judged as that tab. Without one it is refused
+  with the strip's tabs; it answered "selected" and nothing changed. `press`
+  on a tab selects it, with select's second click when the first is lost.
+  An action on the toolbar (`tbar[0]`) is refused with its buttons. The
+  handles the compact view prints for a tab strip and the toolbar
+  (`tabsITEM_DETAIL`, `tbar[0]`) are read by `sap_look`. `set` on a radio
+  button chooses it; errors for the wrong verb write out the right action
+  (`{"do":"select","id":"tabpT\02"}`).
+- Web GUI and SAP GUI: a read-only field with no label of its own takes the
+  label on its row only when its tooltip says something alike (MM03's
+  description stays "Material"). VA03's currency right of "Net value" is
+  "SD Document Currency" again, MIRO's right of "Amount" its currency.
 - DIAG: a checkbox or radio button with a function code shows its whole
   text: "Database table", not "Datab" (SE11, PA20, SE09). Its text was cut
   by the code's length. The compact view shortens the main window behind a
@@ -462,6 +688,73 @@ change the tools or the view format.
 - Web GUI: rows of a table control below the bottom of the page are read:
   the page is moved to show them. A cell a look showed with the page moved
   is judged as that cell, not as unknown.
+- SAP GUI scripting: a session stopped in the ABAP Debugger no longer
+  stops the server. SAP GUI answers no scripting call about such a session,
+  and every tool waited on it: `sap_sessions` said "No SAP session found"
+  after a minute, and the action that hit the breakpoint waited 180 s and
+  then called it a long-running report. Sessions are now read with a time
+  limit. The action that stops at a breakpoint returns in a few seconds and
+  says where it stopped (program, screen, line); `sap_sessions` lists the
+  debugger and the stopped session; a look or action on the stopped
+  session says so at once. The agent can read the debugger with `sap_look`
+  (source, call stack, variables). With writes off, `/h` gets a refusal
+  of its own (what it does; the user switches it on), not the hand-off of
+  a document to save.
+- SAP GUI scripting: the agent steps through its own stop in the ABAP
+  Debugger (new and classic): F5 to F8, Debugger > Exit (Application
+  continues running), tabs, scrolling, a variable name to display; each
+  step answers with the place and the source. Changing values, jumps,
+  breakpoints and scripts are refused. A stop is the agent's only while it
+  stays where the agent's step left it and was seen within 60 s. With
+  writes off a non-exclusive debugger (implicit commits) is only read.
+  Tested on ECC only, not on S/4.
+- Web GUI: the ABAP Debugger (new, or classic in the same tab) is
+  read-only for the agent, unlike SAP GUI: every action on its screen is
+  refused, with writes on or off; you step it. A press whose wait ends
+  with an error (still working, network, session ended) is no longer
+  clicked a second time. `/h` notes that Web GUI may not stop in the
+  debugger.
+- Web Dynpro: `lsdata` cut short or malformed in an array no longer hangs
+  the read of the page. A menu or a dropdown list that opens while the
+  app is still working closes again, and its entry is not clicked nor
+  said as pressed or chosen. A
+  stream the page keeps open (server-sent events) no longer holds every
+  action for 60 s.
+- Web GUI: a list over the screen gets its Escape from its own field, never
+  from an entry of the list. A greyed-out button pressed with `toolbar` is
+  refused at once, not clicked or waited for. A dropdown whose entries
+  could not be read first takes only the entry `key` or `value` names: a
+  start or a part that several entries share is refused with the entries,
+  not taken as the first. A menu entry whose id holds an escape is read
+  from the menu's template. The start transaction is read from Web GUI's
+  script, without serialising the whole page on every read.
+- The ledger keeps the guard's rating ("may write") of an action whose id
+  was written nearly right or whose app was named by its title: the entry
+  for the act on the judged id had lost it.
+- The side panel's activity masks values as the ledger does (a secret-named
+  field, SAP_PASSWORD, a value typed before into a secret field, a refused
+  action never rated) and shows a combo's key.
+- A batch: an action after a `look` step that scrolled a table is no longer
+  stopped as "the screen changed after it was judged". A `look` step that
+  left a popup, another screen or a new status bar ends the batch before the
+  next action.
+- Two calls that list sessions at once: the slower one no longer closes a
+  session the other one opened, and list numbers stay those of the newest
+  list.
+- A refusal said before an action is queued (the command field, a batch
+  refused up front) answers at once; its ledger line is written in the
+  session's turn, not during another call's action.
+- A table read that SAP did not scroll back says where the table is, so a
+  cell id counts from the right row.
+- An error that is not an Error object is said, not "undefined".
+- Workflow checks: a checker worker that ends while idle is replaced
+  instead of hanging the next save, and checks run one at a time.
+- `setup` exits 1 when an agent it was asked to set up failed, and prints
+  usage errors on stderr.
+- `setup` for Codex reads TOML's own escapes (`\e`, `\xHH`, `\UXXXXXXXX`)
+  in an env value instead of failing, and a `}` in a value or a comment
+  no longer ends the inline `env = { ... }`. `--agent=` with no ids is an
+  error, as `--agent` with none.
 
 ## 0.6.2 (2026-12-04)
 

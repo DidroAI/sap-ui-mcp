@@ -95,6 +95,8 @@ export interface Plan {
   /** For a change SAP gets only with the next step: a check on the next screen. */
   later?: (next: DiagScreen) => string | undefined;
   tree?: TreeChange;
+  /** A dropdown's key the plan chooses ("" for the blank entry): kept as typed while SAP has not got it. */
+  chosen?: string;
   /** The name and tooltip of the toolbar button the plan presses, as found on the screen: judged again before it is pressed. */
   pressed?: string[];
   /** A table control SAP GUI scrolls sideways with this input (a cell reached with Tab): its cells' places are not known until SAP's next screen. */
@@ -554,6 +556,7 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
     return {
       steps: [...before, { do: "combo", x: bx, y: by, value: "", how: "clear", ...(fc ? { fcode: true } : {}), ...edges, settle: 300 }],
       note: `chose the blank entry in ${n.id}${fc ? "" : "; sent with the next Enter"}`,
+      chosen: "",
       answer: fc ? "yes" : "maybe",
       ...(fc ? { confirm: (after: DiagScreen | undefined) => (after ? blank(after) : undefined) } : { later: blank }),
     };
@@ -582,6 +585,7 @@ export function planCombo(s: DiagScreen, action: Action, g: Geometry, entries?: 
   return {
     steps: [...before, { do: "combo", x, y, value: text, ...(index >= 0 ? { index: index + pick.offset } : {}), ...(pick.how === "arrows" && index >= 0 ? { how: "arrows" } : {}), ...(sends ? { fcode: true } : {}), ...edges, settle: 300 }],
     note: `chose ${entry ? entryText(entry) : `"${text}"`} in ${n.id}${sends ? "" : "; sent with the next Enter"}`,
+    chosen: entry ? key : text,
     // Without a function code SAP gets the choice with the next step; a request now means the list did not open and the
     // Enter meant for it went to SAP with the screen (what was typed before went too).
     answer: sends ? "yes" : "maybe",

@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { parseBatch } from "../src/batch.js";
 import { compact } from "../src/core/compact.js";
 import { policyFromEnv } from "../src/core/guard.js";
-import { cellReadBack, lookCall, pickColumns, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "../src/core/reads.js";
+import { cellReadBack, lookCall, pickColumns, readArgsOf, readCols, readRange, rowControls, scrollAddition, scrollAim, scrollAnswer } from "../src/core/reads.js";
 import { onlyColumns, type Page } from "../src/core/rows.js";
 import { type Action, ActionError, type Assessment, type LookOptions } from "../src/core/types.js";
 import { createServer } from "../src/server.js";
@@ -210,6 +210,30 @@ describe("scroll and set answers hold what the agent would look for", () => {
     const add = scrollAddition("scrolled tblZPROGITEMS: rows 5 to 9 of 13", screen(5), "NO CHANGE");
     expect(add.split("\n")).toEqual(["rows now in view:", ...ROWS.slice(5, 10)]);
     expect(scrollAddition("scrolled tblZPROGITEMS: rows 5 to 9 of 13", screen(5), screen(5))).toBe("");
+  });
+  test('a scroll answer "moved ... to" is read as a scroll that moved', () => {
+    const add = scrollAddition("moved tblZPROGITEMS to rows 5 to 9 of 13", screen(5), "NO CHANGE");
+    expect(add.split("\n")).toEqual(["rows now in view:", ...ROWS.slice(5, 10)]);
+  });
+  test('"moved the page to show ..." (Web GUI, rows below the page) lists the rows the page move revealed', () => {
+    const add = scrollAddition("moved the page to show tblZPROGITEMS: rows 0 to 4 of 13; its rows did not move", screen(0), "NO CHANGE");
+    expect(add.split("\n")).toEqual(["rows now in view:", ...ROWS.slice(0, 5)]);
+  });
+  test('a scroll SAP did not make adds no call to read rows SAP will not show either', () => {
+    expect(scrollAddition("tblZPROGITEMS did not move: it still shows rows 6 to 11 of 13, not row 0", screen(6), "")).toBe("");
+  });
+  test("scrollAnswer: moved, already there, did not move; the end said; a page size one off is the end, not a refusal", () => {
+    expect(scrollAnswer({ id: "T", from: 0, first: 40, last: 59, total: 120 })).toBe("moved T to rows 40 to 59 of 120");
+    expect(scrollAnswer({ id: "T", from: 0, first: 100, last: 119, total: 120 })).toBe("moved T to rows 100 to 119 of 120 (the end)");
+    expect(scrollAnswer({ id: "T", from: 6, first: 6, last: 11, total: 13, aimed: 6 })).toBe("T is already there: rows 6 to 11 of 13");
+    expect(scrollAnswer({ id: "T", from: 6, first: 6, last: 11, total: 13, aimed: 0, why: "Why." })).toBe("T did not move: it still shows rows 6 to 11 of 13, not row 0. Why.");
+    expect(scrollAnswer({ id: "T", from: 101, first: 101, last: 119, total: 120, aimed: 102 })).toBe("T is already there: rows 101 to 119 of 120 (the end)");
+    expect(scrollAim(0, 6, 6, 13)).toBe(0);
+    expect(scrollAim("prev", 6, 6, 13)).toBe(0);
+    expect(scrollAim("next", 6, 6, 13)).toBe(7);
+    expect(scrollAim("last", 0, 6, 13)).toBe(7);
+    expect(scrollAim(50, 0, 6, 13)).toBe(7);
+    expect(scrollAim("here", 0, 6, 13)).toBeUndefined();
   });
   test("a scroll that moved nothing says which rows are not on screen and the exact call", () => {
     expect(scrollAddition("tblZPROGITEMS is already there: rows 8 to 12 of 13", screen(8), "")).toBe(

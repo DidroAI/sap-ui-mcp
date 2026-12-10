@@ -6,7 +6,8 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { chromium } from "playwright-core";
-import { extensionDoctor, extensionEndpoint, extensionPairCommand, extensionRelay, stopExtensionRelay } from "../src/browser/extension/index.js";
+import { extensionDoctor, extensionEndpoint, extensionPairCommand, extensionRelay, panelRecording, stopExtensionRelay } from "../src/browser/extension/index.js";
+import { installNativeHost } from "../src/browser/extension/native.js";
 import { CODE_LENGTH, FrameCipher, formatCode, generateCode, hmac, normalizeCode, pairingFile, readOrCreateCode, sameSecret, sessionKey } from "../src/browser/extension/pairing.js";
 import { ExtensionRelay, type ExtensionTab } from "../src/browser/extension/relay.js";
 import { WebSocket } from "../src/browser/extension/ws.js";
@@ -166,6 +167,52 @@ describe("waiting for the extension (index.ts)", () => {
   });
 });
 
+describe("the relay's wiring (index.ts)", () => {
+  async function freePort(): Promise<number> {
+    const free = createServer().listen(0, "127.0.0.1");
+    await new Promise((r) => free.once("listening", r));
+    const port = (free.address() as { port: number }).port;
+    await new Promise((r) => free.close(r));
+    return port;
+  }
+
+  test("a relay started again hears the recorder once: the stopped one's subscription ends", async () => {
+    const listeners = new Set<(note: never) => void>();
+    const recorder = { onChange: (f: (note: never) => void) => (listeners.add(f), () => void listeners.delete(f)), refusePerson: undefined };
+    const env = { SAP_EXTENSION_CODE: CODE, SAP_EXTENSION_PORT: String(await freePort()) };
+    try {
+      panelRecording(async () => ({ state: "off" }) as never, recorder);
+      expect(listeners.size).toBe(1);
+      await extensionRelay(env);
+      expect(listeners.size).toBe(2);
+      await stopExtensionRelay();
+      expect(listeners.size).toBe(1);
+      await extensionRelay(env);
+      panelRecording(async () => ({ state: "off" }) as never, recorder);
+      expect(listeners.size).toBe(2);
+    } finally {
+      await stopExtensionRelay();
+    }
+  });
+
+  test.skipIf(process.platform !== "linux")("doctor asks the helper installed for its own environment", async () => {
+    const home = await mkdtemp(join(tmpdir(), "sap-ext-doctor-"));
+    cleanup.push(() => rm(home, { recursive: true, force: true }));
+    const config = join(home, ".config");
+    await mkdir(join(config, "google-chrome"), { recursive: true });
+    installNativeHost({ platform: "linux", home, env: { XDG_CONFIG_HOME: config } });
+    const env = { SAP_EXTENSION_CODE: CODE, SAP_EXTENSION_PORT: String(await freePort()), XDG_CONFIG_HOME: config };
+    try {
+      const ext = await FakeExtension.connect(await extensionRelay(env));
+      const helper = (await extensionDoctor(env, 5000)).find((c) => c.check === "Extension helper");
+      expect(helper?.ok).toBe(true);
+      ext.client.close();
+    } finally {
+      await stopExtensionRelay();
+    }
+  });
+});
+
 describe("encrypted channel", () => {
   test("frames open only in order, with the right key", () => {
     const key = sessionKey(CODE, "sap-gui-key-s2e", "nS", "nE");
@@ -231,6 +278,39 @@ describe("the side panel's notes", () => {
   test("a step without an extension is dropped", async () => {
     const relay = await startRelay();
     expect(() => relay.tell({ state: "ran", do: "key", value: "0" })).not.toThrow();
+  });
+});
+
+describe("closing the relay", () => {
+  test("a paired extension gets a close frame (1001), and a waitForExtension in progress answers false at once", async () => {
+    const relay = new ExtensionRelay({ code: CODE, port: 0 });
+    await relay.start();
+    const ext = await FakeExtension.connect(relay);
+    const relay2 = new ExtensionRelay({ code: CODE, port: 0 });
+    await relay2.start();
+    const waiting = relay2.waitForExtension(60_000);
+    const t0 = Date.now();
+    await Promise.all([relay.close(), relay2.close()]);
+    expect(await waiting).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect((await ext.client.closed).code).toBe(1001);
+  });
+  test("an extension that does not answer the close frame is cut after a short wait", async () => {
+    const relay = new ExtensionRelay({ code: CODE, port: 0 });
+    await relay.start();
+    const ext = await FakeExtension.connect(relay);
+    const server = [...(relay as unknown as { sockets: Set<WebSocket> }).sockets];
+    expect(server).toHaveLength(1);
+    // The peer reads nothing more: it never answers the close frame.
+    (ext.client.ws as unknown as { _socket: { pause(): void } })._socket.pause();
+    const t0 = Date.now();
+    await relay.close();
+    const took = Date.now() - t0;
+    expect(took).toBeGreaterThanOrEqual(200);
+    expect(took).toBeLessThan(1000);
+    for (let i = 0; i < 50 && server[0]!.readyState !== 3; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(server[0]!.readyState).toBe(3); // CLOSED: cut, not left closing
+    ext.client.ws.terminate();
   });
 });
 

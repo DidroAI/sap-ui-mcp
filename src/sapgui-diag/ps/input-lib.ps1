@@ -660,7 +660,7 @@ function Start-Host {
       elseif ($op -eq 'act') { $res = Op-Act $req }
       elseif ($op -eq 'area') { $res = Op-Area $req }
       elseif ($op -eq 'maximize') { $res = Op-Maximize $req }
-      elseif ($op -eq 'buttons') { $res = @{ buttons = (Frame-Buttons ([IntPtr][long]$req['session'])) } }
+      elseif ($op -eq 'buttons') { $me = (Session-Windows ([long]$req['session']))[0]; $res = @{ buttons = (Frame-Buttons ([IntPtr]$me.hwnd)) } }
       elseif ($op -eq 'screenshot') { $res = Op-Screenshot $req }
       elseif ($op -eq 'valueset') { $res = Op-Valueset $req }
       else { throw "UNKNOWN_OP: $op" }

@@ -45,7 +45,7 @@ The agent works with a few tools (all of them: [MCP tools](../reference/tools.md
    surface, system, client, user, transaction and title. `*` marks the
    active one. When several are open, the agent picks one with **`sap_use`**
    (by number, id, system, transaction, or surface: `sapgui`, `webgui`,
-   `fiori`).
+   `webdynpro`, `fiori`).
 2. **`sap_look`** returns the active screen as text: a header (transaction,
    program, screen, system), then one line per control. See
    [The screen view](../concepts/screen-view.md).

@@ -69,8 +69,7 @@ function transactionsOf(t: SapTest): string[] {
   return [...seen];
 }
 
-async function recordingEntry(file: string, text: string, state: string): Promise<LibraryEntry> {
-  const t = parseTest(text);
+async function recordingEntry(file: string, t: SapTest, state: string): Promise<LibraryEntry> {
   const r = await readReceipt(state, file, t);
   const r0 = t.recorded;
   return {
@@ -109,7 +108,7 @@ async function workflowEntry(file: string, src: string, mtime: Date): Promise<Li
     at: mtime.toISOString(),
     transactions: [...new Set(Array.from(src.matchAll(/\.okcode\(\s*["'`]\/[no]?([A-Za-z0-9_]+)["'`]/g), (m) => (m[1] ?? "").toUpperCase()))],
     // Code is never "reads only": a press of a popup's Yes (btnSPOP-OPTION1) saves, and a read of the code does not see it.
-    writes: commitCalls(src).length ? ("may write" as const) : ("unknown" as const),
+    writes: (await commitCalls(src)).length ? ("may write" as const) : ("unknown" as const),
     ...(description ? { description } : {}),
     ...(r ? { last: { status: r.latest.status, at: r.latest.at, ...(r.latest.status !== "passed" && r.lastPass ? { lastPass: r.lastPass.at } : {}) } } : {}),
   };
@@ -141,10 +140,12 @@ export async function scanLibrary(dir: string, state: string, traces?: string): 
       const text = await readRegular(file);
       if (text === undefined) continue; // removed meanwhile
       if (kind === "recording") {
-        const e = await recordingEntry(file, text, state);
+        // Parsed once, for the entry and its trace page.
+        const t = parseTest(text);
+        const e = await recordingEntry(file, t, state);
         if (traces) {
           const page = `${fileKey(file)}.html`;
-          await atomicWrite(join(traces, page), await renderTraceHtml(parseTest(text), { baseDir: dir }), 0o600);
+          await atomicWrite(join(traces, page), await renderTraceHtml(t, { baseDir: dir }), 0o600);
           e.trace = page;
         }
         out.push(e);

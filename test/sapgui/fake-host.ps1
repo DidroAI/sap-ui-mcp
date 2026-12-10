@@ -15,6 +15,11 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $env:SAPGUI_MCP_FAKE_WORLD) { $env:SAPGUI_MCP_FAKE_WORLD = Join-Path $PSScriptRoot 'fixtures\world.json' }
 $script:fake = $null
+# The shipped host reads sessions on threads of their own (Start-Read), each binding SAP GUI by its name. Here
+# each thread binds a fake of its own, built from the same world file (SAPGUI_MCP_FAKE_THREADS=1); otherwise
+# those reads are switched off and every session is read on this thread, as on a SAP GUI without them.
+$script:moniker = $null
+if ($env:SAPGUI_MCP_FAKE_THREADS -eq '1') { $script:moniker = 'script:' + (Join-Path $PSScriptRoot 'fake-sapgui.wsc') }
 
 function Get-SapGui {
   if ($null -eq $script:fake) {

@@ -1,6 +1,5 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -16,12 +15,15 @@ import { createServer } from "../src/server.js";
 import { idItem, message, windowStart } from "./diag/build.js";
 import { FakeSap } from "./record-fakes.js";
 import { fakeDriver, screen as diagScreen, win } from "./sapgui-diag/fake-driver.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 /** `canAsk`: the client supports MCP elicitation; the server must still never ask (`asked` collects it). */
 async function setup(env: Record<string, string> = {}, canAsk = false) {
   const sap = new FakeSap();
-  const dir = await mkdtemp(join(tmpdir(), "sapbatch-"));
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
+  const dir = await tmp("sapbatch-");
+  const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off", ...env }), surfaces: [sap], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir }, "test") });
   const client = new Client({ name: "test", version: "0" }, { capabilities: canAsk ? { elicitation: { form: {} } } : {} });
   const asked: string[] = [];
   if (canAsk)
@@ -295,6 +297,22 @@ describe("a batch that opens a transaction", () => {
   });
 });
 
+describe("a set on the command field with a command", () => {
+  test("runs as that okcode, and its line says so, alone and in a batch", async () => {
+    const { sap, call, batch } = await setup();
+    const one = await call("sap_act", { do: "set", id: "okcd", value: "/nZA03" });
+    expect(one.error).toBe(false);
+    expect(one.text).toContain("set on the command field ran as okcode: it submitted, no Enter needed");
+    expect(dos(sap)).toEqual(["okcode"]);
+    const r = await batch([{ do: "set", id: "wnd[0]/tbar[0]/okcd", value: "/nZA03" }, { do: "set", id: "ctxtZORD-VBELN", value: "5000" }]);
+    expect(r.text).toContain("1. okcode /nZA03 (set on the command field ran as okcode");
+    // The Enter right after it is skipped as after any okcode: its line says that instead.
+    const e = await batch([{ do: "set", id: "okcd", value: "/nZA03" }, ENTER]);
+    expect(e.text).toContain("(skipped Enter: okcode already submits)");
+    expect(e.text).not.toContain("set on the command field ran as okcode");
+  });
+});
+
 describe("an Enter right after an okcode", () => {
   test("does not run: the okcode already submitted, and its line says so", async () => {
     const { sap, batch } = await setup();
@@ -455,7 +473,9 @@ describe("a batch and the guard: each action has its own decision", () => {
   test("what needs no screen to be refused is refused before anything runs", async () => {
     const { sap, call, batch } = await setup({ SAP_WRITE: "on", SAP_BLOCK_TCODES: "ZA03" });
     for (const [bad, why] of [
-      [{ do: "set", id: "okcd", value: "/nZA03" }, "command field"],
+      [{ do: "set", id: "okcd", value: "ZA03" }, "command field"],
+      // A command typed into the command field is that okcode: the lists judge it.
+      [{ do: "set", id: "okcd", value: "/nZA03" }, "ZA03 is blocked"],
       [{ do: "okcode", value: "/nZA03" }, "ZA03 is blocked"],
       // The transaction a launchpad's Shell-startGUI would start, too.
       [{ do: "okcode", value: "#Shell-startGUI?sap-ui2-tcode=ZA03" }, "ZA03 is blocked"],
@@ -592,8 +612,9 @@ describe("an action sent while SAP is still working on a step before it", () => 
   /** `record: true`: every action is recorded from the first one on (SAP_RECORD=on). */
   async function working(env: Record<string, string> = {}, record = false) {
     const sap = new Working();
-    const dir = await mkdtemp(join(tmpdir(), "sapbusy-"));
+    const dir = await tmp("sapbusy-");
     const { server } = createServer({
+      recordTools: true,
       policy: policyFromEnv({ SAP_WRITE: "off", ...env }),
       surfaces: [sap],
       record: recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, SAP_RECORD: record ? "on" : "off" }, "test"),
@@ -862,7 +883,7 @@ describe("an action after SAP's answer to a step was lost on the connection (DIA
     const f = fakeDriver(diagScreen([win({ title: "Display Order", program: "SAPMZA03", dynpro: "0100" })]));
     await f.d.refresh();
     const surface = { name: "sapgui", method: "diag", discover: async () => [{ ...f.d.info }], open: async () => f.d, doctor: async () => [] } as unknown as Surface;
-    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: await mkdtemp(join(tmpdir(), "saplost-")) }, "test") });
+    const { server } = createServer({ recordTools: true, policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [surface], record: recorderOptionsFromEnv({ SAP_RECORD_DIR: await tmp("saplost-") }, "test") });
     const client = new Client({ name: "test", version: "0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);

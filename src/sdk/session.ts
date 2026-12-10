@@ -19,9 +19,10 @@
  * of that until their timeout.
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { asJudged, checkedList, commandFieldRefusal, decide, leavesTransaction, type Policy, policyFromEnv, sessionRefusal, type WriteMode } from "../core/guard.js";
+import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
+import { queryView } from "../core/query.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 import { Recorder } from "../record/recorder.js";
 import { detour, popupOf } from "../record/replay.js";
@@ -148,8 +149,8 @@ function systemWithin(limit: string[], e: string): boolean {
 
 /**
  * Options may narrow the process environment's guard settings, never widen them: SAP_WRITE=off holds
- * whatever `write` or `env` a script or test passes, SAP_BLOCK_TCODES is always blocked, and an allow
- * list may only be a part of the environment's. A test that sets write "on" under SAP_WRITE=off still
+ * whatever `write` or `env` a script or test passes, so does SAP_ALLOW_LOGOFF=off when set (unset, it is
+ * only a default), SAP_BLOCK_TCODES is always blocked, and an allow list may only be a part of the environment's. A test that sets write "on" under SAP_WRITE=off still
  * has its writes refused.
  */
 function withinProcessEnv(p: Policy): Policy {
@@ -169,6 +170,7 @@ function withinProcessEnv(p: Policy): Policy {
   return {
     ...p,
     write: ceiling.write === "off" ? "off" : p.write,
+    allowLogoff: !!p.allowLogoff && (!process.env.SAP_ALLOW_LOGOFF?.trim() || !!ceiling.allowLogoff),
     allowSystems,
     allowTcodes,
     blockTcodes: [...new Set([...ceiling.blockTcodes, ...p.blockTcodes])],
@@ -306,11 +308,15 @@ export class Sap {
 
   // ---- reading ----------------------------------------------------------------
 
-  /** The screen as text: compact by default (what an agent reads), `full` for every id and column. */
-  async look(options: { full?: boolean; id?: string; rows?: { from: number; to: number }; cols?: string[] } = {}): Promise<string> {
+  /**
+   * The screen as text: compact by default (what an agent reads), `full` for every id and column; `query`, only
+   * the lines that hold it ("a|b": either), with their containers.
+   */
+  async look(options: { full?: boolean; id?: string; rows?: { from: number; to: number }; cols?: string[]; query?: string } = {}): Promise<string> {
     await this.checkpoint();
     const d = await this.driver();
-    return d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}) });
+    const v = await d.look({ compact: !options.full, ...(options.id ? { id: options.id } : {}), ...(options.rows ? { rows: options.rows } : {}), ...(options.cols ? { cols: options.cols } : {}), ...(options.query !== undefined && !options.id ? { page: true } : {}) });
+    return options.query !== undefined ? queryView(v, options.query, options.full || options.id ? { full: true } : {}) : v;
   }
 
   /** The screen parsed: transaction, program, screen, title, status bar and every control (full view). */
@@ -432,15 +438,18 @@ export class Sap {
       judged = view;
     }
     this.driverInfo = info;
-    const here = sessionRefusal(this.policy, info);
-    if (here && !leavesTransaction(this.policy, action)) {
+    const stay = (assessed?: Assessment) => {
+      const here = stayRefusal(this.policy, info, action, assessed);
+      if (!here) return;
       const why = `this session is in a transaction scripts may not work in: ${here}`;
       refusedOn(driver, action, why);
       throw new Refused(why);
-    }
+    };
+    stay();
     if (action.do === "open" && info.surface !== "fiori" && info.surface !== "webdynpro") throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
     const assessment = rated ?? (await driver.assess(action));
+    stay(assessment);
     const verdict = decide(this.policy, action, assessment);
     if (!verdict.run) {
       refusedOn(driver, action, verdict.refused, assessment.risk);
@@ -471,7 +480,8 @@ export class Sap {
       }
     };
     if (this.recorder) this.recorder.last = undefined;
-    const note = this.recorder ? await this.recorder.act(driver, acting, assessment.risk, run) : await run();
+    // A Fiori handle the test wrote stays in the recording as written (`named`); the whole id is the step's target.
+    const note = this.recorder ? await this.recorder.act(driver, acting, assessment.risk, run, assessment.named ? action.id : undefined) : await run();
     const seen = this.recorder?.last;
     const ms = Date.now() - t0;
     // A menu entry or a tree node can open a transaction no okcode named.
@@ -635,8 +645,12 @@ export class Sap {
   scroll(id: string, to: number | string, more: Partial<Action> = {}): Promise<string> {
     return this.act({ ...more, do: "scroll", id, to });
   }
-  /** Fiori: opens a launchpad app by its intent, e.g. "#SalesOrder-manage". Web Dynpro: an application by its name, "/ZNS/ZAPP", with `{ config }` its configuration. */
-  open(app: string, more: { config?: string } = {}): Promise<string> {
+  /**
+   * Fiori: opens a launchpad app by its intent, e.g. "#SalesOrder-manage", and with `{ key }` one object of it in
+   * display mode ("4711", "SalesOrder=4711" or `{ SalesOrder: "4711" }`). Web Dynpro: an application by its name,
+   * "/ZNS/ZAPP", with `{ config }` its configuration.
+   */
+  open(app: string, more: { config?: string; key?: string | Record<string, string> } = {}): Promise<string> {
     return this.act({ ...more, do: "open", app });
   }
 

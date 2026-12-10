@@ -1,6 +1,6 @@
 /**
  * What a Web Dynpro page says about itself: its application and
- * configuration, its title, its language and client, its popups, and
+ * configuration, its title, its language and client, and
  * whether it is SAP's logon page. Runs in the page (`extractWdaFacts`), so
  * it uses nothing from outside itself.
  */
@@ -20,8 +20,6 @@ export interface WdaFacts {
   client: string;
   /** SAP's logon page (a password field in a logon form), or its question about the user's other logons. */
   logon: boolean;
-  /** The titles of the popups on show, the top one last. */
-  popups: string[];
 }
 
 /** Runs in the page. Reads, changes nothing. */
@@ -71,9 +69,6 @@ export function extractWdaFacts(): WdaFacts {
   const logonForm = !!document.querySelector("#sap-user, [name='sap-user'], [name='sap-password'], #sap-password, form[name='loginForm'], form[name='logonForm'], #LOGON_BUTTON, #LOGIN_FORM");
   // The question after a logon whether to end the user's other logons is the logon's too: the user answers it.
   const logon = (passwords.length > 0 && (logonForm || !wda)) || !!document.getElementById("SESSION_QUERY_CONTINUE_BUTTON");
-  const popups = Array.from(document.querySelectorAll("[ct^=PW]:is([role=dialog],[role=alertdialog])"))
-    .filter(shown)
-    .map((d) => norm(d.querySelector("[id$='-header-title-txt'], [id$='-title']")?.textContent) || norm(d.getAttribute("aria-label")));
   return {
     wda,
     app: app.trim().toUpperCase(),
@@ -82,6 +77,5 @@ export function extractWdaFacts(): WdaFacts {
     language: (q("sap-language") || document.documentElement.lang || "").toUpperCase(),
     client: /^\d{3}$/.test(q("sap-client")) ? q("sap-client") : "",
     logon,
-    popups,
   };
 }

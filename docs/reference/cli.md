@@ -5,8 +5,9 @@ description: "The commands of the sap-ui-automation CLI, what each does and its 
 
 # CLI commands
 
-The package installs one command, `sap-ui-automation`. Without arguments it
-is the MCP server on stdio; with a command it does one job and exits.
+The package installs one command, `sap-ui-automation` (also as `sap-gui`, the
+same program). Without arguments it is the MCP server on stdio; with a
+command it does one job and exits.
 
 ```sh
 npx -y sap-ui-automation <command> [options]
@@ -152,7 +153,7 @@ Check its arguments before you run it: an argument with a space reads as two.
 | Roo Code | `roo` | `~/.roo` | not written (see below) | `~/.roo/skills` |
 | Kiro | `kiro` | `kiro-cli` on the PATH, or `~/.kiro` | `mcpServers` in `~/.kiro/settings/mcp.json` | `~/.kiro/skills` |
 | Zed | `zed` | `~/.config/zed` (Windows `%APPDATA%\Zed`) | `context_servers` in its `settings.json` | `~/.agents/skills` |
-| Goose | `goose` | `goose` on the PATH, or `~/.config/goose` (Windows `%APPDATA%\Block\goose\config`) | an `extensions:` entry in `config.yaml` | `~/.config/goose/skills` |
+| Goose | `goose` | `goose` on the PATH, or `~/.config/goose` (Windows `%APPDATA%\Block\goose\config`) | an `extensions:` entry in `config.yaml` | `~/.config/goose/skills` (Windows `%APPDATA%\Block\goose\config\skills`) |
 | Amp | `amp` | `amp` on the PATH, or `~/.config/amp` | `amp.mcpServers` in `~/.config/amp/settings.json` (or `.jsonc`) | `~/.config/agents/skills` |
 | Junie | `junie` | `junie` on the PATH, or `~/.junie` | `mcpServers` in `~/.junie/mcp/mcp.json` | `~/.junie/skills` |
 | Warp | `warp` | `~/.warp` | `mcpServers` in `~/.warp/.mcp.json` (not on Windows) | `~/.agents/skills` |

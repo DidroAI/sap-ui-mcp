@@ -6,7 +6,7 @@
  * - what happens to actions that may write to the database (SAP_WRITE);
  * - closing the logon or sessions (SAP_ALLOW_LOGOFF).
  */
-import { WDA_NAME } from "./action.js";
+import { isCommandField, WDA_NAME } from "./action.js";
 import type { Action, Assessment, SessionInfo } from "./types.js";
 import { okcodeKind as entryKind, okcodeStart, safeCode } from "./words.js";
 
@@ -116,6 +116,9 @@ export function okcodeKind(value: unknown): Okcode {
   return { kind: "transaction", tcode: name };
 }
 
+/** An address that starts with a launchpad intent. */
+const INTENT = /^#?[A-Za-z0-9_]+-[A-Za-z0-9_]+/;
+
 /** The transaction an okcode would open (okcodeKind), or the Fiori app an open action names, if any. */
 export function tcodeOf(action: Action): string | undefined {
   // Fiori: the app an open action names, as the lists spell an intent ("#SalesOrder-manage?..." -> "SALESORDER-MANAGE").
@@ -193,34 +196,59 @@ export function startGuiTcodes(text: string): string[] | undefined {
   return out;
 }
 
+/** The launchpad's app that starts a Web Dynpro application: "#Shell-startWDA?sap-ui2-wd-app-id=/SCMTMS/FRE_ORDER". */
+const START_WDA = "SHELL-STARTWDA";
+
+/**
+ * A sap-ui2-wd-app-id value: an optional namespace (leading "/" optional), the name, then at most a "/" and a
+ * parameter tail (";x", "?x=1"). Anything else is not a Web Dynpro name the lists could be compared with.
+ */
+const WDA_APP_ID = /^(?:\/?([A-Z0-9_]{1,20})\/)?([A-Z0-9_]{1,40})\/?(?:[\s;?].*)?$/s;
+
+/**
+ * The Web Dynpro applications a Shell-startWDA address starts, from its decoded text, as the lists spell them
+ * ("sap-ui2-wd-app-id=%2Fscmtms%2Ffre_order%2F" -> ["/SCMTMS/FRE_ORDER"]). Undefined when the address does not
+ * decode or names something that is not a Web Dynpro application: what it starts cannot be checked.
+ */
+export function startWdaApps(text: string): string[] | undefined {
+  const plain = decodeIntent(text);
+  if (plain === undefined) return undefined;
+  const out: string[] = [];
+  for (const m of plain.matchAll(/[?&]sap-ui2-wd-app-id=([^&#]*)/gi)) {
+    const v = (m[1] ?? "").trim().toUpperCase();
+    if (!v) continue;
+    const w = WDA_APP_ID.exec(v);
+    if (!w) return undefined;
+    out.push(w[1] ? `/${w[1]}/${w[2]}` : (w[2] as string));
+  }
+  return out;
+}
+
 /**
  * Why the transaction lists refuse what an action opens, or undefined: the transaction or app (tcodeOf) and,
- * for Shell-startGUI, each transaction it starts (startGuiTcodes). An address that does not decode is refused
- * while a list is set: the transaction it starts cannot be checked.
+ * for Shell-startGUI and Shell-startWDA, each transaction or Web Dynpro application it starts (startGuiTcodes,
+ * startWdaApps). An address that does not decode, or names no Web Dynpro application, is refused while a list is set.
  */
 export function listRefusal(policy: Policy, action: Action): string | undefined {
   const outer = tcodeOf(action);
   const refused = tcodeRefusal(policy, outer);
-  if (refused || outer !== START_GUI) return refused;
-  const inner = startGuiTcodes(String((action.do === "open" ? action.app : action.value) ?? ""));
-  if (inner === undefined)
-    return policy.blockTcodes.length || policy.allowTcodes.length ? 'the Shell-startGUI address does not decode, so the transaction it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES. Write a literal "%" as %25, and escape the address once.' : undefined;
+  if (refused || (outer !== START_GUI && outer !== START_WDA)) return refused;
+  const shell = outer === START_GUI ? "Shell-startGUI" : "Shell-startWDA";
+  const text = String((action.do === "open" ? action.app : action.value) ?? "");
+  const inner = outer === START_GUI ? startGuiTcodes(text) : startWdaApps(text);
+  if (inner === undefined) {
+    if (!policy.blockTcodes.length && !policy.allowTcodes.length) return undefined;
+    const lists = "so what it starts cannot be checked against SAP_ALLOW_TCODES and SAP_BLOCK_TCODES";
+    return decodeIntent(text) === undefined ? `the ${shell} address does not decode, ${lists}. Write a literal "%" as %25, and escape the address once.` : `the ${shell} address names no Web Dynpro application, ${lists}. Give sap-ui2-wd-app-id as /NAMESPACE/NAME or NAME.`;
+  }
   for (const t of inner) {
     const r = tcodeRefusal(policy, t);
-    if (r) return `${r}, and Shell-startGUI would start it`;
+    if (r) return `${r}, and ${shell} would start it`;
   }
   return undefined;
 }
 
-/**
- * Is this id the command field? "okcd", "wnd[0]/tbar[0]/okcd", with or without a
- * session prefix, and Web GUI's own element, "ToolbarOkCode" or "#ToolbarOkCode".
- */
-export function isCommandField(id: unknown): boolean {
-  if (typeof id !== "string") return false;
-  const s = id.trim().toLowerCase();
-  return /(^|[/#])okcd$/.test(s) || /(^|[/#])(toolbar)?okcode$/.test(s);
-}
+export { isCommandField };
 
 /**
  * Why an action on the command field is refused, or undefined. Typing a command
@@ -230,7 +258,11 @@ export function isCommandField(id: unknown): boolean {
  */
 export function commandFieldRefusal(action: Action): string | undefined {
   if (action.do === "okcode" || !isCommandField(action.id)) return undefined;
-  return `"${action.do}" on the command field is not allowed. To run a command, use {"do":"okcode","value":"/nVA03"}.`;
+  // The agent's own command as the example, when it typed one (FIN-01: told "/nVA03", it ran /nVA03).
+  const typed = typeof action.value === "string" && !/[\r\n]/.test(action.value) ? action.value.trim().slice(0, 40) : "";
+  // Only a command (/n, /o, /*) or a bare transaction code: "=SAVE" or "/h" echoed would be refused again.
+  const own = /^\/[nNoO*]/.test(typed) ? typed : /^[A-Za-z0-9_]+$/.test(typed) ? `/n${typed}` : "/n<transaction>";
+  return `"${action.do}" on the command field is not allowed. To run a command, use {"do":"okcode","value":${JSON.stringify(own)}}.`;
 }
 
 /** Screens every session starts from: with SAP_ALLOW_TCODES set, a session may still sit on them. */
@@ -270,6 +302,22 @@ export function leavesTransaction(policy: Policy, action: Action): boolean {
   return k.kind === "transaction" && /^\/[nN*]/.test(action.value.trim()) && !listRefusal(policy, action);
 }
 
+/**
+ * Why the transaction the session is in refuses this action, or undefined. An open by an app's title or business
+ * object names no transaction until the driver resolves it: before the assessment it passes, after it (`assessment`)
+ * it is judged on the intent it resolved to (`asJudged`), as `decide` judges it. Callers check before and after assess.
+ */
+export function stayRefusal(policy: Policy, info: Pick<SessionInfo, "transaction" | "gui" | "wda"> & { surface?: string }, action: Action, assessment?: Assessment): string | undefined {
+  const here = sessionRefusal(policy, info);
+  if (!here) return undefined;
+  const a = assessment ? asJudged(action, assessment) : action;
+  if (leavesTransaction(policy, a)) return undefined;
+  // In a launchpad tab, a name that is no intent ("Customer", "Manage Questions") is a title until the driver resolves it.
+  const title = a.do === "open" && typeof a.app === "string" && !!a.app.trim() && !INTENT.test(a.app.trim()) && (info.surface === "fiori" || !tcodeOf(a));
+  if (!assessment && title) return undefined;
+  return here;
+}
+
 /** Why a transaction is refused, or undefined when allowed. */
 export function tcodeRefusal(policy: Policy, tcode: string | undefined): string | undefined {
   if (!tcode) return undefined;
@@ -296,11 +344,13 @@ export const LEAVE_UNSAVED_FIORI =
  * there for the user, who presses the button themselves. The lock is held until they save or leave (the
  * reason for LEAVE_UNSAVED), so the text says how to release it when the user will not save.
  */
-export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab"): string {
+export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab", closePopup?: string, unsure = false): string {
   const fiori = surface === true || surface === "fiori";
   const page = fiori || surface === "webdynpro";
-  const leave = fiori ? 'with "Discard Draft" for a draft you created, else Back' : surface === "webdynpro" ? "with the app's Cancel" : 'by leaving without saving: {"do":"okcode","value":"/n"}';
-  return `It is left for the user: they can see this ${page ? "page" : "screen"}. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP ${seenIn ?? (page ? "tab" : "window")}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock ${leave}.`;
+  // With a popup open SAP takes no /n: the popup is closed first (its Cancel), then the transaction left.
+  const leave = closePopup ? `: ${closePopup}, then leave without saving ({"do":"okcode","value":"/n"})` : fiori ? ' with "Discard Draft" for a draft you created, else Back' : surface === "webdynpro" ? " with the app's Cancel" : ' by leaving without saving: {"do":"okcode","value":"/n"}';
+  // Not known to write (`unsure`): the way that only reads or moves stays open (UNSURE), so it is not forbidden here.
+  return `${unsure ? "If it is the step that saves, it" : "It"} is left for the user: they can see this ${page ? "page" : "screen"}. Stay on it: do not leave, discard, retry${unsure ? "" : " or look for another way"}. Tell the user what you entered and which button to press in their SAP ${seenIn ?? (page ? "tab" : "window")}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
 }
 
 /** LEAVE_UNSAVED for a Web Dynpro app: no command field there; the app's Cancel leaves its edit mode without saving. */
@@ -322,6 +372,12 @@ export function unknownEffect(assessment: Assessment): boolean {
 const unclassified = (assessment: Assessment): boolean => /not known to be safe/.test(assessment.reason);
 
 /**
+ * Said for an action refused only because nothing says it is safe (bench P2P-06: a tab strip's select was refused, and
+ * "do not look for another way" stopped an agent whose tab was one press away). Every other action is judged on its own.
+ */
+export const UNSURE = "To only move or read (another tab, view or list), use a control for that (a tab, Back, Display); each is judged on its own.";
+
+/**
  * What the server does with an assessed action under the policy. `surface`: a Fiori or Web Dynpro app (true: Fiori,
  * the older form of the flag). `visible`: where the user sees this session (their SAP GUI "window" or a browser "tab"),
  * so a refused write is left on the screen for them (`handoff`); otherwise (DIAG, a headless window, a replay or a
@@ -332,7 +388,8 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   const wda = surface === "webdynpro";
   const field = commandFieldRefusal(action);
   if (field) return { run: false, refused: field };
-  const refusal = listRefusal(policy, action);
+  // An app opened by its title: the lists judge the intent it stands for (asJudged), as the act opens that one.
+  const refusal = listRefusal(policy, asJudged(action, assessment));
   if (refusal) return { run: false, refused: refusal };
   // Ending the logon is its own risk: not a write, yet it cannot be undone by the agent (every session and
   // its unsaved input is gone, and only the user can log on again). Refused unless the user allowed it.
@@ -348,9 +405,12 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
       refused: `this action ends SAP sessions or the logon (${assessment.reason}): every session of the user and its unsaved data would be gone, and only the user can log on again. ${instead}. The user can allow logging off with SAP_ALLOW_LOGOFF=on.`,
     };
   }
-  if (assessment.risk !== "commit") return { run: true };
   if (policy.write === "on") return { run: true };
   const how = policy.confirmRemoved ? CONFIRM_REMOVED : "Only the user can allow writes (SAP_WRITE=on).";
+  // No write for the user to save (/h starts the debugger, a step of a non-exclusive debugger): the surface's own
+  // refusal, not the hand-off; whatever risk the assessment says.
+  if (assessment.refusal) return { run: false, refused: `${assessment.refusal} ${how}` };
+  if (assessment.risk !== "commit") return { run: true };
   // The server could not tell what the action does (a key with no button, an id the view does not show):
   // no write was meant, and one the server can read may well run. Said so, not as a write to give up on.
   if (unknownEffect(assessment))
@@ -358,26 +418,43 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
       run: false,
       refused: `nothing was sent: ${assessment.reason}, and with writes off only what the server can judge runs. Look at the screen again (sap_look) and use the id of the button, link or row you mean as it shows it, or a key that has a button there; navigation and display functions it can read run with writes off. ${how}`,
     };
+  // A popup is open: SAP takes no command (not /n) and no Back until it is closed (bench REP-03, REP-07: told to
+  // leave with /n, agents looped on a popup that refused it). The way out is the popup's own Cancel.
+  const popup = !fiori && !wda && assessment.popup !== undefined;
+  const close = `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} first (Cancel/Escape)`;
+  // A function only not known to be safe, with a way round it (a view button in change mode: switch to display
+  // first): said in place of the handoff, which is for a write the user saves.
+  if (visible && unclassified(assessment) && assessment.instead)
+    return { run: false, refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${assessment.instead} Otherwise tell the user which step was refused. ${how}` };
+  const unsure = unclassified(assessment);
   if (visible && again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off: left for the user. Stay on this ${fiori || wda ? "page" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off${unsure ? `. ${UNSURE} Otherwise it is` : ":"} left for the user. Stay on this ${fiori || wda ? "page" : popup ? "popup" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
     };
   if (visible)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${handoff(surface, visible)} ${how}`,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${unsure ? `${UNSURE} ` : ""}${handoff(surface, visible, popup ? close : undefined, unsure)} ${how}`,
     };
   // The second refusal in a session says the rule in one line: the agent has read the whole text once
   // (600 characters on every refusal, live 2026-11-23).
   if (again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+      refused: popup
+        ? `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user, do not retry. To go on without it, ${close}.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`
+        : `this action may write to SAP (${assessment.reason}) and writes are off. ${unsure ? `${assessment.instead ?? UNSURE} Otherwise tell the user` : "Tell the user"}. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+    };
+  const tell = unsure ? `${assessment.instead ?? UNSURE} Otherwise tell the user which step was refused.` : "Tell the user what you would have saved; do not look for another way.";
+  if (popup)
+    return {
+      run: false,
+      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${tell} To go on without it, ${close}; preserve input that was there before you. ${how}`,
     };
   return {
     run: false,
-    refused: `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user ${unclassified(assessment) ? "which step was refused" : "what you would have saved"}; do not look for another way. ${fiori ? LEAVE_UNSAVED_FIORI : wda ? LEAVE_UNSAVED_WEBDYNPRO : LEAVE_UNSAVED} ${how}`,
+    refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${tell} ${fiori ? LEAVE_UNSAVED_FIORI : wda ? LEAVE_UNSAVED_WEBDYNPRO : LEAVE_UNSAVED} ${how}`,
   };
 }
 
@@ -393,9 +470,11 @@ export function mayDestroy(policy: Policy): boolean {
 /**
  * The action as the guard judged it: with the id its control was read as
  * (`Assessment.resolved`) when the action's id named that control only
- * nearly. Every caller of `decide` acts with this, so the control acted on
+ * nearly, and with the intent an app's title stood for (`Assessment.app`).
+ * Every caller of `decide` acts with this, so the control or app acted on
  * is the one judged.
  */
 export function asJudged<A extends Action>(action: A, assessment: Assessment): A {
-  return assessment.resolved && assessment.resolved !== action.id ? { ...action, id: assessment.resolved } : action;
+  const a = assessment.app && action.do === "open" && assessment.app !== action.app ? { ...action, app: assessment.app } : action;
+  return assessment.resolved && assessment.resolved !== a.id ? { ...a, id: assessment.resolved } : a;
 }

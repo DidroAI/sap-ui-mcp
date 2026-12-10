@@ -61,6 +61,7 @@ function assessOpen(action: Action): Assessment {
   const app = typeof action.app === "string" ? action.app.trim() : "";
   if (!WDA_NAME.test(app)) throw new ActionError(OPEN_HELP_WDA);
   if (action.config !== undefined && (typeof action.config !== "string" || !WDA_NAME.test(action.config.trim()))) throw new ActionError(OPEN_HELP_WDA);
+  if (action.key !== undefined) throw new ActionError('open\'s "key" opens an object of a Fiori launchpad app; a Web Dynpro app opens at its first screen: open it without "key".');
   return { risk: "navigate", reason: `open ${app.toUpperCase()} at its first screen` };
 }
 

@@ -11,6 +11,7 @@
  *   await expect(sap).toHaveTransaction("VA03");
  *   expect(await sap.field("X").value()).toBe("1");
  */
+import { isDeepStrictEqual } from "node:util";
 import { ControlLocator, type ControlState, GridLocator, type GridState, StatusLocator, type StatusState } from "./locators.js";
 import { Sap } from "./session.js";
 
@@ -23,7 +24,15 @@ export interface ExpectOptions {
 }
 
 type Text = string | RegExp;
-const fits = (actual: string, want: Text, whole: boolean) => (typeof want === "string" ? (whole ? actual.trim() === want.trim() : actual.includes(want)) : want.test(actual));
+/** `re` tested from lastIndex 0 every time: a /g regex keeps no lastIndex between readings, a /y one stays anchored at 0. */
+const matches = (re: RegExp, s: string) => new RegExp(re.source, re.flags.replace(/g/g, "")).test(s);
+const fits = (actual: string, want: Text, whole: boolean) => (typeof want === "string" ? (whole ? actual.trim() === want.trim() : actual.includes(want)) : matches(want, actual));
+/** `v` without the keys of plain objects that hold undefined, at any depth: toEqual reads them as missing, as Jest does. */
+function defined(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(defined);
+  if (v === null || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype) return v;
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => [k, defined(x)]));
+}
 const show = (v: unknown) => (typeof v === "string" ? JSON.stringify(v.length > 300 ? `${v.slice(0, 300)}...` : v) : String(v));
 
 /** Polls `read` until `test` holds (or, negated, stops holding), then passes; else throws with the last reading. */
@@ -221,13 +230,13 @@ class ValueAssertions {
     this.check(`toBe(${show(want)})`, Object.is(this.v, want));
   }
   toEqual(want: unknown) {
-    this.check(`toEqual(${show(JSON.stringify(want))})`, JSON.stringify(this.v) === JSON.stringify(want));
+    this.check(`toEqual(${show(JSON.stringify(want))})`, isDeepStrictEqual(defined(this.v), defined(want)));
   }
   toContain(want: string) {
     this.check(`toContain(${show(want)})`, typeof this.v === "string" ? this.v.includes(want) : Array.isArray(this.v) && this.v.includes(want));
   }
   toMatch(re: RegExp) {
-    this.check(`toMatch(${re})`, typeof this.v === "string" && re.test(this.v));
+    this.check(`toMatch(${re})`, typeof this.v === "string" && matches(re, this.v));
   }
   toBeTruthy() {
     this.check("toBeTruthy()", !!this.v);

@@ -88,7 +88,7 @@ for a server that attaches later; it writes none of it to disk.
 | From | To | What | How | Leaves the machine? |
 | --- | --- | --- | --- | --- |
 | SAP GUI for Windows | server | the screen's controls, texts and values | SAP GUI scripting, through a Windows PowerShell process the server starts | no |
-| Chrome or Edge | server | the content of SAP tabs (Web GUI, Fiori) | Chrome DevTools protocol on the local endpoint the browser announces, or the one named in `SAP_CHROME_CDP` | no |
+| Chrome or Edge | server | the content of SAP tabs (Web GUI, Web Dynpro, Fiori) | Chrome DevTools protocol on the local endpoint the browser announces, or the one named in `SAP_CHROME_CDP` | no |
 | Chrome extension | server | the DevTools protocol of the tabs of registered systems only (`SAP_BROWSER=extension`) | a WebSocket to the server on `127.0.0.1` (ports 47823 to 47830), after pairing | no |
 | the user's Chrome | the SAP window in a container (`SAP_CHROME_INSPECT`) | the user's logon, typed in DevTools, and the picture of the page | the DevTools protocol, through the server's relay, on a port published on `127.0.0.1` | no |
 | SAP GUI | DIAG router, then SAP | SAP GUI's DIAG traffic (network reader only) | a SAProuter on `127.0.0.1` that relays to the next hop of the route | only to the SAP system or router, as before |
@@ -185,7 +185,18 @@ Under every setting:
 - browser tabs must be of an origin in `SAP_ALLOW_ORIGINS`, when set;
 - the command field is used only through the `okcode` action;
 - logging off is refused unless `SAP_ALLOW_LOGOFF=on`;
-- password fields and logon screens are refused.
+- password fields and logon screens are refused;
+- in the ABAP Debugger (SAP GUI scripting, new or classic) the agent only
+  steps (F5 to F8), continues and reads: changing a value, jumps,
+  breakpoints and scripts are refused, and a stop the agent did not cause is
+  judged a write (so is its own stop once it moved without the agent or went
+  unseen for 60 seconds).
+  A debugger that is not exclusive (the classic one, or one without
+  "(Exclusive)" in its title) releases the program's work process at each
+  step, which commits its database work implicitly: with `SAP_WRITE=off`
+  the agent only reads such a debugger, and the user steps it. On the DIAG
+  method, and in Web GUI, the agent only reads the debugger; the user steps
+  it.
 
 With `SAP_WRITE=off` the agent can still **read** everything the SAP user
 can display, and can start reports with Execute (F8). Some reports update
@@ -204,7 +215,8 @@ file to `SAP_RECORD_DIR`, and `sap_workflow_run` runs it with the user's
 rights. The code is checked before it is saved and before it runs
 (imports, forbidden words such as `process` and `fetch`, no write the
 recording of the same name does not have). These checks are best effort,
-not a sandbox: the code runs in the server's own process, and only the SAP
+not a sandbox: the code runs in a worker thread of the server's process,
+with Node's APIs, and only the SAP
 actions it sends through the SDK go through the guard, under the server's
 `SAP_WRITE` and transaction lists. Text on an SAP screen can try to steer
 what the agent writes.

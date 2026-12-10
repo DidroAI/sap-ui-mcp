@@ -138,7 +138,9 @@ export async function clickForRoundtrip(session: WebGuiSession, sid: string, sur
       // The first try waits 3 s, not 10: a list that opens meanwhile covers the control for good.
       await session.roundtrip(() => marked(session).click(attempt === 0 ? { timeout: 3000 } : {}), sure ? SURE_START_MS : 1200);
     } catch (e) {
-      if (attempt > 0) throw e;
+      // An ActionError comes from the wait after the click: the click reached SAP (the step still runs, failed
+      // on the network, or the session ended). Clicking again would send it twice.
+      if (attempt > 0 || e instanceof ActionError) throw e;
       // It opened after the look: closed, and the click made once more with the full wait, which also outlasts
       // a list Web GUI hides late. Any other hold-up gets the full wait too.
       if (listCovers(e)) await closeListOver(session);
@@ -175,6 +177,9 @@ async function closeListOver(session: WebGuiSession): Promise<boolean> {
   return closeList(session);
 }
 
+/** A CSS selector for an element by its DOM id, whatever characters the id holds. */
+export const cssId = (id: string, tag = ""): string => `${tag}[id="${id.replace(/["\\]/g, "\\$&")}"]`;
+
 /** The window a control id is in: 0 for the main window, 1 and up for popups. */
 export const windowOf = (sid: string): number => Number(/^wnd\[(\d+)\]/.exec(sid)?.[1] ?? 0);
 
@@ -182,6 +187,17 @@ export const windowOf = (sid: string): number => Number(/^wnd\[(\d+)\]/.exec(sid
 export const FIELD_TYPES = new Set(["GuiTextField", "GuiCTextField", "GuiTextEdit", "GuiSearchHelpPageItem", "GuiSearchHelpHeaderItem"]);
 /** "GuiRadioButton" as the answers name it: "radio button". */
 export const typeName = (type: string): string => type.replace(/^Gui/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() || "control";
+
+/** The action a control of this type takes, written out for an error that names the right verb; undefined when there is none to name. */
+export function verbFor(type: string, sid: string): string | undefined {
+  const id = sid.slice(sid.lastIndexOf("/") + 1);
+  if (type === "GuiButton") return `{"do":"press","id":"${id}"}`;
+  if (type === "GuiTab" || type === "GuiRadioButton") return `{"do":"select","id":"${id}"}`;
+  if (type === "GuiCheckBox") return `{"do":"check","id":"${id}","value":true}`;
+  if (type === "GuiComboBox") return `{"do":"combo","id":"${id}","key":"..."}`;
+  if (type === "GuiTabStrip") return `{"do":"select","id":"<one of its tabs>"}`;
+  return undefined;
+}
 
 /**
  * Why `set` may not type into this control, or undefined when it may.
@@ -194,7 +210,10 @@ export function setRefusal(c: MarkedControl): string | undefined {
   if (c.type === "GuiGridView") return `${c.sid} is a grid: to type into one of its cells add "row" and "col", e.g. {"do":"set","id":"...","row":0,"col":"<column id>","value":"..."} (the grid's line names the columns whose cells take input).`;
   if (c.type === "GuiTableControl")
     return `${c.sid} is a table control: to type into one of its cells add "row" (as the view numbers it) and "col" (column number, title or field name), e.g. {"do":"set","id":"${c.sid}","row":0,"col":"<column>","value":"..."}, or use the cell's own id from the view (<table>/ctxt<FIELD>[col,<row on screen>]).`;
-  if (!FIELD_TYPES.has(c.type)) return `${c.sid} is a ${typeName(c.type)}, not a field: "set" types into fields only. Use "press" for a button, "select" for a tab or a menu entry.`;
+  if (!FIELD_TYPES.has(c.type)) {
+    const verb = verbFor(c.type, c.sid);
+    return `${c.sid} is a ${typeName(c.type)}, not a field: "set" types into fields only. ${verb ? `Use ${verb}.` : 'Use "press" for a button, "select" for a tab or a menu entry.'}`;
+  }
   if (c.tag !== "INPUT" && c.tag !== "TEXTAREA" && c.type !== "GuiTextEdit" && !c.drawnAsText) return `${c.sid} cannot be typed into (it is shown as text).`;
   return undefined;
 }
@@ -222,7 +241,7 @@ export async function openTextCell(session: WebGuiSession, c: MarkedControl, loc
  * Backspace), then the value is typed into the input that comes back.
  */
 export async function setTokenField(session: WebGuiSession, c: MarkedControl, value: string): Promise<void> {
-  const field = session.frame.locator(`[id="${c.dom}"]`).first();
+  const field = session.frame.locator(cssId(c.dom)).first();
   const tokens = field.locator("[ct='TOKEN']");
   await session.closeSuggestions();
   for (let i = 0; i < 20 && (await tokens.count()) > 0; i++) {
@@ -307,7 +326,7 @@ export async function clickMenuRow(session: WebGuiSession, id: string): Promise<
   const dom = await f.evaluate(menuRowOpen, id).catch(() => "");
   if (!dom) return false;
   try {
-    await session.roundtrip(() => f.locator(`tr[id="${dom.replace(/["\\]/g, "\\$&")}"]`).first().click({ timeout: MENU_CLICK_MS }), 1200);
+    await session.roundtrip(() => f.locator(cssId(dom, "tr")).first().click({ timeout: MENU_CLICK_MS }), 1200);
   } catch (e) {
     // The row was open when read and could not be clicked: its menu closed again, or something covers it.
     if (e instanceof Error && /Timeout \d+ms exceeded/.test(e.message)) throw new MenuGone(`The menu entry ${id} could not be clicked: its menu closed again or is covered. Nothing was chosen; look at the screen and open the menu again.`);
@@ -363,7 +382,7 @@ export async function setCalendar(session: WebGuiSession, loc: Locator, value: s
  * entry cannot be found.
  */
 export async function pressOverflow(session: WebGuiSession, c: MarkedControl): Promise<string> {
-  const opener = session.frame.locator(`[id="${c.overflow}"]`).first();
+  const opener = session.frame.locator(cssId(c.overflow)).first();
   // A toolbar without a ">>" button of its own (the id is then the toolbar's): only the function key is left.
   const opens = await opener.evaluate((e) => e.getAttribute("ct") !== "T").catch(() => false);
   if (opens) {

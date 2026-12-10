@@ -182,6 +182,6 @@ describe("exports of a hostile recording", () => {
   test("the helpers: one line, VBScript strings with their value", () => {
     expect(oneLine("a\r\nb\rc\nd\u2028e\u2029f\u0085g\th")).toBe("a b c d e f g h");
     expect(vbsText('a"b\r\nc')).toBe('"a""b" & ChrW(13) & "" & ChrW(10) & "c"');
-    expect(vbsString("x ${order}\ry")).toBe('"x " & v_order & "" & ChrW(13) & "y"');
+    expect(vbsString("x ${order}\ry", new Set(["order"]))).toBe('"x " & v_order & "" & ChrW(13) & "y"');
   });
 });

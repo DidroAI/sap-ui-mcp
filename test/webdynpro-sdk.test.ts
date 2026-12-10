@@ -4,8 +4,7 @@
  * with its guard. A Web Dynpro app in memory (webdynpro-record-fakes.ts) with the real view and the real judge.
  */
 import { describe, expect as bunExpect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -24,6 +23,9 @@ import { createServer } from "../src/server.js";
 import { assessWda } from "../src/webdynpro/assess.js";
 import { wdaAppUrl } from "../src/webdynpro/driver.js";
 import { APP, FakeWda, SID } from "./webdynpro-record-fakes.js";
+import { tempDirs } from "./tmp.js";
+
+const tmp = tempDirs();
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 
@@ -208,11 +210,11 @@ describe("open on a Web Dynpro tab, guarded", () => {
 // ---- recording through the MCP server, replaying without a model -----------------------------
 
 async function setup(env: Record<string, string> = {}, fake = new FakeWda()) {
-  const dir = await mkdtemp(join(tmpdir(), "sapwdarec-"));
+  const dir = await tmp("sapwdarec-");
   const record = recorderOptionsFromEnv({ SAP_RECORD_DIR: dir, ...env }, "test");
   record.now = () => new Date("2026-01-02T03:04:05Z");
   const policy = policyFromEnv({ SAP_WRITE: "off", ...env });
-  const { server } = createServer({ policy, surfaces: [fake], record, pollMs: 5 });
+  const { server } = createServer({ recordTools: true, policy, surfaces: [fake], record, pollMs: 5 });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

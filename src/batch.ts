@@ -259,6 +259,19 @@ export function samePlace(a: ParsedScreen, b: ParsedScreen): boolean {
 }
 
 /**
+ * What a read step changed beyond rows: a popup, another screen, or a new status bar. A read that scrolls a
+ * table sends SAP a request, and SAP may answer with any of these; the next action was not written for it.
+ */
+export function readChanged(before: ParsedScreen, after: ParsedScreen): Stop | undefined {
+  const top = popups(after).at(-1);
+  if (!samePlace(before, after)) return top && popups(after).length >= popups(before).length ? { why: "popup", text: `a popup opened ("${top.title}")` } : { why: "screen", text: `the screen changed: it is now ${where(after)}` };
+  const a = after.status;
+  const b = before.status;
+  if ((a?.type ?? "") !== (b?.type ?? "") || (a?.text ?? "") !== (b?.text ?? "")) return { why: "status", text: a?.text ? `the status bar shows ${a.type ? `${a.type}: ` : ""}${a.text}` : "the status bar changed" };
+  return undefined;
+}
+
+/**
  * Why the batch ends after this step, given the screen before and after it;
  * undefined when the next action may run.
  */
@@ -308,6 +321,24 @@ export function shortNote(note: string): string {
   });
 }
 
+/** From this long on, the Fiori wait after a step is still said: a slow step. */
+export const SLOW_MS = 5000;
+
+/**
+ * An action's note as its log line gives it (bench 2026-12-08: 6.2k tokens a run, said on every step): a wait that
+ * ended well and soon ("; idle (waitForUI5, 1012 ms)") is left out, a slow or troubled one stays. On Fiori, the
+ * control's type and id go when the id is the one the agent wrote, or a tail of it: "press Button #btnGo" is "press".
+ */
+export function trimNote(note: string, wrote: unknown, fiori: boolean): string {
+  let out = note.replace(/; idle \((?:waitForUI5|busy state), (\d+) ms\)/g, (m, ms: string) => (Number(ms) < SLOW_MS ? "" : m));
+  if (!fiori || typeof wrote !== "string") return out;
+  const w = wrote.trim().replace(/^#/, "");
+  const echo = /^(\w+) [\w.]+ #(\S+?)(?=;|\s|$)/.exec(out);
+  const id = echo?.[2];
+  if (echo && id && w && (id === w || (w.endsWith(id) && /[-:.]/.test(w.charAt(w.length - id.length - 1))))) out = `${echo[1]}${out.slice(echo[0].length)}`;
+  return out;
+}
+
 /** The id of a line of a view: what stands before its first two spaces, without a cell's [col,row]. */
 const lineId = (l: string) => (l.split("  ", 1)[0] ?? "").replace(/\[\d+,\d+\]$/, "");
 
@@ -317,7 +348,8 @@ const lineId = (l: string) => (l.split("  ", 1)[0] ?? "").replace(/\[\d+,\d+\]$/
  * (any row). A Fiori control counts where its id stands in a line, as the
  * compact view writes it ("#tail") or the full one ("id=<full id>"), sent
  * with or without "#", as that tail or as a longer one (the driver finds a
- * control by any tail of its id cut at "--" or "::"). Live 2026-11-23: a
+ * control by a tail of its id cut at "--" or "::", or at "-", ":" or "." when
+ * 4 characters or more: src/fiori/ui5.ts idsOf). Live 2026-11-23: a
  * batch stopped after a tile press opened the app, though the next id
  * ("SalesOrder-inner", sent without "#") was on it.
  */
@@ -326,13 +358,16 @@ export function idOn(view: string, id: string): boolean {
   if (!want) return false;
   const fiori = view.startsWith("FIORI");
   const bare = want.replace(/^#/, "").replace(/^id=/, "");
+  /** `x` ends with the tail `y`, cut as the Fiori driver cuts (src/fiori/ui5.ts idsOf). */
+  const tailOf = (x: string, y: string) => x.length > y.length && x.endsWith(y) && (/(--|::)$/.test(x.slice(0, x.length - y.length)) || (y.replace(/^:+/, "").length >= 4 && /[-:.]/.test(x.charAt(x.length - y.length - 1))));
   for (const l of view.split("\n")) {
     const got = lineId(l);
     if (got === want || got.endsWith(`/${want}`)) return true;
     if (!fiori && !want.startsWith("#")) continue;
     for (const m of l.matchAll(/(?:^|\s)(?:#|id=)(\S+)/g)) {
-      const shown = m[1] ?? "";
-      if (shown === bare || shown.endsWith(`--${bare}`) || shown.endsWith(`::${bare}`) || bare.endsWith(`--${shown}`) || bare.endsWith(`::${shown}`)) return true;
+      // Fiori: an id inside a list ("DISABLED #a \"A\", #b") or brackets ("(menu: #x)") ends before the "," or ")".
+      const shown = fiori ? (m[1] ?? "").replace(/[),]+$/, "") : (m[1] ?? "");
+      if (shown === bare || tailOf(shown, bare) || tailOf(bare, shown)) return true;
     }
   }
   return false;

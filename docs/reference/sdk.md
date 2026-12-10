@@ -30,7 +30,7 @@ that fits `surface` and `system`.
 | `allowTcodes` | string[] | `SAP_ALLOW_TCODES` | the only transactions the script may open or work in; must be within `SAP_ALLOW_TCODES` when that is set |
 | `blockTcodes` | string[] | `SAP_BLOCK_TCODES` | transactions the script may not open or work in, added to `SAP_BLOCK_TCODES` |
 | `allowSystems` | string[] | `SAP_ALLOW_SYSTEMS` | the only systems (`"DEV"`, `"DEV/100"`) whose sessions are used; must be within `SAP_ALLOW_SYSTEMS` when that is set |
-| `allowLogoff` | boolean | `SAP_ALLOW_LOGOFF`, else `false` | may the script end sessions or the logon (`/nex`, Log Off) |
+| `allowLogoff` | boolean | `SAP_ALLOW_LOGOFF`, else `false` | may the script end sessions or the logon (`/nex`, Log Off). Under `SAP_ALLOW_LOGOFF=off` in the process environment it stays off whatever `allowLogoff` or `env` says |
 | `timeout` | number | `5000` | default timeout of `expect` and `waitFor`, in ms |
 | `trace` | `{ dir, name, screenshots? }` | none | record the run as a trace (a `.saptest.json` named after `name`, in `dir`, with step timings and screens); `screenshots: true` adds a PNG per step. See [Trace viewer](../guides/trace-viewer.md) |
 | `verify` | `VerifyOptions` | none | verified mode: compare each action with a lock file. See [Verified mode in a script](#verified-mode-in-a-script) |
@@ -71,7 +71,7 @@ fresh each time they are used, so they stay valid across actions.
 
 | Member | Returns | Does |
 | --- | --- | --- |
-| `look(options?)` | `Promise<string>` | the screen as text, compact by default (what an agent reads). `full: true` for every id and column; `id` for one control whole; with `id`, `rows: { from, to }` and `cols: string[]` |
+| `look(options?)` | `Promise<string>` | the screen as text, compact by default (what an agent reads). `full: true` for every id and column; `id` for one control whole; with `id`, `rows: { from, to }` and `cols: string[]`; `query` for only the lines that hold a text, with their containers |
 | `screen()` | `Promise<ParsedScreen>` | the screen parsed, once it has settled: `transaction`, `program`, `screen`, `title`, `status`, `windows`, `controls`, `text` |
 | `screenshot()` | `Promise<Buffer>` | a PNG of the session's window or tab |
 | `at(place)` | `Promise<boolean>` | is the session on this screen now? `"SAPMV45A/4001"` (program and screen number; leading zeros do not count) or `{ program?, screen?, transaction? }`. Only the parts given are compared. Reads once, never waits |
@@ -104,7 +104,7 @@ the action, as `sap_act` takes them ([Actions reference](actions.md)).
 | `dblclick(id, more?)` | double-clicks a list entry or a label |
 | `focus(id, more?)` | puts the cursor on a control |
 | `scroll(id, to, more?)` | scrolls a grid, table control, tree or list to a row, or to `"next"`, `"prev"`, `"first"`, `"last"` |
-| `open(app, { config }?)` | Fiori: opens a launchpad app by its intent (`"#SalesOrder-manage"`). Web Dynpro: opens an application by its name (`"/SCMTMS/FRE_ORDER"`) at its first screen, with `config` its configuration. Elsewhere it throws `ActionError`: use `okcode("/n<transaction>")` |
+| `open(app, { config, key }?)` | Fiori: opens a launchpad app by its intent (`"#SalesOrder-manage"`), and with `key` one object of it in display mode (`{ key: "4711" }`). Web Dynpro: opens an application by its name (`"/SCMTMS/FRE_ORDER"`) at its first screen, with `config` its configuration. Elsewhere it throws `ActionError`: use `okcode("/n<transaction>")` |
 | `save(options?)` | presses key 11 and returns the status bar (`StatusState`). With `acceptWarnings: true`, while the status bar shows a warning (W) it presses Enter, at most `max` times (default 3); a warning still there after that throws an `Error` |
 | `dismissInfo()` | confirms the popup in front when it only informs (text and Continue, no question, no input), by the rule a replay uses. `true` when it confirmed one; `false`, pressing nothing, when there is no popup or it asks something |
 
@@ -295,7 +295,7 @@ Any other subject gets matchers that check at once, take no options, and return 
 | Matcher | Passes when |
 | --- | --- |
 | `toBe(want)` | the value is `want` (`Object.is`) |
-| `toEqual(want)` | the value and `want` give the same JSON |
+| `toEqual(want)` | the value deeply equals `want` (key order free; `Map`, `Date`, `NaN` count; a key holding `undefined` counts as missing) |
 | `toContain(item)` | the string contains `item`, or the array holds it |
 | `toMatch(re)` | the value is a string that matches `re` |
 | `toBeTruthy()` | the value is truthy |

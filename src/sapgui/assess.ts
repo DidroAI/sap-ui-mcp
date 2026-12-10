@@ -29,12 +29,12 @@
  * The tables are in core/words.ts, shared with the other surfaces.
  */
 import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { actsIn, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, withoutShortcut } from "../core/safe-text.js";
-import { actWord, CLOSES_SESSIONS, visible, commitBesides, commitCode, commitWord, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actsIn, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
+import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
-import { allControls } from "./resolve.js";
+import { allControls, controlLabels } from "./resolve.js";
 
 export { commitCode, commitWord } from "../core/words.js";
 
@@ -69,8 +69,6 @@ const INPUT_TYPES = new Set(["GuiTextField", "GuiCTextField", "GuiPasswordField"
 const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
 /** A function whose safe word was outweighed (core/safe-text.ts): a commit that says why. */
 const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
-/** "Execute", "Ausführen", "Exécuter", "Ejecutar", "Start", "Run": what F8 does on a selection screen (it runs the report). */
-const EXECUTE_RE = /(?<![\p{L}\p{N}])(?:execute|exec\.?|run|start|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/giu;
 
 /**
  * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
@@ -98,10 +96,29 @@ function buttonKey(id: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** The function key a button's tooltip names: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11. */
+/**
+ * The function key a button's tooltip or text names at its end: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11,
+ * "Anzeigen Strg+S" -> 11 (core/safe-text.ts labelKey, the parser that takes the key off the words). Both are read:
+ * a Save key in either wins.
+ */
 function tooltipKey(b: Control): number | undefined {
-  const m = /\(([^()]+)\)\s*$/.exec(clean(b.tip) || clean(b.text));
-  return m?.[1] ? vkeyNumber(m[1]) : undefined;
+  const keys = [b.tip, b.text].map((t) => vkeyNumber(labelKey(t)));
+  return keys.find((k) => k !== undefined && SAVE_VKEYS.has(k)) ?? keys.find((k) => k !== undefined);
+}
+
+/** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
+const TABLE_CELL = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/;
+
+/** A value help's hit list in a popup: list lines or a grid, and no button of its own in its body. */
+function hitList(w: Screen["windows"][number]): boolean {
+  const usrButton = w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"));
+  return !usrButton && w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || (c.type === "GuiShell" && c.sub === "GridView"));
+}
+
+/** Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a hit list or the choice of a selection option. */
+function enterNamesHold(screen: Screen, win: string): boolean {
+  const w = screen.windows.find((x) => x.id === win);
+  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w));
 }
 
 /** The question of the active popup, when it asks whether to save, post, delete... */
@@ -109,13 +126,15 @@ export function commitQuestion(screen: Screen): string | undefined {
   const w = screen.windows.find((x) => x.id === screen.activeWindow);
   if (!w || w.id === "wnd[0]") return undefined;
   // A value-help hit list (list lines or a grid, no button of its own) is not a question, whatever its entries say.
+  if (hitList(w)) return undefined;
   const usrButton = w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"));
-  const hitList = w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || (c.type === "GuiShell" && c.sub === "GridView"));
-  if (hitList && !usrButton) return undefined;
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
   // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
   // such as MM03's "Create views selected" asks nothing.
-  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id).map((c) => clean(c.text));
+  // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
+  // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
+  const view = viewDialog(screen.language, w.title);
+  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id && !(view && TABLE_CELL.test(c.id))).map((c) => clean(c.text));
   // A popup titled like the main window carries the transaction's name, not a question.
   const own = clean(w.title) !== clean(screen.windows.find((x) => x.id === "wnd[0]")?.title);
   const question = [own ? w.title : "", ...texts].filter(Boolean).join(" ").replace(/\s+/g, " ");
@@ -281,19 +300,31 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
     return { risk: "navigate", reason: `"${shown(b)}" on the popup "${short(question)}" deletes a line of the new document, which is not saved yet` };
   if (question && b.id.startsWith(`${screen.activeWindow}/`) && !declines(screen, b))
     return endsLogon(question) ? closes(`"${shown(b)}" on the popup "${short(question)}"`) : commit(`"${shown(b)}" on the popup "${short(question)}"`);
+  // The transaction's display/change switch ("Switch Between Display and Change (F6)" in BP): it saves nothing, and
+  // with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
+  if (screen.activeWindow === "wnd[0]" && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(b.id) && !b.id.includes("/shell") && switchesMode(b.text, b.tip))
+    return { risk: "navigate", reason: `${named} switches between display and change mode` };
   // A safe word, unless the label says it does more ("Close Period", "Print Overview": core/safe-text.ts).
   // Said once, that holds on every path below: a key, a display screen or a twin does not excuse it.
   const safe = safeTexts(screen.language, b.text, b.tip);
   if (typeof safe === "string") return outweighed(named, safe);
   if (key !== undefined && SAFE_VKEYS.has(key)) {
     // F8 is Execute, which runs the selection; any other word that acts beside a safe key ("Print" on F8, "Copy" on F2) is held back.
-    const act = actsIn([b.text, b.tip].map(withoutShortcut).join(" ").replace(EXECUTE_RE, " "));
-    if (act) return outweighed(named, `"${act}" names a function that acts beyond the screen`);
+    // Enter's own names ("Copy (Enter)", "Adopt (Enter)": core/safe-text.ts namesEnter) are no act in a list's view
+    // dialog or a hit list (enterNamesHold); in SE38's "Copy Program" popup Enter copies. "Adopt" is no act word, but
+    // as Enter's name it is Copy's twin: held back where Copy is.
+    const names = key === 0 && onlyEnterNames(b.text, b.tip);
+    const act = keyActs(b.text, b.tip) ?? (names ? withoutShortcut(b.text || b.tip).toLowerCase() : undefined);
+    if (act && !(names && enterNamesHold(screen, win))) return outweighed(named, `"${act}" names a function that acts beyond the screen`);
     // F8 is the program's own key: it decides only where the words say no more than Execute, and with no words only
     // on a selection screen (core/safe-text.ts ownKeyDecides). "Settle (F8)" is judged by its words below, as any button.
     if (ownKeyDecides(key, selectionScreen(screen, win), b.text, b.tip)) return { risk: "navigate", reason: named };
   }
   if (safe === true) return { risk: "navigate", reason: named };
+  // ALV's own totals on a screen of ALV's own program, and a document key of a list that only displays (core/words.ts).
+  const appBar = /^wnd\[0\]\/tbar\[1\]\//.test(b.id);
+  if (appBar && [b.text, b.tip].some((t) => alvTotals(screen.program, t))) return { risk: "navigate", reason: `${named} totals a column of ALV's list` };
+  if (appBar && [b.text, b.tip].some((t) => documentKey(screen.transaction, t)) && !actWord(b.text, b.tip)) return { risk: "navigate", reason: `${named} displays the document of the chosen line` };
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS).
   if (bodyButton(screen, b) && itemViewButton(screen.program, sapName(b.id), `${clean(b.text)} ${clean(b.tip)}`)) return { risk: "navigate", reason: `${named} moves to another view of the document` };
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
@@ -302,7 +333,35 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (displayButton(screen, b)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
   const twin = mainTwin(screen, b);
   if (twin && displayButton(screen, twin)) return { risk: "navigate", reason: `${named} repeats the button of a screen that only displays` };
+  // A view button of a screen in change mode that has the display/change switch (BP's "Company Code"): in display mode
+  // the transaction's buttons read (displayButton). The refusal says so, in place of the general way round it (UNSURE).
+  // Only where the screen is in change mode and the switch makes it a display screen: Save on offer and a title that
+  // names change ("Change Organization"). On ME22N in display mode ("Standard PO ...", Save greyed) switching would
+  // take the lock and the button would still be refused.
+  const toggle = /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(b.id) && !actWord(b.text, b.tip) ? modeSwitch(screen) : undefined;
+  if (toggle && toggle.id !== b.id)
+    return {
+      ...notSafe(`${named} on a screen in change mode`),
+      instead: `To read, switch to display mode first (button "${shown(toggle)}", ${toggle.id.replace(/^wnd\[0\]\/tbar\[1\]\//, "")}) and press it there; nothing is saved. If SAP asks whether to save, Cancel and tell the user: do not answer No to input you did not type.`,
+    };
   return notSafe(named);
+}
+
+/**
+ * The display/change switch of the main window's application toolbar (core/safe-text.ts switchesMode), with no popup
+ * open, on a screen in change mode: Save on offer and a title that names change (core/words.ts changeTitle).
+ */
+function modeSwitch(screen: Screen): Control | undefined {
+  if (screen.activeWindow !== "wnd[0]") return undefined;
+  const main = screen.windows.find((w) => w.id === "wnd[0]");
+  if (!main || !changeTitle(screen.language, main.title)) return undefined;
+  const saves = main.controls.some((c) => {
+    if (c.type !== "GuiButton" || c.changeable === false) return false;
+    const key = buttonKey(c.id) ?? tooltipKey(c);
+    return key !== undefined && SAVE_VKEYS.has(key);
+  });
+  if (!saves) return undefined;
+  return main.controls.find((c) => c.type === "GuiButton" && /^wnd\[0\]\/tbar\[1\]\/btn\[\d+\]$/.test(c.id) && switchesMode(c.text, c.tip));
 }
 
 function assessMenu(screen: Screen, m: Control | undefined): Assessment {
@@ -476,14 +535,68 @@ function okcodeOwn(screen: Screen, k: ReturnType<typeof okcodeKind>, how: string
     default:
       // On SAP Easy Access a plain word is a transaction code.
       if (!k.code.startsWith("/") && /^[A-Z0-9_]+$/.test(k.code) && MENU_PROGRAMS.has(screen.program.toUpperCase())) return { risk: "navigate", reason: how };
+      if (debuggerCommand(k.code)) return { ...commit(`${how} ${debuggerCommand(k.code)}`), refusal: debuggerCommandRefusal(k.code) };
       return commit(`${how} (a command or function code that the server cannot classify)`);
   }
+}
+
+/** What "select" acts on (index.ts act): a tab, a radio button, a menu entry, a context menu's entry, a table control's row. */
+export const SELECT_TYPES: ReadonlySet<string> = new Set(["GuiTab", "GuiRadioButton", "GuiMenu", "GuiContextMenu", "GuiTableRow"]);
+
+/**
+ * Why press, click or select cannot act on a control of this kind, as the driver says it (index.ts act), or undefined.
+ * A table's or grid's row ("row"), a tab strip, a button and a checkbox are acted on (as the tab, a press, a tick).
+ */
+export function kindRefusal(action: Action, target: Control): string | undefined {
+  const id = target.id;
+  const listed = target.type === "GuiTableControl" || (target.type === "GuiShell" && target.sub === "GridView");
+  if (target.type === "GuiTabStrip" || (listed && action.row !== undefined)) return undefined;
+  if (action.do === "press" || action.do === "click")
+    return target.type === "GuiButton" || target.type === "GuiTab" ? undefined : `${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`;
+  if (action.do !== "select" || target.type === "GuiButton" || target.type === "GuiCheckBox" || SELECT_TYPES.has(target.type)) return undefined;
+  if (listed) return `${id} is a ${target.type === "GuiTableControl" ? "table" : "grid"}: "select" needs "row", e.g. {"do":"select","id":"${id}","row":0}.`;
+  return `${id} is a ${target.type}, which cannot be selected: "select" takes a tab, a radio button, a menu entry, or a table or grid row with "row". Use "set" for a field, "check" for a checkbox, "dblclick" for a list entry, "focus" to put the cursor on it.`;
+}
+
+/** The last part of a control's id: `wnd[0]/usr/tabsTS/tabpT\01` -> `tabpT\01`. */
+const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+
+/**
+ * The tab of a tab strip that an action's value names ({"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}),
+ * as Web GUI's tabOfStrip finds it: by its id (whole, or its last part), its name, its title, or the start of one title.
+ * Selecting the strip with it is a click on that tab. An ActionError with the strip's tabs when the value names none.
+ */
+export function stripTab(screen: Screen, strip: Control, value: unknown): Control {
+  const tabs = allControls(screen).filter((c) => c.type === "GuiTab" && c.id.startsWith(`${strip.id}/`) && !c.id.slice(strip.id.length + 1).includes("/"));
+  const want = typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+  const low = want.toLowerCase();
+  const title = (c: Control) => clean(c.text || c.tip).toLowerCase();
+  const own = want.replace(/^\/app\/con\[\d+\]\/ses\[\d+\]\//, "");
+  const starts = low ? tabs.filter((t) => title(t).startsWith(low)) : [];
+  const hit = want
+    ? (tabs.find((t) => t.id === own || t.id.endsWith(`/${own}`) || t.name === want || tail(t.id).toLowerCase() === low) ?? tabs.find((t) => title(t) === low) ?? (starts.length === 1 ? starts[0] : undefined))
+    : undefined;
+  if (hit) return hit;
+  const first = tabs.find((t) => !t.selected && t.id !== strip.selectedTab) ?? tabs[0];
+  if (!first) throw new ActionError(`${tail(strip.id)} is a tab strip, and its tabs were not read: look at the screen again (sap_look) and select a tab by its id.`);
+  const sel = (t: Control) => t.selected || t.id === strip.selectedTab;
+  throw new ActionError(
+    `${tail(strip.id)} is a tab strip${want ? ` with no tab "${want}"` : ""}: select one of its tabs by its id, e.g. {"do":"select","id":"${tail(first.id)}"}. Tabs: ${tabs.map((t) => `${tail(t.id)} ${clean(t.text || t.tip)}${sel(t) ? " (selected)" : ""}`).join(", ")}.`,
+  );
 }
 
 /**
  * @param target the control the action's id means (resolve.ts), when it has one and it was found.
  */
 export function assess(screen: Screen, action: Action, target?: Control): Assessment {
+  const a = judge(screen, action, target);
+  // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
+  const active = screen.activeWindow;
+  if (a.risk !== "commit" || !active || active === "wnd[0]") return a;
+  return { ...a, popup: clean(screen.windows.find((w) => w.id === active)?.title) };
+}
+
+function judge(screen: Screen, action: Action, target?: Control): Assessment {
   const active = screen.activeWindow ?? "wnd[0]";
   const menu = target?.type === "GuiMenu" || /\/mbar\/menu\[/.test(target?.id ?? action.id ?? "");
   switch (action.do) {
@@ -516,8 +629,14 @@ export function assess(screen: Screen, action: Action, target?: Control): Assess
       if (action.do === "dblclick" && (action.node !== undefined || action.row !== undefined)) return or({ risk: "navigate", reason: "open a row" });
       if (menu) return or(assessMenu(screen, target));
       // Nothing to press: the driver could not find it either. Say so instead of "may write".
-      if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id ?? "")))}. Use an id from sap_look (the screen may have changed).`);
+      if (!target) throw new ActionError(`No control "${action.id ?? ""}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id ?? ""), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
       if (f2?.risk === "commit") return f2;
+      // A tab strip with the tab in "value" (bench P2P-06: select tabsITEM_DETAIL, tabpTABIDT16): a click on that tab,
+      // judged as the tab, and the act goes to it (resolved). A value that names no tab is said with the strip's tabs.
+      if (target.type === "GuiTabStrip" && action.do !== "dblclick") {
+        const tab = stripTab(screen, target, action.value);
+        return { risk: "navigate", reason: `${action.do} tab "${shown(tab)}"`, resolved: tab.id };
+      }
       if (BUTTON_TYPES.has(target.type)) return assessButton(screen, target, "button ");
       if (INERT_TYPES.has(target.type)) return { risk: "navigate", reason: action.do };
       // A click on a grid's or a table's row: the driver selects the row (and puts the cursor on the cell), as "select" with "row".
@@ -525,6 +644,10 @@ export function assess(screen: Screen, action: Action, target?: Control): Assess
         return { risk: "navigate", reason: "select a row" };
       // A shell (grid, tree, HTML viewer): selecting it moves the focus. Anything else is not known.
       if (target.type === "GuiShell" && action.do !== "press" && action.do !== "click") return { risk: "navigate", reason: action.do };
+      // A kind of control the action does not work on (press on a user area, select on a container): the driver
+      // would refuse it too, so nothing can be sent. Said with what to use instead, not as a write to give up on.
+      const kind = kindRefusal(action, target);
+      if (kind) throw new ActionError(kind);
       return notSafe(`${action.do} on ${target.type} "${shown(target)}"`);
     }
     case "toolbar": {

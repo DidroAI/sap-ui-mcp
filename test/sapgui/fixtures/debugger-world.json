@@ -1,0 +1,350 @@
+{
+ "active": "/app/con[0]/ses[1]",
+ "connections": [
+  {
+   "Id": "/app/con[0]",
+   "Description": "DEM demo system",
+   "DisabledByServer": false,
+   "sessions": [
+    {
+     "name": "s0",
+     "Id": "/app/con[0]/ses[0]",
+     "Info": {
+      "SystemName": "DEM",
+      "Client": "100",
+      "User": "TESTER",
+      "Transaction": "VA03",
+      "Program": "SAPMV45A",
+      "ScreenNumber": 102,
+      "SessionNumber": 1,
+      "Language": "EN"
+     },
+     "active": "wnd[0]",
+     "windows": [
+      {
+       "Type": "GuiMainWindow",
+       "Id": "/app/con[0]/ses[0]/wnd[0]",
+       "Name": "wnd[0]",
+       "Text": "Display Sales Order: Initial Screen",
+       "kids": [
+        {
+         "Type": "GuiToolbar",
+         "Id": "/app/con[0]/ses[0]/wnd[0]/tbar[0]",
+         "Name": "tbar[0]",
+         "kids": [
+          {
+           "Type": "GuiOkCodeField",
+           "Id": "/app/con[0]/ses[0]/wnd[0]/tbar[0]/okcd",
+           "Name": "okcd",
+           "Text": ""
+          }
+         ]
+        },
+        {
+         "Type": "GuiTitlebar",
+         "Id": "/app/con[0]/ses[0]/wnd[0]/titl",
+         "Name": "titl",
+         "Text": "Display Sales Order: Initial Screen",
+         "kids": []
+        },
+        {
+         "Type": "GuiUserArea",
+         "Id": "/app/con[0]/ses[0]/wnd[0]/usr",
+         "Name": "usr",
+         "kids": []
+        },
+        {
+         "Type": "GuiStatusbar",
+         "Id": "/app/con[0]/ses[0]/wnd[0]/sbar",
+         "Name": "sbar",
+         "Text": "",
+         "MessageType": "",
+         "kids": [
+          {
+           "Type": "GuiStatusPane",
+           "Id": "/app/con[0]/ses[0]/wnd[0]/sbar/pane[0]",
+           "Name": "pane[0]",
+           "Text": ""
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "stopped": true
+    },
+    {
+     "name": "s1",
+     "Id": "/app/con[0]/ses[1]",
+     "Info": {
+      "SystemName": "DEM",
+      "Client": "100",
+      "User": "TESTER",
+      "Transaction": "S000",
+      "Program": "RSTPDAMAIN",
+      "ScreenNumber": 100,
+      "SessionNumber": 2,
+      "Language": "EN"
+     },
+     "active": "wnd[0]",
+     "windows": [
+      {
+       "Type": "GuiMainWindow",
+       "Id": "/app/con[0]/ses[1]/wnd[0]",
+       "Name": "wnd[0]",
+       "Text": "ABAP Debugger(1)  (Exclusive)",
+       "kids": [
+        {
+         "Type": "GuiToolbar",
+         "Id": "/app/con[0]/ses[1]/wnd[0]/tbar[0]",
+         "Name": "tbar[0]",
+         "kids": [
+          {
+           "Type": "GuiOkCodeField",
+           "Id": "/app/con[0]/ses[1]/wnd[0]/tbar[0]/okcd",
+           "Name": "okcd",
+           "Text": ""
+          }
+         ]
+        },
+        {
+         "Type": "GuiTitlebar",
+         "Id": "/app/con[0]/ses[1]/wnd[0]/titl",
+         "Name": "titl",
+         "Text": "ABAP Debugger(1)  (Exclusive)",
+         "kids": []
+        },
+        {
+         "Type": "GuiUserArea",
+         "Id": "/app/con[0]/ses[1]/wnd[0]/usr",
+         "Name": "usr",
+         "kids": [
+          {
+           "Type": "GuiSimpleContainer",
+           "Id": "/app/con[0]/ses[1]/wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100",
+           "Name": "TPDAMAIN",
+           "kids": [
+            {
+             "Type": "GuiSimpleContainer",
+             "Id": "/app/con[0]/ses[1]/wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:0502",
+             "Name": "SUB_PRG_INFO",
+             "kids": [
+              {
+               "Type": "GuiTextField",
+               "Id": "/app/con[0]/ses[1]/wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:0502/txtDYNPRO_INFO-PROGRAM",
+               "Name": "DYNPRO_INFO-PROGRAM",
+               "Text": "SAPMV45A",
+               "Changeable": false
+              },
+              {
+               "Type": "GuiTextField",
+               "Id": "/app/con[0]/ses[1]/wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:0502/txtDYNPRO_INFO-DYNPNR",
+               "Name": "DYNPRO_INFO-DYNPNR",
+               "Text": "0102",
+               "Changeable": false
+              },
+              {
+               "Type": "GuiTextField",
+               "Id": "/app/con[0]/ses[1]/wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:0502/txtDYNPRO_INFO-DYNPLINE",
+               "Name": "DYNPRO_INFO-DYNPLINE",
+               "Text": "19",
+               "Changeable": false
+              },
+              {
+               "Type": "GuiTextField",
+               "Id": "/app/con[0]/ses[1]/wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:0502/txtDYNPRO_INFO-DYNPEVENT",
+               "Name": "DYNPRO_INFO-DYNPEVENT",
+               "Text": "PAI",
+               "Changeable": false
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "Type": "GuiStatusbar",
+         "Id": "/app/con[0]/ses[1]/wnd[0]/sbar",
+         "Name": "sbar",
+         "Text": "",
+         "MessageType": "",
+         "kids": [
+          {
+           "Type": "GuiStatusPane",
+           "Id": "/app/con[0]/ses[1]/wnd[0]/sbar/pane[0]",
+           "Name": "pane[0]",
+           "Text": ""
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "s2",
+     "Id": "/app/con[0]/ses[2]",
+     "Info": {
+      "SystemName": "DEM",
+      "Client": "100",
+      "User": "TESTER",
+      "Transaction": "VA03",
+      "Program": "SAPMSSY3",
+      "ScreenNumber": 131,
+      "SessionNumber": 3,
+      "Language": "EN"
+     },
+     "active": "wnd[0]",
+     "windows": [
+      {
+       "Type": "GuiMainWindow",
+       "Id": "/app/con[0]/ses[2]/wnd[0]",
+       "Name": "wnd[0]",
+       "Text": "Classic ABAP Debugger",
+       "kids": [
+        {
+         "Type": "GuiToolbar",
+         "Id": "/app/con[0]/ses[2]/wnd[0]/tbar[0]",
+         "Name": "tbar[0]",
+         "kids": [
+          {
+           "Type": "GuiOkCodeField",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/tbar[0]/okcd",
+           "Name": "okcd",
+           "Text": ""
+          }
+         ]
+        },
+        {
+         "Type": "GuiTitlebar",
+         "Id": "/app/con[0]/ses[2]/wnd[0]/titl",
+         "Name": "titl",
+         "Text": "Classic ABAP Debugger",
+         "kids": []
+        },
+        {
+         "Type": "GuiUserArea",
+         "Id": "/app/con[0]/ses[2]/wnd[0]/usr",
+         "Name": "usr",
+         "kids": [
+          {
+           "Type": "GuiTextField",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/usr/txtABDBG-REPID",
+           "Name": "ABDBG-REPID",
+           "Text": "SAPMV45A",
+           "Changeable": false
+          },
+          {
+           "Type": "GuiTextField",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/usr/txtABDBG-SREPID",
+           "Name": "ABDBG-SREPID",
+           "Text": "MV45AI0V_VBAK-VBELN_ERM",
+           "Changeable": false
+          },
+          {
+           "Type": "GuiTextField",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/usr/txtABDBG-FLINE",
+           "Name": "ABDBG-FLINE",
+           "Text": "15",
+           "Changeable": true
+          },
+          {
+           "Type": "GuiBox",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/usr/boxABDBG-EVENT",
+           "Name": "ABDBG-EVENT",
+           "Text": "MODULE (PAI) VBAK-VBELN_ERM",
+           "kids": []
+          },
+          {
+           "Type": "GuiSimpleContainer",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/usr/sub:SAPMSSY3:0131",
+           "Name": "SAPMSSY3:0131",
+           "kids": [
+            {
+             "Type": "GuiTextField",
+             "Id": "/app/con[0]/ses[2]/wnd[0]/usr/sub:SAPMSSY3:0131/txtABDBG-ACTUAL[0,0]",
+             "Name": "ABDBG-ACTUAL",
+             "Text": "",
+             "Changeable": false,
+             "IconName": "B_SPCE"
+            },
+            {
+             "Type": "GuiTextField",
+             "Id": "/app/con[0]/ses[2]/wnd[0]/usr/sub:SAPMSSY3:0131/txtABDBG-CURRLINE[0,6]",
+             "Name": "ABDBG-CURRLINE",
+             "Text": "  IF FCODE = 'SUCH'.",
+             "Changeable": false
+            },
+            {
+             "Type": "GuiTextField",
+             "Id": "/app/con[0]/ses[2]/wnd[0]/usr/sub:SAPMSSY3:0131/txtABDBG-ACTUAL[1,0]",
+             "Name": "ABDBG-ACTUAL",
+             "Text": "",
+             "Changeable": false,
+             "IconName": "B_ARRI"
+            },
+            {
+             "Type": "GuiTextField",
+             "Id": "/app/con[0]/ses[2]/wnd[0]/usr/sub:SAPMSSY3:0131/txtABDBG-CURRLINE[1,6]",
+             "Name": "ABDBG-CURRLINE",
+             "Text": "    PERFORM VBAK-VBELN_ERMITTELN(SAPFV45K).",
+             "Changeable": false
+            },
+            {
+             "Type": "GuiTextField",
+             "Id": "/app/con[0]/ses[2]/wnd[0]/usr/sub:SAPMSSY3:0131/txtABDBG-ACTUAL[2,0]",
+             "Name": "ABDBG-ACTUAL",
+             "Text": "",
+             "Changeable": false,
+             "IconName": "B_SPCE"
+            },
+            {
+             "Type": "GuiTextField",
+             "Id": "/app/con[0]/ses[2]/wnd[0]/usr/sub:SAPMSSY3:0131/txtABDBG-CURRLINE[2,6]",
+             "Name": "ABDBG-CURRLINE",
+             "Text": "  ENDIF.",
+             "Changeable": false
+            }
+           ]
+          },
+          {
+           "Type": "GuiTextField",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/usr/txtABDBG-VNAME1",
+           "Name": "ABDBG-VNAME1",
+           "Text": "VBAK-VBELN",
+           "Changeable": true
+          },
+          {
+           "Type": "GuiTextField",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/usr/txtABDBG-V1VALUE",
+           "Name": "ABDBG-V1VALUE",
+           "Text": "0000005000",
+           "Changeable": true,
+           "Modified": false
+          }
+         ]
+        },
+        {
+         "Type": "GuiStatusbar",
+         "Id": "/app/con[0]/ses[2]/wnd[0]/sbar",
+         "Name": "sbar",
+         "Text": "",
+         "MessageType": "",
+         "kids": [
+          {
+           "Type": "GuiStatusPane",
+           "Id": "/app/con[0]/ses[2]/wnd[0]/sbar/pane[0]",
+           "Name": "pane[0]",
+           "Text": ""
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

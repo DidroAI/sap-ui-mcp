@@ -97,7 +97,8 @@ const isFioriHead = (l: string): boolean => /^[\w.]+ #\S/.test(l) && l.includes(
 
 /**
  * A Fiori table's column titles, and its row count when the head says one: the head ends with
- * "(3 rows, 3 loaded; rows 0-2 here)", or "(2 loaded; rows 0-1 here)" when the binding gives no count.
+ * "(3 rows, 3 loaded; rows 0-2 here)", or "(2 loaded; rows 0-1 here)" when the binding gives no count; a grid
+ * table's, "(30 rows and a total row, 12 drawn; rows 0-11 here)".
  */
 function fioriColumns(head: string): { titles: string[]; total?: number } {
   const rest = head.slice(head.indexOf(" columns: ") + " columns: ".length);
@@ -105,7 +106,7 @@ function fioriColumns(head: string): { titles: string[]; total?: number } {
   let total: number | undefined;
   // The last " (" that starts with a count: a column title may hold parentheses, the notes after it ("(STALE: ...)") too.
   for (let p = rest.lastIndexOf(" ("); p >= 0; p = p > 0 ? rest.lastIndexOf(" (", p - 1) : -1) {
-    const m = /^ \((\d+) (rows|loaded)\b/.exec(rest.slice(p, p + 32));
+    const m = /^ \((\d+) (rows|loaded|drawn)\b/.exec(rest.slice(p, p + 32));
     if (!m) continue;
     cut = p;
     if (m[2] === "rows") total = Number(m[1]);
@@ -262,9 +263,16 @@ export class GridLocator {
     return `grid ${this.id}`;
   }
 
-  /** The rows on screen, or rows `from`..`to` (counted from 0; the control is scrolled there). */
+  /**
+   * The rows on screen, or rows `from`..`to` (counted from 0; the control is scrolled there). A grid not on the
+   * screen is `found: false`; any other failure (Drift, a closed session) throws: it says nothing about the grid.
+   */
   async state(range?: { from: number; to: number }): Promise<GridState> {
-    const text = await this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: Error) => e.message);
+    const text = await this.sap.look({ id: this.id, ...(range ? { rows: range } : {}) }).catch((e: unknown) => {
+      // By name: an isolated workflow gets host errors back as plain Errors that keep only name and message.
+      if ((e as Error)?.name === "ActionError" && /^No control /.test((e as Error).message)) return (e as Error).message;
+      throw e;
+    });
     return parseGrid(text, this.id);
   }
 

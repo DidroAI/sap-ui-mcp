@@ -18,7 +18,7 @@ Longer prompts for common tasks: [prompts/](prompts/).
 
 ## Recorded tests
 
-A test recorded with `sap_record` and replayed without a model: [recorded-test/](recorded-test/).
+A test recorded with `sap_record` (listed with `SAP_RECORD_TOOLS=on`) and replayed without a model: [recorded-test/](recorded-test/).
 
 ## SDK
 

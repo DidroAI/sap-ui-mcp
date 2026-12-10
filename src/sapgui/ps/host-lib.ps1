@@ -161,10 +161,183 @@ function Get-Engine {
   , $eng
 }
 
+# ---- sessions that do not answer -------------------------------------------------
+# A session stopped in the ABAP Debugger answers no scripting call, not even its Id, for as long as it is
+# stopped; the debugger's own session does the same while the program runs (live, 2026-12-07). A call to
+# such a session waits forever, and this host answers one request at a time: so a session is first read on
+# a thread of its own, with a time limit, and one that does not answer is never called on this thread.
+
+# The name the threads bind, as Get-SapGui does. (test/sapgui/fake-host.ps1 replaces it with its fake.)
+$script:moniker = 'SAPGUI'
+$script:pool = $null
+# Reads still waiting on a session that does not answer, by key: that key is not read again until it ends.
+$script:stuck = @{}
+# The session id last read at each place ("0/1": connection 0, its second session): a stopped session's id cannot be read.
+$script:known = @{}
+$READ_MS = 1500
+
+# Run on a thread of the pool: one session, by id, by place ($c, $s), or the active one ($c -lt 0).
+$READ_SESSION = {
+  param([string]$moniker, [int]$c, [int]$s, [string]$sid)
+  $ErrorActionPreference = 'Stop'
+  $COM = [System.__ComObject]
+  # Not $F: PowerShell's names ignore case, and $f below is the session's facts.
+  $HOW = [System.Reflection.BindingFlags]::GetProperty -bor [System.Reflection.BindingFlags]::InvokeMethod
+  function G($o, [string]$n, $a) { $r = $COM.InvokeMember($n, $HOW, $null, $o, $a); if ($r -is [System.DBNull]) { return , $null }; , $r }
+  function T($o, [string]$n, $a) { try { $r = G $o $n $a; , $r } catch { , $null } }
+  $rot = [System.Runtime.InteropServices.Marshal]::BindToMoniker($moniker)
+  $eng = G $rot 'GetScriptingEngine'
+  if ($sid) { $ses = G $eng 'FindById' @($sid, $false) }
+  elseif ($c -lt 0) { $ses = G $eng 'ActiveSession' }
+  else { $ses = G (G (G (G $eng 'Children') 'ElementAt' @($c)) 'Children') 'ElementAt' @($s) }
+  if ($null -eq $ses) { return @{ none = $true } }
+  $f = @{ id = [string](G $ses 'Id'); busy = [bool](G $ses 'Busy') }
+  if ($f.busy) { return $f }
+  $info = G $ses 'Info'
+  $f.program = [string](T $info 'Program')
+  $f.sessionNumber = [int](T $info 'SessionNumber')
+  # The ABAP Debugger: its title names the session it debugs, "ABAP Debugger(1) ..."; its screen, where that one stopped.
+  if ($f.program -eq 'RSTPDAMAIN') {
+    $d = @{}
+    $w = T (T $ses 'Children') 'ElementAt' @(0)
+    $title = [string](T $w 'Text')
+    if ($title -match '\((\d+)\)') { $d.session = [int]$Matches[1] }
+    # "(Exclusive)": its steps do not commit the program's database work (debugger.ts isExclusive).
+    if ($title -match '\(Exclusive\)') { $d.exclusive = $true }
+    # A screen's flow logic (subscreen 0502), or ABAP code (0501: program, include, line, event type and name).
+    $sub = 'wnd[0]/usr/ssubTPDAMAIN:SAPLSTPDA_CARRIER:0100/subSUB_PRG_INFO:SAPLSTPDA_CARRIER:'
+    $spots = @(
+      @('program', '0502/txtDYNPRO_INFO-PROGRAM'), @('screen', '0502/txtDYNPRO_INFO-DYNPNR'), @('line', '0502/txtDYNPRO_INFO-DYNPLINE'), @('event', '0502/txtDYNPRO_INFO-DYNPEVENT'),
+      @('program', '0501/txtPROGRAM_INFO-PROGRAM'), @('include', '0501/txtPROGRAM_INFO-INCLUDE'), @('line', '0501/txtPROGRAM_INFO-LINE'), @('event', '0501/txtPROGRAM_INFO-EVENTTYPE'), @('eventName', '0501/txtPROGRAM_INFO-EVENTNAME'))
+    foreach ($k in $spots) {
+      # The parentheses: in PowerShell the comma binds before "+".
+      $o = T $ses 'FindById' @(($sub + $k[1]), $false)
+      if ($null -ne $o) { $v = ([string](T $o 'Text')).Trim(); if ($v) { $d[$k[0]] = $v } }
+    }
+    if ($d['eventName']) { $d['event'] = ([string]$d['event'] + ' ' + [string]$d['eventName']).Trim(); $d.Remove('eventName') }
+    if ($d['include'] -and $d['include'] -eq $d['program']) { $d.Remove('include') }
+    $f.debugger = $d
+  }
+  # The classic ABAP Debugger (/hset debugger=classic) takes over the debugged session's own window, which answers
+  # while the program is stopped: ABAP code (screen 131) or a screen's flow logic (121). The current statement is
+  # the source row whose ABDBG-ACTUAL shows an arrow; ABDBG-FLINE is the line of the first row shown.
+  elseif ($f.program -eq 'SAPMSSY3') {
+    $d = @{ classic = $true; session = $f.sessionNumber }
+    $usr = 'wnd[0]/usr/'
+    $spots = @(@('program', 'txtABDBG-REPID'), @('program', 'txtABDBG-DYNAME'), @('include', 'txtABDBG-SREPID'), @('screen', 'txtABDBG-DYNUMB'),
+      @('event', 'boxABDBG-EVENT'), @('event', 'boxABDBG-DEVENT'), @('first', 'txtABDBG-FLINE'))
+    foreach ($k in $spots) {
+      if ($d[$k[0]]) { continue }
+      $o = T $ses 'FindById' @(($usr + $k[1]), $false)
+      if ($null -ne $o) { $v = ([string](T $o 'Text')).Trim(); if ($v) { $d[$k[0]] = $v } }
+    }
+    if ($d['first'] -match '^\d+$') {
+      for ($r = 0; $r -lt 100; $r++) {
+        $o = T $ses 'FindById' @(($usr + 'sub:SAPMSSY3:0131/txtABDBG-ACTUAL[' + $r + ',0]'), $false)
+        if ($null -eq $o) { break }
+        $ic = [string](T $o 'IconName')
+        if ($ic -and $ic -ne 'B_SPCE') { $d['line'] = [string]([int]$d['first'] + $r); break }
+      }
+    }
+    $d.Remove('first')
+    if ($d['include'] -and $d['include'] -eq $d['program']) { $d.Remove('include') }
+    $f.debugger = $d
+  }
+  $f
+}
+
+# Starts a read on a thread; $null when the last read of that key still waits (the session still does not answer).
+function Start-Read([string]$key, [int]$c, [int]$s, [string]$sid) {
+  # No name to bind (the test fake, which lives on this thread only): every read is said to have failed.
+  if (-not $script:moniker) { return @{ off = $true } }
+  $old = $script:stuck[$key]
+  if ($null -ne $old) {
+    if (-not $old.handle.IsCompleted) { return $null }
+    try { [void]$old.ps.EndInvoke($old.handle) } catch { }
+    $old.ps.Dispose()
+    $script:stuck.Remove($key)
+  }
+  if ($null -eq $script:pool) {
+    # STA, as this thread: SAP GUI's scripting object answers DISP_E_UNKNOWNNAME to a thread of the multithreaded apartment.
+    $p = [RunspaceFactory]::CreateRunspacePool(1, 16)
+    $p.ApartmentState = [System.Threading.ApartmentState]::STA
+    $p.Open()
+    $script:pool = $p
+  }
+  $ps = [PowerShell]::Create()
+  $ps.RunspacePool = $script:pool
+  [void]$ps.AddScript($READ_SESSION).AddArgument($script:moniker).AddArgument($c).AddArgument($s).AddArgument($sid)
+  @{ key = $key; ps = $ps; handle = $ps.BeginInvoke() }
+}
+
+# The read's answer; $null when it did not end by the deadline (it is kept: its key does not answer until it ends);
+# @{ failed = $true } when it threw.
+function End-Read($job, [DateTime]$deadline) {
+  if ($null -eq $job) { return $null }
+  if ($job['off']) { return @{ failed = $true } }
+  $left = [int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+  if (-not $job.handle.AsyncWaitHandle.WaitOne($left)) { $script:stuck[$job.key] = $job; return $null }
+  $out = $null
+  try { $out = $job.ps.EndInvoke($job.handle) } catch { } finally { $job.ps.Dispose() }
+  if ($null -eq $out -or $out.Count -eq 0) { return @{ failed = $true } }
+  # .PSObject.BaseObject, not .BaseObject: on a hashtable that reads its key "BaseObject" ($null).
+  $r = $out[0].PSObject.BaseObject
+  , $r
+}
+
+# Every session of every connection, each read on its own thread: @{ c; s; facts } with facts $null where it does not answer.
+function Read-Places($eng) {
+  $jobs = New-List
+  $c = 0
+  foreach ($con in (Items (T $eng 'Children'))) {
+    $n = 0
+    $kids = T $con 'Children'
+    if ($null -ne $kids) { $n = [int](T $kids 'Count') }
+    for ($s = 0; $s -lt $n; $s++) { [void]$jobs.Add(@{ c = $c; s = $s; job = (Start-Read "place:$c/$s" $c $s '') }) }
+    $c++
+  }
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($READ_MS)
+  foreach ($j in $jobs) {
+    $j.facts = End-Read $j.job $deadline
+    if ($null -ne $j.facts -and $j.facts.id) { $script:known["$($j.c)/$($j.s)"] = $j.facts.id }
+  }
+  , $jobs
+}
+
+# Why a session that did not answer cannot be used: "STOPPED: <debugger id>|<its number>|<where it stopped>",
+# the debugger's part empty when no debugger is open.
+function Stopped-Error($places) {
+  foreach ($p in $places) {
+    $d = $null
+    if ($null -ne $p.facts) { $d = $p.facts['debugger'] }
+    # The classic debugger holds no other session: it is the debugged session's own window.
+    if ($null -eq $d -or $d['classic']) { continue }
+    $at = ''
+    if ($d['program']) { $at = [string]$d['program'] }
+    if ($d['include']) { $at += " include $($d['include'])" }
+    if ($d['screen']) { $at += " screen $($d['screen'])" }
+    if ($d['line']) { $at += ", line $($d['line'])" }
+    if ($d['event']) { $at += " ($($d['event']))" }
+    return "STOPPED: $($p.facts.id)|$($p.facts.sessionNumber)|$at"
+  }
+  'STOPPED: ||'
+}
+
 function Get-Session($eng, [string]$sid) {
-  $s = T $eng 'FindById' @($sid, $false)
-  if ($null -eq $s) { throw "NO_SESSION: session $sid is closed" }
-  , $s
+  $r = End-Read (Start-Read "id:$sid" 0 0 $sid) ([DateTime]::UtcNow.AddMilliseconds($READ_MS))
+  # A read that threw says nothing about the session: it is reached as before, on this thread.
+  if ($null -ne $r -and ($r['failed'] -or -not $r['none'])) {
+    $s = T $eng 'FindById' @($sid, $false)
+    if ($null -ne $s) { return , $s }
+  }
+  # Not found, or no answer: a session stopped in the debugger may be either. It is not called here.
+  $places = Read-Places $eng
+  if (@($places | Where-Object { $null -ne $_.facts -and $_.facts.id -eq $sid }).Count) {
+    $s = T $eng 'FindById' @($sid, $false)
+    if ($null -ne $s) { return , $s }
+  }
+  if ($null -eq $r -or @($places | Where-Object { $null -eq $_.facts }).Count) { throw (Stopped-Error $places) }
+  throw "NO_SESSION: session $sid is closed"
 }
 
 # SAP GUI answers no call while a session is busy (a long roundtrip): wait a little, then say so.
@@ -210,20 +383,48 @@ function Session-Facts($ses) {
 
 function Op-Sessions {
   $eng = Get-Engine
+  # The active session may be one that does not answer: its id is read on a thread too.
+  $act = Start-Read 'active' -1 0 ''
+  $places = Read-Places $eng
   $active = ''
-  $as = T $eng 'ActiveSession'
-  if ($null -ne $as) { $active = [string](T $as 'Id') }
+  $a = End-Read $act ([DateTime]::UtcNow.AddMilliseconds(200))
+  if ($null -ne $a -and $a['id']) { $active = [string]$a['id'] }
+  elseif ($null -ne $a -and $a['failed']) {
+    $as = T $eng 'ActiveSession'
+    if ($null -ne $as) { $active = [string](T $as 'Id') }
+  }
   $cons = New-List
+  $c = 0
   foreach ($con in (Items (T $eng 'Children'))) {
-    $c = @{
+    $co = @{
       id = [string](T $con 'Id')
       description = [string](T $con 'Description')
       disabledByServer = [bool](T $con 'DisabledByServer')
     }
     $sessions = New-List
-    foreach ($ses in (Items (T $con 'Children'))) { [void]$sessions.Add((Session-Facts $ses)) }
-    $c.sessions = $sessions
-    [void]$cons.Add($c)
+    $stopped = New-List
+    foreach ($p in @($places | Where-Object { $_.c -eq $c })) {
+      if ($null -eq $p.facts) {
+        # It does not answer: said with the id it had when it last did, if this host read it then.
+        $st = @{}
+        $was = $script:known["$c/$($p.s)"]
+        if ($was) { $st.id = $was }
+        [void]$stopped.Add($st)
+        continue
+      }
+      $ses = $null
+      if (-not $p.facts['failed'] -and -not $p.facts['none']) { $ses = T $eng 'FindById' @($p.facts.id, $false) }
+      # A read that threw, as on a SAP GUI without these threads: the session is read here, as before.
+      if ($null -eq $ses -and $p.facts['failed']) { $ses = T (T $con 'Children') 'ElementAt' @($p.s) }
+      if ($null -eq $ses) { continue }
+      $f = Session-Facts $ses
+      if ($null -ne $p.facts['debugger']) { $f.debugger = $p.facts['debugger'] }
+      [void]$sessions.Add($f)
+    }
+    $co.sessions = $sessions
+    if ($stopped.Count) { $co.stopped = $stopped }
+    [void]$cons.Add($co)
+    $c++
   }
   @{ active = $active; connections = $cons }
 }
@@ -235,6 +436,8 @@ function Op-Info($req) {
 
 # ---- screen ---------------------------------------------------------------------
 
+# The session a screen read walks (Op-Screen): More-Buttons finds the buttons behind a toolbar's "More" in it.
+$script:ses = $null
 $SKIP = @{}
 foreach ($t in 'GuiUserArea', 'GuiSimpleContainer', 'GuiScrollContainer', 'GuiCustomControl', 'GuiContainerShell',
   'GuiSplitterContainer', 'GuiDockShell', 'GuiTitlebar', 'GuiMenubar', 'GuiTabStrip', 'GuiMenu', 'GuiOkCodeField') { $SKIP[$t] = $true }
@@ -520,6 +723,11 @@ function Walk($o, $list) {
       # A field the user must fill (SAP GUI draws a tick or a "?" in it); said only when it is one.
       if ([bool](T $o 'Required')) { $n.required = $true }
     }
+    # The classic ABAP Debugger: the arrow that marks the current statement (ABDBG-ACTUAL[r,0]), and whether a
+    # value field holds a value typed since the last roundtrip. A Modified that cannot be read is left out: the
+    # server then takes the field as typed into (debugger.ts pendingChange), not as untouched.
+    if ($n.id -match 'ABDBG-ACTUAL\[') { $ic = [string](T $o 'IconName'); if ($ic) { $n.icon = $ic } }
+    elseif ($nm -match '^ABDBG-V\d+VALUE$') { $md = T $o 'Modified'; if ($null -ne $md) { $n.modified = [bool]$md } }
     # A field has no children: not asked (a failed COM call costs as much as a read).
     return
   }
@@ -579,6 +787,27 @@ function Walk($o, $list) {
   if ($null -eq $kids) { return }
   $count = [int](T $kids 'Count')
   for ($i = 0; $i -lt $count; $i++) { Walk (G $kids 'ElementAt' @($i)) $list }
+  if ($t -eq 'GuiToolbar') { More-Buttons $id $list }
+}
+
+# The buttons SAP GUI puts behind a toolbar's "More (Alt+F12)" (btnvhmore) when the window is too narrow: they
+# leave the toolbar's children, but FindById still finds each by its key number, and Press presses it (live, S/4
+# VA05, 2026-12-07: "Select All (F5)" behind More, pressed by id, selected the grid's rows). Read and marked "more".
+function More-Buttons([string]$bar, $list) {
+  if ($null -eq $script:ses -or $null -eq (T $script:ses 'FindById' @("$bar/btnvhmore", $false))) { return }
+  $seen = @{}
+  foreach ($x in $list) { $seen[[string]$x.id] = $true }
+  for ($v = 0; $v -lt 100; $v++) {
+    $bid = "$bar/btn[$v]"
+    if ($seen.ContainsKey($bid)) { continue }
+    $b = T $script:ses 'FindById' @($bid, $false)
+    if ($null -eq $b) { continue }
+    $n = @{ id = $bid; type = 'GuiButton'; name = "btn[$v]"; more = $true }
+    $n.text = [string](T $b 'Text')
+    $n.tip = [string](T $b 'Tooltip')
+    $n.changeable = [bool](T $b 'Changeable')
+    [void]$list.Add($n)
+  }
 }
 
 function Op-Screen($req) {
@@ -592,6 +821,7 @@ function Op-Screen($req) {
   $script:treeFrom = $null
   if ($req.ContainsKey('treeFrom')) { $script:treeFrom = $req['treeFrom'] }
   $script:prefix = [string](T $ses 'Id') + '/'
+  $script:ses = $ses
   $info = T $ses 'Info'
   $res = @{
     transaction = [string](T $info 'Transaction')
@@ -636,6 +866,27 @@ function Op-Describe($req) {
 
 # ---- act --------------------------------------------------------------------------
 
+# A table control's sideways page: its columns that scroll (not Fixed) wholly inside its frame now. Its horizontal
+# scrollbar counts those columns and says a page is 1 (live, ME23N's items, S/4, 2026-12-07: 4 fixed columns, 43
+# that scroll, Maximum 42, PageSize 1), so "right" would move one column at a time.
+function Columns-OnScreen($o) {
+  $n = 0
+  try {
+    $tl = T $o 'ScreenLeft'; $tw = T $o 'Width'
+    if ($null -eq $tl -or $null -eq $tw) { return 1 }
+    $right = [int]$tl + [int]$tw
+    $cols = Items (G $o 'Columns')
+    for ($c = 0; $c -lt $cols.Count; $c++) {
+      if ([bool](T $cols[$c] 'Fixed')) { continue }
+      $cell = T $o 'GetCell' @(0, $c)
+      if ($null -eq $cell) { continue }
+      $cl = T $cell 'ScreenLeft'; $cw = T $cell 'Width'
+      if ($null -ne $cl -and $null -ne $cw -and [int]$cl -ge [int]$tl -and ([int]$cl + [int]$cw) -le $right) { $n++ }
+    }
+  } catch { }
+  [Math]::Max(1, $n)
+}
+
 # Where a scroll goes: a row counted from 0, or next, prev, first, last; kept between 0 and $max.
 function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
   $t = $pos
@@ -644,7 +895,8 @@ function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
     elseif ($to -eq 'prev') { $t = $pos - $page }
     elseif ($to -eq 'first') { $t = 0 }
     elseif ($to -eq 'last') { $t = $max }
-    else { $t = [int]$to }
+    elseif ($to -match '^\s*-?\d+\s*$') { $t = [int]$to }
+    else { throw "BAD_SCROLL: scroll `"to`" is a row number counted from 0, or next, prev, first or last; not `"$to`"" }
   }
   elseif ($null -ne $to) { $t = [int]$to }
   else { $t = $pos + $page }
@@ -719,19 +971,50 @@ function Op-Act($req) {
       $fv = T $o 'FirstVisibleRow'
       if ($null -ne $fv) { $pos = [int]$fv }
       $target = Scroll-Target $a['to'] $pos $page ([Math]::Max(0, $rc - $page))
-      if ($target -ne $pos) { S $o 'FirstVisibleRow' $target }
-      $res.from = $pos; $res.first = $target; $res.visible = $page; $res.total = $rc
+      $first = $pos
+      if ($target -ne $pos) {
+        # Read back where SAP put it: an error in the status bar can hold the grid where it was.
+        S $o 'FirstVisibleRow' $target
+        Wait-Ready $ses
+        $o = G $ses 'FindById' @($id)
+        $first = $target
+        $nf = T $o 'FirstVisibleRow'
+        if ($null -ne $nf) { $first = [int]$nf }
+      }
+      $res.from = $pos; $res.first = $first; $res.visible = $page; $res.total = $rc
     }
     else {
-      $sb = T $o 'VerticalScrollbar'
-      if ($null -eq $sb) { throw "NO_SCROLL: $id does not scroll" }
+      # Sideways (right, left, rightmost, leftmost): the horizontal scrollbar, which counts the table's columns
+      # that scroll (a recorded script sets horizontalScrollbar.position); the words are the vertical ones there.
+      $to = $a['to']
+      $bar = 'VerticalScrollbar'
+      if ($to -is [string]) {
+        $side = @{ right = 'next'; left = 'prev'; leftmost = 'first'; rightmost = 'last' }[[string]$to]
+        if ($null -ne $side) { $bar = 'HorizontalScrollbar'; $to = $side; $res.sideways = $true }
+      }
+      $sb = T $o $bar
+      if ($null -eq $sb) {
+        if ($bar -eq 'HorizontalScrollbar') { throw "NO_SCROLL: $id does not scroll sideways" }
+        throw "NO_SCROLL: $id does not scroll"
+      }
       $pos = [int](T $sb 'Position')
       $max = [int](T $sb 'Maximum')
       $page = [int](T $sb 'PageSize')
       if ($page -lt 1) { $page = 1 }
-      $target = Scroll-Target $a['to'] $pos $page $max
-      if ($target -ne $pos) { S $sb 'Position' $target }
-      $res.from = $pos; $res.first = $target; $res.visible = $page; $res.total = $max + $page
+      if ($bar -eq 'HorizontalScrollbar' -and [string](T $o 'Type') -eq 'GuiTableControl') { $page = [Math]::Max($page, (Columns-OnScreen $o)) }
+      $target = Scroll-Target $to $pos $page $max
+      $first = $pos
+      if ($target -ne $pos) {
+        # Scrolling is a roundtrip: the table is found again, and its position read back.
+        # An error in the status bar holds the table where it was.
+        S $sb 'Position' $target
+        Wait-Ready $ses
+        $o = G $ses 'FindById' @($id)
+        $first = $target
+        $nsb = T $o $bar
+        if ($null -ne $nsb) { $first = [int](T $nsb 'Position') }
+      }
+      $res.from = $pos; $res.first = $first; $res.visible = $page; $res.total = $max + $page
     }
     return $res
   }

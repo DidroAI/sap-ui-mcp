@@ -150,7 +150,8 @@ function problem(argv: string[], recordOps: Set<string>, recordFields: Set<strin
 
 /** The server's tools as a client lists them, with each one's input fields. */
 async function tools(): Promise<Map<string, { properties: Record<string, { enum?: string[] }> }>> {
-  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [new FakeSap()], record: { dir: "/nonexistent-docs-test", auto: false, by: "docs test" }, structured: false });
+  // With the record tools (SAP_RECORD_TOOLS=on): the pages record tests, and say to turn them on.
+  const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [new FakeSap()], record: { dir: "/nonexistent-docs-test", auto: false, by: "docs test" }, structured: false, recordTools: true });
   const client = new Client({ name: "docs-test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

@@ -566,7 +566,8 @@ Other clients take `SAP_WRITE=off` in their `env` block
 > for order 12346 and tell me why it fails. Then replay it so that it
 > passes.
 
-Each command of this page is one tool call:
+Each command of this page is one tool call. The record tools are listed
+only with `SAP_RECORD_TOOLS=on` in the server's settings:
 
 | Command | MCP tool |
 | --- | --- |
