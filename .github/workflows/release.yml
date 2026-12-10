@@ -93,6 +93,20 @@ jobs:
           path: release-assets/
           if-no-files-found: error
           retention-days: 7
+      # The release page opens with this version's CHANGELOG section; GitHub's list of PRs follows it.
+      # An empty file (no section for the version) leaves only GitHub's list.
+      - name: Release notes from the CHANGELOG
+        shell: bash
+        run: |
+          mkdir -p release-notes
+          awk -v v="$VERSION" '/^## /{ if (on) exit; if ($2 == v) { on=1; next } } on' CHANGELOG.md > release-notes/notes.md
+          if [ -s release-notes/notes.md ]; then wc -l release-notes/notes.md; else echo "::warning::CHANGELOG.md has no section for $VERSION"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes/notes.md
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: build
@@ -115,6 +129,10 @@ jobs:
         with:
           name: release-assets
           path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: release-notes
       - name: The assets are the ones build made
         shell: bash
         run: |
@@ -142,9 +160,12 @@ jobs:
         run: |
           prerelease=()
           case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          notes=()
+          if [ -s release-notes/notes.md ]; then notes=(--notes-file release-notes/notes.md); fi
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
+            "${notes[@]}" \
             --generate-notes \
             --verify-tag \
             "${prerelease[@]}"
