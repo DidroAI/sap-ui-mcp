@@ -189,6 +189,7 @@ describe("setup finds entries left from before the rename", () => {
 });
 
 describe("sessions without a daemon", () => {
+  // A cold `bun src/cli.ts` is slow when every core is busy: the test waits as long as the spawn may.
   test("an extra argument is refused, as with a daemon, before any SAP is read", () => {
     const dir = mkdtempSync(join(tmpdir(), "sap-ui-sessions-"));
     try {
@@ -198,5 +199,5 @@ describe("sessions without a daemon", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });

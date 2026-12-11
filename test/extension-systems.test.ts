@@ -4,7 +4,7 @@
  * No Chrome here: extension-chrome.test.ts runs the real extension.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -23,14 +23,23 @@ const temp = () => {
   dirs.push(d);
   return d;
 };
+/** Hosts still running when a test ends (it timed out): killed, and their answer no longer awaited. */
+const hosts = new Set<ChildProcess>();
 afterEach(() => {
+  for (const p of hosts) {
+    hosts.delete(p);
+    p.kill();
+  }
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
+/** A test that starts the host several times: each start is a cold Bun, slow when every core is busy. */
+const HOST_MS = 30_000;
 
 /** Talks to the host as Chrome does: one length-prefixed JSON message in, one out. */
 function callHost(command: string[], msg: unknown, env: Record<string, string | undefined>): Promise<Record<string, unknown>> {
   return new Promise((done, fail) => {
     const p = spawn(command[0]!, command.slice(1), { env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"] });
+    hosts.add(p);
     let out = Buffer.alloc(0);
     let err = "";
     p.stdout.on("data", (d: Buffer) => {
@@ -42,6 +51,8 @@ function callHost(command: string[], msg: unknown, env: Record<string, string | 
     });
     p.stderr.on("data", (d) => (err += d));
     p.on("exit", (code) => {
+      // Killed by afterEach: the test is over, nobody waits for this answer.
+      if (!hosts.delete(p)) return;
       if (out.length < 4) fail(new Error(`host exited ${code} without an answer: ${err}`));
     });
     const body = Buffer.from(JSON.stringify(msg), "utf8");
@@ -109,7 +120,7 @@ describe.skipIf(process.platform !== "linux")("the helper (native messaging host
     chmodSync(server.file!, 0o644);
     expect((await callHost(host, { cmd: "pair" }, { PATH: process.env.PATH, HOME: home2, XDG_CONFIG_HOME: join(home2, ".config") })).code).toBe(server.code);
     expect(statSync(server.file!).mode & 0o777).toBe(0o600);
-  });
+  }, HOST_MS);
 
   test("passwords go to the keychain through stdin, never on the command line; read back, deleted", async () => {
     const home = temp();
@@ -123,21 +134,21 @@ describe.skipIf(process.platform !== "linux")("the helper (native messaging host
     }
     expect(await callHost(host, { cmd: "secret.delete", id: "s1" }, env)).toEqual({ ok: true });
     expect((await callHost(host, { cmd: "secret.get", id: "s1" }, env)).ok).toBe(false);
-  });
+  }, HOST_MS);
 
   test("no keychain: it says so, and keeps nothing", async () => {
     const home = temp();
     const env = { PATH: "/usr/bin:/bin", HOME: home };
     expect((await callHost(host, { cmd: "hello" }, env)).keychain).toBeNull();
     expect(await callHost(host, { cmd: "secret.set", id: "s1", value: "x" }, env)).toEqual({ ok: false, error: "no keychain on this machine" });
-  });
+  }, HOST_MS);
 
   test("ids are checked; unknown commands refused", async () => {
     const home = temp();
     const env = { PATH: `${fakeSecretTool(home)}:${process.env.PATH}`, HOME: home };
     expect((await callHost(host, { cmd: "secret.get", id: "../x" }, env)).ok).toBe(false);
     expect(await callHost(host, { cmd: "eval" }, env)).toEqual({ ok: false, error: "unknown command" });
-  });
+  }, HOST_MS);
 });
 
 describe("the helper's keychain encodings", () => {

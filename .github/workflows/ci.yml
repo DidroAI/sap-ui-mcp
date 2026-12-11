@@ -59,8 +59,17 @@ jobs:
           if [ ! -x "$browser" ]; then
             bun x --no-install playwright-core install --no-shell chromium
           fi
-          bun x --no-install playwright-core install-deps chromium
-          test -x "$browser"
+          # install-deps (apt, ~10 s) only when something Chromium needs is missing: a library that it or
+          # its own .so files link, a font, or a headless start. Checked again after, so a gap fails here.
+          ready() {
+            ! { ldd "$browser"; for f in "$(dirname "$browser")"/*.so; do ldd "$f"; done; } 2>/dev/null | grep 'not found' &&
+              fc-list | grep -i liberation >/dev/null &&
+              timeout 60 "$browser" --headless=new --no-sandbox --dump-dom about:blank >/dev/null
+          }
+          if ! ready; then
+            bun x --no-install playwright-core install-deps chromium
+            ready
+          fi
           echo "SAP_TEST_CHROME=$browser" >> "$GITHUB_ENV"
       # Linux/Node 24 exercises Web GUI, Fiori and the extension against synthetic pages.
       - if: matrix.node == 24
