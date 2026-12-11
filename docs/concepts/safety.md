@@ -63,10 +63,13 @@ only when no list is set, or by an origin entry.
 A cloud launchpad (SAP BTP, `cp.portal`) names no system and no client.
 Allow it by its origin: `SAP_ALLOW_SYSTEMS=origin:https://flp.example.com`
 (scheme, host and port, exactly as the tab's address has them; no path,
-no wildcards). An origin entry allows only the sessions at that origin
-that name no system: a session there that names one must match a system
-entry, and so must every Web GUI or Web Dynpro app inside the launchpad
-that names its system. `sap_sessions` names the entry for a hidden
+no wildcards). An origin entry allows only a Fiori launchpad at that
+origin that names no system: a session there that names one must match a
+system entry. So must every app inside the launchpad (Web GUI, Web Dynpro,
+a UI5 app of another origin) that names its system; one that names none
+must be at an origin the list names, and one that cannot be read is
+refused. A Web GUI or Web Dynpro tab whose system cannot be read is not
+allowed by an origin entry. `sap_sessions` names the entry for a hidden
 launchpad. A malformed entry stops the server at start.
 
 For browser tabs, `SAP_ALLOW_ORIGINS` narrows what is looked at before any

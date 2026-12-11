@@ -27,7 +27,7 @@ describe("the entry", () => {
     expect(originEntry("ORIGIN:https://flp.example.com")).toBe(`origin:${FLP}`);
   });
   test("anything else after origin: is refused at startup, with what to write", () => {
-    for (const bad of ["origin:https://flp.example.com/cp.portal", "origin:https://*.example.com", "origin:*.example.com", "origin:flp.example.com", "origin:ftp://flp.example.com", "origin:", "origin:https://user@flp.example.com", "origin:https://flp.example.com?x=1", "origin:https://flp.example.com:99999"]) {
+    for (const bad of ["origin:https://flp.example.com/cp.portal", "origin:https://flp.example.com\\x", "origin:https://fl%70.example.com", "origin:https://*.example.com", "origin:*.example.com", "origin:flp.example.com", "origin:ftp://flp.example.com", "origin:", "origin:https://user@flp.example.com", "origin:https://flp.example.com?x=1", "origin:https://flp.example.com:99999"]) {
       expect(() => policyFromEnv({ SAP_ALLOW_SYSTEMS: bad })).toThrow(`SAP_ALLOW_SYSTEMS: "${bad}" is not an origin entry. Write origin:https://host or origin:https://host:port`);
     }
     // Neither is an address alone a system.
@@ -41,7 +41,7 @@ describe("what it allows", () => {
     expect(systemAllowed(p, tab())).toBe(true);
     expect(systemAllowed(p, tab({ client: "100" }))).toBe(true);
   });
-  test("never a session that names a system, at that origin or not", () => {
+  test("a session that names a system is judged by the system entries only", () => {
     expect(systemRefusal(p, tab({ system: "PRD", client: "100" }))).toBe("System PRD/100 is outside SAP_ALLOW_SYSTEMS.");
     expect(systemAllowed(p, tab({ system: "ABA", client: "800" }))).toBe(true);
   });
@@ -52,8 +52,16 @@ describe("what it allows", () => {
   });
   test("a list of systems alone still hides it, and says which entry would allow it", () => {
     const sids = policyFromEnv({ SAP_ALLOW_SYSTEMS: "ABA/800" });
-    expect(systemRefusal(sids, tab())).toBe(`SAP names no system for this session; SAP_ALLOW_SYSTEMS can allow its launchpad with origin:${FLP}.`);
+    expect(systemRefusal(sids, tab())).toBe(`SAP names no system for this launchpad. To allow it, the user adds origin:${FLP} to SAP_ALLOW_SYSTEMS.`);
     expect(systemAllowed(policyFromEnv({}), tab())).toBe(true);
+  });
+  test("only a Fiori launchpad: a Web GUI or Web Dynpro tab whose system was not read is not allowed by its origin", () => {
+    for (const surface of ["webgui", "webdynpro"] as const) expect(systemRefusal(p, tab({ surface }))).toBe("System (unknown) is outside SAP_ALLOW_SYSTEMS.");
+  });
+  test("an app inside it that names no system: allowed only at an origin the list names; one not read: refused", () => {
+    expect(systemAllowed(p, tab({ inner: [{ origin: FLP }] }))).toBe(true);
+    expect(systemRefusal(p, tab({ inner: [{ origin: "https://apps.example.com" }] }))).toBe("The app in this launchpad tab runs at https://apps.example.com and names no system: it is outside SAP_ALLOW_SYSTEMS.");
+    expect(systemRefusal(p, tab({ inner: [{}] }))).toContain("could not be read");
   });
   test("the systems the apps inside the launchpad name are checked against the system entries", () => {
     expect(systemAllowed(p, tab({ inner: [{ system: "ABA", client: "800" }] }))).toBe(true);
@@ -72,8 +80,20 @@ describe("sap_sessions and the registry", () => {
     expect(found.sessions).toEqual([]);
     expect(hiddenLines(found)).toEqual([
       "1 session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.",
-      `1 session(s) at ${FLP} hidden: SAP names no system for it; SAP_ALLOW_SYSTEMS can allow its launchpad with origin:${FLP}.`,
+      `1 launchpad session(s) at ${FLP} hidden: SAP names no system there. To allow them, the user adds origin:${FLP} to SAP_ALLOW_SYSTEMS.`,
     ]);
+  });
+  test("a driver that checks again before it acts in an app's frame gets the list's check, only while a list is set", async () => {
+    for (const [env, set] of [[{ SAP_ALLOW_SYSTEMS: `origin:${FLP}` }, true], [{}, false]] as const) {
+      const fiori = new FakeSurface("fiori");
+      fiori.add({ id: "chrome:1", url: `${FLP}/cp.portal/site` });
+      const open = fiori.open.bind(fiori);
+      fiori.open = async (s) => Object.assign(await open(s), { systemCheck: undefined as ((i: SessionInfo) => string | undefined) | undefined });
+      const registry = new Registry([fiori], policyFromEnv(env));
+      const d = (await registry.driver("chrome:1")) as unknown as { systemCheck?: (i: SessionInfo) => string | undefined };
+      expect(typeof d.systemCheck === "function").toBe(set);
+      if (set) expect(d.systemCheck?.(tab({ inner: [{ system: "PRD" }] }))).toContain("PRD");
+    }
   });
   test("allowed by its origin it is listed and used; once its app names a system outside the list, refused", async () => {
     const fiori = new FakeSurface("fiori");

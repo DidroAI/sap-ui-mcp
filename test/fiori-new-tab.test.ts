@@ -31,7 +31,7 @@ describe("the answer of an action that opened a tab", () => {
       go(what);
     };
     const said = await o.driver.act({ do: "press", id: "discard" });
-    expect(said).toContain("(The launchpad opened a new tab (https://fiori.test/sap/bc/gui/sap/its/webgui); the screen below is still this tab's. To work there: sap_use it (sap_sessions lists it).)");
+    expect(said).toContain("(A new tab opened: https://fiori.test/sap/bc/gui/sap/its/webgui. The screen below is still this tab's; if the new one is an SAP session, sap_sessions lists it and sap_use works there.)");
     expect(said).not.toContain("sap-client");
   });
 });
@@ -60,14 +60,18 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Chromium: the tabs a launchpad pa
       };
       const one = await opened(1, () => page.evaluate(() => void window.open("https://flp.test/sap/bc/gui/sap/its/webgui?sap-client=100", "_blank")));
       const note = await newTabsNote(one);
-      expect(note).toMatch(/^\(The launchpad opened a new tab \(chrome:[0-9A-F]+, https:\/\/flp\.test\/sap\/bc\/gui\/sap\/its\/webgui\); the screen below is still this tab's\. To work there: sap_use "chrome:[0-9A-F]+"\.\)$/);
+      expect(note).toMatch(/^\(A new tab opened: chrome:[0-9A-F]+, https:\/\/flp\.test\/sap\/bc\/gui\/sap\/its\/webgui\. The screen below is still this tab's; if the new one is an SAP session, sap_use "chrome:[0-9A-F]+" works there\.\)$/);
       expect((await opened(1, () => page.click("#blank"))).length).toBe(1);
       const same = page.frame({ name: "same" }) as NonNullable<ReturnType<Page["frame"]>>;
       expect((await opened(1, () => same.evaluate(() => void window.open("https://flp.test/a", "_blank")))).length).toBe(1);
       const other = page.frame({ name: "other" }) as NonNullable<ReturnType<Page["frame"]>>;
       const fromOther = await opened(1, () => other.evaluate(() => void window.open("https://gui.test/b?q=1", "_blank")));
       expect(fromOther.length).toBe(1);
-      expect(await newTabsNote(fromOther)).toContain(", https://gui.test/b)");
+      expect(await newTabsNote(fromOther)).toContain(", https://gui.test/b. ");
+      // A tab that closes itself at once (a sign-on, a download) is not offered to sap_use.
+      const gone = await opened(1, () => page.evaluate(() => void window.open("https://flp.test/sso", "_blank")));
+      await gone[0]?.close();
+      expect(await newTabsNote(gone)).toBe("(A new tab opened and closed again.)");
     } finally {
       await context.close();
     }

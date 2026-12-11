@@ -192,7 +192,7 @@ export const marked = (controls: FakeControl[]): string | undefined => {
  * getBindingContext("h") only, as UI5 does (getBindingContext() asks the default model; GitHub #137). `n` nodes,
  * `shown` drawn from firstVisibleRow. The rows are controls of the page too (`rows()`), as UI5 registers them.
  */
-export function namedModelTreeTable(id: string, n = 8, shown = 5) {
+export function namedModelTreeTable(id: string, n = 8, shown = 5, via: "getBindingContext" | "getRowBindingContext" = "getBindingContext") {
   let first = 0;
   const columns = ["Node", "Amount"].map((t) => ({ getVisible: () => true, getLabel: () => ({ getText: () => t }) }));
   const cell = (cid: string, text: string) => ({ getDomRef: () => new FakeEl(cid), getText: () => text });
@@ -204,7 +204,10 @@ export function namedModelTreeTable(id: string, n = 8, shown = 5) {
       id: `${id}-rows-row${i}`,
       methods: {
         getIndex: () => first + i,
-        getBindingContext: ((model?: string) => (model === "h" && first + i < n ? ctx(first + i) : undefined)) as never,
+        // UI5's Row answers getRowBindingContext() for the rows' own model; the fallback asks the model by its name.
+        ...(via === "getRowBindingContext"
+          ? { getRowBindingContext: (() => (first + i < n ? ctx(first + i) : null)) as never, getBindingContext: (() => undefined) as never }
+          : { getBindingContext: ((model?: string) => (model === "h" && first + i < n ? ctx(first + i) : undefined)) as never }),
         getCells: () => [cell(`${id}-c${i}a`, `Node ${first + i}`), cell(`${id}-c${i}b`, `${first + i + 1}.00 EUR`)],
       },
     });

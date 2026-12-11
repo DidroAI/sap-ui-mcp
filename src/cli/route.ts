@@ -24,7 +24,7 @@ import { allowedOrigins, classify, isLaunchpadUrl, originAllowed, tabSigns } fro
 import { STORE_URL } from "../browser/extension/native.js";
 import { inspectAddress } from "../browser/inspect.js";
 import { browserMode, chromeHeadless, INSTALL_BROWSER, sapWindowStatus } from "../browser/launch.js";
-import { ORIGIN, originOf, type Policy, policyFromEnv, systemAllowed } from "../core/guard.js";
+import { ORIGIN, originOf, type Policy, policyFromEnv, systemAllowed, unnamedLaunchpad } from "../core/guard.js";
 import { type DoctorCheck, NotOpenYet, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen } from "../core/words.js";
 import { fioriSurface } from "../fiori/index.js";
@@ -316,7 +316,7 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
   if (!allowed.length) {
     if (sessions.length) {
       // A session that names no system (a cloud launchpad) is allowed by its origin (origin:https://host).
-      const systems = [...new Set(sessions.map((x) => (x.system ? `${x.system}${x.client ? `/${x.client}` : ""}` : originOf(x) ? `${ORIGIN}${originOf(x)}` : "")).filter(Boolean))];
+      const systems = [...new Set(sessions.map((x) => (x.system ? `${x.system}${x.client ? `/${x.client}` : ""}` : unnamedLaunchpad(x) ? `${ORIGIN}${originOf(x)}` : "")).filter(Boolean))];
       const add = systems.length ? `add ${systems.join(", ")} to SAP_ALLOW_SYSTEMS` : "add their system to SAP_ALLOW_SYSTEMS";
       return at(2, `Log on to ${policy.allowSystems.join(", ")} (SAP_ALLOW_SYSTEMS), or ${add}.`, `${sessions.length} session(s), none of a system in SAP_ALLOW_SYSTEMS`);
     }

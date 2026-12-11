@@ -10,10 +10,11 @@ change the tools or the view format.
 
 - `SAP_ALLOW_SYSTEMS` takes `origin:https://host[:port]`: a cloud Fiori
   launchpad (SAP BTP, `cp.portal`) names no system or client, so a list of
-  systems hid it. The entry allows only the sessions at exactly that origin
-  that name no system; a session there that names one, and a Web GUI or
-  Web Dynpro app inside the launchpad that names its system, must match a
-  system entry. A malformed entry (a path, a wildcard) stops the server at
+  systems hid it. The entry allows only a Fiori launchpad at exactly that
+  origin that names no system. A session there that names one, and an app
+  inside the launchpad that names its system, must match a system entry;
+  an app that names none must be at a listed origin. The check runs again
+  right before an action goes to an app's frame. A malformed entry (a path, a wildcard) stops the server at
   start. `sap_sessions` names the entry for such a hidden launchpad. The
   SDK's `allowSystems` may name an origin only when the environment does.
   GitHub #137.
@@ -24,8 +25,12 @@ change the tools or the view format.
   ("Voulez-vous vous déconnecter ?", "Do you want to exit the system?")
   ends the logon on every surface, as on SAP GUI scripting: its Yes is
   refused unless `SAP_ALLOW_LOGOFF=on`. On Web GUI, Fiori, Web Dynpro and
-  DIAG it was a plain write and ran with `SAP_WRITE=on`. An answer that
-  would also save is refused under every setting.
+  DIAG it was a plain write and ran with `SAP_WRITE=on`. A key with no
+  button of its own answers it too. An answer that would also save ("Save
+  the changes before you log off?" / Yes) is refused under every setting;
+  No, "Don't Save" or "Discard" to it log off without saving. Before, on
+  Fiori, Yes there logged off and saved with `SAP_ALLOW_LOGOFF=on`, also
+  under `SAP_WRITE=off`.
 - Fiori: an action that opens a new tab (an app, a link with
   `target=_blank`, also from a frame of the launchpad) says so, with the
   new tab's session id and address; it answered "NO CHANGE". GitHub #137.
@@ -35,11 +40,11 @@ change the tools or the view format.
   GitHub #137.
 - Fiori and Web GUI: a click that does not go through in a minimised
   browser window says so. The server's own window (`SAP_BROWSER=launch`)
-  is restored and the action tried once more; a window it does not own
-  gets "The browser window is minimised: bring it to the front and ask
-  again." `sap_screenshot` says the same, or that the window may be
-  covered, instead of failing after 16 s. In the extension the answer
-  gives this as a hint. GitHub #137.
+  is restored and the action tried once more, when nothing reached the
+  page yet; a window it does not own gets "The browser window is
+  minimised: ask the user to restore it, then act again." `sap_screenshot`
+  says the same, or that the window may be covered, instead of a bare
+  timeout. In the extension the answer gives this as a hint. GitHub #137.
 - Web GUI: an input field of a classic list (the target line of SE63's
   translation editor, `txt[col,row]`) takes `set`, and is emptied before
   typing (Ctrl+A selected nothing there, so the old text stayed behind

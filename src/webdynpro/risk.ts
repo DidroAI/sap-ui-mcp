@@ -37,7 +37,7 @@
 import { VALUE_TEXT, yesText } from "../core/assess-helpers.js";
 import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
 import { type Assessment, ActionError, type Risk } from "../core/types.js";
-import { asksLogoff, commitBesides, commitWord, displayTitle, endsLogon, safeWord } from "../core/words.js";
+import { asksLogoff, commitBesides, commitWord, displayTitle, dropsSave, endsLogon, logoffAnswerWrites, safeWord } from "../core/words.js";
 import { closesView } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
 
@@ -222,7 +222,7 @@ export const RULES: WdaRule[] = [
 ];
 
 /** The question of a popup when it asks whether to log off: its title and its texts, buttons and links aside. */
-function logoffAsked(w: WdaWindow): string | undefined {
+export function logoffAsked(w: WdaWindow): string | undefined {
   const lines = [w.title, ...w.controls.filter((c) => c.kind !== "button" && c.kind !== "link").map((c) => plain(c.label))];
   const whole = lines.join(" ").replace(/\s+/g, " ").trim();
   return asksLogoff(...lines, whole) ? whole : undefined;
@@ -251,11 +251,18 @@ export function assessPress(c: WdaControl, win: WdaWindow, page: WdaPage, ctx: W
   // A popup that asks to log off, whatever its title ("Voulez-vous vous déconnecter ?"): every answer but No, Cancel,
   // Back ends the logon (core/words.ts asksLogoff, every surface's rule); one that also saves is refused.
   const off = popup(p) && entry === undefined ? logoffAsked(win) : undefined;
-  if (off && !declines(p)) {
-    const writes = commitBesides(["log off", "confirm"], plain(p.text)) ?? commitBesides(["log off", "confirm"], off);
-    if (writes)
-      throw new ActionError(`Nothing was done: ${label(p)} on the popup "${off.slice(0, 80)}" would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Cancel the popup; save on its own first (if writes are allowed), then log off.`);
-    return { risk: "commit", reason: `${label(p)} on the popup "${off.slice(0, 80)}": ends the logon`, closes: true, rule: "ends the logon" };
+  if (off) {
+    const on = `${label(p)} on the popup "${off.slice(0, 80)}"`;
+    const ends = { risk: "commit" as const, reason: `${on}: ends the logon`, closes: true, rule: "ends the logon" };
+    // No, "Don't Save" or "Discard" to "Save the changes before you log off?" logs off without saving.
+    const drops = dropsSave(plain(p.text)) || (declines(p) && meaning(p) === "no");
+    if (drops && (!declines(p) || commitBesides(["log off", "confirm"], off))) return ends;
+    if (!declines(p)) {
+      const writes = logoffAnswerWrites(plain(p.text), off);
+      if (writes)
+        throw new ActionError(`Nothing was done: ${on} would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Save on its own first (if writes are allowed), then log off; on a popup, Cancel leaves it.`);
+      return ends;
+    }
   }
   if (entry !== undefined) {
     const parent = firstRule({ ...p, text: c.label, entry: false });

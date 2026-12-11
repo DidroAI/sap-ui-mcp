@@ -19,7 +19,7 @@ import { within } from "../browser/tab.js";
 import { screenshotTab, windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
-import { startGuiTcodes } from "../core/guard.js";
+import { originOf, startGuiTcodes } from "../core/guard.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
@@ -564,6 +564,9 @@ export interface FioriOptions {
   idleTimeoutMs: number;
 }
 
+/** Said when the server's own window was restored but the action is not tried again (or failed again). */
+export const RESTORED_LOOK = "The browser window was minimised; it is shown again now, but the action did not go through. Look at the screen (sap_look), then act again.";
+
 /** A click did not go through in the server's own window, which was minimised and is restored now: the act tries once more. */
 export class WindowRestored extends Error {
   constructor() {
@@ -594,6 +597,11 @@ export async function newTabsNote(tabs: Page[]): Promise<string> {
   for (const p of tabs) {
     // A new tab starts at about:blank: its address comes with its first load.
     await p.waitForLoadState("domcontentloaded", { timeout: 3000 }).catch(() => {});
+    // A tab that closed itself again (a sign-on or a download): no session to name.
+    if (p.isClosed?.()) {
+      lines.push("(A new tab opened and closed again.)");
+      continue;
+    }
     const target = await targetOf(p).catch(() => undefined);
     let url = "";
     try {
@@ -603,7 +611,7 @@ export async function newTabsNote(tabs: Page[]): Promise<string> {
     }
     const id = target ? `chrome:${target.id}` : "";
     const named = [id, url].filter(Boolean).join(", ");
-    lines.push(`(The launchpad opened a new tab${named ? ` (${named})` : ""}; the screen below is still this tab's. To work there: sap_use ${id ? `"${id}"` : "it (sap_sessions lists it)"}.)`);
+    lines.push(`(A new tab opened${named ? `: ${named}` : ""}. The screen below is still this tab's; if the new one is an SAP session, ${id ? `sap_use "${id}"` : "sap_sessions lists it and sap_use"} works there.)`);
   }
   return lines.join("\n");
 }
@@ -638,23 +646,42 @@ export class FioriDriver implements Driver {
     return this.info;
   }
 
-  /** The systems the shown Web GUI and Web Dynpro frames name (sessionOf's `inner`). Never throws. */
+  /**
+   * The apps in the launchpad's frames (sessionOf's `inner`): each shown Web GUI and Web Dynpro frame, and each UI5
+   * frame of another origin, by the system it names, else by its origin. The frames could not be listed: one entry
+   * with neither, which SAP_ALLOW_SYSTEMS refuses (guard.ts systemRefusal). Never throws.
+   */
   private async innerSystems(): Promise<NonNullable<SessionInfo["inner"]>> {
-    const out: NonNullable<SessionInfo["inner"]> = [];
     try {
-      const { webgui, webdynpro } = await this.frames();
-      for (const f of webgui) {
-        const id = await webguiSystemInFrame(f).catch(() => undefined);
-        if (id) out.push(id);
-      }
-      for (const f of webdynpro) {
-        const id = await webdynproSystemInFrame(f).catch(() => undefined);
-        if (id) out.push(id);
-      }
+      const { ui5, webgui, webdynpro } = await this.frames();
+      const top = this.page.mainFrame();
+      const here = originOf({ url: top.url() });
+      const out: NonNullable<SessionInfo["inner"]> = [];
+      const add = async (f: Frame, read: (f: Frame) => Promise<{ system?: string; client?: string } | undefined>) => {
+        const id = await read(f).catch(() => undefined);
+        const origin = originOf({ url: f.url() });
+        out.push(id?.system ? { system: id.system, ...(id.client ? { client: id.client } : {}) } : origin ? { origin } : {});
+      };
+      for (const f of webgui) await add(f, webguiSystemInFrame);
+      for (const f of webdynpro) await add(f, webdynproSystemInFrame);
+      for (const f of ui5) if (f !== top && originOf({ url: f.url() }) !== here) await add(f, (x) => within(x.evaluate(ui5Info), 8000, undefined));
+      return out;
     } catch {
-      /* the frames changed while read */
+      return [{}];
     }
-    return out;
+  }
+
+  /**
+   * SAP_ALLOW_SYSTEMS once more, right before an action goes to an app's frame, in a launchpad that names no system: the
+   * app may have come since the session was checked (one opened on another system just before). Set by the registry
+   * while a list is set (core/registry.ts); undefined otherwise.
+   */
+  systemCheck: ((info: SessionInfo) => string | undefined) | undefined = undefined;
+
+  private async checkedFrame(): Promise<void> {
+    if (!this.systemCheck || this.info.system) return;
+    const why = this.systemCheck(await this.refresh());
+    if (why) throw new ActionError(why);
   }
 
   /** The application the Web Dynpro app on screen runs (sessionOf's `wda`): the first shown Web Dynpro frame that names one. Never throws. */
@@ -1161,9 +1188,14 @@ export class FioriDriver implements Driver {
     const tabs = tabsOpenedBy(this.page);
     const known = tabs.length;
     // A click that did not go through in the server's own window, which was minimised and is shown again: once more.
-    const said = await this.act0(action).catch((e: unknown) => {
-      if (e instanceof WindowRestored) return this.act0(action);
-      throw e;
+    const said = await this.act0(action).catch(async (e: unknown) => {
+      if (!(e instanceof WindowRestored)) throw e;
+      // Only on the screen it was judged on: a popup that was held back while the window was minimised may be up now.
+      await this.refuseLogon();
+      if (await this.popupOpen((await this.frames()).ui5)) throw new ActionError(RESTORED_LOOK);
+      return this.act0(action).catch((again: unknown) => {
+        throw again instanceof WindowRestored ? new ActionError(RESTORED_LOOK) : again;
+      });
     });
     if (tabs.length === known || /SAP opened another browser window/.test(said)) return said;
     return `${said}\n${await newTabsNote(tabs.slice(known))}`;
@@ -1185,19 +1217,21 @@ export class FioriDriver implements Driver {
     const { ui5, webgui: wf, webdynpro: wd } = await this.frames();
     const wdf = await this.toWebdynpro(action, wd);
     if (wdf) {
+      await this.checkedFrame();
       const note = await webdynproActInFrame(wdf, action);
       await this.idle();
       return note;
     }
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) {
+      await this.checkedFrame();
       const note = await webguiActInFrame(frame, action);
       await this.idle();
       return note;
     }
     if (WEBGUI_ONLY.has(action.do)) {
       const as = await this.inFiori(action, ui5);
-      if (as) return `${as.said}; ${await this.act(as.action)}`;
+      if (as) return `${as.said}; ${await this.act0(as.action)}`;
       throw new ActionError(
         `"${action.do}" works on SAP GUI screens only; this Fiori tab shows none. Use ids from sap_look with set, press, select, check, combo, key, f4 or scroll; open an app with {"do":"open","app":"#Object-action"}.`,
       );
@@ -1329,8 +1363,9 @@ export class FioriDriver implements Driver {
       const popup = (await Promise.all(ui5.map((x) => x.evaluate(ui5PopupOpen).catch(() => false)))).some(Boolean);
       // Or the window is minimised (GitHub #137): Chrome paints nothing there, so nothing can be clicked.
       const win = popup ? "shown" : await windowCheck(this.page);
-      if (win === "restored") throw new WindowRestored();
-      if (win === "minimised") throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${windowNote(win)}`);
+      // Tried once more only when nothing went to the page: the first input of the step, and Playwright never got to perform it.
+      if (win === "restored") throw (r.status === "TARGET" || r.status === "FOCUSENTER") && !/performing/i.test((e as Error).message) ? new WindowRestored() : new ActionError(RESTORED_LOOK);
+      if (win === "minimised") throw new ActionError(`Could not ${action.do} "${id}" (${r.note}). ${windowNote(win)}`);
       const hint = windowNote(win);
       throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${popup ? "a popup covers it; answer or close the popup first" : /Table|List|Tree/.test(r.note) && typeof action.row !== "number" ? `no popup is open; name a row: {"do":"${action.do}","id":"${id}","row":0}` : `it is hidden or not ready, and no popup is open: act on a control it holds (sap_look {"id":"${id}"} lists them)`}.${hint ? ` ${hint}` : ""}`);
     } finally {

@@ -10,6 +10,7 @@ import type { Page } from "playwright-core";
 import { COVERED, MINIMISED, screenshotTab, WINDOW_HINT, type WindowAccess, windowAccess, windowCheck, windowNote } from "../src/browser/window.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiActInFrame } from "../src/webgui/index.js";
+import { RESTORED_LOOK } from "../src/fiori/driver.js";
 import { openFiori } from "./contract/methods/fiori.js";
 import { ORDER_EN } from "./contract/scenario.js";
 import { fastWebGuiFrame } from "./shared-chrome.js";
@@ -93,6 +94,10 @@ describe("screenshotTab: a picture that does not come says why", () => {
   test("the extension: as before, brought to the front, then the hint", async () => {
     await expect(screenshotTab(page([late(), late()]).page, fake("extension", "normal").access)).rejects.toThrow(WINDOW_HINT);
   });
+  test("Chrome's own refusal for a page it does not paint counts as late", async () => {
+    const p = page([new Error("Protocol error (Page.captureScreenshot): Unable to capture screenshot"), PNG]);
+    expect(await screenshotTab(p.page, fake("other", "normal").access)).toBe(PNG);
+  });
   test("an error that is no timeout (the tab closed) is not dressed up", async () => {
     await expect(screenshotTab(page([new Error("Target page, context or browser has been closed")]).page, fake("own", "normal").access)).rejects.toThrow("has been closed");
   });
@@ -139,26 +144,38 @@ const failure = (p: Promise<unknown>) =>
 
 describe("Fiori: a press that does not go through in a minimised window", () => {
   /** The fake tab's click times out once, as Playwright's does over a window Chrome does not paint. */
-  async function opened() {
+  async function opened(times = 1, error = "locator.click: Timeout 8000ms exceeded.") {
     const o = await openFiori(ORDER_EN, "object");
     const world = o.world as unknown as { tab: () => unknown };
     const page = (o.driver as unknown as { page: { mainFrame: () => { locator: () => { click: () => Promise<void> } } } }).page;
     const locator = page.mainFrame().locator();
     const click = locator.click.bind(locator);
-    let late = 1;
+    let late = times;
     locator.click = async () => {
-      if (late-- > 0) throw new Error("locator.click: Timeout 8000ms exceeded.");
+      if (late-- > 0) throw new Error(error);
       return click();
     };
     return { o, world };
   }
+  test("tried once only: a press that fails again after the restore says to look, and clicks nothing", async () => {
+    const { o } = await opened(2);
+    const msg = await withAccess(fake("own", "minimized").access, () => failure(o.driver.act({ do: "press", id: "edit" })));
+    expect(msg).toBe(RESTORED_LOOK);
+    expect((o.sent() as string[]).filter((x) => x.startsWith("click")).length).toBe(0);
+  });
+  test("not tried again once Playwright had begun the click", async () => {
+    const { o } = await opened(1, "locator.click: Timeout 8000ms exceeded.\nCall log:\n  - performing click action");
+    const msg = await withAccess(fake("own", "minimized").access, () => failure(o.driver.act({ do: "press", id: "edit" })));
+    expect(msg).toBe(RESTORED_LOOK);
+    expect((o.sent() as string[]).filter((x) => x.startsWith("click")).length).toBe(0);
+  });
   test("the server's own window is restored and the press runs once more", async () => {
     const { o } = await opened();
     const f = fake("own", "minimized");
     const said = await withAccess(f.access, () => o.driver.act({ do: "press", id: "edit" }));
     expect(said).toContain("press");
     expect(f.sent.map((x) => x.method)).toEqual(["Browser.getWindowForTarget", "Browser.setWindowBounds"]);
-    expect(o.sent().filter((x) => x.startsWith("click")).length).toBe(1);
+    expect((o.sent() as string[]).filter((x) => x.startsWith("click")).length).toBe(1);
   });
   test("the user's window: the answer says it is minimised, instead of hidden or not ready", async () => {
     const { o } = await opened();

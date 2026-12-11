@@ -339,8 +339,10 @@ export async function act(session: WebGuiSession, a: Action): Promise<string> {
   try {
     // A click that did not go through in the server's own window, which was minimised and is shown again: once more.
     return await actTimed(session, a).catch((e: unknown) => {
-      if (e instanceof WindowRestored) return actTimed(session, a);
-      throw e;
+      if (!(e instanceof WindowRestored)) throw e;
+      return actTimed(session, a).catch((again: unknown) => {
+        throw again instanceof WindowRestored ? new ActionError(RESTORED_LOOK) : again;
+      });
     });
   } finally {
     session.timingText = timingText(session.timing, Date.now() - t0);
@@ -353,6 +355,7 @@ export const lingeredNote = (ms: number): string =>
 
 /** A click did not go through in the server's own window, which was minimised and is restored now: `act` tries once more. */
 class WindowRestored extends Error {}
+const RESTORED_LOOK = "The browser window was minimised; it is shown again now, but the action did not go through. Look at the screen (sap_look), then act again.";
 
 async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
   await checkBeforeAct(session);
@@ -471,10 +474,11 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
       if (lost) throw new ActionError(`${err.message.split(". ")[0]}: ${connectionText(lost)}`);
       // Or the window is minimised (GitHub #137): Chrome paints nothing there. Tried once more only when nothing reached SAP.
       const win = await windowCheck(session.page);
-      if (win === "restored" && session.allPosts === posts0) throw new WindowRestored();
+      // Tried once more only when nothing went out: no request, and Playwright never got to perform the click.
+      if (win === "restored") throw session.allPosts === posts0 && !/performing/i.test(e instanceof Error ? e.message : "") ? new WindowRestored() : new ActionError(RESTORED_LOOK);
       // Minimised: that is the reason, not what Playwright saw over the control.
       if (win === "minimised") throw new ActionError(`${err.message.split(". ")[0]}. ${windowNote(win)}`);
-      const note = win === "restored" ? "The browser window was minimised; it is shown again now: look at the screen, then act again." : windowNote(win);
+      const note = windowNote(win);
       if (note) throw new ActionError(`${err.message} ${note}`);
     }
     throw err;

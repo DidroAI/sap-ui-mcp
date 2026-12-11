@@ -11,10 +11,10 @@ import { ActionError } from "../core/types.js";
 import { browserReach } from "./chrome.js";
 import { within } from "./tab.js";
 
-export const MINIMISED = "The browser window is minimised: bring it to the front and ask again.";
-export const COVERED = "The browser window may be covered by another window: bring it to the front and ask again.";
+export const MINIMISED = "The browser window is minimised: ask the user to restore it, then act again.";
+export const COVERED = "The browser window may be covered by another window: ask the user to bring it to the front, then act again.";
 /** Where the window's state cannot be read (the extension): what may be wrong, and what to do. */
-export const WINDOW_HINT = "If the browser window is minimised or covered by another window, bring it to the front and ask again.";
+export const WINDOW_HINT = "If the browser window is minimised or covered, ask the user to bring it to the front, then act again.";
 
 /** The part of a CDP session this needs. */
 export interface WindowCdp {
@@ -43,22 +43,26 @@ export type WindowState = "restored" | "minimised" | "shown" | "extension" | "un
 export async function windowCheck(page: Page, access: WindowAccess = windowAccess): Promise<WindowState> {
   const reach = access.reach();
   if (reach === "extension") return "extension";
-  let cdp: WindowCdp | undefined;
+  let late = false;
   const ask = async (): Promise<WindowState> => {
-    cdp = await access.cdp(page);
-    const w = (await cdp.send("Browser.getWindowForTarget")) as { windowId?: number; bounds?: { windowState?: string } };
-    if (w.bounds?.windowState !== "minimized") return w.bounds?.windowState ? "shown" : "unknown";
-    if (reach !== "own" || w.windowId === undefined) return "minimised";
-    await cdp.send("Browser.setWindowBounds", { windowId: w.windowId, bounds: { windowState: "normal" } });
-    // Chrome paints the window again on its next frame.
-    await new Promise((r) => setTimeout(r, 300));
-    return "restored";
+    const cdp = await access.cdp(page);
+    try {
+      const w = (await cdp.send("Browser.getWindowForTarget")) as { windowId?: number; bounds?: { windowState?: string } };
+      if (w.bounds?.windowState !== "minimized") return w.bounds?.windowState ? "shown" : "unknown";
+      // Restored only while the answer is still awaited: past the time limit the step was already said to fail.
+      if (reach !== "own" || w.windowId === undefined || late) return "minimised";
+      await cdp.send("Browser.setWindowBounds", { windowId: w.windowId, bounds: { windowState: "normal" } });
+      // Chrome paints the window again on its next frame.
+      await new Promise((r) => setTimeout(r, 300));
+      return "restored";
+    } finally {
+      // Detached also when it answers after the time limit.
+      await cdp.detach().catch(() => {});
+    }
   };
-  try {
-    return await within(ask(), 3000, "unknown" as WindowState);
-  } finally {
-    await (cdp as WindowCdp | undefined)?.detach().catch(() => {});
-  }
+  const state = await within(ask(), 3000, "unknown" as WindowState);
+  if (state === "unknown") late = true;
+  return state;
 }
 
 /** What to add to an action that did not go through, by the window's state: "" where nothing is known to be wrong. */
@@ -72,7 +76,8 @@ export function windowNote(state: WindowState): string {
  */
 export async function screenshotTab(page: Page, access: WindowAccess = windowAccess, ms = 8000): Promise<Buffer> {
   const shot = () => page.screenshot({ type: "png", timeout: ms });
-  const late = (e: unknown) => /Timeout/i.test(e instanceof Error ? e.message : String(e));
+  // A timeout, or Chrome's own refusal for a page it does not paint.
+  const late = (e: unknown) => /Timeout|Unable to capture screenshot/i.test(e instanceof Error ? e.message : String(e));
   try {
     return await shot();
   } catch (e) {

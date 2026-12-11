@@ -2,7 +2,7 @@
  * Sessions across surfaces: discovery, the active session, and one open
  * driver per session, checked each time it is used.
  */
-import { originOf, systemAllowed, systemRefusal, type Policy } from "./guard.js";
+import { originOf, systemAllowed, systemRefusal, type Policy, unnamedLaunchpad } from "./guard.js";
 import { type Driver, messageOf, NotOpenYet, type SessionInfo, type Surface, type SurfaceName } from "./types.js";
 
 const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "webdynpro", "fiori"] satisfies SurfaceName[];
@@ -38,7 +38,7 @@ export function hiddenLines(d: Pick<Discovery, "hidden" | "hiddenOrigins">): str
   let rest = d.hidden;
   for (const [origin, n] of Object.entries(d.hiddenOrigins ?? {})) {
     rest -= n;
-    lines.push(`${n} session(s) at ${origin} hidden: SAP names no system for it; SAP_ALLOW_SYSTEMS can allow its launchpad with origin:${origin}.`);
+    lines.push(`${n} launchpad session(s) at ${origin} hidden: SAP names no system there. To allow them, the user adds origin:${origin} to SAP_ALLOW_SYSTEMS.`);
   }
   if (rest > 0) lines.unshift(`${rest} session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.`);
   return lines;
@@ -118,7 +118,7 @@ export class Registry {
     // Stored before the closes below are awaited: an older discovery that ends meanwhile answers this list.
     const hiddenOrigins: Record<string, number> = {};
     for (const s of found) {
-      const o = !sessions.includes(s) && !s.system?.trim() ? originOf(s) : undefined;
+      const o = !sessions.includes(s) && unnamedLaunchpad(s) ? originOf(s) : undefined;
       if (o) hiddenOrigins[o] = (hiddenOrigins[o] ?? 0) + 1;
     }
     const discovery: Discovery = { sessions, hidden: found.length - sessions.length, ...(Object.keys(hiddenOrigins).length ? { hiddenOrigins } : {}), errors, allFailed, ...(this.lastHint ? { hint: this.lastHint } : {}) };
@@ -210,6 +210,8 @@ export class Registry {
         const surface = named.find((s) => s.method === info.method) ?? (named.length === 1 ? named[0] : undefined);
         if (!surface) throw new Error(`No surface ${info.surface}`);
         d = await surface.open(info);
+        // A Fiori driver checks the list again before it acts in an app's frame (fiori/driver.ts checkedFrame).
+        if (this.policy.allowSystems.length && "systemCheck" in d) (d as { systemCheck?: (i: SessionInfo) => string | undefined }).systemCheck = (i) => systemRefusal(this.policy, i);
         this.onOpen?.(d);
         this.drivers.set(key, d);
         this.opened.set(key, this.started);

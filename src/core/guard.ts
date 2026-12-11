@@ -67,7 +67,7 @@ export const ORIGIN = "origin:";
 export function originEntry(entry: string): string | undefined {
   if (!ORIGIN_PREFIX.test(entry)) return undefined;
   const text = entry.slice(ORIGIN.length).trim();
-  if (!/^https?:\/\/[^/?#*@\s]+\/?$/i.test(text)) return undefined;
+  if (!/^https?:\/\/[^/?#*@\s\\%]+\/?$/i.test(text)) return undefined;
   try {
     const u = new URL(text);
     if ((u.protocol !== "https:" && u.protocol !== "http:") || !u.hostname || u.username || u.password) return undefined;
@@ -143,20 +143,29 @@ export function sidAllowed(entries: readonly string[], system: string | undefine
 /** The words for a system and its client: "ABA/800", "ABA", "(unknown)". */
 const systemName = (system: string | undefined, client: string | undefined) => (system?.trim() ? `${system.trim()}${client ? `/${client}` : ""}` : "(unknown)");
 
+/** A Fiori launchpad tab that names no system (a cloud launchpad): the only kind of session an origin entry may allow. */
+export const unnamedLaunchpad = (s: Partial<SessionInfo>): boolean => s.surface === "fiori" && !s.system?.trim() && !!originOf(s);
+
 /**
  * Why SAP_ALLOW_SYSTEMS keeps the server off this session, or undefined. A session that names a system must match a
- * system entry ("ABA", "ABA/800"). One that names none (a cloud launchpad: SAP gives no SID or client) passes only an
- * origin entry of exactly its origin ("origin:https://host:8443"), never a system entry; and each system a Web GUI
- * or Web Dynpro app inside it names (`inner`) must match a system entry, as a session of its own would.
+ * system entry ("ABA", "ABA/800"). A Fiori launchpad that names none (a cloud launchpad: SAP gives no SID or client)
+ * passes only an origin entry of exactly its origin ("origin:https://host:8443"), never a system entry; any other
+ * session that names none is refused. Each app inside such a launchpad (`inner`) is judged as a session of its own:
+ * one that names a system must match a system entry, one that names none must be at an origin the list names.
  */
 export function systemRefusal(policy: Policy, s: Partial<SessionInfo>): string | undefined {
   if (policy.allowSystems.length === 0) return undefined;
   if (s.system?.trim()) return sidAllowed(policy.allowSystems, s.system, s.client) ? undefined : `System ${systemName(s.system, s.client)} is outside SAP_ALLOW_SYSTEMS.`;
   const origin = originOf(s);
-  if (!origin || !policy.allowSystems.includes(`${ORIGIN}${origin}`))
-    return origin ? `SAP names no system for this session; SAP_ALLOW_SYSTEMS can allow its launchpad with ${ORIGIN}${origin}.` : "System (unknown) is outside SAP_ALLOW_SYSTEMS.";
-  const off = (s.inner ?? []).find((x) => !sidAllowed(policy.allowSystems, x.system, x.client));
-  return off ? `System ${systemName(off.system, off.client)}, which the app in this launchpad tab runs on, is outside SAP_ALLOW_SYSTEMS.` : undefined;
+  if (!unnamedLaunchpad(s) || !policy.allowSystems.includes(`${ORIGIN}${origin}`))
+    return unnamedLaunchpad(s) ? `SAP names no system for this launchpad. To allow it, the user adds ${ORIGIN}${origin} to SAP_ALLOW_SYSTEMS.` : "System (unknown) is outside SAP_ALLOW_SYSTEMS.";
+  for (const x of s.inner ?? []) {
+    if (x.system?.trim()) {
+      if (!sidAllowed(policy.allowSystems, x.system, x.client)) return `System ${systemName(x.system, x.client)}, which the app in this launchpad tab runs on, is outside SAP_ALLOW_SYSTEMS.`;
+    } else if (!x.origin) return "The app in this launchpad tab could not be read, so SAP_ALLOW_SYSTEMS cannot be checked. Look again in a moment (sap_look).";
+    else if (!policy.allowSystems.includes(`${ORIGIN}${x.origin}`)) return `The app in this launchpad tab runs at ${x.origin} and names no system: it is outside SAP_ALLOW_SYSTEMS.`;
+  }
+  return undefined;
 }
 
 /** Is this session one the server may touch (systemRefusal)? Unknown system ids pass only when no list is set. */

@@ -30,7 +30,7 @@ import { menuSid, resolveId } from "../core/ids.js";
 import { buttonKey, closes, commit, ending, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -632,9 +632,11 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // No to "Save the changes before you log off?" logs off too, without saving; an answer that also saves is refused.
   const off = control && control.window > 0 && control.window === topOf(scene.windows)?.number ? logoffAsked(scene.windows) : undefined;
   if (off && control) {
-    const no = declines(control, text, ctx) && safeWord(ctx.language, withoutShortcuts(text)) === "no";
-    const also = commitBesides(["log off", "confirm"], off);
-    if (!declines(control, text, ctx) || (no && also)) return ending(`${named} on the popup ${quote(off)}`, no ? undefined : (commitBesides(["log off", "confirm"], text) ?? (key !== undefined && SAVE_VKEYS.has(key) ? "save" : also)));
+    const where = `${named} on the popup ${quote(off)}`;
+    // No, "Don't Save" or "Discard" to "Save the changes before you log off?" logs off without saving.
+    const drops = dropsSave(text) || (declines(control, text, ctx) && safeWord(ctx.language, withoutShortcuts(text)) === "no");
+    if (drops && (!declines(control, text, ctx) || commitBesides(["log off", "confirm"], off))) return closes(where);
+    if (!declines(control, text, ctx)) return ending(where, logoffAnswerWrites(text, off) ?? (key !== undefined && SAVE_VKEYS.has(key) ? "save" : undefined));
   }
   // The Save button of the system toolbar, whatever the language.
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} is Save`);
@@ -901,7 +903,8 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
     }
     // A key that is no button of a log-off popup but Cancel, Back, Exit or help answers it (sapgui/assess.ts).
     const off = !hit?.control && !hit?.focused && /^(ENTER|(SHIFT_|CTRL_|CTRL_SHIFT_)?F\d+)$/.test(name) && !NOT_ANSWERS.has(name) ? logoffAsked(windows) : undefined;
-    if (off) return closes(`${what} on the popup ${quote(off)}`);
+    // Which answer the key gives is not known: one that may also save ("Save the changes before you exit?") is refused.
+    if (off) return ending(`${what} on the popup ${quote(off)}`, commitBesides(["log off", "confirm"], off));
     if (hit?.asksDefault) {
       // Enter on Yes / No without the focus on an answer: SAP would press the popup's default answer, which
       // the page does not tell. The reader refuses it and lists the answers; for the guard it may be any of them.

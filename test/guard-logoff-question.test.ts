@@ -149,3 +149,40 @@ describe("SAP GUI (DIAG)", () => {
     }
   });
 });
+
+describe("review: every answer and key on every surface", () => {
+  const SAVE_Q = "Save the changes before you exit the system?";
+  test("Web GUI: a key on a question that may also save is refused; Don't Save logs off without saving", () => {
+    const v = [
+      "TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Change Synthetic Order"',
+      'WINDOW wnd[1]  "Confirm"',
+      `wnd[1]/usr/txtSPOP-TEXTLINE1  label  ${SAVE_Q}`,
+      "wnd[1]/usr/btnSPOP-OPTION1  button  Yes",
+      "wnd[1]/usr/btnSPOP-OPTION2  button  Don't Save",
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ].join("\n");
+    for (const key of [0, 8, 2]) expect(() => webguiAssess({ do: "key", key }, v, [], { language: "EN" })).toThrow("would save and log off at once");
+    expect(webguiAssess({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION2" }, v, [], { language: "EN" })).toMatchObject({ risk: "commit", closes: true });
+    expect(webguiAssess({ do: "key", key: 12 }, v, [], { language: "EN" }).closes).toBeUndefined();
+  });
+  test("Fiori: Yes or Save to a question that also saves is refused under every policy; No and Discard log off", () => {
+    const d = { dialog: { type: "sap.m.Dialog", title: "Confirm", text: `Confirm ${SAVE_Q} Yes No Discard`, buttons: ["Yes", "No", "Discard"] } };
+    const b = (text: string): ControlFacts => ({ type: "sap.m.Button", id: `__b${text.length}`, text, buttonType: "Default", ...d });
+    for (const yes of ["Yes", "Save", "OK"]) expect(() => fioriAssess({ do: "press", id: "x" }, b(yes), { language: "EN" })).toThrow("would save and log off at once");
+    for (const no of ["No", "Discard"]) expect(fioriAssess({ do: "press", id: "x" }, b(no), { language: "EN" })).toMatchObject({ risk: "commit", closes: true });
+    expect(fioriAssess({ do: "press", id: "x" }, b("Cancel"), { language: "EN" }).closes).toBeUndefined();
+  });
+  test("Web Dynpro: Enter or F8 with no button of their own answer the question; No to a save question logs off", () => {
+    let n = 0;
+    const ctl = (kind: WdaKind, label: string): WdaControl => ({ sid: "", dom: `X${++n}`, kind, label, states: [] });
+    const page = (q: string): WdaPage => ({ windows: [{ name: "main", title: "Display Test Order", controls: [] }, { name: "popup1", title: "Confirm", controls: [ctl("text", q), ctl("button", "Yes"), ctl("button", "No")] }], ms: 1 });
+    const ctx = { language: "EN", app: "/ZTEST/ORDER", title: "Display Test Order" };
+    for (const key of ["Enter", "F8"]) {
+      const a = normalizeAction({ do: "key", key });
+      endsTheLogon(a, assessWda(a, page("Do you want to exit the system?"), ctx), assessWda(normalizeAction({ do: "key", key: "Escape" }), page("Do you want to exit the system?"), ctx));
+      expect(() => assessWda(a, page(SAVE_Q), ctx)).toThrow("would save and log off at once");
+    }
+    expect(assessWda(normalizeAction({ do: "press", id: "popup1/btn[1]" }), page(SAVE_Q), ctx)).toMatchObject({ risk: "commit", closes: true });
+  });
+});
