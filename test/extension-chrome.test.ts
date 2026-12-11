@@ -32,8 +32,9 @@ const WEBGUI = "/sap/bc/gui/sap/its/webgui";
 
 const posts: Record<string, string>[] = [];
 
-function logonPage(error = ""): string {
-  // Like Web GUI: the real fields replace read-only stand-ins once the page's scripts ran.
+function logonPage(error = "", drawAfterMs = 50): string {
+  // Like Web GUI: the real fields replace read-only stand-ins once the page's scripts ran (SAP's UI5 logon draws
+  // its form later still: drawAfterMs).
   return `<!doctype html><html><head><title>Logon</title></head><body>
 <form id="SL__FORM" name="loginForm" method="POST" action="${WEBGUI}">
 <input id="sap-client" name="sap-client" value="800" readonly><input type="hidden" name="sap-language" value="">
@@ -42,7 +43,7 @@ function logonPage(error = ""): string {
 ${error ? `<div class="lsMessageBar--typeError" role="note"><span id="m2-txt">${error}</span></div>` : ""}
 <div id="LOGON_BUTTON" role="button" style="display:inline-block;padding:4px" onclick="document.loginForm.submit()">Log On</div>
 </form>
-<script>addEventListener("load", () => setTimeout(() => { document.getElementById("slot").innerHTML = '<input id="sap-user" name="sap-user"><input id="sap-password" name="sap-password" type="password">'; }, 50));</script>
+<script>addEventListener("load", () => setTimeout(() => { document.getElementById("slot").innerHTML = '<input id="sap-user" name="sap-user"><input id="sap-password" name="sap-password" type="password">'; }, ${drawAfterMs}));</script>
 </body></html>`;
 }
 
@@ -74,7 +75,7 @@ function sap(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   if (req.method === "GET" && url.pathname === "/idp") return html(IDP);
-  if (req.method === "GET" && url.pathname === WEBGUI) return html(logonPage());
+  if (req.method === "GET" && url.pathname === WEBGUI) return html(logonPage("", url.searchParams.has("late") ? 2500 : 50));
   if (req.method === "GET" && url.pathname === `${WEBGUI}/app`) return html(APP);
   if (req.method === "POST" && url.pathname === `${WEBGUI}/echo`) return html(APP);
   if (req.method === "POST" && url.pathname === WEBGUI) {
@@ -408,23 +409,39 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     await page.close();
   });
 
-  test("a shared tab that comes to SAP's logon page (a timeout): the user logs on in a new tab the server never had", async () => {
-    const page = await waitForPage(pw, origins[1]!);
+  /** A shared tab of the site goes to `path`: the tabs the extension opened since, and the server's pages still there. */
+  async function sharedTabTo(site: string, path: string): Promise<{ fresh: number; serverPages: string[] }> {
+    const page = await waitForPage(pw, `${site}${WEBGUI}/app`);
     const before = await panel.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.id));
-    await page.goto(`${origins[1]}${WEBGUI}`).catch(() => {});
-    // The old tab goes; the logon page opens again in a new tab, held back from the server.
-    const end = Date.now() + 15_000;
+    await page.goto(`${site}${path}`).catch(() => {});
+    // The old tab goes; the logon page opens again in a new tab, held back from the server. Under load the new
+    // tab may still be loading: its URL is then only in pendingUrl.
+    const end = Date.now() + 30_000;
     let fresh: { id: number; url: string | undefined }[] = [];
     while (Date.now() < end) {
-      const now = await panel.evaluate(async () => (await chrome.tabs.query({})).map((t) => ({ id: t.id, url: (t as { url?: string }).url })));
-      fresh = now.filter((t) => !before.includes(t.id) && t.url?.startsWith(origins[1]!));
+      const now = await panel.evaluate(async () =>
+        (await chrome.tabs.query({})).map((t) => {
+          const u = t as { url?: string; pendingUrl?: string };
+          return { id: t.id, url: u.url || u.pendingUrl };
+        }),
+      );
+      fresh = now.filter((t) => !before.includes(t.id) && t.url?.startsWith(site));
       if (fresh.length) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    expect(fresh.length).toBe(1);
     await new Promise((r) => setTimeout(r, 500));
-    expect(pw.contexts().flatMap((c) => c.pages()).filter((p) => !p.isClosed() && p.url().startsWith(`${origins[1]}${WEBGUI}`) && !p.url().includes("/app"))).toEqual([]);
-  }, 60_000);
+    // The logon page itself (the site's app pages, /app and /echo, stay shared).
+    const serverPages = pw.contexts().flatMap((c) => c.pages()).filter((p) => !p.isClosed() && p.url().startsWith(site) && new URL(p.url()).pathname === WEBGUI).map((p) => p.url());
+    return { fresh: fresh.length, serverPages };
+  }
+
+  test("a shared tab that comes to SAP's logon page (a timeout): the user logs on in a new tab the server never had", async () => {
+    expect(await sharedTabTo(origins[1]!, WEBGUI)).toEqual({ fresh: 1, serverPages: [] });
+  }, 90_000);
+
+  test("a logon form drawn well after the page loaded (SAP's UI5 logon, a busy tab) is held back the same way", async () => {
+    expect(await sharedTabTo(origins[0]!, `${WEBGUI}?late=1`)).toEqual({ fresh: 1, serverPages: [] });
+  }, 90_000);
 
   test("an unknown system: the extension names the registered ones", async () => {
     const r = await refusal(relay.logon("nope"));

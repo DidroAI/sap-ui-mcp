@@ -21,6 +21,14 @@ change the tools or the view format.
   was refused. Only that popup, known by its target language field
   `RSETX-TARG_LANGU`: "Translate" elsewhere stays a write, as does Save
   in the editor.
+- Chrome extension: a shared tab whose logon form is drawn after the page
+  loaded (SAP's UI5 logon, or Web GUI's logon page in a busy or background
+  tab) is now held back from the server like any logon page: the extension
+  watches the tab for up to 10 s after each load. Before, it looked once,
+  800 ms after the load, and a form drawn later stayed shared.
+- SDK: `runVerified` with a file imports it in turn with the test runner's
+  collections and runs, so it no longer changes the test registry while
+  they use it. Inside a runner test it goes on at once.
 
 ## 0.7.0 (2026-12-10)
 
