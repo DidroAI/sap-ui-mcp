@@ -304,14 +304,36 @@ describe("compact: classic lists", () => {
       "wnd[0]/usr/lbl[3,4]  label  CC",
     ].join("\n");
     expect(compact(webgui).split("\n").slice(2)).toEqual([
-      'usr  list  201 rows (visible 34, first 34, below 2 title rows; read them from row 0, 200 at a time: sap_look {"id":"usr","rows":"0-199"})  (rows numbered in the whole list below its 2 title rows: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N-32] now, col in braces; rows without braces have their cells in columns 1,3; a checkbox is chk[col,...])',
-      '  title 0: Entries {0} | "3" {20}',
+      'usr  list  201 rows (visible 34, first 34, below 2 title rows; read them from row 0, 200 at a time: sap_look {"id":"usr","rows":"0-199"})  (rows numbered in the whole list below its 2 title rows: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"usr","row":N,"col":<col>}; a cell id counts rows on the screen: row N is usr/lbl[col,N-32] now, col in braces; rows without braces have their cells in columns 1,3; a cell that takes input has its id in braces; a checkbox is chk[col,...])',
+      '  title 0: Entries {0} | "3" {txt[20,0]}',
       "  row 34: [ ] | AA",
       "  row 35: [x] | BB",
       "  row 36: [ ] | CC",
     ]);
     // One list alone, whole.
     expect(controlBlock(webgui, "wnd[0]/usr")?.split("\n").length).toBe(11);
+  });
+  test("a cell that takes input is named by its id, also in rows without braces; a read-only one by its column (GitHub #138)", () => {
+    const se63 = [
+      "TRANSACTION SE63  PROGRAM ZLIST  SCREEN 120",
+      'WINDOW wnd[0]  "Synthetic translation"',
+      "wnd[0]/usr  list  all rows shown",
+      "wnd[0]/usr/lbl[0,2]  label  Source",
+      'wnd[0]/usr/txt[10,2]  field   = "Text"  (read-only)',
+      "wnd[0]/usr/lbl[0,4]  label  Target",
+      'wnd[0]/usr/txt[10,4]  field   = "Texte"  (edit)',
+      "wnd[0]/usr/lbl[0,5]  label  Note",
+      "wnd[0]/usr/lbl[10,5]  label  none",
+    ].join("\n");
+    const v = compact(se63).split("\n").slice(2);
+    expect(v[0]).toContain("rows without braces have their cells in columns 0,10; a cell that takes input has its id in braces;");
+    expect(v.slice(1)).toEqual(['  row 2: Source | "Text"', '  row 4: Target | "Texte" {txt[10,4]}', "  row 5: Note | none"]);
+    // SAP GUI's required field: "(edit)  required".
+    expect(compact(se63.replace('"Texte"  (edit)', '"Texte"  (edit)  required'))).toContain('row 4: Target | "Texte" {txt[10,4]}');
+    // A read of rows (listInputIds off) keeps the column: the id counts screen rows.
+    expect(compact(se63, { listInputIds: false, listColumns: false })).toContain('row 4: Target {0} | "Texte" {10}');
+    // A list with no such cell says nothing of it.
+    expect(compact(se63.replace("(edit)", "(read-only)"))).not.toContain("takes input");
   });
   test("a list of at most 200 rows names the one read of all of them; a longer one is read 200 at a time", () => {
     const list = (n: number) => compact(["TRANSACTION ZT02  PROGRAM ZLIST  SCREEN 120", 'WINDOW wnd[0]  "L"', `wnd[0]/usr  list  ${n} rows (visible 34, below 2 title rows; scroll for the others)`, "wnd[0]/usr/lbl[3,2]  label  AA"].join("\n"));
@@ -570,7 +592,7 @@ describe('compact: a field\'s "(f4)" note', () => {
   });
   test("a field of a classic list keeps its value only", () => {
     const c = compact(["TRANSACTION ZT  PROGRAM ZP  SCREEN 1", 'WINDOW wnd[0]  "Synthetic list"', "wnd[0]/usr/lbl[0,0]  label  Entries", 'wnd[0]/usr/ctxt[20,0]  field   = "3"  (edit)  (f4)'].join("\n"));
-    expect(c).toContain('row 0: Entries {0} | "3" {20}');
+    expect(c).toContain('row 0: Entries {0} | "3" {ctxt[20,0]}');
     expect(c).not.toContain("(f4)");
   });
 });

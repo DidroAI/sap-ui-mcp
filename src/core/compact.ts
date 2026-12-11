@@ -91,6 +91,8 @@ export interface CompactOptions {
   lists?: boolean;
   /** List lines that share their columns written without the column of each cell (default true). */
   listColumns?: boolean;
+  /** A list cell that takes input named by its id in braces (txt[col,row]) in place of its column (default true). A read of rows keeps the column: the id counts screen rows. */
+  listInputIds?: boolean;
   /** Empty grid columns named once (default true). */
   emptyColumns?: boolean;
   /** Table rows without the table's id on every line (default true). */
@@ -486,7 +488,8 @@ interface List {
   area: string;
   /** What the reader said about it (how many lines, where it is scrolled to); "" when it said nothing. */
   text: string;
-  lines: Map<number, { c: number; text: string }[]>;
+  /** `id`: the handle of a cell that takes input (txt[col,row]), written in its braces in place of its column. */
+  lines: Map<number, { c: number; text: string; id?: string }[]>;
 }
 
 /**
@@ -1034,15 +1037,19 @@ export function compact(full: string, options: CompactOptions = {}): string {
         out.push({ list, r });
       }
       let text = rest.replace(/^label {2}/, "");
+      let input: string | undefined;
       if (rest.startsWith("checkbox  ")) text = rest.slice(10).trimEnd();
       else if (rest.startsWith("field  ")) {
-        const f = withoutF4(rest);
+        // SAP GUI writes "(edit)  required" for a required field.
+        const f = withoutF4(rest.replace(/ {2}required$/, "")).replace(/ {2}required$/, "");
         const q0 = f.indexOf('= "');
         const suffix = f.endsWith('"  (edit)') ? 9 : f.endsWith('"  (read-only)') ? 14 : 0;
         const end = f.length - suffix + 1;
         text = q0 >= 0 && suffix > 0 && end >= q0 + 4 ? f.slice(q0 + 2, end) : rest;
+        // A cell that takes input is named by its own id (txt[col,row], not lbl[...]): the one "set" takes.
+        if (suffix === 9 && opt.listInputIds !== false) input = short(id);
       }
-      line.push({ c: Number(cell.c), text });
+      line.push({ c: Number(cell.c), text, ...(input ? { id: input } : {}) });
       continue;
     }
     if (opt.lists && /^wnd\[\d+\]\/usr$/.test(id) && rest.startsWith("list")) {
@@ -1115,7 +1122,9 @@ export function compact(full: string, options: CompactOptions = {}): string {
     const fixed = scrolls && below !== undefined && !opt.screenRows ? Number(below) : undefined;
     const first = Number(/\bfirst (\d+)/.exec(x.list.text)?.[1] ?? 0);
     if (x.r === undefined) {
-      const how = cols ? `; rows without braces have their cells in columns ${cols}` : "";
+      // Only a list with a cell that takes input says so: its braces hold the cell's id ("Test" {txt[0,4]}).
+      const inputs = [...x.list.lines.values()].some((cs) => cs.some((c) => c.id)) ? "; a cell that takes input has its id in braces" : "";
+      const how = `${cols ? `; rows without braces have their cells in columns ${cols}` : ""}${inputs}`;
       const ids =
         fixed !== undefined
           ? `rows numbered in the whole list below its ${fixed} title row${fixed === 1 ? "" : "s"}: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"${h}","row":N,"col":<col>}; a cell id counts rows on the screen: row N is ${h}/lbl[col,N${fixed - first >= 0 ? "+" : ""}${fixed - first}] now, col in braces${how}; a checkbox is chk[col,...]`
@@ -1134,7 +1143,9 @@ export function compact(full: string, options: CompactOptions = {}): string {
     const most = !title && cells.length > 1 && cells.length * 2 >= columns.length && cells.every((c) => columns.includes(c.c)) && new Set(cells.map((c) => c.c)).size === cells.length;
     const plain = exact || most;
     const upTo = Math.max(...cells.map((c) => columns.indexOf(c.c)));
-    const body = plain ? columns.slice(0, upTo + 1).map((at) => cells.find((c) => c.c === at)?.text ?? "").join(" | ") : cells.map((c) => `${c.text} {${c.c}}`).join(" | ");
+    // A cell that takes input keeps its id in braces, also in a line written without them.
+    const inPlain = (c: { text: string; id?: string } | undefined) => (c?.id ? `${c.text} {${c.id}}` : (c?.text ?? ""));
+    const body = plain ? columns.slice(0, upTo + 1).map((at) => inPlain(cells.find((c) => c.c === at))).join(" | ") : cells.map((c) => `${c.text} {${c.id ?? c.c}}`).join(" | ");
     if (fixed === undefined) return [`  row ${x.r}: ${body}`];
     if (x.r < fixed) return [`  title ${x.r}: ${body}`];
     return [`  row ${first + x.r - fixed}: ${body}`];

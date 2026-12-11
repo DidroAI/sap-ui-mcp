@@ -214,7 +214,7 @@ Nothing the screen shows is left out without a way to get it:
 | A table control's legend names the columns that hold a value in the rows shown, take input or hold buttons, with their ids; the others by title only | `sap_look` with the table's `id`, or `full: true` |
 | A dropdown shows its current entry and, with up to 12 entries, the entries; a longer one their number: `(31 options)` | `{"do":"combo","id":...}` without a key, or `sap_look` with the dropdown's `id` |
 | A table control shows one line per row, with the cells that hold a value | `full: true` gives every cell with its id |
-| A classic list shows one line per row, each cell with its column | cells are `lbl[col,row]`; `full: true` gives one line per cell |
+| A classic list shows one line per row, each cell with its column; a cell that takes input with its id instead (`"Texte" {txt[0,4]}`) | cells are `lbl[col,row]`, input cells `txt[col,row]`; `full: true` gives one line per cell |
 | A grid names the columns that are empty in every row shown once, with their titles | `full: true` gives every cell |
 | Behind a popup, the main window keeps values (5 read-only ones at most), checked boxes, the selected tab and the status bar; a popup behind the popup in front keeps its elements, not its keys | `full: true`; nothing behind the popup in front can be used until it closes |
 | A grid, table control or list shows every row up to 120; a longer one shows 50. A view longer than 30,000 characters cuts the rows of its longest controls. Each cut says how many rows are left out | the exact `sap_look` call that reads them, on the line after the rows |

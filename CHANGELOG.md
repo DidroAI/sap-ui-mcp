@@ -4,6 +4,24 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Fixed
+
+- Web GUI: an input field of a classic list (the target line of SE63's
+  translation editor, `txt[col,row]`) takes `set`, and is emptied before
+  typing (Ctrl+A selected nothing there, so the old text stayed behind
+  the new). The compact view, on every surface with classic lists (SAP
+  GUI scripting too), names such a cell by its id in braces in place of
+  its column (`"Texte" {txt[0,4]}`). An error names a list cell's type in words
+  ("a list text"). GitHub #138.
+- Web GUI: with `SAP_WRITE=off`, "Translate (Enter)" on the ABAP
+  Workbench's popup "Target language for translation" (Goto >
+  Translation in SE91, SE11, SE38...) opens the translation editor; it
+  was refused. Only that popup, known by its target language field
+  `RSETX-TARG_LANGU`: "Translate" elsewhere stays a write, as does Save
+  in the editor.
+
 ## 0.7.0 (2026-12-10)
 
 Measured on 528 runs (57 processes on ECC and S/4HANA, through Web GUI, SAP GUI

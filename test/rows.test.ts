@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { onlyColumns, type Page, pageOf, readRows, type RowSource } from "../src/core/rows.js";
+import { onlyColumns, type Page, pageOf, readRows, type RowSource, titleRowsOf } from "../src/core/rows.js";
 import { ActionError } from "../src/core/types.js";
 
 const FRAME = ["TRANSACTION ZT05  PROGRAM ZLIST  SCREEN 500", 'WINDOW wnd[0]  "Synthetic list (93 entries)"'];
@@ -291,5 +291,30 @@ describe("rows a read did not reach: the cause said is the one that held", () =>
     expect(above).toContain("Rows 0 to 5 are not read.");
     expect(above).not.toContain("SAP did not scroll");
     expect(above).not.toContain("hold nothing");
+  });
+});
+
+describe("a list whose lines hold input cells (GitHub #138)", () => {
+  /** A list of 10 lines below 2 title rows, 4 on screen from `first`, each line with an input cell. */
+  const page = (first: number) =>
+    pageOf(
+      [
+        ...FRAME,
+        `wnd[0]/usr  list  10 rows (visible 4, first ${first}, below 2 title rows; scroll for the others)`,
+        "wnd[0]/usr/lbl[0,0]  label  Title",
+        "wnd[0]/usr/lbl[0,1]  label  Key",
+        "wnd[0]/usr/lbl[10,1]  label  Text",
+        ...Array.from({ length: 4 }, (_, i) => [`wnd[0]/usr/lbl[0,${i + 2}]  label  K${first + i}`, `wnd[0]/usr/txt[10,${i + 2}]  field   = "T${first + i}"  (edit)`]).flat(),
+      ].join("\n"),
+    );
+  test("a read of rows keeps the cell's column, so pages compare and title rows are found", () => {
+    const [a, b] = [page(0), page(3)];
+    expect([...a.screen.values()].join("\n")).not.toContain("txt[");
+    expect(titleRowsOf([a, b], 0)).toBe(2);
+  });
+  test("cols keeps the input cells' column", () => {
+    const rows = onlyColumns(page(0), ["Text"]).rows;
+    expect(rows.length).toBeGreaterThan(0);
+    expect(JSON.stringify(rows)).toContain(String.raw`\"T0\"`);
   });
 });
