@@ -151,6 +151,21 @@ export const onlyEnterNames = (...texts: (string | undefined)[]): boolean => {
 };
 
 /**
+ * The ABAP Workbench's popup "Target language for translation" (Goto > Translation in SE91, SE11, SE38...): its
+ * target language field is RSETX-TARG_LANGU, in every logon language. Its Enter button, "Translate (Enter)", opens
+ * the translation editor (SE63) on the object and saves nothing: a translation is saved there, by its own Save. The
+ * word alone is no safe word: "Translate" elsewhere may run a currency translation (AW01N's "Translate currency
+ * amounts", consolidation's translation tasks), so only this popup's Enter is read as opening the editor.
+ */
+export const TRANSLATION_TARGET_FIELD = /(?:^|\/)(?:ctxt)?RSETX-TARG_LANGU$/;
+const TRANSLATE_NAMES = new Set(["translate", "übersetzen", "traduire", "traducir"]);
+/** Every text given is empty or "Translate" (namesF8's bare words), and one is: "Translate   (Enter)". */
+export const onlyTranslates = (...texts: (string | undefined)[]): boolean => {
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.length > 0 && words.every((w) => TRANSLATE_NAMES.has(w));
+};
+
+/**
  * The function that switches a screen between display and change mode, and nothing else: "Switch Between Display
  * and Change (F6)" (BP), "Display <-> Change" (VA02, ME23N), "Anzeigen <-> Ändern", "Afficher <-> Modifier". The rule
  * for a change-mode switch is F8's (namesF8: "Change (F8)", "Change Element"): it saves nothing, Save is a step of its

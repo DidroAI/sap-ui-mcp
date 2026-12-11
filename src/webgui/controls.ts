@@ -185,8 +185,20 @@ export const windowOf = (sid: string): number => Number(/^wnd\[(\d+)\]/.exec(sid
 
 /** Controls a value can be typed into. A password field is not one: this server never types a password. */
 export const FIELD_TYPES = new Set(["GuiTextField", "GuiCTextField", "GuiTextEdit", "GuiSearchHelpPageItem", "GuiSearchHelpHeaderItem"]);
+/** The cells of a classic list as the answers name them: ABAPLISTTEXT is a "list text". */
+const LIST_TYPE_NAMES: Record<string, string> = { ABAPLIST: "list", ABAPLISTTEXT: "list text", ABAPLISTIMAGE: "list icon", ABAPLISTCHECKBOX: "list checkbox" };
 /** "GuiRadioButton" as the answers name it: "radio button". */
-export const typeName = (type: string): string => type.replace(/^Gui/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() || "control";
+export const typeName = (type: string): string => LIST_TYPE_NAMES[type] ?? (type.replace(/^Gui/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() || "control");
+/** The type's name with its article: "a radio button", "an input field". */
+export const aTypeName = (type: string): string => {
+  const n = typeName(type);
+  return `${/^[aeiou]/.test(n) ? "an" : "a"} ${n}`;
+};
+/**
+ * An input field of a classic list (FORMAT INPUT: the target line of SE63's translation editor): a text cell
+ * Web GUI draws as an <input>. The reader shows it as a field, and it takes "set" as one.
+ */
+export const isListInput = (c: Pick<MarkedControl, "type" | "tag">): boolean => c.type === "ABAPLISTTEXT" && (c.tag === "INPUT" || c.tag === "TEXTAREA");
 
 /** The action a control of this type takes, written out for an error that names the right verb; undefined when there is none to name. */
 export function verbFor(type: string, sid: string): string | undefined {
@@ -210,9 +222,9 @@ export function setRefusal(c: MarkedControl): string | undefined {
   if (c.type === "GuiGridView") return `${c.sid} is a grid: to type into one of its cells add "row" and "col", e.g. {"do":"set","id":"...","row":0,"col":"<column id>","value":"..."} (the grid's line names the columns whose cells take input).`;
   if (c.type === "GuiTableControl")
     return `${c.sid} is a table control: to type into one of its cells add "row" (as the view numbers it) and "col" (column number, title or field name), e.g. {"do":"set","id":"${c.sid}","row":0,"col":"<column>","value":"..."}, or use the cell's own id from the view (<table>/ctxt<FIELD>[col,<row on screen>]).`;
-  if (!FIELD_TYPES.has(c.type)) {
+  if (!FIELD_TYPES.has(c.type) && !isListInput(c)) {
     const verb = verbFor(c.type, c.sid);
-    return `${c.sid} is a ${typeName(c.type)}, not a field: "set" types into fields only. ${verb ? `Use ${verb}.` : 'Use "press" for a button, "select" for a tab or a menu entry.'}`;
+    return `${c.sid} is ${aTypeName(c.type)}, not a field: "set" types into fields only. ${verb ? `Use ${verb}.` : 'Use "press" for a button, "select" for a tab or a menu entry.'}`;
   }
   if (c.tag !== "INPUT" && c.tag !== "TEXTAREA" && c.type !== "GuiTextEdit" && !c.drawnAsText) return `${c.sid} cannot be typed into (it is shown as text).`;
   return undefined;

@@ -29,7 +29,7 @@ import { ActionError, type Action, type Assessment, type LookOptions } from "../
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import { assessAction, popupButton, questionRefusal } from "./assess.js";
-import { cssId, checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, typeName, verbFor, windowOf } from "./controls.js";
+import { cssId, checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
 import { inPageOutcome, LOCAL_KEY, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
@@ -818,7 +818,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // A text editor has lines; every other field has one.
       // A cell of a table control: Ctrl+A there selects every row of the table (ME21N's items all showed
       // "(selected)" after a set, live 2026-11-23), so its text is taken away as in a grid cell.
-      const tableCell = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(c.sid);
+      // An input field of a classic list (isListInput): on a fresh screen Ctrl+A there selects nothing and Delete
+      // takes one character away (SE63, live 2026-12-11: "Testntrez ..."), so it is emptied as a cell too.
+      const tableCell = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(c.sid) || isListInput(c);
       const said = await typeInto(session, c.drawnAsText ? await openTextCell(session, c, loc) : loc, typed, c.type === "GuiTextEdit" || c.tag === "TEXTAREA", tableCell);
       if (typed !== String(a.value ?? "")) return `set ${c.sid}${said} (the date as "${typed}", the user's format ${iso})`;
       // A number typed in the other decimal notation than the screen's: SAP would read another number, or none.
@@ -855,13 +857,13 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       return `double-clicked ${c.sid} (twice: the first double-click only gave the list the cursor)`;
     }
     case "f4":
-      if (!FIELD_TYPES.has(c.type) && c.type !== "GuiComboBox") throw new ActionError(`${c.sid} is a ${typeName(c.type)}: value help works on fields.`);
+      if (!FIELD_TYPES.has(c.type) && c.type !== "GuiComboBox" && !isListInput(c)) throw new ActionError(`${c.sid} is ${aTypeName(c.type)}: value help works on fields.`);
       await loc.focus();
       await session.roundtrip(() => page.keyboard.press("F4"));
       return `value help on ${c.sid}`;
     case "check": {
       if (c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX")
-        throw new ActionError(`${c.sid} is a ${typeName(c.type)}, not a checkbox: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row'}.`);
+        throw new ActionError(`${c.sid} is ${aTypeName(c.type)}, not a checkbox: ${verbFor(c.type, c.sid) ? `use ${verbFor(c.type, c.sid)}` : 'use "press" for a button, "select" for a tab, {"do":"select","id":<table>,"row":N} for a row'}.`);
       const on = wantsOn(a.value);
       if (c.readonly) throw new ActionError(await closedText(session, `${c.sid} cannot be changed here: it is greyed out (read-only). It stays ${c.checked ? "checked" : "unchecked"}.`));
       if (c.type === "GuiRadioButton" && !on) throw new ActionError(`${c.sid} is a radio button: it is turned off by selecting another one of its group.`);
@@ -878,7 +880,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     }
     case "combo": {
       if (c.type === "GuiSearchHelpPage") return chooseSearchHelp(session, c.sid, a.key ?? a.value);
-      if (c.type !== "GuiComboBox") throw new ActionError(`${c.sid} is a ${typeName(c.type)}, not a dropdown.`);
+      if (c.type !== "GuiComboBox") throw new ActionError(`${c.sid} is ${aTypeName(c.type)}, not a dropdown.`);
       if (a.key === undefined && a.value === undefined) {
         // No key: the entries, and nothing is chosen.
         const entries = await entriesOf(session, c.sid);

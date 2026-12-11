@@ -47,7 +47,8 @@ Every action takes a handle, a full id, or a field's SAP name
 
 - A grid's rows are addressed by the grid's id with `row` (counted from 0)
   and `col` (a column id from the grid's line, such as `VBELN`).
-- A table control's cells and a classic list's cells (`lbl[col,row]`) count
+- A table control's cells and a classic list's cells (`lbl[col,row]`; an
+  input field of the list, which takes `set`: `txt[col,row]`) count
   their rows from the first row on screen, as scripting does: after a
   scroll, the same cell id names another row. The view says where the list
   is scrolled to (`first 60`).

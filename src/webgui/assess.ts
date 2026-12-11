@@ -28,7 +28,7 @@
  */
 import { menuSid, resolveId } from "../core/ids.js";
 import { buttonKey, closes, commit, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
-import { actsIn, exitWord, namesEnter, namesF2, namesF8, safeTexts, SELECTION_SCREEN_ID, switchesMode, withoutExits } from "../core/safe-text.js";
+import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -647,6 +647,9 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // Filter Criteria": a generated selection screen, in a popup titled for the filter or over the Filter dialog). Its
   // Execute hands the values to the list's filter, which only changes the rows the list shows (bench REP-03, REP-07).
   if (control && control.window > 0 && (key === 0 || sc === "ENTER") && filterValues(scene, win, ctx) && enterNamed(text)) return navigate(`${named} sets the values of the list's filter`);
+  // "Translate (Enter)" on the Workbench's "Target language for translation" popup opens the translation editor (core/safe-text.ts TRANSLATION_TARGET_FIELD).
+  if (control && control.window > 0 && control.window === topOf(scene.windows)?.number && (key === 0 || sc === "ENTER") && win?.controls.some((c) => TRANSLATION_TARGET_FIELD.test(c.id)) && onlyTranslates(text))
+    return navigate(`${named} opens the translation editor`);
   // ALV's own totals on a screen of ALV's own program (alvTotals), and a document key of a list that only displays (documentKey).
   if (control && control.window === 0 && /^wnd\[0\]\/tbar\[1\]\//.test(control.id) && alvTotals(scene.program, text)) return navigate(`${named} totals a column of ALV's list`);
   if (control && control.window === 0 && /^wnd\[0\]\/tbar\[1\]\//.test(control.id) && documentKey(scene.transaction, text)) return navigate(`${named} displays the document of the chosen line`);
