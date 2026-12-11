@@ -419,9 +419,11 @@ export function ui5Look(opts: Ui5LookOptions): string {
         const lab = c.getLabelControl?.() ?? null;
         const txt = norm(c.getLabelText?.() ?? lab?.getText?.() ?? "");
         if (txt) {
-          for (const f of c.getFields?.() ?? c.getElements?.() ?? []) {
+          const fields: C[] = c.getFields?.() ?? c.getElements?.() ?? [];
+          for (const f of fields) {
             if (!labelOf.has(f.getId())) labelOf.set(f.getId(), txt);
-            if (lab?.getRequired?.() === true) requiredByLabel.add(f.getId());
+            // One label over several fields (Street / House No.): its mark says one of them is required, not which.
+            if (lab?.getRequired?.() === true && fields.length === 1) requiredByLabel.add(f.getId());
           }
           if (lab) labelIds.add(lab.getId());
         }
@@ -462,8 +464,14 @@ export function ui5Look(opts: Ui5LookOptions): string {
   // The label's required mark, on the field or the wrapper its label points at (a SmartField's inner input).
   const labelRequired = (c: C): boolean => {
     if (!["sap.m.InputBase", "sap.m.Select", "sap.m.CheckBox", "sap.m.Switch", "sap.m.DynamicDateRange", "sap.m.RadioButtonGroup", "sap.ui.comp.smartfield.SmartField"].some((t) => isA(c, t))) return false;
+    // Up to the first control that has a label (labelFor's walk): a field never takes the mark of a label further out
+    // (the search field of a value-help dialog that belongs to a required input).
     let p: C | undefined = c;
-    for (let i = 0; p && i < 4; p = p.getParent?.(), i++) if (requiredByLabel.has(p.getId?.())) return true;
+    for (let i = 0; p && i < 4; p = p.getParent?.(), i++) {
+      const id = p.getId?.();
+      if (requiredByLabel.has(id)) return true;
+      if (labelOf.has(id) || ["sap.m.Dialog", "sap.m.Popover", "sap.m.ResponsivePopover"].some((t) => isA(p as C, t))) return false;
+    }
     return false;
   };
 
@@ -500,7 +508,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     if (g("enabled") === false) s.push("(disabled)");
     if (g("editable") === false && (isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox"))) s.push("(read-only)");
-    if (g("required") === true || labelRequired(c)) s.push("(required)");
+    // A field shown for display keeps its label's mark on screen but takes no entry: no mark.
+    if (g("required") === true || (g("editable") !== false && g("displayOnly") !== true && g("enabled") !== false && labelRequired(c))) s.push("(required)");
     // A number or a status in colour (a balance in red): its state is what the colour says.
     if ((isA(c, "sap.m.ObjectNumber") || isA(c, "sap.m.ObjectStatus")) && /^(Error|Warning|Success|Information)$/.test(String(g("state") ?? ""))) s.push(`(${String(g("state")).toLowerCase()})`);
     const vs = g("valueState");

@@ -345,4 +345,35 @@ describe("ui5Look: the required mark a label carries (audit 2026-12-11)", () => 
     expect(lines.find((l) => l.startsWith("Input #Currency"))).toContain("(required)");
     expect(lines.find((l) => l.includes("#btn-Go"))).not.toContain("(required)");
   });
+  test("no mark leaks: a form row with two fields, a field for display, a search field in a required input's dialog", () => {
+    const row = new FakeControl({
+      type: "sap.ui.layout.form.FormElement",
+      id: "row-Street",
+      methods: { getLabelControl: () => streetLabel, getFields: () => [street, house] },
+    });
+    const streetLabel = label("lbl-Street", "Street / House No.", true);
+    const street = new FakeControl({ type: "sap.m.Input", id: "in-Street", isA: ["sap.m.InputBase"], props: { value: "Main St", editable: true } });
+    const house = new FakeControl({ type: "sap.m.Input", id: "in-House", isA: ["sap.m.InputBase"], props: { value: "1", editable: true } });
+    const outer = new FakeControl({ type: "sap.m.Input", id: "in-Plant", isA: ["sap.m.InputBase"], props: { value: "1710", editable: true } });
+    const dialog = new FakeControl({ type: "sap.m.Dialog", id: "vhd-Plant", isA: ["sap.m.Dialog"], parent: outer, aggregation: "dependents" });
+    const search = new FakeControl({ type: "sap.m.SearchField", id: "vhd-Plant-search", isA: ["sap.m.InputBase"], props: { value: "", editable: true }, parent: dialog, aggregation: "content" });
+    installPage([
+      row,
+      streetLabel,
+      street,
+      house,
+      label("lbl-Shown", "Company Code", true, "in-Shown"),
+      new FakeControl({ type: "sap.m.Input", id: "in-Shown", isA: ["sap.m.InputBase"], props: { value: "1710", editable: false } }),
+      label("lbl-Plant", "Plant", true, "in-Plant"),
+      outer,
+      dialog,
+      search,
+    ]);
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines).toContain('Input #in-Street "Street / House No.": "Main St"');
+    expect(lines).toContain('Input #House "Street / House No.": "1"');
+    expect(lines).toContain('Input #Shown "Company Code": "1710" (read-only)');
+    expect(lines).toContain('Input #in-Plant "Plant": "1710" (required)');
+    expect(lines).toContain('SearchField #search "Plant":');
+  });
 });
