@@ -1177,7 +1177,11 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   // A cell SAP marks for input ({2:'EDIT'...}) that draws no input yet: S/4 Web GUI opens a cell's editor on a click
   // only (ME51N items, bench 2026-12-09: 37 sets refused "shows a value only", each a turn; a click on the cell first
   // took every one). Clicked once, as a person would, then typed into.
-  if (!state && (await cell.evaluate((td) => /^\{2:'EDIT'/.test(td.getAttribute("data-ls") ?? "")).catch(() => false))) {
+  // A checkbox or radio cell is never clicked here: a click would toggle it (page.ts open() has the same rule).
+  const opens = (td: Element) =>
+    /^\{2:'EDIT'/.test(td.getAttribute("data-ls") ?? "") &&
+    !td.querySelector("[ct^='C_'],[ct^='R_'],[class*='lsCheckBox'],[class*='lsRadioButton'],input[type=checkbox],input[type=radio]");
+  if (!state && (await cell.evaluate(opens).catch(() => false))) {
     await cell.scrollIntoViewIfNeeded().catch(() => {});
     await session.roundtrip(() => cell.click({ timeout: 5000 }).catch(() => cell.dispatchEvent("click")), 1200);
     if ((await evalLs(session, markRow, target)) === "ok") state = await probe();

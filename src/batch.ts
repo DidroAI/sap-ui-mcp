@@ -12,8 +12,8 @@
  * - the status bar shows an error, a warning or a termination (a warning an
  *   Enter raised on its own screen is first accepted with Enter, `MAX_WARNINGS`
  *   at most, each judged by the guard as a typed Enter: server.ts `acceptWarnings`; an error an Enter or a typed
- *   field raised goes on into the next actions when they only type into the same screen, and a write later in the
- *   batch then waits: server.ts `runBatch`);
+ *   field raised goes on into the next actions that type into the same screen, up to an Enter that sends them; any
+ *   other action then, and a write later in the batch, waits: server.ts `runBatch`);
  * - the screen is another one (transaction, program or screen number), and
  *   the next action is not sure to belong there (`goesOnAfter` in server.ts:
  *   it goes on when the next action's id is on the new screen and it does

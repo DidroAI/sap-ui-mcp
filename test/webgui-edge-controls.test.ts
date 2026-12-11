@@ -61,6 +61,13 @@ const LAZY = `
 <table id="grid#9" ct="STCS" style="width:700px" lsdata="{10:'MULTI',29:{ColumnIDs:['CARRID','PLANETYPE','SEATSOCC'],ModalNo:0,SID:'${G}',Type:'GuiGridView'}}">
   <thead><tr>${th(1, "CARRID", "ID")}${th(2, "PLANETYPE", "Plane Type")}${th(3, "SEATSOCC", "Occupied")}</tr></thead>
   <tbody><tr>${td(1, 1, "LH").replace("<td ", '<td onclick="window.hot=1" ')}${lazyCell(1, 2)}${lazyCell(1, 3)}</tr></tbody></table>`;
+// An editable checkbox column drawn as a Lightspeed span, no input: marked EDIT too, and a click toggles it.
+const LAZY_BOX = LAZY.replace("'SEATSOCC']", "'SEATSOCC','FLAG']")
+  .replace("</tr></thead>", `${th(4, "FLAG", "Flag")}</tr></thead>`)
+  .replace(
+    "</tr></tbody>",
+    `${td(1, 4, '<span class="lsCheckBox lsCheckBox--unchecked" ct="C_standards"></span>', "2:'EDIT',").replace("<td ", '<td onclick="window.flipped=(window.flipped||0)+1" ')}</tr></tbody>`,
+  );
 
 // The value help of a field with several search helps: one is shown, the others are behind the menu at the right of the title.
 const HELPS = `
@@ -221,6 +228,12 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(await page.evaluate(() => (window as unknown as { opened?: number }).opened)).toBe(2);
     expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "CARRID", value: "AA" }).catch((e: Error) => e.message)).toContain("does not take input");
     expect(await page.evaluate(() => (window as unknown as { hot?: number }).hot)).toBeUndefined();
+  });
+
+  test("a checkbox cell marked for input is never clicked by a set: the click would toggle it", async () => {
+    const f = await show(LAZY_BOX);
+    expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "FLAG", value: "X" }).catch((e: Error) => e.message)).toContain(`row 0 column FLAG of ${G}`);
+    expect(await page.evaluate(() => (window as unknown as { flipped?: number }).flipped)).toBeUndefined();
   });
 
   test("ECCSCR-04: the other search helps of a value help are counted, listed and chosen with combo", async () => {

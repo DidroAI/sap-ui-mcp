@@ -105,6 +105,17 @@ describe("sap_act with actions: several actions, one answer", () => {
     expect(dos(sap)).toEqual(["okcode", "set", "key 0", "set", "key 0"]);
   });
 
+  test("an error the batch went on through: only typing runs until an Enter sends it, not a press, an okcode or another key", async () => {
+    for (const later of [SAVE, { do: "press", id: "btn[11]" }, { do: "okcode", value: "/nZA03" }, { do: "key", key: 3 }]) {
+      const { sap, call, batch } = await setup({ SAP_WRITE: "on" });
+      await call("sap_act", { action: { do: "okcode", value: "/nZA01" } });
+      const r = await batch([QUANTITY, ENTER, CUSTOMER, later]);
+      expect(r.text.split("\n")[0]).toStartWith("Ran 3 of 4 actions. Stopped: action 4 (");
+      expect(r.text.split("\n")[0]).toContain(' did not run: SAP shows "E: Fill in all required fields" and it does more than type into that screen. Read the screen below, then send it again.');
+      expect(dos(sap)).toEqual(["okcode", "set", "key 0", "set"]);
+    }
+  });
+
   test("an error, and the next action is not one that types (a key, a press): the batch ends there as before", async () => {
     for (const next of [ENTER, SAVE, { do: "press", id: "btn[11]" }, { do: "okcode", value: "/nZA03" }]) {
       const { sap, call, batch } = await setup({ SAP_WRITE: "on" });
@@ -908,6 +919,88 @@ describe("an action sent while SAP is still working on a step before it", () => 
         expect(r2.text.split("\n")[0]).toStartWith(`Ran 1 of 2 actions. Stopped: action 2 ({"do":"set","id":"wnd[0]/usr/txtF1","value":"y"}) did not run: ${MOVED}`);
         expect(o.sap.acts).toEqual(["set"]);
         expect(o.sap.posted).toBe(false);
+      }
+    });
+    test("not judged again: the page changed only by a status SAP shows late (a warning the agent has not read)", async () => {
+      for (const env of [{}, { SAP_WRITE: "on" }]) {
+        const { sap, batch } = await working(env);
+        sap.busy = 0;
+        sap.next = LIST;
+        sap.relock = { at: 2, busy: 0, next: `${LIST}\nwnd[0]/sbar  status  W: Delivery date in the past` };
+        const r = await batch([{ do: "set", id: "wnd[0]/usr/txtF1", value: "x" }, { do: "set", id: "wnd[0]/usr/txtF1", value: "y" }, { do: "key", key: 11 }]);
+        expect(r.text.split("\n")[0]).toStartWith('Ran 1 of 3 actions. Stopped: action 2 ({"do":"set","id":"wnd[0]/usr/txtF1","value":"y"}) did not run: the screen changed after it was judged');
+        expect(r.text).toContain("W: Delivery date in the past");
+        expect(sap.acts).toEqual(["set"]);
+        expect(sap.assessed).toBe(2);
+      }
+    });
+    test("not run when judged again: the page shows a late status by the time of the second judgement, or the action may write", async () => {
+      // A warning drawn between the act's read and the second judgement's.
+      {
+        const { sap, batch } = await working({ SAP_WRITE: "on" });
+        sap.busy = 0;
+        sap.next = LIST;
+        sap.relock = { at: 2, busy: 0, next: REDRAWN };
+        const orig = sap.driver.bind(sap);
+        let late = false;
+        sap.driver = () => {
+          const d = orig();
+          const look = d.look;
+          return { ...d, info: d.info, look: async (o?: unknown) => { const v = await look(o as never); if (sap.assessed === 2 && !late) { late = true; sap.next = `${REDRAWN}\nwnd[0]/sbar  status  W: Delivery date in the past`; } return v; } };
+        };
+        const r = await batch([{ do: "set", id: "wnd[0]/usr/txtF1", value: "x" }, { do: "set", id: "wnd[0]/usr/txtF1", value: "y" }, { do: "key", key: 11 }]);
+        expect(r.text.split("\n")[0]).toStartWith('Ran 1 of 3 actions. Stopped: action 2 ({"do":"set","id":"wnd[0]/usr/txtF1","value":"y"}) did not run: the screen changed after it was judged');
+        expect(sap.acts).toEqual(["set"]);
+        expect(sap.assessed).toBe(3);
+      }
+      // A set judged a write (writes on) is not judged again: it stops as before.
+      {
+        const { sap, batch } = await working({ SAP_WRITE: "on" });
+        sap.busy = 0;
+        sap.next = LIST;
+        sap.relock = { at: 2, busy: 0, next: REDRAWN };
+        const orig = sap.driver.bind(sap);
+        sap.driver = () => {
+          const d = orig();
+          const assess = d.assess;
+          return { ...d, info: d.info, assess: async (a: Action) => { const r = await assess(a); return sap.assessed >= 2 ? { risk: "commit", reason: "a field that posts" } : r; } };
+        };
+        const r = await batch([{ do: "set", id: "wnd[0]/usr/txtF1", value: "x" }, { do: "set", id: "wnd[0]/usr/txtF1", value: "y", unseen: true }]);
+        expect(r.text.split("\n")[0]).toStartWith('Ran 1 of 2 actions. Stopped: action 2 ({"do":"set","id":"wnd[0]/usr/txtF1","value":"y"}) did not run: the screen changed after it was judged');
+        expect(sap.acts).toEqual(["set"]);
+        expect(sap.assessed).toBe(2);
+      }
+    });
+    test("judged again with another verdict (now a write, or another risk): it does not run, writes off or on", async () => {
+      for (const [env, risk] of [[{}, "commit"], [{ SAP_WRITE: "on" }, "commit"], [{ SAP_WRITE: "on" }, "read"]] as const) {
+        const { sap, batch, act } = await working(env);
+        sap.busy = 0;
+        sap.next = LIST;
+        sap.relock = { at: 2, busy: 0, next: REDRAWN };
+        const orig = sap.driver.bind(sap);
+        // On the redrawn page, the field's judgement is another one (it now triggers a function code, say).
+        sap.driver = () => {
+          const d = orig();
+          const assess = d.assess;
+          return { ...d, info: d.info, assess: async (a: Action) => { const r = await assess(a); return sap.assessed === 3 ? { risk, reason: "redrawn" } : r; } };
+        };
+        const r = await batch([{ do: "set", id: "wnd[0]/usr/txtF1", value: "x" }, { do: "set", id: "wnd[0]/usr/txtF1", value: "y" }]);
+        expect(r.text.split("\n")[0]).toStartWith('Ran 1 of 2 actions. Stopped: action 2 ({"do":"set","id":"wnd[0]/usr/txtF1","value":"y"}) did not run: the screen changed after it was judged');
+        expect(sap.acts).toEqual(["set"]);
+        expect(sap.assessed).toBe(3);
+        expect(sap.posted).toBe(false);
+        // Writes off: the refusal the agent never saw does not make its first one short.
+        if (!("SAP_WRITE" in env)) {
+          sap.driver = orig;
+          sap.next = CHECK;
+          const fresh = await working(env);
+          fresh.sap.busy = 0;
+          const first = await fresh.act({ do: "key", key: 8 });
+          const f8 = await act({ do: "key", key: 8 });
+          expect(f8.error).toBe(true);
+          expect(f8.text.split("\n")[0]).toContain("writes are off");
+          expect(f8.text.split("\n")[0]).toBe(first.text.split("\n")[0]);
+        }
       }
     });
     test("judged again, the page redrawn once more: it stops then, with the screen", async () => {

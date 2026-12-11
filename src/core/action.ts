@@ -59,8 +59,11 @@ export function isCommandField(id: unknown): boolean {
 
 /** A command that leaves for a transaction or a session: "/nFB50", "/oVA03", "/*SE38", "/n". */
 const COMMAND = /^\/[nNoO*]/;
-/** What an okcode sent in another field than "value" must look like to be taken: a command ("/nVA03", "/n", "/i"). */
-const COMMAND_LIKE = /^\/\S/;
+/**
+ * What an okcode sent in another field than "value" must look like to be taken: a command ("/nVA03", "/n", "/i",
+ * "/n/SCWM/MON", "/n*SE38 RS38M-PROGRAMM=Z"). A control's path ("/app/con[0]/ses[0]/wnd[0]/tbar[0]/okcd") is no command.
+ */
+const COMMAND_LIKE = /^\/[A-Za-z*$]?(\/[A-Za-z0-9_]+\/)?[^\s/[\]]*(\s.*)?$/;
 
 /** Okcodes that were a set on the command field (normalizeAction). */
 const FROM_SET = new WeakSet<object>();
