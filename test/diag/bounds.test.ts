@@ -16,6 +16,10 @@ import { END, elem, elementList, idItem, message, Queue, queueAnswer, RESET, rfc
 type Rec = [0 | 1, Buffer];
 
 const act = (command: string, mode = 0): Rec => [0, message([idItem(0x0c, 0x04, command), END], { info: 0, mode })];
+/** Linear work that a busy CI runner takes over 3 s for; a quadratic version takes minutes. */
+const QUICK = 15_000;
+/** Fixed CPU work near bun's 5 s default on a macOS runner: bun's limit above QUICK, so a timed test fails on its bound, not on bun's timer. */
+const HEAVY = { timeout: QUICK + 5_000 };
 
 function feed(recs: Rec[], decoder = new DiagDecoder()): { decoder: DiagDecoder; screens: DiagScreen[] } {
   const screens: DiagScreen[] = [];
@@ -124,7 +128,7 @@ describe("bounded memory: bytes, not only parts", () => {
     }
     expect([...decoder.notes.keys()].every((k) => k.length <= 300)).toBe(true);
     expect([...(modes.get(0)?.unread.keys() ?? [])].every((k) => k.length <= 300)).toBe(true);
-  });
+  }, HEAVY);
 });
 
 describe("bounded memory: a long grid scrolled through", () => {
@@ -154,6 +158,7 @@ describe("bounded memory: a long grid scrolled through", () => {
     catalog.table("SAPR3://CATALOG", [{ name: "1", length: 4, type: "C" }], Array.from({ length: COLS }, (_, i) => [`C${i}`]));
     const fc = catalog.verb(catalog.object("2-"), "SetDataFromUrl", "C", ["APPLICATION", "X-R3TABLE", "SAPR3://CATALOG"], true);
     catalog.verb(gui, "AssignProperty2", "C", [{ at: fc }, "r3TableAutoObj", { at: grid }, "InfoTable"]);
+    const t0 = performance.now();
     const { decoder, screens } = feed([[1, message([...screenHead({ title: "List" }), rfcItem(6, catalog.build()), END], { compress: true })]]);
     let most = 0;
     for (let i = 0; i < 16; i++) {
@@ -170,7 +175,8 @@ describe("bounded memory: a long grid scrolled through", () => {
     expect(decoder.notes.get(SHED)).toBeGreaterThan(0);
     expect([...decoder.notes.keys()].some((k) => k.includes("held grew past"))).toBe(false);
     expect(most).toBeLessThanOrEqual(MAX_HELD);
-  });
+    expect(performance.now() - t0).toBeLessThan(QUICK);
+  }, HEAVY);
 });
 
 describe("bounded work: what one message makes the decoder do", () => {
@@ -207,13 +213,15 @@ describe("bounded work: what one message makes the decoder do", () => {
   });
 
   test("one table given to 1,000 grids in one call: the rows written stay within what one message may make", () => {
+    const t0 = performance.now();
     const { decoder } = feed([[1, message([...screenHead({ title: "Many" }), rfcItem(6, assigning({ times: 1, rows: 300, grids: 999 })), END], { compress: true })]]);
     const grids = [...(inside(decoder).modes.get(0)?.controls.controls.values() ?? [])];
     const written = grids.reduce((n, c) => n + (c.grid?.cells.size ?? 0), 0);
     expect(written).toBeGreaterThan(300);
     expect(written).toBeLessThanOrEqual(MAX_OBJECTS);
     expect([...decoder.notes.keys()].some((k) => /^the cells of grid \d+: 300 rows not read/.test(k))).toBe(true);
-  });
+    expect(performance.now() - t0).toBeLessThan(QUICK);
+  }, HEAVY);
 
   /** A tree control 105 given `nodes` (key, relative, relation) in one call: made first (its verb the first), or known by the handle SAP GUI gave it. */
   function treeCall(nodes: [string, string, number][], handle?: string): Buffer {
