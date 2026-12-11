@@ -37,6 +37,12 @@ ${row(`<span ct="L" lsdata="{3:'Each',19:${sid("wnd[0]/usr/txtZUNIT-MSEHT", "Gui
 <input id="FM" value="G-17" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZMAT-MATKL", "GuiCTextField")}}">`)}
 ${row(`<span ct="L" lsdata="{3:'Credit\\x20status',19:${sid("wnd[0]/usr/lblZSTAT-CMGST", "GuiLabel")}}">Credit status</span>
 <input id="FC" value="Not Performed" readonly title="Description" lsdata="{0:'x',20:${sid("wnd[0]/usr/txtZSTAT-CMGST_BEZ", "GuiTextField")}}">`)}
+${row(`<label id="LP" lsdata="{1:'FP',3:'Ship-to',19:${sid("wnd[0]/usr/lblZHDR-KUNNR", "GuiLabel")}}">Ship-to</label>
+<input id="FP" value="1033" readonly lsdata="{0:'x',20:${sid("wnd[0]/usr/ctxtZHDR-KUNNR", "GuiCTextField")}}">
+<div id="BA" ct="B" title="Address" style="width:60px" lsdata="{4:'Address',28:${sid("wnd[0]/usr/btnZHDR-ADDR", "GuiButton")}}">Address</div>
+<span ct="L" lsdata="{1:'BA',3:'Example\x20Ltd\x20\x2f\x20Main\x20Street\x201',19:${sid("wnd[0]/usr/txtZHDR-NAME", "GuiLabel")}}">Example Ltd / Main Street 1</span>`)}
+${row(`<span ct="L" lsdata="{1:'BT',3:'Telephone',19:${sid("wnd[0]/usr/lblZADR-TEL", "GuiLabel")}}">Telephone</span>
+<div id="BT" ct="B" title="Other numbers" style="width:20px" lsdata="{28:${sid("wnd[0]/usr/btnZADR-TELMORE", "GuiButton")}}"></div>`)}
 ${TAIL}`;
 
 // FB50's items: a column of status buttons with no text, a column of blank texts, and columns scrolled out
@@ -131,6 +137,11 @@ describe.skipIf(!exe)("Web GUI reader fidelity, in a browser", () => {
     // S/4HANA: the label is the field's only name, and goes into its line.
     expect(at("txtZSTAT-CMGST_BEZ")).toBe('wnd[0]/usr/txtZSTAT-CMGST_BEZ  field  Credit status = "Not Performed"  (read-only)');
     expect(at("lblZSTAT-CMGST")).toBeUndefined();
+    // A text right of a button its key 1 names (VL03N: the ship-to party's name and address after "Address")
+    // keeps a line of its own; a label before a button stays gone, as before (fidelity audit 2026-12-11).
+    expect(at("ctxtZHDR-KUNNR")).toBe('wnd[0]/usr/ctxtZHDR-KUNNR  field  Ship-to = "1033"  (read-only)');
+    expect(at("txtZHDR-NAME")).toBe("wnd[0]/usr/txtZHDR-NAME  label  Example Ltd / Main Street 1");
+    expect(at("lblZADR-TEL")).toBeUndefined();
   });
 
   test("a table control: its columns on screen by their headers; button cells in view are listed, scrolled-out ones not", async () => {

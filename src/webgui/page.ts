@@ -509,13 +509,17 @@ export function extractLook(limits: {
         // A blank text with S/4HANA's placeholder in it ("Empty") shows nothing.
         if (h.matches(PLACEHOLDER)) break;
         const t = shownText(h) || prop(ls, 3);
-        // A label whose field is on screen is shown on the field's line.
+        // A label whose field is on screen is shown on the field's line. A text SAP writes right of a button is no
+        // button's name and no field's: it keeps a line (VL03N: the ship-to party's name and address after "Address").
         const target = forId ? document.getElementById(forId) : null;
+        const besideButton =
+          !!target && info(target).type === "GuiButton" && !/\/lbl[^/]+$/.test(sid) && el.getBoundingClientRect().left >= target.getBoundingClientRect().right - 1;
         if (
           target &&
           visible(target) &&
           info(target).type &&
-          info(target).type !== "GuiLabel"
+          info(target).type !== "GuiLabel" &&
+          !besideButton
         )
           break;
         const pm = popupMessage.get(modal);
