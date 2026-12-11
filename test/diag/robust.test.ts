@@ -18,7 +18,7 @@ type Rec = [0 | 1, Buffer];
 const act = (command: string, mode = 0): Rec => [0, message([idItem(0x0c, 0x04, command), END], { info: 0, mode })];
 /** The slow, quadratic versions took minutes; a busy CI runner takes over 3 s for the linear ones. */
 const QUICK = 15_000;
-/** Fixed CPU work near bun's 5 s default on a macOS runner: the asserted bound decides, not bun's timer. */
+/** Fixed CPU work near bun's 5 s default on a macOS runner: bun's limit above QUICK, so a timed test fails on its bound, not on bun's timer. */
 const HEAVY = { timeout: QUICK + 5_000 };
 
 function screen(name: string, o: { mode?: number; compress?: boolean; more?: Buffer[] } = {}): Rec {

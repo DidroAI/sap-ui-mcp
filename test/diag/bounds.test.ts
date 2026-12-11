@@ -18,7 +18,7 @@ type Rec = [0 | 1, Buffer];
 const act = (command: string, mode = 0): Rec => [0, message([idItem(0x0c, 0x04, command), END], { info: 0, mode })];
 /** Linear work that a busy CI runner takes over 3 s for; a quadratic version takes minutes. */
 const QUICK = 15_000;
-/** Fixed CPU work near bun's 5 s default on a macOS runner: the asserted bound decides, not bun's timer. */
+/** Fixed CPU work near bun's 5 s default on a macOS runner: bun's limit above QUICK, so a timed test fails on its bound, not on bun's timer. */
 const HEAVY = { timeout: QUICK + 5_000 };
 
 function feed(recs: Rec[], decoder = new DiagDecoder()): { decoder: DiagDecoder; screens: DiagScreen[] } {
@@ -213,12 +213,14 @@ describe("bounded work: what one message makes the decoder do", () => {
   });
 
   test("one table given to 1,000 grids in one call: the rows written stay within what one message may make", () => {
+    const t0 = performance.now();
     const { decoder } = feed([[1, message([...screenHead({ title: "Many" }), rfcItem(6, assigning({ times: 1, rows: 300, grids: 999 })), END], { compress: true })]]);
     const grids = [...(inside(decoder).modes.get(0)?.controls.controls.values() ?? [])];
     const written = grids.reduce((n, c) => n + (c.grid?.cells.size ?? 0), 0);
     expect(written).toBeGreaterThan(300);
     expect(written).toBeLessThanOrEqual(MAX_OBJECTS);
     expect([...decoder.notes.keys()].some((k) => /^the cells of grid \d+: 300 rows not read/.test(k))).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(QUICK);
   }, HEAVY);
 
   /** A tree control 105 given `nodes` (key, relative, relation) in one call: made first (its verb the first), or known by the handle SAP GUI gave it. */
