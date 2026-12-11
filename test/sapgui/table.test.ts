@@ -6,6 +6,8 @@ import { describe, expect, test } from "bun:test";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { cellParts, localKey, nextField, tableCell, tableColumn } from "../../src/sapgui/table.js";
+import { forAgent, fullView } from "../../src/sapgui/format.js";
+import { compact } from "../../src/core/compact.js";
 
 const TBL = "wnd[1]/usr/tblSAPLMGMMTC_VIEW";
 const GRID = "wnd[0]/usr/subSUB0:SAPLMEGUI:0013/subSUB2:SAPLMEVIEWS:1100/subSUB2:SAPLMEVIEWS:1200/subSUB1:SAPLMEGUI:3212/cntlGRIDCONTROL/shellcont/shell";
@@ -286,5 +288,28 @@ describe("cell ids", () => {
     expect(cellParts(`/${"a".repeat(n)}`)).toBeUndefined();
     expect(cellParts(`${TBL}/${"a".repeat(n)}[1,2]`)).toEqual({ table: TBL, field: "", col: 1, vrow: 2 });
     expect(performance.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe("a table control's row selector, as Web GUI says it (bench 2026-12-09: MM01 views read again)", () => {
+  test("the view says the rows can be selected and which are, numbered from the table's first row", () => {
+    const s = views(2);
+    const t = s.windows[1]?.controls[0] as Control;
+    t.rowSelect = 2;
+    t.selectedRows = [2, 4];
+    const head = fullView(forAgent(s)).split("\n").find((l) => l.includes("tblSAPLMGMMTC_VIEW  table"));
+    expect(head).toContain("rows 6 (visible 4, first 2); rows can be selected; selected rows 2,4; columns: View");
+    expect(compact(fullView(forAgent(s)))).toContain("tblSAPLMGMMTC_VIEW  table  rows 6 (visible 4, first 2); rows can be selected; selected rows 2,4");
+    t.rowSelect = 1;
+    t.selectedRows = [];
+    expect(fullView(forAgent(s))).toContain("rows 6 (visible 4, first 2); rows can be selected (one at a time); columns: View");
+    // No selector: nothing said, as before.
+    t.rowSelect = 0;
+    expect(fullView(forAgent(s))).toContain("rows 6 (visible 4, first 2); columns: View");
+  });
+  test("the host reads the selector and the rows selected (live SAP GUI checks the rest)", async () => {
+    const lib = await Bun.file(new URL("../../src/sapgui/ps/host-lib.ps1", import.meta.url)).text();
+    expect(lib).toContain("$mode = T $o 'RowSelectMode'");
+    expect(lib).toContain("if ([bool](T $row 'Selected')) { [void]$picked.Add($first + $r) }");
   });
 });
