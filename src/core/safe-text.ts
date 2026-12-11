@@ -157,7 +157,7 @@ export const onlyEnterNames = (...texts: (string | undefined)[]): boolean => {
  * word alone is no safe word: "Translate" elsewhere may run a currency translation (AW01N's "Translate currency
  * amounts", consolidation's translation tasks), so only this popup's Enter is read as opening the editor.
  */
-export const TRANSLATION_TARGET_FIELD = /(?:^|\/)(?:ctxt)?RSETX-TARG_LANGU$/;
+export const TRANSLATION_TARGET_FIELD = /^wnd\[[1-9]\d*\]\/usr\/ctxtRSETX-TARG_LANGU$/;
 const TRANSLATE_NAMES = new Set(["translate", "übersetzen", "traduire", "traducir"]);
 /** Every text given is empty or "Translate" (namesF8's bare words), and one is: "Translate   (Enter)". */
 export const onlyTranslates = (...texts: (string | undefined)[]): boolean => {

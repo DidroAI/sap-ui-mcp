@@ -67,6 +67,12 @@ describe("Web GUI: SE91's Translate opens the editor with writes off", () => {
     expect(runs(enter, popup("Translate (Enter)", "wnd[1]/usr/ctxtRWCUR-TARGET_CURR", "Translate currency amounts"))).toBe(false);
     // A button of the popup that is not Enter, though it says Translate.
     expect(runs({ do: "press", id: "wnd[1]/tbar[0]/btn[5]" }, popup())).toBe(false);
+    // A button labelled "(Enter)" that is not Enter's (btn[5], a body button), and Enter labelled with another key.
+    expect(runs({ do: "press", id: "wnd[1]/tbar[0]/btn[5]" }, popup().replace("Translate (F5)", "Translate (Enter)"))).toBe(false);
+    expect(runs({ do: "press", id: "wnd[1]/usr/btnGO" }, lines(popup(), "wnd[1]/usr/btnGO  button  Translate (Enter)"))).toBe(false);
+    expect(runs(enter, popup("Translate (F8)"))).toBe(false);
+    // The field deeper in a subscreen of some other program: not the Workbench's popup.
+    expect(runs(enter, popup("Translate (Enter)", "wnd[1]/usr/subS:ZPROG:0100/ctxtRSETX-TARG_LANGU"))).toBe(false);
     // Enter whose words say more than Translate.
     expect(runs(enter, popup("Translate and Save (Enter)"))).toBe(false);
     expect(runs(enter, popup("Translate and Release (Enter)"))).toBe(false);

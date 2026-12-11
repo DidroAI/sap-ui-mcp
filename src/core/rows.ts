@@ -104,7 +104,7 @@ function titleGuess(head: string, screen: Map<number, string>, visible: number |
  * list, is its number of title rows when the caller knows it better than the control's head (readList).
  */
 export function pageOf(block: string, screen?: string, fixedRows?: number): ReadPage {
-  const lines = compact(block, { maxChars: 0, emptyColumns: false, listColumns: false, emptyRuns: false, screenRows: true, numbers: false, ...(screen === undefined ? {} : { screen }) }).split("\n");
+  const lines = compact(block, { maxChars: 0, emptyColumns: false, listColumns: false, listInputIds: false, emptyRuns: false, screenRows: true, numbers: false, ...(screen === undefined ? {} : { screen }) }).split("\n");
   const at = lines.findIndex((l, i) => i > 0 && !l.startsWith("WINDOW ") && !l.startsWith(" "));
   const head = lines[at] ?? "";
   const named = / {2}(grid|table|tree|list|abap-editor) {2}/.exec(head)?.[1] ?? "other";

@@ -648,7 +648,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // Execute hands the values to the list's filter, which only changes the rows the list shows (bench REP-03, REP-07).
   if (control && control.window > 0 && (key === 0 || sc === "ENTER") && filterValues(scene, win, ctx) && enterNamed(text)) return navigate(`${named} sets the values of the list's filter`);
   // "Translate (Enter)" on the Workbench's "Target language for translation" popup opens the translation editor (core/safe-text.ts TRANSLATION_TARGET_FIELD).
-  if (control && control.window > 0 && control.window === topOf(scene.windows)?.number && (key === 0 || sc === "ENTER") && win?.controls.some((c) => TRANSLATION_TARGET_FIELD.test(c.id)) && onlyTranslates(text))
+  if (control && control.window > 0 && control.window === topOf(scene.windows)?.number && key === 0 && (!sc || sc === "ENTER") && win?.controls.some((c) => TRANSLATION_TARGET_FIELD.test(c.id)) && onlyTranslates(text))
     return navigate(`${named} opens the translation editor`);
   // ALV's own totals on a screen of ALV's own program (alvTotals), and a document key of a list that only displays (documentKey).
   if (control && control.window === 0 && /^wnd\[0\]\/tbar\[1\]\//.test(control.id) && alvTotals(scene.program, text)) return navigate(`${named} totals a column of ALV's list`);

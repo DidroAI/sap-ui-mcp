@@ -11,8 +11,9 @@ change the tools or the view format.
 - Web GUI: an input field of a classic list (the target line of SE63's
   translation editor, `txt[col,row]`) takes `set`, and is emptied before
   typing (Ctrl+A selected nothing there, so the old text stayed behind
-  the new). The compact view names such a cell by its id in braces
-  (`"Texte" {txt[0,4]}`). An error names a list cell's type in words
+  the new). The compact view, on every surface with classic lists (SAP
+  GUI scripting too), names such a cell by its id in braces in place of
+  its column (`"Texte" {txt[0,4]}`). An error names a list cell's type in words
   ("a list text"). GitHub #138.
 - Web GUI: with `SAP_WRITE=off`, "Translate (Enter)" on the ABAP
   Workbench's popup "Target language for translation" (Goto >

@@ -328,6 +328,10 @@ describe("compact: classic lists", () => {
     const v = compact(se63).split("\n").slice(2);
     expect(v[0]).toContain("rows without braces have their cells in columns 0,10; a cell that takes input has its id in braces;");
     expect(v.slice(1)).toEqual(['  row 2: Source | "Text"', '  row 4: Target | "Texte" {txt[10,4]}', "  row 5: Note | none"]);
+    // SAP GUI's required field: "(edit)  required".
+    expect(compact(se63.replace('"Texte"  (edit)', '"Texte"  (edit)  required'))).toContain('row 4: Target | "Texte" {txt[10,4]}');
+    // A read of rows (listInputIds off) keeps the column: the id counts screen rows.
+    expect(compact(se63, { listInputIds: false, listColumns: false })).toContain('row 4: Target {0} | "Texte" {10}');
     // A list with no such cell says nothing of it.
     expect(compact(se63.replace("(edit)", "(read-only)"))).not.toContain("takes input");
   });

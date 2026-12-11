@@ -91,6 +91,8 @@ export interface CompactOptions {
   lists?: boolean;
   /** List lines that share their columns written without the column of each cell (default true). */
   listColumns?: boolean;
+  /** A list cell that takes input named by its id in braces (txt[col,row]) in place of its column (default true). A read of rows keeps the column: the id counts screen rows. */
+  listInputIds?: boolean;
   /** Empty grid columns named once (default true). */
   emptyColumns?: boolean;
   /** Table rows without the table's id on every line (default true). */
@@ -1038,13 +1040,14 @@ export function compact(full: string, options: CompactOptions = {}): string {
       let input: string | undefined;
       if (rest.startsWith("checkbox  ")) text = rest.slice(10).trimEnd();
       else if (rest.startsWith("field  ")) {
-        const f = withoutF4(rest);
+        // SAP GUI writes "(edit)  required" for a required field.
+        const f = withoutF4(rest.replace(/ {2}required$/, "")).replace(/ {2}required$/, "");
         const q0 = f.indexOf('= "');
         const suffix = f.endsWith('"  (edit)') ? 9 : f.endsWith('"  (read-only)') ? 14 : 0;
         const end = f.length - suffix + 1;
         text = q0 >= 0 && suffix > 0 && end >= q0 + 4 ? f.slice(q0 + 2, end) : rest;
         // A cell that takes input is named by its own id (txt[col,row], not lbl[...]): the one "set" takes.
-        if (suffix === 9) input = short(id);
+        if (suffix === 9 && opt.listInputIds !== false) input = short(id);
       }
       line.push({ c: Number(cell.c), text, ...(input ? { id: input } : {}) });
       continue;
@@ -1119,7 +1122,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
     const fixed = scrolls && below !== undefined && !opt.screenRows ? Number(below) : undefined;
     const first = Number(/\bfirst (\d+)/.exec(x.list.text)?.[1] ?? 0);
     if (x.r === undefined) {
-      // Only a list with a cell that takes input says so: its braces hold the cell's id ("Test" {usr/txt[0,4]}).
+      // Only a list with a cell that takes input says so: its braces hold the cell's id ("Test" {txt[0,4]}).
       const inputs = [...x.list.lines.values()].some((cs) => cs.some((c) => c.id)) ? "; a cell that takes input has its id in braces" : "";
       const how = `${cols ? `; rows without braces have their cells in columns ${cols}` : ""}${inputs}`;
       const ids =

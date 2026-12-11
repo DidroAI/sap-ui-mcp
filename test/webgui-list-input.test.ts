@@ -73,6 +73,10 @@ const page = (typed: boolean) => {
   <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[10,2]")}">Translation text</div>
   <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[0,4]")}">Target</div>
   <input id="IN" ct="ALT" value="${OLD}" lsdata="${cell("wnd[0]/usr/txt[10,4]")}">
+  <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[0,5]")}">Empty</div>
+  <input id="EMPTY" ct="ALT" value="" lsdata="${cell("wnd[0]/usr/txt[10,5]")}">
+  <div ct="ALT" lsdata="${cell("wnd[0]/usr/lbl[0,6]")}">Fixed</div>
+  <input id="RO" ct="ALT" value="Fixe" readonly lsdata="${cell("wnd[0]/usr/txt[10,6]")}">
 </td></tr></table>
 <script>
   // As Web GUI's list input on a fresh screen: the first Ctrl+A selects nothing, and Delete takes one character.
@@ -103,7 +107,8 @@ for (const [name, typed] of [
     test("the view shows it as a field, and the compact view names its id", async () => {
       expect(await webguiLookInFrame(p.mainFrame(), false)).toContain(`wnd[0]/usr/txt[10,4]  field   = "${OLD}"  (edit)`);
       const compact = (await webguiLookInFrame(p.mainFrame(), true)) ?? "";
-      expect(compact).toContain(`Target {0} | "${OLD}" {txt[10,4]}`);
+      expect(compact).toContain(`row 4: Target | "${OLD}" {txt[10,4]}`);
+      expect(compact).toMatch(/row 6: Fixed \| "Fixe"$/m);
       expect(compact).toContain("a cell that takes input has its id in braces");
     });
     test("set leaves exactly the value typed, though Ctrl+A selects nothing there", async () => {
@@ -111,6 +116,16 @@ for (const [name, typed] of [
       expect(answer).toStartWith("set wnd[0]/usr/txt[10,4]");
       expect(answer).not.toContain("holds");
       expect(await p.locator("#IN").inputValue()).toBe("Test");
+    });
+    test("an empty list input takes set; a read-only one is refused as read-only", async () => {
+      await webguiActInFrame(p.mainFrame(), { do: "set", id: "wnd[0]/usr/txt[10,5]", value: "Neu" });
+      expect(await p.locator("#EMPTY").inputValue()).toBe("Neu");
+      const r = await webguiActInFrame(p.mainFrame(), { do: "set", id: "wnd[0]/usr/txt[10,6]", value: "x" }).then(
+        () => "",
+        (e: unknown) => (e as Error).message,
+      );
+      expect(r).toContain("is read-only");
+      expect(await p.locator("#RO").inputValue()).toBe("Fixe");
     });
     test("a label of the list is still refused", async () => {
       const r = await webguiActInFrame(p.mainFrame(), { do: "set", id: "wnd[0]/usr/lbl[0,4]", value: "x" }).then(
