@@ -27,9 +27,10 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
-import { namesEnter, namesF2, namesF8, safeTexts, SELECTION_SCREEN_ID, switchesMode } from "../core/safe-text.js";
+import { buttonKey, closes, commit, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
+import { actsIn, exitWord, namesEnter, namesF2, namesF8, safeTexts, SELECTION_SCREEN_ID, switchesMode, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, CLOSES_SESSIONS, outsidePreview, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -188,37 +189,28 @@ function shortcutOf(text: string): string | undefined {
   return k ? keyName(k) : undefined;
 }
 
-/** The function key a toolbar button is bound to, from its id: `wnd[0]/tbar[1]/btn[8]` -> 8. */
-function buttonKey(id: string): number | undefined {
-  const m = /^wnd\[\d+\]\/tbar\[\d+\]\/btn\[(\d+)\]$/.exec(id);
-  return m ? Number(m[1]) : undefined;
-}
-
 /** The function code of a button that sits in a grid's or a tree's toolbar: `.../shell/&MB_FILTER` -> "&MB_FILTER". */
 function toolbarCode(id: string): string | undefined {
   return /\/shell\/([^/[\]]+)$/.exec(id)?.[1];
 }
 
 const quote = (s: string) => `"${s.replace(/\s+/g, " ").slice(0, 80)}"`;
-const commit = (reason: string): Assessment => ({ risk: "commit", reason });
 const NAVIGATE: Assessment = { risk: "navigate", reason: "" };
 const READ: Assessment = { risk: "read", reason: "" };
 const navigate = (reason: string): Assessment => ({ risk: "navigate", reason });
 /** The name page.ts gives a table-cell icon button that has none of its own: `(icon only; column "Status")`. */
 const ICON_CELL = /^\(icon only; column "/;
-const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
-/** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule. */
-const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
 
 /** The words of these rows of core/words.ts SAFE_WORDS, as regular expressions. */
 const wordsOf = (...means: string[]) =>
   SAFE_WORDS.filter((r) => means.includes(r.means))
     .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
     .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
-/** Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. */
-const actsIn = (text: string): string | undefined => actWord(outsidePreview(text));
-/** "Exit", "Close", "Schließen", "Cerrar", "Fermer": core/words.ts SAFE_WORDS "exit". */
-const EXIT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${wordsOf("exit").join("|") || "(?!)"})(?![\\p{L}\\p{N}])`, "giu");
+/**
+ * Does the text name a function that acts (core/safe-text.ts actsIn)? Web GUI weighs every act word, also one that
+ * only names the record a display verb shows ("Display Job Log"), which the other surfaces let pass.
+ */
+const webActsIn = (text: string): string | undefined => actsIn(text, false);
 /**
  * The safe words that may stand beside "Close" and still only close the screen, longest first ("print
  * preview" before "preview"): leaving, showing and hiding, help. Not "next", "continue", "check", "status",
@@ -242,7 +234,10 @@ const SCREEN_PART_RE = new RegExp(
   ].join("|")})(?![\\p{L}\\p{N}])`,
   "giu",
 );
-/** Does every word of this text name a part of the screen or a safe function ("window", "details", "and display")? */
+/**
+ * Does every word of this text name a part of the screen or a safe function ("window", "details", "and display")?
+ * Web GUI's rule for "Close", stricter than core/safe-text.ts viewCloser: no log, list, program or transaction beside it.
+ */
 const onlyScreen = (text: string): boolean => !/[\p{L}\p{N}]/u.test(bareText(text).replace(SAFE_PHRASE_RE, " ").replace(SCREEN_PART_RE, " "));
 
 /**
@@ -265,17 +260,15 @@ function safeText(language: string | undefined, named: string): true | string | 
   const text = withoutShortcuts(named);
   const means = safeMeaning(language, text);
   if (!means) return undefined;
-  const act = actsIn(text);
+  const act = webActsIn(text);
   if (act) return `"${act}" names a function that acts beyond the screen`;
-  const exit = text.match(EXIT_RE)?.[0];
-  if (exit && !onlyScreen(text.replace(EXIT_RE, " "))) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
+  const exit = exitWord(text);
+  if (exit && !onlyScreen(withoutExits(text))) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
   if (exit) return true;
   // Without an exit word, the rule of every surface (core safeTexts): each part joined to the safe word is safe too ("Refresh and Settle").
   const core = safeTexts(language, text);
   return core === true ? true : (core ?? undefined);
 }
-/** A function whose safe word was outweighed (safeText): a commit that says why. */
-const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
 
 /** What one action is judged on: the windows of the full view, the screen's header, the menu entries. */
 interface Scene {
@@ -498,13 +491,6 @@ function displayButton(control: ViewControl, text: string, scene: Scene, ctx: As
   return control.window === 0 && control.kind === "button" && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(control.id) && !control.id.includes("/shell") && !actWord(text) && isDisplayScreen(scene, ctx);
 }
 
-/** A control's SAP name: the id's last part without its type prefix and cell index (`.../btnBT_PEIN` -> BT_PEIN). */
-const sapName = (id: string) =>
-  id
-    .slice(id.lastIndexOf("/") + 1)
-    .replace(/^[a-z]+/, "")
-    .replace(/\[[\d,]+\]$/, "");
-
 /**
  * A new document that was never saved (core/words.ts draftDocument): ME21N,
  * ME51N, VA01, VA11, VA21 titled "Create ...", with no document number in the
@@ -611,7 +597,7 @@ function keyDecides(key: string, text: string, safe: string | undefined, ctx: As
   if (key === "ENTER" && enterNames && namesEnter(words)) return true;
   if (key === "F8" && namesF8(words)) return true;
   if (key === "F2" && namesF2(words)) return true;
-  return !languageCovered(ctx.language) && standard && LEAVE_KEYS.has(key) && !actsIn(text);
+  return !languageCovered(ctx.language) && standard && LEAVE_KEYS.has(key) && !webActsIn(text);
 }
 const keyNameOf = (n: number): string | undefined => {
   try {
@@ -696,7 +682,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   if (placed && control && isValueHelp(win)) return navigate(`${named} of a value help`);
   if (placed && control && control.window === 0 && control.id.includes("/usr/") && isSelectionScreen(scene)) return navigate(`${named} of a selection screen`);
   // A function named as one that acts, or whose safe word was outweighed (safeText), is held back here too.
-  if (control && !safe && !actsIn(text) && inGotoMenu(control, text, scene, ctx)) return navigate(`${named} is in the Goto menu`);
+  if (control && !safe && !webActsIn(text) && inGotoMenu(control, text, scene, ctx)) return navigate(`${named} is in the Goto menu`);
   // A button of the transaction on a screen that only displays (isDisplayScreen): its own toolbar or the
   // screen body, not the toolbar of a grid or a tree. A function named as one that acts (print, issue
   // output, start, execute...), or whose safe word was outweighed ("Close Posting Period"), is still held back.
@@ -742,7 +728,7 @@ function assessMenu(entry: MenuEntry, menus: MenuEntry[], ctx: AssessContext, sc
   if (layoutMenu(ctx.language, ...parents) && !actWord(entry.text)) return navigate(`menu entry ${quote(entry.text)} is in the layout menu`);
   // SAP's Goto menu moves between the screens of an object (isGotoMenu); an entry named as a function that acts,
   // or whose safe word was outweighed (safeText), is held back.
-  if (!safe && !actsIn(entry.text) && isGotoMenu(ctx.language, topMenuOf(entry, menus)?.text)) return navigate(`menu entry ${quote(entry.text)} is in the Goto menu`);
+  if (!safe && !webActsIn(entry.text) && isGotoMenu(ctx.language, topMenuOf(entry, menus)?.text)) return navigate(`menu entry ${quote(entry.text)} is in the Goto menu`);
   // An entry of the transaction's own menus on a screen that only displays (isDisplayScreen), unless it is
   // named as a function that acts (Issue Output To, Print...). System and Help are the same everywhere.
   // The menus above it count too: "Flag for deletion > Immediately" is named by its parent.

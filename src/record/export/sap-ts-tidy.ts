@@ -13,6 +13,7 @@
  */
 import { type NormalizedAction, WDA_NAME } from "../../core/action.js";
 import { numberedSegment } from "../../core/ids.js";
+import { functionKeyName } from "../../core/vkeys.js";
 import { vkeyNumber } from "../../sapgui/keys.js";
 import { codeOf, draftTest, literal } from "../../sdk/code.js";
 import { bareLabel } from "../../sdk/locators.js";
@@ -28,9 +29,7 @@ export function keyName(key: unknown): string | number | undefined {
   if (typeof key === "string") return key;
   if (typeof key !== "number") return undefined;
   const fixed: Record<number, string> = { 0: "Enter", 3: "Back", 11: "Control+S", 12: "Escape" };
-  const name =
-    fixed[key] ??
-    (key >= 1 && key <= 12 ? `F${key}` : key > 12 && key <= 24 ? `Shift+F${key - 12}` : key > 24 && key <= 36 ? `Control+F${key - 24}` : key > 36 && key <= 48 ? `Control+Shift+F${key - 36}` : undefined);
+  const name = fixed[key] ?? functionKeyName(key)?.replace(/^Ctrl\+/, "Control+");
   return name !== undefined && vkeyNumber(name) === key ? name : key;
 }
 

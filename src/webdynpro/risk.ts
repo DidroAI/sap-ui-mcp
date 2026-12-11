@@ -34,6 +34,7 @@
  * - a safe word (Display, Search, Refresh, Back, Help...) in a language the
  *   word table covers: navigate.
  */
+import { VALUE_TEXT, yesText } from "../core/assess-helpers.js";
 import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
 import { type Assessment, ActionError, type Risk } from "../core/types.js";
 import { commitBesides, commitWord, displayTitle, endsLogon, safeWord } from "../core/words.js";
@@ -120,10 +121,8 @@ const PLANNING = words(
 /** FPM's export menu of a list, and its entries that export the list to a file: by their text, not by the menu's id. */
 const EXPORT_MENU = /^btnc_fpm_export_new$/;
 const EXPORT_ENTRY = words("export|exportieren|exporter|exportar|spreadsheet|excel|tabellenkalkulation|pdf|csv");
-/** "Yes", in the languages of the word table: it agrees to what a popup asks. */
-const YES = /^(yes|ja|oui|sí|si)$/i;
-/** A text that is a value, not a word: a document number, a key ("4711000050", "4500001234/10"). */
-const VALUE_TEXT = /^\p{N}[\p{N}\p{P}\s]*$/u;
+/** "Yes", in the languages of the word table (core/assess-helpers.ts yesText): it agrees to what a popup asks. */
+const YES = yesText();
 
 const plain = (s: string) => withoutShortcut(s).replace(/\s+/g, " ").trim();
 const meaning = (p: WdaPress) => safeWord(p.ctx.language, plain(p.text));

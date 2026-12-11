@@ -37,10 +37,11 @@
  * Cancel delete a draft or leave it: they stay allowed.
  */
 import { decodeRounds } from "../core/guard.js";
-import { safeTexts } from "../core/safe-text.js";
+import { VALUE_TEXT, yesText } from "../core/assess-helpers.js";
+import { actsIn, exitWord, safeTexts, viewCloser } from "../core/safe-text.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, outsidePreview, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
+import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -48,8 +49,8 @@ export interface RuleContext {
   language?: string | undefined;
 }
 
-/** "Yes" to a dialog: the dialog's own text says what that does. */
-const YES_TEXT = /^(yes|ja|oui|sí|si|sim|sì)$/i;
+/** "Yes" to a dialog, also in Portuguese and Italian (core/assess-helpers.ts yesText): the dialog's own text says what that does. */
+const YES_TEXT = yesText(["sim", "sì"]);
 
 /** Icons of buttons that have no text, where the icon alone says the button only moves or shows. */
 const ICON_SAFE = /^(search|filter|sort|sort-ascending|sort-descending|refresh|nav-back|navigation-(left|right|up|down)-arrow|slim-arrow-(left|right|up|down)|expand|collapse|expand-all|collapse-all|expand-group|collapse-group|full-screen|exit-full-screen|sys-help|sys-help-2|value-help|overflow|menu2|drop-down-list|action-settings)$/i;
@@ -109,13 +110,13 @@ const isField = (f: ControlFacts) => fieldType(f) && !isButton(f);
 const commitText = (s: string | undefined) => commitWord(s);
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const wordsRe = (words: string[], flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})(?![\\p{L}\\p{N}])`, flags);
-const wordsOf = (...means: string[]) => SAFE_WORDS.filter((r) => means.includes(r.means)).flatMap((r) => Object.values(r.words).flat());
-/** The words that leave a view: Close, Exit, Schließen, Fermer, Cerrar... */
-const EXIT = wordsRe(wordsOf("exit"), "giu");
 /** "Terminer", "Finalizar": in a Fiori app the last step of a wizard or a task (Finish), not leaving a screen. */
 const FINISH = /(?<![\p{L}\p{N}])(terminer|finalizar)(?![\p{L}\p{N}])/iu;
-/** What "Close" may name and still only close a part of the screen (a dialog, a window, a column, the full screen mode), and the articles between. */
+/**
+ * What "Close" may name and still only close a part of the screen (a dialog, a window, a column, the full screen mode),
+ * and the articles between. Fiori's own list, which Web Dynpro shares: a page's header, area and section are on it;
+ * SAP GUI's list, log, program and transaction (core/safe-text.ts) are not.
+ */
 const VIEW_PARTS = [
   ..."dialog|window|popup|pop-up|popover|panel|side panel|pane|column|page|tab|view|full screen|fullscreen|full-screen|screen|mode|menu|bar|toolbar|sidebar|header|area|section".split("|"),
   ..."dialogfenster|fenster|vollbild|vollbildmodus|modus|spalte|seite|registerkarte|ansicht|bereich|seitenbereich|kopfbereich|detailbereich|navigationsbereich|filterbereich|inhaltsbereich|seitenleistenbereich|menü|leiste".split("|"),
@@ -123,37 +124,21 @@ const VIEW_PARTS = [
   ..."diálogo|ventana|pantalla completa|pantalla|modo|columna|página|pestaña|vista|menú|barra|área|sección".split("|"),
   ..."the|this|of|das|den|die|dieses|diese|der|la|le|les|ce|cette|de|du|des|el|los|las|este|esta|del".split("|"),
 ];
-/** Safe words that name a part of the screen ("Close Details", "Close Help", "Fermer l'aperçu"); not "Status", which may be set. */
-const VIEW_SAFE = wordsOf("display", "help", "show information", "value help", "filter", "sort", "list layout", "print preview", "preview", "find", "selection criteria and variants").filter(
-  (w) => !/^(status|statut|estado)$/i.test(w),
-);
-const VIEW_WORDS = new Set([...VIEW_PARTS, ...VIEW_SAFE].map((w) => w.toLowerCase()));
-/** German compounds that name a view ("Positionsübersicht", "Detailansicht", "Ausgabevorschau"); not "-bereich" ("Periodenbereich" is a range of periods). */
-const VIEW_COMPOUND = /^\p{L}+(übersicht|anzeige|ansicht|vorschau|informationen?|historie|dokumentation|hilfe|fenster|leiste)$/iu;
 /** A shortcut in parentheses at the end of a text, as SAP writes it: "(Esc)", "(Shift+F3)", "(Strg+F4)". A letter alone needs a modifier. */
 const MOD = "(?:Ctrl|Control|Strg|Shift|Umsch|Umschalt|Alt)";
 const SHORTCUT_END = new RegExp(`\\(\\s*(?:(?:${MOD}\\s*\\+\\s*)*(?:F(?:[1-9]|1[0-9]|2[0-4])|Enter|Return|Escape|Esc|Tab)|(?:${MOD}\\s*\\+\\s*)+[A-Z0-9])\\s*\\)\\s*$`, "i");
 /**
  * "Close", "Close Dialog", "Exit Full Screen Mode", "Fenster schließen" close a part of the screen: every word
- * besides the exit word names one. "Close Order", "Close Previous Period", "Close Task and Show Next",
- * "Auftrag beenden" act on the object they name; so does what a parenthesis adds ("Close (Posting Period)"): only a
- * shortcut is left out ("Close (Esc)").
+ * besides the exit word names one (core/safe-text.ts viewCloser), or is a safe word that does ("Close Details",
+ * "Fermer l'aperçu"; also a list's layout and its selection criteria). "Close Order", "Close Previous Period",
+ * "Close Task and Show Next", "Auftrag beenden" act on the object they name; so does what a parenthesis adds
+ * ("Close (Posting Period)"): only a shortcut is left out ("Close (Esc)").
  */
-export function closesView(text: string): boolean {
-  const words = text
-    .replace(SHORTCUT_END, "")
-    .replace(EXIT, " ")
-    .replace(/(?<![\p{L}])[ld]['’]/giu, " ")
-    .split(/[^\p{L}\p{N}-]+/u)
-    .filter(Boolean)
-    .map((w) => w.toLowerCase());
-  for (let i = 0; i < words.length; ) {
-    const n = [3, 2, 1].find((k) => i + k <= words.length && (VIEW_WORDS.has(words.slice(i, i + k).join(" ")) || (k === 1 && VIEW_COMPOUND.test(words[i] ?? ""))));
-    if (!n) return false;
-    i += n;
-  }
-  return true;
-}
+export const closesView = viewCloser(
+  VIEW_PARTS,
+  ["display", "help", "show information", "value help", "filter", "sort", "list layout", "print preview", "preview", "find", "selection criteria and variants"],
+  SHORTCUT_END,
+);
 /**
  * A safe word, and nothing that acts: "Print Overview", "Copy Details", "Execute Check" name a function that
  * acts (actWord), whatever safe word names its object; a preview issues nothing. "Close Order" closes the order.
@@ -162,9 +147,8 @@ export function closesView(text: string): boolean {
  */
 const safeText = (f: ControlFacts, ctx: RuleContext) => {
   if (!safeWord(ctx.language, f.text) || FINISH.test(f.text)) return false;
-  if (actWord(outsidePreview(f.text))) return false;
-  EXIT.lastIndex = 0;
-  return EXIT.test(f.text) ? closesView(f.text) : safeTexts(ctx.language, f.text) === true;
+  if (actsIn(f.text, false)) return false;
+  return exitWord(f.text) !== undefined ? closesView(f.text) : safeTexts(ctx.language, f.text) === true;
 };
 /** "OK" (the same in every language) or "Continue": the button only agrees with what the dialog says. */
 const agrees = (f: ControlFacts, ctx: RuleContext) => /^ok$/i.test(f.text.trim()) || (safeWord(ctx.language, f.text) === "enter" && !actWord(f.text));
@@ -230,8 +214,6 @@ function movesOnly(handler: string): boolean {
   if (/^link (press|pressed|click|clicked)$/.test(tail) && words.length > 2) return words.slice(0, -2).every((w) => LINK_DESTINATIONS.has(w));
   return words.some((w) => MOVE_VERBS.has(w)) && words.every((w) => MOVE_VERBS.has(w) || MOVE_NOUNS.has(w));
 }
-/** A text that is a value, not a word: a number or a key ("4711", "4500001234/10"); not "+1", which may vote or add. */
-const VALUE_TEXT = /^\p{N}[\p{N}\p{P}\s]*$/u;
 /**
  * No press handler, or only handlers named for moving or showing: a link like that only navigates. A link's press
  * that names nothing ("onLinkPress", a handler with no name) or only its object ("onItemLinkPress",

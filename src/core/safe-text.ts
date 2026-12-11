@@ -206,11 +206,54 @@ export function ownKeyDecides(vkey: number, selectionScreen: boolean, ...texts: 
   return words.every((w) => (vkey === 8 ? namesF8(w, true) : namesF2(w, true)));
 }
 
-/** Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. */
-export const actsIn = (text: string | undefined): string | undefined => actWord(withoutShownRecords(outsidePreview(clean(text))));
+/**
+ * Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. An act
+ * word that only names the record a display verb shows ("Display Job Log": withoutShownRecords) is not one, except
+ * with `shownRecords` false: Web GUI's own rule (webgui/assess.ts safeText), which weighs every act word and so
+ * holds back more; it has not been given the shown-records rule, and giving it would let more run there.
+ */
+export const actsIn = (text: string | undefined, shownRecords = true): string | undefined => {
+  const t = outsidePreview(clean(text));
+  return actWord(shownRecords ? withoutShownRecords(t) : t);
+};
 
 /** "Exit", "Close", "Schließen", "Cerrar", "Fermer": SAFE_WORDS "exit". */
 const EXIT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${wordsOf("exit").join("|") || "(?!)"})(?![\\p{L}\\p{N}])`, "giu");
+/** The first exit word of a text ("Close", "Schließen"), as it is written; undefined when it has none. */
+export const exitWord = (text: string): string | undefined => text.match(EXIT_RE)?.[0];
+/** The text with each of its exit words a space. */
+export const withoutExits = (text: string): string => text.replace(EXIT_RE, " ");
+
+/**
+ * Does every word of a label besides its exit words name a part of the screen (`parts`, or the safe words of the
+ * rows `safeMeans` names, or a German compound that names a view)? "Close", "Close Dialog", "Fenster schließen" do;
+ * "Close Order", "Close Previous Period" do not. Each surface names what a screen of its own has: core's list
+ * (SAP GUI, Web GUI's core rule, DIAG) and Fiori's (Fiori, Web Dynpro: fiori/risk.ts closesView). `keyAtEnd`: a
+ * key the label names at its end, taken off first ("Close (Esc)"), for a surface whose texts still hold it.
+ */
+export function viewCloser(parts: readonly string[], safeMeans: readonly string[], keyAtEnd?: RegExp): (text: string) => boolean {
+  /** Safe words that name a part of the screen ("Close Details", "Close Help"); not "Status", which may be set. */
+  const safe = SAFE_WORDS.filter((r) => safeMeans.includes(r.means))
+    .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
+    .filter((w) => !/^(status|statut|estado)$/i.test(w));
+  const words = new Set([...parts, ...safe].map((w) => w.toLowerCase()));
+  return (text: string): boolean => {
+    const all = withoutExits(keyAtEnd ? text.replace(keyAtEnd, "") : text)
+      .replace(/(?<![\p{L}])[ld]['’]/giu, " ")
+      .split(/[^\p{L}\p{N}-]+/u)
+      .filter(Boolean)
+      .map((w) => w.toLowerCase());
+    for (let i = 0; i < all.length; ) {
+      const n = [3, 2, 1].find((k) => i + k <= all.length && (words.has(all.slice(i, i + k).join(" ")) || (k === 1 && VIEW_COMPOUND.test(all[i] ?? ""))));
+      if (!n) return false;
+      i += n;
+    }
+    return true;
+  };
+}
+
+/** German compounds that name a view ("Positionsübersicht", "Detailansicht", "Druckvorschau"); not "-bereich" ("Periodenbereich" is a range of periods). */
+const VIEW_COMPOUND = /^\p{L}+(übersicht|anzeige|ansicht|vorschau|informationen?|historie|dokumentation|hilfe|fenster|leiste)$/iu;
 
 /** What "Close" may name and still only close a part of the screen, and the articles between. */
 const VIEW_PARTS = [
@@ -220,32 +263,11 @@ const VIEW_PARTS = [
   ..."diálogo|ventana|pantalla completa|pantalla|modo|columna|página|pestaña|vista|menú|barra|carpeta|nodo|árbol|lista|programa|transacción|aplicación|sin grabar|sin guardar".split("|"),
   ..."the|this|of|das|den|die|dieses|diese|der|la|le|les|ce|cette|de|du|des|el|los|las|este|esta|del".split("|"),
 ];
-/** Safe words that name a part of the screen ("Close Details", "Close Help"); not "Status", which may be set. */
-const VIEW_SAFE = SAFE_WORDS.filter((r) => ["display", "help", "show information", "value help", "filter", "sort", "print preview", "preview", "find"].includes(r.means))
-  .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
-  .filter((w) => !/^(status|statut|estado)$/i.test(w));
-const VIEW_WORDS = new Set([...VIEW_PARTS, ...VIEW_SAFE].map((w) => w.toLowerCase()));
-/** German compounds that name a view ("Positionsübersicht", "Detailansicht", "Druckvorschau"). */
-const VIEW_COMPOUND = /^\p{L}+(übersicht|anzeige|ansicht|vorschau|informationen?|historie|dokumentation|hilfe|fenster|leiste)$/iu;
-
 /** What joins two functions in one label: "and", "und", "&", "/", ",". */
 const PARTS_RE = /(?<![\p{L}\p{N}])(?:and|und|et|y|e|or|oder|ou|o|then|dann)(?![\p{L}\p{N}])|[&+/,;]/iu;
 
-/** Every word of the label besides its exit words names a part of the screen (VIEW_WORDS). */
-function closesView(text: string): boolean {
-  const words = text
-    .replace(EXIT_RE, " ")
-    .replace(/(?<![\p{L}])[ld]['’]/giu, " ")
-    .split(/[^\p{L}\p{N}-]+/u)
-    .filter(Boolean)
-    .map((w) => w.toLowerCase());
-  for (let i = 0; i < words.length; ) {
-    const n = [3, 2, 1].find((k) => i + k <= words.length && (VIEW_WORDS.has(words.slice(i, i + k).join(" ")) || (k === 1 && VIEW_COMPOUND.test(words[i] ?? ""))));
-    if (!n) return false;
-    i += n;
-  }
-  return true;
-}
+/** Every word of the label besides its exit words names a part of the screen. */
+const closesView = viewCloser(VIEW_PARTS, ["display", "help", "show information", "value help", "filter", "sort", "print preview", "preview", "find"]);
 
 /**
  * Does a safe word make this label safe? `true` when it does; the reason when
@@ -266,8 +288,7 @@ function safeReading(language: string | undefined | null, t: string): true | str
   if (!means) return undefined;
   const act = actsIn(t);
   if (act) return `"${act}" names a function that acts beyond the screen`;
-  EXIT_RE.lastIndex = 0;
-  const exit = EXIT_RE.exec(t)?.[0];
+  const exit = exitWord(t);
   if (exit && !closesView(t)) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
   // "Refresh and Settle", "Details and Assign": every part joined to the safe one must be safe or a part of the screen.
   // A "/" or "+" in a term joins nothing ("Other G/L account", "On/Off", "(Ctrl+F10)": withoutTerms). "No" is safe
