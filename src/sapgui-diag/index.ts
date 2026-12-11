@@ -31,6 +31,7 @@ import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
+import { closes, commit, ending } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
 import { actWord, alvTotals, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";
@@ -82,9 +83,6 @@ interface WindowFacts {
 
 /** One space, and read as the word tables read it (core/words.ts visible: no invisible characters, fullwidth letters folded). */
 const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
-const commit = (reason: string): Assessment => ({ risk: "commit", reason });
-/** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule (SAP_ALLOW_LOGOFF). */
-const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
 /** The input host's NOT_INPUT: no text cursor came where a set clicked, so nothing was typed. `caret`: where it was, in screen pixels. */
 class NotInput extends ActionError {
   readonly caret: [number, number] | undefined;
@@ -234,17 +232,6 @@ function discardQuestion(s: DiagScreen, ctx: DiagContext = {}): boolean {
   const w = active(s);
   if (!w.modal || w.list || commitQuestion(s) || logoffQuestion(s, ctx)) return false;
   return w.elements.some((e) => e.kind === "button") && discardsInput(w.title, ...popupLines(w));
-}
-
-/**
- * An action that would write and end the logon at once ("Save and Log Off", Yes to "Save the changes before you log
- * off?"). The guard judges writing (SAP_WRITE) and logging off (SAP_ALLOW_LOGOFF) by their own rules and an assessment
- * carries one of them, so it is refused whatever they say: done as two steps, each is judged by its own rule.
- */
-function ending(reason: string, writes: string | undefined): Assessment {
-  if (writes)
-    throw new ActionError(`Nothing was done: ${reason} would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Save on its own first (if writes are allowed), then log off; on a popup, Cancel leaves it.`);
-  return closes(reason);
 }
 
 /**

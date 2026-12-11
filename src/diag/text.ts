@@ -1,4 +1,5 @@
 /** Small helpers for the texts of the stream. */
+import { vkeyName } from "../core/vkeys.js";
 
 /** Bytes as text in the session's code page (UTF-8 on a Unicode system, else Latin-1). */
 export function decode(b: Uint8Array, utf8 = true): string {
@@ -68,13 +69,7 @@ function unescapeXml(s: string): string {
   return s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 }
 
-/** Name of an SAP virtual key. */
+/** Name of an SAP virtual key (core/vkeys.ts): "Shift+F3", "Ctrl+PageUp"; "VKey 94" for one SAP gives no name. */
 export function keyName(vkey: number): string {
-  if (vkey === 0) return "Enter";
-  if (vkey >= 1 && vkey <= 48) {
-    const prefix = ["", "Shift+", "Ctrl+", "Ctrl+Shift+"][Math.floor((vkey - 1) / 12)] ?? "";
-    return `${prefix}F${((vkey - 1) % 12) + 1}`;
-  }
-  const named: Record<number, string> = { 70: "Ctrl+E", 71: "Ctrl+F", 72: "Ctrl+/", 73: "Ctrl+\\", 74: "Ctrl+N", 75: "Ctrl+O", 76: "Ctrl+X", 77: "Ctrl+C", 78: "Ctrl+V", 79: "Ctrl+Z", 80: "Ctrl+PageUp", 81: "PageUp", 82: "PageDown", 83: "Ctrl+PageDown", 84: "Ctrl+G", 85: "Ctrl+R", 86: "Ctrl+P" };
-  return named[vkey] ?? `VKey ${vkey}`;
+  return vkeyName(vkey) ?? `VKey ${vkey}`;
 }
