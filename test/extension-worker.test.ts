@@ -185,7 +185,7 @@ describe("registered systems", () => {
 
 describe("tabs held back while a password field shows", () => {
   /** guardTab with stand-ins: the tab shows SAP's logon page for `rounds` checks, then is closed. */
-  async function guard(paused: { now: boolean }, rounds = 4, o: { failAttaches?: number; kinds?: string[] } = {}) {
+  async function guard(paused: { now: boolean }, rounds = 4, o: { failAttaches?: number; kinds?: (string | { kind: string; host: string })[]; systems?: { url: string; kind?: string }[] } = {}) {
     const attaches: number[] = [];
     // every debugger call in order: "attach", "attach-failed", the CDP method, "detach"
     const log: string[] = [];
@@ -216,15 +216,23 @@ describe("tabs held back while a password field shows", () => {
         },
       },
     };
-    const probe = async () => (session ? { kind: kinds.shift() ?? "logon" } : { kind: "loading", unreadable: true });
+    const probe = async () => {
+      if (!session) return { kind: "loading", unreadable: true };
+      const k = kinds.shift() ?? "logon";
+      return typeof k === "string" ? { kind: k } : k;
+    };
+    const systems = o.systems ?? [];
     const privateTabs = new Set<number>();
     const guardTab = new Function(
       "chrome",
       "privateTabs",
       "paused",
       "probe",
-      `${consts("PASSWORD_KINDS")}
+      "systems",
+      `${consts("PASSWORD_KINDS", "PASSWORD_WATCH_MS")}
        const guards = new Set(), logonTabs = new Set(), attached = new Map();
+       async function getSystems() { return systems; }
+       ${sources("kindOf", "otherSystemAt")}
        async function sleep() {}
        async function getConfig() { return { paused: paused.now }; }
        async function scheduleRecompute() {}
@@ -236,7 +244,7 @@ describe("tabs held back while a password field shows", () => {
        function invalidateTargets() {}
        ${source("guardTab")}
        return guardTab;`,
-    )(chrome, privateTabs, paused, probe) as (tabId: number, o?: Record<string, boolean>) => Promise<void>;
+    )(chrome, privateTabs, paused, probe, systems) as (tabId: number, o?: Record<string, boolean>) => Promise<void>;
     return { attaches, log, privateTabs, attachedOwn: () => void (session = true), run: (o?: Record<string, boolean>) => guardTab(5, o) };
   }
 
@@ -283,6 +291,22 @@ describe("tabs held back while a password field shows", () => {
     const g = await guard({ now: false }, 3);
     await g.run({ attachedOwn: true });
     expect(g.attaches.length).toBeGreaterThan(0);
+  });
+
+  test("a plain page is held as long as a late form may come; a page of an \"other\" system is that system logged on: released at once", async () => {
+    // A page that is neither the system nor a password page: still held when the tab closes (no release).
+    const plain = await guard({ now: false }, 5, { kinds: ["logon", ...Array(10).fill({ kind: "page", host: "elsewhere.example.com" })] });
+    await plain.run({ attachedOwn: true });
+    expect(plain.log).not.toContain("detach");
+    // The same page at the host of a registered "other" system: released after one probe.
+    const other = await guard({ now: false }, 5, { kinds: ["logon", { kind: "page", host: "crm.example.com" }], systems: [{ url: "https://crm.example.com/start" }] });
+    await other.run({ attachedOwn: true });
+    expect(other.log.filter((x) => x === "detach")).toEqual(["detach"]);
+    expect(other.privateTabs.has(5)).toBe(false);
+    // A Web GUI system's host: a plain page there is not the system, still held.
+    const webgui = await guard({ now: false }, 5, { kinds: ["logon", ...Array(10).fill({ kind: "page", host: "ecc.example.com" })], systems: [{ url: "https://ecc.example.com/sap/bc/gui/sap/its/webgui" }] });
+    await webgui.run({ attachedOwn: true });
+    expect(webgui.log).not.toContain("detach");
   });
 
   test("Cancel on the bar while only a held tab is watched pauses sharing, as for a shared tab", async () => {
@@ -342,5 +366,98 @@ describe("tabs held back while a password field shows", () => {
     // the guard attaches itself as soon as it can; its attach sets the service-worker bypass (tested above)
     expect(log).toContainEqual(["guard", 9, false]);
     expect(log.at(-1)).toEqual(["remove", 3]);
+  });
+});
+
+describe("a shared tab between two documents (its URL blank)", () => {
+  /** sendCdp and leaveOrigin with stand-ins: tab 1 is shared and attached; `urls` are its URLs over (fake) time. */
+  function shared(urls: (now: number) => string) {
+    let now = 0;
+    const sent: unknown[] = [];
+    const relay: unknown[] = [];
+    const chrome = { debugger: { sendCommand: async (_t: unknown, method: string) => (sent.push(method), { ok: method }) } };
+    const run = new Function(
+      "chrome",
+      "Date",
+      "urls",
+      "relay",
+      `${consts("BLANK_HOLD_MS")}
+       const allowedCache = new Map([[1, {}]]), attached = new Map([[1, {}]]), privateTabs = new Set(), known = new Map([[1, {}]]);
+       const children = new Map(), rootClientPage = new Set(), scope = { paused: false };
+       let recomputeChain = Promise.resolve();
+       const sleep = async (ms) => {
+         if (Date.advance(ms) > 60000) throw new Error("still waiting after a minute");
+       };
+       async function checkCdp() {}
+       async function currentTargets() { return [{ tabId: 1, type: "page", url: urls(Date.now()) }]; }
+       function invalidateTargets() {}
+       function isAllowedUrl(u) { return u.startsWith("https://sap.example.com/"); }
+       function detachTab(id) { attached.delete(id); }
+       function send(m) { relay.push(m); }
+       function scheduleRecompute() {}
+       function noteAgentTab() {}
+       function cdpError(e) { return e; }
+       ${sources("rpcError", "sessionTarget", "leaveOrigin", "sendCdp")}
+       return { sendCdp, settled: () => recomputeChain, attached };`,
+    )(chrome, { now: () => now, advance: (ms: number) => (now += ms) }, urls, relay) as {
+      sendCdp: (m: Record<string, unknown>, tabId: number) => Promise<{ pending: Promise<unknown> }>;
+      settled: () => Promise<void>;
+      attached: Map<number, unknown>;
+    };
+    const cdp = async (method: string) => {
+      try {
+        return await (await run.sendCdp({ method }, 1)).pending;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    return { cdp, sent, relay, run, clock: () => now };
+  }
+
+  test("a command waits for the URL: it goes through once the URL commits to a shared site", async () => {
+    const t = shared((now) => (now < 600 ? "" : "https://sap.example.com/app"));
+    expect(await t.cdp("Runtime.evaluate")).toEqual({ ok: "Runtime.evaluate" });
+    expect(t.clock()).toBeLessThan(1500);
+    expect(t.relay).toEqual([]);
+  });
+
+  test("a URL still blank after the hold: the command is refused and the tab is detached, the relay told", async () => {
+    const t = shared(() => "");
+    expect(await t.cdp("Runtime.evaluate")).toContain("left the shared sites");
+    expect(t.clock()).toBeGreaterThanOrEqual(1500);
+    expect(t.sent).toEqual([]);
+    expect(t.run.attached.has(1)).toBe(false);
+    await t.run.settled();
+    expect(t.relay).toEqual([{ type: "tabRemoved", tabId: 1, reason: "left_origin" }]);
+  });
+
+  test("a URL that commits off the shared sites: the command is refused and the tab is detached", async () => {
+    const t = shared((now) => (now < 300 ? "" : "https://evil.example.com/"));
+    expect(await t.cdp("Runtime.evaluate")).toContain("left the shared sites");
+    expect(t.sent).toEqual([]);
+    expect(t.run.attached.has(1)).toBe(false);
+    await t.run.settled();
+    expect(t.relay).toEqual([{ type: "tabRemoved", tabId: 1, reason: "left_origin" }]);
+  });
+
+  test("the tab stays shared while blank only for BLANK_HOLD_MS, and only if it was shared and attached", () => {
+    const recomputes: number[] = [];
+    const run = new Function(
+      "setTimeout",
+      `${consts("BLANK_HOLD_MS")}
+       const known = new Map([[1, { url: "https://sap.example.com/app" }], [2, { url: "https://evil.example.com/" }], [3, { url: "https://sap.example.com/app" }]]);
+       const attached = new Map([[1, {}], [2, {}]]), privateTabs = new Set(), blankSince = new Map();
+       function isAllowedUrl(u) { return u.startsWith("https://sap.example.com/"); }
+       function scheduleRecompute() {}
+       ${sources("holdBlank")}
+       return holdBlank;`,
+    )((_f: unknown, ms: number) => recomputes.push(ms)) as (tabId: number, s: unknown, now: number) => boolean;
+    expect(run(1, {}, 1000)).toBe(true);
+    expect(run(1, {}, 2499)).toBe(true);
+    expect(run(1, {}, 2500)).toBe(false);
+    // A recompute comes after the hold, to end it without another event.
+    expect(recomputes).toEqual([1550]);
+    expect(run(2, {}, 1000)).toBe(false); // it was not on a shared site
+    expect(run(3, {}, 1000)).toBe(false); // not attached
   });
 });
