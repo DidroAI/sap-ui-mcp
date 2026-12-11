@@ -59,7 +59,9 @@ jobs:
           if [ ! -x "$browser" ]; then
             bun x --no-install playwright-core install --no-shell chromium
           fi
-          bun x --no-install playwright-core install-deps chromium
+          if ldd "$browser" | grep 'not found'; then
+            bun x --no-install playwright-core install-deps chromium
+          fi
           test -x "$browser"
           echo "SAP_TEST_CHROME=$browser" >> "$GITHUB_ENV"
       # Linux/Node 24 exercises Web GUI, Fiori and the extension against synthetic pages.
