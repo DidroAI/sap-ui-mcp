@@ -374,8 +374,9 @@ describe("runVerified of a file and the test runner share the test registry in t
       join(dir, "tests", "uses.sap.ts"),
       `import { test } from ${RUNNER};\nimport { runVerified } from ${SDK};\ntest("runs the flow", async ({ sap }) => {\n  const r = await runVerified(sap, { file: ${JSON.stringify(file)}, export: "show" }, { order: "5000" });\n  if (!r.passed) throw new Error(String(r.error?.message));\n});\n`,
     );
+    // A short test timeout: if the flow waited for its own run, the run ends there and gives the turn back.
     const r = await Promise.race([
-      runTests({ config: await configFor(dir), surfaces: [new FakeSap()] }),
+      runTests({ config: { ...(await configFor(dir)), timeout: 5_000 }, surfaces: [new FakeSap()] }),
       new Promise<null>((ok) => setTimeout(() => ok(null), 10_000)),
     ]);
     bunExpect(r?.tests.map((t) => [t.title, t.status, t.error?.message])).toEqual([["runs the flow", "passed", undefined]]);
@@ -392,18 +393,23 @@ describe("runVerified of a file and the test runner share the test registry in t
       join(dir, "tests", "waits.sap.ts"),
       `import { test } from ${RUNNER};\ntest("waits", async () => { const g = (globalThis as any)[Symbol.for("sap-ui-automation/test-gate")]; g.started = true; await g.open; });\n`,
     );
-    const order: string[] = [];
-    const run = runTests({ config: await configFor(dir), surfaces: [new FakeSap()] }).then((x) => (order.push("run"), x));
-    while (!(g[gate] as { started: boolean }).started && !order.length) await Bun.sleep(10); // the run holds the turn
-    const outside = runVerified((await session()).sap, { file, export: "show" }, { order: "5000" }).then((x) => (order.push("import"), x));
-    await Bun.sleep(300);
-    bunExpect(order).toEqual([]);
-    open();
-    const [ran, verified] = await Promise.all([run, outside]);
-    bunExpect(order).toEqual(["run", "import"]);
-    bunExpect(ran.tests.map((t) => [t.title, t.status])).toEqual([["waits", "passed"]]);
-    bunExpect(verified.passed).toBe(true);
-    delete g[gate];
+    try {
+      const order: string[] = [];
+      const run = runTests({ config: await configFor(dir), surfaces: [new FakeSap()] }).then((x) => (order.push("run"), x));
+      while (!(g[gate] as { started: boolean }).started && !order.length) await Bun.sleep(10); // the run holds the turn
+      const outside = runVerified((await session()).sap, { file, export: "show" }, { order: "5000" }).then((x) => (order.push("import"), x));
+      await Bun.sleep(300);
+      bunExpect(order).toEqual([]);
+      open();
+      const [ran, verified] = await Promise.all([run, outside]);
+      bunExpect(order).toEqual(["run", "import"]);
+      bunExpect(ran.tests.map((t) => [t.title, t.status])).toEqual([["waits", "passed"]]);
+      bunExpect(verified.passed).toBe(true);
+    } finally {
+      // A failed expectation must not leave the run holding the process-wide turn for every later test.
+      open();
+      delete g[gate];
+    }
   }, 20_000);
 });
 
