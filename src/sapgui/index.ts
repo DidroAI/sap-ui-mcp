@@ -935,6 +935,10 @@ class SapguiDriver implements Driver {
           if (!["double", "cell"].includes(how)) throw new ActionError('grid "how" is double, select or cell');
           return this.tableAct(target, action, (cell) => this.run({ do: how === "cell" ? "focus" : "dblclick", id: cell.id }, `${how === "cell" ? "cursor on" : "double-click"} ${cell.id}`, timeoutMs), timeoutMs);
         }
+        // A row with no column: the row's first column, as a person double-clicks or selects a line anywhere on it
+        // (bench 2026-12-09: 8 refusals "grid needs row and col", each a turn).
+        const first = !action.col && isRow(action.row) && target.type === "GuiShell" && target.sub === "GridView" ? target.grid?.cols[0] : undefined;
+        if (first) return this.act({ ...action, col: first });
         if (!isRow(action.row) || typeof action.col !== "string") throw new ActionError('grid needs "row" (a number from 0, from "row N:") and "col" (column id, e.g. "VBELN")');
         const how = action.how ?? "double";
         // "cell": the cursor on the cell, nothing opened or selected (as on a table control).

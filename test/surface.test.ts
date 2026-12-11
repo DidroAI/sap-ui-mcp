@@ -328,7 +328,8 @@ describe("structuredContent: SAP_STRUCTURED=on only", () => {
     s.onAct = (a, x) => {
       if (a.do === "key" && a.key === 0) x.view = VIEW.replace("S: Ready", "E: Order 4799 does not exist");
     };
-    const stopped = await call("sap_act", { actions: [{ do: "key", key: 0 }, { do: "set", id: "ctxtVBAK-VBELN", value: "1" }] });
+    // (After an error, a batch goes on into actions that only type into the screen: a key ends it.)
+    const stopped = await call("sap_act", { actions: [{ do: "key", key: 0 }, { do: "key", key: 0 }] });
     expect(stopped.structured).toMatchObject({ ran: 1, total: 2, stopped: { why: "status" }, status: { type: "E" } });
     s.view = VIEW;
     delete s.onAct;

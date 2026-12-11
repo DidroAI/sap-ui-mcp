@@ -59,6 +59,11 @@ export function isCommandField(id: unknown): boolean {
 
 /** A command that leaves for a transaction or a session: "/nFB50", "/oVA03", "/*SE38", "/n". */
 const COMMAND = /^\/[nNoO*]/;
+/**
+ * What an okcode sent in another field than "value" must look like to be taken: a command ("/nVA03", "/n", "/i",
+ * "/n/SCWM/MON", "/n*SE38 RS38M-PROGRAMM=Z"). A control's path ("/app/con[0]/ses[0]/wnd[0]/tbar[0]/okcd") is no command.
+ */
+const COMMAND_LIKE = /^\/[A-Za-z*$]?(\/[A-Za-z0-9_]+\/)?[^\s/[\]]*(\s.*)?$/;
 
 /** Okcodes that were a set on the command field (normalizeAction). */
 const FROM_SET = new WeakSet<object>();
@@ -200,6 +205,27 @@ export function normalizeAction(input: unknown): NormalizedAction {
       else throw new ActionError(`"${k}" must be a string.`);
     }
   }
+  // Habits of agents, taken as meant (bench 2026-12-09: each was refused or did nothing, and cost a turn):
+  // - a tab joined to its tab strip with "-" ("tabsTAXI_TABSTRIP_OVERVIEW-tabpT\01") is the tab of that strip:
+  //   the view writes the path with "/", and a tab strip's name holds no "-";
+  // - open's app sent as "id" ({"do":"open","id":"#Supplier-manage"}): 42 refusals;
+  // - okcode's command sent as "key" or "id" ({"do":"okcode","key":"/nFD10N"}): 10 refusals;
+  // - "select" with a value on a dropdown ("cmb..." ids, SAP GUI and Web GUI) is "combo": SAP GUI refused it, and
+  //   Web GUI selected nothing (VA01 order reason, four turns).
+  if (typeof out.id === "string") out.id = out.id.replace(/(^|\/)(tabs[A-Za-z0-9_]+)-(tabp[^/]+)$/, "$1$2/$3");
+  if (verb === "open" && (typeof out.app !== "string" || !out.app.trim()) && typeof out.id === "string" && out.id.trim()) {
+    out.app = out.id;
+    delete out.id;
+  }
+  if (verb === "okcode" && (typeof out.value !== "string" || !out.value.trim())) {
+    const sent = [out.key, out.id].find((x): x is string => typeof x === "string" && COMMAND_LIKE.test(x.trim()));
+    if (sent !== undefined) {
+      out.value = sent;
+      delete out.key;
+      if (out.id === sent) delete out.id;
+    }
+  }
+  const doing: Verb = verb === "select" && typeof out.id === "string" && /(^|\/)cmb[A-Z0-9_]/.test(out.id) && (typeof out.value === "string" || typeof out.value === "number") ? "combo" : (verb as Verb);
   if (NEEDS_ID.has(verb as Verb) && (typeof out.id !== "string" || !out.id.trim()))
     throw new ActionError(`${verb} needs "id": the id of a control from sap_look, e.g. {"do":"${verb}","id":"btn[8]"}.`);
   if (out.row !== undefined && out.row !== null && !(typeof out.row === "number" && Number.isInteger(out.row) && out.row >= 0))
@@ -247,7 +273,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
     if (typeof out.value !== "string" || !out.value.trim()) throw new ActionError('okcode needs "value", a string, e.g. {"do":"okcode","value":"/nVA03"}.');
     out.value = out.value.trim();
   }
-  return Object.freeze({ ...out, do: verb }) as NormalizedAction;
+  return Object.freeze({ ...out, do: doing }) as NormalizedAction;
 }
 
 const OPEN_KEY_HELP = 'open\'s "key" is the object\'s id ("USCU_S04"), or its key properties: "SupplierInvoice=5100000383,FiscalYear=2019" or {"SupplierInvoice":"5100000383","FiscalYear":"2019"}.';

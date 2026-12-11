@@ -201,7 +201,9 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
   if (t === "GuiBox") return text ? [`${id}  group  ${text}`] : [];
   if (t === "GuiTableControl")
     return [
-      `${id}  table  rows ${c.rowCount ?? "None"} (visible ${c.visibleRowCount ?? "None"}${c.firstRow ? `, first ${c.firstRow}` : ""})${offScreen.length ? `; off screen: columns ${ranges(offScreen)}` : ""}; columns: ${(c.columns ?? []).map(esc).join(" | ")}`,
+      `${id}  table  rows ${c.rowCount ?? "None"} (visible ${c.visibleRowCount ?? "None"}${c.firstRow ? `, first ${c.firstRow}` : ""})${
+        c.rowSelect ? `; rows can be selected${c.rowSelect === 1 ? " (one at a time)" : ""}${c.selectedRows?.length ? `; selected rows ${c.selectedRows.join(",")}` : ""}` : ""
+      }${offScreen.length ? `; off screen: columns ${ranges(offScreen)}` : ""}; columns: ${(c.columns ?? []).map(esc).join(" | ")}`,
     ];
 
   if (t === "GuiOkCodeField") return [`${id}  command-field`];

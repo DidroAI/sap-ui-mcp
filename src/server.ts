@@ -62,7 +62,7 @@ export function writeRule(policy: Policy): string {
  */
 function instructions(policy: Policy, systems = false, logon?: string, recordTools = false): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI, Fiori and Web Dynpro in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
-When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it); otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks (more table rows or columns, a menu, an id not listed). Read the status bar after each call: SAP reports errors there.
+When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it), or open <app intent> in a Fiori launchpad; otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks. Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
 Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}.${recordTools ? " Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay." : ""}${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
@@ -151,6 +151,12 @@ export function statusTop(shown: string, view: string): string | undefined {
 }
 
 /** An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`). `view`: the screen read then. */
+/** Actions that only type into the screen: a batch goes on into them after an error SAP shows on that screen (runBatch). */
+const TYPES_IN = new Set(["set", "check", "combo", "focus"]);
+
+/** Actions that type or move on a control named by its id: judged again when the page changed under them (runBatch). */
+const REJUDGED = new Set(["set", "check", "combo", "focus", "select", "scroll"]);
+
 class NotRun extends ActionError {
   constructor(
     readonly why: string,
@@ -698,7 +704,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_look",
     {
       title: "Look at the SAP screen",
-      description: `Use to see the SAP screen before the first action, then only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full).`,
+      description: `Use to see the SAP screen when you do not know it, then only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full).`,
       inputSchema: {
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
@@ -1391,6 +1397,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       let held: typeof end;
       /** Warnings an Enter of this batch accepted (acceptWarnings): a write after them waits until the agent has read them. */
       const warned: string[] = [];
+      /** Errors SAP showed that the batch went on through, into input to the same screen: a write after them waits too. */
+      const erred: string[] = [];
+      /** The error SAP shows that the batch went on through: until an Enter sends the input, only typing into that screen runs. */
+      let inError: string | undefined;
       /** Rows a scroll brought into view, and a table cell read back after a set: added to the step's line once the answer's screen is known. */
       const extras: { line: number; add: (shown: string) => string }[] = [];
       for (const [i, s] of steps.entries()) {
@@ -1441,6 +1451,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           end = held;
           break;
         }
+        if (inError !== undefined && !TYPES_IN.has(s.action.do) && !isEnter(s.action)) {
+          end = { why: "status", text: `${what} did not run: SAP shows "E: ${inError}" and it does more than type into that screen. Read the screen below, then send it again`, error: false, next: n };
+          break;
+        }
         let j: Awaited<ReturnType<typeof judge>>;
         try {
           // The session the first action ran on is the session of all of them. Each action is judged on the screen it
@@ -1484,32 +1498,70 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const blind =
           j.assessment.risk === "commit"
             ? (unseenWrite(s, start, before) ??
-              (warned.length ? `it may write, and SAP warned in this batch (${warned.map((w) => `"${w}"`).join(", ")}; Enter accepted it). Read the screen below, then send it again` : undefined))
+              (warned.length ? `it may write, and SAP warned in this batch (${warned.map((w) => `"${w}"`).join(", ")}; Enter accepted it). Read the screen below, then send it again` : undefined) ??
+              (erred.length ? `it may write, and SAP showed an error in this batch (${erred.map((w) => `"E: ${w}"`).join(", ")}). Read the screen below, then send it again` : undefined))
             : undefined;
         if (blind) {
           end = { why: "unseen", text: `${what} did not run: ${blind}`, error: false, next: n };
           break;
         }
-        let recorded: Awaited<ReturnType<typeof runWithHistory>>;
+        let recorded: Awaited<ReturnType<typeof runWithHistory>> | undefined;
         // An id written nearly right: the act goes to the control the guard judged (asJudged).
-        const acting = asJudged(s.action, j.assessment);
+        let acting = asJudged(s.action, j.assessment);
         const label = labelOn(view ?? views.lastComplete(j.info.id), acting.id);
+        const actOnce = async (d: Driver, a: NormalizedAction, risk: string, judged: string, named?: boolean) => {
+          const asSaid = asWritten(a, s.action.id, named);
+          return runWithHistory(d.info.id, asSaid, () => recorder.act(d, a, risk, () => actAsJudged(d, a, judged), asSaid.id));
+        };
         try {
-          const d = driver;
-          const judged = before.text;
-          const asSaid = asWritten(acting, s.action.id, j.assessment.named);
-          recorded = await runWithHistory(d.info.id, asSaid, () => recorder.act(d, acting, j.assessment.risk, () => actAsJudged(d, acting, judged), asSaid.id));
+          recorded = await actOnce(driver, acting, j.assessment.risk, before.text, j.assessment.named);
         } catch (e) {
-          if (e instanceof NotRun) {
-            end = { why: e.why, text: `${what} did not run: ${e.message}`, error: false, next: n };
-            view = e.view;
+          if (!(e instanceof NotRun)) {
+            end = { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
+            view = undefined;
             break;
           }
-          end = { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
-          view = undefined;
-          break;
+          // The page changed between the judgement and the act, on the same screen (Fiori redraws an object page after
+          // a field is typed: 18 batches stopped so in the 0.7.0 release check). An action that types or moves on a
+          // control by its id is judged again on the screen as it is now, and runs when that judgement is the same
+          // and it may not write; anything else stops as before. It still acts only on the view it was judged on.
+          // Same screen means no other popup and no new status bar either (readChanged), on the view the act read and on
+          // the one judged again: an error or warning SAP shows late is read by the agent, not typed past. A look-ahead
+          // judgement: a refusal here is not the agent's, so it does not shorten the next one (writeRefused).
+          let stopped: NotRun = e;
+          if (e.why === "screen" && REJUDGED.has(acting.do) && j.assessment.risk !== "commit" && !readChanged(before, parseScreen(e.view))) {
+            try {
+              const again = await judge(id, s.action, true, undefined, true);
+              if (
+                "verdict" in again &&
+                again.verdict?.run &&
+                again.assessment &&
+                again.assessment.risk === j.assessment.risk &&
+                again.screen !== undefined &&
+                !readChanged(before, parseScreen(again.screen))
+              ) {
+                const a2 = asJudged(s.action, again.assessment);
+                recorded = await actOnce(again.driver, a2, again.assessment.risk, again.screen, again.assessment.named);
+                acting = a2;
+                before = parseScreen(again.screen);
+              }
+            } catch (e2) {
+              if (e2 instanceof NotRun) stopped = e2;
+              else {
+                end = { why: "failed", text: `${what} failed: ${withLogon(messageOf(e2))}`, error: true, next: n + 1 };
+                view = undefined;
+                break;
+              }
+            }
+          }
+          if (!recorded) {
+            end = { why: stopped.why, text: `${what} did not run: ${stopped.message}`, error: false, next: n };
+            view = stopped.view;
+            break;
+          }
         }
         ran = n;
+        if (isEnter(acting)) inError = undefined;
         tell(j.info, acting, "ran", label);
         if (token !== undefined)
           await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
@@ -1560,6 +1612,14 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           // Another screen the agent expected (Enter on an initial screen, Back, a popup answered): the next action shows where it means to be.
           if ((stop.why === "screen" || stop.why === "popup") && (await goesOnAfter(driver, id, next, view, stop.why === "popup"))) {
             lines[lines.length - 1] += ` (${stop.text})`;
+          } else if (stop.why === "status" && after.status?.type === "E" && (isEnter(acting) || TYPES_IN.has(acting.do)) && !s.expect && TYPES_IN.has(next.action.do) && !next.expect && samePlace(before, after)) {
+            // An error after an Enter or a field typed, on the same screen, and the agent's next actions type into it: SAP asks for input ("Enter Purchasing
+            // Org", "Check tax classification; maintenance is incomplete"), and the batch was written to give it. Before,
+            // each such error ended the batch, and the agent sent the rest one step per turn (XD01 tax rows: 8 turns).
+            // Each action is still judged on its own; a field SAP closed fails the set; a write later in the batch waits.
+            erred.push(after.status.text);
+            inError = after.status.text;
+            lines[lines.length - 1] += ` (SAP said "E: ${after.status.text}"; the actions after it type into this screen, so the batch went on)`;
           } else if (readsNext && stop.why !== "busy" && stop.why !== "lost") {
             // The reads right after it still run, on the screen as it is now (a read of an id that is not on it fails as sap_look would).
             held = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: next.n };

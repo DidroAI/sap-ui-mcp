@@ -1165,13 +1165,27 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   const cell = f.locator("[data-sap-act='cell']").first();
   const input = cell.locator("input:not([type=hidden]),textarea").first();
   const where = `row ${row} column ${a.col} of ${id}`;
-  const state = await input
-    .evaluate((e) => {
-      const i = e as HTMLInputElement;
-      const frame = e.closest(".lsField")?.className ?? "";
-      return { type: i.type, locked: i.readOnly || i.disabled || /lsField--(readonly|disabled)\b/.test(typeof frame === "string" ? frame : "") };
-    }, undefined, { timeout: 1000 })
-    .catch(() => undefined);
+  const probe = () =>
+    input
+      .evaluate((e) => {
+        const i = e as HTMLInputElement;
+        const frame = e.closest(".lsField")?.className ?? "";
+        return { type: i.type, locked: i.readOnly || i.disabled || /lsField--(readonly|disabled)\b/.test(typeof frame === "string" ? frame : "") };
+      }, undefined, { timeout: 1000 })
+      .catch(() => undefined);
+  let state = await probe();
+  // A cell SAP marks for input ({2:'EDIT'...}) that draws no input yet: S/4 Web GUI opens a cell's editor on a click
+  // only (ME51N items, bench 2026-12-09: 37 sets refused "shows a value only", each a turn; a click on the cell first
+  // took every one). Clicked once, as a person would, then typed into.
+  // A checkbox or radio cell is never clicked here: a click would toggle it (page.ts open() has the same rule).
+  const opens = (td: Element) =>
+    /^\{2:'EDIT'/.test(td.getAttribute("data-ls") ?? "") &&
+    !td.querySelector("[ct^='C_'],[ct^='R_'],[class*='lsCheckBox'],[class*='lsRadioButton'],input[type=checkbox],input[type=radio]");
+  if (!state && (await cell.evaluate(opens).catch(() => false))) {
+    await cell.scrollIntoViewIfNeeded().catch(() => {});
+    await session.roundtrip(() => cell.click({ timeout: 5000 }).catch(() => cell.dispatchEvent("click")), 1200);
+    if ((await evalLs(session, markRow, target)) === "ok") state = await probe();
+  }
   if (!state) throw new ActionError(`${where} does not take input: it shows a value only. The grid's line names the columns whose cells take input, if it has any.`);
   if (state.type === "password") throw new ActionError(`${where} is a password field: this server never types a password. Type it yourself.`);
   if (state.type === "checkbox" || state.type === "radio") throw new ActionError(`${where} is a checkbox: {"do":"grid","id":"${id}","row":${row},"col":"${a.col}","how":"select"} clicks it.`);

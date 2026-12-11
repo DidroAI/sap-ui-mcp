@@ -61,6 +61,24 @@ describe("normalizeAction", () => {
   test("okcode needs a string", () => {
     for (const bad of [undefined, 11, "", "  ", true]) expect(() => normalizeAction({ do: "okcode", value: bad })).toThrow(ActionError);
   });
+  test("habits of agents taken as meant: open's app as id, okcode's command as key or id, select on a dropdown, a tab joined with -", () => {
+    expect(normalizeAction({ do: "open", id: "#Supplier-manageLineItems" })).toEqual({ do: "open", app: "#Supplier-manageLineItems" });
+    expect(normalizeAction({ do: "okcode", id: "", key: "/nFD10N" })).toEqual({ do: "okcode", id: "", value: "/nFD10N" });
+    expect(normalizeAction({ do: "okcode", id: "/nVA03" })).toEqual({ do: "okcode", value: "/nVA03" });
+    // Not a command: refused as before (the command field's id is no command).
+    for (const bad of [{ id: "okcd" }, { key: "VA03" }, { key: 11 }, { id: "/app/con[0]/ses[0]/wnd[0]/tbar[0]/okcd" }])
+      expect(() => normalizeAction({ do: "okcode", ...bad })).toThrow('okcode needs "value"');
+    for (const cmd of ["/n", "/i", "/o", "/*VA03", "/n/SCWM/MON", "/n*SE38 RS38M-PROGRAMM=Z"]) expect(normalizeAction({ do: "okcode", key: cmd })).toEqual({ do: "okcode", value: cmd });
+    expect(normalizeAction({ do: "select", id: "cmbVBAK-AUGRU", value: "102" })).toEqual({ do: "combo", id: "cmbVBAK-AUGRU", value: "102" });
+    expect(normalizeAction({ do: "select", id: "wnd[0]/usr/cmbVBAP-MSR_RET_REASON", value: 3 })).toEqual({ do: "combo", id: "wnd[0]/usr/cmbVBAP-MSR_RET_REASON", value: 3 });
+    // A select that is not a choice in a dropdown stays one.
+    expect(normalizeAction({ do: "select", id: "tabpT\\01" }).do).toBe("select");
+    expect(normalizeAction({ do: "select", id: "cmbX", value: true }).do).toBe("select");
+    expect(normalizeAction({ do: "select", id: "tblT", row: 1, value: "x" }).do).toBe("select");
+    expect(normalizeAction({ do: "press", id: "tabsTAXI_TABSTRIP_OVERVIEW-tabpT\\01" })).toEqual({ do: "press", id: "tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\01" });
+    expect(normalizeAction({ do: "select", id: "wnd[0]/usr/tabsMYTABSTRIP-tabpRFAK" }).id).toBe("wnd[0]/usr/tabsMYTABSTRIP/tabpRFAK");
+    expect(normalizeAction({ do: "set", id: "ctxtVBAK-VBELN", value: "1" }).id).toBe("ctxtVBAK-VBELN");
+  });
   test("the result cannot be changed afterwards", () => {
     const a = normalizeAction({ do: "key", key: 0 });
     expect(Object.isFrozen(a)).toBe(true);

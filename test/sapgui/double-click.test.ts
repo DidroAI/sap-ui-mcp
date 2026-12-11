@@ -164,3 +164,21 @@ describe("sapgui: a replayed double-click where F2 posts", () => {
     expect(h.acts).toContainEqual({ do: "dblclick", id: "wnd[0]/usr/txtZITEM-BELNR" });
   });
 });
+
+describe("sapgui: a grid row with no column (bench 2026-12-09)", () => {
+  test("is double-clicked or selected on its first column, not refused; the guard judges it as a row opened", async () => {
+    for (const how of [undefined, "double", "select"] as const) {
+      const h = host(CHOOSE);
+      const s = await h.open();
+      const a: Action = { do: "grid", id: GRID, row: 0, ...(how ? { how } : {}) };
+      expect(decide(off, a, rate(CHOOSE, a)).run).toBe(true);
+      await s.act(a);
+      expect(h.acts.at(-1)).toMatchObject({ do: "grid", id: GRID, row: 0, col: "BELNR", how: how ?? "double" });
+    }
+    // dblclick with a row is a grid double-click (where F2 would post too: the cell has its own double-click).
+    const h = host(POST);
+    const s = await h.open();
+    await s.act({ do: "dblclick", id: GRID, row: 0 });
+    expect(h.acts.at(-1)).toMatchObject({ do: "grid", id: GRID, row: 0, col: "BELNR", how: "double" });
+  });
+});

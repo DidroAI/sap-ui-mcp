@@ -770,6 +770,24 @@ function Walk($o, $list) {
       foreach ($c in (Items (G $o 'Columns'))) { [void]$titles.Add([string](T $c 'Title')) }
     } catch { }
     $n.columns = $titles
+    # Rows a person selects by the row selector at their left (MM01's "Select View(s)"): said as on Web GUI, with the
+    # rows selected now among those on screen (GuiTableRow.Selected), numbered from the table's first row. Without
+    # it, agents looked for a checkbox column and read the table again (bench 2026-12-09).
+    $mode = T $o 'RowSelectMode'
+    if ($null -ne $mode -and [int]$mode -gt 0) {
+      $n.rowSelect = [int]$mode
+      $picked = New-List
+      try {
+        $rows = T $o 'Rows'
+        $cnt = 0; if ($null -ne $rows) { $cnt = [int](T $rows 'Count') }
+        $first = 0; if ($null -ne $n.firstRow) { $first = [int]$n.firstRow }
+        for ($r = 0; $r -lt $cnt; $r++) {
+          $row = G $rows 'ElementAt' @($r)
+          if ([bool](T $row 'Selected')) { [void]$picked.Add($first + $r) }
+        }
+      } catch { }
+      $n.selectedRows = $picked
+    }
   }
   else {
     $n.text = [string](T $o 'Text')
