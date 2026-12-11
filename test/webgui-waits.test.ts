@@ -143,6 +143,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     return { note, ms: Date.now() - t0 };
   };
 
+  // okCode types the command again for 2.6 s (the product's fixed pauses) before it sets the field.
   test("a tab that takes no typed key gets the command set in the field and its Enter sent through the page", async () => {
     await open();
     await page.evaluate(() => {
@@ -150,7 +151,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     });
     expect(await act(session, { do: "okcode", value: "/nMB51" })).toBe("okcode /nMB51");
     expect(await posted()).toEqual(["vkey/0"]);
-  });
+  }, 20000);
 
   test("a tab that takes no key at all says to reload it, not to try again", async () => {
     await open();

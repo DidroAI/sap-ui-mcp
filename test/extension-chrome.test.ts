@@ -429,6 +429,8 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
       if (fresh.length) break;
       await new Promise((r) => setTimeout(r, 100));
     }
+    // The old tab is closed by the extension a moment after: waited for (a fixed 500 ms was too short under load).
+    while (!page.isClosed() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
     await new Promise((r) => setTimeout(r, 500));
     // The logon page itself (the site's app pages, /app and /echo, stay shared).
     const serverPages = pw.contexts().flatMap((c) => c.pages()).filter((p) => !p.isClosed() && p.url().startsWith(site) && new URL(p.url()).pathname === WEBGUI).map((p) => p.url());
