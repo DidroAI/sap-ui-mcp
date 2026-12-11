@@ -663,7 +663,7 @@ async function checkCdp(m, tabId) {
 }
 
 // Checks a client's command for a tab and sends it to Chrome; { pending } is its answer.
-const cdpQueue = new Map(); // tabId -> the previous command's turn
+const cdpQueue = new Map(); // "tabId/sessionId" -> the previous command's turn
 async function sendCdp(m, tabId) {
   if (!allowedCache.has(tabId) || scope.paused) throw rpcError(`tab ${tabId} is not shared with sap-ui-automation`);
   if (!attached.has(tabId)) throw rpcError(`tab ${tabId} is not attached`);
@@ -754,15 +754,17 @@ async function handleRequest(m) {
       return await logonSystem(m.system, { by: "server", otherLogons: m.otherLogons === "keep" ? "keep" : null, newSession: m.newSession === true });
     case "cdp": {
       const tabId = requireTabId(m);
-      // A client relies on the order of a tab's commands (Playwright reads Page.getFrameTree's answer before
-      // Runtime.enable's events): they reach Chrome in the order they came, whatever each waits for here.
-      const step = (cdpQueue.get(tabId) || Promise.resolve()).then(() => sendCdp(m, tabId));
+      // A client relies on the order of a session's commands (Playwright reads Page.getFrameTree's answer before
+      // Runtime.enable's events): they reach Chrome in the order they came, whatever each waits for here. Each
+      // session has its own turn: one waiting for a blank URL holds back only its own session's commands.
+      const key = `${tabId}/${m.sessionId || ""}`;
+      const step = (cdpQueue.get(key) || Promise.resolve()).then(() => sendCdp(m, tabId));
       const turn = step.then(
         () => {},
         () => {},
       );
-      cdpQueue.set(tabId, turn);
-      turn.then(() => cdpQueue.get(tabId) === turn && cdpQueue.delete(tabId));
+      cdpQueue.set(key, turn);
+      turn.then(() => cdpQueue.get(key) === turn && cdpQueue.delete(key));
       const { pending } = await step;
       return { result: (await pending) || {} };
     }
@@ -1546,6 +1548,19 @@ function persistPrivate() {
   chrome.storage.session.set({ privateTabs: [...privateTabs] }).catch(() => {});
 }
 
+// Is a registered system of kind "other" at this host?
+async function otherSystemAt(host) {
+  if (!host) return false;
+  const hostOf = (u) => {
+    try {
+      return new URL(u).hostname;
+    } catch {
+      return null;
+    }
+  };
+  return (await getSystems().catch(() => [])).some((x) => (x.kind || kindOf(x.url)) === "other" && hostOf(x.url) === host);
+}
+
 async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
   if (guards.has(tabId)) return;
   guards.add(tabId);
@@ -1575,7 +1590,8 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
       if (url) await chrome.debugger.sendCommand({ tabId }, "Page.navigate", { url }).catch(() => {});
     }
     // A page that shows neither the system nor a password field may still draw a form (SAP's UI5 logon):
-    // held as long as a shared tab is watched after its load.
+    // held as long as a shared tab is watched after its load. Any page of an "other" system is that system
+    // logged on (doLogonSteps' isApp): released at once.
     let plainSince = 0;
     for (;;) {
       await sleep(1500);
@@ -1589,7 +1605,7 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
         plainSince = 0;
         continue;
       }
-      if (st.kind === "page" && (plainSince ||= Date.now()) > Date.now() - PASSWORD_WATCH_MS) continue;
+      if (st.kind === "page" && !(await otherSystemAt(st.host)) && (plainSince ||= Date.now()) > Date.now() - PASSWORD_WATCH_MS) continue;
       break;
     }
     await evalIn(tabId, CLEAR_PASSWORDS).catch(() => {});
