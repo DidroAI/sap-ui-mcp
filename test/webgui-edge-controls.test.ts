@@ -53,6 +53,15 @@ const GRID = `
   <tr>${td(3, 1, "", "3:'COL_TOTAL_INTENSIFIED',")}${td(3, 2, "", "3:'COL_TOTAL_INTENSIFIED',")}${td(3, 3, "385", "3:'COL_TOTAL_INTENSIFIED',")}</tr>
   </tbody></table>`;
 
+// S/4 Web GUI (ME51N items): a cell SAP marks for input draws its input only once clicked. A cell that does not take
+// input has a click handler too (a hotspot): it must never be clicked by a set.
+const lazyCell = (r: number, c: number) =>
+  td(r, c, "", "2:'EDIT',").replace("<td ", `<td onclick="if(!this.querySelector('input')){window.opened=(window.opened||0)+1;this.innerHTML='<span class=&quot;lsField&quot;><input id=&quot;lazy${r}${c}&quot; value=&quot;&quot;></span>'}" `);
+const LAZY = `
+<table id="grid#9" ct="STCS" style="width:700px" lsdata="{10:'MULTI',29:{ColumnIDs:['CARRID','PLANETYPE','SEATSOCC'],ModalNo:0,SID:'${G}',Type:'GuiGridView'}}">
+  <thead><tr>${th(1, "CARRID", "ID")}${th(2, "PLANETYPE", "Plane Type")}${th(3, "SEATSOCC", "Occupied")}</tr></thead>
+  <tbody><tr>${td(1, 1, "LH").replace("<td ", '<td onclick="window.hot=1" ')}${lazyCell(1, 2)}${lazyCell(1, 3)}</tr></tbody></table>`;
+
 // The value help of a field with several search helps: one is shown, the others are behind the menu at the right of the title.
 const HELPS = `
 <div ct="PW" id="P1" lsdata="{0:'x',5:${sid("wnd[1]", "GuiModalWindow", 1)}}"><span id="P1-ttltxt">Material Number (1)</span>
@@ -197,6 +206,21 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     // A cell that shows a value only, and the grid without a cell.
     expect(await webguiActInFrame(f, { do: "set", id: G, row: 1, col: "SEATSOCC", value: "1" }).catch((e: Error) => e.message)).toContain("does not take input");
     expect(await webguiActInFrame(f, { do: "set", id: G, value: "1" }).catch((e: Error) => e.message)).toContain('add "row" and "col"');
+  });
+
+  test("a grid cell marked for input that draws no input yet (S/4 ME51N) is clicked open, then typed into; a cell that takes no input is never clicked", async () => {
+    const f = await show(LAZY);
+    expect(await full()).toContain('cells that take input ("set" with "row" and "col"): PLANETYPE, SEATSOCC');
+    expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "PLANETYPE", value: "A380" })).toBe(`set row 0 column PLANETYPE of ${G}`);
+    expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "SEATSOCC", value: "12" })).toBe(`set row 0 column SEATSOCC of ${G}`);
+    expect(await page.locator("#lazy12").inputValue()).toBe("A380");
+    expect(await page.locator("#lazy13").inputValue()).toBe("12");
+    expect(await page.evaluate(() => (window as unknown as { opened?: number }).opened)).toBe(2);
+    // Typed into again: the input is there, no second click.
+    await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "PLANETYPE", value: "747" });
+    expect(await page.evaluate(() => (window as unknown as { opened?: number }).opened)).toBe(2);
+    expect(await webguiActInFrame(f, { do: "set", id: G, row: 0, col: "CARRID", value: "AA" }).catch((e: Error) => e.message)).toContain("does not take input");
+    expect(await page.evaluate(() => (window as unknown as { hot?: number }).hot)).toBeUndefined();
   });
 
   test("ECCSCR-04: the other search helps of a value help are counted, listed and chosen with combo", async () => {
