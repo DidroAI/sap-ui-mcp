@@ -55,3 +55,16 @@ export function fastWebGuiSession(session: WebGuiSession, overrides?: Partial<Pi
 export function fastWebGuiFrame(frame: Frame, overrides?: Parameters<typeof fastWebGuiSession>[1]): WebGuiSession {
   return fastWebGuiSession(webguiSessionOf(frame), overrides);
 }
+
+/**
+ * A promise's outcome as a function for `toThrow`: `expect(await rejected(p)).toThrow(msg)`. In Bun 1.4,
+ * `expect(promise).rejects` keeps the event loop busy while Playwright's IPC needs it, so a refused action takes seconds
+ * (as in the scrolled-table test of webdynpro-act.test.ts). A promise that resolves gives a function that does not throw: the test fails.
+ */
+export const rejected = (p: Promise<unknown>) =>
+  p.then(
+    () => () => {},
+    (e) => () => {
+      throw e;
+    },
+  );

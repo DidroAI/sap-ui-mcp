@@ -19,6 +19,7 @@ import { LOGON_REFUSAL } from "../src/core/words.js";
 import { webdynproSurface } from "../src/webdynpro/index.js";
 import { webguiSurface } from "../src/webgui/index.js";
 import { devToolsActivePort } from "./devtools-port.js";
+import { rejected } from "./shared-chrome.js";
 import { WDA_CONFIRM, WDA_ECC_MIN, WDA_LOGON, WDA_LOGON_QUERY, WDA_MIN, WDA_OVP_VIEW, WDA_POPUP, wdaOvp } from "./webdynpro-fixtures.js";
 
 const exe = process.env.SAP_TEST_CHROME;
@@ -165,16 +166,16 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
         expect([raw, a.risk as string, decide(off, action, a).run]).toEqual([raw, risk, runs]);
         expect(a.reason).toContain(why);
       }
-      await expect(d.act(normalizeAction({ do: "okcode", value: "/nVA03" }))).rejects.toThrow('"okcode" does not work in a Web Dynpro app');
+      expect(await rejected(d.act(normalizeAction({ do: "okcode", value: "/nVA03" })))).toThrow('"okcode" does not work in a Web Dynpro app');
       // The focus on Edit: Enter presses it.
       await p.focus("#WD02");
       expect(await d.assess(normalizeAction({ do: "key", key: "Enter" }))).toMatchObject({ risk: "commit", reason: 'key Enter presses button "Edit": opens the object for editing' });
-      await expect(d.assess(normalizeAction({ do: "set", id: "x", value: "1" }))).rejects.toThrow('No control "x" on this screen');
-      await expect(d.assess(normalizeAction({ do: "press", id: "WD02" }))).rejects.toThrow("Web Dynpro's id of one rendering");
+      expect(await rejected(d.assess(normalizeAction({ do: "set", id: "x", value: "1" })))).toThrow('No control "x" on this screen');
+      expect(await rejected(d.assess(normalizeAction({ do: "press", id: "WD02" })))).toThrow("Web Dynpro's id of one rendering");
       const tabKey = normalizeAction({ do: "key", key: "Tab" });
       expect((await d.assess(tabKey)).risk).toBe("read");
       expect(await d.act(tabKey)).toStartWith("key Tab");
-      await expect(d.act(normalizeAction({ do: "press", id: "WD02" }))).rejects.toThrow("Web Dynpro's id of one rendering");
+      expect(await rejected(d.act(normalizeAction({ do: "press", id: "WD02" })))).toThrow("Web Dynpro's id of one rendering");
       expect(await d.act(normalizeAction({ do: "press", id: "main/btn[0]" }))).toBe('press "Edit"; idle');
     } finally {
       await p.close();
@@ -188,7 +189,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       const d = await surface.open(found);
       expect((await d.look({ compact: true })).split("\n").slice(1)).toEqual(WDA_OVP_VIEW.slice(1));
       expect(await d.look({ compact: true, id: "ddlb_priority" })).toBe('ddlb_priority  dropdown  Priority = "Normal"  (edit)  3 options: High, Normal, Low');
-      await expect(d.look({ compact: true, id: "fpm_ca_toolbar_element_id_9" })).rejects.toThrow('No control "fpm_ca_toolbar_element_id_9" on this screen');
+      expect(await rejected(d.look({ compact: true, id: "fpm_ca_toolbar_element_id_9" }))).toThrow('No control "fpm_ca_toolbar_element_id_9" on this screen');
       const off = policyFromEnv({ SAP_WRITE: "off" });
       const rated: [Record<string, unknown>, string, boolean][] = [
         [{ do: "press", id: "fpm_ca_toolbar_element_id_2" }, "commit", false],
@@ -206,7 +207,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
         expect([raw, a.risk as string, decide(off, action, a).run]).toEqual([raw, risk, runs]);
       }
       // Save is greyed out: refused before it is judged, nothing is sent.
-      await expect(d.assess(normalizeAction({ do: "press", id: "fpm_ca_footer_toolbar_main_element_id_1" }))).rejects.toThrow("is greyed out");
+      expect(await rejected(d.assess(normalizeAction({ do: "press", id: "fpm_ca_footer_toolbar_main_element_id_1" })))).toThrow("is greyed out");
       expect(await d.act(normalizeAction({ do: "press", id: "fpm_ca_toolbar_element_id_2" }))).toBe('press "Edit"; idle');
     } finally {
       await p.close();
@@ -239,7 +240,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       const view = await d.look({ compact: true });
       expect(view).toContain("NOTE this is the SAP logon page.");
       expect(readOf(view, found)).toEqual({ kind: "logon" });
-      await expect(d.assess(normalizeAction({ do: "key", key: "Tab" }))).rejects.toThrow(LOGON_REFUSAL);
+      expect(await rejected(d.assess(normalizeAction({ do: "key", key: "Tab" })))).toThrow(LOGON_REFUSAL);
     } finally {
       await p.close();
     }
@@ -251,7 +252,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       const found = (await listed("/ztest/query"))[0]!;
       const d = await surface.open(found);
       expect(await d.look({ compact: true })).toContain("NOTE this is the SAP logon page.");
-      await expect(d.act(normalizeAction({ do: "key", key: "Enter" }))).rejects.toThrow(LOGON_REFUSAL);
+      expect(await rejected(d.act(normalizeAction({ do: "key", key: "Enter" })))).toThrow(LOGON_REFUSAL);
     } finally {
       await p.close();
     }
@@ -273,8 +274,8 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
       expect((await d.refresh()).url).toBe(`${base}/sap/bc/webdynpro/ztest/ovp`);
       // Never an address: refused before anything is sent.
       requested.length = 0;
-      await expect(d.assess(normalizeAction({ do: "open", app: "http://evil.example/x" }))).rejects.toThrow("open takes a Web Dynpro application by its name");
-      await expect(d.act(normalizeAction({ do: "open", app: "/ZTEST/OVP?x=1" }))).rejects.toThrow("open takes a Web Dynpro application by its name");
+      expect(await rejected(d.assess(normalizeAction({ do: "open", app: "http://evil.example/x" })))).toThrow("open takes a Web Dynpro application by its name");
+      expect(await rejected(d.act(normalizeAction({ do: "open", app: "/ZTEST/OVP?x=1" })))).toThrow("open takes a Web Dynpro application by its name");
       expect(requested).toEqual([]);
     } finally {
       await p.close();
