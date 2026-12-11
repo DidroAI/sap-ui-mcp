@@ -153,6 +153,31 @@ describe("onlyColumns on a table control (live 2026-11-20, VA03 items)", () => {
   });
 });
 
+describe("onlyColumns: a legend with columns that have no cell id (MIRO items, bench 2026-12-09)", () => {
+  // Columns with no cell read are named without "=id": they swallowed the title of the column after them.
+  const legend =
+    '  columns: 7 PO Text=txtDRSEG-TXZ01 (read-only), 8 Outline agreement=ctxtDRSEG-ERP_CONTRACT_ID (read-only), 11 Central Contract Item, 13 Service Selection, 14 Tax Code=cmbDRSEG-MWSKZ; 7 more to the left (scroll "to":"left"): Item, Amount';
+  const page = (): Page => ({
+    head: "wnd[0]/usr/tblM  table  rows 2 (visible 2)",
+    frame: FRAME,
+    kind: "table",
+    titles: [legend],
+    rows: [{ n: 0, text: "  row 0: PO Text=Casings; Tax Code=VA (19% domestic input tax)" }],
+    total: 2,
+  });
+  test("a column after one with no id is found by its title and by its id", () => {
+    for (const want of ["Tax Code", "cmbDRSEG-MWSKZ", "DRSEG-MWSKZ"]) {
+      const p = onlyColumns(page(), [want]);
+      expect(p.said).toBeUndefined();
+      expect(p.rows[0]?.text).toBe("  row 0: Tax Code=VA (19% domestic input tax)");
+    }
+  });
+  test("a column with no id is found by its title; a name of no column is still said", () => {
+    expect(onlyColumns(page(), ["PO Text", "Service Selection"]).rows[0]?.text).toBe('  row 0: PO Text=Casings; Service Selection=""');
+    expect(onlyColumns(page(), ["Vendor"]).said).toStartWith("no column Vendor in this table");
+  });
+});
+
 /**
  * A classic list as Web GUI shows it on ECC FBL5N (2026-11-22): 3 title rows that stay, 40 rows below them,
  * 22 on screen. Its scrollbar calls 22 rows a page at the top and 21 once the list has moved, while the same
