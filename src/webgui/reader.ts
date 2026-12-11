@@ -20,6 +20,7 @@
  *   {"do":"grid","id":"shell","row":0,"col":"VBELN","how":"double|select"}
  *   {"do":"toolbar","id":"shell","button":"&FIND"}
  */
+import { windowCheck, windowNote } from "../browser/window.js";
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, menuSid, nearMiss, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
@@ -336,7 +337,13 @@ export async function act(session: WebGuiSession, a: Action): Promise<string> {
   session.timing = noTiming();
   session.timingText = undefined;
   try {
-    return await actTimed(session, a);
+    // A click that did not go through in the server's own window, which was minimised and is shown again: once more.
+    return await actTimed(session, a).catch((e: unknown) => {
+      if (!(e instanceof WindowRestored)) throw e;
+      return actTimed(session, a).catch((again: unknown) => {
+        throw again instanceof WindowRestored ? new ActionError(RESTORED_LOOK) : again;
+      });
+    });
   } finally {
     session.timingText = timingText(session.timing, Date.now() - t0);
   }
@@ -346,8 +353,13 @@ export async function act(session: WebGuiSession, a: Action): Promise<string> {
 export const lingeredNote = (ms: number): string =>
   `(A request of the page was still open when Web GUI took input again; the server stopped waiting for it after ${+(ms / 1000).toFixed(1)} s without traffic. The screen below is the page as it is now: if it is not what the step should lead to, look again in a moment.)`;
 
+/** A click did not go through in the server's own window, which was minimised and is restored now: `act` tries once more. */
+class WindowRestored extends Error {}
+const RESTORED_LOOK = "The browser window was minimised; it is shown again now, but the action did not go through. Look at the screen (sap_look), then act again.";
+
 async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
   await checkBeforeAct(session);
+  const posts0 = session.allPosts;
   const w0 = Date.now();
   // A step an earlier action gave up on is still running: said at once, not after waiting for it (running.ts).
   const busy = stillRunning(session, await session.locked().catch(() => undefined));
@@ -460,6 +472,14 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     if (/did not go through/.test(err.message)) {
       const lost = await connectionLost(session);
       if (lost) throw new ActionError(`${err.message.split(". ")[0]}: ${connectionText(lost)}`);
+      // Or the window is minimised (GitHub #137): Chrome paints nothing there. Tried once more only when nothing reached SAP.
+      const win = await windowCheck(session.page);
+      // Tried once more only when nothing went out: no request, and Playwright never got to perform the click.
+      if (win === "restored") throw session.allPosts === posts0 && !/performing/i.test(e instanceof Error ? e.message : "") ? new WindowRestored() : new ActionError(RESTORED_LOOK);
+      // Minimised: that is the reason, not what Playwright saw over the control.
+      if (win === "minimised") throw new ActionError(`${err.message.split(". ")[0]}. ${windowNote(win)}`);
+      const note = windowNote(win);
+      if (note) throw new ActionError(`${err.message} ${note}`);
     }
     throw err;
   } finally {

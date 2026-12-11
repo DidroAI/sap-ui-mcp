@@ -13,16 +13,17 @@
  * - idle: UI5's own state (see ui5Idle), after every action and before a look.
  */
 import type { Frame, Page } from "playwright-core";
-import type { ChromeTab } from "../browser/chrome.js";
+import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
-import { screenshotTab, within } from "../browser/tab.js";
+import { within } from "../browser/tab.js";
+import { screenshotTab, windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
-import { startGuiTcodes } from "../core/guard.js";
+import { originOf, startGuiTcodes } from "../core/guard.js";
 import { ROW_CAP } from "../core/reads.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { LOGON_REFUSAL } from "../core/words.js";
-import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
+import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
@@ -329,11 +330,15 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
   if (typeof c.getRows === "function") {
     const first: number = c.getFirstVisibleRow?.() ?? 0;
     const rows: U[] = c.getRows();
+    // A row's data, also from a model with a name (a TreeTable bound to "h>/nodes"): getBindingContext() alone asks the
+    // default model, which such a row has none of (GitHub #137).
+    const model = c.getBindingInfo?.("rows")?.model;
+    const data = (x: U) => x.getRowBindingContext?.() ?? x.getBindingContext?.(model);
     // By the row's own index, as the view numbers it: a row fixed at the bottom (a total row) is drawn after the
     // others with an index of its own.
-    const byIndex = rows.find((x: U) => !!x.getBindingContext?.() && typeof x.getIndex === "function" && x.getIndex() === a.row);
+    const byIndex = rows.find((x: U) => !!data(x) && typeof x.getIndex === "function" && x.getIndex() === a.row);
     const r = byIndex ?? (rows.some((x: U) => typeof x.getIndex === "function") ? undefined : rows[a.row - first]);
-    if (!r || !r.getBindingContext?.()) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
+    if (!r || !data(r)) return { why: `row ${a.row} of ${h} is not on screen (rows ${first} to ${first + rows.length - 1} are): scroll to it first ({"do":"scroll","id":"${a.handle}","to":${a.row}})` };
     return { id: r.getId(), table };
   }
   return { why: `${h} is not a table or a list` };
@@ -483,7 +488,7 @@ export async function pageInfo(page: Page): Promise<Ui5Info> {
  * The session line of a tab, from what the page says and its URL. `gui`: the transaction the shown Web GUI frame
  * says it runs. Without it, under #Shell-startGUI, the one the address starts (sap-ui2-tcode): the frame may still load.
  */
-export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string): SessionInfo {
+export function sessionOf(tab: { id: string; title: string; url: string }, n: number, i: Ui5Info, gui?: string, wda?: string, inner?: SessionInfo["inner"]): SessionInfo {
   const s: SessionInfo = { id: `chrome:${tab.id}`, surface: "fiori", where: `browser tab ${n}`, title: i.title || tab.title };
   let client = i.client;
   try {
@@ -502,6 +507,7 @@ export function sessionOf(tab: { id: string; title: string; url: string }, n: nu
   const started = gui ?? (/^shell-startgui$/i.test(i.intent ?? "") && hash >= 0 ? startGuiTcodes(tab.url.slice(hash))?.[0] : undefined);
   if (started) s.gui = started;
   if (wda) s.wda = wda;
+  if (!s.system && inner?.length) s.inner = inner;
   return s;
 }
 
@@ -558,6 +564,58 @@ export interface FioriOptions {
   idleTimeoutMs: number;
 }
 
+/** Said when the server's own window was restored but the action is not tried again (or failed again). */
+export const RESTORED_LOOK = "The browser window was minimised; it is shown again now, but the action did not go through. Look at the screen (sap_look), then act again.";
+
+/** A click did not go through in the server's own window, which was minimised and is restored now: the act tries once more. */
+export class WindowRestored extends Error {
+  constructor() {
+    super("The browser window was minimised; it is restored now.");
+  }
+}
+
+/** The tabs each page opened (window.open, a link with target=_blank, also from its frames), in order, since first asked. */
+const openedTabs = new WeakMap<Page, Page[]>();
+export function tabsOpenedBy(page: Page): Page[] {
+  let tabs = openedTabs.get(page);
+  if (!tabs) {
+    const list: Page[] = [];
+    tabs = list;
+    openedTabs.set(page, list);
+    // Playwright's "popup" names the opener page also for a window its frames opened.
+    if (typeof page.on === "function") page.on("popup", (p) => list.push(p));
+  }
+  return tabs;
+}
+
+/**
+ * What the answer says of tabs an action opened (GitHub #137: a link or an app that opens a new tab answered "NO CHANGE",
+ * and the agent did not know where its app went): each new tab by its session id and address without its query.
+ */
+export async function newTabsNote(tabs: Page[]): Promise<string> {
+  const lines: string[] = [];
+  for (const p of tabs) {
+    // A new tab starts at about:blank: its address comes with its first load.
+    await p.waitForLoadState("domcontentloaded", { timeout: 3000 }).catch(() => {});
+    // A tab that closed itself again (a sign-on or a download): no session to name.
+    if (p.isClosed?.()) {
+      lines.push("(A new tab opened and closed again.)");
+      continue;
+    }
+    const target = await targetOf(p).catch(() => undefined);
+    let url = "";
+    try {
+      url = /^https?:/.test(p.url()) ? p.url().replace(/[?#].*$/, "") : "";
+    } catch {
+      /* closed meanwhile */
+    }
+    const id = target ? `chrome:${target.id}` : "";
+    const named = [id, url].filter(Boolean).join(", ");
+    lines.push(`(A new tab opened${named ? `: ${named}` : ""}. The screen below is still this tab's; if the new one is an SAP session, ${id ? `sap_use "${id}"` : "sap_sessions lists it and sap_use"} works there.)`);
+  }
+  return lines.join("\n");
+}
+
 export class FioriDriver implements Driver {
   info: SessionInfo;
   private page: Page;
@@ -582,8 +640,48 @@ export class FioriDriver implements Driver {
 
   async refresh(): Promise<SessionInfo> {
     const i = await pageInfo(this.page);
-    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication());
+    // A launchpad that names no system (a cloud launchpad, allowed by its origin): the systems its apps run on, for SAP_ALLOW_SYSTEMS.
+    const inner = i.system ? undefined : await this.innerSystems();
+    this.info = sessionOf({ id: this.tab.id, title: await this.page.title().catch(() => this.tab.title), url: this.page.url() }, this.n, i, await this.guiTransaction(), await this.wdaApplication(), inner);
     return this.info;
+  }
+
+  /**
+   * The apps in the launchpad's frames (sessionOf's `inner`): each shown Web GUI and Web Dynpro frame, and each UI5
+   * frame of another origin, by the system it names, else by its origin. The frames could not be listed: one entry
+   * with neither, which SAP_ALLOW_SYSTEMS refuses (guard.ts systemRefusal). Never throws.
+   */
+  private async innerSystems(): Promise<NonNullable<SessionInfo["inner"]>> {
+    try {
+      const { ui5, webgui, webdynpro } = await this.frames();
+      const top = this.page.mainFrame();
+      const here = originOf({ url: top.url() });
+      const out: NonNullable<SessionInfo["inner"]> = [];
+      const add = async (f: Frame, read: (f: Frame) => Promise<{ system?: string; client?: string } | undefined>) => {
+        const id = await read(f).catch(() => undefined);
+        const origin = originOf({ url: f.url() });
+        out.push(id?.system ? { system: id.system, ...(id.client ? { client: id.client } : {}) } : origin ? { origin } : {});
+      };
+      for (const f of webgui) await add(f, webguiSystemInFrame);
+      for (const f of webdynpro) await add(f, webdynproSystemInFrame);
+      for (const f of ui5) if (f !== top && originOf({ url: f.url() }) !== here) await add(f, (x) => within(x.evaluate(ui5Info), 8000, undefined));
+      return out;
+    } catch {
+      return [{}];
+    }
+  }
+
+  /**
+   * SAP_ALLOW_SYSTEMS once more, right before an action goes to an app's frame, in a launchpad that names no system: the
+   * app may have come since the session was checked (one opened on another system just before). Set by the registry
+   * while a list is set (core/registry.ts); undefined otherwise.
+   */
+  systemCheck: ((info: SessionInfo) => string | undefined) | undefined = undefined;
+
+  private async checkedFrame(): Promise<void> {
+    if (!this.systemCheck || this.info.system) return;
+    const why = this.systemCheck(await this.refresh());
+    if (why) throw new ActionError(why);
   }
 
   /** The application the Web Dynpro app on screen runs (sessionOf's `wda`): the first shown Web Dynpro frame that names one. Never throws. */
@@ -1086,6 +1184,24 @@ export class FioriDriver implements Driver {
 
   async act(action: Action): Promise<string> {
     await this.refuseLogon();
+    // A tab the action opened is said, with its session: the screen below stays this tab's.
+    const tabs = tabsOpenedBy(this.page);
+    const known = tabs.length;
+    // A click that did not go through in the server's own window, which was minimised and is shown again: once more.
+    const said = await this.act0(action).catch(async (e: unknown) => {
+      if (!(e instanceof WindowRestored)) throw e;
+      // Only on the screen it was judged on: a popup that was held back while the window was minimised may be up now.
+      await this.refuseLogon();
+      if (await this.popupOpen((await this.frames()).ui5)) throw new ActionError(RESTORED_LOOK);
+      return this.act0(action).catch((again: unknown) => {
+        throw again instanceof WindowRestored ? new ActionError(RESTORED_LOOK) : again;
+      });
+    });
+    if (tabs.length === known || /SAP opened another browser window/.test(said)) return said;
+    return `${said}\n${await newTabsNote(tabs.slice(known))}`;
+  }
+
+  private async act0(action: Action): Promise<string> {
     // Leaving a draft (Back, the back button, another app) keeps it on the server: the answer says so.
     const leaves = action.do === "open" || (action.do === "key" && keyOf(action)?.name === "back") || ((action.do === "press" || action.do === "click") && LEAVES_PAGE.test(String(action.id ?? "")));
     if (leaves) {
@@ -1101,19 +1217,21 @@ export class FioriDriver implements Driver {
     const { ui5, webgui: wf, webdynpro: wd } = await this.frames();
     const wdf = await this.toWebdynpro(action, wd);
     if (wdf) {
+      await this.checkedFrame();
       const note = await webdynproActInFrame(wdf, action);
       await this.idle();
       return note;
     }
     const frame = await this.toWebgui(action, ui5, wf);
     if (frame) {
+      await this.checkedFrame();
       const note = await webguiActInFrame(frame, action);
       await this.idle();
       return note;
     }
     if (WEBGUI_ONLY.has(action.do)) {
       const as = await this.inFiori(action, ui5);
-      if (as) return `${as.said}; ${await this.act(as.action)}`;
+      if (as) return `${as.said}; ${await this.act0(as.action)}`;
       throw new ActionError(
         `"${action.do}" works on SAP GUI screens only; this Fiori tab shows none. Use ids from sap_look with set, press, select, check, combo, key, f4 or scroll; open an app with {"do":"open","app":"#Object-action"}.`,
       );
@@ -1243,7 +1361,13 @@ export class FioriDriver implements Driver {
       if (!/Timeout/.test(m)) throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${m}`);
       // Covered: by a popup only when one is open (bench 2026-12-06, FIN-04: "a popup may be open" sent the agent looking for none).
       const popup = (await Promise.all(ui5.map((x) => x.evaluate(ui5PopupOpen).catch(() => false)))).some(Boolean);
-      throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${popup ? "a popup covers it; answer or close the popup first" : /Table|List|Tree/.test(r.note) && typeof action.row !== "number" ? `no popup is open; name a row: {"do":"${action.do}","id":"${id}","row":0}` : `it is hidden or not ready, and no popup is open: act on a control it holds (sap_look {"id":"${id}"} lists them)`}.`);
+      // Or the window is minimised (GitHub #137): Chrome paints nothing there, so nothing can be clicked.
+      const win = popup ? "shown" : await windowCheck(this.page);
+      // Tried once more only when nothing went to the page: the first input of the step, and Playwright never got to perform it.
+      if (win === "restored") throw (r.status === "TARGET" || r.status === "FOCUSENTER") && !/performing/i.test((e as Error).message) ? new WindowRestored() : new ActionError(RESTORED_LOOK);
+      if (win === "minimised") throw new ActionError(`Could not ${action.do} "${id}" (${r.note}). ${windowNote(win)}`);
+      const hint = windowNote(win);
+      throw new ActionError(`Could not ${action.do} "${id}" (${r.note}): ${popup ? "a popup covers it; answer or close the popup first" : /Table|List|Tree/.test(r.note) && typeof action.row !== "number" ? `no popup is open; name a row: {"do":"${action.do}","id":"${id}","row":0}` : `it is hidden or not ready, and no popup is open: act on a control it holds (sap_look {"id":"${id}"} lists them)`}.${hint ? ` ${hint}` : ""}`);
     } finally {
       await unmark();
     }

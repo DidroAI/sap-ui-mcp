@@ -1,0 +1,188 @@
+/**
+ * A log-off question the word table (core/words.ts LOG_OFF) does not name ("Voulez-vous vous déconnecter ?",
+ * "Do you want to exit the system?") ends the logon on every surface, not only on SAP GUI: its Yes is `closes`,
+ * so with SAP_WRITE=on and SAP_ALLOW_LOGOFF=off it is refused. Before, only sapgui/assess.ts read these
+ * questions; on Web GUI, Fiori, Web Dynpro and DIAG the Yes was a plain commit and ran with writes on.
+ * Synthetic screens, no SAP data.
+ */
+import { describe, expect, test } from "bun:test";
+import { normalizeAction } from "../src/core/action.js";
+import { decide, policyFromEnv } from "../src/core/guard.js";
+import type { Action, Assessment } from "../src/core/types.js";
+import { asksLogoff } from "../src/core/words.js";
+import type { DiagElement, DiagScreen, DiagWindow } from "../src/diag/index.js";
+import { assessAction as fioriAssess } from "../src/fiori/risk.js";
+import type { ControlFacts } from "../src/fiori/ui5.js";
+import { assessDiag, resolveTarget } from "../src/sapgui-diag/index.js";
+import { assessWda } from "../src/webdynpro/assess.js";
+import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../src/webdynpro/page.js";
+import { assessAction as webguiAssess } from "../src/webgui/assess.js";
+
+const on = policyFromEnv({ SAP_WRITE: "on" });
+const allowed = policyFromEnv({ SAP_WRITE: "on", SAP_ALLOW_LOGOFF: "on" });
+
+/** [title, question, yes, no, logon language] */
+const QUESTIONS: [string, string, string, string, string][] = [
+  ["Confirmer", "Voulez-vous vous déconnecter ?", "Oui", "Non", "FR"],
+  ["Confirm", "Do you want to exit the system?", "Yes", "No", "EN"],
+  ["Bestätigen", "Wollen Sie das System verlassen?", "Ja", "Nein", "DE"],
+];
+
+/** Yes ends the logon: refused with writes on until logging off is allowed. No only declines. */
+function endsTheLogon(a: Action, yes: Assessment, no: Assessment) {
+  expect(yes).toMatchObject({ risk: "commit", closes: true });
+  const v = decide(on, a, yes);
+  expect(v.run).toBe(false);
+  expect("refused" in v && v.refused).toContain("SAP_ALLOW_LOGOFF");
+  expect(decide(allowed, a, yes).run).toBe(true);
+  expect(no.closes).toBeUndefined();
+}
+
+test("the shared rule reads the questions the word table does not name", () => {
+  for (const [, q] of QUESTIONS) expect([q, asksLogoff(q)]).toEqual([q, true]);
+  expect(asksLogoff("Log Off")).toBe(true);
+  for (const q of ["Do you want to save the document?", "Exit editing?", "Delete the session variant?"]) expect([q, asksLogoff(q)]).toEqual([q, false]);
+});
+
+describe("Web GUI", () => {
+  const view = (title: string, q: string, yes: string, no: string) =>
+    [
+      "TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Change Synthetic Order"',
+      "wnd[0]/tbar[0]/okcd  command-field",
+      "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+      `WINDOW wnd[1]  "${title}"`,
+      `wnd[1]/usr/txtSPOP-TEXTLINE1  label  ${q}`,
+      `wnd[1]/usr/btnSPOP-OPTION1  button  ${yes}`,
+      `wnd[1]/usr/btnSPOP-OPTION2  button  ${no}`,
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ].join("\n");
+  test("Yes on the question ends the logon; No and Cancel do not", () => {
+    for (const [title, q, yes, no, language] of QUESTIONS) {
+      const v = view(title, q, yes, no);
+      const ctx = { language };
+      const press = { do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" };
+      endsTheLogon(press, webguiAssess(press, v, [], ctx), webguiAssess({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION2" }, v, [], ctx));
+      expect(webguiAssess({ do: "key", key: 12 }, v, [], ctx).closes).toBeUndefined();
+    }
+  });
+  test("a key with no button of its own answers it too, but Cancel, Back and help do not", () => {
+    const [title, q, yes, no] = QUESTIONS[1]!;
+    const v = view(title, q, yes, no);
+    for (const key of [0, 8, "Enter"]) expect([key, webguiAssess({ do: "key", key }, v, [], { language: "EN" }).closes]).toEqual([key, true]);
+    for (const key of [12, 3, 1, 4, "Escape"]) expect([key, webguiAssess({ do: "key", key }, v, [], { language: "EN" }).closes]).toEqual([key, undefined]);
+  });
+  test("Yes to saving before leaving the system is refused under every policy; No logs off without saving", () => {
+    const v = view("Confirm", "Save the changes before you exit the system?", "Yes", "No");
+    expect(() => webguiAssess({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" }, v, [], { language: "EN" })).toThrow("would save and log off at once");
+    expect(webguiAssess({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION2" }, v, [], { language: "EN" })).toMatchObject({ risk: "commit", closes: true });
+  });
+});
+
+describe("Fiori", () => {
+  const dialog = (title: string, text: string) => ({ dialog: { type: "sap.m.Dialog", title, text } });
+  const button = (text: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Button", id: `__button${text.length}`, text, buttonType: "Default", ...more });
+  test("Yes or OK of a dialog that asks the question ends the logon; No does not", () => {
+    for (const [title, q, yes, no, language] of QUESTIONS) {
+      const d = dialog(title, `${q} ${yes} ${no}`);
+      const ctx = { language };
+      const press = { do: "press", id: "__button3" };
+      endsTheLogon(press, fioriAssess(press, button(yes, d), ctx), fioriAssess(press, button(no, d), ctx));
+      expect(fioriAssess(press, button("OK", dialog(title, q)), ctx)).toMatchObject({ risk: "commit", closes: true });
+    }
+  });
+});
+
+describe("Web Dynpro", () => {
+  let n = 0;
+  const ctl = (kind: WdaKind, sid: string, label: string): WdaControl => ({ sid, dom: `WD${(++n).toString(16)}`, kind, label, states: [] });
+  const page = (title: string, q: string, yes: string, no: string): WdaPage => {
+    const main: WdaWindow = { name: "main", title: "Display Test Order", controls: [ctl("button", "ztest.main:v.btn_back", "Back")] };
+    const popup: WdaWindow = { name: "popup1", title, controls: [ctl("text", "", q), ctl("button", "", yes), ctl("button", "", no)] };
+    return { windows: [main, popup], ms: 1 };
+  };
+  test("Yes on the question ends the logon; No does not", () => {
+    for (const [title, q, yes, no, language] of QUESTIONS) {
+      const p = page(title, q, yes, no);
+      const ctx = { language, app: "/ZTEST/ORDER", title: "Display Test Order" };
+      const yesId = "popup1/btn[0]";
+      const press = normalizeAction({ do: "press", id: yesId });
+      endsTheLogon(press, assessWda(press, p, ctx), assessWda(normalizeAction({ do: "press", id: "popup1/btn[1]" }), p, ctx));
+    }
+    const save = page("Confirm", "Save the changes before you exit the system?", "Yes", "No");
+    expect(() => assessWda(normalizeAction({ do: "press", id: "popup1/btn[0]" }), save, { language: "EN", app: "/ZTEST/ORDER", title: "Display Test Order" })).toThrow("would save and log off at once");
+  });
+});
+
+describe("SAP GUI (DIAG)", () => {
+  const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: false, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
+  const win = (over: Partial<DiagWindow>): DiagWindow =>
+    ({ index: 0, modal: false, title: "Change Synthetic Order", program: "ZPROG", dynpro: "0200", guiStatus: "", guiStatusProgram: "", size: { rows: 20, cols: 156 }, menus: [], toolbar: [], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
+  const screen = (title: string, q: string, yes: string, no: string, language: string): DiagScreen =>
+    ({
+      mode: 0,
+      step: 1,
+      session: { system: "XYZ", client: "100", user: "U", language: language.slice(0, 1) },
+      windows: [
+        win({}),
+        win({
+          index: 1,
+          modal: true,
+          title,
+          program: "SAPLSPO1",
+          dynpro: "0100",
+          keys: [{ vkey: 12, key: "F12", text: "Cancel", tooltip: "", icon: "", enabled: true }],
+          elements: [
+            el({ name: "SPOP-TEXTLINE1", text: q, row: 1, col: 2, width: 45 }),
+            el({ kind: "button", name: "SPOP-OPTION1", text: yes, fcode: "OPT1", input: true, row: 4, col: 2, width: 8 }),
+            el({ kind: "button", name: "SPOP-OPTION2", text: no, fcode: "OPT2", input: true, row: 4, col: 12, width: 8 }),
+          ],
+        }),
+      ],
+    }) as DiagScreen;
+  test("Yes on the question ends the logon; No does not", () => {
+    for (const [title, q, yes, no, language] of QUESTIONS) {
+      const s = screen(title, q, yes, no, language);
+      const judge = (a: Action) => assessDiag(s, a, resolveTarget(s, a));
+      const press = { do: "press", id: "{OPT1}" };
+      endsTheLogon(press, judge(press), judge({ do: "press", id: "{OPT2}" }));
+    }
+  });
+});
+
+describe("review: every answer and key on every surface", () => {
+  const SAVE_Q = "Save the changes before you exit the system?";
+  test("Web GUI: a key on a question that may also save is refused; Don't Save logs off without saving", () => {
+    const v = [
+      "TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Change Synthetic Order"',
+      'WINDOW wnd[1]  "Confirm"',
+      `wnd[1]/usr/txtSPOP-TEXTLINE1  label  ${SAVE_Q}`,
+      "wnd[1]/usr/btnSPOP-OPTION1  button  Yes",
+      "wnd[1]/usr/btnSPOP-OPTION2  button  Don't Save",
+      "wnd[1]/tbar[0]/btn[12]  button  Cancel (F12)",
+    ].join("\n");
+    for (const key of [0, 8, 2]) expect(() => webguiAssess({ do: "key", key }, v, [], { language: "EN" })).toThrow("would save and log off at once");
+    expect(webguiAssess({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION2" }, v, [], { language: "EN" })).toMatchObject({ risk: "commit", closes: true });
+    expect(webguiAssess({ do: "key", key: 12 }, v, [], { language: "EN" }).closes).toBeUndefined();
+  });
+  test("Fiori: Yes or Save to a question that also saves is refused under every policy; No and Discard log off", () => {
+    const d = { dialog: { type: "sap.m.Dialog", title: "Confirm", text: `Confirm ${SAVE_Q} Yes No Discard`, buttons: ["Yes", "No", "Discard"] } };
+    const b = (text: string): ControlFacts => ({ type: "sap.m.Button", id: `__b${text.length}`, text, buttonType: "Default", ...d });
+    for (const yes of ["Yes", "Save", "OK"]) expect(() => fioriAssess({ do: "press", id: "x" }, b(yes), { language: "EN" })).toThrow("would save and log off at once");
+    for (const no of ["No", "Discard"]) expect(fioriAssess({ do: "press", id: "x" }, b(no), { language: "EN" })).toMatchObject({ risk: "commit", closes: true });
+    expect(fioriAssess({ do: "press", id: "x" }, b("Cancel"), { language: "EN" }).closes).toBeUndefined();
+  });
+  test("Web Dynpro: Enter or F8 with no button of their own answer the question; No to a save question logs off", () => {
+    let n = 0;
+    const ctl = (kind: WdaKind, label: string): WdaControl => ({ sid: "", dom: `X${++n}`, kind, label, states: [] });
+    const page = (q: string): WdaPage => ({ windows: [{ name: "main", title: "Display Test Order", controls: [] }, { name: "popup1", title: "Confirm", controls: [ctl("text", q), ctl("button", "Yes"), ctl("button", "No")] }], ms: 1 });
+    const ctx = { language: "EN", app: "/ZTEST/ORDER", title: "Display Test Order" };
+    for (const key of ["Enter", "F8"]) {
+      const a = normalizeAction({ do: "key", key });
+      endsTheLogon(a, assessWda(a, page("Do you want to exit the system?"), ctx), assessWda(normalizeAction({ do: "key", key: "Escape" }), page("Do you want to exit the system?"), ctx));
+      expect(() => assessWda(a, page(SAVE_Q), ctx)).toThrow("would save and log off at once");
+    }
+    expect(assessWda(normalizeAction({ do: "press", id: "popup1/btn[1]" }), page(SAVE_Q), ctx)).toMatchObject({ risk: "commit", closes: true });
+  });
+});

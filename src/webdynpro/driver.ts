@@ -13,7 +13,8 @@
 import type { Frame, Page } from "playwright-core";
 import { stillOwned } from "../browser/chrome.js";
 import { isWebdynproUrl, tabWhere } from "../browser/classify.js";
-import { screenshotTab, within } from "../browser/tab.js";
+import { within } from "../browser/tab.js";
+import { screenshotTab } from "../browser/window.js";
 import { ROW_CAP } from "../core/reads.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { LOGON_REFUSAL } from "../core/words.js";
@@ -142,6 +143,14 @@ async function lookRows(frame: Frame, page: WdaPage, ident: string, rows: { from
 /** The application a Web Dynpro frame runs ("/SCMTMS/FRE_ORDER"); undefined when it does not say. */
 export async function webdynproAppInFrame(frame: Frame): Promise<string | undefined> {
   return (await wdaFacts(frame))?.app || undefined;
+}
+
+/** The system and client a Web Dynpro frame runs on, by SAP's cookie and its address; undefined when it names no system. */
+export async function webdynproSystemInFrame(frame: Frame): Promise<{ system: string; client?: string } | undefined> {
+  const f = await wdaFacts(frame);
+  if (!f || f.logon) return undefined;
+  const id = await systemOf(frame, f);
+  return id.system ? { system: id.system, ...(id.client ? { client: id.client } : {}) } : undefined;
 }
 
 /** Does the id name a control of this frame's screen (one or several)? False when the frame does not read. */

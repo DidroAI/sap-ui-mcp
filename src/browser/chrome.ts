@@ -384,6 +384,17 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
   );
 }
 
+/**
+ * How the server reaches the browser now: "own", the SAP window it starts and keeps (SAP_BROWSER=launch); "extension",
+ * through the extension's relay, which has no Browser domain; "other", the user's Chrome (attach, SAP_CHROME_CDP);
+ * undefined when not connected. Only its own window may the server restore (browser/window.ts).
+ */
+export function browserReach(): "own" | "extension" | "other" | undefined {
+  if (!connection?.browser.isConnected()) return undefined;
+  if (connection.endpoint.kind === "extension") return "extension";
+  return connection.sapWindow ? "own" : "other";
+}
+
 /** SAP_BROWSER=extension: Chrome is reached through the SAP UI MCP extension (src/browser/extension/). */
 export const extensionMode = (env: Env): boolean => env.SAP_BROWSER?.trim().toLowerCase() === "extension" && !env.SAP_CHROME_CDP?.trim();
 

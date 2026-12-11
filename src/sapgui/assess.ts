@@ -31,7 +31,7 @@
 import { buttonKey, closes, commit, ending, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actsIn, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText } from "../core/ids.js";
@@ -123,9 +123,6 @@ export function commitQuestion(screen: Screen): string | undefined {
   return asked;
 }
 
-/** Questions that end the logon which core/words.ts LOG_OFF may not name ("Voulez-vous vous déconnecter ?", "exit the system"). */
-const LOGOFF_QUESTION_RE = /(?<![\p{L}\p{N}])(?:déconnecter|déconnexion|fin de session|exit the system|leave the system|end the session|end your session|system verlassen|sitzung beenden|salir del sistema|finalizar (?:la )?sesión)(?![\p{L}\p{N}])/iu;
-
 /**
  * The active popup asks whether to log off: SAP's "Log Off" popup, or a question that says so under any title
  * ("Confirm"), answered by buttons in its body or by its keys only. `also` is what else its Yes does ("Save the
@@ -135,7 +132,7 @@ function logoffQuestion(screen: Screen): { text: string; also?: string } | undef
   const w = screen.windows.find((x) => x.id === screen.activeWindow);
   if (!w || w.id === "wnd[0]") return undefined;
   const lines = [w.title, ...w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id).map((c) => c.text)];
-  if (!endsLogon(...lines) && !LOGOFF_QUESTION_RE.test(clean(lines.join(" ")))) return undefined;
+  if (!asksLogoff(...lines, lines.join(" "))) return undefined;
   const also = besidesLogoff(true, ...lines);
   return { text: clean(lines.join(" ")), ...(also ? { also } : {}) };
 }

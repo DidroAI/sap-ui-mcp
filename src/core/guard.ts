@@ -24,7 +24,10 @@ export const CONFIRM_REMOVED = "SAP_WRITE=confirm was removed and now means off.
 
 export interface Policy {
   write: WriteMode;
-  /** "ABA", "ABA/800"; empty = every system. */
+  /**
+   * "ABA", "ABA/800", "origin:https://host[:port]"; empty = every system. An origin entry allows the sessions at that
+   * origin that name no system (a cloud launchpad: SAP names no SID or client for it); see systemRefusal.
+   */
   allowSystems: string[];
   allowTcodes: string[];
   blockTcodes: string[];
@@ -38,27 +41,71 @@ export interface Policy {
   confirmRemoved?: boolean;
 }
 
+/** The entries of a list setting, upper case; an origin entry ("origin:https://...") keeps its case for its error. */
 const list = (v: string | undefined) =>
   (v ?? "")
     .split(/[,\s]+/)
-    .map((s) => s.trim().toUpperCase())
-    .filter(Boolean);
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => (ORIGIN_PREFIX.test(s) ? s : s.toUpperCase()));
 
 /** A transaction ("VA03", "/SAPAPO/SDP94") or a Fiori app ("SALESORDER-MANAGE"), as the lists spell them. */
 const TCODE_ENTRY = /^(\/[A-Z0-9_]+\/)?[A-Z0-9_.]+$|^[A-Z0-9_]+-[A-Z0-9_]+$/;
 /** A system ("ABA") or a system and client ("ABA/800"). */
 const SYSTEM_ENTRY = /^[A-Z0-9_]+(\/\d{1,3})?$/;
+/** An origin entry of SAP_ALLOW_SYSTEMS, by its prefix, in any case. */
+const ORIGIN_PREFIX = /^origin:/i;
+/** The prefix of an origin entry, as the lists keep it. */
+export const ORIGIN = "origin:";
+
+/**
+ * An origin entry as the lists keep it ("origin:https://host.example.com:8443"): the scheme, host and port of a web
+ * address, lower case and without a default port, so it compares with a session's origin as text. Undefined when the
+ * entry is not exactly that: another scheme, a path, a query, a user, or a wildcard ("*" matches nothing, it would
+ * read as a name).
+ */
+export function originEntry(entry: string): string | undefined {
+  if (!ORIGIN_PREFIX.test(entry)) return undefined;
+  const text = entry.slice(ORIGIN.length).trim();
+  if (!/^https?:\/\/[^/?#*@\s\\%]+\/?$/i.test(text)) return undefined;
+  try {
+    const u = new URL(text);
+    if ((u.protocol !== "https:" && u.protocol !== "http:") || !u.hostname || u.username || u.password) return undefined;
+    return `${ORIGIN}${u.origin}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The origin of a session's address ("https://host:8443"), lower case; undefined when it has none (SAP GUI) or it is no web address. */
+export function originOf(s: Pick<SessionInfo, "url">): string | undefined {
+  if (!s.url) return undefined;
+  try {
+    const u = new URL(s.url);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The entries of a list setting, checked: a mistyped entry ("SE*", "/nSE38") would match nothing, and
  * a block list that blocks nothing fails open. A Fiori app may be written "#SalesOrder-manage".
  */
 export function checkedList(name: string, entries: string[], kind: "tcode" | "system" = "tcode"): string[] {
-  const out = entries.map((e) => (kind === "tcode" ? e.replace(/^#/, "") : e));
-  const bad = out.filter((e) => !(kind === "tcode" ? TCODE_ENTRY : SYSTEM_ENTRY).test(e));
+  if (kind === "system") {
+    const origins = entries.filter((e) => ORIGIN_PREFIX.test(e));
+    const badOrigins = origins.filter((e) => !originEntry(e));
+    if (badOrigins.length)
+      throw new Error(
+        `${name}: ${badOrigins.map((b) => `"${b}"`).join(", ")} ${badOrigins.length === 1 ? "is" : "are"} not an origin entry. Write origin:https://host or origin:https://host:port: the scheme, host and port only, no path and no wildcards.`,
+      );
+  }
+  const out = entries.map((e) => (kind === "tcode" ? e.replace(/^#/, "") : (originEntry(e) ?? e)));
+  const bad = out.filter((e) => !(kind === "tcode" ? TCODE_ENTRY : SYSTEM_ENTRY).test(e) && !(kind === "system" && e.startsWith(ORIGIN)));
   if (bad.length)
     throw new Error(
-      `${name}: ${bad.map((b) => `"${b}"`).join(", ")} ${bad.length === 1 ? "is" : "are"} not ${kind === "tcode" ? "a transaction code (VA03, /SAPAPO/SDP94) or a Fiori app (SalesOrder-manage); no wildcards or /n" : "a system (ABA) or system/client (ABA/800)"}`,
+      `${name}: ${bad.map((b) => `"${b}"`).join(", ")} ${bad.length === 1 ? "is" : "are"} not ${kind === "tcode" ? "a transaction code (VA03, /SAPAPO/SDP94) or a Fiori app (SalesOrder-manage); no wildcards or /n" : "a system (ABA), system/client (ABA/800) or origin:https://host[:port]"}`,
     );
   return out;
 }
@@ -81,15 +128,49 @@ export function policyFromEnv(env: Record<string, string | undefined> = process.
   };
 }
 
-/** Is this session one the server may touch? Unknown system ids pass only when no list is set. */
-export function systemAllowed(policy: Policy, s: SessionInfo): boolean {
-  if (policy.allowSystems.length === 0) return true;
-  const sys = (s.system ?? "").toUpperCase();
-  const cl = (s.client ?? "").toUpperCase();
-  return policy.allowSystems.some((a) => {
+/** Does a system entry ("ABA", "ABA/800") of the list allow this system and client? Origin entries allow no system. */
+export function sidAllowed(entries: readonly string[], system: string | undefined, client: string | undefined): boolean {
+  const sys = (system ?? "").trim().toUpperCase();
+  const cl = (client ?? "").trim().toUpperCase();
+  if (!sys) return false;
+  return entries.some((a) => {
+    if (a.startsWith(ORIGIN)) return false;
     const [aSys, aCl] = a.split("/");
     return aSys === sys && (!aCl || aCl === cl);
   });
+}
+
+/** The words for a system and its client: "ABA/800", "ABA", "(unknown)". */
+const systemName = (system: string | undefined, client: string | undefined) => (system?.trim() ? `${system.trim()}${client ? `/${client}` : ""}` : "(unknown)");
+
+/** A Fiori launchpad tab that names no system (a cloud launchpad): the only kind of session an origin entry may allow. */
+export const unnamedLaunchpad = (s: Partial<SessionInfo>): boolean => s.surface === "fiori" && !s.system?.trim() && !!originOf(s);
+
+/**
+ * Why SAP_ALLOW_SYSTEMS keeps the server off this session, or undefined. A session that names a system must match a
+ * system entry ("ABA", "ABA/800"). A Fiori launchpad that names none (a cloud launchpad: SAP gives no SID or client)
+ * passes only an origin entry of exactly its origin ("origin:https://host:8443"), never a system entry; any other
+ * session that names none is refused. Each app inside such a launchpad (`inner`) is judged as a session of its own:
+ * one that names a system must match a system entry, one that names none must be at an origin the list names.
+ */
+export function systemRefusal(policy: Policy, s: Partial<SessionInfo>): string | undefined {
+  if (policy.allowSystems.length === 0) return undefined;
+  if (s.system?.trim()) return sidAllowed(policy.allowSystems, s.system, s.client) ? undefined : `System ${systemName(s.system, s.client)} is outside SAP_ALLOW_SYSTEMS.`;
+  const origin = originOf(s);
+  if (!unnamedLaunchpad(s) || !policy.allowSystems.includes(`${ORIGIN}${origin}`))
+    return unnamedLaunchpad(s) ? `SAP names no system for this launchpad. To allow it, the user adds ${ORIGIN}${origin} to SAP_ALLOW_SYSTEMS.` : "System (unknown) is outside SAP_ALLOW_SYSTEMS.";
+  for (const x of s.inner ?? []) {
+    if (x.system?.trim()) {
+      if (!sidAllowed(policy.allowSystems, x.system, x.client)) return `System ${systemName(x.system, x.client)}, which the app in this launchpad tab runs on, is outside SAP_ALLOW_SYSTEMS.`;
+    } else if (!x.origin) return "The app in this launchpad tab could not be read, so SAP_ALLOW_SYSTEMS cannot be checked. Look again in a moment (sap_look).";
+    else if (!policy.allowSystems.includes(`${ORIGIN}${x.origin}`)) return `The app in this launchpad tab runs at ${x.origin} and names no system: it is outside SAP_ALLOW_SYSTEMS.`;
+  }
+  return undefined;
+}
+
+/** Is this session one the server may touch (systemRefusal)? Unknown system ids pass only when no list is set. */
+export function systemAllowed(policy: Policy, s: Partial<SessionInfo>): boolean {
+  return systemRefusal(policy, s) === undefined;
 }
 
 /**

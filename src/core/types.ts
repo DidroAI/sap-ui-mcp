@@ -33,6 +33,11 @@ export interface SessionInfo {
   where: string;
   /** For browser tabs: the URL without query string or fragment. */
   url?: string;
+  /**
+   * Fiori: the apps in frames of a launchpad that names no system (a cloud launchpad allowed by its origin), each by
+   * the system it names, else by its frame's origin; neither: it could not be read. SAP_ALLOW_SYSTEMS checks each.
+   */
+  inner?: { system?: string; client?: string; origin?: string }[];
 }
 
 /**

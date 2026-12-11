@@ -15,7 +15,7 @@ import type { DiscoverOptions, SessionInfo, Surface } from "../core/types.js";
 import { describeWda, WebDynproDriver, wdaFacts } from "./driver.js";
 
 export { assessWda } from "./assess.js";
-export { wdaRead, webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, WebDynproDriver } from "./driver.js";
+export { wdaRead, webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame, WebDynproDriver } from "./driver.js";
 
 type Env = Record<string, string | undefined>;
 

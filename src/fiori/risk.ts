@@ -37,11 +37,11 @@
  * Cancel delete a draft or leave it: they stay allowed.
  */
 import { decodeRounds } from "../core/guard.js";
-import { VALUE_TEXT, yesText } from "../core/assess-helpers.js";
+import { closes, ending, VALUE_TEXT, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, safeTexts, viewCloser } from "../core/safe-text.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
+import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -566,14 +566,30 @@ const endsSession = (f: ControlFacts, risk: Risk, ctx: RuleContext) => {
   if (to && logsOffTo(to)) return true;
   if (!f.dialog || !(isButton(f) || isPressable(f))) return false;
   if (risk !== "commit" && !agrees(f, ctx) && !YES_TEXT.test(f.text.trim()) && !STRONG_TYPE.test(f.buttonType ?? "")) return false;
-  if (endsLogon(f.dialog.title)) return true;
-  return f.dialog.buttons ? sentences(bodyWithoutButtons(f.dialog)).some((x) => endsLogon(x)) : sentences(bodyOf(f.dialog)).some((x) => ended(x) && endsLogon(x));
+  // The question in any words SAP asks it ("Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, every surface's rule.
+  if (asksLogoff(f.dialog.title)) return true;
+  return f.dialog.buttons ? sentences(bodyWithoutButtons(f.dialog)).some((x) => asksLogoff(x)) : sentences(bodyOf(f.dialog)).some((x) => ended(x) && asksLogoff(x));
 };
 
-/** A press of one control; ending the logon is refused on its own rule (core/guard.ts, SAP_ALLOW_LOGOFF). */
+/** The question of a dialog when it asks whether to log off (its title, else a sentence of its body); undefined otherwise. */
+function logoffDialog(d: NonNullable<ControlFacts["dialog"]>): string | undefined {
+  if (asksLogoff(d.title)) return [d.title, bodyWithoutButtons(d)].join(" ").trim();
+  const body = d.buttons ? bodyWithoutButtons(d) : bodyOf(d);
+  return sentences(body).find((x) => asksLogoff(x) && (!!d.buttons || ended(x)));
+}
+
+/**
+ * A press of one control; ending the logon is refused on its own rule (core/guard.ts, SAP_ALLOW_LOGOFF). An answer to
+ * a log-off question that would also save ("Save the changes before you log off?" / Yes, Save) is refused under every
+ * policy (ending); No, "Don't Save" or "Discard" to it logs off without saving.
+ */
 function pressOf(f: ControlFacts, ctx: RuleContext): Assessment {
   const a = assessControl(f, ctx);
-  return endsSession(f, a.risk, ctx) ? { ...a, risk: "commit", closes: true } : a;
+  const q = f.dialog && (isButton(f) || isPressable(f)) ? logoffDialog(f.dialog) : undefined;
+  if (q && commitBesides(["log off", "confirm"], q) && (dropsSave(f.text) || safeWord(ctx.language, f.text) === "no")) return { ...a, ...closes(`${a.reason} on the dialog "${q.slice(0, 80)}": logs off without saving`) };
+  if (!endsSession(f, a.risk, ctx)) return a;
+  const writes = q ? logoffAnswerWrites(f.text, q) : commitBesides(["log off"], f.text);
+  return { ...a, ...ending(a.reason, writes) };
 }
 
 /** Keys the Fiori driver knows, by the name Playwright presses. */

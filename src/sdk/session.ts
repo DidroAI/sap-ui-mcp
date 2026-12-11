@@ -19,7 +19,7 @@
  * of that until their timeout.
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
+import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
@@ -137,14 +137,15 @@ export interface Done {
 
 const SURFACES: SurfaceName[] = ["sapgui", "webgui", "webdynpro", "fiori"];
 
-/** Is system entry `e` ("DEV" or "DEV/100") inside what `limit` allows? An empty limit allows all. */
+/**
+ * Is system entry `e` ("DEV", "DEV/100" or "origin:https://host") inside what `limit` allows? An empty limit allows all.
+ * An origin entry is inside only when the limit names that same origin: no system entry allows a session that names none.
+ */
 function systemWithin(limit: string[], e: string): boolean {
   if (!limit.length) return true;
+  if (e.startsWith(ORIGIN)) return limit.includes(e);
   const [sys, cl] = e.split("/");
-  return limit.some((a) => {
-    const [aSys, aCl] = a.split("/");
-    return aSys === sys && (!aCl || aCl === cl);
-  });
+  return sidAllowed(limit, sys, cl);
 }
 
 /**

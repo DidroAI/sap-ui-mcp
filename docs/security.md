@@ -180,7 +180,8 @@ scrolling), **navigate** (typing, Enter, tabs, Back, Execute F8) or
 
 Under every setting:
 
-- the system and client must be in `SAP_ALLOW_SYSTEMS`, when set;
+- the system and client must be in `SAP_ALLOW_SYSTEMS`, when set (a cloud
+  launchpad that names no system: its exact origin, `origin:https://host`);
 - the transaction must pass `SAP_ALLOW_TCODES` and `SAP_BLOCK_TCODES`;
 - browser tabs must be of an origin in `SAP_ALLOW_ORIGINS`, when set;
 - the command field is used only through the `okcode` action;

@@ -362,8 +362,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const rows: Record<string, [string, string]> = (w.__sapMcpRows ??= {});
     for (const x of allControls) {
       if (!isA(x, "sap.m.ListItemBase")) continue;
-      const path = x.getBindingContext?.()?.getPath?.();
       const t = x.getParent?.();
+      // The list's model, also one with a name ("h>/items").
+      const path = x.getBindingContext?.(t?.getBindingInfo?.("items")?.model)?.getPath?.();
       if (!path || typeof t?.getItems !== "function") continue;
       rows[x.getId()] = [t.getId(), String(path).replace(/,?\s*(?:DraftUUID=(?:guid)?'[^']*'|DraftUUID=[0-9a-f-]{36}|IsActiveEntity=(?:true|false))/gi, "").replace(/\(\s*,/g, "(")];
     }
@@ -1144,7 +1145,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
     let bottom: R[] = [];
     if (typeof t.getItems === "function") held = (t.getItems() as C[]).filter((x) => !isA(x, "sap.m.GroupHeaderListItem")).map((c, n) => ({ n, c }));
     else {
-      const drawn = (t.getRows() as C[]).filter((r) => !!r.getBindingContext?.()).map((c) => ({ n: Number(c.getIndex?.() ?? 0), c }));
+      // A row's data, also from a model with a name (a TreeTable bound to "h>/nodes", GitHub #137).
+      const model = t.getBindingInfo?.("rows")?.model;
+      const drawn = (t.getRows() as C[]).filter((r) => !!(r.getRowBindingContext?.() ?? r.getBindingContext?.(model))).map((c) => ({ n: Number(c.getIndex?.() ?? 0), c }));
       let fixed = 0;
       try {
         const mode = t.getRowMode?.();
@@ -1980,8 +1983,10 @@ export function ui5Control(a: ControlRequest): ControlResult {
     const seen = new Set(keys.map((k) => (rows[k] ?? []).join("|")));
     const first = keys[0] ? rows[keys[0]] : undefined;
     if (seen.size !== 1 || !first?.[1]) return null;
-    const items: C[] = byId(first[0])?.getItems?.() ?? [];
-    const now = items.filter((x) => objectPath(x.getBindingContext?.()?.getPath?.()) === first[1]);
+    const list = byId(first[0]);
+    const items: C[] = list?.getItems?.() ?? [];
+    const model = list?.getBindingInfo?.("items")?.model;
+    const now = items.filter((x) => objectPath(x.getBindingContext?.(model)?.getPath?.()) === first[1]);
     return now.length === 1 ? now[0] : null;
   };
   const EDITABLE = ["sap.m.InputBase", "sap.m.ComboBoxBase", "sap.m.Select", "sap.m.CheckBox", "sap.m.Switch", "sap.m.DynamicDateRange", "sap.m.RadioButtonGroup"];

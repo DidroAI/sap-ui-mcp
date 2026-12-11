@@ -27,10 +27,10 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { menuSid, resolveId } from "../core/ids.js";
-import { buttonKey, closes, commit, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, ending, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
-import { actWord, alvTotals, CLOSES_SESSIONS, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -350,6 +350,21 @@ function discardQuestion(windows: ViewWindow[], language?: string): string | und
   return discardsInput(whole) ? whole : undefined;
 }
 
+/**
+ * The question of the popup in front when it asks whether to log off, under any title ("Log Off", "Confirmer" /
+ * "Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, the rule of every surface.
+ */
+function logoffAsked(windows: ViewWindow[]): string | undefined {
+  const top = topOf(windows);
+  if (!top || top.number === 0) return undefined;
+  const lines = [top.title, ...top.controls.filter((c) => c.kind === "label" || c.kind === "field").map((c) => c.text.split(' = "')[0] ?? "")];
+  const whole = lines.join(" ").replace(/\s+/g, " ").trim();
+  return asksLogoff(...lines, whole) ? whole : undefined;
+}
+
+/** The keys that leave a log-off popup without an answer, or only ask for help. */
+const NOT_ANSWERS = new Set(["F12", "ESCAPE", "F3", "SHIFT_F3", "F1", "F4"]);
+
 /** Does this button of a popup decline what the popup asks? Cancel by its id, or No, Cancel, Back... by its text. */
 function declines(control: ViewControl, text: string, ctx: AssessContext): boolean {
   const key = buttonKey(control.id);
@@ -613,6 +628,16 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // An icon button of a table cell with no name of its own (page.ts): its column's title does not say what it does.
   if (ICON_CELL.test(text)) return notSafe(named);
   const key = control ? buttonKey(control.id) : undefined;
+  // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off (sapgui/assess.ts).
+  // No to "Save the changes before you log off?" logs off too, without saving; an answer that also saves is refused.
+  const off = control && control.window > 0 && control.window === topOf(scene.windows)?.number ? logoffAsked(scene.windows) : undefined;
+  if (off && control) {
+    const where = `${named} on the popup ${quote(off)}`;
+    // No, "Don't Save" or "Discard" to "Save the changes before you log off?" logs off without saving.
+    const drops = dropsSave(text) || (declines(control, text, ctx) && safeWord(ctx.language, withoutShortcuts(text)) === "no");
+    if (drops && (!declines(control, text, ctx) || commitBesides(["log off", "confirm"], off))) return closes(where);
+    if (!declines(control, text, ctx)) return ending(where, logoffAnswerWrites(text, off) ?? (key !== undefined && SAVE_VKEYS.has(key) ? "save" : undefined));
+  }
   // The Save button of the system toolbar, whatever the language.
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} is Save`);
   const sc = shortcutOf(text);
@@ -876,6 +901,10 @@ function assessKey(raw: unknown, scene: Scene, what: string, ctx: AssessContext)
       const a = assessFunction(`${what} presses the button`, hit.focused.text, hit.focused, scene, ctx);
       return { ...a, reason: a.reason || `${what} presses the button ${quote(hit.focused.text)}` };
     }
+    // A key that is no button of a log-off popup but Cancel, Back, Exit or help answers it (sapgui/assess.ts).
+    const off = !hit?.control && !hit?.focused && /^(ENTER|(SHIFT_|CTRL_|CTRL_SHIFT_)?F\d+)$/.test(name) && !NOT_ANSWERS.has(name) ? logoffAsked(windows) : undefined;
+    // Which answer the key gives is not known: one that may also save ("Save the changes before you exit?") is refused.
+    if (off) return ending(`${what} on the popup ${quote(off)}`, commitBesides(["log off", "confirm"], off));
     if (hit?.asksDefault) {
       // Enter on Yes / No without the focus on an answer: SAP would press the popup's default answer, which
       // the page does not tell. The reader refuses it and lists the answers; for the guard it may be any of them.

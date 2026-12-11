@@ -25,7 +25,7 @@ import { setupCommand } from "./cli/setup.js";
 import { useColor } from "./cli/style.js";
 import { installSkills, skillTargetsOf } from "./cli/skills.js";
 import { policyFromEnv } from "./core/guard.js";
-import { Registry } from "./core/registry.js";
+import { hiddenLines, Registry } from "./core/registry.js";
 import { exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
 import { TEST_HELP, testCommand } from "./runner/cli.js";
 import { SERVER_VERSION, sessionLine } from "./server.js";
@@ -88,7 +88,7 @@ ${AGENT_HELP}
 
 Environment:
   SAP_WRITE=on|off              actions that may write to SAP: run (on, the default) or refused (off: read-only)
-  SAP_ALLOW_SYSTEMS=ABA/800,S4H only these systems (and clients)
+  SAP_ALLOW_SYSTEMS=ABA/800,S4H only these systems (and clients); origin:https://host for a launchpad that names none
   SAP_ALLOW_TCODES / SAP_BLOCK_TCODES   transactions the agent may / may not open or work in
   SAP_ALLOW_ORIGINS=https://myhost:44300  only browser tabs of these origins (comma list)
   SAP_SURFACES=webgui,webdynpro,fiori   which kinds of session to look for (also sapgui)
@@ -188,9 +188,10 @@ async function main(argv: string[]): Promise<number> {
       return 2;
     }
     const r = new Registry(surfacesOf(), policyFromEnv());
-    const { sessions, hidden, errors, allFailed, hint } = await r.discover();
+    const found = await r.discover();
+    const { sessions, errors, allFailed, hint } = found;
     sessions.forEach((s, i) => console.log(sessionLine(s, i, false)));
-    if (hidden) console.log(`${hidden} session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.`);
+    for (const l of hiddenLines(found)) console.log(l);
     for (const e of errors) console.error(e);
     if (!sessions.length) console.log(hint ? `No SAP session found. ${hint}` : "No SAP session found.");
     await r.closeAll();

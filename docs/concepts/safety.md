@@ -27,7 +27,7 @@ you registered, with a password it keeps; the server never sees it.)
 | --- | --- |
 | `SAP_WRITE=on` (default) | actions that may write (Save, Post, Delete, Release, Approve, "Yes" on a save popup) run. Your MCP client's tool approval is the only question before them ([below](#approval-in-the-client)) |
 | `SAP_WRITE=off` | read-only: every such action is refused. Navigation, display transactions, reports, filling fields and value help still run |
-| `SAP_ALLOW_SYSTEMS=ABA/800,S4H` | only these systems, optionally with a client, are visible and usable. Checked on every tool, each time: a session that moves to another system is refused from then on |
+| `SAP_ALLOW_SYSTEMS=ABA/800,S4H` | only these systems, optionally with a client, are visible and usable. A cloud launchpad that names no system: `origin:https://host[:port]`. Checked on every tool, each time: a session that moves to another system is refused from then on |
 | `SAP_ALLOW_ORIGINS=https://myhost:44300` | only browser tabs of these origins are looked at |
 | `SAP_ALLOW_TCODES=VA03,MM03` | the agent may open and work in only these transactions |
 | `SAP_BLOCK_TCODES=SE38,SM30` | the agent may not open or work in these transactions |
@@ -58,7 +58,19 @@ With `SAP_ALLOW_SYSTEMS` set, a session is visible only when its system
 every client of ABA, `ABA/800` only client 800. Sessions of other systems
 are hidden from `sap_sessions`, which says how many were hidden, and every
 tool refuses them. A session whose system the server cannot read passes
-only when no list is set.
+only when no list is set, or by an origin entry.
+
+A cloud launchpad (SAP BTP, `cp.portal`) names no system and no client.
+Allow it by its origin: `SAP_ALLOW_SYSTEMS=origin:https://flp.example.com`
+(scheme, host and port, exactly as the tab's address has them; no path,
+no wildcards). An origin entry allows only a Fiori launchpad at that
+origin that names no system: a session there that names one must match a
+system entry. So must every app inside the launchpad (Web GUI, Web Dynpro,
+a UI5 app of another origin) that names its system; one that names none
+must be at an origin the list names, and one that cannot be read is
+refused. A Web GUI or Web Dynpro tab whose system cannot be read is not
+allowed by an origin entry. `sap_sessions` names the entry for a hidden
+launchpad. A malformed entry stops the server at start.
 
 For browser tabs, `SAP_ALLOW_ORIGINS` narrows what is looked at before any
 of this: tabs of other origins are not read at all.

@@ -1147,6 +1147,37 @@ export function endsLogon(...texts: (string | undefined)[]): boolean {
   });
 }
 
+/** Questions that end the logon which LOG_OFF may not name ("Voulez-vous vous déconnecter ?", "exit the system"). */
+const LOGOFF_QUESTION_RE = /(?<![\p{L}\p{N}])(?:déconnecter|déconnexion|fin de session|exit the system|leave the system|end the session|end your session|system verlassen|sitzung beenden|salir del sistema|finalizar (?:la )?sesión)(?![\p{L}\p{N}])/iu;
+
+/**
+ * Does a popup's question (its title or its text) ask whether to log off? endsLogon's words, and the questions SAP
+ * asks in words of its own ("Voulez-vous vous déconnecter ?", "Do you want to exit the system?"). One rule for every
+ * surface: an answer that agrees ends the logon, and the guard refuses it on its own rule (SAP_ALLOW_LOGOFF).
+ */
+export function asksLogoff(...texts: (string | undefined)[]): boolean {
+  return endsLogon(...texts) || texts.some((t) => LOGOFF_QUESTION_RE.test(clean(t)));
+}
+
+const DROPS_SAVE_RE = /(?<![\p{L}\p{N}])(?:don'?t save|do not save|without saving|discard|nicht sichern|ohne sichern|verwerfen|ne pas (?:enregistrer|sauvegarder)|sans (?:enregistrer|sauvegarder)|no guardar|sin guardar|descartar)(?![\p{L}\p{N}])/iu;
+
+/**
+ * An answer that drops what "Save the changes before you log off?" would save ("Don't Save", "Discard", "Ohne
+ * Sichern"): on a log-off question it logs off without saving, as No does.
+ */
+export function dropsSave(text: string | undefined): boolean {
+  return DROPS_SAVE_RE.test(clean(text));
+}
+
+/**
+ * What an answer to a log-off question writes besides logging off: what its own words write ("Save", "Save and Log
+ * Off"), else, for an answer that agrees, what the question asks to write ("Save the changes before you log off?").
+ * `confirm` there only asks. Undefined when it only logs off.
+ */
+export function logoffAnswerWrites(answer: string | undefined, question: string | undefined): string | undefined {
+  return commitBesides(["log off", "confirm"], answer) ?? commitBesides(["log off", "confirm"], question);
+}
+
 /**
  * The name of SAP's "Goto" menu. By SAP's menu standard it holds the
  * functions that move to other screens of the same object (Organizational

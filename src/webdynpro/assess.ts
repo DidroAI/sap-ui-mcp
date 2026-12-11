@@ -26,10 +26,11 @@
  */
 import { WDA_NAME } from "../core/action.js";
 import { type Action, ActionError, type Assessment } from "../core/types.js";
-import { commitWord } from "../core/words.js";
+import { ending } from "../core/assess-helpers.js";
+import { commitWord, logoffAnswerWrites } from "../core/words.js";
 import { keyOf } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
-import { assessPress, initialScreenForDisplay, initialScreenNotForDisplay, isValueHelp, SEARCH_BUTTON, SEARCH_SID, sidTail, type WdaContext } from "./risk.js";
+import { assessPress, logoffAsked, initialScreenForDisplay, initialScreenNotForDisplay, isValueHelp, SEARCH_BUTTON, SEARCH_SID, sidTail, type WdaContext } from "./risk.js";
 import { wdaFind } from "./view.js";
 
 export interface WdaJudgeContext extends WdaContext {
@@ -147,6 +148,9 @@ function searches(c: WdaControl, win: WdaWindow): boolean {
 /** Keys that move in a list: in a value help's list they may move its lead selection, which picks the row. */
 const MOVES = new Set(["space", "arrowdown", "arrowup", "pageup", "pagedown", "home", "end"]);
 
+/** Keys that give no answer to a popup: they move, read or close it. */
+const NO_ANSWER = new Set(["tab", "shift+tab", "arrowdown", "arrowup", "arrowleft", "arrowright", "pageup", "pagedown", "home", "end", "f4", "f1", "escape", "esc", "back"]);
+
 function assessKey(action: Action, page: WdaPage | undefined, ctx: WdaJudgeContext): Assessment {
   const raw = action.key ?? action.value;
   const k = keyOf(action);
@@ -161,6 +165,12 @@ function assessKey(action: Action, page: WdaPage | undefined, ctx: WdaJudgeConte
     const a = bound[0];
     return { risk: a.risk, reason: `key ${name} presses ${a.reason}${bound.length > 1 ? ` (bound to ${bound.length} buttons)` : ""}`, ...(a.closes ? { closes: true } : {}) };
   }
+  // A popup that asks to log off: a key that moves, asks for help or closes it is no answer; any other may be one, and
+  // which one is not known: it ends the logon, and is refused when the question may also save.
+  const top = page?.windows.filter((w) => w.name !== "main").at(-1);
+  const off = top ? logoffAsked(top) : undefined;
+  const onAnswer = (k?.name === "enter" || k?.name === "space") && ["button", "link"].includes(focused(page, ctx.focus)?.c.kind ?? "");
+  if (off && !onAnswer && !NO_ANSWER.has(k?.name ?? "")) return ending(`key ${name} on the popup "${off.slice(0, 80)}"`, logoffAnswerWrites(undefined, off));
   if (!k) return unknown(`key ${name} has no button on this screen`);
   const at = focused(page, ctx.focus);
   if (ctx.unreadFloor && !at && k.name !== "tab" && k.name !== "shift+tab")

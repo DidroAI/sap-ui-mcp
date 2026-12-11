@@ -31,7 +31,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { NormalizedAction } from "./core/action.js";
-import { asJudged, isCommandField } from "./core/guard.js";
+import { asJudged, isCommandField, originOf } from "./core/guard.js";
 import { type Action, type Assessment, type Driver, messageOf, type SessionInfo } from "./core/types.js";
 import { parseScreen } from "./record/screen.js";
 
@@ -48,6 +48,8 @@ export interface LedgerEntry {
   surface: string;
   system?: string;
   client?: string;
+  /** Where the session runs when SAP names no system for it (a cloud launchpad): "https://host". */
+  origin?: string;
   user?: string;
   transaction?: string;
   action: Record<string, unknown>;
@@ -295,7 +297,8 @@ export function refusedOn(d: Driver, action: NormalizedAction | Action, reason: 
 
 function where(info: SessionInfo) {
   const { id, surface, system, client, user, transaction } = info;
-  return { session: id, surface, ...(system ? { system } : {}), ...(client ? { client } : {}), ...(user ? { user } : {}), ...(transaction ? { transaction } : {}) };
+  const origin = system ? undefined : originOf(info);
+  return { session: id, surface, ...(system ? { system } : {}), ...(client ? { client } : {}), ...(origin ? { origin } : {}), ...(user ? { user } : {}), ...(transaction ? { transaction } : {}) };
 }
 
 /**
@@ -323,7 +326,7 @@ export function ledgerLine(e: LedgerEntry): string {
     .filter((x) => x !== undefined && x !== "")
     .map(String)
     .join(" ");
-  const where = [e.system && `${e.system}${e.client ? `/${e.client}` : ""}`, e.transaction].filter(Boolean).join(" ");
+  const where = [e.system ? `${e.system}${e.client ? `/${e.client}` : ""}` : e.origin, e.transaction].filter(Boolean).join(" ");
   const tail = e.outcome === "ran" ? (e.status ? `→ ${e.status.type ? `${e.status.type}: ` : ""}${e.status.text}` : "") : `→ ${e.note ?? ""}`;
   return [e.at.replace("T", " ").slice(0, 19), e.outcome.padEnd(7), where, `${what}${e.risk === "commit" ? " (may write)" : ""}`, tail, `· ${e.agent ?? e.via}`].filter(Boolean).join("  ");
 }
