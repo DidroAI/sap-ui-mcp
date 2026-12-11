@@ -18,6 +18,7 @@ import { ACT_ATTR, type MarkRequest, markWda } from "../src/webdynpro/controls.j
 import { IDLE_TIMEOUT_MS, wdaInFlight, wdaWait, watchWda } from "../src/webdynpro/idle.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../src/webdynpro/driver.js";
 import { WDA_CONFIRM, wdaActPage, wdaKeysPage, FAKE_LS } from "./webdynpro-fixtures.js";
+import { rejected } from "./shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 // Each action waits for its round trip (150 ms here) and a quiet moment after it.
@@ -121,7 +122,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
         n.setAttribute("lsdata", '{"0":"Delete"}');
         old.replaceWith(n);
       });
-      await expect(act({ do: "press", id: a.resolved })).rejects.toThrow(/^No control "fpm_ovp_component.*" on this screen/);
+      expect(await rejected(act({ do: "press", id: a.resolved }))).toThrow(/^No control "fpm_ovp_component.*" on this screen/);
       expect(await events()).toEqual([]);
     });
 
@@ -133,20 +134,20 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("ids that name nothing, several controls, or one rendering's DOM id: refused with the reason", async () => {
-      await expect(act({ do: "press", id: "WD03" })).rejects.toThrow('"WD03" is Web Dynpro\'s id of one rendering: it changes with every round trip. Use an id from sap_look.');
-      await expect(assess({ do: "press", id: "WD03" })).rejects.toThrow("id of one rendering");
-      await expect(act({ do: "press", id: "btn_same" })).rejects.toThrow('"btn_same" names 2 controls on this screen: v_one.btn_same, v_two.btn_same. Use one of these ids.');
-      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_99" })).rejects.toThrow(/^No control "fpm_ca_toolbar_element_id_99" on this screen \(closest: /);
-      await expect(act({ do: "press", id: "a:v_one.btn_same" })).resolves.toBe('press "One"; idle');
+      expect(await rejected(act({ do: "press", id: "WD03" }))).toThrow('"WD03" is Web Dynpro\'s id of one rendering: it changes with every round trip. Use an id from sap_look.');
+      expect(await rejected(assess({ do: "press", id: "WD03" }))).toThrow("id of one rendering");
+      expect(await rejected(act({ do: "press", id: "btn_same" }))).toThrow('"btn_same" names 2 controls on this screen: v_one.btn_same, v_two.btn_same. Use one of these ids.');
+      expect(await rejected(act({ do: "press", id: "fpm_ca_toolbar_element_id_99" }))).toThrow(/^No control "fpm_ca_toolbar_element_id_99" on this screen \(closest: /);
+      expect(await act({ do: "press", id: "a:v_one.btn_same" })).toBe('press "One"; idle');
       expect(await events()).toHaveLength(1);
     });
 
     test("greyed out, read-only, and actions a control does not take: refused, nothing clicked", async () => {
-      await expect(act({ do: "press", id: "btn_print" })).rejects.toThrow("button btn_print is greyed out: it cannot be used now.");
-      await expect(act({ do: "set", id: "fgl2_7c3d2f11", value: "SHIP" })).rejects.toThrow("field fgl2_7c3d2f11 is read-only: it cannot be typed into.");
-      await expect(act({ do: "check", id: "chk_hazard", value: false })).rejects.toThrow("checkbox chk_hazard is read-only.");
-      await expect(act({ do: "set", id: "fpm_ca_toolbar_element_id_2", value: "x" })).rejects.toThrow('"set" does not work on button fpm_ca_toolbar_element_id_2. Use press');
-      await expect(act({ do: "okcode", value: "/n" })).rejects.toThrow('"okcode" does not work in a Web Dynpro app.');
+      expect(await rejected(act({ do: "press", id: "btn_print" }))).toThrow("button btn_print is greyed out: it cannot be used now.");
+      expect(await rejected(act({ do: "set", id: "fgl2_7c3d2f11", value: "SHIP" }))).toThrow("field fgl2_7c3d2f11 is read-only: it cannot be typed into.");
+      expect(await rejected(act({ do: "check", id: "chk_hazard", value: false }))).toThrow("checkbox chk_hazard is read-only.");
+      expect(await rejected(act({ do: "set", id: "fpm_ca_toolbar_element_id_2", value: "x" }))).toThrow('"set" does not work on button fpm_ca_toolbar_element_id_2. Use press');
+      expect(await rejected(act({ do: "okcode", value: "/n" }))).toThrow('"okcode" does not work in a Web Dynpro app.');
       expect(await events()).toEqual([]);
     });
 
@@ -165,7 +166,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
 
     test("set: a password field is refused, nothing typed (its value would reach the ledger and history)", async () => {
       await page.evaluate(() => ((document.getElementById("WD1A") as HTMLInputElement).type = "password"));
-      await expect(act({ do: "set", id: "fgl2_20ac4711.1", value: "Hunter2!" })).rejects.toThrow("fgl2_20ac4711.1 is a password field: this server never types a password. Type it yourself.");
+      expect(await rejected(act({ do: "set", id: "fgl2_20ac4711.1", value: "Hunter2!" }))).toThrow("fgl2_20ac4711.1 is a password field: this server never types a password. Type it yourself.");
       expect(await page.locator("#WD1A").inputValue()).toBe("");
       expect((await events()).some((e) => e.type === "change")).toBe(false);
     });
@@ -173,14 +174,14 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("f4: F4 in the field the id names", async () => {
       expect(await act({ do: "f4", id: "fgl2_20ac4711.1" })).toBe('f4 on "Carrier"; idle');
       expect((await events()).find((e) => e.type === "F4")?.dom).toBe("WD1A");
-      await expect(act({ do: "f4", id: "fgl2_8d3d2f11" })).rejects.toThrow("has no value help");
+      expect(await rejected(act({ do: "f4", id: "fgl2_8d3d2f11" }))).toThrow("has no value help");
     });
 
     test("combo: opens the list and picks the entry; an entry it does not have is said with the entries", async () => {
       expect(await act({ do: "combo", id: "ddlb_priority" })).toBe("combo ddlb_priority: nothing chosen. Entries: High | Normal | Low");
       expect(await act({ do: "combo", id: "ddlb_priority", key: "high" })).toBe('combo "Priority" = "High"; idle');
       expect(await page.locator("#WD1E").inputValue()).toBe("High");
-      await expect(act({ do: "combo", id: "ddlb_priority", key: "Urgent" })).rejects.toThrow('No entry "Urgent" in dropdown ddlb_priority. Entries: High | Normal | Low.');
+      expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "Urgent" }))).toThrow('No entry "Urgent" in dropdown ddlb_priority. Entries: High | Normal | Low.');
     });
 
     test("check: clicks only when the box is not as asked", async () => {
@@ -193,18 +194,18 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("select a tab by its name; a name it does not have lists the tabs", async () => {
       expect(await act({ do: "select", id: "panel_stack_1_col_1_row_1", value: "items" })).toBe('select tab "Items"; idle');
       expect((await events())[0]).toMatchObject({ type: "click", text: "Items" });
-      await expect(act({ do: "select", id: "panel_stack_1_col_1_row_1", value: "Costs" })).rejects.toThrow("No tab \"Costs\" in panel_stack_1_col_1_row_1. Tabs: General Data | Items | Notes.");
+      expect(await rejected(act({ do: "select", id: "panel_stack_1_col_1_row_1", value: "Costs" }))).toThrow("No tab \"Costs\" in panel_stack_1_col_1_row_1. Tabs: General Data | Items | Notes.");
     });
 
     test("press with button: an entry of the button's menu", async () => {
       expect(await act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "consistency" })).toBe('press "Check" > "Consistency"; idle');
       const ev = await events();
       expect(ev.map((e) => e.dom)).toEqual(["WD05", "WD41"]);
-      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_36", button: "Once" })).rejects.toThrow("has no menu");
+      expect(await rejected(act({ do: "press", id: "fpm_ca_toolbar_element_id_36", button: "Once" }))).toThrow("has no menu");
     });
 
     test("a menu entry is pressed only by its whole text: the judge rated that text", async () => {
-      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consist" })).rejects.toThrow('No entry "Consist" in the menu of fpm_ca_toolbar_element_id_23. Entries: Consistency | Capacity (greyed out).');
+      expect(await rejected(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consist" }))).toThrow('No entry "Consist" in the menu of fpm_ca_toolbar_element_id_23. Entries: Consistency | Capacity (greyed out).');
       // The menu was opened and closed again: nothing in it was clicked.
       expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
     });
@@ -212,7 +213,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     test("a greyed-out menu entry is refused at once, not waited for", async () => {
       // Live, S/4 TM 2026-12-06: Check > Document in display waited 8 s for the click to time out. Now the mark says
       // why (not "did not take the click in time"), and no click is tried.
-      await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Capacity" })).rejects.toThrow('fpm_ca_toolbar_element_id_23: menu entry "Capacity" is greyed out: SAP does not offer it on this screen now, so it was not pressed.');
+      expect(await rejected(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Capacity" }))).toThrow('fpm_ca_toolbar_element_id_23: menu entry "Capacity" is greyed out: SAP does not offer it on this screen now, so it was not pressed.');
       expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
     });
 
@@ -223,7 +224,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
         await page.evaluate(() =>
           document.getElementById("WD05")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
         );
-        await expect(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consistency" })).rejects.toThrow(
+        expect(await rejected(act({ do: "press", id: "fpm_ca_toolbar_element_id_23", button: "Consistency" }))).toThrow(
           'The menu of fpm_ca_toolbar_element_id_23 was opened, but then: Web Dynpro is still working after 2 s, so "Consistency" was not pressed. Look again in a moment, then press it again.',
         );
         expect((await events()).map((e) => e.dom)).toEqual(["WD05"]);
@@ -239,7 +240,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
         await page.evaluate(() =>
           document.getElementById("WD1E")?.addEventListener("click", () => setInterval(() => ((document.getElementById("ur-loading") as HTMLElement).style.display = "block"), 10)),
         );
-        await expect(act({ do: "combo", id: "ddlb_priority", key: "High" })).rejects.toThrow(
+        expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "High" }))).toThrow(
           'The list of dropdown ddlb_priority was opened, but then: Web Dynpro is still working after 2 s, so "High" was not chosen. Look again in a moment, then choose it again.',
         );
         expect((await events()).map((e) => e.dom)).toEqual(["WD1E"]);
@@ -284,7 +285,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await act({ do: "select", id: "dynamic_table", row: 2 })).toBe("select dynamic_table row 2; idle");
       expect(await act({ do: "tree", id: "dynamic_table", row: 1, how: "select" })).toBe("select dynamic_table row 1: already selected");
       expect((await events()).map((e) => e.row)).toEqual(["2", "1", "3"]);
-      await expect(act({ do: "tree", id: "dynamic_table", row: 7 })).rejects.toThrow("dynamic_table: the table has 3 rows (0 to 2).");
+      expect(await rejected(act({ do: "tree", id: "dynamic_table", row: 7 }))).toThrow("dynamic_table: the table has 3 rows (0 to 2).");
     });
 
     test("scroll: to a row, next, last, first; select scrolls to a row not on show itself", async () => {
@@ -299,7 +300,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       await act({ do: "scroll", id: "stops", to: "last" });
       expect(await act({ do: "select", id: "stops", row: 2 })).toBe("select stops row 2; idle");
       expect((await events()).at(-1)?.row).toBe("3");
-      await expect(act({ do: "select", id: "stops", row: 30 })).rejects.toThrow("stops: the table has 30 rows (0 to 29).");
+      expect(await rejected(act({ do: "select", id: "stops", row: 30 }))).toThrow("stops: the table has 30 rows (0 to 29).");
     });
 
     test("a click that fails after select scrolled the table says the table moved, not that nothing was sent", async () => {
@@ -364,7 +365,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
     });
 
     test("a control behind the popup is refused; one of the popup is pressed by its place", async () => {
-      await expect(act({ do: "set", id: "inp_ref", value: "A" })).rejects.toThrow('inp_ref: it is behind the popup "Save Changes": close the popup first (or use a control in it).');
+      expect(await rejected(act({ do: "set", id: "inp_ref", value: "A" }))).toThrow('inp_ref: it is behind the popup "Save Changes": close the popup first (or use a control in it).');
       expect(await act({ do: "press", id: "popup1/btn[2]" })).toBe('press "Cancel"; idle');
       expect((await events()).map((e) => e.dom)).toEqual(["WD13"]);
       // The judge's resolved id for a place id is the place id itself.
@@ -380,7 +381,7 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
         b.setAttribute("lsdata", '{"0":"Yes","2":"ACCEPT"}');
         b.textContent = "Yes";
       });
-      await expect(act({ do: "press", id: "popup1/btn[2]" })).rejects.toThrow('popup1/btn[2]: the screen changed under it (it was button "Cancel" when judged and is button "Yes" now), so nothing was done. Look again.');
+      expect(await rejected(act({ do: "press", id: "popup1/btn[2]" }))).toThrow('popup1/btn[2]: the screen changed under it (it was button "Cancel" when judged and is button "Yes" now), so nothing was done. Look again.');
       expect(await events()).toEqual([]);
       // Judged again, it is what it is now.
       expect((await assess({ do: "press", id: "popup1/btn[2]" })).risk).toBe("commit");
