@@ -22,7 +22,7 @@ import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { queryView, searchView } from "./core/query.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
-import { Registry } from "./core/registry.js";
+import { hiddenLines, Registry } from "./core/registry.js";
 import { names } from "./core/ids.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
@@ -564,12 +564,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     },
     () =>
       answer(async () => {
-        const { sessions, hidden, errors, hint } = await registry.discover();
+        const found = await registry.discover();
+        const { sessions, errors, hint } = found;
         const lines = sessions.map((s, i) => sessionLine(s, i, s.id === registry.active));
         if (!sessions.length) lines.push(systems ? `No SAP session found. ${await systemsHint()}` : hint ? `No SAP session found. ${hint}` : "No SAP session found.");
         // A tab on SAP's logon page in a window nobody sees: where the user logs on.
         else if (logon && sessions.some(onLogonPage)) lines.push(logon);
-        if (hidden) lines.push(`${hidden} session(s) of systems outside SAP_ALLOW_SYSTEMS are hidden.`);
+        lines.push(...hiddenLines(found));
         for (const e of errors) lines.push(`(${e})`);
         return withData(text(lines.join("\n")), data(() => sessionsData(sessions, registry.active)));
       }),

@@ -41,7 +41,7 @@ import { VALUE_TEXT, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, safeTexts, viewCloser } from "../core/safe-text.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
+import { actWord, asksLogoff, commitWord, discardsInput, endsLogon, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -566,8 +566,9 @@ const endsSession = (f: ControlFacts, risk: Risk, ctx: RuleContext) => {
   if (to && logsOffTo(to)) return true;
   if (!f.dialog || !(isButton(f) || isPressable(f))) return false;
   if (risk !== "commit" && !agrees(f, ctx) && !YES_TEXT.test(f.text.trim()) && !STRONG_TYPE.test(f.buttonType ?? "")) return false;
-  if (endsLogon(f.dialog.title)) return true;
-  return f.dialog.buttons ? sentences(bodyWithoutButtons(f.dialog)).some((x) => endsLogon(x)) : sentences(bodyOf(f.dialog)).some((x) => ended(x) && endsLogon(x));
+  // The question in any words SAP asks it ("Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, every surface's rule.
+  if (asksLogoff(f.dialog.title)) return true;
+  return f.dialog.buttons ? sentences(bodyWithoutButtons(f.dialog)).some((x) => asksLogoff(x)) : sentences(bodyOf(f.dialog)).some((x) => ended(x) && asksLogoff(x));
 };
 
 /** A press of one control; ending the logon is refused on its own rule (core/guard.ts, SAP_ALLOW_LOGOFF). */

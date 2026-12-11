@@ -88,7 +88,7 @@
     "SAP_ALLOW_SYSTEMS": {
       "type": "string",
       "title": "Allowed systems (SAP_ALLOW_SYSTEMS)",
-      "description": "Only these systems, optionally with client, comma separated, for example ABA/800, S4H. Empty: every system.",
+      "description": "Only these systems, optionally with client, comma separated, for example ABA/800, S4H; a cloud launchpad without a system: origin:https://host. Empty: every system.",
       "default": "",
       "required": false
     },

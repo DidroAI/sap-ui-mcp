@@ -10,7 +10,8 @@
 import type { Frame, Page, Request } from "playwright-core";
 import { chromeAttached, chromeDoctor, chromeTabs, extensionMode, targetOf, type ChromeTab, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
 import { isWebguiUrl, tabWhere, WEBGUI_PATH } from "../browser/classify.js";
-import { screenshotTab, within } from "../browser/tab.js";
+import { within } from "../browser/tab.js";
+import { screenshotTab } from "../browser/window.js";
 import { compact } from "../core/compact.js";
 import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
 import { assessAction } from "./assess.js";
@@ -49,6 +50,16 @@ async function isWebGui(frame: Frame): Promise<boolean> {
 export async function webguiTransactionInFrame(frame: Frame): Promise<string | undefined> {
   const f = await facts(frame);
   return (f?.webgui && f.transaction) || undefined;
+}
+
+/** The system and client a Web GUI frame names (its system information, else SAP's cookie); undefined when it names none. */
+export async function webguiSystemInFrame(frame: Frame): Promise<{ system: string; client?: string } | undefined> {
+  const f = await facts(frame);
+  if (!f?.webgui || f.logon) return undefined;
+  const cookie = f.system ? {} : await cookieIdentity(frame.page(), frame.url()).catch(() => ({}) as { system?: string; client?: string });
+  const system = f.system || cookie.system;
+  const client = f.client || cookie.client;
+  return system ? { system, ...(client ? { client } : {}) } : undefined;
 }
 
 /** The screen of a Web GUI frame as text, compact or full; null if the frame is not Web GUI. */

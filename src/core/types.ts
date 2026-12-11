@@ -33,6 +33,11 @@ export interface SessionInfo {
   where: string;
   /** For browser tabs: the URL without query string or fragment. */
   url?: string;
+  /**
+   * Fiori: the systems the Web GUI and Web Dynpro apps inside the launchpad name, when the launchpad itself names none
+   * (a cloud launchpad allowed by its origin): SAP_ALLOW_SYSTEMS checks each against its system entries.
+   */
+  inner?: { system: string; client?: string }[];
 }
 
 /**

@@ -111,8 +111,9 @@ Returns: one line per session.
   a browser tab, and the session id.
 
 It also says when no session was found, how many sessions of systems
-outside `SAP_ALLOW_SYSTEMS` are hidden, and the reason a surface could not
-be searched (for example, SAP GUI scripting is off).
+outside `SAP_ALLOW_SYSTEMS` are hidden (for a launchpad that names no
+system, the `origin:` entry that would allow it), and the reason a surface
+could not be searched (for example, SAP GUI scripting is off).
 
 Several sessions can work at once: give each task its own session and
 pass its id as `session` on every call. `sap_act` with `newSession` opens

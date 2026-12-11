@@ -19,7 +19,7 @@
  * and a proposed test. No model is called here.
  */
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { asJudged, commandFieldRefusal, decide, type Policy, sessionRefusal, stayRefusal, systemAllowed } from "../core/guard.js";
+import { asJudged, commandFieldRefusal, decide, type Policy, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
 import { compact } from "../core/compact.js";
@@ -136,7 +136,8 @@ async function guarded(driver: Driver, policy: Policy, action: NormalizedAction,
   const field = commandFieldRefusal(action);
   if (field) throw refuse(field);
   const info = await driver.refresh();
-  if (!systemAllowed(policy, info)) throw refuse(`system ${info.system ?? "(unknown)"} is outside SAP_ALLOW_SYSTEMS`);
+  const outside = systemRefusal(policy, info);
+  if (outside) throw refuse(outside.replace(/\.$/, ""));
   const here = stayRefusal(policy, info, action);
   if (here) throw refuse(here);
   // `rated`: a repair's own, stricter rating of the action (a confirmation that completes a write is that write).

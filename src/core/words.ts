@@ -1147,6 +1147,18 @@ export function endsLogon(...texts: (string | undefined)[]): boolean {
   });
 }
 
+/** Questions that end the logon which LOG_OFF may not name ("Voulez-vous vous déconnecter ?", "exit the system"). */
+const LOGOFF_QUESTION_RE = /(?<![\p{L}\p{N}])(?:déconnecter|déconnexion|fin de session|exit the system|leave the system|end the session|end your session|system verlassen|sitzung beenden|salir del sistema|finalizar (?:la )?sesión)(?![\p{L}\p{N}])/iu;
+
+/**
+ * Does a popup's question (its title or its text) ask whether to log off? endsLogon's words, and the questions SAP
+ * asks in words of its own ("Voulez-vous vous déconnecter ?", "Do you want to exit the system?"). One rule for every
+ * surface: an answer that agrees ends the logon, and the guard refuses it on its own rule (SAP_ALLOW_LOGOFF).
+ */
+export function asksLogoff(...texts: (string | undefined)[]): boolean {
+  return endsLogon(...texts) || texts.some((t) => LOGOFF_QUESTION_RE.test(clean(t)));
+}
+
 /**
  * The name of SAP's "Goto" menu. By SAP's menu standard it holds the
  * functions that move to other screens of the same object (Organizational

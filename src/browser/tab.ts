@@ -1,7 +1,7 @@
 /**
  * Small things every surface does with a browser tab: wait for an answer no
- * longer than a set time, keep the tab focused while the server drives it,
- * and take its picture.
+ * longer than a set time, and keep the tab focused while the server drives it.
+ * Its picture, and its window when minimised: browser/window.ts.
  */
 import type { Page } from "playwright-core";
 
@@ -61,13 +61,3 @@ export function keepFocused(page: Page): Promise<boolean> {
   return asked;
 }
 
-/** A PNG of the tab. Chrome does not paint a tab in the background: then it is brought to the front and taken once more. */
-export async function screenshotTab(page: Page): Promise<Buffer> {
-  const shot = () => page.screenshot({ type: "png", timeout: 8000 });
-  try {
-    return await shot();
-  } catch {
-    await page.bringToFront();
-    return shot();
-  }
-}

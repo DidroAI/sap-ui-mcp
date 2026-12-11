@@ -35,7 +35,7 @@
         },
         {
           "name": "SAP_ALLOW_SYSTEMS",
-          "description": "The only systems the server may touch, e.g. QAS or QAS/100, comma-separated. Empty: every system.",
+          "description": "The only systems the server may touch, e.g. QAS or QAS/100, comma-separated; a cloud launchpad without a system: origin:https://host. Empty: every system.",
           "format": "string",
           "isRequired": false
         },
@@ -98,7 +98,7 @@
         },
         {
           "name": "SAP_ALLOW_SYSTEMS",
-          "description": "The only systems the server may touch, e.g. QAS or QAS/100, comma-separated. Empty: every system.",
+          "description": "The only systems the server may touch, e.g. QAS or QAS/100, comma-separated; a cloud launchpad without a system: origin:https://host. Empty: every system.",
           "format": "string",
           "isRequired": false
         },

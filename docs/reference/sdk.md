@@ -29,7 +29,7 @@ that fits `surface` and `system`.
 | `write` | `"on"` or `"off"` | `SAP_WRITE`, else `"on"` | actions that may write: run (`on`) or throw `Refused` (`off`). Under `SAP_WRITE=off` in the process environment they are refused whatever `write` or `env` says |
 | `allowTcodes` | string[] | `SAP_ALLOW_TCODES` | the only transactions the script may open or work in; must be within `SAP_ALLOW_TCODES` when that is set |
 | `blockTcodes` | string[] | `SAP_BLOCK_TCODES` | transactions the script may not open or work in, added to `SAP_BLOCK_TCODES` |
-| `allowSystems` | string[] | `SAP_ALLOW_SYSTEMS` | the only systems (`"DEV"`, `"DEV/100"`) whose sessions are used; must be within `SAP_ALLOW_SYSTEMS` when that is set |
+| `allowSystems` | string[] | `SAP_ALLOW_SYSTEMS` | the only systems (`"DEV"`, `"DEV/100"`, or a launchpad that names none, `"origin:https://host"`) whose sessions are used; must be within `SAP_ALLOW_SYSTEMS` when that is set (an origin entry only if it names the same origin) |
 | `allowLogoff` | boolean | `SAP_ALLOW_LOGOFF`, else `false` | may the script end sessions or the logon (`/nex`, Log Off). Under `SAP_ALLOW_LOGOFF=off` in the process environment it stays off whatever `allowLogoff` or `env` says |
 | `timeout` | number | `5000` | default timeout of `expect` and `waitFor`, in ms |
 | `trace` | `{ dir, name, screenshots? }` | none | record the run as a trace (a `.saptest.json` named after `name`, in `dir`, with step timings and screens); `screenshots: true` adds a PNG per step. See [Trace viewer](../guides/trace-viewer.md) |

@@ -186,3 +186,46 @@ export const marked = (controls: FakeControl[]): string | undefined => {
   }
   return undefined;
 };
+
+/**
+ * A sap.ui.table.TreeTable whose rows are bound to a model with a name ("h>/nodes"): its rows answer
+ * getBindingContext("h") only, as UI5 does (getBindingContext() asks the default model; GitHub #137). `n` nodes,
+ * `shown` drawn from firstVisibleRow. The rows are controls of the page too (`rows()`), as UI5 registers them.
+ */
+export function namedModelTreeTable(id: string, n = 8, shown = 5) {
+  let first = 0;
+  const columns = ["Node", "Amount"].map((t) => ({ getVisible: () => true, getLabel: () => ({ getText: () => t }) }));
+  const cell = (cid: string, text: string) => ({ getDomRef: () => new FakeEl(cid), getText: () => text });
+  const ctx = (k: number) => ({ getPath: () => `/nodes/${k}`, getObject: () => ({ node: k }) });
+  const slots = Array.from({ length: shown }, (_, i) => i);
+  const rowOf = (i: number) =>
+    new FakeControl({
+      type: "sap.ui.table.Row",
+      id: `${id}-rows-row${i}`,
+      methods: {
+        getIndex: () => first + i,
+        getBindingContext: ((model?: string) => (model === "h" && first + i < n ? ctx(first + i) : undefined)) as never,
+        getCells: () => [cell(`${id}-c${i}a`, `Node ${first + i}`), cell(`${id}-c${i}b`, `${first + i + 1}.00 EUR`)],
+      },
+    });
+  const rows = slots.map(rowOf);
+  const table = new FakeControl({
+    type: "sap.ui.table.TreeTable",
+    id,
+    isA: ["sap.ui.table.Table", "sap.ui.table.TreeTable"],
+    methods: {
+      getColumns: () => columns,
+      getRows: () => rows,
+      getFirstVisibleRow: () => first,
+      setFirstVisibleRow: ((v: number) => {
+        first = Math.max(0, Math.min(v, n - shown));
+      }) as never,
+      getBindingInfo: ((k: string) => (k === "rows" ? { model: "h", path: "/nodes" } : undefined)) as never,
+      getBinding: ((k: string) => (k === "rows" ? { getLength: () => n } : undefined)) as never,
+      getSelectionMode: () => "MultiToggle",
+      isIndexSelected: () => false,
+    },
+  });
+  for (const r of rows) r.spec.parent = table;
+  return { table, rows, first: () => first };
+}
