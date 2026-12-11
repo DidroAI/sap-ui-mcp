@@ -11,6 +11,7 @@
  * no error in the status bar, the recorded screen, and the marked checks.
  * It stops at the first failure with exit code 1.
  */
+import { vkeyNumber as sapguiVkey } from "../../sapgui/keys.js";
 import type { Capture, Check, SapTest, Step } from "../format.js";
 import { doing, human, oneLine, refuseUnmapped } from "./words.js";
 
@@ -44,20 +45,11 @@ export function vbsString(text: string, known: ReadonlySet<string>): string {
 const NONE: ReadonlySet<string> = new Set();
 const find = (id: string, known: ReadonlySet<string> = NONE) => `session.findById(${vbsString(id, known)})`;
 
-/** A named key ("Enter", "Shift+F3", "Control+s") as an SAP virtual key number. */
-export function vkeyNumber(key: unknown): number | undefined {
-  if (typeof key === "number") return key;
-  const k = String(key);
-  if (k === "Enter") return 0;
-  if (k === "Escape") return 12;
-  if (k === "Back") return 3;
-  if (/^control\+s$/i.test(k)) return 11;
-  const m = /^(Control\+)?(Shift\+)?F(\d{1,2})$/.exec(k);
-  if (!m) return undefined;
-  const n = Number(m[3]);
-  if (n < 1 || n > 12) return undefined;
-  return n + (m[1] ? 24 : 0) + (m[2] ? 12 : 0);
-}
+/**
+ * A key as an SAP virtual key number: the number SAP GUI sends for it (sapgui/keys.ts, the key that was recorded),
+ * so every key a SAP GUI recording holds is sent again ("PageDown", "Control+f", "escape", "8").
+ */
+export const vkeyNumber = sapguiVkey;
 
 function fullId(s: Step): string | undefined {
   const id = s.target?.id ?? (typeof s.action?.id === "string" ? s.action.id : undefined);

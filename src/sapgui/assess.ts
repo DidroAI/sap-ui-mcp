@@ -28,6 +28,7 @@
  *
  * The tables are in core/words.ts, shared with the other surfaces.
  */
+import { buttonKey, closes, commit, ending, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actsIn, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
 import { actWord, alvTotals, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
@@ -62,13 +63,7 @@ const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
 const searchLabel = (s: string | undefined) => clean(s).replace(/\([^()]*\)\s*$/, "").trim().replace(/^start$/i, "");
 const shown = (c: Control) => [c.text, c.tip].map(clean).find(Boolean) ?? c.id;
 const short = (s: string) => (s.length > 90 ? `${s.slice(0, 87)}...` : s);
-const commit = (reason: string): Assessment => ({ risk: "commit", reason });
-/** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule (SAP_ALLOW_LOGOFF). */
-const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
 const INPUT_TYPES = new Set(["GuiTextField", "GuiCTextField", "GuiPasswordField", "GuiComboBox", "GuiCheckBox", "GuiRadioButton", "GuiTableControl"]);
-const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
-/** A function whose safe word was outweighed (core/safe-text.ts): a commit that says why. */
-const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
 
 /**
  * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
@@ -77,23 +72,6 @@ const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so 
  */
 function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): string | undefined {
   return commitBesides(question ? ["log off", "confirm"] : ["log off"], ...texts);
-}
-
-/**
- * An action that would write and end the logon at once ("Save and Log Off", Yes to "Save the changes before you log
- * off?"). The guard judges writing (SAP_WRITE) and logging off (SAP_ALLOW_LOGOFF) by their own rules and an assessment
- * carries one of them, so it is refused whatever they say: done as two steps, each is judged by its own rule.
- */
-function ending(reason: string, writes: string | undefined): Assessment {
-  if (writes)
-    throw new ActionError(`Nothing was done: ${reason} would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Save on its own first (if writes are allowed), then log off; on a popup, Cancel leaves it.`);
-  return closes(reason);
-}
-
-/** The function key a toolbar button is bound to, from its id: `wnd[0]/tbar[1]/btn[8]` -> 8. */
-function buttonKey(id: string): number | undefined {
-  const m = /^wnd\[\d+\]\/tbar\[\d+\]\/btn\[(\d+)\]$/.exec(id);
-  return m ? Number(m[1]) : undefined;
 }
 
 /**
@@ -243,13 +221,6 @@ function button(screen: Screen, windowId: string, n: number): Control | undefine
   const ids = [`${windowId}/tbar[0]/btn[${n}]`, `${windowId}/tbar[1]/btn[${n}]`];
   return w?.controls.find((c) => c.type === "GuiButton" && ids.includes(c.id));
 }
-
-/** A control's SAP name: the id's last part without its type prefix and cell index (`.../btnBT_PEIN` -> BT_PEIN). */
-const sapName = (id: string) =>
-  id
-    .slice(id.lastIndexOf("/") + 1)
-    .replace(/^[a-z]+/, "")
-    .replace(/\[[\d,]+\]$/, "");
 
 /** A new document that was never saved, as Web GUI's rule (webgui/assess.ts draftScreen, core/words.ts draftDocument). */
 function draftScreen(screen: Screen): boolean {

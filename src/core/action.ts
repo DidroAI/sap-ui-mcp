@@ -127,13 +127,14 @@ export function normalizeKey(raw: unknown): number | string | undefined {
   const base = parts.pop() ?? "";
   const mods = new Set<string>();
   for (const p of parts) {
-    const m = MODIFIERS[p];
+    // Own keys only: "constructor" and "__proto__" are on every object's prototype.
+    const m = Object.hasOwn(MODIFIERS, p) ? MODIFIERS[p] : undefined;
     if (!m) return undefined;
     mods.add(m);
   }
   // SAP's names for its standard function keys: the agent says what it means, the surfaces get the key.
-  if (!mods.size && SAP_FUNCTION_KEYS[base] !== undefined) return SAP_FUNCTION_KEYS[base];
-  let key = NAMED_KEYS[base];
+  if (!mods.size && Object.hasOwn(SAP_FUNCTION_KEYS, base)) return SAP_FUNCTION_KEYS[base];
+  let key = Object.hasOwn(NAMED_KEYS, base) ? NAMED_KEYS[base] : undefined;
   if (!key) {
     const f = /^f(\d{1,2})$/.exec(base);
     if (f && Number(f[1]) >= 1 && Number(f[1]) <= 24) key = `F${Number(f[1])}`;

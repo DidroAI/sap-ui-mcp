@@ -4,6 +4,13 @@
  * reader share it without importing each other.
  */
 import { ActionError, type Action } from "../core/types.js";
+import { vkeyName } from "../core/vkeys.js";
+
+/**
+ * The keys beyond Enter and the function keys that Web GUI sends (core/vkeys.ts NAMED_VKEYS): Ctrl+E, Ctrl+F and
+ * the page keys. Not Ctrl+G and Ctrl+P, which SAP GUI sends: the browser keeps them (find next, print the page).
+ */
+const WEBGUI_NAMED = new Set([70, 71, 80, 81, 82, 83]);
 
 /** SAP virtual keys (sendVKey) as keyboard keys in Web GUI. */
 export function vkey(k: unknown): string {
@@ -13,20 +20,11 @@ export function vkey(k: unknown): string {
   if (typeof k === "string" && /^f12$/i.test(k)) return "Escape";
   if (typeof k === "string" && !/^\d+$/.test(k)) return k;
   const n = Number(k);
-  const f = (i: number) => `F${i}`;
-  if (n === 0) return "Enter";
   if (n === 11) return "Control+s";
   if (n === 12) return "Escape";
-  if (n >= 1 && n <= 10) return f(n);
-  if (n >= 13 && n <= 24) return `Shift+${f(n - 12)}`;
-  if (n >= 25 && n <= 36) return `Control+${f(n - 24)}`;
-  if (n >= 37 && n <= 48) return `Control+Shift+${f(n - 36)}`;
-  if (n === 70) return "Control+e";
-  if (n === 71) return "Control+f";
-  if (n === 80) return "Control+PageUp";
-  if (n === 81) return "PageUp";
-  if (n === 82) return "PageDown";
-  if (n === 83) return "Control+PageDown";
+  // SAP's name, as Playwright spells it: "Ctrl+Shift+F4" -> "Control+Shift+F4", "Ctrl+E" -> "Control+e".
+  const name = n <= 48 || WEBGUI_NAMED.has(n) ? vkeyName(n) : undefined;
+  if (name !== undefined) return name.replace(/^Ctrl\+/, "Control+").replace(/\+([A-Z])$/, (_m: string, c: string) => `+${c.toLowerCase()}`);
   throw new ActionError(`unknown virtual key ${k}`);
 }
 

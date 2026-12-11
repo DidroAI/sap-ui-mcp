@@ -1,0 +1,54 @@
+/**
+ * Small pieces every surface's assess function builds its verdicts from (src/sapgui/assess.ts, src/webgui/assess.ts,
+ * src/sapgui-diag/index.ts, src/fiori/risk.ts, src/webdynpro/risk.ts): one copy, so a fix reaches every surface.
+ * The rules themselves stay with the surfaces; where they read the same words differently, the difference is a
+ * parameter here, with why.
+ */
+import { ActionError, type Assessment } from "./types.js";
+
+export const commit = (reason: string): Assessment => ({ risk: "commit", reason });
+/** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule (SAP_ALLOW_LOGOFF). */
+export const closes = (reason: string): Assessment => ({ risk: "commit", reason, closes: true });
+export const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
+/** A function whose safe word was outweighed (core/safe-text.ts): a commit that says why. */
+export const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
+
+/**
+ * An action that would write and end the logon at once ("Save and Log Off", Yes to "Save the changes before you log
+ * off?"). The guard judges writing (SAP_WRITE) and logging off (SAP_ALLOW_LOGOFF) by their own rules and an assessment
+ * carries one of them, so it is refused whatever they say: done as two steps, each is judged by its own rule.
+ */
+export function ending(reason: string, writes: string | undefined): Assessment {
+  if (writes)
+    throw new ActionError(`Nothing was done: ${reason} would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Save on its own first (if writes are allowed), then log off; on a popup, Cancel leaves it.`);
+  return closes(reason);
+}
+
+/** The function key a toolbar button is bound to, from its id: `wnd[0]/tbar[1]/btn[8]` -> 8. */
+export function buttonKey(id: string): number | undefined {
+  const m = /^wnd\[\d+\]\/tbar\[\d+\]\/btn\[(\d+)\]$/.exec(id);
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
+ * A control's SAP name: the id's last part without its type prefix and cell index (`.../btnBT_PEIN` -> BT_PEIN).
+ * Not core/diff.ts's sapName, which reads only a field's name and gives none for anything else.
+ */
+export const sapName = (id: string) =>
+  id
+    .slice(id.lastIndexOf("/") + 1)
+    .replace(/^[a-z]+/, "")
+    .replace(/\[[\d,]+\]$/, "");
+
+/** A text that is a value, not a word: a document number, a key ("4711000050", "4500001234/10"); not "+1", which may vote or add. */
+export const VALUE_TEXT = /^\p{N}[\p{N}\p{P}\s]*$/u;
+
+/** "Yes" in the languages of the word table (core/words.ts SAFE_LANGUAGES). */
+export const YES_WORDS: readonly string[] = ["yes", "ja", "oui", "sí", "si"];
+/**
+ * A button that says Yes, and nothing else. `more`: words of other languages a surface also takes for Yes. Fiori
+ * adds Portuguese and Italian ("sim", "sì"): its dialogs come in any launchpad language and a Yes there is judged by
+ * what the dialog says, which fails closed. Web Dynpro keeps to the word table's: a lone Yes there may only
+ * acknowledge a popup that informs (navigate), so it takes no word the safe words do not know.
+ */
+export const yesText = (more: readonly string[] = []) => new RegExp(`^(${[...YES_WORDS, ...more].join("|")})$`, "i");

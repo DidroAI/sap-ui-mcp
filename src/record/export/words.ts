@@ -1,4 +1,5 @@
 /** A recorded step in a tester's words, shared by the exports people read (Cloud ALM, Gherkin) and the comments of the others. */
+import { functionKeyName } from "../../core/vkeys.js";
 import type { Check, SapTest, Step } from "../format.js";
 
 /** SAP's virtual keys as a tester knows them. */
@@ -6,11 +7,7 @@ export function keyName(k: unknown): string {
   if (typeof k !== "number") return String(k);
   const named: Record<number, string> = { 0: "Enter", 2: "F2 (Choose)", 3: "F3 (Back)", 4: "F4 (value help)", 8: "F8 (Execute)", 11: "Ctrl+S (Save)", 12: "F12 (Cancel)", 15: "Shift+F3 (Exit)" };
   if (named[k]) return named[k];
-  if (k >= 1 && k <= 12) return `F${k}`;
-  if (k >= 13 && k <= 24) return `Shift+F${k - 12}`;
-  if (k >= 25 && k <= 36) return `Ctrl+F${k - 24}`;
-  if (k >= 37 && k <= 48) return `Ctrl+Shift+F${k - 36}`;
-  return `key ${k}`;
+  return functionKeyName(k) ?? `key ${k}`;
 }
 
 const lastSegment = (id: string) => id.slice(id.lastIndexOf("/") + 1);

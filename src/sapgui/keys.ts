@@ -5,19 +5,19 @@
  * An agent may name the key instead ("Enter", "Shift+F3", "Control+s"):
  * this gives the number, the same one for the guard and for the action.
  */
+import { functionKeyNumber, NAMED_VKEYS } from "../core/vkeys.js";
+
+/**
+ * The keys beyond Enter and the function keys that SAP GUI takes by name (core/vkeys.ts NAMED_VKEYS): Ctrl+E,
+ * Ctrl+F, the page keys, Ctrl+G and Ctrl+P. Not Ctrl+C, Ctrl+V and the others: the agent has no use for them.
+ */
+const SAPGUI_NAMED = [70, 71, 80, 81, 82, 83, 84, 86];
 const NAMED: Record<string, number> = {
   enter: 0,
   escape: 12,
   back: 3,
   "control+s": 11,
-  "control+e": 70,
-  "control+f": 71,
-  "control+g": 84,
-  "control+p": 86,
-  "control+pageup": 80,
-  pageup: 81,
-  pagedown: 82,
-  "control+pagedown": 83,
+  ...Object.fromEntries(SAPGUI_NAMED.map((n) => [NAMED_VKEYS[n]!.toLowerCase().replace(/^ctrl\+/, "control+"), n])),
 };
 
 /**
@@ -26,7 +26,7 @@ const NAMED: Record<string, number> = {
  * Ctrl+F, the page keys, Ctrl+G and Ctrl+P. Scripting sends any key.
  * Keep it in step with Send-VKey.
  */
-export const TYPED_VKEYS: ReadonlySet<number> = new Set([...Array.from({ length: 49 }, (_, i) => i), 70, 71, 80, 81, 82, 83, 84, 86]);
+export const TYPED_VKEYS: ReadonlySet<number> = new Set([...Array.from({ length: 49 }, (_, i) => i), ...SAPGUI_NAMED]);
 
 /** The virtual key number of a key given as a number or a name; undefined when SAP GUI has no such key. */
 export function vkeyNumber(key: unknown): number | undefined {
@@ -34,13 +34,9 @@ export function vkeyNumber(key: unknown): number | undefined {
   if (typeof key !== "string") return undefined;
   const s = key.replace(/\s+/g, "").toLowerCase().replace(/^ctrl\+/, "control+");
   if (/^\d{1,2}$/.test(s)) return Number(s);
-  const named = NAMED[s];
+  const named = Object.hasOwn(NAMED, s) ? NAMED[s] : undefined;
   if (named !== undefined) return named;
-  const f = /^(control\+)?(shift\+)?f(\d{1,2})$/.exec(s);
-  if (!f) return undefined;
-  const n = Number(f[3]);
-  if (n < 1 || n > 12) return undefined;
-  return n + (f[1] ? 24 : 0) + (f[2] ? 12 : 0);
+  return functionKeyNumber(s);
 }
 
 /**
