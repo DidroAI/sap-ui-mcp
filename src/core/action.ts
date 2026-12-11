@@ -222,7 +222,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
       if (out.id === sent) delete out.id;
     }
   }
-  const doing: Verb = verb === "select" && typeof out.id === "string" && /(^|\/)cmb[A-Z0-9_]/.test(out.id) && (typeof out.value === "string" || typeof out.value === "number") ? "combo" : verb;
+  const doing: Verb = verb === "select" && typeof out.id === "string" && /(^|\/)cmb[A-Z0-9_]/.test(out.id) && (typeof out.value === "string" || typeof out.value === "number") ? "combo" : (verb as Verb);
   if (NEEDS_ID.has(verb as Verb) && (typeof out.id !== "string" || !out.id.trim()))
     throw new ActionError(`${verb} needs "id": the id of a control from sap_look, e.g. {"do":"${verb}","id":"btn[8]"}.`);
   if (out.row !== undefined && out.row !== null && !(typeof out.row === "number" && Number.isInteger(out.row) && out.row >= 0))
