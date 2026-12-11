@@ -154,6 +154,38 @@ describe("sapgui view: what Web GUI's view says too (view-diff 2026-12-06)", () 
     expect(s.windows[0]?.controls.find((x) => x.id.endsWith("SO_U01-LOW"))?.label).toBe("to");
   });
 
+  test("a LeftLabel owned by a field in another subscreen does not name a field of this one (fidelity audit 2026-12-11)", () => {
+    // Synthetic, shaped like MIGO's first line: the order's plant sits in a subscreen; SAP GUI gives its label
+    // "Plant" to the movement type, its text and the special stock in the subscreen's parent, none with a tooltip.
+    const top = "wnd[0]/usr/subFIRST:ZPROG:0010";
+    const sub = `${top}/subREF:ZPROG:2000`;
+    const c = (id: string, type: string, extra: Partial<Control> = {}): Control => ({ id, type, name: id.replace(/^.*\/[a-z]+/, ""), text: "", tip: "", changeable: true, ...extra });
+    const s = {
+      transaction: "ZT02",
+      program: "ZPROG",
+      screen: "0001",
+      windows: [
+        {
+          id: "wnd[0]",
+          title: "Synthetic",
+          controls: [
+            c(`${sub}/lblZREF-WERKS`, "GuiLabel", { text: "Plant", changeable: false }),
+            c(`${sub}/ctxtZREF-WERKS`, "GuiCTextField", { label: "Plant" }),
+            c(`${top}/txtZDEF-BWTXT`, "GuiTextField", { label: "Plant", text: "GR goods receipt", changeable: false }),
+            c(`${top}/ctxtZDEF-BWART`, "GuiCTextField", { label: "Plant", text: "101" }),
+            // A field of the plant's own subscreen keeps it (the description right of the plant).
+            c(`${sub}/txtZREF-NAME1`, "GuiTextField", { label: "Plant", text: "Hamburg", changeable: false }),
+          ],
+        },
+      ],
+    } as unknown as Screen;
+    const lines = fullView(s).split("\n");
+    expect(lines).toContain(`${sub}/ctxtZREF-WERKS  field  Plant = ""  (edit)  (f4)`);
+    expect(lines).toContain(`${top}/ctxtZDEF-BWART  field   = "101"  (edit)  (f4)`);
+    expect(lines).toContain(`${top}/txtZDEF-BWTXT  field   = "GR goods receipt"  (read-only)`);
+    expect(lines).toContain(`${sub}/txtZREF-NAME1  field  Plant = "Hamburg"  (read-only)`);
+  });
+
   test("a control toolbar's greyed-out button says so", () => {
     const bar = { id: "wnd[0]/usr/cntlBAR/shellcont/shell", type: "GuiShell", name: "shell", sub: "Toolbar", buttons: [{ id: "SHOW", text: "Show", tip: "" }, { id: "COMPARE", text: "Compare", tip: "", disabled: true }] };
     expect(controlLines(bar)).toEqual(["wnd[0]/usr/cntlBAR/shellcont/shell  toolbar  Show {SHOW}, Compare {COMPARE} (greyed out)"]);

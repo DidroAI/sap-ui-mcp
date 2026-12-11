@@ -455,6 +455,11 @@ function ownLabels(controls: Control[]): Control[] {
     if (of && !of.some((x) => x.of === own) && of.some((x) => x.to || own)) return { ...c, label: "" };
     const k = KIND.exec(last(c.id));
     const home = parentOf(c.id);
+    // The label of a field in another subscreen, with no label of that text in the field's own: it goes, tooltip or not
+    // (MIGO: "Plant" of the order's plant, in a subscreen, came on the movement type and special stock left of it).
+    const owners = k && labels.get(`${home}/${k[2]}`) !== label ? [...labels].filter(([, t]) => t === label).map(([f]) => f) : [];
+    if (owners.some((f) => fields.has(f)) && owners.every((f) => parentOf(f) !== home) && !(c.changeable !== true && alike(esc(c.tip), label)))
+      return { ...c, label: "" };
     if (!esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
     if (c.changeable !== true && alike(esc(c.tip), label)) return c;
     for (const [field, text] of labels) if (text === label && fields.has(field) && field !== `${home}/${k[2]}` && parentOf(field) === home) return { ...c, label: "" };
