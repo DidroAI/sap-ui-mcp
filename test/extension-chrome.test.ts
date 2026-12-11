@@ -113,6 +113,8 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
   let pw: Browser;
   /** Everything the relay received from the extension, and everything it sent to Playwright, as text. */
   const wire: string[] = [];
+  /** The first Fake ECC tab the server logged on in. */
+  let eccTarget = "";
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "sap-ext-chrome-"));
@@ -264,6 +266,7 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     const r = await relay.logon("fake ecc");
     expect(r).toMatchObject({ system: "Fake ECC", state: "logged_on", user: "JDOE", client: "800" });
     expect(typeof r.targetId).toBe("string");
+    eccTarget = r.targetId!;
     expect(posts.at(-1)).toMatchObject({ "sap-user": "JDOE", "sap-password": PASSWORD, "sap-client": "800", "sap-language": "EN" });
     // The tab comes back to the server once the logon page is gone.
     const page = await waitForPage(pw, `${WEBGUI}/app`);
@@ -285,32 +288,22 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
   }, 90_000);
 
   test("a shared page that sends a password field (a logon form resent): the body stays in the browser", async () => {
-    const page = await waitForPage(pw, `${WEBGUI}/app`);
-    const sent = page.waitForRequest((r) => r.url().endsWith("/echo"));
+    const page = await pageOf(eccTarget, `${WEBGUI}/app`);
     // The agent's own page script fills the field here: what matters is what comes back over the relay.
-    await page.evaluate((secret) => {
-      (document.getElementById("again-pw") as HTMLInputElement).value = secret;
-      (document.getElementById("again") as HTMLFormElement).submit();
-    }, "Second-secret 2!");
-    const request = await sent;
+    const [request] = await Promise.all([page.waitForRequest((r) => r.url().endsWith("/echo")), resend(page, "Second-secret 2!")]);
     expect(request.postData()).toBeNull();
     expect(wire.filter((w) => w.includes("Network.requestWillBeSent") && w.includes("/echo")).length).toBeGreaterThan(0);
     // The page script above went to the extension, not back from it: the event carries no body.
     expect(wire.filter((w) => w.includes("requestWillBeSent")).join("\n")).not.toContain("Second-secret");
-    await page.goBack().catch(() => {});
+    await backToApp(page);
   }, 60_000);
 
   test("a client that asks Chrome to leave bodies out still cannot fetch a password form's body", async () => {
-    const page = await waitForPage(pw, `${WEBGUI}/app`);
+    const page = await pageOf(eccTarget, `${WEBGUI}/app`);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Network.enable", { maxPostDataSize: 0 });
     const mark = wire.length - 1;
-    const sent = page.waitForRequest((r) => r.url().endsWith("/echo"));
-    await page.evaluate((secret) => {
-      (document.getElementById("again-pw") as HTMLInputElement).value = secret;
-      (document.getElementById("again") as HTMLFormElement).submit();
-    }, "Third-secret 3!");
-    await sent;
+    await Promise.all([page.waitForRequest((r) => r.url().endsWith("/echo")), resend(page, "Third-secret 3!")]);
     // The event as the relay got it: no body, and the body cannot be fetched by its id.
     const ev = wire.map((w) => JSON.parse(w) as { method?: string; params?: { requestId?: string; request?: { url?: string; postData?: string } } }).find((m) => m.method === "Network.requestWillBeSent" && m.params?.request?.url?.endsWith("/echo") && wire.indexOf(JSON.stringify(m)) > mark);
     expect(ev?.params?.request?.postData).toBeUndefined();
@@ -320,8 +313,8 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     );
     expect(postErr).toMatch(/password/);
     expect(wire.join("\n")).not.toContain("Third-secret");
-    await cdp.detach().catch(() => {});
-    await page.goBack().catch(() => {});
+    await cdp.detach();
+    await backToApp(page);
   }, 60_000);
 
   test("SAP asks about the user's other logons: the agent asks the user; only then are they kept, never ended", async () => {
@@ -409,32 +402,80 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     await page.close();
   });
 
-  /** A shared tab of the site goes to `path`: the tabs the extension opened since, and the server's pages still there. */
-  async function sharedTabTo(site: string, path: string): Promise<{ fresh: number; serverPages: string[] }> {
-    const page = await waitForPage(pw, `${site}${WEBGUI}/app`);
-    const before = await panel.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.id));
-    await page.goto(`${site}${path}`).catch(() => {});
-    // The old tab goes; the logon page opens again in a new tab, held back from the server. Under load the new
-    // tab may still be loading: its URL is then only in pendingUrl.
-    const end = Date.now() + 30_000;
-    let fresh: { id: number; url: string | undefined }[] = [];
-    while (Date.now() < end) {
-      const now = await panel.evaluate(async () =>
-        (await chrome.tabs.query({})).map((t) => {
-          const u = t as { url?: string; pendingUrl?: string };
-          return { id: t.id, url: u.url || u.pendingUrl };
-        }),
-      );
-      fresh = now.filter((t) => !before.includes(t.id) && t.url?.startsWith(site));
-      if (fresh.length) break;
+  /** The tabs the server holds, as the relay has them. */
+  function serverTabs(): { tabId: number; targetId: string; url: string }[] {
+    const tabs = (relay as unknown as { tabs: Map<number, { tab: { tabId: number; targetId: string; url: string }; attached: boolean }> }).tabs;
+    return [...tabs.values()].filter((s) => s.attached).map((s) => s.tab);
+  }
+
+  /** Chrome's tab ids, with each tab's URL (only in pendingUrl while a new tab still loads). */
+  function chromeTabs(): Promise<{ id: number; url: string | undefined }[]> {
+    return panel.evaluate(async () =>
+      (await chrome.tabs.query({})).map((t) => {
+        const u = t as { url?: string; pendingUrl?: string };
+        return { id: t.id, url: u.url || u.pendingUrl };
+      }),
+    );
+  }
+
+  /** The server's page at `path` and its target id, found again if the server's attachment was renewed. */
+  async function pageOf(targetId: string | null, path: string): Promise<Page> {
+    const end = Date.now() + 20_000;
+    for (;;) {
+      for (const p of pw.contexts().flatMap((c) => c.pages())) {
+        if (p.isClosed() || !p.url().includes(path)) continue;
+        const id = await targetIdOf(p);
+        if (id && (targetId === null || id === targetId)) return p;
+      }
+      if (Date.now() > end) throw new Error(`no server page ${targetId ?? ""} at ${path}: ${pw.contexts().flatMap((c) => c.pages()).map((x) => x.url())}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  /**
+   * The tabs at the site opened since `before`, and the server's tabs among them and `tab` (its pages at the logon
+   * path too), once a new tab is there and none of them has been the server's for `settle` ms (an attach is a
+   * round trip: one that comes late is seen), or after `ms`.
+   */
+  async function heldBack(site: string, before: number[], tab: { tabId: number; targetId: string }, ms = 30_000, settle = 2_000): Promise<{ fresh: number; serverPages: string[] }> {
+    const end = Date.now() + ms;
+    let calm = 0;
+    for (;;) {
+      const fresh = (await chromeTabs()).filter((t) => !before.includes(t.id) && t.url?.startsWith(site)).map((t) => t.id);
+      const serverPages = [
+        ...serverTabs()
+          .filter((t) => t.targetId === tab.targetId || t.tabId === tab.tabId || fresh.includes(t.tabId))
+          .map((t) => t.url),
+        ...pw
+          .contexts()
+          .flatMap((c) => c.pages())
+          .filter((p) => !p.isClosed() && p.url().startsWith(site) && new URL(p.url()).pathname === WEBGUI)
+          .map((p) => p.url()),
+      ];
+      // Held back, then the server's after all: that is the answer.
+      if (calm && serverPages.length) return { fresh: fresh.length, serverPages };
+      if (fresh.length && !serverPages.length) calm ||= Date.now();
+      if ((calm && Date.now() - calm >= settle) || Date.now() > end) return { fresh: fresh.length, serverPages };
       await new Promise((r) => setTimeout(r, 100));
     }
-    // The old tab is closed by the extension a moment after: waited for (a fixed 500 ms was too short under load).
-    while (!page.isClosed() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
-    await new Promise((r) => setTimeout(r, 500));
-    // The logon page itself (the site's app pages, /app and /echo, stay shared).
-    const serverPages = pw.contexts().flatMap((c) => c.pages()).filter((p) => !p.isClosed() && p.url().startsWith(site) && new URL(p.url()).pathname === WEBGUI).map((p) => p.url());
-    return { fresh: fresh.length, serverPages };
+  }
+
+  /** A shared tab of the site, followed by its target id. */
+  async function sharedTab(site: string): Promise<{ page: Page; tabId: number; targetId: string }> {
+    const page = await pageOf(null, `${site}${WEBGUI}/app`);
+    const targetId = (await targetIdOf(page))!;
+    const tab = serverTabs().find((t) => t.targetId === targetId);
+    if (!tab) throw new Error(`the server does not hold ${targetId}`);
+    return { page, tabId: tab.tabId, targetId };
+  }
+
+  /** A shared tab of the site goes to `path`: the tabs the extension opened since, and the server's tabs among them and the old one. */
+  async function sharedTabTo(site: string, path: string): Promise<{ fresh: number; serverPages: string[] }> {
+    const tab = await sharedTab(site);
+    const before = (await chromeTabs()).map((t) => t.id);
+    // The old tab goes (the goto may end with it); the logon page opens again in a new tab, held back from the server.
+    await tab.page.goto(`${site}${path}`).catch(() => {});
+    return heldBack(site, before, tab);
   }
 
   test("a shared tab that comes to SAP's logon page (a timeout): the user logs on in a new tab the server never had", async () => {
@@ -443,6 +484,21 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
 
   test("a logon form drawn well after the page loaded (SAP's UI5 logon, a busy tab) is held back the same way", async () => {
     expect(await sharedTabTo(origins[0]!, `${WEBGUI}?late=1`)).toEqual({ fresh: 1, serverPages: [] });
+  }, 90_000);
+
+  test("a tab the server takes again after its page loaded is watched as well: a logon form drawn late is held back", async () => {
+    const tab = await sharedTab(origins[0]!);
+    const before = (await chromeTabs()).map((t) => t.id);
+    // The form is drawn 2.5 s after the load event; before that the server's attachment ends and starts again.
+    await tab.page.goto(`${origins[0]}${WEBGUI}?late=1`, { waitUntil: "load" });
+    await panel.evaluate(() => chrome.storage.local.set({ paused: true }));
+    const end = Date.now() + 10_000;
+    while (serverTabs().some((t) => t.tabId === tab.tabId) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    expect(serverTabs().some((t) => t.tabId === tab.tabId)).toBe(false);
+    // Paused past the moment the load's own watch starts (0.8 s after load): it finds the tab gone and ends.
+    await new Promise((r) => setTimeout(r, 1000));
+    await panel.evaluate(() => chrome.storage.local.set({ paused: false }));
+    expect(await heldBack(origins[0]!, before, tab)).toEqual({ fresh: 1, serverPages: [] });
   }, 90_000);
 
   test("an unknown system: the extension names the registered ones", async () => {
@@ -470,6 +526,42 @@ async function waitForPages(b: Browser, match: (p: Page) => boolean, n: number, 
     if (pages.length >= n || Date.now() > end) return pages;
     await new Promise((r) => setTimeout(r, 50));
   }
+}
+
+const targetIds = new WeakMap<Page, string>();
+
+/** A page's CDP target id, asked through the relay; undefined while the page cannot answer. */
+async function targetIdOf(p: Page): Promise<string | undefined> {
+  const known = targetIds.get(p);
+  if (known) return known;
+  try {
+    const s = await p.context().newCDPSession(p);
+    const { targetInfo } = (await s.send("Target.getTargetInfo")) as { targetInfo: { targetId: string } };
+    await s.detach().catch(() => {});
+    targetIds.set(p, targetInfo.targetId);
+    return targetInfo.targetId;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The page's script fills the form's password and sends it. The form's navigation may end the evaluate's context first. */
+function resend(page: Page, secret: string): Promise<void> {
+  return page
+    .evaluate((s) => {
+      (document.getElementById("again-pw") as HTMLInputElement).value = s;
+      (document.getElementById("again") as HTMLFormElement).submit();
+    }, secret)
+    .catch((e: unknown) => {
+      if (!/Execution context was destroyed/.test(String(e))) throw e;
+    });
+}
+
+/** From the form's answer back to the app page, as the next test expects it (the extension has no history commands). */
+async function backToApp(page: Page): Promise<void> {
+  await page.waitForURL((u) => u.pathname.endsWith("/echo"));
+  await page.goto(new URL(`${WEBGUI}/app`, page.url()).href, { waitUntil: "load" });
+  expect(page.url()).toEndWith("/app");
 }
 
 async function waitForPage(b: Browser, path: string): Promise<Page> {

@@ -307,6 +307,22 @@ async function currentTargets() {
   return targetsInFlight;
 }
 
+// Between two documents Chromium reports a tab's URL as "" for a moment. An attached shared tab stays shared
+// meanwhile, as it was (its navigation's destination was checked when it started: leaves()), so the server's
+// session is not torn down and set up again; its commands wait for the URL (cdp). A URL still blank after
+// BLANK_HOLD_MS, or one that commits off the shared sites, ends the sharing as before.
+const BLANK_HOLD_MS = 1500;
+const blankSince = new Map(); // tabId -> when its URL went blank
+function holdBlank(tabId, s, now) {
+  const old = known.get(tabId);
+  if (!old || !attached.has(tabId) || privateTabs.has(tabId) || !isAllowedUrl(old.url, s)) return false;
+  if (!blankSince.has(tabId)) {
+    blankSince.set(tabId, now);
+    setTimeout(scheduleRecompute, BLANK_HOLD_MS + 50);
+  }
+  return now - blankSince.get(tabId) < BLANK_HOLD_MS;
+}
+
 // All page targets with a tab, plus the allowed subset as Tab objects.
 // chrome.debugger.getTargets() shows url and title of every tab without the
 // "tabs" permission (tab.url from chrome.tabs is hidden for non-granted sites).
@@ -316,11 +332,14 @@ async function computeAllowed() {
   noteTargets(targets);
   const all = new Map();
   const allowed = new Map();
+  const now = Date.now();
   for (const t of targets) {
     if (t.type !== "page" || typeof t.tabId !== "number" || all.has(t.tabId)) continue;
     all.set(t.tabId, t);
     if (isAllowedUrl(t.url, s) && !privateTabs.has(t.tabId)) allowed.set(t.tabId, { tabId: t.tabId, targetId: t.id, url: t.url, title: t.title });
+    else if (t.url === "" && holdBlank(t.tabId, s, now)) allowed.set(t.tabId, known.get(t.tabId));
   }
+  for (const tabId of [...blankSince.keys()]) if (all.get(tabId)?.url !== "") blankSince.delete(tabId);
   await Promise.all(
     [...allowed.values()].map(async (tab) => {
       try {
@@ -643,6 +662,48 @@ async function checkCdp(m, tabId) {
   }
 }
 
+// Checks a client's command for a tab and sends it to Chrome; { pending } is its answer.
+const cdpQueue = new Map(); // tabId -> the previous command's turn
+async function sendCdp(m, tabId) {
+  if (!allowedCache.has(tabId) || scope.paused) throw rpcError(`tab ${tabId} is not shared with sap-ui-automation`);
+  if (!attached.has(tabId)) throw rpcError(`tab ${tabId} is not attached`);
+  if (typeof m.method !== "string") throw rpcError("method missing");
+  await checkCdp(m, tabId);
+  // The tab may have left the shared sites without an event the
+  // extension saw (page JS, history): check its URL now.
+  const pageOf = (targets) => targets.find((x) => x.tabId === tabId && x.type === "page");
+  let t = pageOf(await currentTargets());
+  // Between two documents (URL blank): the command waits for the URL.
+  for (const end = Date.now() + BLANK_HOLD_MS; t && t.url === "" && Date.now() < end; ) {
+    await sleep(50);
+    invalidateTargets();
+    t = pageOf(await currentTargets());
+  }
+  if (!t || !isAllowedUrl(t.url)) {
+    if (attached.has(tabId)) leaveOrigin(tabId);
+    throw rpcError(`tab ${tabId} is not shared with sap-ui-automation (it left the shared sites)`);
+  }
+  if (!attached.has(tabId) || privateTabs.has(tabId) || scope.paused) throw rpcError(`tab ${tabId} is not attached`);
+  const target = sessionTarget(tabId, m.sessionId);
+  noteAgentTab(tabId);
+  const enablePage = m.method === "Page.enable";
+  const childEntry = enablePage && m.sessionId ? children.get(tabId)?.get(m.sessionId) : undefined;
+  const hadPage = enablePage ? (childEntry ? childEntry.clientPage : rootClientPage.has(tabId)) : false;
+  if (enablePage) {
+    if (childEntry) childEntry.clientPage = true;
+    else if (!m.sessionId) rootClientPage.add(tabId);
+  }
+  // Sent now; its answer is awaited after the next command of the tab went out.
+  const pending = chrome.debugger.sendCommand(target, m.method, m.params || {}).catch((e) => {
+    if (enablePage && !hadPage) {
+      if (childEntry) childEntry.clientPage = false;
+      else if (!m.sessionId) rootClientPage.delete(tabId);
+    }
+    throw cdpError(e);
+  });
+  return { pending };
+}
+
 async function handleRequest(m) {
   switch (m.type) {
     case "tabs": {
@@ -655,12 +716,12 @@ async function handleRequest(m) {
       let tab = allowed.get(tabId);
       // During a cross-process navigation Chromium's getTargets() can transiently report url: ""
       // right after tabAdded was sent; wait briefly for the URL to commit before deciding.
-      for (let i = 0; !tab && i < 10 && all.get(tabId)?.url === "" && !privateTabs.has(tabId); i++) {
+      for (let i = 0; i < 10 && all.get(tabId)?.url === "" && !privateTabs.has(tabId); i++) {
         await new Promise((r) => setTimeout(r, 50));
         ({ allowed, all } = await computeAllowed());
         tab = allowed.get(tabId);
       }
-      if (!tab) {
+      if (!tab || all.get(tabId)?.url === "") {
         scheduleRecompute();
         throw rpcError(`tab ${tabId} is not shared with sap-ui-automation`);
       }
@@ -678,6 +739,8 @@ async function handleRequest(m) {
         replaceForUser(tabId);
         throw rpcError(`tab ${tabId} shows a logon page: the user logs on in a new tab first (it is shared once SAP shows the system)`);
       }
+      // Taken in the middle of a load, or after its load event, its form may be drawn later: watched as after a load.
+      if (st.kind !== "app" && st.kind !== "sap_error") checkPasswordPage(tabId);
       return { tab };
     }
     case "detach": {
@@ -691,37 +754,17 @@ async function handleRequest(m) {
       return await logonSystem(m.system, { by: "server", otherLogons: m.otherLogons === "keep" ? "keep" : null, newSession: m.newSession === true });
     case "cdp": {
       const tabId = requireTabId(m);
-      if (!allowedCache.has(tabId) || scope.paused) throw rpcError(`tab ${tabId} is not shared with sap-ui-automation`);
-      if (!attached.has(tabId)) throw rpcError(`tab ${tabId} is not attached`);
-      if (typeof m.method !== "string") throw rpcError("method missing");
-      await checkCdp(m, tabId);
-      // The tab may have left the shared sites without an event the
-      // extension saw (page JS, history): check its URL now.
-      const t = (await currentTargets()).find((x) => x.tabId === tabId && x.type === "page");
-      if (!t || !isAllowedUrl(t.url)) {
-        if (attached.has(tabId)) leaveOrigin(tabId);
-        throw rpcError(`tab ${tabId} is not shared with sap-ui-automation (it left the shared sites)`);
-      }
-      if (!attached.has(tabId) || privateTabs.has(tabId)) throw rpcError(`tab ${tabId} is not attached`);
-      const target = sessionTarget(tabId, m.sessionId);
-      noteAgentTab(tabId);
-      const enablePage = m.method === "Page.enable";
-      const childEntry = enablePage && m.sessionId ? children.get(tabId)?.get(m.sessionId) : undefined;
-      const hadPage = enablePage ? (childEntry ? childEntry.clientPage : rootClientPage.has(tabId)) : false;
-      if (enablePage) {
-        if (childEntry) childEntry.clientPage = true;
-        else if (!m.sessionId) rootClientPage.add(tabId);
-      }
-      try {
-        const result = await chrome.debugger.sendCommand(target, m.method, m.params || {});
-        return { result: result || {} };
-      } catch (e) {
-        if (enablePage && !hadPage) {
-          if (childEntry) childEntry.clientPage = false;
-          else if (!m.sessionId) rootClientPage.delete(tabId);
-        }
-        throw cdpError(e);
-      }
+      // A client relies on the order of a tab's commands (Playwright reads Page.getFrameTree's answer before
+      // Runtime.enable's events): they reach Chrome in the order they came, whatever each waits for here.
+      const step = (cdpQueue.get(tabId) || Promise.resolve()).then(() => sendCdp(m, tabId));
+      const turn = step.then(
+        () => {},
+        () => {},
+      );
+      cdpQueue.set(tabId, turn);
+      turn.then(() => cdpQueue.get(tabId) === turn && cdpQueue.delete(tabId));
+      const { pending } = await step;
+      return { result: (await pending) || {} };
     }
     default:
       throw rpcError(`unknown request type ${m.type}`, -32601);
@@ -808,6 +851,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   // A shared tab that loads a page with a password field (SAP's logon page after a timeout, a sign-in
   // page): held back before the user can type there.
   if (!sid && method === "Page.loadEventFired") setTimeout(() => checkPasswordPage(tabId), 800);
+  else if (!sid && method === "Page.frameNavigated" && params.frame && !params.frame.parentId) checkPasswordPage(tabId);
 
   switch (method) {
     case "Target.attachedToTarget":
@@ -829,6 +873,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
         }
         entry[1].url = info.url;
       } else if (!own) return;
+      else if (info.url === "") return; // between two documents: see holdBlank
       else if (!isAllowedUrl(info.url)) {
         leaveOrigin(tabId);
         return;
@@ -1529,6 +1574,9 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
       const url = await tabUrl(tabId, await chrome.tabs.get(tabId).catch(() => null));
       if (url) await chrome.debugger.sendCommand({ tabId }, "Page.navigate", { url }).catch(() => {});
     }
+    // A page that shows neither the system nor a password field may still draw a form (SAP's UI5 logon):
+    // held as long as a shared tab is watched after its load.
+    let plainSince = 0;
     for (;;) {
       await sleep(1500);
       if (!(await chrome.tabs.get(tabId).catch(() => null))) return; // closed
@@ -1537,7 +1585,11 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
       // is probed and released (a tab it is not attached to probes as unreadable).
       if (!(await paused())) await attach();
       const st = await probe(tabId);
-      if (st.unreadable || st.kind === "loading" || PASSWORD_KINDS.includes(st.kind)) continue;
+      if (st.unreadable || st.kind === "loading" || PASSWORD_KINDS.includes(st.kind)) {
+        plainSince = 0;
+        continue;
+      }
+      if (st.kind === "page" && (plainSince ||= Date.now()) > Date.now() - PASSWORD_WATCH_MS) continue;
       break;
     }
     await evalIn(tabId, CLEAR_PASSWORDS).catch(() => {});
@@ -2331,6 +2383,10 @@ function onTabEvent() {
 
 chrome.tabs.onCreated.addListener(onTabEvent);
 chrome.tabs.onUpdated.addListener(onTabEvent);
+// A load the debugger's events did not show (the tab was attached again in the middle of it).
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.status === "complete" && attached.has(tabId) && !privateTabs.has(tabId)) checkPasswordPage(tabId);
+});
 chrome.tabs.onReplaced.addListener(onTabEvent);
 chrome.tabs.onRemoved.addListener((tabId) => {
   recentlyClosed.add(tabId);
