@@ -1554,10 +1554,27 @@ async function guardTab(tabId, { attachedOwn = false, fresh = false } = {}) {
 }
 
 // After a shared tab loaded a page: does it show a password field? Then the user logs on elsewhere.
+// Web GUI's logon page and SAP's UI5 logon draw their fields with scripts after the load event, later still
+// in a busy or background tab: the tab is probed until it shows the system, a password field, or for 10 s.
+// A newer load of the same tab takes over the watch.
+const PASSWORD_WATCH_MS = 10000;
+const passwordChecks = new Map();
 async function checkPasswordPage(tabId) {
-  if (!attached.has(tabId) || privateTabs.has(tabId)) return;
-  const st = await probe(tabId);
-  if (PASSWORD_KINDS.includes(st.kind)) await replaceForUser(tabId);
+  const token = {};
+  passwordChecks.set(tabId, token);
+  const end = Date.now() + PASSWORD_WATCH_MS;
+  try {
+    for (;;) {
+      if (passwordChecks.get(tabId) !== token || !attached.has(tabId) || privateTabs.has(tabId)) return;
+      const st = await probe(tabId);
+      if (passwordChecks.get(tabId) !== token) return;
+      if (PASSWORD_KINDS.includes(st.kind)) return await replaceForUser(tabId);
+      if (st.kind === "app" || st.kind === "sap_error" || Date.now() > end) return;
+      await sleep(500);
+    }
+  } finally {
+    if (passwordChecks.get(tabId) === token) passwordChecks.delete(tabId);
+  }
 }
 
 // A tab the server had (or could reach) that shows a password field: a script the server left in it, or
