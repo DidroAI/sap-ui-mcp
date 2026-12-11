@@ -184,6 +184,41 @@ describe("sapgui view: what Web GUI's view says too (view-diff 2026-12-06)", () 
     expect(lines).toContain(`${top}/ctxtZDEF-BWART  field   = "101"  (edit)  (f4)`);
     expect(lines).toContain(`${top}/txtZDEF-BWTXT  field   = "GR goods receipt"  (read-only)`);
     expect(lines).toContain(`${sub}/txtZREF-NAME1  field  Plant = "Hamburg"  (read-only)`);
+    // The agent's view too: its label lines go, after the labels are owned (the view the agent reads by default).
+    const agent = fullView(forAgent(s)).split("\n");
+    expect(agent).toContain(`${sub}/ctxtZREF-WERKS  field  Plant = ""  (edit)  (f4)`);
+    // Unnamed, the movement type takes the read-only text before it, as any unnamed field does (MIGO draws it there).
+    expect(agent).toContain(`${top}/ctxtZDEF-BWART  field  GR goods receipt = "101"  (edit)  (f4)`);
+    expect(compact(fullView(forAgent(s)))).not.toMatch(/BWART +field +Plant|BWTXT +field +Plant/);
+  });
+
+  test("a field's label drawn in the parent screen still names it when another subscreen has a field of that label", () => {
+    // Synthetic: a header and an item subscreen, each with a plant; the item's "Plant" is a text of the parent screen.
+    const c = (id: string, type: string, extra: Partial<Control> = {}): Control => ({ id, type, name: id.replace(/^.*\/[a-z]+/, ""), text: "", tip: "", changeable: true, ...extra });
+    const hdr = "wnd[0]/usr/subHDR:ZP:0100";
+    const itm = "wnd[0]/usr/subITM:ZP:0200";
+    const s = {
+      transaction: "ZT03",
+      program: "ZP",
+      screen: "0001",
+      windows: [
+        {
+          id: "wnd[0]",
+          title: "Synthetic",
+          controls: [
+            c(`${hdr}/lblZH-WERKS`, "GuiLabel", { text: "Plant", changeable: false }),
+            c(`${hdr}/ctxtZH-WERKS`, "GuiCTextField", { label: "Plant" }),
+            c("wnd[0]/usr/lbl%#AUTOTEXT001", "GuiLabel", { text: "Plant", changeable: false }),
+            c(`${itm}/ctxtZI-WERKS`, "GuiCTextField", { label: "Plant" }),
+          ],
+        },
+      ],
+    } as unknown as Screen;
+    for (const view of [fullView(s), fullView(forAgent(s))]) {
+      const lines = view.split("\n");
+      expect(lines).toContain(`${hdr}/ctxtZH-WERKS  field  Plant = ""  (edit)  (f4)`);
+      expect(lines).toContain(`${itm}/ctxtZI-WERKS  field  Plant = ""  (edit)  (f4)`);
+    }
   });
 
   test("a control toolbar's greyed-out button says so", () => {

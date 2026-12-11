@@ -300,8 +300,9 @@ export function forAgent(s: Screen): Screen {
   return {
     ...s,
     windows: s.windows.map((w) => {
-      // Copies: a field may take a label's text, and the screen read stays as it was for the full view.
-      const all = w.controls.map((c) => ({ ...c }));
+      // Copies: a field may take a label's text, and the screen read stays as it was for the full view. Labels owned
+      // first, while every label line is there (the lines go below, and a label of another subscreen then has no owner).
+      const all = ownLabels(w.controls).map((c) => ({ ...c }));
       const fields = new Map<string, Control>();
       const labels = new Set<string>();
       for (const c of all) {
@@ -455,10 +456,15 @@ function ownLabels(controls: Control[]): Control[] {
     if (of && !of.some((x) => x.of === own) && of.some((x) => x.to || own)) return { ...c, label: "" };
     const k = KIND.exec(last(c.id));
     const home = parentOf(c.id);
-    // The label of a field in another subscreen, with no label of that text in the field's own: it goes, tooltip or not
-    // (MIGO: "Plant" of the order's plant, in a subscreen, came on the movement type and special stock left of it).
+    // The label of a field in another subscreen, with no label of that text in the field's own or in a screen around
+    // it: it goes, tooltip or not (MIGO: "Plant" of the order's plant, in a subscreen, came on the movement type and
+    // special stock left of it). A label of the parent screen still names a field of its subscreen (an item's plant).
     const owners = k && labels.get(`${home}/${k[2]}`) !== label ? [...labels].filter(([, t]) => t === label).map(([f]) => f) : [];
-    if (owners.some((f) => fields.has(f)) && owners.every((f) => parentOf(f) !== home) && !(c.changeable !== true && alike(esc(c.tip), label)))
+    const around = (f: string) => {
+      const p = parentOf(f);
+      return p === home || home.startsWith(`${p}/`);
+    };
+    if (owners.some((f) => fields.has(f)) && !owners.some(around) && !(c.changeable !== true && alike(esc(c.tip), label)))
       return { ...c, label: "" };
     if (!esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
     if (c.changeable !== true && alike(esc(c.tip), label)) return c;
