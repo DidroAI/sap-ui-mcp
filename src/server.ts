@@ -62,7 +62,7 @@ export function writeRule(policy: Policy): string {
  */
 function instructions(policy: Policy, systems = false, logon?: string, recordTools = false): string {
   return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI, Fiori and Web Dynpro in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
-When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it); otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks (more table rows or columns, a menu, an id not listed). Read the status bar after each call: SAP reports errors there.
+When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it), or in a Fiori launchpad with sap_act open <app intent>, without a sap_look first; otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks (more table rows or columns, a menu, an id not listed). Read the status bar after each call: SAP reports errors there.
 ${writeRule(policy)}
 Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}.${recordTools ? " Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay." : ""}${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
 }
@@ -704,7 +704,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     "sap_look",
     {
       title: "Look at the SAP screen",
-      description: `Use to see the SAP screen before the first action, then only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full).`,
+      description: `Use to see the SAP screen when you do not know it (an okcode or open answers with the screen it leads to), then only for what the last answer lacks: more rows or columns of a table (id with rows/cols), a menu (id mbar), or an id not listed (full).`,
       inputSchema: {
         session,
         full: z.boolean().optional().describe("every id and toolbar button (larger)"),
