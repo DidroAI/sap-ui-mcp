@@ -186,6 +186,12 @@ describe("ui5Look: the page named as shown, tiles without placeholder numbers", 
     g.sap.ushell = { Container: { getService: () => ({ getCurrentApplication: () => ({ homePage: true }) }) } };
     expect(ui5Look({ compact: true }).split("\n")[0]).toBe("PAGE Home (#Shell-home, the launchpad home: #PurchaseOrder-manage was asked for and has not opened)");
   });
+  test("the App Finder, which the shell reports as its home, is named as opened (audit 2026-12-11)", () => {
+    installPage([new FakeControl({ type: "sap.m.Page", id: "appFinderPage", props: { title: "App Finder" } })], { title: "App Finder", hash: "#Shell-appfinder" });
+    const g = globalThis as unknown as { sap: Record<string, unknown> };
+    g.sap.ushell = { Container: { getService: () => ({ getCurrentApplication: () => ({ homePage: true }) }) } };
+    expect(ui5Look({ compact: true }).split("\n")[0]).toBe("PAGE App Finder (#Shell-appfinder)");
+  });
   test('a tile is its own line: no TileContent, no NumericContent "1234"', () => {
     const tile = new FakeControl({ type: "sap.m.GenericTile", id: "__tile72", isA: ["sap.m.GenericTile"], props: { header: "Manage Sales Orders" }, handlers: { press: ["p"] } });
     const tc = new FakeControl({ type: "sap.m.TileContent", id: "__xmlview14--numericTileContent", isA: ["sap.m.TileContent"], parent: tile, tooltip: "1234" });
@@ -297,5 +303,46 @@ describe("ui5Look: a Web Dynpro app in the launchpad is said in one line", () =>
     expect(lines).toContain("FRAME Web Dynpro app Z_WDA_DEMO: see WEBDYNPRO FRAME below");
     expect(lines.filter((l) => l.startsWith("FRAME"))).toHaveLength(1);
     expect(ui5Look({ compact: false })).toContain("FRAME Web Dynpro app Z_WDA_DEMO");
+  });
+});
+
+describe("ui5Look: the required mark a label carries (audit 2026-12-11)", () => {
+  afterAll(removePage);
+  const label = (id: string, text: string, required: boolean, labelFor?: string, parent?: FakeControl, aggregation?: string) =>
+    new FakeControl({
+      type: "sap.m.Label",
+      id,
+      isA: ["sap.m.Label"],
+      props: { text, required },
+      ...(parent && aggregation ? { parent, aggregation } : {}),
+      methods: { getLabelFor: () => labelFor, getRequired: () => required },
+    });
+  test("a filled filter whose label is required is marked, though the input itself is not required", () => {
+    installPage([
+      label("fb-filterItem-CompanyCode-label", "Company Code", true, "fb-filterItemControl-CompanyCode"),
+      new FakeControl({ type: "sap.m.Input", id: "fb-filterItemControl-CompanyCode", isA: ["sap.m.InputBase"], props: { value: "1710", required: false, editable: true } }),
+      label("fb-filterItem-Ledger-label", "Ledger", false, "fb-filterItemControl-Ledger"),
+      new FakeControl({ type: "sap.m.Input", id: "fb-filterItemControl-Ledger", isA: ["sap.m.InputBase"], props: { value: "0L", required: false, editable: true } }),
+    ]);
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines.find((l) => l.includes('"Company Code"'))).toContain("(required)");
+    expect(lines.find((l) => l.includes('"Ledger"'))).not.toContain("(required)");
+  });
+  test("a label placed before its field (no labelFor) gives its mark too; a button is never marked", () => {
+    let items: FakeControl[] = [];
+    const box = new FakeControl({ type: "sap.m.VBox", id: "box", methods: { getAggregation: () => items } });
+    items = [
+      label("lbl-Currency", "Display Currency", true, undefined, box, "items"),
+      new FakeControl({ type: "sap.m.Input", id: "in-Currency", isA: ["sap.m.InputBase"], props: { value: "USD", required: false, editable: true }, parent: box, aggregation: "items" }),
+    ];
+    installPage([
+      box,
+      ...items,
+      label("lbl-Go", "Go", true, "btn-Go"),
+      new FakeControl({ type: "sap.m.Button", id: "btn-Go", isA: ["sap.m.Button"], props: { text: "Go" } }),
+    ]);
+    const lines = ui5Look({ compact: true }).split("\n");
+    expect(lines.find((l) => l.startsWith("Input #Currency"))).toContain("(required)");
+    expect(lines.find((l) => l.includes("#btn-Go"))).not.toContain("(required)");
   });
 });

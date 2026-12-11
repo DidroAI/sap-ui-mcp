@@ -402,6 +402,9 @@ export function ui5Look(opts: Ui5LookOptions): string {
       /* a layout that cannot answer cuts nothing */
     }
   }
+  // Fields whose label carries the required mark (the asterisk): a filter bar or a form sets it on the label, not
+  // on the input, which stays required=false (audit 2026-12-11: a filled required filter showed no mark).
+  const requiredByLabel = new Set<string>();
   for (const c of allControls) {
     try {
       if (isA(c, "sap.m.Label") || isA(c, "sap.ui.comp.smartfield.SmartLabel")) {
@@ -409,13 +412,17 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (f && norm(c.getText())) {
           labelOf.set(f, norm(c.getText()));
           labelIds.add(c.getId());
+          if (c.getRequired?.() === true) requiredByLabel.add(f);
         }
       }
       if (isA(c, "sap.ui.layout.form.FormElement") || isA(c, "sap.ui.comp.smartform.GroupElement")) {
         const lab = c.getLabelControl?.() ?? null;
         const txt = norm(c.getLabelText?.() ?? lab?.getText?.() ?? "");
         if (txt) {
-          for (const f of c.getFields?.() ?? c.getElements?.() ?? []) if (!labelOf.has(f.getId())) labelOf.set(f.getId(), txt);
+          for (const f of c.getFields?.() ?? c.getElements?.() ?? []) {
+            if (!labelOf.has(f.getId())) labelOf.set(f.getId(), txt);
+            if (lab?.getRequired?.() === true) requiredByLabel.add(f.getId());
+          }
           if (lab) labelIds.add(lab.getId());
         }
       }
@@ -444,11 +451,20 @@ export function ui5Look(opts: Ui5LookOptions): string {
         const k = sibs.indexOf(x);
         if (k > 0 && isA(sibs[k - 1], "sap.m.Label") && !sibs[k - 1].getLabelFor?.()) {
           labelIds.add(sibs[k - 1].getId());
+          if (sibs[k - 1].getRequired?.() === true) requiredByLabel.add(c.getId());
           return norm(sibs[k - 1].getText()).replace(/:$/, "");
         }
       }
     }
     return l ?? "";
+  };
+
+  // The label's required mark, on the field or the wrapper its label points at (a SmartField's inner input).
+  const labelRequired = (c: C): boolean => {
+    if (!["sap.m.InputBase", "sap.m.Select", "sap.m.CheckBox", "sap.m.Switch", "sap.m.DynamicDateRange", "sap.m.RadioButtonGroup", "sap.ui.comp.smartfield.SmartField"].some((t) => isA(c, t))) return false;
+    let p: C | undefined = c;
+    for (let i = 0; p && i < 4; p = p.getParent?.(), i++) if (requiredByLabel.has(p.getId?.())) return true;
+    return false;
   };
 
   // ---- state of a control as words the model reads
@@ -484,7 +500,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
     }
     if (g("enabled") === false) s.push("(disabled)");
     if (g("editable") === false && (isA(c, "sap.m.InputBase") || isA(c, "sap.m.Select") || isA(c, "sap.m.CheckBox"))) s.push("(read-only)");
-    if (g("required") === true) s.push("(required)");
+    if (g("required") === true || labelRequired(c)) s.push("(required)");
     // A number or a status in colour (a balance in red): its state is what the colour says.
     if ((isA(c, "sap.m.ObjectNumber") || isA(c, "sap.m.ObjectStatus")) && /^(Error|Warning|Success|Information)$/.test(String(g("state") ?? ""))) s.push(`(${String(g("state")).toLowerCase()})`);
     const vs = g("valueState");
@@ -876,9 +892,10 @@ export function ui5Look(opts: Ui5LookOptions): string {
         }
       }
       const pr = props(c);
-      const st = state(c);
-      // A link in a table row: its column is on the table's line, in order.
+      // A link in a table row: its column is on the table's line, in order. The label is found before the state, which
+      // reads its required mark.
       const lab = opts.compact && isA(c, "sap.m.Link") && insideRow(el) ? "" : labelFor(c);
+      const st = state(c);
       const hasContent = Object.keys(pr).length > 0 || st.length > 0;
       const popup = isPopup(c);
       const row = rowLine(c);
@@ -1376,7 +1393,8 @@ export function ui5Look(opts: Ui5LookOptions): string {
   } catch {
     home = false;
   }
-  const where = home && hash && !/^#Shell-home\b/.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
+  // The App Finder is the launchpad's own page, which the shell reports as its home (live 2026-12-11): it has opened.
+  const where = home && hash && !/^#Shell-(home|appfinder)\b/.test(hash) ? `#Shell-home, the launchpad home: ${route.slice(0, 120)} was asked for and has not opened` : route.slice(0, 120);
   return `PAGE ${title} (${where})\n${draft}${filters}${more}${lines.join("\n")}`;
 }
 
