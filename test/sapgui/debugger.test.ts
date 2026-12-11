@@ -151,7 +151,8 @@ describe("ABAP Debugger", () => {
     const s = sapguiSurface({}, { platform: "win32", transport: main.t, watchTransport: side.t, watchMs: { first: 5, every: 5 } });
     const driver = await s.open({ id: `sapgui:${VA03}`, surface: "sapgui", where: "t" });
     const acting = driver.act({ do: "key", key: 0 });
-    await new Promise((r) => setTimeout(r, 60));
+    // Until two polls, not a fixed time: a 5 ms timer takes about 16 ms on Windows.
+    for (const end = Date.now() + 5_000; side.asked.length < 2 && Date.now() < end; ) await Bun.sleep(5);
     expect(side.asked.length).toBeGreaterThan(1);
     finish({ done: true });
     expect(await acting).toBe("key 0");

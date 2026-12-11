@@ -16,6 +16,11 @@ import { areaLevel, areaName, END, elem, elementList, idItem, keys, menus, messa
 type Rec = [0 | 1, Buffer];
 
 const act = (command: string, mode = 0): Rec => [0, message([idItem(0x0c, 0x04, command), END], { info: 0, mode })];
+/** The slow, quadratic versions took minutes; a busy CI runner takes over 3 s for the linear ones. */
+const QUICK = 15_000;
+/** Fixed CPU work near bun's 5 s default on a macOS runner: the asserted bound decides, not bun's timer. */
+const HEAVY = { timeout: QUICK + 5_000 };
+
 function screen(name: string, o: { mode?: number; compress?: boolean; more?: Buffer[] } = {}): Rec {
   const body = [...screenHead({ title: name }), ...(o.more ?? []), RESET, elementList(elem.label(1, 1, name), elem.field(1, 20, `${name} value`, { width: 16 }), elem.name(1, 20, "ZF-VALUE"))];
   return [1, message([...body, END], { mode: o.mode ?? 0, compress: o.compress ?? false })];
@@ -102,7 +107,7 @@ test("the synthetic session reads clean, in any chunks", () => {
   expect(splits).toBeGreaterThan(2000);
   const ones = feed(SESSION, (b) => Array.from({ length: b.length }, (_, i) => b.subarray(i, i + 1)));
   expect(ones.screens.map((s) => diagView(s))).toEqual(views);
-});
+}, HEAVY);
 
 describe("lost and garbled bytes", () => {
   test("one byte lost anywhere: never throws, the loss is noticed, and the screens after it read as without the loss", () => {
@@ -115,7 +120,7 @@ describe("lost and garbled bytes", () => {
         checked++;
       }
     expect(checked).toBeGreaterThan(1000);
-  });
+  }, HEAVY);
 
   test("the screen right after a loss says so, in the model and in the view", () => {
     // lose a byte in the middle of the compressed screen "Three": its message no longer decompresses
@@ -322,15 +327,13 @@ describe("bounded memory and time: what a message makes of what the window holds
     return { screens, ms: performance.now() - t0 };
   };
   // Each item looked through all a window held: a few KB of traffic stalled the router for minutes.
-  // The slow, quadratic versions took minutes; a busy CI runner takes over 3 s for the linear ones.
-  const QUICK = 15_000;
 
   test("focus items find their element without visiting every element", () => {
     const focus = idItem(0x09, 0x0b, [1, 0, 1, 0, 1]);
     const { screens, ms } = timed([[1, message([...screenHead({ title: "Focus" }), labels(100_000, 0, 0), ...Array.from({ length: 100_000 }, () => focus), END], { compress: true })]]);
     expect(screens[0]?.windows[0]?.elements.length).toBe(100_000);
     expect(ms).toBeLessThan(QUICK);
-  });
+  }, HEAVY);
 
   test("in an update, an element sent anew finds the one it replaces without visiting every element", () => {
     const { screens, ms } = timed([[1, message([...screenHead({ title: "Update" }), labels(30_000, 0, 0), windowStart({ update: true }), labels(30_000, 1, 1), END], { compress: true })]]);
@@ -339,14 +342,14 @@ describe("bounded memory and time: what a message makes of what the window holds
     // Replaced: the carried ones at the place go, in order, the others stay.
     const again = feed([[1, message([...screenHead({ title: "Update" }), elementList(elem.label(0, 0, "A"), elem.label(1, 0, "B"), elem.label(0, 0, "C"), elem.label(2, 0, "D")), windowStart({ update: true }), elementList(elem.label(0, 0, "a"), elem.label(0, 0, "c"), elem.label(0, 0, "x")), END])]]);
     expect(again.screens[0]?.windows[0]?.elements.map((e) => e.text)).toEqual(["B", "D", "a", "c", "x"]);
-  });
+  }, HEAVY);
 
   test("in an update, element lists move what moves with their area without visiting every element", () => {
     const empty = idItem(0x09, 0x02, Buffer.alloc(0));
     const { screens, ms } = timed([[1, message([...screenHead({ title: "Lists" }), labels(60_000, 0, 0), windowStart({ update: true }), ...Array.from({ length: 60_000 }, () => empty), END], { compress: true })]]);
     expect(screens[0]?.windows[0]?.elements.length).toBe(60_000);
     expect(ms).toBeLessThan(QUICK);
-  });
+  }, HEAVY);
 
   test("control areas, menu entries and the cells SAP GUI sends are looked up, not looked for", () => {
     const n = 60_000;
@@ -370,7 +373,7 @@ describe("bounded memory and time: what a message makes of what the window holds
     expect(screens[0]?.windows[0]?.menus.length).toBe(2 * n);
     expect(decoder.sentCells(0).length).toBe(n);
     expect(ms).toBeLessThan(QUICK);
-  });
+  }, HEAVY);
 
   test("the value help control and the grid there are are kept as controls are made, not looked for among all", () => {
     const decoder = new DiagDecoder();
@@ -398,7 +401,7 @@ describe("bounded memory and time: what a message makes of what the window holds
     expect(controls?.size).toBe(94_900);
     // The last value help control made took the captions after it.
     expect([...(controls?.values() ?? [])].find((c) => c.type === "SAP.TABControl.1")?.title).toBe("Last hits");
-  });
+  }, HEAVY);
 
   test("in an update, element lists under a deep chain of long names join the chain once, not once a list", () => {
     const long = (i: number) => String.fromCharCode(65 + (i % 26)).repeat(2040) + i;
@@ -415,7 +418,7 @@ describe("bounded memory and time: what a message makes of what the window holds
     const again = timed([[1, message([...screenHead({ title: "Renamed" }), RESET, ...deep, elementList(elem.label(0, 0, "x")), windowStart({ update: true }), RESET, ...deep, ...renamed, END], { compress: true })]]);
     expect(again.screens[0]?.unread?.some((u) => u.startsWith("element list not read"))).toBe(true);
     expect(again.ms).toBeLessThan(QUICK);
-  });
+  }, HEAVY);
 
   test("a table control's rows: what a row may not make is refused before it is built, and the rows after it too", () => {
     const head = Buffer.alloc(13);
@@ -424,7 +427,7 @@ describe("bounded memory and time: what a message makes of what the window holds
     const { screens, ms } = timed([[1, message([...screenHead({ title: "Wide" }), RESET, idItem(0x09, 0x0e, head), ...Array.from({ length: 40_000 }, () => row), END], { compress: true })]]);
     expect(screens[0]?.windows[0]?.tables[0]?.rows.length).toBe(2);
     expect(ms).toBeLessThan(QUICK);
-  });
+  }, HEAVY);
 });
 
 describe("bounded memory: what the modes hold across messages", () => {
@@ -550,7 +553,7 @@ describe("bounded memory: what the modes hold across messages", () => {
     expect(most).toBeLessThanOrEqual(MAX_HELD + 4 * MAX_OBJECTS);
     decoder.push(1, screen("Back")[1]);
     expect(decoder.screen(0)?.windows[0]?.title).toBe("Back");
-  });
+  }, HEAVY);
 });
 
 test("fuzz: truncations, bit flips, inserted and repeated bytes, random chunks: never throws, never hangs, and reads again", () => {
