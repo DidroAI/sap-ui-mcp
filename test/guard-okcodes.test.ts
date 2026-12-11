@@ -155,3 +155,32 @@ describe("S3: the lists judge the transaction an okcode opens, whatever follows 
     expect(leavesTransaction(block, okcode("/nShell-startGUI~1?sap-ui2-tcode=SE38"))).toBe(false);
   });
 });
+
+describe("an okcode's command sent as \"key\" or \"id\" (taken as \"value\", bench 2026-12-09) is judged as the same okcode", () => {
+  test("the lists and writes off refuse it as they refuse the okcode with value", () => {
+    for (const v of ["/nSE38", "/n*SE38 RS38M-PROGRAMM=Z", "/nex", "/i1"])
+      for (const sent of [{ key: v }, { id: v }, { id: "", key: v }]) {
+        const a = normalizeAction({ do: "okcode", ...sent });
+        expect([v, a.value]).toEqual([v, v]);
+        for (const r of ratings(v)) {
+          expect([v, sent, decide(block, a, r)]).toEqual([v, sent, decide(block, okcode(v), r)]);
+          expect([v, sent, decide(off, a, r)]).toEqual([v, sent, decide(off, okcode(v), r)]);
+          expect([v, sent, decide(defaults, a, r)]).toEqual([v, sent, decide(defaults, okcode(v), r)]);
+        }
+        expect(listRefusal(block, a)).toEqual(listRefusal(block, okcode(v)));
+      }
+  });
+});
+
+describe('"select" with a value on a dropdown is "combo" (bench 2026-12-09): judged as a combo, on Web GUI and SAP GUI', () => {
+  const VIEW = `${WEB}\nwnd[0]/usr/cmbVBAK-AUGRU  dropdown  Order Reason = ""  (edit)  (31 options)`;
+  test("the same verdict as the combo it stands for, writes off and on", () => {
+    const sel = normalizeAction({ do: "select", id: "cmbVBAK-AUGRU", value: "102" });
+    const combo = normalizeAction({ do: "combo", id: "cmbVBAK-AUGRU", value: "102" });
+    expect(sel).toEqual(combo);
+    const r = webAssess(sel, VIEW, [], { language: "EN" });
+    expect(r.risk).toBe(webAssess(combo, VIEW, [], { language: "EN" }).risk);
+    expect(r.risk).not.toBe("commit");
+    expect(decide(off, sel, r)).toEqual(decide(off, combo, webAssess(combo, VIEW, [], { language: "EN" })));
+  });
+});
