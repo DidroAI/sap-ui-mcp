@@ -23,7 +23,7 @@
  * first line not read yet.
  */
 import { compact } from "./compact.js";
-import { type Column, pickColumns } from "./reads.js";
+import { type Column, legendColumns, pickColumns } from "./reads.js";
 import { ActionError } from "./types.js";
 
 export interface RowSource {
@@ -210,8 +210,9 @@ export function onlyColumns(page: Page, cols: string[]): Page {
     // the SAP name in it ("VBAP-POSNR"), is the column of that title and index. Before, only titles matched, and
     // every row of a read by ids came back "(empty)" (live 2026-11-20, VA03 items).
     const legend = page.titles.find((t) => t.startsWith("  columns: ")) ?? "";
-    const columns = [...legend.matchAll(/(?:^ {2}columns: |, )(\d+) ([^=]+?)=([^\s,;]+)/g)].map((m) => ({ index: Number(m[1]), title: (m[2] ?? "").toLowerCase(), id: m[3] ?? "" }));
-    const titleCase = new Map([...legend.matchAll(/(?:^ {2}columns: |, )(\d+) ([^=]+?)=/g)].map((m) => [Number(m[1]), m[2] ?? ""]));
+    const parsed = legendColumns(legend);
+    const columns = parsed.map((c) => ({ ...c, title: c.title.toLowerCase() }));
+    const titleCase = new Map(parsed.map((c) => [c.index, c.title]));
     const { picked: byId, missing } = pickColumns(columns, want);
     const titleOf = (c: string) => (/^(.*?)(=| \[)/.exec(c)?.[1] ?? c).toLowerCase();
     const indexOf = (c: string) => /^[^=]*? \[col (\d+)\]=/.exec(c)?.[1];
@@ -221,7 +222,7 @@ export function onlyColumns(page: Page, cols: string[]): Page {
       const i = indexOf(c);
       return byId.some((b) => b.title === t && (i === undefined || Number(i) === b.index));
     };
-    const listed = columns.map((c) => `${c.title}=${c.id}`);
+    const listed = columns.map((c) => (c.id ? `${c.title}=${c.id}` : c.title));
     if (columns.length && !byId.length) return { ...page, said: `no column ${cols.map((c) => c.trim()).join(", ")} in this table, so every column is here: ${near(listed)}` };
     const lost = columns.length && missing.length ? `no column ${missing.join(", ")}: ${near(listed, missing.map((m) => m.toLowerCase()))}` : "";
     return {

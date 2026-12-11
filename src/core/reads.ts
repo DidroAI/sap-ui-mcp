@@ -363,12 +363,31 @@ function cellOf(view: string, c: RowControl, line: string, col: string): string 
   }
   // A table control: the legend (compact) or the head (DIAG) gives the column's title.
   const legend = lines.slice(c.at + 1, c.at + 3).find((l) => l.startsWith("  columns: ")) ?? "";
-  const byLegend = [...legend.matchAll(/(?:^ {2}columns: |, )\d+ ([^=]+?)=([^\s,;]+)/g)].find((x) => (x[2] ?? "").toLowerCase().replace(/^(?:ctxt|txt|chk|rad|cmb|pwd)/, "") === want)?.[1];
+  const byLegend = legendColumns(legend).find((x) => x.id.toLowerCase().replace(/^(?:ctxt|txt|chk|rad|cmb|pwd)/, "") === want)?.title;
   const byHead = new RegExp(`(?:: |\\| )([^|:]+?) ${escape(col)}(?: |$)`, "i").exec(head)?.[1];
   const title = (byLegend ?? byHead)?.trim();
   if (!title) return undefined;
   const cellText = body.split("; ").find((x) => x.startsWith(`${title}=`) || x.startsWith(`${title}(`) || x.startsWith(`${title} [col`));
   return cellText ? `${label} ${cellText}` : `${label} ${title} is empty`;
+}
+
+/**
+ * The columns a table control's legend names: "  columns: 0 Item=txtVBAP-POSNR (read-only), 11 Central Contract,
+ * 14 Tax Code=cmbDRSEG-MWSKZ; 7 more to the left ...". A column with no cell read has no "=id" ("11 Central
+ * Contract"): before, a pattern that wanted one ran on into the next column and swallowed its title, and a read
+ * with "cols":"Tax Code" answered "no column Tax Code" for a column the legend showed (MIRO, MIGO, bench
+ * 2026-12-09). The parts after the first "; " (empty columns, columns scrolled out) are no columns on screen.
+ */
+export function legendColumns(legend: string): { index: number; title: string; id: string }[] {
+  const at = legend.indexOf("columns: ");
+  if (at < 0) return [];
+  const all = legend.slice(at + "columns: ".length);
+  const end = all.indexOf("; ");
+  return (end < 0 ? all : all.slice(0, end))
+    .split(/, (?=\d+ )/)
+    .map((c) => /^(\d+) (.*?)(?:=(\S+))?(?: \(read-only[^)]*\))?$/.exec(c))
+    .filter((m): m is RegExpExecArray => !!m)
+    .map((m) => ({ index: Number(m[1]), title: m[2] ?? "", id: m[3] ?? "" }));
 }
 
 /** A column of a grid or a table control, as a read picks it: its id (field name), title and position. */
@@ -397,8 +416,8 @@ export function pickColumns(columns: Column[], want: string[]): { picked: Column
   for (const raw of want) {
     const w = raw.trim().toLowerCase();
     if (!w) continue;
-    let hit = columns.filter((c) => c.id.toLowerCase() === w || c.title.toLowerCase() === w || bare(c.id) === bare(w));
-    if (!hit.length) hit = columns.filter((c) => fieldPart(c.id) === fieldPart(w));
+    let hit = columns.filter((c) => (c.id && (c.id.toLowerCase() === w || bare(c.id) === bare(w))) || c.title.toLowerCase() === w);
+    if (!hit.length) hit = columns.filter((c) => c.id && fieldPart(c.id) === fieldPart(w));
     if (!hit.length && /^\d+$/.test(w)) hit = columns.filter((c) => c.index === Number(w));
     if (!hit.length) missing.push(raw.trim());
     for (const c of hit) picked.add(c);

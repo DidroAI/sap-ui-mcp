@@ -40,6 +40,9 @@ export interface Control {
   /** Table control: the row its first line shows (its scrollbar's position). */
   firstRow?: number;
   columns?: string[];
+  /** Table control: its row selector (RowSelectMode: 1 one row, 2 several; absent or 0 none), and the rows selected among those on screen. */
+  rowSelect?: number;
+  selectedRows?: number[];
   /** User area that scrolls (a classic list): its vertical scrollbar. */
   scroll?: { position: number; maximum: number; pageSize: number };
   /** Tab strip: the id of its open tab (GuiTabStrip.SelectedTab), when SAP GUI gives it. */
