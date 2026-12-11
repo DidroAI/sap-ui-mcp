@@ -3,6 +3,8 @@ import { describe, expect as bunExpect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { connect, Drift, expect, identity, lockPathFor, parseLock, runVerified, type Sap } from "../src/sdk/index.js";
+import { configFor } from "../src/runner/config.js";
+import { runTests } from "../src/runner/run.js";
 import { FakeSap } from "./record-fakes.js";
 import { tempDirs } from "./tmp.js";
 
@@ -351,6 +353,58 @@ describe("branches and modes", () => {
     bunExpect(r.passed).toBe(true);
     bunExpect([registry().tests.length, registry().suite, registry().file]).toEqual([0, undefined, undefined]);
   });
+});
+
+describe("runVerified of a file and the test runner share the test registry in turn", () => {
+  // Review P2 (0.7.0): importCode swapped the registry's file and suite with no turn of its own, so an SDK import
+  // during a collection or a run corrupted it; and a runner test's own runVerified must not wait for its run.
+  const SDK = JSON.stringify(join(import.meta.dir, "../src/sdk/index.ts"));
+  const RUNNER = JSON.stringify(join(import.meta.dir, "../src/runner/index.ts"));
+  // The flow lives outside the runner's project: only the project's own files are its tests.
+  const flow = async () => {
+    const file = join(await tmp(), "flow.sap.ts");
+    await Bun.write(file, `import type { Sap } from ${SDK};\nimport { test } from ${RUNNER};\nexport async function show(sap: Sap, p: { order: string }) {\n  await sap.okcode("/nZA03");\n  await sap.set("ctxtZORD-VBELN", p.order);\n  await sap.key("Enter");\n}\ntest("declared by the flow", async () => {});\n`);
+    return file;
+  };
+
+  test("a runner test that runs a flow file verified goes on at once (it holds the turn)", async () => {
+    const dir = await tmp();
+    const file = await flow();
+    await Bun.write(
+      join(dir, "tests", "uses.sap.ts"),
+      `import { test } from ${RUNNER};\nimport { runVerified } from ${SDK};\ntest("runs the flow", async ({ sap }) => {\n  const r = await runVerified(sap, { file: ${JSON.stringify(file)}, export: "show" }, { order: "5000" });\n  if (!r.passed) throw new Error(String(r.error?.message));\n});\n`,
+    );
+    const r = await Promise.race([
+      runTests({ config: await configFor(dir), surfaces: [new FakeSap()] }),
+      new Promise<null>((ok) => setTimeout(() => ok(null), 10_000)),
+    ]);
+    bunExpect(r?.tests.map((t) => [t.title, t.status, t.error?.message])).toEqual([["runs the flow", "passed", undefined]]);
+  }, 20_000);
+
+  test("outside a run, the import waits for the run that holds the turn", async () => {
+    const dir = await tmp();
+    const file = await flow();
+    const g = globalThis as Record<symbol, unknown>;
+    const gate = Symbol.for("sap-ui-automation/test-gate");
+    let open!: () => void;
+    g[gate] = { started: false, open: new Promise<void>((ok) => (open = ok)) };
+    await Bun.write(
+      join(dir, "tests", "waits.sap.ts"),
+      `import { test } from ${RUNNER};\ntest("waits", async () => { const g = (globalThis as any)[Symbol.for("sap-ui-automation/test-gate")]; g.started = true; await g.open; });\n`,
+    );
+    const order: string[] = [];
+    const run = runTests({ config: await configFor(dir), surfaces: [new FakeSap()] }).then((x) => (order.push("run"), x));
+    while (!(g[gate] as { started: boolean }).started && !order.length) await Bun.sleep(10); // the run holds the turn
+    const outside = runVerified((await session()).sap, { file, export: "show" }, { order: "5000" }).then((x) => (order.push("import"), x));
+    await Bun.sleep(300);
+    bunExpect(order).toEqual([]);
+    open();
+    const [ran, verified] = await Promise.all([run, outside]);
+    bunExpect(order).toEqual(["run", "import"]);
+    bunExpect(ran.tests.map((t) => [t.title, t.status])).toEqual([["waits", "passed"]]);
+    bunExpect(verified.passed).toBe(true);
+    delete g[gate];
+  }, 20_000);
 });
 
 class LateEnter extends FakeSap {

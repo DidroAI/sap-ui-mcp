@@ -16,7 +16,6 @@ import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { workflowOf, validateInputs, workflowRevision, workflowRevisionPath } from "./workflow.js";
 import { loadTestFilesAsModules } from "./esm.js";
-import { SessionQueue } from "../core/queue.js";
 import type { Surface } from "../core/types.js";
 import { slug } from "../record/format.js";
 import { lockPathFor, type writeLockEntry } from "../sdk/lock.js";
@@ -24,6 +23,7 @@ import { connect, type ConnectOptions, type Sap, withLedgerSecrets } from "../sd
 import type { DriftInfo, LockMode, VerifySummary } from "../sdk/verify.js";
 import { beginFile, endFile, isSkip, registry, suitesOf, type TestCase, type TestInfo, titlePath } from "./collect.js";
 import { explainTypeScriptLoad, type ProjectConfig, type ResolvedConfig, type UseOptions } from "./config.js";
+import { withTestRegistry } from "./turn.js";
 
 export type Status = "passed" | "failed" | "skipped" | "flaky";
 
@@ -151,14 +151,8 @@ export function findTestFiles(dir: string, match: RegExp[], skipDirs: string[] =
  */
 const declared = new Map<string, TestCase[]>();
 
-// Test declarations and test.info() both use the shared registry. Multiple MCP
-// sessions or SDK callers in one process must take turns owning it.
-const RUNNER_QUEUE = Symbol.for("sap-ui-automation/test-queue");
-const shared = globalThis as { [RUNNER_QUEUE]?: SessionQueue };
-const runnerQueue = shared[RUNNER_QUEUE] ??= new SessionQueue();
-
 export function collect(files: string[]) {
-  return runnerQueue.run("registry", "collect tests", () => collectFiles(files));
+  return withTestRegistry("collect tests", () => collectFiles(files));
 }
 
 /** Imports test files and returns what they declared. A file that fails to load is a failed test of its own. */
@@ -509,7 +503,7 @@ export function selectFiles(config: ResolvedConfig, filters: string[] = [], file
 
 /** Finds, plans and runs the tests. */
 export function runTests(o: RunOptions): Promise<RunResult> {
-  return runnerQueue.run("registry", "run tests", () => run(o));
+  return withTestRegistry("run tests", () => run(o));
 }
 
 async function run(o: RunOptions): Promise<RunResult> {
