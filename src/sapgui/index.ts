@@ -30,6 +30,7 @@ import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, Session
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
+import { behindPopup, modalFront, popupName } from "./popup.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
 import { cellParts, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
 import { type Blocking, blockedAfterText, blockedLine, blockedText, blockedTitle, blockingBox } from "./dropped.js";
@@ -45,6 +46,9 @@ const ACT_MS = 180_000;
 
 /** What discovery says when SAP GUI is open but gives scripting nothing. */
 export const SCRIPTING_OFF = "SAP GUI is running but scripting is off (in SAP GUI options, or sapgui/user_scripting on the server)";
+
+/** The action an internal step is (run's "do"), as the agent wrote it: for the answer that refuses it. */
+const SENT_AS: Record<string, string> = { cell: "set", editor: "set", selectrow: "select" };
 
 /**
  * How long one action may take: 180 s, or the action's own "timeout" in
@@ -814,6 +818,12 @@ class SapguiDriver implements Driver {
     }
     if (doing === "okcode") {
       if (typeof action.value !== "string") throw new ActionError('okcode needs "value", e.g. {"do":"okcode","value":"/nVA03"}');
+      // The host writes the command into wnd[0]'s command field: behind a modal popup SAP ignores it, and it stays there.
+      const front = modalFront(now);
+      if (front)
+        throw new ActionError(
+          `The command field is behind a popup, so okcode ${action.value} was not run: ${popupName(now, front)} is open, and SAP takes no command while a popup is open (not /n either). Answer or close the popup first, then send the command again.`,
+        );
       return this.run({ do: "okcode", value: action.value }, `okcode ${action.value}`, timeoutMs);
     }
     if (doing === "key") {
@@ -978,6 +988,7 @@ class SapguiDriver implements Driver {
         // A menu button: "value" is the entry to choose; without it the answer is the menu's entries.
         // Trimmed as the guard judged it (assess.ts toolbarEntry).
         const entry = toolbarEntry(action.value);
+        this.coveredCheck(screen, id, "toolbar");
         this.last = undefined;
         this.treeFrom = {};
         const r = await this.send<{ menu?: [string, string][] }>({ do: "toolbar", id, button: action.button, ...(entry ? { menu: entry } : {}) }, timeoutMs);
@@ -1006,6 +1017,8 @@ class SapguiDriver implements Driver {
       throw new ActionError(`${table.id} is a table: give "row" (from 0) and "col" (field name or column title), or the cell's own id from sap_look (e.g. ${table.id}/txt<FIELD>[col,row]).`);
     const row = Number(action.row);
     let screen = await this.screen(true);
+    // Before the row is scrolled into view: behind a popup the scroll would be ignored, or sent for nothing.
+    this.coveredCheck(screen, table.id, String(action.do));
     let current = this.strict(screen, table.id) ?? table;
     let found = tableCell(screen, current, row, action.col);
     if ("scroll" in found) {
@@ -1018,7 +1031,18 @@ class SapguiDriver implements Driver {
     return then(found.cell);
   }
 
+  /**
+   * A control of a window behind a modal popup: SAP GUI scripting takes the call and SAP ignores it (field test
+   * 2026-12-12: "select tabpTAB2" answered while the popup stayed open). Refused at once, naming the popup, as Web GUI
+   * does. Checked where a step is sent, after the action itself was judged sound; a scroll only reads (not checked).
+   */
+  private coveredCheck(screen: Screen, id: string, doing: string): void {
+    const covered = behindPopup(screen, id, doing);
+    if (covered) throw new ActionError(covered);
+  }
+
   private async run(action: Record<string, unknown>, note: string, timeoutMs = ACT_MS): Promise<string> {
+    if (typeof action.id === "string") this.coveredCheck(await this.screen(true), action.id, SENT_AS[String(action.do)] ?? String(action.do));
     const prior = this.last;
     this.last = undefined;
     const local = prior && Date.now() - prior.at < FRESH_MS ? typed(prior.screen, action) : undefined;
