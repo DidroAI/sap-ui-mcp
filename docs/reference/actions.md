@@ -72,7 +72,7 @@ Each entry is an action as above, with three more fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `expect` | object | what the step knows will happen, so the batch goes on through it. Any of `screen` (the screen number; leading zeros do not count), `transaction`, `title` (text the window title contains), `status` (a message type `S`, `I`, `W`, `E`, `A`, or text the message contains), `popup` (`true`: this step opens one; `false`: none is open after it). When the screen is not what `expect` says, the batch ends there |
+| `expect` | object | what the step knows will happen, so the batch goes on through it. Any of `screen` (the screen number; leading zeros do not count), `transaction`, `title` (text the window title contains), `status` (a message type `S`, `I`, `W`, `E`, `A`, or text the message contains), `popup` (`true`: this step opens one; `false`: none is open after it). When the screen is not what `expect` says, the batch ends there; after a write the batch ends whatever `expect` says |
 | `show` | boolean | the answer also holds the screen after this step (to read one tab after another) |
 | `unseen` | boolean | this step may write on a screen the batch reached after you sent it |
 
@@ -87,9 +87,11 @@ the screen after the step before it, and the guard does not judge it.
 The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or
 A, or the screen changes, unless `expect` names it; when `expect` is not
-met; and when SAP is still working. A warning an Enter raised on its own
+met; when SAP is still working; and after an action that may write ran
+(its line keeps SAP's message from right after it). A warning an Enter raised on its own
 screen is accepted with Enter first (up to 3, each judged by the guard);
-an action that may write does not run after it in the same batch. An unknown key in `expect`, an entry
+an action that may write does not run after it in the same batch, and an
+Enter that may write accepts none. An unknown key in `expect`, an entry
 that is not a valid action, or a `/o...` command refuses the whole batch
 before anything runs.
 
