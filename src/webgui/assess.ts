@@ -26,7 +26,7 @@
  * The words and codes are tables in core/words.ts, shared with the other
  * surfaces. To cover a new case, add a word or a code there.
  */
-import { menuSid, resolveId } from "../core/ids.js";
+import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast } from "../core/ids.js";
 import { buttonKey, closes, commit, ending, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
@@ -150,9 +150,9 @@ export function findControl(windows: ViewWindow[], ident: string): ViewControl |
   if ("id" in named) return all.find((c) => c.id === named.id);
   const exact = all.filter((c) => c.id === want);
   if (exact.length) return exact.sort((a, b) => b.window - a.window)[0];
-  if (want.startsWith("wnd[")) want = want.slice(want.lastIndexOf("/") + 1);
-  let hits = all.filter((c) => c.id.endsWith(`/${want}`));
-  if (!hits.length) hits = all.filter((c) => c.id.slice(c.id.lastIndexOf("/") + 1).replace(/^[a-z]+/, "") === want);
+  if (want.startsWith("wnd[")) want = writtenLast(want);
+  let hits = all.filter((c) => endsWithId(c.id, want));
+  if (!hits.length) hits = all.filter((c) => lastSegment(c.id).replace(/^[a-z]+/, "") === want);
   return sameName(hits);
 }
 
@@ -298,8 +298,6 @@ function bareText(t: string): string {
 const INPUT_KINDS = new Set(["field", "dropdown", "checkbox", "radio", "table", "grid", "tree", "text-editor"]);
 
 /** The question of the topmost popup, when it asks whether to save, post, delete...: its question, shortened. */
-/** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
-const TABLE_CELL = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/;
 
 /** A value help's hit list in a popup: list lines or a grid, and no button of its own in its body. */
 function hitList(w: ViewWindow): boolean {
@@ -322,7 +320,7 @@ function commitQuestion(windows: ViewWindow[], language?: string): string | unde
   // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
   // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
   const view = viewDialog(language, top.title);
-  const asks = (c: ViewControl) => c.kind === "label" && !choices.has(c.text) && !(view && TABLE_CELL.test(c.id));
+  const asks = (c: ViewControl) => c.kind === "label" && !choices.has(c.text) && !(view && isTableCell(c.id));
   const whole = [own ? top.title : "", ...top.controls.filter(asks).map((c) => c.text), ...asking].join(" ");
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
   // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
@@ -449,7 +447,7 @@ function updateRun(scene: Scene, ctx: AssessContext): string | undefined {
     .filter((c) => c.kind === "checkbox" || c.kind === "radio")
     .map((c) => {
       const label = c.text.replace(/^\[[x ]\] ?/, "").replace(/ {2}\(read-only\)$/, "");
-      const name = c.id.slice(c.id.lastIndexOf("/") + 1).replace(/^(chk|rad)/, "");
+      const name = lastSegment(c.id).replace(/^(chk|rad)/, "");
       return { label, on: c.text.startsWith("[x]"), is: runSwitch(name, label) };
     });
   const update = switches.find((x) => x.is === "update" && x.on);
@@ -464,7 +462,7 @@ function updateRun(scene: Scene, ctx: AssessContext): string | undefined {
   // A report that asks how its list is to look ends in a list.
   const asksForList = main.controls.some((c) => {
     if (!["field", "checkbox", "radio", "dropdown"].includes(c.kind) || !c.id.includes("/usr/")) return false;
-    const name = c.id.slice(c.id.lastIndexOf("/") + 1).replace(/^(ctxt|txt|chk|rad|cmb)/, "").replace(/-(LOW|HIGH)$/, "");
+    const name = lastSegment(c.id).replace(/^(ctxt|txt|chk|rad|cmb)/, "").replace(/-(LOW|HIGH)$/, "");
     return listChoice(name, c.text.replace(/^\[[x ]\] ?/, "").replace(/ = ".*$/, ""));
   });
   if (asksForList) return undefined;

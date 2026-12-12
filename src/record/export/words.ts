@@ -1,6 +1,7 @@
 /** A recorded step in a tester's words, shared by the exports people read (Cloud ALM, Gherkin) and the comments of the others. */
 import { functionKeyName } from "../../core/vkeys.js";
 import type { Check, SapTest, Step } from "../format.js";
+import { lastSegment } from "../../core/ids.js";
 
 /** SAP's virtual keys as a tester knows them. */
 export function keyName(k: unknown): string {
@@ -10,7 +11,6 @@ export function keyName(k: unknown): string {
   return functionKeyName(k) ?? `key ${k}`;
 }
 
-const lastSegment = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 /** The SAP name in a control's id ("VBAK-VBELN"); none in a Web Dynpro stable id ("page_header.btn_save"). */
 const techOf = (id: string) => {
   const last = lastSegment(id);

@@ -29,7 +29,7 @@
  */
 import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { distance } from "../core/ids.js";
+import { distance, writtenLast } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
 import { closes, commit, ending } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
@@ -729,7 +729,7 @@ export function findTarget(s: DiagScreen, action: Action): Found {
   // path): that name and nothing else. Its last part (`FIELD`) may be another element of the screen.
   const slashed = slashedName(raw);
   if (slashed) return lookup(w, slashed.type === "tabp" ? `{${slashed.name}}` : slashed.name, action, true);
-  const last = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
+  const last = writtenLast(raw);
   // A scripting type prefix (ctxt, txt, chk, btn...): lower case before SAP's upper-case name, or one of the known ones.
   const bare = /^[a-z]+[A-Z%<*]/.test(last) ? last.replace(/^[a-z]+/, "") : last.replace(/^(?:ctxt|txt|lbl|chk|rad|cmb|btn|tbl|pwd)(?=.)/i, "");
   // A classic list's label as scripting names it, lbl[col,row]: that place of the screen, as @row,col.
@@ -839,7 +839,7 @@ export function tableCell(s: DiagScreen, action: Action): Action {
   if (gridRow && action.row === undefined && action.col !== undefined && action.do === "set" && namedControl(s, gridRow[1])?.kind === "grid") return { ...action, id: gridRow[1] ?? "", row: Number(gridRow[2]) };
   if (typeof action.row !== "number" || !/^(set|check|combo|focus|f4|click|dblclick|press)$/.test(action.do)) return action;
   const raw = String(action.id ?? "").trim();
-  const last = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
+  const last = writtenLast(raw);
   const w = active(s);
   if (action.col === undefined || action.col === null || String(action.col).trim() === "") {
     // A column's field name with the row ({"id":"VBAP-MATNR","row":2}): that cell, when no element has the name.

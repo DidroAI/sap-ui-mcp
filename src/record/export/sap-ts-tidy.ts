@@ -12,7 +12,7 @@
  *     as a comment at the top.
  */
 import { type NormalizedAction, WDA_NAME } from "../../core/action.js";
-import { numberedSegment } from "../../core/ids.js";
+import { lastSegment, numberedSegment } from "../../core/ids.js";
 import { functionKeyName } from "../../core/vkeys.js";
 import { vkeyNumber } from "../../sapgui/keys.js";
 import { codeOf, draftTest, literal } from "../../sdk/code.js";
@@ -33,7 +33,7 @@ export function keyName(key: unknown): string | number | undefined {
   return name !== undefined && vkeyNumber(name) === key ? name : key;
 }
 
-const numbered = (id: string) => numberedSegment(id.slice(id.lastIndexOf("/") + 1));
+const numbered = (id: string) => numberedSegment(lastSegment(id));
 const indent = (lines: string[]) => lines.map((l) => (l ? `  ${l}` : l));
 const opens = (s: Step) => (s.action?.do === "okcode" && /^\/n\S/i.test(String(s.action.value ?? ""))) || (s.action?.do === "open" && WDA_NAME.test(String(s.action.app ?? "")));
 const same = (a: Step["on"], b: Step["on"]) => !!a && !!b && a.program === b.program && a.screen === b.screen && a.transaction === b.transaction;

@@ -5,7 +5,7 @@
  */
 import type { Frame, Page } from "playwright-core";
 import { ROW_CAP } from "../core/compact.js";
-import { names, resolveId, severalText, shortIds } from "../core/ids.js";
+import { idSegments, lastSegment, names, parentId, resolveId, severalText, shortIds } from "../core/ids.js";
 import { dateFormatOf } from "../core/notation.js";
 import { ActionError } from "../core/types.js";
 import { isDebuggerScreen, LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
@@ -255,7 +255,7 @@ export function resolveIn(view: string, ident: string): string {
   // page would press one, the guard might judge another. Refused with their full ids.
   const want = ident.trim();
   const lines = view.split("\n").filter((l) => l.startsWith("wnd[")).map((l) => ({ id: idOf(l), kind: l.split("  ")[1] ?? "" }));
-  const hits = lines.filter((x) => x.id.slice(x.id.lastIndexOf("/") + 1).replace(/^[a-z]+/, "") === want);
+  const hits = lines.filter((x) => lastSegment(x.id).replace(/^[a-z]+/, "") === want);
   const own = hits.filter((x) => x.kind !== "label");
   const pool = own.length ? own : hits;
   const top = Math.max(...pool.map((x) => Number(/^wnd\[(\d+)\]/.exec(x.id)?.[1] ?? 0)));
@@ -272,12 +272,12 @@ export function resolveIn(view: string, ident: string): string {
  */
 function containerIn(ids: string[], ident: string): string | undefined {
   const want = ident.trim();
-  const tail = want.slice(want.lastIndexOf("/") + 1);
+  const tail = lastSegment(want);
   // Only the containers the compact view prints: another (cntlGRID1, a subscreen) is read by its control's id.
-  if (!/^(tabs[^/]+|tbar\[\d+\])$/.test(tail) || ids.some((id) => id.slice(id.lastIndexOf("/") + 1) === tail)) return undefined;
+  if (!/^(tabs.+|tbar\[\d+\])$/.test(tail) || ids.some((id) => lastSegment(id) === tail)) return undefined;
   const boxes = new Set<string>();
   for (const id of ids) {
-    const parts = id.split("/");
+    const parts = idSegments(id);
     for (let i = 2; i < parts.length; i++) boxes.add(parts.slice(0, i).join("/"));
   }
   let hits = [...boxes].filter((b) => b === want || names(b, want.replace(/^wnd\[\d+\]\//, "")) && (!/^wnd\[/.test(want) || b.startsWith(want.slice(0, want.indexOf("/") + 1))));
@@ -291,7 +291,7 @@ function tabsOf(view: string, strip: string): { id: string; title: string; selec
   const out: { id: string; title: string; selected: boolean }[] = [];
   for (const l of view.split("\n")) {
     const id = idOf(l);
-    if (!id.startsWith(`${strip}/`) || id.slice(strip.length + 1).includes("/") || l.split("  ")[1] !== "tab") continue;
+    if (parentId(id) !== strip || l.split("  ")[1] !== "tab") continue;
     const title = (l.split("  ")[2] ?? "").replace(/\s*\(selected\)$/, "");
     out.push({ id, title, selected: / \(selected\)$/.test(l.split("  ")[2] ?? "") });
   }
@@ -307,7 +307,7 @@ function tabsOf(view: string, strip: string): { id: string; title: string; selec
 export function tabOfStrip(view: string, action: { do: string; id?: unknown; value?: unknown }): string | undefined {
   if (!["select", "press", "click"].includes(action.do) || typeof action.id !== "string") return undefined;
   const strip = containerIn(viewIds(view), action.id);
-  if (!strip || !/^tabs/.test(strip.slice(strip.lastIndexOf("/") + 1))) return undefined;
+  if (!strip || !/^tabs/.test(lastSegment(strip))) return undefined;
   const tabs = tabsOf(view, strip);
   if (!tabs.length) return undefined;
   const want = typeof action.value === "string" ? action.value.trim() : "";
@@ -318,7 +318,7 @@ export function tabOfStrip(view: string, action: { do: string; id?: unknown; val
       (tabs.filter((t) => t.title.toLowerCase().startsWith(low)).length === 1 ? tabs.find((t) => t.title.toLowerCase().startsWith(low)) : undefined))
     : undefined;
   if (hit) return hit.id;
-  const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  const tail = lastSegment;
   const first = tabs.find((t) => !t.selected) ?? tabs[0];
   throw new ActionError(
     `${action.id.trim()} is a tab strip${want ? ` with no tab "${want}"` : ""}: select one of its tabs by its id, e.g. {"do":"select","id":"${tail(first?.id ?? "")}"}. Tabs: ${tabs.map((t) => `${tail(t.id)} ${t.title}${t.selected ? " (selected)" : ""}`).join(", ")}.`,
@@ -336,11 +336,11 @@ export function containerRefusal(view: string, action: { do: string; id?: unknow
   const ident = action.id;
   const box = containerIn(viewIds(view), ident);
   if (!box) return undefined;
-  const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+  const tail = lastSegment;
   const strip = /^tabs/.test(tail(box));
   const kids = view
     .split("\n")
-    .filter((l) => idOf(l).startsWith(`${box}/`) && !idOf(l).slice(box.length + 1).includes("/") && l.split("  ")[1] === (strip ? "tab" : "button"))
+    .filter((l) => parentId(idOf(l)) === box && l.split("  ")[1] === (strip ? "tab" : "button"))
     .map((l) => `${tail(idOf(l))} ${(l.split("  ")[2] ?? "").trim()}`.trim());
   const list = kids.length ? ` ${strip ? "Tabs" : "Buttons"}: ${kids.slice(0, 12).join(", ")}${kids.length > 12 ? ", ..." : ""}.` : "";
   return strip

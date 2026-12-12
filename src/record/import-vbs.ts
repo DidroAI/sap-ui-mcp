@@ -13,6 +13,7 @@
  */
 import { entryCode } from "../sapgui/assess.js";
 import { FORMAT, parseTest, type Capture, type Check, type SapTest, type Step, serializeTest } from "./format.js";
+import { lastSegment } from "../core/ids.js";
 
 export class VbsImportError extends Error {
   override name = "VbsImportError";
@@ -237,8 +238,9 @@ const DROP_ID_PREFIX = /^\/app\/con\[\d+\]\/ses\[\d+\]\//i;
 const OKCODE_FIELD = /^wnd\[\d+\]\/tbar\[0\]\/okcd$/i;
 const ENTER_BUTTON = /^wnd\[\d+\]\/tbar\[0\]\/btn\[0\]$/i;
 const WINDOW = /^wnd\[\d+\]$/i;
-/** A password field: its id starts with "pwd" (as sapgui/index.ts tells one). */
+/** A password field: its id starts with "pwd" (as sapgui/index.ts tells one; `pwd/NS/FIELD` too). */
 const PASSWORD_ID = /(^|\/)pwd[^/]*$/i;
+const isPasswordId = (id: string): boolean => PASSWORD_ID.test(id) || /^pwd/i.test(lastSegment(id));
 
 interface Pending {
   /** A command typed into the command field, waiting for Enter. */
@@ -485,7 +487,7 @@ export function importVbs(source: string, opts: { name: string; at: string; file
         if (st.assign === undefined) break;
         flush();
         // This server never types a password, and a test file is shared: the value is not written anywhere.
-        if (PASSWORD_ID.test(id)) fail(line, code, "a password is not imported: this server never types one", "Remove the line and import again; type the password yourself when the replay reaches it.");
+        if (isPasswordId(id)) fail(line, code, "a password is not imported: this server never types one", "Remove the line and import again; type the password yourself when the replay reaches it.");
         if (OKCODE_FIELD.test(id)) {
           p.okcode = { id, value: text(st.assign), line };
           p.focus = undefined;

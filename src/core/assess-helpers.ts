@@ -5,6 +5,7 @@
  * parameter here, with why.
  */
 import { ActionError, type Assessment } from "./types.js";
+import { lastSegment } from "./ids.js";
 
 export const commit = (reason: string): Assessment => ({ risk: "commit", reason });
 /** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule (SAP_ALLOW_LOGOFF). */
@@ -35,8 +36,7 @@ export function buttonKey(id: string): number | undefined {
  * Not core/diff.ts's sapName, which reads only a field's name and gives none for anything else.
  */
 export const sapName = (id: string) =>
-  id
-    .slice(id.lastIndexOf("/") + 1)
+  lastSegment(id)
     .replace(/^[a-z]+/, "")
     .replace(/\[[\d,]+\]$/, "");
 

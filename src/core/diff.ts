@@ -19,6 +19,7 @@
  * whole: `~` its line, then all its rows as they are now. Four or more fields
  * that only closed for input (or opened again) share one line.
  */
+import { writtenLast } from "./ids.js";
 
 /** The id of a control line: everything before the first two spaces. */
 const keyOf = (line: string): string => line.split("  ", 1)[0] ?? line;
@@ -186,7 +187,7 @@ export function sameControl(line: string, acted: string): boolean {
 
 /** A SAP GUI field's name in an id (`wnd[0]/usr/ctxtVBKD-BSTKD`, `txtVBKD-BSTKD`, `VBKD-BSTKD`): without its path and type. */
 function sapName(id: string): string | undefined {
-  return /^(?:.*\/)?(?:txt|ctxt|chk|rad|cmb|pwd)?([A-Z0-9_%][A-Z0-9_%-]*)$/.exec(id)?.[1];
+  return /^(?:txt|ctxt|chk|rad|cmb|pwd)?([A-Z0-9_%/][A-Z0-9_%/-]*)$/.exec(writtenLast(id))?.[1];
 }
 
 /** What a table's or a grid's columns become when the agent was given them last on the same visit to a screen. */

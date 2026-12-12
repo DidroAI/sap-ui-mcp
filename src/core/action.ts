@@ -212,7 +212,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
   // - okcode's command sent as "key" or "id" ({"do":"okcode","key":"/nFD10N"}): 10 refusals;
   // - "select" with a value on a dropdown ("cmb..." ids, SAP GUI and Web GUI) is "combo": SAP GUI refused it, and
   //   Web GUI selected nothing (VA01 order reason, four turns).
-  if (typeof out.id === "string") out.id = out.id.replace(/(^|\/)(tabs[A-Za-z0-9_]+)-(tabp[^/]+)$/, "$1$2/$3");
+  if (typeof out.id === "string") out.id = out.id.replace(/(^|\/)(tabs[A-Za-z0-9_]+)-(tabp(?:[^/]|\/(?![a-z]))+)$/, "$1$2/$3");
   if (verb === "open" && (typeof out.app !== "string" || !out.app.trim()) && typeof out.id === "string" && out.id.trim()) {
     out.app = out.id;
     delete out.id;

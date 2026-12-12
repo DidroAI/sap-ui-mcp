@@ -5,7 +5,7 @@
  */
 import type { Locator } from "playwright-core";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { closestText } from "../core/ids.js";
+import { closestText, lastSegment } from "../core/ids.js";
 import { ActionError } from "../core/types.js";
 import { vkey } from "./keys.js";
 import { focusListOwner, listOverMarked, type MarkedControl, markControl, menuRowOpen, normalizeLsdata, openOverlay } from "./page.js";
@@ -202,7 +202,7 @@ export const isListInput = (c: Pick<MarkedControl, "type" | "tag">): boolean => 
 
 /** The action a control of this type takes, written out for an error that names the right verb; undefined when there is none to name. */
 export function verbFor(type: string, sid: string): string | undefined {
-  const id = sid.slice(sid.lastIndexOf("/") + 1);
+  const id = lastSegment(sid);
   if (type === "GuiButton") return `{"do":"press","id":"${id}"}`;
   if (type === "GuiTab" || type === "GuiRadioButton") return `{"do":"select","id":"${id}"}`;
   if (type === "GuiCheckBox") return `{"do":"check","id":"${id}","value":true}`;
