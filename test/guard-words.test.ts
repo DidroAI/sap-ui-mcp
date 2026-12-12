@@ -218,3 +218,62 @@ describe("the shared safe-word rule holds on DIAG as on SAP GUI (COM)", () => {
     }
   });
 });
+
+/**
+ * Field test 2026-12-12, F9: reads refused as writes by their labels. Each is a read in every language the guard
+ * reads, and runs under SAP_WRITE=off on every surface; the labels beside them that write stay refused.
+ */
+describe("labels that only read run under writes off; the like that write stay refused (F9)", () => {
+  test("Cancel naming the dialog, Import Overview, Position, a view switch, organizational data, a job selection: run", () => {
+    for (const text of [
+      "Cancel dialog (Escape)",
+      "Cancel dialog",
+      "Cancel Window (F12)",
+      "Annuler la fenêtre",
+      "Import Overview (F5)",
+      "Import History",
+      "Position...",
+      "Position cursor",
+      "Positionieren...",
+      "Text View",
+      "Chart View",
+      "Textansicht",
+      "Organizational data (Ctrl+F9)",
+      "Job Selection",
+      "Extended Job Selection (F6)",
+      "Job Selection (Job Overview: All Jobs (Shift+F1))",
+      "Job details (Job Details (F2))",
+      "Jobübersicht",
+    ])
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "navigate", true]);
+  });
+  test("a cancel word with an object, Import with anything else, Position or View with an act word, a job function: refused", () => {
+    for (const text of [
+      "Cancel document",
+      "Cancel dialog document",
+      "Cancel Order",
+      "Import",
+      "Import Request",
+      "Import Queue",
+      "Import All Requests",
+      "Position Transfer",
+      "Copy Text View",
+      "Delete Chart View",
+      "Copy organizational data",
+      "Job",
+      "Jobs",
+      "Job Wizard",
+      "Job Status",
+      "Change Job Status",
+      "Schedule Job Overview",
+      "Copy Job details",
+      "Release Job Selection",
+      "Start all jobs",
+    ])
+      for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+  });
+  test("the words themselves: a booking query names no posting; Booking, Book and Post Query still post", () => {
+    for (const text of ["C_AcademicEventBookingQry", "Booking Query", "Posting Cube", "Import Overview", "Cancel dialog (Escape)"]) expect([text, commitWord(text)]).toEqual([text, undefined]);
+    for (const text of ["Booking", "Book Query", "Post Query", "BookingRun", "Import", "ImportOverviewNow Import", "Cancel dialog document"]) expect([text, commitWord(text) !== undefined]).toEqual([text, true]);
+  });
+});

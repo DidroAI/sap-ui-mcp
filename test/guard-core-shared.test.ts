@@ -140,8 +140,8 @@ describe("what each surface keeps of its own, as a parameter", () => {
   });
 
   test("act words: Web GUI weighs one that only names a shown record, the other surfaces do not", () => {
-    expect(actsIn("Display Job Log")).toBeUndefined();
-    expect(actsIn("Display Job Log", false)).toBe("job");
+    expect(actsIn("Display Output Log")).toBeUndefined();
+    expect(actsIn("Display Output Log", false)).toBe("output");
     // A preview's own words aside on both; an act word beside it counts on both.
     expect([actsIn("Print Preview"), actsIn("Print Preview", false)]).toEqual([undefined, undefined]);
     expect(actsIn("Preview and Print", false)).toBe("print");

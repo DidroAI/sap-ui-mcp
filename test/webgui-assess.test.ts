@@ -528,7 +528,7 @@ describe("assess: a word for a function that acts outweighs a safe word", () => 
       expect([text, risk({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", text), MENUS, { language })]).toEqual([text, "navigate"]);
   });
   test("the refusal names the word that outweighed the safe one", () => {
-    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Job details"))).toBe('button "Job details": "job" names a function that acts beyond the screen, so it is treated as a write');
+    expect(reason({ do: "press", id: "btnBT_DETAIL" }, EDIT.replace("Display item details", "Transfer details"))).toBe('button "Transfer details": "transfer" names a function that acts beyond the screen, so it is treated as a write');
     const menus: MenuEntry[] = [...MENUS, { sid: "wnd[0]/mbar/menu[1]/menu[2]", text: "Print Overview", key: "" }];
     expect(reason({ do: "select", id: "wnd[0]/mbar/menu[1]/menu[2]" }, EDIT, menus)).toBe('menu entry "Print Overview": "print" names a function that acts beyond the screen, so it is treated as a write');
   });
@@ -1077,5 +1077,40 @@ describe("the views' notes leave parseView and the verdicts as they were", () =>
       const reason = (r: string | undefined) => r?.replace(/ \(greyed out: SAP does not offer it now\)/, "");
       expect([JSON.stringify(a), after.risk, reason(after.reason)]).toEqual([JSON.stringify(a), before.risk, before.reason]);
     }
+  });
+});
+
+// Field test 2026-12-12, F9: the Web GUI screens of the refusals, synthetic.
+describe("assess: reads refused by their labels in the field test run under writes off (F9)", () => {
+  const POPUP = [
+    ...EDIT.split("\n"),
+    'WINDOW wnd[1]  "Synthetic Selection"',
+    'wnd[1]/usr/txtKEY1-LOW  field  Name = ""  (edit)',
+    "wnd[1]/tbar[0]/btn[0]  button  Execute (Enter)",
+    "wnd[1]/tbar[0]/btn[12]  button  Cancel dialog (Escape)",
+  ].join("\n");
+  const JOBS = [
+    "TRANSACTION ZT37  PROGRAM ZPROG  SCREEN 120  SYSTEM XYZ (100) host",
+    'WINDOW wnd[0]  "Synthetic Job Overview"',
+    "wnd[0]/tbar[0]/okcd  command-field",
+    "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+    "wnd[0]/tbar[1]/btn[2]  button  Job details (Job Details (F2))",
+    "wnd[0]/tbar[1]/btn[5]  button  Import Overview (F5)",
+    "wnd[0]/tbar[1]/btn[6]  button  Extended Job Selection (F6)",
+    "wnd[0]/tbar[1]/btn[13]  button  Job Selection (Job Overview: All Jobs (Shift+F1))",
+    "wnd[0]/tbar[1]/btn[14]  button  Import (Shift+F2)",
+    "wnd[0]/tbar[1]/btn[16]  button  Job Wizard (Shift+F4)",
+    "wnd[0]/usr/btnVIM_POSI_PUSH  button  Position...",
+    "wnd[0]/usr/btnTXT  button  Text View",
+  ].join("\n");
+  test("a popup's Cancel naming the dialog leaves it; its Execute (Enter) on a popup selection stays refused", () => {
+    expect(risk({ do: "press", id: "wnd[1]/tbar[0]/btn[12]" }, POPUP)).toBe("navigate");
+    // What Execute runs after a popup's selection is the program's code, not a report: not known to be safe.
+    expect(risk({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, POPUP)).toBe("commit");
+  });
+  test("job selection and details, Import Overview, Position, a view switch: navigate; Import and a job function stay writes", () => {
+    for (const id of ["wnd[0]/tbar[1]/btn[2]", "wnd[0]/tbar[1]/btn[5]", "wnd[0]/tbar[1]/btn[6]", "wnd[0]/tbar[1]/btn[13]", "wnd[0]/usr/btnVIM_POSI_PUSH", "wnd[0]/usr/btnTXT"])
+      expect([id, risk({ do: "press", id }, JOBS)]).toEqual([id, "navigate"]);
+    for (const id of ["wnd[0]/tbar[1]/btn[14]", "wnd[0]/tbar[1]/btn[16]"]) expect([id, risk({ do: "press", id }, JOBS)]).toEqual([id, "commit"]);
   });
 });

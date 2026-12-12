@@ -141,7 +141,7 @@ describe("words: round 2 of the review of v0.6.1 (CW1)", () => {
     for (const text of ["Account Assignment", "Distribution Channel", "Kontierung", "Zuordnung"]) expect([text, actWord(text)]).toEqual([text, undefined]);
   });
   test("a function that acts outweighs a safe word in safeWord itself, a preview's own words aside", () => {
-    for (const [language, text] of [["EN", "Show and Assign"], ["EN", "Check and Distribute"], ["EN", "Exe. Check"], ["DE", "Ausf. Prüfung"], ["EN", "Job details"], ["EN", "Preview and print"], ["EN", "Print without preview"], ["EN", "S&how and Assign"]])
+    for (const [language, text] of [["EN", "Show and Assign"], ["EN", "Check and Distribute"], ["EN", "Exe. Check"], ["DE", "Ausf. Prüfung"], ["EN", "Transfer details"], ["EN", "Preview and print"], ["EN", "Print without preview"], ["EN", "S&how and Assign"]])
       expect([text, safeWord(language, text)]).toEqual([text, undefined]);
     const previews: [string, string, string][] = [["EN", "Print preview", "print preview"], ["EN", "Header output preview", "preview"], ["DE", "Ausgabevorschau", "show information"], ["ES", "Vista previa de impresión", "print preview"]];
     for (const [language, text, means] of previews) expect([text, safeWord(language, text)]).toEqual([text, means]);
