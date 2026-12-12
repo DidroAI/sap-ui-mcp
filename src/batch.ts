@@ -389,7 +389,7 @@ export const SLOW_MS = 5000;
  * control's type and id go when the id is the one the agent wrote, or a tail of it: "press Button #btnGo" is "press".
  */
 export function trimNote(note: string, wrote: unknown, fiori: boolean): string {
-  let out = note.replace(/; idle \((?:waitForUI5|busy state), (\d+) ms\)/g, (m, ms: string) => (Number(ms) < SLOW_MS ? "" : m));
+  let out = note.replace(/; idle \((?:waitForUI5|busy state|requests and busy state), (\d+) ms\)/g, (m, ms: string) => (Number(ms) < SLOW_MS ? "" : m));
   if (!fiori || typeof wrote !== "string") return out;
   const w = wrote.trim().replace(/^#/, "");
   const echo = /^(\w+) [\w.]+ #(\S+?)(?=;|\s|$)/.exec(out);

@@ -620,7 +620,7 @@ export class FioriDriver implements Driver {
   info: SessionInfo;
   private page: Page;
   private recordReplay: boolean;
-  /** waitForUI5 timed out while the page showed no busy sign, this many times in a row. */
+  /** waitForUI5 ran out while the page showed no busy sign, this many times in a row. */
   private rrMisses = 0;
   /** When the last idle wait ended. */
   private idleAt = 0;
@@ -794,7 +794,7 @@ export class FioriDriver implements Driver {
           continue;
         }
         note = r;
-        if (/waitForUI5 timed out/.test(r) && r.startsWith("idle")) {
+        if (r.includes("UI5 still waits on") && r.startsWith("idle")) {
           // The autowaiter saw work the page never finishes (a poll, a socket): after two such waits, trust the busy state alone.
           if (++this.rrMisses >= 2) this.recordReplay = false;
         } else if (r.startsWith("idle")) this.rrMisses = 0;
@@ -806,7 +806,7 @@ export class FioriDriver implements Driver {
     this.idleAt = Date.now();
     // A launchpad whose logon expired looks busy: its OData requests never come back (live 2026-11-20, an agent
     // spent 5 minutes on it). When a wait ran out, SAP is asked once whether this tab is still logged on.
-    if ((note.startsWith("busy:") || note.includes("waitForUI5 timed out")) && (await logonState(this.page, this.info.client)) === "expired") throw new ActionError(FIORI_LOGGED_OFF);
+    if ((note.startsWith("busy:") || note.includes("UI5 still waits on")) && (await logonState(this.page, this.info.client)) === "expired") throw new ActionError(FIORI_LOGGED_OFF);
     return note || "no UI5";
   }
 
