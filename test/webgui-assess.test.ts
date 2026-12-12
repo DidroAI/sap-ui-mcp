@@ -1113,4 +1113,16 @@ describe("assess: reads refused by their labels in the field test run under writ
       expect([id, risk({ do: "press", id }, JOBS)]).toEqual([id, "navigate"]);
     for (const id of ["wnd[0]/tbar[1]/btn[14]", "wnd[0]/tbar[1]/btn[16]"]) expect([id, risk({ do: "press", id }, JOBS)]).toEqual([id, "commit"]);
   });
+  test("on a screen that only displays, a verb beside a record of jobs stays refused", () => {
+    const display = [
+      "TRANSACTION ZT37  PROGRAM ZPROG  SCREEN 130  SYSTEM XYZ (100) host",
+      'WINDOW wnd[0]  "Display Job"',
+      "wnd[0]/tbar[0]/okcd  command-field",
+      "wnd[0]/tbar[1]/btn[7]  button  Stop all jobs",
+      "wnd[0]/tbar[1]/btn[8]  button  Stop job details",
+      "wnd[0]/tbar[1]/btn[9]  button  Job details",
+    ].join("\n");
+    for (const id of ["wnd[0]/tbar[1]/btn[7]", "wnd[0]/tbar[1]/btn[8]"]) expect([id, risk({ do: "press", id }, display)]).toEqual([id, "commit"]);
+    expect(risk({ do: "press", id: "wnd[0]/tbar[1]/btn[9]" }, display)).toBe("navigate");
+  });
 });

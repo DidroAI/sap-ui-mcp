@@ -1077,22 +1077,25 @@ const ACT_WORDS: Record<SafeLanguage, string> = {
 };
 const ACT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.values(ACT_WORDS).join("|")})(?![\\p{L}\\p{N}])`, "iu");
 
-/** Does a text name a function that acts beyond the screen (print, issue output, run, schedule...)? The word, or undefined. */
 /**
- * "Job" names a scheduled program, an act word ("Schedule Job", "Job Wizard", "Jobs"). Before a record shown it is
- * that record's noun: "Job Selection", "Extended Job Selection", "Job Overview: All Jobs", "Job details" (SM36, SM37,
- * field test 2026-12-12 F9), "Jobübersicht", "Jobauswahl". Those open a selection or a list of jobs and run none.
- * Only there, and only in a text that does not name scheduling (English has no act word for it but "job"): every
- * other word is still weighed ("Release Job Selection", "Copy Job details").
+ * "Job" names a scheduled program, an act word ("Schedule Job", "Job Wizard", "Jobs"). In a label that only names a
+ * record of jobs shown it is that record's noun: "Job Selection", "Extended Job Selection", "Job Overview: All Jobs",
+ * "Job details", "Display Job Log" (SM36, SM37, field test 2026-12-12 F9), "Jobübersicht", "Jobauswahl". Those open a
+ * selection or a list of jobs and run none. Only as the whole label: any other word left beside the record ("Stop job
+ * details", "Kill all jobs", "Release Job Selection") keeps "job" as the act word, since English has no other word
+ * for what is done to a job.
  */
 const JOB_RECORD_RE = /(?<![\p{L}\p{N}])(?:(?:all|own|my)\s+jobs|jobs?\s+(?:selection|overview|details?|logs?|list|monitor))(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])job(?:übersicht|auswahl|details?|protokoll|liste)(?![\p{L}\p{N}])/giu;
-const SCHEDULES_RE = /schedul|einplan|planifi|programa|planific|\bplan\b/iu;
+/** What may stand beside a record of jobs in a label that only shows it: a display word, a key and punctuation. */
+const JOB_RECORD_REST = /^(?:extended|erweiterte|simple|einfache|display|show|view|anzeigen|ctrl|strg|shift|umsch|umschalt|alt|f\d{1,2})$/iu;
 const withoutJobRecords = (t: string): string => {
-  if (SCHEDULES_RE.test(t) || !JOB_RECORD_RE.test(t.replace(/\s+/g, " "))) return t;
-  JOB_RECORD_RE.lastIndex = 0;
-  return t.replace(/\s+/g, " ").replace(JOB_RECORD_RE, " record ");
+  const rest = t.replace(/\s+/g, " ").replace(JOB_RECORD_RE, " ");
+  if (rest === t.replace(/\s+/g, " ")) return t;
+  const words = rest.split(/[\s.…:,;()[\]+\-]+/u).filter(Boolean);
+  return words.every((w) => JOB_RECORD_REST.test(w)) ? rest : t;
 };
 
+/** Does a text name a function that acts beyond the screen (print, issue output, run, schedule...)? The word, or undefined. */
 export function actWord(...texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
     for (const r of readings(text, false, true)) {

@@ -140,6 +140,13 @@ describe("words: round 2 of the review of v0.6.1 (CW1)", () => {
     // The nouns name a tab or a field, not a function.
     for (const text of ["Account Assignment", "Distribution Channel", "Kontierung", "Zuordnung"]) expect([text, actWord(text)]).toEqual([text, undefined]);
   });
+  test("a record of jobs is no act word only as the whole label (F9)", () => {
+    for (const text of ["Job Selection", "Extended Job Selection (F6)", "Job Selection (Job Overview: All Jobs (Shift+F1))", "Job details (Job Details (F2))", "Display Job Log", "Jobübersicht", "Erweiterte Jobauswahl"])
+      expect([text, actWord(text)]).toEqual([text, undefined]);
+    // Any other word beside it keeps "job": English has no other word for what is done to a job.
+    for (const [text, word] of [["Stop all jobs", "jobs"], ["Kill own jobs", "jobs"], ["Terminate all jobs", "jobs"], ["Move own jobs", "jobs"], ["Stop job details", "job"], ["Kill job selection", "job"], ["Change job details", "job"], ["Schedule Job Overview", "job"], ["Jobauswahl freigeben", "jobauswahl"]])
+      expect([text, actWord(text)]).toEqual([text, word]);
+  });
   test("a function that acts outweighs a safe word in safeWord itself, a preview's own words aside", () => {
     for (const [language, text] of [["EN", "Show and Assign"], ["EN", "Check and Distribute"], ["EN", "Exe. Check"], ["DE", "Ausf. Prüfung"], ["EN", "Transfer details"], ["EN", "Preview and print"], ["EN", "Print without preview"], ["EN", "S&how and Assign"]])
       expect([text, safeWord(language, text)]).toEqual([text, undefined]);

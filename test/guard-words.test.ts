@@ -269,6 +269,12 @@ describe("labels that only read run under writes off; the like that write stay r
       "Copy Job details",
       "Release Job Selection",
       "Start all jobs",
+      // A verb that is neither a commit nor an act word beside a record of jobs: "job" stays the act word (F9 review).
+      "Stop job details",
+      "Kill job selection",
+      "Terminate jobs overview",
+      "Free job details",
+      "Abort own jobs",
     ])
       for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
   });
