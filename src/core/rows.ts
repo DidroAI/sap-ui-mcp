@@ -487,7 +487,7 @@ async function readList(source: RowSource, id: string, from: number, to: number,
     ? ""
     : webgui
       ? ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" and "row" in actions take these numbers. A cell id counts rows on the screen: row ${firstOn[0]} is lbl[col,${firstOn[1]}] now, col in braces.`
-      : ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" takes these numbers. "row" in actions and cell ids count rows on the screen, as sap_look shows them: row ${firstOn[0]} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]) now, col in braces.`;
+      : ` Rows are numbered in the whole list (line 0 is the first line below ${fixed} title row${fixed === 1 ? "" : "s"}): "rows" takes these numbers. "row" in actions and cell ids count rows on the screen, as the screen view shows them (not the numbers above): row ${firstOn[0]} is screen row ${firstOn[1]} (lbl[col,${firstOn[1]}]) now, col in braces.`;
   const left = `${page.left ? ` ${page.left} rows that hold none of these columns are left out.` : ""}${page.said ? ` ${page.said}.` : ""}`;
   const scrolledTo = restored ? ` the list is scrolled back to line ${prior?.first ?? 0}, as it was.` : " the control is now scrolled there.";
   const moreTitles = titlesLeft ? ` ${titlesLeft} more title line${titlesLeft === 1 ? "" : "s"} (the list's header) come with "rows" from 0.` : "";

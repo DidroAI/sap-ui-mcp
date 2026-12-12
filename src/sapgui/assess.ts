@@ -531,8 +531,9 @@ export function kindRefusal(action: Action, target: Control): string | undefined
   if (action.do === "press" || action.do === "click")
     return target.type === "GuiButton" || target.type === "GuiTab"
       ? undefined
-      : // A label or a text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).
-        /^Gui(Label|TextField|CTextField)$/.test(target.type)
+      : // A label or a read-only text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).
+        // An input field keeps "set": that is what an agent clicking it most likely wants.
+        target.type === "GuiLabel" || (/^Gui(TextField|CTextField)$/.test(target.type) && target.changeable !== true)
         ? `${id} is a ${target.type}, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.`
         : `${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`;
   if (action.do !== "select" || target.type === "GuiButton" || target.type === "GuiCheckBox" || SELECT_TYPES.has(target.type)) return undefined;

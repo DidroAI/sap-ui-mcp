@@ -177,7 +177,7 @@ describe("SAP GUI: a classic list's line by row", () => {
   test("a select by row is a read and says how to open the line", async () => {
     const r = await serve(hitList(), { do: "select", id: "usr", row: 3 });
     expect(r.assessment).toEqual({ risk: "read", reason: "focus" });
-    expect(r.answer).toBe("focus wnd[1]/usr/lbl[1,3] (row 3 of the list: dblclick opens it; Copy, Choose (F2) and the list's functions act on this line)");
+    expect(r.answer).toBe("focus wnd[1]/usr/lbl[1,3] (row 3 of the list: \"100\"; dblclick opens it; Copy, Choose (F2) and the list's functions act on this line)");
   });
 
   test("a double-click on a line is F2: where F2 posts it is a commit, refused under writes off, and nothing is sent", async () => {
@@ -193,7 +193,7 @@ describe("SAP GUI: a classic list's line by row", () => {
     const r = await serve(report("Choose"), { do: "dblclick", id: "usr", row: 3 });
     expect(r.assessment.risk).toBe("navigate");
     expect(r.acts).toEqual([{ do: "dblclick", id: "wnd[0]/usr/lbl[1,3]" }]);
-    expect(r.answer).toBe("double-click wnd[0]/usr/lbl[1,3] (row 3 of the list)");
+    expect(r.answer).toBe('double-click wnd[0]/usr/lbl[1,3] (row 3 of the list: "4712")');
   });
 
   test("the cursor on a line sends no key: a read also where F2 posts", async () => {
@@ -236,6 +236,54 @@ describe("SAP GUI: a classic list's line by row", () => {
     expect(text).toBe('wnd[0]/usr/lblZTEXT is a GuiLabel, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.');
   });
 
+  test('a click on an input field still says "set"; a read-only text gets the label\'s verbs', async () => {
+    const s = selection();
+    s.windows[0]?.controls.push(ctl("wnd[0]/usr/txtZNAME", "GuiTextField", "", { changeable: true }), ctl("wnd[0]/usr/txtZSHOWN", "GuiTextField", "4711", { changeable: false }));
+    for (const raw of [{ do: "click", id: "ctxtZBUKRS" }, { do: "press", id: "txtZNAME" }]) {
+      const { text, acts } = await refusal(s, raw);
+      expect(text).toContain('"set" for a field');
+      expect(text).not.toContain("dblclick");
+      expect(acts).toEqual([]);
+    }
+    expect((await refusal(s, { do: "click", id: "txtZSHOWN" })).text).toBe('wnd[0]/usr/txtZSHOWN is a GuiTextField, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.');
+  });
+
+  test("a scrolled list with title rows: a whole-list number used as \"row\" hits a screen row, and the answer names that cell's text", async () => {
+    // 60 lines, 10 on the screen at screen rows 3 to 12 under a title at row 1; scrolled to line 20.
+    let pos = 20;
+    const area = "wnd[0]/usr";
+    const scr = (): Screen => {
+      const cs: Control[] = [ctl("wnd[0]", "GuiMainWindow", "Docs"), ctl(area, "GuiUserArea", "", { scroll: { position: pos, maximum: 50, pageSize: 10 } }), ctl(`${area}/lbl[1,1]`, "GuiLabel", "Doc")];
+      for (let r = 0; r < 10; r++) cs.push(ctl(`${area}/lbl[1,${r + 3}]`, "GuiLabel", `DOC${pos + r}`));
+      return { transaction: "ZDOC", program: "ZDOC", screen: "0100", language: "EN", activeWindow: "wnd[0]", windows: [{ id: "wnd[0]", title: "Docs", controls: cs }] };
+    };
+    const acts: unknown[] = [];
+    const host: Transport = {
+      async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+        if (op === "screen") return scr() as T;
+        if (op === "describe") return { found: false } as T;
+        if (op === "act") {
+          const a = params.action as { do: string; to?: unknown };
+          acts.push(a);
+          if (a.do === "scroll" && typeof a.to === "number") pos = Math.max(0, Math.min(50, a.to));
+          return { done: true, first: pos } as T;
+        }
+        throw new HostError(`UNKNOWN_OP: ${op}`);
+      },
+      close() {},
+    };
+    const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
+    const read = await d.look({ id: "usr", rows: { from: 0, to: 3 }, compact: true });
+    expect(read).toContain("as the screen view shows them (not the numbers above)");
+    acts.length = 0;
+    const a = normalizeAction({ do: "dblclick", id: "usr", row: 5 } as Action);
+    const assessment = await d.assess(a);
+    const answer = await d.act(asJudged(a, assessment));
+    // Screen row 5 is the list's third line on the screen, whatever the read numbered 5: the answer says which.
+    expect(acts).toEqual([{ do: "dblclick", id: "wnd[0]/usr/lbl[1,5]" }]);
+    expect(answer).toBe(`double-click wnd[0]/usr/lbl[1,5] (row 5 of the list: "DOC${pos + 2}")`);
+  });
+
   test("the view tells that \"row\" in actions takes the screen rows it shows", () => {
     const s = hitList();
     const view = compact(fullView(s), {});
@@ -246,7 +294,7 @@ describe("SAP GUI: a classic list's line by row", () => {
   test("a read of rows says that \"row\" in actions counts screen rows, as the view does", async () => {
     const { d } = await on(hitList());
     const out = await d.look({ id: "usr", rows: { from: 0, to: 3 }, compact: true });
-    expect(out).toContain('"rows" takes these numbers. "row" in actions and cell ids count rows on the screen, as sap_look shows them: row 1 is screen row 1 (lbl[col,1]) now');
+    expect(out).toContain('"rows" takes these numbers. "row" in actions and cell ids count rows on the screen, as the screen view shows them (not the numbers above): row 1 is screen row 1 (lbl[col,1]) now');
     expect(out).not.toContain('"rows" and "row" in actions take these numbers');
   });
 });

@@ -102,6 +102,8 @@ export function listAction(screen: Screen, action: Action, target: Control | und
   const how = action.how ?? "double";
   const opens = action.do === "dblclick" || (action.do === "grid" && how === "double");
   const doing = checkbox ? "check" : opens ? "dblclick" : "focus";
-  const note = doing === "focus" ? ` (row ${row} of the list: dblclick opens it; Copy, Choose (F2) and the list's functions act on this line)` : ` (row ${row} of the list)`;
+  // The cell's text, so an agent that took a number from a read of rows (whole-list lines) sees which line it hit.
+  const shown = cell.text ? `: ${JSON.stringify(cell.text)}` : "";
+  const note = doing === "focus" ? ` (row ${row} of the list${shown}; dblclick opens it; Copy, Choose (F2) and the list's functions act on this line)` : ` (row ${row} of the list${shown})`;
   return { action: { ...rest, do: doing, id: cell.id }, note };
 }
