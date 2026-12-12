@@ -95,6 +95,15 @@ const TREE = `<table id="tree#1" ct="STCS" style="width:500px" lsdata="{29:{Moda
   ${node(2, "05  3      2", 4, "INDENT", "Define credit control area", item(2, "1", "IMG activity documentation") + item(2, "2", "IMG - Activity"))}
   </tbody></table>`;
 
+// A tree longer than its frame, scrolled in the page to line 3: Web GUI hides the lines above (display:none) and sends
+// SAP nothing, so its scrollbar's lsdata still says line 1 (field test 2026-12-12, SE80 and SM59 read "first 0").
+const T2 = "wnd[0]/usr/cntlLONG/shellcont/shell";
+const line = (i: number, hidden: boolean) =>
+  `<tr iidx="${i}" style="${hidden ? "display:none" : ""}"><td id="tree#9#${i + 1}#1" subct="HIC" lsdata="{5:'INDENT'}" lsmatrixrowindex="${i + 1}" lsmatrixcolindex="0" lv="0"><span ct="TV">Line ${i}</span></td></tr>`;
+const SCROLLED_TREE = `<table id="tree#9" ct="STCS" style="width:500px" lsdata="{29:{ModalNo:0,SID:'${T2}',Type:'GuiTree',nodeindexes:[0,${[0, 1, 2, 3, 4, 5].map((i) => `['N${i}',0,-1]`).join(",")}]}}"><tbody>
+  ${[0, 1, 2, 3, 4, 5].map((i) => line(i, i < 3)).join("")}
+  </tbody></table><div ct="SCB" style="width:16px;height:60px" lsdata="{0:1,1:4,3:3,6:'tree\\x239',10:6}"></div>`;
+
 // The error log of an editable grid: a popup with no button, only the x in its title; and an icon-only tab behind it.
 const SHELL = `
 <div id="B1" lsdata="{0:'Refresh',28:${sid("wnd[0]/usr/btnREFRESH", "GuiButton")}}" onclick="window.refreshed=1">Refresh</div>
@@ -276,6 +285,14 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(e).not.toContain("Timeout");
     expect(Date.now() - t1).toBeLessThan(9000);
   }, 30_000);
+
+  test("a tree scrolled in the page says the first line it shows, not the one its scrollbar's lsdata kept", async () => {
+    await show(SCROLLED_TREE);
+    const lines = (await full()).split("\n");
+    expect(lines).toContain(`${T2}  tree  3 nodes shown of 6 (first 3; scroll for the others)`);
+    expect(lines).toContain("  Line 3  {node N3}");
+    expect(lines).not.toContain("  Line 0  {node N0}");
+  });
 
   test("ECCSCR-09: the icons of a tree node that are links are its items, and tree with col clicks one", async () => {
     const f = await show(TREE);

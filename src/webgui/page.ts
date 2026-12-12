@@ -870,6 +870,9 @@ export function extractLook(limits: {
         const itemsOf: { name: string; title: string }[][] = [];
         // A tree with columns (MMBE): one value per column, empty ones kept, so each value stays under its title.
         const columns = heads.length > 1 ? Math.max(...m.heads.keys()) : -1;
+        // The first line shown, by its index (iidx): the tree scrolls in the page, with no round trip, and its
+        // scrollbar's lsdata keeps the line SAP drew first (bench 2026-12-12: SE80 and SM59 read "first 0" after a scroll).
+        let firstShown = Infinity;
         for (const [, row] of m.rows) {
           if (!inView(row.tr, m.box)) continue;
           const key =
@@ -908,6 +911,8 @@ export function extractLook(limits: {
               .map((x) => ({ name: x.id.split("#").slice(-2)[0] ?? "", title: norm(x.getAttribute("title")) })),
           );
           nodes.push(`  ${"  ".repeat(depth)}${state}${text}${picked ? " (selected)" : ""}  {node ${key}}`);
+          const at = Number(row.tr.getAttribute("iidx") ?? NaN);
+          if (at >= 0 && at < firstShown) firstShown = at;
         }
         // An item that says the same on every node is explained once, in the tree's line; the nodes name their items.
         const titlesOf = new Map<string, Set<string>>();
@@ -929,7 +934,7 @@ export function extractLook(limits: {
             // A tree longer than its frame: the scrollbar counts its lines.
             const sc = scrollInfo(el.id);
             return !Number.isNaN(sc.total) && sc.total > nodes.length
-              ? ` of ${sc.total} (first ${sc.first}; scroll for the others)`
+              ? ` of ${sc.total} (first ${Number.isFinite(firstShown) ? firstShown : sc.first}; scroll for the others)`
               : "";
           })()}${itemsNote}${heads.length ? `; columns: ${heads.join(" | ")}` : ""}`,
         );

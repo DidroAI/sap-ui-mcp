@@ -119,6 +119,32 @@ function asToolbarButton<A extends Action>(view: string, a: A): A {
   return sid ? { ...a, button: sid } : a;
 }
 
+/** How long the window of a value help is waited for once F4's round trip is over without it (ms). */
+export const VALUE_HELP_MS = 1500;
+
+/**
+ * After F4's round trip: SAP answers it with a window (the value help) or a message. A window that is not drawn yet
+ * is waited for, up to VALUE_HELP_MS, with the answer of a request that leaves late (field test 2026-12-12, SM30: the
+ * read after F4 had no popup, the next one had it). A message in the status bar ends the wait too.
+ */
+async function valueHelpDrawn(session: WebGuiSession, top: number): Promise<void> {
+  const t0 = Date.now();
+  const sbar = () => session.frame.evaluate(statusText).catch(() => "");
+  const said = await sbar();
+  while (Date.now() - t0 < VALUE_HELP_MS) {
+    if ((await session.frame.evaluate(topWindowOpen).catch(() => top + 1)) > top) return;
+    if ((await sbar()) !== said) return;
+    // sentLate looks for a request for a moment, and waits for its answer when one left.
+    await session.sentLate(session.posts);
+  }
+}
+
+/** The status bar's text as the page shows it now; "" when there is none. Runs in the Web GUI frame. */
+function statusText(): string {
+  const msg = document.getElementById("wnd[0]/sbar_msg");
+  return msg ? `${msg.getAttribute("data-ls") ?? msg.getAttribute("lsdata") ?? ""} ${(msg.textContent ?? "").trim()}` : "";
+}
+
 /** A screen that cannot be read cannot be ruled safe. */
 /** A table cell's id read as [id, table, row] (`.../tblX/txtY[2,5]` -> .../tblX, "5"); null for an id of no cell. */
 function cellIn(id: string): [string, string, string] | null {
@@ -897,7 +923,11 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
     case "f4":
       if (!FIELD_TYPES.has(c.type) && c.type !== "GuiComboBox" && !isListInput(c)) throw new ActionError(`${c.sid} is ${aTypeName(c.type)}: value help works on fields.`);
       await loc.focus();
-      await session.roundtrip(() => page.keyboard.press("F4"));
+      {
+        const top = await session.frame.evaluate(topWindowOpen).catch(() => 0);
+        await session.roundtrip(() => page.keyboard.press("F4"));
+        if (session.started) await valueHelpDrawn(session, top);
+      }
       return `value help on ${c.sid}`;
     case "check": {
       if (c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.type !== "ABAPLISTCHECKBOX")

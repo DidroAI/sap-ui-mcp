@@ -104,6 +104,27 @@ describe("Views: what an action answers with", () => {
     v.present("s", POPUP);
     expect(v.present("s", view({ type: "AB" }))).toBe('CHANGED 1 of 15 lines on ZT01 · "Synthetic Order: Overview", back from the popup "Information" (since before it; same screen; every other line is unchanged):\n~ ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)');
   });
+  test("a popup over another screen of the same title: not back from the popup to the screen seen before it", () => {
+    // MM60 (field test 2026-12-12): the list, Back to the selection screen (same title) with F4's popup over it, then F8.
+    const list = view();
+    const selection = [
+      "TRANSACTION ZT01  PROGRAM ZSEL  SCREEN 1000  SYSTEM XYZ (100)",
+      'WINDOW wnd[0]  "Synthetic Order: Overview"',
+      'ctxtZSEL-MATNR  field  Material = "M-1"  (edit)  (f4)',
+      "  (12 more lines behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)",
+      'WINDOW wnd[1]  "Material (1)"',
+      'crit1800  field  Material = ""  (edit)',
+    ].join("\n");
+    expect(popupOver(selection, list)).toBe(false);
+    const v = new Views();
+    v.present("s", list);
+    v.present("s", selection);
+    // The list again is given whole, not as "NO CHANGE ... back from the popup".
+    expect(v.present("s", list)).toBe(list);
+    // A popup over the same screen still is: its main window shows lines of that screen.
+    const over = [view({ type: "AB" }).split("\n").slice(0, 2).join("\n"), 'ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)', "  (14 more lines behind the popup)", 'WINDOW wnd[1]  "Information"', "btn[0]  button  Continue (Enter)"].join("\n");
+    expect(popupOver(over, view())).toBe(true);
+  });
   test("back on a screen seen earlier, with another screen in between: whole", () => {
     const v = new Views();
     v.present("s", view());
