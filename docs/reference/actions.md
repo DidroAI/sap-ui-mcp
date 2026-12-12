@@ -88,7 +88,9 @@ The batch ends before the next action when an action fails or is
 refused; when a popup opens, the status bar shows E, W or
 A, or the screen changes, unless `expect` names it; when `expect` is not
 met; when SAP is still working; and after an action that may write ran
-(its line keeps SAP's message from right after it). A warning an Enter raised on its own
+(its line keeps SAP's message from right after it), unless it is a write
+only because nothing says it is safe, SAP showed no message and no new
+popup after it, and the screen is the same. A warning an Enter raised on its own
 screen is accepted with Enter first (up to 3, each judged by the guard);
 an action that may write does not run after it in the same batch, and an
 Enter that may write accepts none. An unknown key in `expect`, an entry

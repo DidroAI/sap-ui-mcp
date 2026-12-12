@@ -453,6 +453,16 @@ export function unknownEffect(assessment: Assessment): boolean {
 const unclassified = (assessment: Assessment): boolean => /not known to be safe/.test(assessment.reason);
 
 /**
+ * A write only because nothing says the control is safe (a dialog's OK, "Add Row", a toggle): no word, id, key or
+ * handler says it saves, it ends no logon, and it does not go on with work the server did not start (a debugger step
+ * of the user's, who may have pressed Save before the breakpoint). With writes on, a batch goes on past one when SAP
+ * showed nothing after it and it stayed on its screen (batch-runner.ts `runBatch`, SAP-90). It changes no verdict: with writes off it is refused as before.
+ */
+export function merelyUnknown(assessment: Assessment): boolean {
+  return assessment.risk === "commit" && !assessment.closes && !assessment.refusal && unclassified(assessment) && !/did not send/.test(assessment.reason);
+}
+
+/**
  * Said for an action refused only because nothing says it is safe (bench P2P-06: a tab strip's select was refused, and
  * "do not look for another way" stopped an agent whose tab was one press away). Every other action is judged on its own.
  */

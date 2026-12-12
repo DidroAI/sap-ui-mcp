@@ -5,8 +5,8 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, lostAnswer, MAX_WARNINGS, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, stopAfter, trimNote, unseenWrite } from "./batch.js";
-import { asJudged, commandFieldRefusal, listRefusal, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
+import { type BatchStep, idOn, isEnter, lostAnswer, MAX_WARNINGS, NotRun, parseBatch, popupPart, readChanged, samePlace, shortNote, shownAfter, stopAfter, trimNote, unseenWrite } from "./batch.js";
+import { asJudged, commandFieldRefusal, listRefusal, merelyUnknown, type Policy, sessionRefusal, type Verdict } from "./core/guard.js";
 import type { SessionQueue, Turn } from "./core/queue.js";
 import { cellReadBack, type ReadArgs, scrollAddition } from "./core/reads.js";
 import type { Attached } from "./core/registry.js";
@@ -407,11 +407,15 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           }
         } else {
           const after = parseScreen(view);
-          const st = after.status;
-          const opened = after.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id)).length > before.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id)).length;
-          const msg = [st?.text && `SAP said "${st.type ? `${st.type}: ` : ""}${st.text}"`, opened && `a popup opened ("${after.title ?? ""}")`].filter(Boolean).join(", and ") || "SAP showed no message";
-          lines[lines.length - 1] += ` (${msg})`;
-          if (steps[i + 1]) {
+          const shown = shownAfter(before, after);
+          const msg = shown ?? "SAP showed no message";
+          // A write only because nothing says the control is safe (a dialog's OK, "Add Row", a toggle), SAP showed
+          // nothing after it and it stayed on its screen: the batch goes on (SAP-90: 18 of 21 Fiori write stops of the
+          // 0.7.1 check were such). Save, Post, Ctrl+S and every write named by its words, id or handler still stop,
+          // whatever SAP shows; so does one that moved to another screen, even one its `expect` names.
+          const goOn = !shown && merelyUnknown(j.assessment) && samePlace(before, after);
+          lines[lines.length - 1] += ` (${msg}${goOn && steps[i + 1] ? ", so the batch went on" : ""})`;
+          if (steps[i + 1] && !goOn) {
             end = { why: "write", text: `after action ${n}: it may write (${msg}), and a batch stops after a write. Read SAP's message and the screen first; send the write again only if SAP says nothing was saved`, error: false, next: n + 1 };
             break;
           }
