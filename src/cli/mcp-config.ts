@@ -136,6 +136,19 @@ export type EnvEdit =
   /** The entry is in a form setup does not change. */
   | { kind: "error"; reason: string };
 
+/** The command of this server's JSON entry (`command` and `args`, or OpenCode's `command` array), when setup can read it. */
+export function jsonCommand(text: string, key: string[], comments: boolean, opencode = false): string[] | undefined {
+  const config: unknown = parse(text, [], { allowTrailingComma: comments, disallowComments: !comments });
+  const dig = (path: string[]) => path.reduce<unknown>((v, k) => (isPlainObject(v) ? v[k] : undefined), config);
+  const entry = [[...key, NAME], ...(opencode ? [["mcp", NAME]] : [])].map(dig).find((v) => v !== undefined);
+  if (!isPlainObject(entry)) return undefined;
+  const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+  if (strings(entry.command)) return entry.command;
+  if (typeof entry.command !== "string") return undefined;
+  const args = entry.args ?? [];
+  return strings(args) ? [entry.command, ...args] : undefined;
+}
+
 /**
  * Adds `vars` to the env of this server's entry (named sap-ui-automation) under `key`, touching
  * nothing else: the entry's other fields and variables, the other servers, comments and layout
@@ -203,6 +216,20 @@ export function gooseEntry(command: string[], env: Record<string, string>, inden
   ];
 }
 
+/** This server's entry under Goose's `extensions:`: its key line, the line after its last one, and the indent of its own keys. */
+function gooseOurs(lines: string[]): { ours: number; end: number; child: number } | undefined {
+  const start = lines.findIndex((l) => /^extensions\s*:/.test(l));
+  if (start < 0) return undefined;
+  const first = lines.slice(start + 1).find((l) => !blank(l));
+  const indent = first ? indentOf(first) : 2;
+  const ours = lines.findIndex((l, i) => i > start && indentOf(l) === indent && yamlKey(NAME).test(l.trim()));
+  if (ours < 0) return undefined;
+  let end = ours + 1;
+  while (end < lines.length && (blank(lines[end] ?? "") || indentOf(lines[end] ?? "") > indent)) end++;
+  const own = lines.slice(ours + 1, end).find((l) => !blank(l));
+  return { ours, end, child: own ? indentOf(own) : indent + 2 };
+}
+
 /**
  * Adds `vars` to the `envs` of this server's Goose entry when it is empty (`envs: {}`, as setup writes it),
  * touching no other line. Any other form of `envs` is an error, left to the user.
@@ -210,20 +237,51 @@ export function gooseEntry(command: string[], env: Record<string, string>, inden
 export function setGooseEnv(text: string, vars: Record<string, string>): EnvEdit {
   const lines = text.split(/\r?\n/);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const start = lines.findIndex((l) => /^extensions\s*:/.test(l));
-  const indent = (() => {
-    const first = lines.slice(start + 1).find((l) => !blank(l));
-    return first ? indentOf(first) : 2;
-  })();
-  const ours = start < 0 ? -1 : lines.findIndex((l, i) => i > start && indentOf(l) === indent && yamlKey(NAME).test(l.trim()));
-  if (ours < 0) return { kind: "error", reason: `has no "${NAME}" under extensions: that setup reads` };
-  let end = ours + 1;
-  while (end < lines.length && (blank(lines[end] ?? "") || indentOf(lines[end] ?? "") > indent)) end++;
-  const at = lines.findIndex((l, i) => i > ours && i < end && /^\s*envs\s*:/.test(l));
+  const e = gooseOurs(lines);
+  if (!e) return { kind: "error", reason: `has no "${NAME}" under extensions: that setup reads` };
+  // The entry's own envs, not one of a mapping nested in it.
+  const at = lines.findIndex((l, i) => i > e.ours && i < e.end && indentOf(l) === e.child && /^\s*envs\s*:/.test(l));
   const m = at < 0 ? null : /^(\s*envs\s*:\s*)\{\s*\}(\s*(?:#.*)?)$/.exec(lines[at] ?? "");
   if (!m) return { kind: "error", reason: "has an envs that is not empty ({})" };
   lines[at] = `${m[1]}{${Object.entries(vars).map(([k, v]) => ` ${k}: ${JSON.stringify(v)} `).join(",")}}${m[2]}`;
   return { kind: "set", text: lines.join(eol) };
+}
+
+/** The command of this server's Goose entry (`cmd` and `args`, flow or block list), when setup can read it. */
+export function gooseCommand(text: string): string[] | undefined {
+  const lines = text.split(/\r?\n/);
+  const e = gooseOurs(lines);
+  if (!e) return undefined;
+  const scalar = (v: string) => {
+    const t = v.replace(/\s+#.*$/, "").trim();
+    if (t.startsWith('"')) {
+      try {
+        return JSON.parse(t) as string;
+      } catch {
+        return undefined;
+      }
+    }
+    return t.startsWith("'") ? t.slice(1, -1).replace(/''/g, "'") : t;
+  };
+  const own = (k: string) => lines.findIndex((l, i) => i > e.ours && i < e.end && indentOf(l) === e.child && new RegExp(`^\\s*${k}\\s*:`).test(l));
+  const c = own("cmd");
+  const cmd = c < 0 ? undefined : scalar((lines[c] ?? "").replace(/^\s*cmd\s*:/, ""));
+  if (!cmd) return undefined;
+  const a = own("args");
+  if (a < 0) return [cmd];
+  const rest = (lines[a] ?? "").replace(/^\s*args\s*:/, "").replace(/\s+#.*$/, "").trim();
+  let args: (string | undefined)[];
+  if (rest.startsWith("[")) {
+    const inner = rest.replace(/^\[|\]$/g, "").trim();
+    args = inner ? (inner.match(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]+/g) ?? []).map((x) => scalar(x)) : [];
+  } else if (!rest) {
+    args = [];
+    for (let i = a + 1; i < e.end && (blank(lines[i] ?? "") || indentOf(lines[i] ?? "") > e.child || /^\s*-/.test(lines[i] ?? "")); i++) {
+      const m = /^\s*-\s*(.*)$/.exec(lines[i] ?? "");
+      if (m) args.push(scalar(m[1] ?? ""));
+    }
+  } else return undefined;
+  return args.every((x) => x !== undefined) ? [cmd, ...(args as string[])] : undefined;
 }
 
 /**

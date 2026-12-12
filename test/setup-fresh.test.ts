@@ -8,8 +8,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENTS, type Ctx, detectAgents } from "../src/cli/agents.js";
-import { setGooseEnv } from "../src/cli/mcp-config.js";
-import { launchCommand, setup } from "../src/cli/setup.js";
+import { gooseCommand, jsonCommand, setGooseEnv } from "../src/cli/mcp-config.js";
+import { codexCommand, launchCommand, setup } from "../src/cli/setup.js";
 
 let root: string;
 let home: string;
@@ -51,9 +51,56 @@ describe("SAP-92: the server starts without the npm registry", () => {
     viaNpx(() => setup({ dryRun: false, only: ["cursor"], cwd, onPath: none, skills: false }, {}, "linux", home));
     expect(JSON.parse(read(join(home, ".cursor", "mcp.json"))).mcpServers["sap-ui-automation"]).toEqual({ command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] });
   });
+
+  test("the entry's command is read from each config form", () => {
+    expect(jsonCommand('{"mcpServers":{"sap-ui-automation":{"command":"npx","args":["-y","sap-ui-automation"]}}}', ["mcpServers"], false)).toEqual(["npx", "-y", "sap-ui-automation"]);
+    expect(jsonCommand('{"mcp":{"sap-ui-automation":{"type":"local","command":["npx","-y","sap-ui-automation"]}}}', ["mcp"], true, true)).toEqual(["npx", "-y", "sap-ui-automation"]);
+    expect(jsonCommand('{"mcpServers":{"sap-ui-automation":{"command":"npx","args":[1]}}}', ["mcpServers"], false)).toBeUndefined();
+    expect(codexCommand('[mcp_servers.sap-ui-automation]\ncommand = "cmd"\nargs = ["/c", \'npx\', "-y", "sap-ui-automation"] # x\n[other]\n')).toEqual(["cmd", "/c", "npx", "-y", "sap-ui-automation"]);
+    expect(codexCommand('[mcp_servers.sap-ui-automation]\ncommand = "sap-ui-automation"\n')).toEqual(["sap-ui-automation"]);
+    expect(codexCommand("[mcp_servers.sap-ui-automation]\ncommand = npx\n")).toBeUndefined();
+    expect(gooseCommand('extensions:\n  sap-ui-automation:\n    cmd: "npx"\n    args: ["-y", "sap-ui-automation"]\n')).toEqual(["npx", "-y", "sap-ui-automation"]);
+    expect(gooseCommand("extensions:\n  sap-ui-automation:\n    cmd: npx\n    args:\n      - -y\n      - sap-ui-automation\n    envs: {}\n")).toEqual(["npx", "-y", "sap-ui-automation"]);
+    expect(gooseCommand("extensions:\n  sap-ui-automation:\n    nested:\n      cmd: x\n")).toBeUndefined();
+  });
+
+  test("an entry an earlier setup wrote, without --prefer-offline, is named with what to do", () => {
+    const cursor = join(home, ".cursor", "mcp.json");
+    mkdirSync(join(home, ".cursor"));
+    writeFileSync(cursor, '{\n  "mcpServers": {\n    "sap-ui-automation": { "command": "npx", "args": ["-y", "sap-ui-automation"] }\n  }\n}\n');
+    mkdirSync(join(home, ".codex"));
+    writeFileSync(join(home, ".codex", "config.toml"), '[mcp_servers.sap-ui-automation]\ncommand = "cmd"\nargs = ["/c", "npx", "-y", "sap-ui-automation"]\n');
+    mkdirSync(join(home, ".config", "goose"), { recursive: true });
+    writeFileSync(join(home, ".config", "goose", "config.yaml"), 'extensions:\n  sap-ui-automation:\n    cmd: "npx"\n    args: ["-y", "sap-ui-automation"]\n    envs: {}\n');
+    const claude = (args: string[]) =>
+      args[1] === "get" && args[2] === "sap-ui-automation" ? { status: 0, stdout: "sap-ui-automation:\n  Command: npx\n  Args: -y sap-ui-automation\n\nTo remove this server, run: claude mcp remove sap-ui-automation -s user\n" } : { status: 1 };
+    const r = setup({ dryRun: false, only: ["claude-code", "cursor", "codex", "goose"], cwd, onPath: (c) => c === "claude", claude, skills: false }, {}, "linux", home);
+    expect(r.changed).toBe(0);
+    const at = r.lines.findIndex((l) => l.includes("Entries started by npx without --prefer-offline"));
+    expect(at).toBeGreaterThan(-1);
+    expect(r.lines.slice(at + 1, at + 5)).toEqual([
+      "    Claude Code: claude mcp remove sap-ui-automation -s user, then run setup again",
+      "    Codex: codex mcp remove sap-ui-automation, then run setup again",
+      '    Cursor: delete "sap-ui-automation" under "mcpServers" in ~/.cursor/mcp.json, then run setup again',
+      '    Goose: delete "sap-ui-automation" under "extensions" in ~/.config/goose/config.yaml, then run setup again',
+    ]);
+    // Already with --prefer-offline: nothing to say.
+    writeFileSync(cursor, '{"mcpServers": {"sap-ui-automation": { "command": "npx", "args": ["-y", "--prefer-offline", "sap-ui-automation"] }}}');
+    const again = setup({ dryRun: false, only: ["cursor"], cwd, onPath: none, skills: false }, {}, "linux", home);
+    expect(again.lines.some((l) => l.includes("--prefer-offline"))).toBe(false);
+  });
 });
 
 describe("SAP-93: VS Code is found, and gets the Copilot user file", () => {
+  test("from the home folder, ~/.vscode/mcp.json (where 0.7.1 wrote) is no project file", () => {
+    mkdirSync(join(home, ".vscode"));
+    const stale = '{\n  "servers": {\n    "sap-ui-automation": { "type": "stdio", "command": "npx", "args": ["-y", "sap-ui-automation"] }\n  }\n}\n';
+    writeFileSync(join(home, ".vscode", "mcp.json"), stale);
+    const r = setup({ dryRun: false, only: ["vscode"], cwd: home, onPath: none, skills: false, verbose: true }, {}, "linux", home);
+    expect(r.lines.some((l) => l.includes("server added to ~/.copilot/mcp-config.json"))).toBe(true);
+    expect(JSON.parse(read(join(home, ".copilot", "mcp-config.json"))).mcpServers["sap-ui-automation"].type).toBe("local");
+    expect(read(join(home, ".vscode", "mcp.json"))).toBe(stale);
+  });
   test("found by the code command, code-insiders, or its user folder", () => {
     const vscode = AGENTS.find((a) => a.id === "vscode");
     expect(vscode?.detect(ctx())).toBe(false);
@@ -101,16 +148,18 @@ describe("SAP-94: --extension after setup switches Claude Code's and Goose's own
     return { r, calls };
   };
 
-  for (const [cmd, args] of [
-    ["npx", "-y sap-ui-automation"],
-    ["npx", "-y --prefer-offline sap-ui-automation"],
-    ["sap-ui-automation", ""],
+  // An npx entry from 0.7.1 or before comes back with --prefer-offline.
+  for (const [cmd, args, again] of [
+    ["npx", "-y sap-ui-automation", "npx -y --prefer-offline sap-ui-automation"],
+    ["cmd", "/c npx -y sap-ui-automation", "cmd /c npx -y --prefer-offline sap-ui-automation"],
+    ["npx", "-y --prefer-offline sap-ui-automation", "npx -y --prefer-offline sap-ui-automation"],
+    ["sap-ui-automation", "", "sap-ui-automation"],
   ] as const)
     test(`setup's own entry (${cmd} ${args}) is removed and added again with the variable`, () => {
       const { r, calls } = run(get(cmd, args));
       expect(calls.filter((a) => a[1] !== "get")).toEqual([
         ["mcp", "remove", "sap-ui-automation", "-s", "user"],
-        ["mcp", "add", "sap-ui-automation", "--scope", "user", "-e", "SAP_BROWSER=extension", "--", cmd, ...args.split(" ").filter(Boolean)],
+        ["mcp", "add", "sap-ui-automation", "--scope", "user", "-e", "SAP_BROWSER=extension", "--", ...again.split(" ")],
       ]);
       expect(r.changed).toBe(1);
       expect(r.lines).toContain("✓ Claude Code: SAP_BROWSER=extension added to its entry (claude mcp).");
@@ -134,7 +183,7 @@ describe("SAP-94: --extension after setup switches Claude Code's and Goose's own
   test("removed but not added again: a failure that gives the command to run", () => {
     const { r } = run(get("npx", "-y sap-ui-automation"), { addFails: true });
     expect(r.failed).toBe(1);
-    expect(r.lines.some((l) => l.startsWith("✗ Claude Code: removed its entry, but claude mcp add failed (boom); run: claude mcp add sap-ui-automation --scope user -e SAP_BROWSER=extension -- npx -y sap-ui-automation"))).toBe(true);
+    expect(r.lines.some((l) => l.startsWith("✗ Claude Code: removed its entry, but claude mcp add failed (boom); run: claude mcp add sap-ui-automation --scope user -e SAP_BROWSER=extension -- npx -y --prefer-offline sap-ui-automation"))).toBe(true);
   });
 
   test("Goose: an entry with envs: {} gets the variable; any other envs is left", () => {
@@ -142,6 +191,11 @@ describe("SAP-94: --extension after setup switches Claude Code's and Goose's own
     expect(setGooseEnv(text, { SAP_BROWSER: "extension" })).toEqual({ kind: "set", text: text.replace('"npx"\n    envs: {}', '"npx"\n    envs: { SAP_BROWSER: "extension" }') });
     expect(setGooseEnv("extensions:\n  sap-ui-automation:\n    envs:\n      A: b\n", { SAP_BROWSER: "extension" }).kind).toBe("error");
     expect(setGooseEnv("extensions:\n  sap-ui-automation:\n    cmd: x\n", { SAP_BROWSER: "extension" }).kind).toBe("error");
+    // The entry's own envs, not one of a mapping nested in it.
+    const nested = "extensions:\n  sap-ui-automation:\n    cmd: npx\n    nested:\n      envs: {}\n    envs: {A: b}\n";
+    expect(setGooseEnv(nested, { SAP_BROWSER: "extension" }).kind).toBe("error");
+    const after = "extensions:\n  sap-ui-automation:\n    nested:\n      envs: {}\n    envs: {}\n";
+    expect(setGooseEnv(after, { SAP_BROWSER: "extension" })).toEqual({ kind: "set", text: after.replace(/envs: \{\}\n$/, 'envs: { SAP_BROWSER: "extension" }\n') });
 
     mkdirSync(join(home, ".config", "goose"), { recursive: true });
     const file = join(home, ".config", "goose", "config.yaml");

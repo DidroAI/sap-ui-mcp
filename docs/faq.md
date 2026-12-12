@@ -46,8 +46,9 @@ the latest version at every start, and npm waits about 70 seconds before it
 takes its cache. The agent gives up first.
 
 **Fix.** Use `npx -y --prefer-offline sap-ui-automation`, which takes the
-cached copy (the entries `setup` writes now have it). For an entry
-written by an older `setup`, remove it and run `npx -y sap-ui-automation setup` again.
+cached copy (the entries `setup` writes now have it). Run
+`npx -y sap-ui-automation setup` again: it names each entry an older
+`setup` wrote without it, and how to remove it; then run `setup` once more.
 Or install the package once, `npm install -g sap-ui-automation`, and run
 `setup`: it then writes the command `sap-ui-automation`. If npm cannot
 reach the registry at all, set its proxy (`npm config set proxy ...`) or
