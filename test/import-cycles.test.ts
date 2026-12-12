@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
+import ts from "typescript";
 
 const SRC = resolve(import.meta.dir, "../src");
 
@@ -18,18 +19,26 @@ function tsFiles(dir: string): string[] {
   });
 }
 
-/** `import ... from "x"`, `export ... from "x"` and `import "x"` at the start of a line, with what they import. */
-const STATEMENT = /^[ \t]*(import|export)\s+(?:([\s\S]*?)\s+from\s+)?["']([^"'\n]+)["']/gm;
-
-/** Whether a statement only brings in types: `import type`, `export type`, or braces with only `type X` in them. */
-function typeOnly(clause: string | undefined): boolean {
-  if (clause === undefined) return false;
-  const c = clause.trim();
-  if (/^type\s/.test(c)) return true;
-  const braces = /^\{([\s\S]*)\}$/.exec(c);
-  if (!braces) return false;
-  const names = (braces[1] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  return names.length > 0 && names.every((s) => /^type\s/.test(s));
+/**
+ * The specifiers a file imports or re-exports at load time, read from its syntax tree: `import type`, `export type`
+ * and braces with only `type X` in them are erased by TypeScript, so they are left out. A regex cannot tell where a
+ * statement ends; `export type T = 1;` above an import would swallow it.
+ */
+function loadTimeSpecifiers(file: string): string[] {
+  const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const typeOnlyNames = (els: readonly { isTypeOnly: boolean }[]) => els.length > 0 && els.every((e) => e.isTypeOnly);
+  const out: string[] = [];
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st)) {
+      const c = st.importClause;
+      if (c && (c.isTypeOnly || (!c.name && c.namedBindings && ts.isNamedImports(c.namedBindings) && typeOnlyNames(c.namedBindings.elements)))) continue;
+      if (ts.isStringLiteral(st.moduleSpecifier)) out.push(st.moduleSpecifier.text);
+    } else if (ts.isExportDeclaration(st) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
+      if (st.isTypeOnly || (st.exportClause && ts.isNamedExports(st.exportClause) && typeOnlyNames(st.exportClause.elements))) continue;
+      out.push(st.moduleSpecifier.text);
+    }
+  }
+  return out;
 }
 
 /** The module a relative specifier names: `./a.js` is `./a.ts` (NodeNext); anything else is not a file of src. */
@@ -44,9 +53,8 @@ function runtimeImports(root: string): Map<string, string[]> {
   const graph = new Map<string, string[]>();
   for (const f of tsFiles(root)) {
     const out = new Set<string>();
-    for (const m of readFileSync(f, "utf8").matchAll(STATEMENT)) {
-      if (typeOnly(m[2])) continue;
-      const t = target(f, m[3] ?? "");
+    for (const spec of loadTimeSpecifiers(f)) {
+      const t = target(f, spec);
       if (t) out.add(t);
     }
     graph.set(f, [...out]);
@@ -102,7 +110,10 @@ describe("import cycles", () => {
       writeFileSync(join(dir, "b.ts"), 'import {\n  a,\n  type A,\n} from "./a.js";\nexport const b = 1;\nexport const c = () => a;\nexport type A = 1;\n');
       writeFileSync(join(dir, "c.ts"), 'import type { b } from "./b.js";\nimport { type A } from "./d.js";\nexport const c: b = 1;\nexport const f = () => import("./d.js");\n');
       writeFileSync(join(dir, "d.ts"), 'import "./c.js";\nexport type A = 1;\n');
-      expect(cycles(runtimeImports(dir)).map((c) => c.map((f) => relative(dir, f)))).toEqual([["a.ts", "b.ts"]]);
+      // A type alias above a runtime re-export or import does not hide it.
+      writeFileSync(join(dir, "e.ts"), 'export type T = string;\nexport { f } from "./f.js";\nexport const e = 1;\n');
+      writeFileSync(join(dir, "f.ts"), 'export type K = "a" | "b";\nimport { e } from "./e.js";\nexport const f = () => e;\n');
+      expect(cycles(runtimeImports(dir)).map((c) => c.map((f) => relative(dir, f)))).toEqual([["a.ts", "b.ts"], ["e.ts", "f.ts"]]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
