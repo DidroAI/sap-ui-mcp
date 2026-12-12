@@ -1052,7 +1052,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (refused) return { driver, info, refused, screen };
       }
     }
-    const assessment = await driver.assess(action);
+    const assessment = await driver.assess(action, { writes: policy.write });
     const stays = refusal(info, assessment);
     if (stays) return { driver, info, refused: stays, screen };
     const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));

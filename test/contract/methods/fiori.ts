@@ -88,7 +88,10 @@ export class FioriWorld {
       this.title = s.display.title;
       if (draft) this.hash = "#SalesOrder-display&/SalesOrder(SalesOrder='4711',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=false)";
       const button = (id: string, text: string) => new FakeControl({ type: "sap.m.Button", id: `${APP}${id}`, isA: ["sap.m.Button"], props: { text, enabled: true }, handlers: { press: ["onPress"] } });
-      this.controls = [...s.display.header.flatMap((f) => labelled(f, draft && f.key !== "order")), ...(draft ? [button("activate", "Save"), button("discard", "Discard Draft")] : [button("edit", "Edit")])];
+      // The object page's layout, whose "ui" model says whether it is in edit mode (fiori/ui5.ts ui5Editing).
+      const ui = { getProperty: (p: string) => (p === "/editable" ? draft : undefined) };
+      const layout = new FakeControl({ type: "sap.uxap.ObjectPageLayout", id: `${APP}ObjectPageLayout`, methods: { getModel: (m: string) => (m === "ui" ? ui : undefined) } });
+      this.controls = [layout, ...s.display.header.flatMap((f) => labelled(f, draft && f.key !== "order")), ...(draft ? [button("activate", "Save"), button("discard", "Discard Draft")] : [button("edit", "Edit")])];
       return;
     }
     if (this.place === "entry" || this.place === "after") {

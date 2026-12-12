@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
+import { namesExecute } from "../src/core/assess-helpers.js";
 import { decide, policyFromEnv } from "../src/core/guard.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import type { DiagKey, DiagScreen, DiagWindow } from "../src/diag/index.js";
@@ -163,6 +164,34 @@ describe("SAP GUI: the refusal says whether a document is open for change", () =
   });
 });
 
+describe("F8 is Execute by its whole name only", () => {
+  test("Execute (F8) is a selection screen; Test/Execute (F8), Park, Refresh are not", () => {
+    for (const t of ["Execute", "Execute   (F8)", " Ausführen (F8)", "Exécuter", "ejecutar (F8)"]) expect([t, namesExecute(t)]).toEqual([t, true]);
+    for (const t of ["Test/Execute (F8)", "Test/Execute", "Execute in Background", "Park (F8)", "Refresh (F8)", "", undefined]) expect([t, namesExecute(t)]).toEqual([t, false]);
+    expect(namesExecute("", "Execute (F8)")).toBe(true);
+  });
+  // SE37 in change mode: the editor holds the lock, Save is on offer, F8 is "Test/Execute (F8)".
+  const editor = "Test/Execute   (F8)";
+  test("SAP GUI: an editor whose F8 is Test/Execute holds a document open for change", () => {
+    const s = gui("selection");
+    const main = s.windows[0] as { controls: Control[] };
+    main.controls = main.controls.flatMap((c) => (c.id === "wnd[0]/tbar[1]/btn[8]" ? [{ ...c, tip: editor }] : c.id.includes("%_APP_%") ? [] : [c]));
+    const a = guiRate(s, { do: "press", id: "wnd[0]/tbar[1]/btn[25]" });
+    expect(a.risk).toBe("commit");
+    expect(a.editing).toBe(true);
+    expect(refusedText(a, { do: "press", id: "wnd[0]/tbar[1]/btn[25]" }, "window")).toMatch(/lock/);
+  });
+  test("DIAG and Web GUI: the same", () => {
+    const s = diag("selection");
+    const w = s.windows[0] as DiagWindow;
+    w.toolbar = w.toolbar.map((k) => (k.vkey === 8 ? { ...k, text: "Test/Execute" } : k));
+    const action = normalizeAction({ do: "key", key: "Shift+F1" });
+    expect(assessDiag(s, action, resolveTarget(s, action)).editing).toBe(true);
+    const view = webView("selection").replace("button  Execute (F8)", "button  Test/Execute (F8)");
+    expect(webRate({ do: "press", id: "wnd[0]/tbar[1]/btn[25]" }, view).editing).toBe(true);
+  });
+});
+
 // ---- SAP GUI over DIAG -----------------------------------------------------------------------------
 
 const key = (vkey: number, k: string, text: string, enabled = true): DiagKey => ({ vkey, key: k, text, tooltip: "", icon: "", enabled });
@@ -242,11 +271,11 @@ describe("Web GUI: the refusal says whether a document is open for change", () =
 
 // ---- Fiori -----------------------------------------------------------------------------------------
 
-type Fake = { id: string; width?: number; visible?: boolean; type?: string; editable?: boolean };
+type Fake = { id: string; width?: number; visible?: boolean; type?: string; editable?: boolean; open?: boolean };
 const g = globalThis as Record<string, unknown>;
 const saved = { location: g.location, window: g.window };
-/** A launchpad page, as ui5Editing reads it in the browser: its address and the UI5 elements on screen. */
-function page(hash: string, elements: Fake[]): void {
+/** A launchpad page, as ui5Editing reads it in the browser: its address, the UI5 elements on screen, the launchpad's dirty flag. */
+function page(hash: string, elements: Fake[], dirty?: boolean): void {
   const all = Object.fromEntries(
     elements.map((e) => [
       e.id,
@@ -255,41 +284,70 @@ function page(hash: string, elements: Fake[]): void {
         getVisible: () => e.visible !== false,
         getDomRef: () => ({ getBoundingClientRect: () => ({ width: e.width ?? 100 }) }),
         isA: (t: string) => t === e.type,
+        isOpen: () => e.open === true,
         getModel: (m: string) => (m === "ui" && e.editable !== undefined ? { getProperty: (p: string) => (p === "/editable" ? e.editable : undefined) } : undefined),
       },
     ]),
   );
   g.location = { hash };
-  g.window = { sap: { ui: { getCore: () => ({ mElements: all }), require: () => undefined, core: {} } } };
+  g.window = { sap: { ui: { getCore: () => ({ mElements: all }), require: () => undefined, core: {} }, ...(dirty === undefined ? {} : { ushell: { Container: { getDirtyFlag: () => dirty } } }) } };
 }
 afterEach(() => {
   g.location = saved.location;
   g.window = saved.window;
 });
+const DISPLAY_OP = "#PurchaseOrder-manage&/C_PurchaseOrderTP(PurchaseOrder='4500000509',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=true)";
 
 describe("Fiori: the refusal says whether a draft is open", () => {
-  test("the App Finder, a list report, a create app's page: no draft, nothing is locked", () => {
+  test("the launchpad's home and App Finder, an object page in display mode: nothing is locked", () => {
     page("#Shell-appfinder&/catalog", [{ id: "catalogButton" }]);
-    expect(ui5Editing()).toBe(false);
-    page("#Material-transferStock", [{ id: "application-Material-transferStock-component---main--addSloc" }]);
-    expect(ui5Editing()).toBe(false);
-    // An object page in display mode.
-    page("#PurchaseOrder-manage&/C_PurchaseOrderTP(PurchaseOrder='4500000509',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=true)", [{ id: "op", type: "sap.uxap.ObjectPageLayout", editable: false }]);
-    expect(ui5Editing()).toBe(false);
+    expect(ui5Editing()).toBe("none");
+    page("#Shell-home", []);
+    expect(ui5Editing()).toBe("none");
+    page(DISPLAY_OP, [{ id: "op", type: "sap.uxap.ObjectPageLayout", editable: false }]);
+    expect(ui5Editing()).toBe("none");
     const text = refusedText({ risk: "commit", reason: 'button "Catalog": button that is not known to be safe', editing: false }, { do: "press", id: "catalogButton" }, "tab", "fiori");
     expect(text).toContain("No draft is open on this page, so nothing is locked.");
     expect(text).not.toMatch(LOCK);
   });
-  test("a draft by its address or its Discard Draft button, an object page in edit mode: the lock is said", () => {
+  test("no proof either way: a create app's page, a freestyle form, a dialog over a display page: not known, the hand-off as before", () => {
+    // Transfer Stock: the user's input sits on a page with no draft and no object page; Back would lose it.
+    page("#Material-transferStock", [{ id: "application-Material-transferStock-component---main--addSloc", type: "sap.m.Input" }]);
+    expect(ui5Editing()).toBe("unknown");
+    page("#Shell-homeless", []);
+    expect(ui5Editing()).toBe("unknown");
+    page(DISPLAY_OP, [{ id: "op", type: "sap.uxap.ObjectPageLayout", editable: false }, { id: "create", type: "sap.m.Dialog", open: true }]);
+    expect(ui5Editing()).toBe("unknown");
+    page(DISPLAY_OP, [{ id: "op", type: "sap.uxap.ObjectPageLayout", editable: false }, { id: "pop", type: "sap.m.Popover", open: true, width: 0 }]);
+    expect(ui5Editing()).toBe("unknown");
+    // A display page with a closed dialog left in the registry: nothing open.
+    page(DISPLAY_OP, [{ id: "op", type: "sap.uxap.ObjectPageLayout", editable: false }, { id: "old", type: "sap.m.Dialog", open: false }]);
+    expect(ui5Editing()).toBe("none");
+    // An object page hidden (another app on screen) proves nothing.
+    page("#Customer-manage", [{ id: "op", type: "sap.uxap.ObjectPageLayout", editable: false, width: 0 }]);
+    expect(ui5Editing()).toBe("unknown");
+    const post = { do: "press", id: "post" } as const;
+    const text = refusedText({ risk: "commit", reason: 'button "Post"' }, post, "tab", "fiori");
+    expect(text).toContain("Stay on it");
+    expect(text).not.toContain("nothing is locked");
+  });
+  test("a draft by its address or its Discard Draft button, an object page in edit mode, the dirty flag: the lock is said", () => {
     page("#PurchaseOrder-manage&/C_PurchaseOrderTP(PurchaseOrder='',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000001',IsActiveEntity=false)", []);
-    expect(ui5Editing()).toBe(true);
+    expect(ui5Editing()).toBe("open");
     page("#PurchaseOrder-manage&/C_PurchaseOrderTP('4500000509')", [{ id: "app--fe::FooterBar::StandardAction::Discard" }]);
-    expect(ui5Editing()).toBe(true);
+    expect(ui5Editing()).toBe("open");
     page("#Customer-manage&/Customer('17300031')", [{ id: "op", type: "sap.uxap.ObjectPageLayout", editable: true }]);
-    expect(ui5Editing()).toBe(true);
+    expect(ui5Editing()).toBe("open");
+    page("#Material-transferStock", [], true);
+    expect(ui5Editing()).toBe("open");
+    // The dirty flag wins over the home page's address, as over a display page.
+    page("#Shell-home", [], true);
+    expect(ui5Editing()).toBe("open");
+    page("#Material-transferStock", [], false);
+    expect(ui5Editing()).toBe("unknown");
     // A Discard button hidden or off screen says nothing.
     page("#Customer-manage", [{ id: "x--discard", visible: false }, { id: "y--discard", width: 0 }]);
-    expect(ui5Editing()).toBe(false);
+    expect(ui5Editing()).toBe("unknown");
     const text = refusedText({ risk: "commit", reason: 'button "Save": standard action that writes (id)', editing: true }, { do: "press", id: "save" }, "tab", "fiori");
     expect(text).toContain("The document stays locked");
   });
@@ -312,5 +370,36 @@ describe("Fiori driver: the assessment of a page says whether a draft is open", 
     expect(b.risk).toBe("commit");
     expect(b.editing).toBe(true);
     expect(refusedText(b, save, "tab", "fiori")).toContain("The document stays locked");
+  });
+  test("a page with no object page and no draft: not known, the hand-off as before", async () => {
+    const edit = normalizeAction({ do: "press", id: "so::Obj--edit" });
+    const { driver, world } = await openFiori(ORDER_EN, "object");
+    world.controls = world.controls.filter((c) => !c.isA("sap.uxap.ObjectPageLayout"));
+    const a = await driver.assess(edit);
+    expect(a.risk).toBe("commit");
+    expect(a.editing).toBeUndefined();
+    const text = refusedText(a, edit, "tab", "fiori");
+    expect(text).toContain("Stay on it");
+    expect(text).not.toContain("nothing is locked");
+  });
+  test("writes on: the page is not read for it, and the verdict is the same", async () => {
+    const edit = normalizeAction({ do: "press", id: "so::Obj--edit" });
+    const { driver, world } = await openFiori(ORDER_EN, "object");
+    const run = world.run.bind(world);
+    let asked = 0;
+    world.run = (fn, arg) => {
+      if (fn.name === "ui5Editing") asked++;
+      return run(fn, arg);
+    };
+    const a = await driver.assess(edit, { writes: "on" });
+    expect(a.risk).toBe("commit");
+    expect(a.editing).toBeUndefined();
+    expect(asked).toBe(0);
+    expect(decide(on, edit, a).run).toBe(true);
+    const b = await driver.assess(edit, { writes: "off" });
+    expect(b.editing).toBe(false);
+    expect(asked).toBe(1);
+    expect({ ...b, editing: undefined }).toEqual({ ...a, editing: undefined });
+    expect(decide(off, edit, b).run).toBe(false);
   });
 });

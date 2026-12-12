@@ -65,8 +65,11 @@ export function editingScreen(f: { toolbar: boolean; save: boolean; selection: b
   return f.save && !f.selection;
 }
 
-/** F8's button names Execute: a report or a search runs from this screen (editingScreen). Not "Park (F8)" or "Refresh (F8)". */
-export const namesExecute = (...texts: (string | undefined)[]) => /(?<![\p{L}\p{N}])(?:execute|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/iu.test(texts.join(" "));
+/**
+ * F8's button is Execute by its whole name (its text or tooltip, "(F8)" aside): a report or a search runs from this
+ * screen (editingScreen). Not "Park (F8)", "Refresh (F8)", nor "Test/Execute (F8)" (SE37's editor, which holds a lock).
+ */
+export const namesExecute = (...texts: (string | undefined)[]) => texts.some((t) => /^(?:execute|ausführen|exécuter|ejecutar)(?:\s*\(F8\))?$/iu.test(t?.trim() ?? ""));
 
 /** A commit with `editing` (Assessment.editing) when the surface could tell; any other assessment as it is. */
 export function withEditing(a: Assessment, editing: boolean | undefined): Assessment {

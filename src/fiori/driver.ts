@@ -19,7 +19,7 @@ import { within } from "../browser/tab.js";
 import { screenshotTab, windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { originOf, startGuiTcodes } from "../core/guard.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
@@ -1060,13 +1060,13 @@ export class FioriDriver implements Driver {
     if (await this.onLogon()) throw new ActionError(LOGON_REFUSAL);
   }
 
-  async assess(action: Action): Promise<Assessment> {
+  async assess(action: Action, options: AssessOptions = {}): Promise<Assessment> {
     await this.refuseLogon();
-    const a = await this.assessHere(action);
+    const a = await this.assessHere(action, options);
     return action.do === "open" ? a : this.refuseUnsureStart(a);
   }
 
-  private async assessHere(action: Action): Promise<Assessment> {
+  private async assessHere(action: Action, options: AssessOptions): Promise<Assessment> {
     // Opening an app is the launchpad's, whatever app is on screen.
     if (action.do === "open") {
       const app = intentOf(action.app);
@@ -1102,13 +1102,13 @@ export class FioriDriver implements Driver {
     // A table's id with "row": judged as the action on that row, as act runs it; acted on by the table's whole id.
     const onRow = await this.onRow(action, ui5);
     if (onRow) {
-      const { resolved: _r, named: _n, ...judged } = await this.assessHere(onRow.action);
+      const { resolved: _r, named: _n, ...judged } = await this.assessHere(onRow.action, options);
       return onRow.table && onRow.table !== action.id ? { ...judged, resolved: onRow.table, named: true } : judged;
     }
     if (WEBGUI_ONLY.has(action.do)) {
       // An okcode that names an app, a grid row: judged as the Fiori action it becomes.
       const as = await this.inFiori(action, ui5).catch(() => undefined);
-      if (as) return this.assessHere(as.action);
+      if (as) return this.assessHere(as.action, options);
       return { risk: "read", reason: `"${action.do}" needs a Web GUI screen, and none is open in this tab` };
     }
     // The focused control and the open dialog's default button (Enter and Space press them), and the page's language,
@@ -1118,8 +1118,10 @@ export class FioriDriver implements Driver {
     const [dialogDefault, ...alsoDefaults] = here.flatMap((r) => (r.dialogDefault ? [r.dialogDefault] : []));
     const unreadFocus = action.do === "key" && (await focusIn(unread));
     const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + this.silentFrames, unreadFocus, language: here.find((r) => r.language)?.language };
-    // A page of UI5 alone, with no Web GUI, Web Dynpro or unread frame: whether a draft is open decides what a refusal says.
-    const editing = async (a: Assessment): Promise<Assessment> => (a.risk !== "commit" || wf.length || wd.length || unread.length ? a : withEditing(a, await this.editing(ui5)));
+    // A page of UI5 alone, with no Web GUI, Web Dynpro or unread frame: whether a draft is open decides what a refusal
+    // says. Not read where no refusal can follow (writes on), nor where a frame missed focusFacts: it would not answer.
+    const editing = async (a: Assessment): Promise<Assessment> =>
+      a.risk !== "commit" || options.writes === "on" || ctx.unanswered > 0 || wf.length || wd.length || unread.length ? a : withEditing(a, await this.editing(ui5));
     if (action.do === "key" || !action.id) return editing(assessAction(action, undefined, ctx));
     // An action on a control: Enter after set lands in the control's frame, on that frame's dialog (the others' too, as
     // which frame has the focus then is not certain).
@@ -1137,17 +1139,20 @@ export class FioriDriver implements Driver {
   }
 
   /**
-   * Does the page hold a document open for change (ui5Editing in any UI5 frame)? Undefined when a frame does not
-   * answer: not known. Assessment.editing, text only.
+   * Does the page hold a document open for change (ui5Editing in every UI5 frame)? True when a frame says "open";
+   * false when one says "none" and every other frame answers; undefined otherwise: not known, and the refusal keeps the
+   * hand-off of a Save (a freestyle or create page may hold the user's input with no draft). Assessment.editing, text only.
    */
   private async editing(ui5: Frame[]): Promise<boolean | undefined> {
-    let open = false;
+    let none = false;
+    let unknown = false;
     for (const f of ui5) {
       const r = await within(f.evaluate(ui5Editing).catch((): null => null), 3000, null);
-      if (r === null) return undefined;
-      open ||= r;
+      if (r === "open") return true;
+      if (r === "none") none = true;
+      else unknown ||= r === null;
     }
-    return open;
+    return none && !unknown ? false : undefined;
   }
 
   /**
