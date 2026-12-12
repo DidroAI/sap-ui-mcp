@@ -14,7 +14,7 @@ import type { Policy } from "../core/guard.js";
 import { Registry } from "../core/registry.js";
 import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
-import { atomicWrite, exists, MAX_RECORDING, readRegularBytes, writeNew } from "./files.js";
+import { atomicWrite, exists, MAX_RECORDING, readRegularBytes, writeNew } from "../core/files.js";
 import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js";
 import { importVbs } from "./import-vbs.js";
 import type { Ledger } from "../ledger.js";

@@ -145,3 +145,11 @@ export function cancelAsked(before: string, after: string, id: string): string |
   if (!CANCEL_QUESTION.test(now.title)) return undefined;
   return `${id} "${label}" was clicked, and SAP answered with ${popupName(after, now)}, which may be about leaving: read its question before answering.`;
 }
+
+/** For a value help's hit list: how a row is taken, said after a key that did nothing there. Empty elsewhere. */
+export function hitListHint(p: Popup): string {
+  const grid = `wnd[${p.n}]/shell/gridRESULT`;
+  if (!p.lines.some((l) => l.startsWith(`${grid}  grid`))) return "";
+  const copy = p.lines.some((l) => l.startsWith(`${grid}/tbar/btnCOPY  button`));
+  return ` To take a row of its hit list, ${copy ? "select it and press btnCOPY, or " : ""}double-click it ({"do":"grid","id":"${grid}","row":N,"how":"double"}).`;
+}

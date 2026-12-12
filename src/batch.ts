@@ -11,15 +11,19 @@
  *   next action's id is in that popup and it does not write (`goesOnAfter`);
  * - the status bar shows an error, a warning or a termination (a warning an
  *   Enter raised on its own screen is first accepted with Enter, `MAX_WARNINGS`
- *   at most, each judged by the guard as a typed Enter: server.ts `acceptWarnings`; an error an Enter or a typed
+ *   at most, each judged by the guard as a typed Enter: batch-runner.ts `acceptWarnings`; an error an Enter or a typed
  *   field raised goes on into the next actions that type into the same screen, up to an Enter that sends them; any
- *   other action then, and a write later in the batch, waits: server.ts `runBatch`);
+ *   other action then, and a write later in the batch, waits: batch-runner.ts `runBatch`);
  * - the screen is another one (transaction, program or screen number), and
- *   the next action is not sure to belong there (`goesOnAfter` in server.ts:
+ *   the next action is not sure to belong there (`goesOnAfter` in batch-runner.ts:
  *   it goes on when the next action's id is on the new screen and it does
  *   not write);
  * - the step's `expect` is not met;
  * - SAP is still working on the step, or its answer was lost (`lostAnswer`).
+ * - the step may write (the guard judged it a commit, and it ran): its line keeps SAP's message from right
+ *   after it, and no later step runs, so no later message can hide that a write happened (batch-runner.ts `runBatch`).
+ *   Not a step that is a write only because nothing says it is safe (core/guard.ts `merelyUnknown`) when SAP
+ *   showed no message and no new popup after it (`shownAfter`), and it stayed on its screen.
  *
  * A step says what it knows will happen with `expect`, and the batch goes on
  * through it: `{"screen":"4001"}` (also `transaction`, `title`),
@@ -33,7 +37,7 @@ import { LOOK, type NormalizedAction, normalizeAction } from "./core/action.js";
 import { okcodeKind } from "./core/guard.js";
 import { type ReadArgs, readArgsOf } from "./core/reads.js";
 import { ActionError } from "./core/types.js";
-import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
+import { isPopupId, type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
 import { endsWithId, idSegments } from "./core/ids.js";
 
 /**
@@ -275,6 +279,58 @@ export function readChanged(before: ParsedScreen, after: ParsedScreen): Stop | u
 }
 
 /**
+ * The popups of any view: SAP GUI and Web GUI windows, Web Dynpro's (popup1), Fiori's POPUP lines (a dialog, a
+ * popover). Each has its name for a line and a key: its title and what it says (the label and value of its controls;
+ * on Fiori, its indented lines), so a popup SAP replaced by another of the same title ("Information") is seen.
+ */
+const popupsOf = (s: ParsedScreen): { name: string; key: string }[] => {
+  const windows = s.windows
+    .filter((w) => isPopupId(w.id))
+    .map((w) => ({
+      name: `"${w.title}"`,
+      key: [w.title, ...s.controls.filter((c) => c.window === w.id).map((c) => `${c.label}=${c.value}`)].join("\n"),
+    }));
+  const lines = s.text.split("\n");
+  const fiori = lines.flatMap((l, i) => {
+    if (!l.startsWith("POPUP ")) return [];
+    const end = lines.findIndex((x, k) => k > i && !x.startsWith(" "));
+    return [{ name: / ("[^"]*")/.exec(l)?.[1] ?? /#\S+/.exec(l)?.[0] ?? l.slice(6, 66), key: [l, ...lines.slice(i + 1, end < 0 ? undefined : end)].join("\n") }];
+  });
+  return [...windows, ...fiori];
+};
+/** Fiori messages drawn on the page, not as a toast: a message strip, the entries of a message popover or view. */
+const fioriMessages = (s: ParsedScreen): string[] =>
+  s.text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => /\bMessage(Strip|ListItem|Item)\b/.test(l));
+
+/**
+ * What SAP showed right after a step, in words for its line: its status bar, toast or Web Dynpro message, a popup that
+ * opened (any surface), a Fiori message strip or message entry that was not there before. Undefined when nothing.
+ */
+export function shownAfter(before: ParsedScreen, after: ParsedScreen): string | undefined {
+  const st = after.status;
+  const pb = popupsOf(before);
+  const pa = popupsOf(after);
+  // More popups, or as many and the top one is another or says something else (SAP's "Information" replaced by its
+  // result, also called "Information"). A popup whose own control changed its content stops too (as before SAP-90).
+  const opened = pa.length > pb.length || (pa.length > 0 && pa.length === pb.length && pa.at(-1)?.key !== pb.at(-1)?.key);
+  const had = new Set(fioriMessages(before));
+  const strip = fioriMessages(after).find((l) => !had.has(l));
+  const text = strip && (/"((?:[^"\\]|\\.)*)"/.exec(strip)?.[1] ?? strip);
+  return (
+    [
+      st?.text && `SAP said "${st.type ? `${st.type}: ` : ""}${st.text}"`,
+      opened && `a popup opened (${pa.at(-1)?.name ?? '""'})`,
+      text && `the page shows "${text.slice(0, 160)}"`,
+    ]
+      .filter(Boolean)
+      .join(", and ") || undefined
+  );
+}
+
+/**
  * Why the batch ends after this step, given the screen before and after it;
  * undefined when the next action may run.
  */
@@ -444,4 +500,15 @@ export function sinceJudged(judged: string, now: string): { why: "busy" | "lost"
   if (lostAnswer(now)) return { why: "lost", text: "SAP's answer to a step before it was lost on the connection after it was judged. Read the screen below and its NOTE, then send it again" };
   if (steady(judged) === steady(now)) return undefined;
   return { why: "screen", text: `the screen changed after it was judged: it is now ${where(parseScreen(now))}. Read the screen below; send it again only if it is still what you want here` };
+}
+
+/** An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`). `view`: the screen read then. */
+export class NotRun extends ActionError {
+  constructor(
+    readonly why: string,
+    message: string,
+    readonly view: string,
+  ) {
+    super(message);
+  }
 }

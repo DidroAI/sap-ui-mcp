@@ -124,15 +124,18 @@ With `--extension`, an existing `sap-ui-automation` entry in a JSON file or
 in Codex's `config.toml` gets `SAP_BROWSER=extension` added to its env and
 is reported as switched to the extension. Nothing else in the entry or the
 file changes: its command, its other variables and fields, the other
-servers. An entry that sets `SAP_BROWSER` to another value, Goose's YAML
-file, and an entry in a form setup does not read are left as they are and
-named under "Needs your attention", with what to add.
+servers. A Goose entry gets it when its `envs` is empty (`envs: {}`, as
+setup writes it). An entry that sets `SAP_BROWSER` to another value, a Goose
+entry with other variables, and an entry in a form setup does not read are
+left as they are and named under "Needs your attention", with what to add.
 
 Claude Code's entry is read with `claude mcp get sap-ui-automation`.
-`claude mcp` cannot change an entry, and what it prints is not enough to
-re-add one faithfully, so setup does not touch it: when it lacks the
-variable, setup gives the command that re-adds it with its own variables
-kept, `claude mcp remove ... && claude mcp add ... -e SAP_BROWSER=extension ...`.
+`claude mcp` cannot change an entry. When the entry is the one setup writes
+(its command, no variables, user scope), setup removes it and adds it again
+with `SAP_BROWSER=extension`. Any other entry is not touched, because what
+`claude mcp get` prints is not enough to re-add it faithfully: setup gives
+the command that re-adds it with its own variables kept,
+`claude mcp remove ... && claude mcp add ... -e SAP_BROWSER=extension ...`.
 Check its arguments before you run it: an argument with a space reads as two.
 
 ### The agents
@@ -144,7 +147,7 @@ Check its arguments before you run it: an argument with a space reads as two.
 | Claude Desktop | `claude-desktop` | its folder (macOS `~/Library/Application Support/Claude`, Windows `%APPDATA%\Claude`) | `mcpServers` in `claude_desktop_config.json` | none |
 | Cursor | `cursor` | `~/.cursor`, or `.cursor/mcp.json` in the project | `mcpServers` in the project's `.cursor/mcp.json` when it exists, else `~/.cursor/mcp.json` | `~/.agents/skills` |
 | Windsurf (Devin Desktop) | `windsurf` | `~/.config/devin` (`%APPDATA%\devin`) or `~/.codeium/windsurf` | `mcpServers` in `~/.config/devin/mcp_config.json` | `~/.agents/skills` |
-| VS Code (GitHub Copilot) | `vscode` | `.vscode/mcp.json` in the project | `servers` in the project's `.vscode/mcp.json` | `~/.copilot/skills` |
+| VS Code (GitHub Copilot) | `vscode` | `code` or `code-insiders` on the PATH, its user folder (`~/.config/Code`, `%APPDATA%\Code`, `~/Library/Application Support/Code`), `~/.vscode`, or `.vscode/mcp.json` in the project | `servers` in the project's `.vscode/mcp.json` when it exists (not in the home folder), else `mcpServers` in the Copilot user file `~/.copilot/mcp-config.json` (`$COPILOT_HOME`) | `~/.copilot/skills` |
 | GitHub Copilot CLI | `copilot-cli` | `copilot` on the PATH, or `~/.copilot` | `mcpServers` in `~/.copilot/mcp-config.json` (`$COPILOT_HOME`) | `~/.copilot/skills` |
 | Gemini CLI | `gemini-cli` | `gemini` on the PATH, or `~/.gemini/settings.json` | `mcpServers` in `~/.gemini/settings.json` | `~/.gemini/skills` |
 | Antigravity | `antigravity` | `~/.gemini/antigravity` | `mcpServers` in `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills` |

@@ -5,7 +5,7 @@
  * or device). A write goes to a new temp file next to the target and is
  * renamed over it, which replaces a link there instead of following it.
  *
- * code-tools.ts has its own copy of the read and the write for workflows.
+ * record/code-tools.ts has its own read for workflows (its own messages); it writes with atomicWrite, mode 0600.
  */
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";

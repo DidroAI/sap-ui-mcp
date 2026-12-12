@@ -7,7 +7,7 @@
  * Recordings and exports are read and written in one directory
  * (SAP_RECORD_DIR, default ./sap-tests) and named, never addressed by path:
  * an agent cannot make the server read or write elsewhere, and a link in
- * that directory is never read or written through (files.ts).
+ * that directory is never read or written through (core/files.ts).
  */
 import { lstat, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,7 +20,7 @@ import { ledgerOf } from "../ledger.js";
 import { codeOf, draftTest } from "../sdk/code.js";
 import { codeToolsOn, tidyAnswer } from "./code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, TARGETS } from "./export/index.js";
-import { atomicWrite, exists, writeNew } from "./files.js";
+import { atomicWrite, exists, writeNew } from "../core/files.js";
 import { FILE_SUFFIX, inputsOf, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import { selectedHistory, type History } from "./history.js";

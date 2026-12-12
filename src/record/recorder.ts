@@ -19,7 +19,7 @@ import type { NormalizedAction } from "../core/action.js";
 import type { Action, Driver, ObservedStep, PersonWatcher, SessionInfo } from "../core/types.js";
 import { ledgerOf, SECRET_NAME } from "../ledger.js";
 import { captureValue, evaluate } from "./checks.js";
-import { atomicWrite, NotRegularFile, readRegular } from "./files.js";
+import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
 import { type Capture, type Check, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, type SapTest, serializeTest, slug, type Step, type Subject, withVariable } from "./format.js";
 import { detour } from "./replay.js";
 import { type Control, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
@@ -236,7 +236,7 @@ export class Recorder {
     return join(this.options.dir, `${slug(name.replace(/\.saptest\.json$/i, ""))}${FILE_SUFFIX}`);
   }
 
-  /** Reads a recording by name: the file itself only, never through a link (files.ts). */
+  /** Reads a recording by name: the file itself only, never through a link (core/files.ts). */
   async load(name: string): Promise<SapTest> {
     const p = this.pathOf(name);
     let text: string | undefined;

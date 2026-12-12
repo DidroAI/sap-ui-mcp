@@ -103,7 +103,14 @@ the next one when:
 - the status bar shows an error, a warning or a termination;
 - the screen is another one (transaction, program or screen number);
 - SAP is still working on the step, or (network reader) its answer to the
-  step was lost.
+  step was lost;
+- an action that may write ran (Save, Post): its line keeps SAP's message
+  from right after it (`(SAP said "S: Document 100000010 was posted")`),
+  and no later step runs, so nothing in the batch can hide that message.
+  A button that is a write only because nothing says it is safe (a
+  dialog's OK, "Add Row") ends it only when SAP showed a message or a new
+  popup after it, or moved to another screen; Save, Post and Ctrl+S always
+  end it.
 
 The first action waits until SAP is done with a step sent before the call
 (at most 15 s) and is judged on that screen; if SAP is still working then,
@@ -114,7 +121,8 @@ The answer then says how many actions ran (`Ran 2 of 5 actions. Stopped:
 
 An action goes on through what its `expect` names: `{"screen":"4001"}`
 (also `transaction`, `title`), `{"popup":true}`, `{"status":"W"}`; when the
-screen is not what `expect` says, the batch ends there. `"show": true` on
+screen is not what `expect` says, the batch ends there. No `expect` goes
+on past a write. `"show": true` on
 an action adds the screen after it to the answer (to read one tab after
 another).
 

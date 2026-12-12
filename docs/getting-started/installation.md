@@ -39,6 +39,15 @@ npx -y sap-ui-automation setup --yes       # no question: every agent found
 npx -y sap-ui-automation setup --agent claude-code,codex   # these agents only
 ```
 
+In Windows PowerShell, type `npx.cmd -y sap-ui-automation setup`: where
+scripts are disabled (the default on Windows 10 and 11), PowerShell refuses
+`npx` ([FAQ](../faq.md#npx-cannot-be-loaded-because-running-scripts-is-disabled)).
+
+The entry `setup` writes starts the server with `npx -y --prefer-offline
+sap-ui-automation`: npx takes the copy in its cache and does not wait for the
+npm registry, which a client may not reach. To update that copy, run
+`npx -y sap-ui-automation setup` again.
+
 `--no-skills` skips the skills, `--no-mcp` the server. It adds no settings,
 so `SAP_WRITE` is `on`, the default (below). With the Chrome extension, run `setup --extension`: new
 entries get `SAP_BROWSER=extension`, and the extension's helper is installed
