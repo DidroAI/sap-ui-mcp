@@ -381,10 +381,11 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
     // The organizational levels (plant, sales organization...) an object is shown or entered for.
     means: "organizational levels",
     words: {
-      en: ["organizational levels", "org. levels"],
-      de: ["organisationsebenen", "org.-ebenen", "org.ebenen"],
-      fr: ["niveaux organisationnels", "niveaux d'organisation", "niveaux org."],
-      es: ["niveles organizativos", "niveles org."],
+      // "Organizational data (Ctrl+F9)" (VF05, VA01): a popup for the sales area the list or the document is for.
+      en: ["organizational levels", "org. levels", "organizational data", "org. data"],
+      de: ["organisationsebenen", "org.-ebenen", "org.ebenen", "organisationsdaten", "org.-daten"],
+      fr: ["niveaux organisationnels", "niveaux d'organisation", "niveaux org.", "données organisationnelles"],
+      es: ["niveles organizativos", "niveles org.", "datos organizativos", "datos organizacionales"],
     },
   },
   {
@@ -405,6 +406,29 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
       de: ["gp öffnen", "geschäftspartner öffnen"],
       fr: ["ouvrir pa", "ouvrir partenaire"],
       es: ["abrir ic", "abrir interlocutor comercial"],
+    },
+  },
+  {
+    // Whole labels only (WHOLE_LABEL): the cursor moves to an entry of a list ("Position..." in SM30's views, "Position
+    // cursor" on a value help's hit list). In German "Position" is also a document's item: alone, it only moves to it;
+    // with any other word ("Position anlegen", "Position übernehmen") the label is judged by that word.
+    means: "position",
+    words: {
+      en: ["position", "position cursor", "position cursor on entry"],
+      de: ["position", "positionieren", "cursor positionieren"],
+      fr: ["position", "positionner", "positionner curseur", "positionner le curseur"],
+      es: ["posición", "posicionar", "posicionar cursor", "posicionar el cursor"],
+    },
+  },
+  {
+    // Whole labels only (WHOLE_LABEL): a button that switches how the same data is shown ("Text View" in SU53,
+    // "Chart View" in a Fiori list). Any other word beside "view" is judged by itself.
+    means: "view switch",
+    words: {
+      en: ["text view", "chart view", "table view", "list view", "tree view", "grid view", "graphic view", "graphical view", "card view", "hierarchy view"],
+      de: ["textansicht", "diagrammansicht", "tabellenansicht", "listenansicht", "baumansicht", "grafikansicht", "kartenansicht", "hierarchieansicht"],
+      fr: ["vue texte", "vue graphique", "vue tableau", "vue liste", "vue arborescente", "vue hiérarchique"],
+      es: ["vista de texto", "vista de gráfico", "vista de tabla", "vista de lista", "vista de árbol", "vista jerárquica"],
     },
   },
   {
@@ -429,7 +453,13 @@ const COMMIT_SEP = "[\\s-]+";
 
 const COMMIT_RE = COMMIT_WORDS.map((row) => ({ means: row.means, re: wholeWords(Object.values(row.words).flat(), "giu", COMMIT_SEP) }));
 const CANCEL_RE = wholeWords(CANCEL_WORDS);
-const CANCEL_ALONE = new RegExp(`^(${CANCEL_WORDS.join("|")})$`, "iu");
+/**
+ * What a cancel word may name and still only leave the screen: the dialog itself ("Cancel dialog (Escape)", Web GUI's
+ * tooltip of a popup's Cancel in SUIM, field test 2026-12-12 F9). A dialog, a window or a popup is no object in SAP
+ * that can be cancelled; anything else after the word ("Cancel document", "Cancel order") still cancels a document.
+ */
+const CANCEL_DIALOG = "(?:\\s+(?:the\\s+|this\\s+|la\\s+|le\\s+|el\\s+)?(?:dialog|dialogue|dialog\\s+box|window|popup|pop-up|fenêtre|diálogo|ventana))?";
+const CANCEL_ALONE = new RegExp(`^(${CANCEL_WORDS.join("|")})${CANCEL_DIALOG}$`, "iu");
 /** The keys of SAP's dialog Cancel, and the cancel words Web GUI repeats in its tooltip: "(F12)", "(Esc)", "(Cancel (F12))". */
 const CANCEL_KEY = new RegExp(`^(${[...CANCEL_WORDS, "f12", "esc", "escape", "échap"].join("|")})$`, "iu");
 const OPENS: Record<string, string> = { ")": "(", "]": "[" };
@@ -504,8 +534,17 @@ const NO_KEY = "\\s*[([]\\s*(?:(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj
 const SAVE_WORDS = Object.values(COMMIT_WORDS.find((r) => r.means === "save")?.words ?? {}).flat();
 const NO_TAIL = `(?:\\s*[,:–-]\\s*|\\s+)(?:to\\s+all|(?:(?:do\\s+not|don['’]?t|not|nicht|ne\\s+pas)\\s+)?(?:${SAVE_WORDS.map(escapeRe).join("|")}))`;
 const answerOnly = (words: string[]) => new RegExp(`^(${words.map(escapeRe).join("|")})(?:${NO_TAIL})?(?:${NO_KEY})?[\\s.!?:,…]*$`, "iu");
+/**
+ * Rows of SAFE_WORDS that make a label safe only as the whole label, but for a closing "..." and punctuation:
+ * "Position..." moves the cursor; in "Position Transfer" the other word decides (field test 2026-12-12 F9).
+ */
+const WHOLE_LABEL = new Set(["position", "view switch"]);
+const wholeLabel = (words: string[]) => new RegExp(`^(?:${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})[\\s.!?:,…]*$`, "iu");
 const SAFE_RE = [
-  ...SAFE_WORDS.map((row) => ({ means: row.means, re: row.means === "no" ? answerOnly(Object.values(row.words).flat()) : wholeWords(Object.values(row.words).flat()) })),
+  ...SAFE_WORDS.map((row) => {
+    const words = Object.values(row.words).flat();
+    return { means: row.means, re: row.means === "no" ? answerOnly(words) : WHOLE_LABEL.has(row.means) ? wholeLabel(words) : wholeWords(words) };
+  }),
   { means: "show information", re: new RegExp(`(?<![\\p{L}\\p{N}])\\p{L}+(${SAFE_COMPOUND_ENDS_DE.join("|")})(?![\\p{L}\\p{N}])`, "iu") },
 ];
 
@@ -627,9 +666,18 @@ function readings(s: string | undefined, camel = false, expand = camel): string[
  * Details", "Posting Log", "Fecha de contabilización". Only the nouns: "Post Date", "Posting Run" stay commits.
  */
 const POSTING_NOUN = /^(?:posting|postings|booking|bookings|buchung|buchungen|verbuchung|comptabilisations?|contabilización|contabilizaciones|lançamentos?|contabilização|contabilizações|contabilizzazion[ei]|boekingen|boeking)$/iu;
-const FIELD_AFTER = /^\s+(?:date|dates|period|periods|key|keys|year|month|day|time|details?|logs?|overview|list|history|messages?)(?![\p{L}\p{N}])/iu;
+// A query, a cube or a CDS view on postings or bookings reads them ("C_AcademicEventBookingQry", read apart as "... Booking
+// Qry": a link of the Query Browser, field test 2026-12-12 F9, SAP-77).
+const FIELD_AFTER = /^\s+(?:date|dates|period|periods|key|keys|year|month|day|time|details?|logs?|overview|list|history|messages?|qry|query|queries|cube)(?![\p{L}\p{N}])/iu;
 const FIELD_BEFORE = /(?<![\p{L}\p{N}])(?:date|fecha|data|période|periodo|período|clé|clave|chiave|chave)\s+(?:de|del|di|da|du|della|do)\s*$/iu;
 const namesField = (t: string, m: RegExpExecArray) => POSTING_NOUN.test(m[0]) && (FIELD_AFTER.test(t.slice(m.index + m[0].length)) || FIELD_BEFORE.test(t.slice(0, m.index)));
+/**
+ * "Import" as the noun of a record shown: "Import Overview" (STMS's import queues, field test 2026-12-12 F9),
+ * "Import History", "Import Log". The overview of imports imports nothing; "Import", "Import Request", "Import All
+ * Requests", "Import Queue" stay commits.
+ */
+const IMPORT_RECORD = /^\s+(?:overview|history|logs?)(?![\p{L}\p{N}])/iu;
+const namesImportRecord = (t: string, m: RegExpExecArray) => /^import$/i.test(m[0]) && IMPORT_RECORD.test(t.slice(m.index + m[0].length));
 
 /** What a text means, if it means a commit: "save", "delete", "cancel a document"... */
 export function commitWord(...texts: (string | undefined)[]): string | undefined {
@@ -637,7 +685,7 @@ export function commitWord(...texts: (string | undefined)[]): string | undefined
     for (const t of readings(text, true)) {
       for (const { means, re } of COMMIT_RE) {
         re.lastIndex = 0;
-        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m))) return means;
+        for (let m = re.exec(t); m; m = re.exec(t)) if (!negated(t.slice(0, m.index), means) && !(means === "post" && namesField(t, m)) && !namesImportRecord(t, m)) return means;
       }
       if (cancelsDocument(t)) return "cancel a document";
     }
@@ -1029,10 +1077,29 @@ const ACT_WORDS: Record<SafeLanguage, string> = {
 };
 const ACT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${Object.values(ACT_WORDS).join("|")})(?![\\p{L}\\p{N}])`, "iu");
 
+/**
+ * "Job" names a scheduled program, an act word ("Schedule Job", "Job Wizard", "Jobs"). In a label that only names a
+ * record of jobs shown it is that record's noun: "Job Selection", "Extended Job Selection", "Job Overview: All Jobs",
+ * "Job details", "Display Job Log" (SM36, SM37, field test 2026-12-12 F9), "Jobübersicht", "Jobauswahl". Those open a
+ * selection or a list of jobs and run none. Only as the whole label: any other word left beside the record ("Stop job
+ * details", "Kill all jobs", "Release Job Selection") keeps "job" as the act word, since English has no other word
+ * for what is done to a job.
+ */
+const JOB_RECORD_RE = /(?<![\p{L}\p{N}])(?:(?:all|own|my)\s+jobs|jobs?\s+(?:selection|overview|details?|logs?|list|monitor))(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])job(?:übersicht|auswahl|details?|protokoll|liste)(?![\p{L}\p{N}])/giu;
+/** What may stand beside a record of jobs in a label that only shows it: a display word, a key and punctuation. */
+const JOB_RECORD_REST = /^(?:extended|erweiterte|simple|einfache|display|show|view|anzeigen|ctrl|strg|shift|umsch|umschalt|alt|f\d{1,2})$/iu;
+const withoutJobRecords = (t: string): string => {
+  const rest = t.replace(/\s+/g, " ").replace(JOB_RECORD_RE, " ");
+  if (rest === t.replace(/\s+/g, " ")) return t;
+  const words = rest.split(/[\s.…:,;()[\]+\-]+/u).filter(Boolean);
+  return words.every((w) => JOB_RECORD_REST.test(w)) ? rest : t;
+};
+
 /** Does a text name a function that acts beyond the screen (print, issue output, run, schedule...)? The word, or undefined. */
 export function actWord(...texts: (string | undefined)[]): string | undefined {
   for (const text of texts) {
-    for (const t of readings(text, false, true)) {
+    for (const r of readings(text, false, true)) {
+      const t = withoutJobRecords(r);
       const m = ACT_RE.exec(t);
       if (m) return m[0].toLowerCase();
     }

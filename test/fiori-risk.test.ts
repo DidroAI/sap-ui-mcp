@@ -821,3 +821,15 @@ describe("Fiori: the focus in a Web Dynpro frame (a frame this server does not r
     expect(assessAction({ do: "key", key: "Enter" }, undefined, { unreadFocus: true }).reason).toContain("use key Back");
   });
 });
+
+// Field test 2026-12-12, F9 (and SAP-77): a link named for a query on bookings, a view switch.
+describe("Fiori: reads refused by their labels in the field test run under writes off (F9)", () => {
+  test("a link to a query on bookings and a Chart View button navigate", () => {
+    expect(assessControl({ type: "sap.m.Link", id: "__link1-__clone40", text: "C_AcademicEventBookingQry", handlers: [] }, EN).risk).toBe("navigate");
+    expect(assessControl({ type: "sap.m.Button", id: "__item42-button", text: "Chart View" }, EN).risk).toBe("navigate");
+  });
+  test("a button that books, and a view button with an act word, stay writes", () => {
+    for (const text of ["Booking", "Book", "Create Booking", "Copy Chart View"]) expect([text, assessControl({ type: "sap.m.Button", id: "b", text }, EN).risk]).toEqual([text, "commit"]);
+    expect(assessControl({ type: "sap.m.Link", id: "l", text: "Booking", handlers: [] }, EN).risk).toBe("commit");
+  });
+});
