@@ -4,7 +4,7 @@
  * Type-only imports (`import type`, `{ type X }` alone) and dynamic `import()` are erased or lazy: they do not count.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
@@ -96,12 +96,49 @@ function cycles(graph: Map<string, string[]>): string[][] {
   return found;
 }
 
+/** The folder of src a module is in ("." for a file at the top of src). */
+const folderOf = (file: string, root = SRC): string => {
+  const parts = relative(root, file).replaceAll("\\", "/").split("/");
+  return parts.length > 1 ? parts[0]! : ".";
+};
+
+/** The pairs of folders of src that import each other at load time, as "a <-> b" with a before b. */
+function folderPairs(graph: Map<string, string[]>, root = SRC): string[] {
+  const edges = new Set<string>();
+  for (const [from, tos] of graph) {
+    for (const to of tos) if (folderOf(from, root) !== folderOf(to, root)) edges.add(`${folderOf(from, root)} -> ${folderOf(to, root)}`);
+  }
+  const pairs = new Set<string>();
+  for (const e of edges) {
+    const [a, b] = e.split(" -> ") as [string, string];
+    if (a < b && edges.has(`${b} -> ${a}`)) pairs.add(`${a} <-> ${b}`);
+  }
+  return [...pairs].sort();
+}
+
+/**
+ * Folders that import each other today. A new pair is a new tangle: move the module to the folder it belongs to, or
+ * import the other way. When a pair goes away, remove it here so it cannot come back.
+ */
+const KNOWN_FOLDER_PAIRS = [
+  ". <-> cli",
+  ". <-> record",
+  ". <-> sdk",
+  "cli <-> record",
+  "cli <-> sapgui-diag",
+  "fiori <-> webdynpro",
+  "record <-> runner",
+  "record <-> sdk",
+  "runner <-> sdk",
+];
+
 describe("import cycles", () => {
-  test("no module of src imports itself back at load time", () => {
+  test("no module of src imports itself back at load time, and no new pair of folders imports each other", () => {
     const graph = runtimeImports(SRC);
     expect(graph.size).toBeGreaterThan(100);
     const named = cycles(graph).map((c) => c.map((f) => relative(SRC, f).replaceAll("\\", "/")).join(" <-> "));
     expect(named).toEqual([]);
+    expect(folderPairs(graph)).toEqual(KNOWN_FOLDER_PAIRS);
   });
 
   test("a cycle is found and named; type-only and dynamic imports are not one", () => {
@@ -115,6 +152,16 @@ describe("import cycles", () => {
       writeFileSync(join(dir, "e.ts"), 'export type T = string;\nexport { f } from "./f.js";\nexport const e = 1;\n');
       writeFileSync(join(dir, "f.ts"), 'export type K = "a" | "b";\nimport { e } from "./e.js";\nexport const f = () => e;\n');
       expect(cycles(runtimeImports(dir)).map((c) => c.map((f) => relative(dir, f)))).toEqual([["a.ts", "b.ts"], ["e.ts", "f.ts"]]);
+      // Two folders that import each other through different modules: no module cycle, but a pair of folders.
+      mkdirSync(join(dir, "x"));
+      mkdirSync(join(dir, "y"));
+      writeFileSync(join(dir, "x", "g.ts"), 'import { h } from "../y/h.js";\nexport const g = () => h;\n');
+      writeFileSync(join(dir, "y", "h.ts"), 'export const h = 1;\n');
+      writeFileSync(join(dir, "y", "i.ts"), 'import { j } from "../x/j.js";\nexport const i = () => j;\n');
+      writeFileSync(join(dir, "x", "j.ts"), 'import type { h } from "../y/h.js";\nexport const j: typeof h = 1;\n');
+      const graph = runtimeImports(dir);
+      expect(cycles(graph).length).toBe(2);
+      expect(folderPairs(graph, dir)).toEqual(["x <-> y"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

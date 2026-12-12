@@ -112,8 +112,11 @@ if (real) {
   check("a dropdown lists its entries without a key", r.text.includes("has 3 entries") && r.text.includes("02:Political reasons"), r.text.split("\n")[0]);
   r = await call("sap_look", { id: "cntlGRID1/shell", rows: "40-51", session: "VA05" });
   check("a range of rows", r.text.includes("row 40:") && r.text.includes("row 51:") && !r.text.includes("row 39:"), r.text.split("\n").at(-1));
+  r = await act({ do: "f4", id: "ctxtVBAK-AUART" }, "sapgui:/app/con[0]/ses[0]");
+  check("F4 on a field", r.text.includes("fake: SendVKey 4 on wnd[0] focus wnd[0]/usr/ctxtVBAK-AUART"), r.text.split("\n")[0]);
+  // ses[5] has the value help open (wnd[1]): a field of wnd[0] behind it is refused, and nothing is sent.
   r = await act({ do: "f4", id: "ctxtVBAK-AUART" }, "sapgui:/app/con[0]/ses[5]");
-  check("F4 on a field", r.text.includes("fake: SendVKey 4 on wnd[1] focus wnd[0]/usr/ctxtVBAK-AUART"));
+  check("F4 on a field behind a popup is refused", r.error && r.text.includes("is behind a popup") && r.text.includes("wnd[1]"), r.text.split("\n")[0]);
   r = await act({ do: "dblclick", id: "wnd[1]/usr/lbl[1,3]" }, "sapgui:/app/con[0]/ses[5]");
   check("pick in the value help", r.text.includes("fake: SendVKey 2 on wnd[1] focus wnd[1]/usr/lbl[1,3]"));
   r = await act({ do: "okcode", value: "/nVA05" }, "sapgui:/app/con[0]/ses[0]");

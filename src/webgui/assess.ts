@@ -103,6 +103,8 @@ export interface ViewControl {
   kind: string;
   /** The rest of the line: label, value, tooltip. */
   text: string;
+  /** A grid or table with a row the view marks "(selected)". */
+  rowSelected?: boolean;
 }
 export interface ViewWindow {
   number: number;
@@ -121,6 +123,9 @@ export function parseView(view: string): ViewWindow[] {
       windows.push(current);
       continue;
     }
+    // A row marked selected is kept on its grid: Enter on a value help copies it (popupButtonIn).
+    const last = current?.controls.at(-1);
+    if (last && /^ +row \d+ \(selected\)/.test(line)) last.rowSelected = true;
     // A row of an open popup menu may be named by its DOM id (u1234) when the page gives it no scripting id.
     if (!current || !(line.startsWith("wnd[") || /^\S+ {2}menu {2}/.test(line))) continue;
     const [id = "", kind = "", ...rest] = line.split("  ");
@@ -789,7 +794,9 @@ function assessFocus(scene: Scene, ctx: AssessContext, what: string, key: string
 /**
  * The button of a popup that a key presses, as the reader presses it
  * (reader.ts `run`, "key"): for a key number N, or Enter (0), the popup's
- * toolbar button btn[N]. Enter on a popup without btn[0] whose answers sit
+ * toolbar button btn[N]. On a value help, Enter in a restriction field is its
+ * search button, and Enter elsewhere with a row of the hit list selected is its
+ * Copy button (hitListCopy), as in SAP GUI. Enter on a popup without btn[0] whose answers sit
  * in its body (Yes / No / Cancel) presses no button here: it would be the
  * popup's default answer, and the agent must press the answer it means
  * (`asksDefault`, `questionRefusal`). `undefined` when the key does not go
@@ -822,13 +829,33 @@ function popupButtonIn(windows: ViewWindow[], key: number | string, focusSid?: s
   if (n === undefined) return undefined;
   const bar = top.controls.find((c) => c.kind === "button" && new RegExp(`^wnd\\[${top.number}\\]/tbar\\[[01]\\]/btn\\[${n}\\]$`).test(c.id));
   if (bar) return { control: bar, window: top, asksDefault: false };
+  // A value help, as in SAP GUI: Enter in a restriction field searches; elsewhere, with a row selected, it
+  // copies that row. Web GUI binds no key to Copy (field test 2026-12-12). With no row selected, nothing.
+  const vh = n === 0 ? valueHelpEnter(top, focusSid) : undefined;
+  if (vh) return { control: vh, window: top, asksDefault: false };
   const answers = answersOf(top);
   if (n !== 0 || !answers.length) return undefined;
   const focused = focusSid ? findControl([top], focusSid) : undefined;
   return { ...(focused && answers.includes(focused) ? { focused } : {}), window: top, asksDefault: true };
 }
 
+/** The Copy button of a value help's hit list (`shell/gridRESULT/tbar/btnCOPY`, "Copy" or "OK"), which takes the chosen row. */
+export function hitListCopy(w: ViewWindow): ViewControl | undefined {
+  const grid = `wnd[${w.number}]/shell/gridRESULT`;
+  if (!w.controls.some((c) => c.id === grid)) return undefined;
+  return w.controls.find((c) => c.kind === "button" && c.id === `${grid}/tbar/btnCOPY`);
+}
+
+/** The button Enter presses on a value help: its search button with the focus in a restriction, its Copy button with a row selected. */
+function valueHelpEnter(w: ViewWindow, focusSid?: string): ViewControl | undefined {
+  const shell = `wnd[${w.number}]/shell`;
+  if (focusSid?.startsWith(`${shell}/critcol`)) return w.controls.find((c) => c.kind === "button" && c.id === `${shell}/btnSEARCH`);
+  const grid = w.controls.find((c) => c.id === `${shell}/gridRESULT`);
+  return grid?.rowSelected ? hitListCopy(w) : undefined;
+}
+
 /** The answers of a popup that sit in its body: Yes, No, Cancel. */
+
 const answersOf = (w: ViewWindow): ViewControl[] => w.controls.filter((c) => c.kind === "button" && c.id.includes("/usr/"));
 
 /**

@@ -110,7 +110,7 @@ export class Views {
 
   /**
    * The view the agent got last as the driver read it, before its hints: a line said "as listed before" (the
-   * standard toolbar) still names its buttons there, for what reads a label off it (server.ts labelOn).
+   * standard toolbar) still names its buttons there, for what reads a label off it (answers.ts labelOn).
    */
   lastComplete(session: string): string | undefined {
     return this.bySession.get(session)?.at(-1)?.complete;

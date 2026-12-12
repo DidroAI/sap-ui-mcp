@@ -9,7 +9,7 @@
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve, win32 } from "node:path";
-import { atomicWrite, isLink } from "../record/files.js";
+import { atomicWrite, isLink } from "../core/files.js";
 import { parseTest } from "../record/format.js";
 import { renderTraceHtml } from "./html.js";
 

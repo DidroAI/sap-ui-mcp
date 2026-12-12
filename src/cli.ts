@@ -123,7 +123,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "export") return exportCommand(argv.slice(1));
   if (cmd === "import") return importCommand(argv.slice(1));
   if (cmd === "show-trace") return showTraceCommand(argv.slice(1));
-  if (cmd === "library") return (await import("./record/library.js")).libraryCommand(argv.slice(1));
+  if (cmd === "library") return (await import("./cli/library.js")).libraryCommand(argv.slice(1));
   if (cmd === "ledger") return ledgerCommand(argv.slice(1));
   if (cmd === "init") return await initCommand(argv.slice(1));
   if (cmd === "install") return installCommand(argv.slice(1));

@@ -174,20 +174,24 @@ describe("sap_act with actions: several actions, one answer", () => {
     expect(sap.tab).toBe("T\\02");
   });
 
-  test('a warning ends the batch; "expect":{"status":"W"} goes on through it', async () => {
+  test('a warning after a save ends the batch, "expect":{"status":"W"} or not: a write ends it', async () => {
     const one = await setup({ SAP_WRITE: "on" });
     one.sap.saveWarning = "Delivery date is in the past";
     await one.batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }]);
     const r = await one.batch([SAVE, ENTER]);
-    expect(r.text.split("\n")[0]).toBe("Ran 1 of 2 actions. Stopped: after action 1, the status bar shows W: Delivery date is in the past. Action 2 did not run.");
+    expect(r.text.split("\n")[0]).toBe(
+      'Ran 1 of 2 actions. Stopped: after action 1: it may write (SAP said "W: Delivery date is in the past"), and a batch stops after a write. Read SAP\'s message and the screen first; send the write again only if SAP says nothing was saved. Action 2 did not run.',
+    );
     expect(one.sap.orders.size).toBe(1);
 
     const two = await setup({ SAP_WRITE: "on" });
     two.sap.saveWarning = "Delivery date is in the past";
     await two.batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }]);
-    const r2 = await two.batch([{ ...SAVE, expect: { status: "W" } }, { ...ENTER, expect: { screen: "100", status: "has been saved" } }]);
-    expect(r2.text.split("\n")[0]).toBe("Ran 2 actions.");
-    expect(two.sap.orders.size).toBe(2);
+    const r2 = await two.batch([{ ...SAVE, expect: { status: "W" } }, ENTER]);
+    expect(r2.text.split("\n")[0]).toStartWith('Ran 1 of 2 actions. Stopped: after action 1: it may write (SAP said "W: Delivery date is in the past"), and a batch stops after a write.');
+    expect(r2.text).toContain('1. key Control+s (SAP said "W: Delivery date is in the past")');
+    expect(dos(two.sap).at(-1)).toBe("key 11");
+    expect(two.sap.orders.size).toBe(1);
   });
 
   test("warnings an Enter raised are accepted with Enter, one each, and said; the batch goes on", async () => {
@@ -481,14 +485,15 @@ describe("a batch and the guard: each action has its own decision", () => {
     expect(dos(sap)).toEqual(["okcode", "set", "key 0"]);
   });
 
-  test("writes on (the default): the save runs in the batch with no question, and the batch goes on after it", async () => {
+  test("writes on (the default): the save runs in the batch with no question, and the batch stops after it", async () => {
     const { sap, batch, asked } = await setup({ SAP_WRITE: "" }, true);
     const r = await batch([OPEN, CUSTOMER, { ...ENTER, expect: { screen: "200" } }, { ...SAVE, unseen: true }, { do: "okcode", value: "/nZA03" }]);
     expect(r.error).toBe(false);
     expect(asked).toEqual([]);
-    expect(r.text.split("\n")[0]).toBe("Ran 5 actions.");
+    expect(r.text.split("\n")[0]).toStartWith('Ran 4 of 5 actions. Stopped: after action 4: it may write (SAP said "S: Order 5001 has been saved"), and a batch stops after a write.');
+    expect(r.text.split("\n")[0]).toEndWith("Action 5 did not run.");
     expect(sap.orders.size).toBe(2);
-    expect(sap.transaction).toBe("ZA03");
+    expect(sap.transaction).toBe("ZA01");
   });
 
   test("a read step changes no verdict (SAP-58): the save after it is still held to the screen the agent saw, and refused when writes are off", async () => {

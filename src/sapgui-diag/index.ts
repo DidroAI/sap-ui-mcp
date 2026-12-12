@@ -107,10 +107,17 @@ function active(s: DiagScreen): DiagWindow {
   return s.windows[s.windows.length - 1] as DiagWindow;
 }
 
+/**
+ * A value help's "Restrict Value Range" (F4's search criteria): the value help's program (SAPLSDH4) or its "Maximum No. of
+ * Hits" field (DDSHF4CTRL-MAXRECORDS). It lists the search help's fields ("Deletion flag"), each with a "Multiple selection"
+ * button: they name what to search by, they ask nothing. The scripting surface's rule (sapgui/assess.ts valueHelpCriteria).
+ */
+const valueHelpCriteria = (w: DiagWindow) => w.program === "SAPLSDH4" || w.elements.some((e) => e.name === "DDSHF4CTRL-MAXRECORDS");
+
 /** The popup's question, when it asks whether to save, post, delete... */
 function commitQuestion(s: DiagScreen): string | undefined {
   const w = active(s);
-  if (!w.modal) return undefined;
+  if (!w.modal || valueHelpCriteria(w)) return undefined;
   if (commitWord(w.title)) return w.title;
   const buttons = w.elements.some((e) => e.kind === "button");
   if (!buttons || w.list) return undefined;
