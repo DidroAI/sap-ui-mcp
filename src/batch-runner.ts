@@ -20,7 +20,7 @@ import { codeOf } from "./sdk/code.js";
 import { type ActOutput, screenOf, withData } from "./structured.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
 
-/** What the guard said about an action on a session (server.ts judge). */
+/** What the guard said about an action on a session: the return type of server.ts judge, defined here only. */
 export type Judged =
   | { driver: Driver; info: SessionInfo; refused: string; screen: string | undefined; unsettled?: undefined; assessment?: undefined; verdict?: undefined }
   | { driver: Driver; info: SessionInfo; unsettled: { why: "busy" | "lost"; screen: string }; refused?: undefined; screen?: undefined; assessment?: undefined; verdict?: undefined }

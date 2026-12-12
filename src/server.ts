@@ -16,7 +16,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
-import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, runBatch as runBatchIn } from "./batch-runner.js";
+import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
@@ -1018,7 +1018,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * `unsettled`: nothing was judged, and the agent is shown that screen first: SAP was still working when the wait was over
    * ("busy"), or SAP's answer to that step was lost and the look took the last screen read as the state ("lost", DIAG).
    */
-  async function judge(ref: string | undefined, action: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false) {
+  async function judge(ref: string | undefined, action: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false): Promise<Judged> {
     let { driver, info } = await attach(ref);
     // What refuses the action on this session, whatever its screen.
     const refusal = (facts: SessionInfo, assessed?: Assessment): string | undefined => {
