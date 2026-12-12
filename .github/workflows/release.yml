@@ -21,9 +21,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 25 of them may go to waiting for ci.yml on the tagged commit.
+    timeout-minutes: 50
     permissions:
       contents: read
+      actions: read # the CI runs of the tagged commit
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -40,6 +42,32 @@ jobs:
 
       - name: The tag is on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      # The browser and Windows/macOS tests run only in ci.yml: its push run on this commit must be green.
+      # A tag pushed right after the merge finds that run still going: wait for it (bounded), and
+      # fail at once when it ends any other way than green.
+      - name: CI passed on this commit
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 48); do
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push" \
+              --jq '[.workflow_runs[] | {status, conclusion}]')" || { echo "GitHub API call failed; retrying in 30 s"; sleep 30; continue; }
+            if [ "$(jq '[.[] | select(.status=="completed" and .conclusion=="success")] | length' <<<"$runs")" -gt 0 ]; then
+              echo "CI is green on $GITHUB_SHA"; exit 0
+            fi
+            going="$(jq '[.[] | select(.status!="completed")] | length' <<<"$runs")"
+            # No run yet is allowed for the first two minutes (GitHub creates it shortly after the push).
+            if [ "$going" -eq 0 ] && { [ "$(jq length <<<"$runs")" -gt 0 ] || [ "$i" -gt 4 ]; }; then
+              echo "::error::CI on main has no green run for $GITHUB_SHA ($(jq -c 'map(.conclusion)' <<<"$runs")): fix it or re-run it in Actions, then re-run this release"
+              exit 1
+            fi
+            echo "CI on $GITHUB_SHA is not finished ($going running); checking again in 30 s"
+            sleep 30
+          done
+          echo "::error::CI on main did not finish on $GITHUB_SHA within 24 minutes: re-run this release when it is green"
+          exit 1
 
       - name: The tag matches the package version
         id: version

@@ -20,6 +20,10 @@ updates:
     ignore:
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # Bun is bumped by hand in one PR: ci.yml (3 bun-version pins), release.yml, the Dockerfile's
+      # oven/bun tag and @types/bun together (test/ci-pins.test.ts). Dependabot cannot change the
+      # setup-bun pins, so its bump would fail CI and hold up the rest of the group.
+      - dependency-name: "@types/bun"
     commit-message:
       prefix: deps
     groups:
@@ -39,6 +43,10 @@ updates:
     ignore:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
+      # A new bun version comes by hand with ci.yml, release.yml and @types/bun (see above); a new
+      # digest of the same tag still comes here.
+      - dependency-name: oven/bun
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
     commit-message:
       prefix: deps
     groups:

@@ -79,6 +79,7 @@
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node node_modules/typescript-build/bin/tsc -p tsconfig.build.json && node scripts/copy-assets.mjs && bun scripts/package-workflow-compiler.mjs",
     "typecheck": "node node_modules/typescript-build/bin/tsc --noEmit",
     "test": "bun test ./test --parallel --timings=test/timings.json",
+    "test:timings": "bun test ./test --parallel --timings=test/timings.json --update-timings",
     "start": "node dist/cli.js",
     "prepublishOnly": "bun run typecheck && bun run test && bun run build",
     "docs:dev": "cd docs && bun install --frozen-lockfile && bun run dev",
