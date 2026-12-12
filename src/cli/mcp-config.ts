@@ -204,6 +204,29 @@ export function gooseEntry(command: string[], env: Record<string, string>, inden
 }
 
 /**
+ * Adds `vars` to the `envs` of this server's Goose entry when it is empty (`envs: {}`, as setup writes it),
+ * touching no other line. Any other form of `envs` is an error, left to the user.
+ */
+export function setGooseEnv(text: string, vars: Record<string, string>): EnvEdit {
+  const lines = text.split(/\r?\n/);
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const start = lines.findIndex((l) => /^extensions\s*:/.test(l));
+  const indent = (() => {
+    const first = lines.slice(start + 1).find((l) => !blank(l));
+    return first ? indentOf(first) : 2;
+  })();
+  const ours = start < 0 ? -1 : lines.findIndex((l, i) => i > start && indentOf(l) === indent && yamlKey(NAME).test(l.trim()));
+  if (ours < 0) return { kind: "error", reason: `has no "${NAME}" under extensions: that setup reads` };
+  let end = ours + 1;
+  while (end < lines.length && (blank(lines[end] ?? "") || indentOf(lines[end] ?? "") > indent)) end++;
+  const at = lines.findIndex((l, i) => i > ours && i < end && /^\s*envs\s*:/.test(l));
+  const m = at < 0 ? null : /^(\s*envs\s*:\s*)\{\s*\}(\s*(?:#.*)?)$/.exec(lines[at] ?? "");
+  if (!m) return { kind: "error", reason: "has an envs that is not empty ({})" };
+  lines[at] = `${m[1]}{${Object.entries(vars).map(([k, v]) => ` ${k}: ${JSON.stringify(v)} `).join(",")}}${m[2]}`;
+  return { kind: "set", text: lines.join(eol) };
+}
+
+/**
  * Adds this server to the top-level `extensions:` mapping of Goose's config.yaml, keeping every other
  * line as it is. A file whose `extensions` is not a block mapping, or that names this server in some
  * other place, is not guessed at.

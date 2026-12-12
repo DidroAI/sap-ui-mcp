@@ -29,6 +29,7 @@ Rules for the whole task:
 
 1. Run: node -v
    If Node.js is missing or older than 22, tell me how to install Node.js 22 or later for my operating system, and stop until I confirm.
+   On Windows, type npx.cmd instead of npx in every command (Windows PowerShell blocks npx when scripts are disabled), for example: npx.cmd -y sap-ui-automation setup --dry-run
 2. Run: npx -y sap-ui-automation setup --dry-run
    Show me which agents it would set up. If I want only some of them, use their ids (for example: setup claude-code). Then run the same command without --dry-run.
 3. Run: npx -y sap-ui-automation doctor

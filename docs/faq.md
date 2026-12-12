@@ -13,11 +13,45 @@ on this machine and says what to change:
 npx -y sap-ui-automation doctor
 ```
 
-The first part of this page has one entry per check `doctor` can fail
-(`✗`), in the order it prints them. What to do is on a `→` line: under the
+The first part of this page has two problems that come before `doctor`
+can run, then one entry per check `doctor` can fail (`✗`), in the order it
+prints them. What to do is on a `→` line: under the
 `✗`, or, when that check holds a route back, under the route in the
 `Route` block (`Routes` on Windows), said once. The second part answers
 common questions.
+
+## Troubleshooting: setup
+
+### npx cannot be loaded because running scripts is disabled
+
+**Symptom.** In PowerShell, `npx -y sap-ui-automation setup` stops at once
+with `npx : File C:\...\npx.ps1 cannot be loaded because running scripts is disabled on this system`.
+
+**Cause.** PowerShell runs npm's `npx.ps1`, and Windows 10 and 11 forbid
+scripts by default. The server is never started.
+
+**Fix.** Type `npx.cmd` instead: `npx.cmd -y sap-ui-automation setup` (and
+`npx.cmd -y sap-ui-automation doctor`). Or run the command in Command
+Prompt (`cmd`). The entries `setup` writes start `cmd /c npx`, which this
+does not affect.
+
+### The agent cannot connect: the server timed out
+
+**Symptom.** The agent shows the server as failed: `connection timed out
+after 30000ms`, `connection closed`, or no `sap_` tools, on a network
+without access to the npm registry (proxy, VPN, offline).
+
+**Cause.** An entry with `npx -y sap-ui-automation` asks the registry for
+the latest version at every start, and npm waits about 70 seconds before it
+takes its cache. The agent gives up first.
+
+**Fix.** Use `npx -y --prefer-offline sap-ui-automation`, which takes the
+cached copy (the entries `setup` writes now have it). For an entry
+written by an older `setup`, remove it and run `npx -y sap-ui-automation setup` again.
+Or install the package once, `npm install -g sap-ui-automation`, and run
+`setup`: it then writes the command `sap-ui-automation`. If npm cannot
+reach the registry at all, set its proxy (`npm config set proxy ...`) or
+your company's registry (`npm config set registry ...`).
 
 ## Troubleshooting: SAP GUI for Windows (scripting)
 

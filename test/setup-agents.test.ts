@@ -215,24 +215,24 @@ describe("choosing the agents", () => {
 describe("the MCP writers", () => {
   // Each JSON agent: its file on Linux (macOS for Claude Desktop), the key path and the entry it gets.
   const cases: { id: string; file: () => string; key: string[]; platform?: NodeJS.Platform; entry: Record<string, unknown> }[] = [
-    { id: "claude-desktop", platform: "darwin", file: () => join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "cursor", file: () => join(home, ".cursor", "mcp.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "windsurf", file: () => join(home, ".config", "devin", "mcp_config.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "vscode", file: () => join(cwd, ".vscode", "mcp.json"), key: ["servers"], entry: { type: "stdio", command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "copilot-cli", file: () => join(home, ".copilot", "mcp-config.json"), key: ["mcpServers"], entry: { type: "local", command: "npx", args: ["-y", "sap-ui-automation"], tools: ["*"] } },
-    { id: "gemini-cli", file: () => join(home, ".gemini", "settings.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "antigravity", file: () => join(home, ".gemini", "config", "mcp_config.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "opencode", file: () => join(home, ".config", "opencode", "opencode.json"), key: ["mcp", "servers"], entry: { type: "local", command: ["npx", "-y", "sap-ui-automation"] } },
-    { id: "cline", file: () => join(home, ".cline", "data", "settings", "cline_mcp_settings.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "kiro", file: () => join(home, ".kiro", "settings", "mcp.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "zed", file: () => join(home, ".config", "zed", "settings.json"), key: ["context_servers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "amp", file: () => join(home, ".config", "amp", "settings.json"), key: ["amp.mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "junie", file: () => join(home, ".junie", "mcp", "mcp.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "warp", file: () => join(home, ".warp", ".mcp.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "qwen-code", file: () => join(home, ".qwen", "settings.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "sap-ui-automation"] } },
-    { id: "droid", file: () => join(home, ".factory", "mcp.json"), key: ["mcpServers"], entry: { type: "stdio", command: "npx", args: ["-y", "sap-ui-automation"] } },
+    { id: "claude-desktop", platform: "darwin", file: () => join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "cursor", file: () => join(home, ".cursor", "mcp.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "windsurf", file: () => join(home, ".config", "devin", "mcp_config.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "vscode", file: () => join(home, ".copilot", "mcp-config.json"), key: ["mcpServers"], entry: { type: "local", command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"], tools: ["*"] } },
+    { id: "copilot-cli", file: () => join(home, ".copilot", "mcp-config.json"), key: ["mcpServers"], entry: { type: "local", command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"], tools: ["*"] } },
+    { id: "gemini-cli", file: () => join(home, ".gemini", "settings.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "antigravity", file: () => join(home, ".gemini", "config", "mcp_config.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "opencode", file: () => join(home, ".config", "opencode", "opencode.json"), key: ["mcp", "servers"], entry: { type: "local", command: ["npx", "-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "cline", file: () => join(home, ".cline", "data", "settings", "cline_mcp_settings.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "kiro", file: () => join(home, ".kiro", "settings", "mcp.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "zed", file: () => join(home, ".config", "zed", "settings.json"), key: ["context_servers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "amp", file: () => join(home, ".config", "amp", "settings.json"), key: ["amp.mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "junie", file: () => join(home, ".junie", "mcp", "mcp.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "warp", file: () => join(home, ".warp", ".mcp.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "qwen-code", file: () => join(home, ".qwen", "settings.json"), key: ["mcpServers"], entry: { command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
+    { id: "droid", file: () => join(home, ".factory", "mcp.json"), key: ["mcpServers"], entry: { type: "stdio", command: "npx", args: ["-y", "--prefer-offline", "sap-ui-automation"] } },
   ];
-  // As if run by npx: the entry's command is then npx -y sap-ui-automation.
+  // As if run by npx: the entry's command is then npx -y --prefer-offline sap-ui-automation.
   const viaNpx = <T>(f: () => T): T => {
     const was = process.argv[1];
     process.argv[1] = "/x/_npx/1/node_modules/sap-ui-automation/dist/cli.js";
@@ -812,7 +812,7 @@ describe("--extension: an existing entry of ours is switched to the extension", 
     mk(".kiro", "settings");
     mk(".codex");
     const goose = join(home, ".config", "goose", "config.yaml");
-    const gooseText = "extensions:\n  sap-ui-automation:\n    cmd: npx\n    envs: {}\n";
+    const gooseText = "extensions:\n  sap-ui-automation:\n    cmd: npx\n    envs:\n      A: b\n";
     writeFileSync(goose, gooseText);
     const kiro = join(home, ".kiro", "settings", "mcp.json");
     const kiroText = JSON.stringify({ mcpServers: { "sap-ui-automation": { command: "npx", env: { SAP_BROWSER: "cdp" } } } });

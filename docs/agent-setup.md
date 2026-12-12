@@ -35,6 +35,10 @@ npx -y sap-ui-automation setup --dry-run
 npx -y sap-ui-automation setup
 ```
 
+On Windows, in PowerShell, use `npx.cmd` (for example
+`npx.cmd -y sap-ui-automation setup`): PowerShell refuses `npx` with
+"running scripts is disabled on this system" under the default policy.
+
 Show the user what the dry run would change, then run it for real. Run by
 an agent (no terminal to answer in), `setup` asks nothing: it takes every
 agent it finds. To limit it, pass `--agent <ids>` (see

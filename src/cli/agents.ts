@@ -96,6 +96,13 @@ export function windsurfConfig(c: Ctx): string {
   return join(c.platform === "win32" ? appData(c) : xdg(c), "devin", "mcp_config.json");
 }
 
+/** VS Code's user folder (settings, storage). */
+function vscodeUserDir(c: Ctx): string {
+  if (c.platform === "darwin") return join(c.home, "Library", "Application Support", "Code");
+  return join(c.platform === "win32" ? appData(c) : xdg(c), "Code");
+}
+const vscodeProject = (c: Ctx) => join(c.cwd, ".vscode", "mcp.json");
+
 const zedDir = (c: Ctx) => (c.platform === "win32" ? join(appData(c), "Zed") : join(xdg(c), "zed"));
 const gooseDir = (c: Ctx) => (c.platform === "win32" ? join(appData(c), "Block", "goose", "config") : join(xdg(c), "goose"));
 /** The .jsonc file when the user has one, else the .json. */
@@ -159,9 +166,10 @@ export const AGENTS: Agent[] = [
     id: "vscode",
     name: "VS Code (GitHub Copilot)",
     short: "VS Code",
-    // MCP servers are per workspace: only a project that already has the file, or when named.
-    detect: (c) => existsSync(join(c.cwd, ".vscode", "mcp.json")),
-    mcp: (c) => json(join(c.cwd, ".vscode", "mcp.json"), ["servers"], "stdio", true),
+    detect: (c) => c.has("code") || c.has("code-insiders") || existsSync(vscodeUserDir(c)) || at(c, ".vscode") || existsSync(vscodeProject(c)),
+    // The Copilot user file, read in every workspace (and by the Copilot CLI); a project that has its
+    // own .vscode/mcp.json keeps getting that one.
+    mcp: (c) => (existsSync(vscodeProject(c)) ? json(vscodeProject(c), ["servers"], "stdio", true) : json(join(copilotHome(c), "mcp-config.json"), ["mcpServers"], "copilot")),
     mcpDoc: "https://code.visualstudio.com/docs/copilot/customization/mcp-servers",
     // https://code.visualstudio.com/docs/copilot/customization/agent-skills: personal skills in ~/.copilot/skills
     skills: (c) => join(c.home, ".copilot", "skills"),
