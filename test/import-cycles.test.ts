@@ -11,8 +11,9 @@ import ts from "typescript";
 
 const SRC = resolve(import.meta.dir, "../src");
 
+/** Sorted: readdir order differs between file systems, and the cycles are listed in the order files are visited. */
 function tsFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((n) => {
+  return readdirSync(dir).sort().flatMap((n) => {
     const p = join(dir, n);
     if (statSync(p).isDirectory()) return tsFiles(p);
     return n.endsWith(".ts") && !n.endsWith(".d.ts") ? [p] : [];
