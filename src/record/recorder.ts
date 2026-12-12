@@ -188,6 +188,8 @@ export class Recorder {
   private starting: Promise<unknown> | undefined;
   /** The recordings `stop` is ending: a watch that starts for one of them meanwhile is not kept. */
   private readonly ending = new WeakSet<SapTest>();
+  /** A `stop` under way: a watch that sees its recording ending waits for it, and is kept if the stop fails. */
+  private stopping: Promise<unknown> | undefined;
   /** Actions being recorded now: `stop` waits for them, so a step that ran is in the file. */
   private readonly acting = new Set<Promise<unknown>>();
 
@@ -474,9 +476,13 @@ export class Recorder {
     if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI only for now: this session is ${info.surface === "sapgui" ? "SAP GUI for Windows" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
     const { test } = await this.begin(driver, info, name, options.description, options.replace === true, { actor: "person" });
     const path = this.pathOf(name);
-    const stopped = () => this.test !== test || this.ending.has(test);
+    // Ending: the stop's outcome decides. A stop that fails leaves the recording on, and its watch is kept.
+    const stopped = async () => {
+      if (this.test === test && this.ending.has(test)) await this.stopping?.catch(() => {});
+      return this.test !== test || this.ending.has(test);
+    };
     // Stopped while the recording started: no watch is started for it. `stop` saved it and said "off".
-    if (stopped()) throw new Error(`The recording "${name}" was stopped before the watch had started: nothing was recorded. Start it again.`);
+    if (await stopped()) throw new Error(`The recording "${name}" was stopped before the watch had started: nothing was recorded. Start it again.`);
     // The policy can come while the recording starts: checked again, so no recording runs against it.
     const late = this.refusePerson?.(info);
     if (late) {
@@ -515,7 +521,7 @@ export class Recorder {
     } finally {
       if (this.starting === starting) this.starting = undefined;
     }
-    if (stopped()) {
+    if (await stopped()) {
       // Stopped while the watch was starting: it ends here, never left running.
       await watcher.stop().catch(() => {});
       throw new Error(`The recording "${name}" was stopped before the watch had started: nothing was recorded. Start it again.`);
@@ -697,17 +703,36 @@ export class Recorder {
   }
 
   async stop(): Promise<{ test: SapTest; path: string; text: string }> {
+    const run = this.end();
+    this.stopping = run;
+    try {
+      return await run;
+    } finally {
+      if (this.stopping === run) this.stopping = undefined;
+    }
+  }
+
+  private async end(): Promise<{ test: SapTest; path: string; text: string }> {
     // From here a watch starting for this recording is not kept (`watch`): none is left running after the stop.
-    this.ending.add(this.need());
-    await this.settle();
-    this.ending.add(this.need());
-    // A person recording: what was seen until now is recorded, then the watch ends.
-    const w = this.watcher;
-    this.watcher = undefined;
-    await w?.stop().catch(() => {});
-    const test = this.need();
+    const first = this.need();
+    this.ending.add(first);
+    let test = first;
+    try {
+      await this.settle();
+      test = this.need();
+      this.ending.add(test);
+      // A person recording: what was seen until now is recorded, then the watch ends.
+      const w = this.watcher;
+      this.watcher = undefined;
+      await w?.stop().catch(() => {});
+      await this.save();
+    } catch (e) {
+      // Not stopped: the recording stays on, and a watch starting for it is kept.
+      this.ending.delete(first);
+      this.ending.delete(test);
+      throw e;
+    }
     const path = this.path as string;
-    await this.save();
     const summary = this.status().replace(/^Recording/, "Recorded");
     const session = this.sessionId;
     this.test = undefined;
