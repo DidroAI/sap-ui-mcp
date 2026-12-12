@@ -24,4 +24,4 @@ test("pack-extension: a flag without its value stops it, and no zip is written",
   const ok = pack(`--out=${out}`);
   expect(ok.status).toBe(0);
   expect(existsSync(out)).toBe(true);
-});
+}, 30_000); // four bun processes, each up to 3 s to start when every core is busy
