@@ -138,6 +138,7 @@ You do not normally set them for this server.
 | `SAP_TEST_CHROME` | the repository's tests: a Chrome to run browser tests against |
 | `SAP_EXTENSION_CODE` | a fixed pairing code for the extension, for tests and CI; otherwise the code is kept in a file only you can read |
 | `SAP_CLI_STATE_DIR` | where the agent CLI keeps its daemon's state, for tests |
+| `SAP_TEST_OPEN_LOCK_SCOPE` | the repository's tests: a desktop-open lock of their own, so test workers do not block each other or a live server; never set it for a real server, because servers on one desktop must share the lock |
 | `SAP_TEST_STRIP_TYPES` | set by `sap-ui-automation test` itself when it runs again with `--experimental-strip-types` on a Node older than 22.18; do not set it |
 
 `sap-ui-automation --help` lists the commands and the main settings

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -10,6 +10,14 @@ import { WHOLE_SCREEN } from "../src/core/views.js";
 import { recordToolsOn } from "../src/record/tools.js";
 import { agentName, createServer, labelOn, recordToolsOff, statusTop, UNCHANGED, withStatus } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
+
+// A desktop-open lock of this file's own keeps other test workers and a live server out.
+const scopeWas = process.env.SAP_TEST_OPEN_LOCK_SCOPE;
+beforeAll(() => { process.env.SAP_TEST_OPEN_LOCK_SCOPE = `${import.meta.path}:${process.pid}`; });
+afterAll(() => {
+  if (scopeWas === undefined) delete process.env.SAP_TEST_OPEN_LOCK_SCOPE;
+  else process.env.SAP_TEST_OPEN_LOCK_SCOPE = scopeWas;
+});
 
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });
