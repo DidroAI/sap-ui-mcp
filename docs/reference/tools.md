@@ -305,15 +305,20 @@ other call runs in between. It ends before the next action when:
   a warning an Enter raised on its own screen is first accepted with
   Enter, up to 3 in a row, each judged by the guard as a typed Enter and
   named in the Enter's line. Not a warning that was there before the Enter
-  (Save may have raised it), nor one SAP shows again. An action that may
+  (Save may have raised it), nor one SAP shows again, nor after an Enter
+  that may write. An action that may
   write does not run after such warnings in the same batch;
 - the screen is another one (transaction, program or screen number);
 - a step's `expect` is not met;
-- SAP is still working on the step.
+- SAP is still working on the step;
+- an action that may write ran: its line keeps SAP's message from right
+  after it (`3. key Control+s (SAP said "S: Document 100000010 was
+  posted")`), and no later step runs, even when SAP stays on the same
+  screen. Read the message before going on.
 
 `expect` lets the batch go on through what it names: `{"screen":"4001"}`,
 `{"popup":true}`, `{"status":"W"}`. None of these end the batch after its
-last action.
+last action. No `expect` lets a batch go on past a write.
 
 An `okcode` that opens a transaction (`/nVA03`, `/*VA03`) needs no
 `expect`: the batch goes on into that transaction's first screen, as if
@@ -653,7 +658,7 @@ default should not cost tokens.
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
 (the action closed the session), `read` (a read step failed before more
-actions). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+actions), `write` (an action that may write ran). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no
 structured content, except `sessionOpen` on a `newSession` that did not

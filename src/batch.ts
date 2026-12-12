@@ -20,6 +20,8 @@
  *   not write);
  * - the step's `expect` is not met;
  * - SAP is still working on the step, or its answer was lost (`lostAnswer`).
+ * - the step may write (the guard judged it a commit, and it ran): its line keeps SAP's message from right
+ *   after it, and no later step runs, so no later message can hide that a write happened (server.ts `runBatch`).
  *
  * A step says what it knows will happen with `expect`, and the batch goes on
  * through it: `{"screen":"4001"}` (also `transaction`, `title`),

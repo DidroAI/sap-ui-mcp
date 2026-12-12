@@ -1586,7 +1586,34 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         }
         view = await settled(driver);
         recorded.entry.outcome = screenOf(view);
-        if (isEnter(acting) && !s.expect?.status) {
+        if (j.assessment.risk === "commit") {
+          // A write ran (judged so, as it was acted): its line keeps SAP's message from right after it, and the batch ends
+          // here, before any later step (no warning accepted, no error typed past). Live (FB50, release check 0.7.1): the
+          // posting came back to the same empty screen, the batch's Enter replaced "Document … was posted" with "E: Enter
+          // valid date", and the agent, seeing no posting, posted again.
+          // SAP still working, or its answer lost: whether it saved is not known, and the screen is not its answer.
+          const unsure = stillWorking(view) ? ("busy" as const) : lostAnswer(view) ? ("lost" as const) : undefined;
+          if (unsure) {
+            const how = unsure === "busy" ? "SAP is still working on it" : "SAP's answer to it was lost on the connection";
+            lines[lines.length - 1] += ` (${how})`;
+            if (steps[i + 1]) {
+              end = { why: unsure, text: `after action ${n}: it may write, and ${how}, so whether it saved is not known. Look at the screen again (sap_look) before you send anything`, error: false, next: n + 1 };
+              break;
+            }
+          } else {
+            const after = parseScreen(view);
+            const st = after.status;
+            const opened = after.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id)).length > before.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id)).length;
+            const msg = [st?.text && `SAP said "${st.type ? `${st.type}: ` : ""}${st.text}"`, opened && `a popup opened ("${after.title ?? ""}")`].filter(Boolean).join(", and ") || "SAP showed no message";
+            lines[lines.length - 1] += ` (${msg})`;
+            if (steps[i + 1]) {
+              end = { why: "write", text: `after action ${n}: it may write (${msg}), and a batch stops after a write. Read SAP's message and the screen first; send the write again only if SAP says nothing was saved`, error: false, next: n + 1 };
+              break;
+            }
+          }
+        }
+        // After a write, not even a warning is accepted: its Enter could carry that write further.
+        if (isEnter(acting) && !s.expect?.status && j.assessment.risk !== "commit") {
           const w = await acceptWarnings(driver, id, before, view);
           if (w.landed) {
             const warnings = w.accepted.map((x) => `"W: ${x}"`).join(", then ");
@@ -1674,7 +1701,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         .object({
           ...actionFields,
           do: actionFields.do.optional(),
-          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal or an unexpected screen, popup or SAP status. A step {"do":"look","id":...,"rows":...} reads as sap_look.`),
+          actions: z.array(stepSchema).optional().describe(`Up to ${MAX_BATCH} ordered steps. Put each action’s fields inside its step, e.g. [{"do":"set","id":"<field>","value":"0042"},{"do":"key","key":"Enter"}]. Stops on failure, refusal, an unexpected screen, popup or SAP status, or after a write. A step {"do":"look","id":...,"rows":...} reads as sap_look.`),
           newSession: z.string().regex(/^(?:\/[a-z0-9_]+\/)?[a-z0-9_.]+$/i).optional().describe("Transaction to open in a second session of the same SAP GUI or Web GUI logon, e.g. VA03. With actions, they run in the new session."),
           session,
           full: z.boolean().optional().describe("Return the full screen. In a diff, ~ means changed, + added, - removed and = unchanged."),
