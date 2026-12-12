@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
+import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
@@ -1209,9 +1209,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   /**
    * "app" sent to sap_act: "open" when open opens it in the session (a launchpad intent in a Fiori tab, a Web Dynpro
    * app in a Web Dynpro tab), "here" when it is the app on screen already, undefined when it names no app open opens
-   * there (a transaction echoed in Web GUI or SAP GUI, a surface's name). Read in the session's turn, from fresh facts.
+   * there (a surface's name). A transaction code in SAP GUI or Web GUI is "okcode" (okcode /n opens it), or
+   * "okcode here" when it is the transaction on screen. Read in the session's turn, from fresh facts.
    */
-  async function appIn(ref: string | undefined, app: string): Promise<"open" | "here" | undefined> {
+  async function appIn(ref: string | undefined, app: string): Promise<"open" | "here" | "okcode" | "okcode here" | undefined> {
     const name = app.trim();
     if (!name) return undefined;
     try {
@@ -1224,6 +1225,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         return intent.slice(1) === info.transaction ? "here" : "open";
       }
       if (info.surface === "webdynpro" && WDA_NAME.test(name)) return name.toUpperCase() === info.transaction?.toUpperCase() ? "here" : "open";
+      if (info.surface === "sapgui" || info.surface === "webgui") {
+        const code = transactionOf(name);
+        if (code) return code === info.transaction?.toUpperCase() ? "okcode here" : "okcode";
+      }
     } catch {
       /* the action that follows says what is wrong with the session */
     }
@@ -1238,7 +1243,21 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // the Home page, and {app} alone a list of verbs). Only where open opens it: a launchpad intent in a Fiori tab, a
     // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops
     // it. The app on screen is not opened again: an echo inside it would leave its object or draft page.
-    const where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
+    let where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
+    if (where === "okcode" || where === "okcode here") {
+      // A transaction code in SAP GUI or Web GUI (field test 2026-12-12: {"app":"CS03"} in 8 runs). Alone or with
+      // "do":"open": the okcode that opens it, judged and run as if the agent had sent it; alone and on screen already:
+      // the screen. Beside "actions", a look or any other field it stays an echo, dropped as before: a parallel
+      // {"app":"SMEN","actions":[]} sent while the session was in MIGO must not leave MIGO.
+      const { app, do: d, ...rest } = flat;
+      const code = transactionOf(String(app));
+      if (code && actions === undefined && !Object.keys(rest).length && (d === "open" || (d === undefined && where === "okcode"))) flat = { do: "okcode", value: `/n${code}` };
+      else if (actions === undefined && d === undefined && !Object.keys(rest).length) flat = {};
+      else if (actions === undefined && (d === undefined || d === "open"))
+        return fail(`"app" opens nothing on an SAP GUI screen: open ${code} with {"do":"okcode","value":"/n${code}"} first, then send the other fields as their own action. Nothing ran.`);
+      else if (actions === undefined && isLook({ do: d })) flat = { do: d, ...rest };
+      where = undefined;
+    }
     // A "key" with no "do" is open's: {app, key} opens that object, in the app on screen too (a second object of it).
     const opensKey = (flat.do === undefined || flat.do === "open") && flat.key !== undefined;
     if (where === "here" && flat.do !== "open" && !opensKey) {
@@ -1268,9 +1287,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     if (actions !== undefined && action === undefined) {
       // Beside "actions", keys that say nothing of an action of their own are taken as meant (live, Haiku, 2026-11-25,
-      // a fifth of batches on both surfaces): "expect" goes to the last action, "do":"look" is the screen the answer shows
-      // anyway, "app" names nothing. Any other action field is still refused.
-      const { expect: e, app: _app, do: d, ...rest } = flat;
+      // a fifth of batches on both surfaces): "expect" goes to the last action, "do":"look" and "show" (field test
+      // 2026-12-12, 10 calls in 7 runs) ask for the screen the answer shows anyway, "app" names nothing. Any other
+      // action field ("unseen" too: it lets a write run) is still refused.
+      const { expect: e, show: _show, app: _app, do: d, ...rest } = flat;
       if (d === undefined || isLook({ do: d })) {
         flat = rest;
         // {"do":"look","id":...} beside "actions": a read after them (only its read fields; anything else is still refused).
@@ -1282,6 +1302,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const last = Array.isArray(actions) ? actions.at(-1) : undefined;
         if (e !== undefined && last && typeof last === "object" && !Array.isArray(last) && (last as Record<string, unknown>).expect === undefined)
           actions = [...(actions as unknown[]).slice(0, -1), { ...(last as Record<string, unknown>), expect: e }];
+
       }
     }
     const one = Object.keys(flat).length > 0;
