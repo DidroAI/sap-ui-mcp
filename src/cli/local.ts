@@ -68,6 +68,8 @@ export interface LockOptions {
  * - The file is created with O_EXCL and mode 0600, and never opened by name again.
  * - Its holder touches it through its own descriptor while fn runs, so a lock
  *   not touched for staleMs belongs to a process that is gone, and is taken over.
+ *   Judged so on two looks one poll apart: a holder stalled with the waiter
+ *   (same process, machine asleep) touches it in between.
  * - A stale lock is removed under a second O_EXCL file, and only when it is
  *   still the very file judged, so two waiters never both take it.
  * - At the end the holder removes the file only when it is still its own.
@@ -76,6 +78,7 @@ export async function underLock<T>(file: string | undefined, fn: () => Promise<T
   if (!file) return fn();
   const { waitMs = 10_000, staleMs = 5_000 } = o;
   const until = Date.now() + waitMs;
+  const judged: Judged = {};
   let fd: number | undefined;
   while (fd === undefined) {
     try {
@@ -84,7 +87,7 @@ export async function underLock<T>(file: string | undefined, fn: () => Promise<T
       const code = (e as NodeJS.ErrnoException).code;
       // Windows: a lock being removed cannot be created again until the last handle on it is closed.
       if (code !== "EEXIST" && !(process.platform === "win32" && (code === "EPERM" || code === "EACCES"))) throw e;
-      if (takeStale(file, staleMs)) continue;
+      if (takeStale(file, staleMs, judged)) continue;
       if (Date.now() > until)
         throw new Error(code === "EEXIST" ? `${file} is held by another sap-ui-automation process that is starting. Try again in a few seconds.` : `Cannot create the lock ${file} (${code}): check that this user can write to ${dirname(file)}.`);
       await new Promise((r) => setTimeout(r, 25));
@@ -124,13 +127,19 @@ function look(file: string): BigIntStats | undefined {
 
 const untouchedFor = (s: BigIntStats, ms: number) => Date.now() - Number(s.mtimeMs) > ms;
 
+/** The lock file found untouched at the previous poll, if it was. */
+interface Judged {
+  last?: { ino: bigint; mtimeNs: bigint } | undefined;
+}
+
 /**
- * Removes the lock when nobody touched it for staleMs. Judged again under
+ * Removes the lock when nobody touched it for staleMs, at this poll and the
+ * previous one: the same file, with the same mtime. Judged again under
  * `<file>.break` (O_EXCL): two waiters that both saw it stale cannot both
  * remove it, and a lock another waiter took meanwhile is not the one judged.
  * True: the lock is gone, try to create it now.
  */
-function takeStale(file: string, staleMs: number): boolean {
+function takeStale(file: string, staleMs: number, judged: Judged): boolean {
   let seen: BigIntStats | undefined;
   try {
     seen = lstatSync(file, { bigint: true, throwIfNoEntry: false });
@@ -139,7 +148,10 @@ function takeStale(file: string, staleMs: number): boolean {
   }
   if (!seen) return true;
   if (!seen.isFile()) throw new Error(`${file} is not a lock file: remove it, then try again.`);
-  if (!untouchedFor(seen, staleMs)) return false;
+  const before = judged.last;
+  judged.last = untouchedFor(seen, staleMs) ? { ino: seen.ino, mtimeNs: seen.mtimeNs } : undefined;
+  // One look is not enough: after a stall the waiter's poll can run before the holder's overdue touch.
+  if (!judged.last || before?.ino !== seen.ino || before.mtimeNs !== seen.mtimeNs) return false;
   const breaker = `${file}.break`;
   let fd: number;
   try {

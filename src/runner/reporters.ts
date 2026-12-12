@@ -10,6 +10,7 @@
  */
 import { renderTraceHtml } from "../trace/html.js";
 import { atomicWrite } from "../record/files.js";
+import { realpathSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { parseTest } from "../record/format.js";
@@ -60,7 +61,17 @@ function where(r: TestResult, rootDir: string): string | undefined {
   const file = r.file.split("/").join(sep);
   const line = r.error?.stack?.split("\n").find((l) => l.includes(file));
   const at = line === undefined ? undefined : stackPlace(line);
-  return at ? relative(rootDir, at) : undefined;
+  if (!at) return undefined;
+  const rel = relative(rootDir, at);
+  if (!rel.startsWith("..")) return rel;
+  // The stack may name the file by its real path while rootDir goes through a link (macOS: /var -> /private/var)
+  // or a short name (Windows: RUNNER~1); the native realpath resolves both.
+  try {
+    const real = relative(realpathSync.native(rootDir), at);
+    return real.startsWith("..") ? rel : real;
+  } catch {
+    return rel;
+  }
 }
 
 /**
