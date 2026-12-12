@@ -34,11 +34,11 @@ export const WDA_NAME = /^(?:\/[A-Za-z0-9_]{1,20}\/)?[A-Za-z0-9_]{1,40}$/;
 
 /**
  * A transaction code sent as "app" ("CS03", "se38", "/nSM59", "F-02", "/SCWM/MON"), upper case and without "/n";
- * undefined for anything else: a launchpad intent, a surface's name, a command (/o, /i), words.
+ * undefined for anything else: a launchpad intent, a surface's name, a command (/o, /i, the logoffs EX, END, ENDE), words.
  */
 export function transactionOf(app: string): string | undefined {
   const code = app.trim().replace(/^\/n(?=[A-Za-z/])/i, "").toUpperCase();
-  if (["SAPGUI", "WEBGUI", "GUI", "FIORI", "WEBDYNPRO"].includes(code)) return undefined;
+  if (["SAPGUI", "WEBGUI", "GUI", "FIORI", "WEBDYNPRO", "EX", "END", "ENDE"].includes(code)) return undefined;
   return /^(?:[A-Z][A-Z0-9_]{1,19}|[A-Z]{1,3}-[A-Z0-9]{1,4}|\/[A-Z0-9_]{1,10}\/[A-Z0-9_]{1,20})$/.test(code) ? code : undefined;
 }
 

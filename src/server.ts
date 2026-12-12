@@ -20,7 +20,7 @@ import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, ty
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { queryView, searchView } from "./core/query.js";
@@ -1227,12 +1227,37 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (info.surface === "webdynpro" && WDA_NAME.test(name)) return name.toUpperCase() === info.transaction?.toUpperCase() ? "here" : "open";
       if (info.surface === "sapgui" || info.surface === "webgui") {
         const code = transactionOf(name);
-        if (code) return code === info.transaction?.toUpperCase() ? "okcode here" : "okcode";
+        // As the guard reads the screen: "VA02 (start)" is VA02, and SMEN is the Easy Access that reports SESSION_MANAGER.
+        if (code) return sameTransaction(code, info.transaction) ? "okcode here" : "okcode";
       }
     } catch {
       /* the action that follows says what is wrong with the session */
     }
     return undefined;
+  }
+
+  /**
+   * A batch step {"do":"open","app":"CS03"} in SAP GUI or Web GUI: the okcode that opens the transaction (its "expect"
+   * and "show" kept), before the batch is judged, so the guard judges the okcode that runs. Any other step as sent.
+   */
+  async function opensAsOkcode(ref: string | undefined, actions: unknown): Promise<unknown> {
+    const opens = (step: unknown): step is Record<string, unknown> =>
+      !!step && typeof step === "object" && !Array.isArray(step) && (step as Record<string, unknown>).do === "open" && typeof (step as Record<string, unknown>).app === "string" &&
+      Object.keys(step).every((k) => ["do", "app", "expect", "show"].includes(k)) && transactionOf(String((step as Record<string, unknown>).app)) !== undefined;
+    if (!Array.isArray(actions) || !actions.some(opens)) return actions;
+    let surface: string | undefined;
+    try {
+      const lane = await laneOf(ref);
+      surface = (await queue.run(lane, "read the session", async () => (await attach(lane)).info)).surface;
+    } catch {
+      return actions; // the batch says what is wrong with the session
+    }
+    if (surface !== "sapgui" && surface !== "webgui") return actions;
+    return actions.map((step) => {
+      if (!opens(step)) return step;
+      const { app, do: _d, ...keep } = step;
+      return { do: "okcode", value: `/n${transactionOf(String(app))}`, ...keep };
+    });
   }
 
   /** sap_act, once the session reference is settled. */
@@ -1249,13 +1274,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       // "do":"open": the okcode that opens it, judged and run as if the agent had sent it; alone and on screen already:
       // the screen. Beside "actions", a look or any other field it stays an echo, dropped as before: a parallel
       // {"app":"SMEN","actions":[]} sent while the session was in MIGO must not leave MIGO.
-      const { app, do: d, ...rest } = flat;
+      // "show" asks for the screen the answer shows anyway.
+      const { app, do: d, ...all } = flat;
+      const { show: _show, ...rest } = all;
       const code = transactionOf(String(app));
-      if (code && actions === undefined && !Object.keys(rest).length && (d === "open" || (d === undefined && where === "okcode"))) flat = { do: "okcode", value: `/n${code}` };
-      else if (actions === undefined && d === undefined && !Object.keys(rest).length) flat = {};
-      else if (actions === undefined && (d === undefined || d === "open"))
-        return fail(`"app" opens nothing on an SAP GUI screen: open ${code} with {"do":"okcode","value":"/n${code}"} first, then send the other fields as their own action. Nothing ran.`);
-      else if (actions === undefined && isLook({ do: d })) flat = { do: d, ...rest };
+      const extra = Object.keys(rest);
+      if (actions === undefined && (d === undefined || d === "open")) {
+        if (!extra.length) flat = code && (d === "open" || where === "okcode") ? { do: "okcode", value: `/n${code}` } : {};
+        else if (extra.every((k) => k === "expect" || k === "unseen"))
+          return fail(`${extra.map((k) => `"${k}"`).join(" and ")} with "app" goes inside the okcode that opens ${code}: {"do":"okcode","value":"/n${code}",${extra.map((k) => `"${k}":...`).join(",")}}. Nothing ran.`);
+        else return fail(`"app" opens nothing on an SAP GUI screen: open ${code} with {"do":"okcode","value":"/n${code}"} first, then send the other fields as their own action. Nothing ran.`);
+      } else if (actions === undefined && isLook({ do: d })) flat = { do: d, ...all };
       where = undefined;
     }
     // A "key" with no "do" is open's: {app, key} opens that object, in the app on screen too (a second object of it).
@@ -1302,14 +1331,16 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const last = Array.isArray(actions) ? actions.at(-1) : undefined;
         if (e !== undefined && last && typeof last === "object" && !Array.isArray(last) && (last as Record<string, unknown>).expect === undefined)
           actions = [...(actions as unknown[]).slice(0, -1), { ...(last as Record<string, unknown>), expect: e }];
-
       }
     }
     const one = Object.keys(flat).length > 0;
     if (actions !== undefined && one && !("do" in flat)) return fail(`${Object.keys(flat).map((k) => `"${k}"`).join(", ")} next to "actions" belongs inside an action of "actions" (each step has its own, e.g. [{"do":"key","key":0,"expect":{"popup":true}}]). Nothing ran.`);
     if (actions !== undefined && (one || action !== undefined)) return fail('Send one action ("do" and its fields) or "actions", not both.');
     if (one && action !== undefined) return fail('Send the action\'s fields ("do", "id", ...) at the top level, not also inside "action".');
-    if (actions !== undefined) return withAnyData(await runBatch(ref, actions, full === true, call), actions);
+    if (actions !== undefined) {
+      actions = await opensAsOkcode(ref, actions);
+      return withAnyData(await runBatch(ref, actions, full === true, call), actions);
+    }
     // {"do":"look"}: not an action; the screen. With "id", "rows", "cols" or "full": what sap_look with them answers.
     if (isLook(one ? flat : action)) {
       // "full" is a key of the call, not of the action: with a look it asks for the full view.

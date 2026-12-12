@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { transactionOf } from "../src/core/action.js";
-import { policyFromEnv } from "../src/core/guard.js";
+import { policyFromEnv, sameTransaction } from "../src/core/guard.js";
 import type { Action, Assessment, SurfaceName } from "../src/core/types.js";
 import { createServer } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
@@ -51,8 +51,15 @@ describe("transactionOf", () => {
     ]) expect([app, transactionOf(app!)]).toEqual([app, code]);
   });
   test("takes nothing else: intents, surface names, other commands, words", () => {
-    for (const app of ["#SalesOrder-manage", "SalesOrder-manage", "Material-display", "sapgui", "webgui", "fiori", "/oSE38", "/i", "/n", "", "S", "Display BOM", "VA03?x=1", "../VA03"])
+    for (const app of ["#SalesOrder-manage", "SalesOrder-manage", "Material-display", "sapgui", "webgui", "fiori", "/oSE38", "/i", "/n", "", "S", "Display BOM", "VA03?x=1", "../VA03", "EX", "end", "ENDE", "/nex", "/nend", "/nENDE"])
       expect([app, transactionOf(app)]).toEqual([app, undefined]);
+  });
+});
+
+describe("sameTransaction", () => {
+  test("reads both as the transaction lists do: the (start) suffix dropped, the home screens one", () => {
+    for (const [a, b] of [["VA02", "VA02 (start)"], ["smen", "SESSION_MANAGER"], ["S000", "SMEN"], ["VA03", "va03"]]) expect([a, b, sameTransaction(a, b)]).toEqual([a, b, true]);
+    for (const [a, b] of [["VA02", "VA03"], ["SMEN", "VA03"], ["VA02", undefined], [undefined, undefined], ["", ""]]) expect([a, b, sameTransaction(a, b)]).toEqual([a, b, false]);
   });
 });
 
@@ -75,6 +82,49 @@ describe('sap_act with "app" a transaction code, in SAP GUI and Web GUI', () => 
     const again = await setup({ transaction: "CS03" });
     await again.call({ app: "CS03", do: "open" });
     expect(again.surface.acts()).toEqual([OK("CS03")]);
+  });
+  test("the screen as the guard reads it: SMEN on Easy Access (SESSION_MANAGER) and VA02 at \"VA02 (start)\" run nothing", async () => {
+    // Under SAP_ALLOW_TCODES SMEN is not listed: an okcode /nSMEN would be refused; the echo answers the screen.
+    for (const surfaceName of ["sapgui", "webgui"] as const) {
+      const home = await setup({ surface: surfaceName, transaction: "SESSION_MANAGER", env: { SAP_ALLOW_TCODES: "VA03" } });
+      const r = await home.call({ app: "SMEN" });
+      expect([surfaceName, r.error, r.text.includes("SAP_ALLOW_TCODES")]).toEqual([surfaceName, false, false]);
+      expect(home.surface.acts()).toEqual([]);
+      expect(home.assessed()).toEqual([]);
+    }
+    const start = await setup({ transaction: "VA02 (start)" });
+    expect((await start.call({ app: "VA02" })).error).toBe(false);
+    expect(start.surface.acts()).toEqual([]);
+    // Another transaction from Easy Access still opens.
+    const other = await setup({ surface: "sapgui", transaction: "SESSION_MANAGER" });
+    await other.call({ app: "CS03" });
+    expect(other.surface.acts()).toEqual([OK("CS03")]);
+  });
+  test("a logoff (EX, END, ENDE) is not a transaction: nothing runs, even with SAP_ALLOW_LOGOFF on", async () => {
+    for (const app of ["EX", "/nex", "END", "/nend", "ENDE"]) {
+      const { surface, call } = await setup({ surface: "sapgui", env: { SAP_ALLOW_LOGOFF: "on" } });
+      await call({ app });
+      expect([app, surface.acts()]).toEqual([app, []]);
+      expect([app, surface.log.some((l) => l.op === "assess")]).toEqual([app, false]);
+    }
+  });
+  test('"show" is dropped (the answer shows the screen); "expect" and "unseen" are told to go inside the okcode', async () => {
+    const shown = await setup();
+    expect((await shown.call({ app: "CS03", show: true })).error).toBe(false);
+    expect(shown.surface.acts()).toEqual([OK("CS03")]);
+    expect(shown.assessed()).toEqual([OK("CS03")]);
+    const here = await setup({ transaction: "CS03" });
+    expect((await here.call({ app: "CS03", show: true })).error).toBe(false);
+    expect(here.surface.acts()).toEqual([]);
+    for (const [args, said] of [
+      [{ app: "CS03", expect: { popup: false } }, '"expect" with "app" goes inside the okcode that opens CS03: {"do":"okcode","value":"/nCS03","expect":...}. Nothing ran.'],
+      [{ app: "CS03", do: "open", unseen: true, show: true }, '"unseen" with "app" goes inside the okcode that opens CS03: {"do":"okcode","value":"/nCS03","unseen":...}. Nothing ran.'],
+    ] as const) {
+      const { surface, call } = await setup();
+      const r = await call(args);
+      expect([args, r.error, r.text]).toEqual([args, true, said]);
+      expect(surface.acts()).toEqual([]);
+    }
   });
   test("writes off: an okcode the guard refuses is refused the same when sent as app, and nothing runs", async () => {
     const typed = await setup();
@@ -137,6 +187,44 @@ describe('sap_act with "app" a transaction code, in SAP GUI and Web GUI', () => 
     const { surface, call } = await setup({ surface: "fiori", transaction: "Shell-home" });
     await call({ app: "CS03" });
     expect(surface.acts().some((a) => a.do === "okcode")).toBe(false);
+  });
+});
+
+describe('a batch step {"do":"open","app":<transaction>}', () => {
+  test("in SAP GUI and Web GUI runs the okcode that opens it, judged as that okcode", async () => {
+    for (const surfaceName of ["sapgui", "webgui"] as const) {
+      const { surface, call, assessed } = await setup({ surface: surfaceName });
+      const r = await call({ actions: [{ do: "open", app: "cs03", expect: { popup: false } }, { do: "key", key: "F5" }] });
+      expect([surfaceName, r.error, r.text]).toEqual([surfaceName, false, expect.stringContaining("Ran 2 actions.")]);
+      expect(surface.acts()).toEqual([OK("CS03"), { do: "key", key: "F5" }] as Action[]);
+      expect(assessed()).toEqual(surface.acts());
+    }
+  });
+  test("writes off: a step that opens a transaction that posts is refused before anything runs", async () => {
+    const { surface, call, assessed } = await setup({ surface: "sapgui" });
+    const r = await call({ actions: [{ do: "key", key: "F5" }, { do: "open", app: "ZPOST" }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("writes are off");
+    expect(surface.acts().some((a) => a.do === "okcode")).toBe(false);
+    expect(assessed()).toContainEqual(OK("ZPOST"));
+  });
+  test("the transaction lists judge it: a blocked one is refused and nothing runs", async () => {
+    const { surface, call } = await setup({ surface: "sapgui", env: { SAP_BLOCK_TCODES: "SU01" } });
+    const r = await call({ actions: [{ do: "open", app: "SU01" }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("SU01");
+    expect(surface.acts()).toEqual([]);
+  });
+  test("an intent, other fields, or a Fiori tab: as sent", async () => {
+    const intent = await setup();
+    expect((await intent.call({ actions: [{ do: "open", app: "#SalesOrder-manage" }] })).text).toContain("open works in a Fiori launchpad or Web Dynpro tab only");
+    expect(intent.surface.acts()).toEqual([]);
+    const keyed = await setup();
+    expect((await keyed.call({ actions: [{ do: "open", app: "VA03", key: "4711" }] })).error).toBe(true);
+    expect(keyed.surface.acts()).toEqual([]);
+    const fiori = await setup({ surface: "fiori", transaction: "Shell-home" });
+    await fiori.call({ actions: [{ do: "open", app: "CS03" }] });
+    expect(fiori.surface.acts().some((a) => a.do === "okcode")).toBe(false);
   });
 });
 
