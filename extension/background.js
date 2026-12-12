@@ -2188,6 +2188,8 @@ async function arrive(tabId, host, isApp) {
 
 // Runs f with the extension's debugger on the tab: the server's attachment when the tab is shared, else a short one of its own.
 async function withOwnDebugger(tabId, f) {
+  // The relay's attach still under way: its session, once there, is the one to use (a second attach fails).
+  if (attaching.has(tabId)) await attaching.get(tabId).catch(() => {});
   if (attached.has(tabId)) return f();
   await chrome.debugger.attach({ tabId }, "1.3");
   try {

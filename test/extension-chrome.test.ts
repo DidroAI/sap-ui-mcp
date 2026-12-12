@@ -323,10 +323,19 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     expect(asked.message).toContain('Ask the user what they want');
     expect(asked.message).toContain('otherLogons: "keep"');
     expect(posts.at(-1)).not.toMatchObject({ stage: "multi" });
-    // The user said to keep them: the same tab answers SAP's question.
-    const r = await relay.logon("Multi", { otherLogons: "keep" });
+    // The user said to keep them, before the agent asked (a scripted run): the answer comes at once, while the relay
+    // may still be attaching the question's tab, which has no password field and is the server's again. The logon
+    // waits for that attach and answers in the same tab: no second password, no second tab, no question left open.
+    const before = posts.length;
+    const answer = relay.logon("Multi", { otherLogons: "keep" });
+    const ofMulti = async () => (await chromeTabs()).filter((t) => t.url?.startsWith(`${origins[1]}${WEBGUI}`));
+    const question = await ofMulti();
+    expect(question.length).toBe(1);
+    const r = await answer;
     expect(r.state).toBe("logged_on");
-    expect(posts.at(-1)).toMatchObject({ stage: "multi", choice: "keep" });
+    expect(r.tabId).toBe(question[0]!.id);
+    expect(posts.slice(before)).toEqual([expect.objectContaining({ stage: "multi", choice: "keep" })]);
+    expect((await ofMulti()).map((t) => t.url)).toEqual([`${origins[1]}${WEBGUI}/app`]);
     expect(wire.join("\n")).not.toContain(PASSWORD);
   }, 90_000);
 

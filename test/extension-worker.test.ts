@@ -461,3 +461,46 @@ describe("a shared tab between two documents (its URL blank)", () => {
     expect(run(3, {}, 1000)).toBe(false); // not attached
   });
 });
+
+describe("a logon looks at a tab the relay is still attaching", () => {
+  /** withOwnDebugger with a tab whose attach by the relay is still under way; `outcome` ends that attach. */
+  function setup(outcome: "attached" | "held back") {
+    const attached = new Set<number>();
+    const attaching = new Map<number, Promise<void>>();
+    const log: string[] = [];
+    let end!: () => void;
+    const relayAttach = new Promise<void>((resolve, reject) => (end = () => (outcome === "attached" ? (attached.add(5), resolve()) : reject(new Error("the tab is held back"))))).finally(() => attaching.delete(5));
+    relayAttach.catch(() => {}); // the relay's own request handles its refusal
+    attaching.set(5, relayAttach);
+    const chrome = {
+      debugger: {
+        attach: async () => {
+          // Chrome: one session per tab and extension.
+          if (attached.has(5)) throw new Error("Another debugger is already attached to the tab");
+          log.push("attach");
+        },
+        detach: async () => void log.push("detach"),
+      },
+    };
+    const withOwnDebugger = new Function("chrome", "attached", "attaching", `${source("withOwnDebugger")}\nreturn withOwnDebugger;`)(chrome, attached, attaching) as (tabId: number, f: () => Promise<string>) => Promise<string>;
+    return { withOwnDebugger, log, end };
+  }
+
+  test("it waits for that attach and probes through the relay's session, not a second one", async () => {
+    const { withOwnDebugger, log, end } = setup("attached");
+    const seen = withOwnDebugger(5, async () => (log.push("probe"), "multi"));
+    await flush();
+    expect(log).toEqual([]);
+    end();
+    expect(await seen).toBe("multi");
+    expect(log).toEqual(["probe"]);
+  });
+
+  test("an attach that ends without a session (the tab held back): the logon attaches its own", async () => {
+    const { withOwnDebugger, log, end } = setup("held back");
+    const seen = withOwnDebugger(5, async () => (log.push("probe"), "multi"));
+    end();
+    expect(await seen).toBe("multi");
+    expect(log).toEqual(["attach", "probe", "detach"]);
+  });
+});
