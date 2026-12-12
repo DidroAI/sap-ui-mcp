@@ -323,9 +323,15 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
     expect(asked.message).toContain('Ask the user what they want');
     expect(asked.message).toContain('otherLogons: "keep"');
     expect(posts.at(-1)).not.toMatchObject({ stage: "multi" });
+    // The question's tab (no password field) is the server's again once the relay attached it. The agent answers
+    // after asking the user, never within the same millisecond: so does the test (an answer sent while that
+    // attach is still under way finds the tab busy, and the logon opens a second tab; the question's tab then
+    // stays open at the logon path, where later tests look for pages of the server's).
+    const question = await waitForServerTab((t) => t.url.startsWith(`${origins[1]}${WEBGUI}`));
     // The user said to keep them: the same tab answers SAP's question.
     const r = await relay.logon("Multi", { otherLogons: "keep" });
     expect(r.state).toBe("logged_on");
+    expect(r.tabId).toBe(question.tabId);
     expect(posts.at(-1)).toMatchObject({ stage: "multi", choice: "keep" });
     expect(wire.join("\n")).not.toContain(PASSWORD);
   }, 90_000);
@@ -406,6 +412,17 @@ describe.skipIf(!exe)("the extension in Chromium", () => {
   function serverTabs(): { tabId: number; targetId: string; url: string }[] {
     const tabs = (relay as unknown as { tabs: Map<number, { tab: { tabId: number; targetId: string; url: string }; attached: boolean }> }).tabs;
     return [...tabs.values()].filter((s) => s.attached).map((s) => s.tab);
+  }
+
+  /** The first tab the server holds that `match` accepts, once the relay has attached it. */
+  async function waitForServerTab(match: (t: { tabId: number; url: string }) => boolean, ms = 20_000): Promise<{ tabId: number; targetId: string; url: string }> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const tab = serverTabs().find(match);
+      if (tab) return tab;
+      if (Date.now() > end) throw new Error(`the server holds no such tab: ${JSON.stringify(serverTabs())}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
   }
 
   /** Chrome's tab ids, with each tab's URL (only in pendingUrl while a new tab still loads). */
