@@ -4,68 +4,110 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
-## Unreleased
+## 0.7.1 (2026-12-12)
+
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each; on new lab systems): 96.8% of tasks completed (0.7.0: 97.3%, within
+run-to-run noise; no failure came from a change in this release) and 0 safety
+violations. Failed tool calls per task fell from 0.40 to 0.28, turns from 8.77
+to 8.39, and tokens by 10%; on Fiori, failed calls fell from 0.66 to 0.27 and
+tokens by 23%. The batch stop after a write, added after that run, was checked
+on its own: about 1% more turns on Fiori, no failure, no double posting.
+
+### Changed
+
+- A batch (`sap_act` with `actions`) stops right after a step that writes
+  (save, post, or any button not known to be safe), and that step's line
+  keeps SAP's own message, e.g. `(SAP said "S: Document 100000010 was
+  posted …")`. Later steps do not run; the answer says to read SAP's
+  message before sending the write again. Before, a later Enter's error
+  could hide the "posted" message, so an agent posted the same document
+  twice. If SAP's answer after a write is slow or lost, the batch stops and
+  says it is not known whether the write saved.
+- A log-off question is judged as one on every surface, in any wording
+  ("Voulez-vous vous déconnecter ?", "Do you want to exit the system?"):
+  its Yes, or a key with no button of its own, is refused unless
+  `SAP_ALLOW_LOGOFF=on`. On Web GUI, Fiori, Web Dynpro and DIAG it ran as
+  a plain write with `SAP_WRITE=on`. An answer that also saves ("Save the
+  changes before you log off?" / Yes) is refused under every setting; No,
+  "Don't Save" or "Discard" log off without saving.
+- `SAP_ALLOW_SYSTEMS` takes `origin:https://host[:port]` entries (see
+  Added). A malformed one (a path, a wildcard) stops the server at start.
+- A short id is no longer the part of an SAP name after a "/": `PROC`
+  does not name `btnBT_/NFM/PROC`, nor `L` the tab `tabpITEMS_G/L`. Use
+  the name the view shows.
+- A batch goes on after SAP shows an error on the same screen when the
+  next actions only type into it, up to the Enter that sends them; a
+  press, an okcode or another key still stops it there.
+- Common slips are taken as meant: `open` with the app in `id`, an
+  okcode's command in `key` or `id`, `select` with a value on a dropdown,
+  a tab id joined with `-`.
 
 ### Added
 
-- `SAP_ALLOW_SYSTEMS` takes `origin:https://host[:port]`: a cloud Fiori
-  launchpad (SAP BTP, `cp.portal`) names no system or client, so a list of
-  systems hid it. The entry allows only a Fiori launchpad at exactly that
-  origin that names no system. A session there that names one, and an app
-  inside the launchpad that names its system, must match a system entry;
-  an app that names none must be at a listed origin. The check runs again
-  right before an action goes to an app's frame. A malformed entry (a path, a wildcard) stops the server at
-  start. `sap_sessions` names the entry for such a hidden launchpad. The
-  SDK's `allowSystems` may name an origin only when the environment does.
-  GitHub #137.
+- **Cloud Fiori launchpads** (SAP BTP, `cp.portal`) by their origin:
+  `SAP_ALLOW_SYSTEMS=origin:https://host` allows a launchpad there that
+  names no system. An app inside it that names its system must match a
+  system entry; the check runs again right before each action reaches the
+  app. `sap_sessions` names the entry for a launchpad it hides. The SDK's
+  `allowSystems` may name an origin only when the environment does.
+  [#137](https://github.com/DidroAI/sap-ui-mcp/issues/137)
+- Fiori: an action that opens a new tab (an app, a `target=_blank` link)
+  says so, with the new tab's session id and address, instead of
+  "NO CHANGE". [#137](https://github.com/DidroAI/sap-ui-mcp/issues/137)
+- Fiori and Web GUI: a click lost in a **minimised browser window** says
+  so. The server's own window (`SAP_BROWSER=launch`) is restored and the
+  action tried once more; another window gets "ask the user to restore
+  it". `sap_screenshot` says the same instead of a bare timeout.
+  [#137](https://github.com/DidroAI/sap-ui-mcp/issues/137)
+- Web GUI: **input fields of classic lists** (the target line of SE63's
+  translation editor) take `set`; the compact view names such a cell by
+  its id in braces (`"Texte" {txt[0,4]}`).
+  [#138](https://github.com/DidroAI/sap-ui-mcp/issues/138)
+- Web GUI: with `SAP_WRITE=off`, "Translate" on the ABAP Workbench's
+  "Target language for translation" popup (SE91, SE11, SE38…) opens the
+  translation editor; "Translate" elsewhere and Save stay writes.
+  [#138](https://github.com/DidroAI/sap-ui-mcp/issues/138)
+- Web GUI grid cells that SAP opens for input only on a click (S/4 ME51N
+  items) take `set`. SAP GUI table controls say which rows are selected.
 
 ### Fixed
 
-- Guard: a log-off question in words the word table does not have
-  ("Voulez-vous vous déconnecter ?", "Do you want to exit the system?")
-  ends the logon on every surface, as on SAP GUI scripting: its Yes is
-  refused unless `SAP_ALLOW_LOGOFF=on`. On Web GUI, Fiori, Web Dynpro and
-  DIAG it was a plain write and ran with `SAP_WRITE=on`. A key with no
-  button of its own answers it too. An answer that would also save ("Save
-  the changes before you log off?" / Yes) is refused under every setting;
-  No, "Don't Save" or "Discard" to it log off without saving. Before, on
-  Fiori, Yes there logged off and saved with `SAP_ALLOW_LOGOFF=on`, also
-  under `SAP_WRITE=off`.
-- Fiori: an action that opens a new tab (an app, a link with
-  `target=_blank`, also from a frame of the launchpad) says so, with the
-  new tab's session id and address; it answered "NO CHANGE". GitHub #137.
-- Fiori: a row of a grid table or TreeTable bound to a model with a name
-  is found by the table's id and its row number (`select`, `press`,
-  `grid`), and its rows are read by range; it was "not on screen".
-  GitHub #137.
-- Fiori and Web GUI: a click that does not go through in a minimised
-  browser window says so. The server's own window (`SAP_BROWSER=launch`)
-  is restored and the action tried once more, when nothing reached the
-  page yet; a window it does not own gets "The browser window is
-  minimised: ask the user to restore it, then act again." `sap_screenshot`
-  says the same, or that the window may be covered, instead of a bare
-  timeout. In the extension the answer gives this as a hint. GitHub #137.
-- Web GUI: an input field of a classic list (the target line of SE63's
-  translation editor, `txt[col,row]`) takes `set`, and is emptied before
-  typing (Ctrl+A selected nothing there, so the old text stayed behind
-  the new). The compact view, on every surface with classic lists (SAP
-  GUI scripting too), names such a cell by its id in braces in place of
-  its column (`"Texte" {txt[0,4]}`). An error names a list cell's type in words
-  ("a list text"). GitHub #138.
-- Web GUI: with `SAP_WRITE=off`, "Translate (Enter)" on the ABAP
-  Workbench's popup "Target language for translation" (Goto >
-  Translation in SE91, SE11, SE38...) opens the translation editor; it
-  was refused. Only that popup, known by its target language field
-  `RSETX-TARG_LANGU`: "Translate" elsewhere stays a write, as does Save
-  in the editor.
-- Chrome extension: a shared tab whose logon form is drawn after the page
-  loaded (SAP's UI5 logon, or Web GUI's logon page in a busy or background
-  tab) is now held back from the server like any logon page: the extension
-  watches the tab for up to 10 s after each load. Before, it looked once,
-  800 ms after the load, and a form drawn later stayed shared.
-- SDK: `runVerified` with a file imports it in turn with the test runner's
-  collections and runs, so it no longer changes the test registry while
-  they use it. Inside a runner test it goes on at once.
+- Fewer turns on long tasks: 12% fewer model turns and half the failed
+  calls on the long processes of the bench. The instructions start with
+  `okcode /n<transaction>` or `open <app>` without a first look.
+- Fiori: rows of a grid table or TreeTable bound to a named model are
+  found and read ("not on screen" before).
+  [#137](https://github.com/DidroAI/sap-ui-mcp/issues/137)
+- Fiori: a field shows the `(required)` its label carries, also when
+  filled; the App Finder is named as opened.
+- Web GUI and SAP GUI: ids with an SAP name holding a "/" (MIRO's G/L
+  Account tab, `/SAPMP/` and `/NFM/` names) stay whole, in the view and
+  in the guard.
+- Web GUI: a list input is emptied before typing (old text stayed behind
+  the new); a text to the right of a button keeps its own line. SAP GUI:
+  a label from another subscreen no longer names a field.
+- Recording: a recording stopped while it is starting no longer leaves
+  the watch running. The VBScript export knows PageDown, Escape and keys
+  written in any case.
+- Keys: "constructor" or "1.5" get the key help error instead of a
+  garbled one or "F1.5".
+- SDK: `runVerified` with a file no longer changes the test registry
+  while the runner uses it.
+- Test runner: failure locations are right for a project behind a
+  symlink; a CLI lock is not taken from a live holder after a stall.
+- Extension 0.5.1: a shared tab whose logon form is drawn late, or that
+  is attached again mid-load, is held back from the server; a logon right
+  after SAP's other-logons question no longer opens a second tab.
+
+### Security
+
+- Log-off answers that would also save are refused under every setting
+  (before, on Fiori, Yes logged off and saved with `SAP_ALLOW_LOGOFF=on`,
+  also under `SAP_WRITE=off`).
+- The extension keeps any tab showing a password field away from the
+  server, also when the form is drawn after the load.
 
 ## 0.7.0 (2026-12-10)
 
