@@ -2586,7 +2586,73 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
   let sameSince = 0;
   let sameIds = "";
   let how = "busy state";
+  let settled = false;
   if (o.recordReplay) {
+    // The requests this page sent, ended or not by their readyState, not by their events: the launchpad's XHR logon
+    // wrapper (it patches XMLHttpRequest's addEventListener) swallows the readyState 4 event of some $batch requests,
+    // and RecordReplay's autowaiter, which listens for it, then counts them open for the page's life: every later
+    // waitForUI5 ran its 15 s out after a row press or an open that had worked (field test 2026-12-12, F14). Put in
+    // before RecordReplay, so that it sees every request the autowaiter sees; put in only now on a page where
+    // RecordReplay already was, it does not know what was sent before, and is not trusted on this call.
+    const w = window as C;
+    const X = w.XMLHttpRequest;
+    let fresh = false;
+    if (!w.__sapMcpXhr && typeof X?.prototype?.send === "function") {
+      fresh = !!sap.ui.require?.("sap/ui/test/RecordReplay");
+      const sent = new Set<C>();
+      const send = X.prototype.send;
+      X.prototype.send = function (this: C, ...args: unknown[]) {
+        sent.add(this);
+        return send.apply(this, args);
+      };
+      w.__sapMcpXhr = { sent, authAt: 0 };
+    }
+    /** The requests sent and not ended; an ended one that SAP answered with 401 or 403 (a logon that expired) is noted. */
+    const openRequests = (): number => {
+      const t: C = w.__sapMcpXhr;
+      if (!t) return -1;
+      for (const x of Array.from(t.sent) as C[]) {
+        if (x.readyState !== 4 && x.readyState !== 0) continue;
+        if (x.status === 401 || x.status === 403) t.authAt = Date.now();
+        t.sent.delete(x);
+      }
+      return t.sent.size;
+    };
+    /** The autowaiter waits only on requests that have ended (by their readyState), and nothing else is pending or busy. */
+    const lostOnly = (): boolean => {
+      try {
+        const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
+        const xhr = ws.find((m) => m?.name === "xhrWaiter")?.waiter;
+        if (!xhr?.isEnabled?.() || !xhr.hasPending()) return false;
+        if (openRequests() !== 0 || (w.__sapMcpXhr?.authAt ?? 0) >= t0 || busyNow()) return false;
+        return !ws.some((m) => m?.name !== "xhrWaiter" && m?.waiter?.isEnabled?.() && m.waiter.hasPending?.());
+      } catch {
+        return false;
+      }
+    };
+    /** What the autowaiter still waits on, in words. */
+    const pending = (): string => {
+      const words: Record<string, string> = {
+        xhrWaiter: "a request",
+        fetchWaiter: "a request",
+        timeoutWaiter: "a timer",
+        promiseWaiter: "a promise",
+        navigationContainerWaiter: "a navigation",
+        UIUpdatesWaiter: "rendering",
+        moduleWaiter: "code loading",
+        resourceWaiter: "a resource loading",
+      };
+      try {
+        const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
+        const out = new Set<string>();
+        for (const m of ws) if (m?.waiter?.isEnabled?.() && m.waiter.hasPending?.()) out.add(words[m.name] ?? "an animation");
+        if (out.has("a request") && openRequests() === 0) out.delete("a request");
+        if (out.size) return [...out].join(", ");
+      } catch {
+        /* not known */
+      }
+      return "work";
+    };
     const RR: C = await new Promise((res) => {
       const have = sap.ui.require?.("sap/ui/test/RecordReplay");
       if (have) return res(have);
@@ -2597,18 +2663,49 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       }
       setTimeout(() => res(null), 5000);
     });
-    if (RR?.waitForUI5) {
+    const cap = Math.min(o.timeoutMs, 15000);
+    const AW: C = RR ? sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter") : null;
+    let done = "";
+    if (typeof AW?.hasToWait === "function") {
+      // The autowaiter polled here as waitForUI5 polls it, not through waitForUI5: a waitForUI5 left running runs on to
+      // its timeout, and every waitForUI5 until then fails at once ("already running").
+      const start = Date.now();
+      let lost = 0;
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 100));
+        try {
+          if (!AW.hasToWait()) {
+            done = "ok";
+            break;
+          }
+        } catch {
+          break;
+        }
+        // Requests the autowaiter lost: twice in a row nothing else pending, nothing busy, every request ended.
+        lost = !fresh && lostOnly() ? lost + 1 : 0;
+        if (lost >= 2) {
+          done = "lost";
+          break;
+        }
+        if (Date.now() - start > cap) {
+          done = "out";
+          break;
+        }
+      }
+    } else if (RR?.waitForUI5) {
       try {
-        await RR.waitForUI5({ timeout: Math.min(o.timeoutMs, 15000), interval: 100 });
-        how = "waitForUI5";
+        await RR.waitForUI5({ timeout: cap, interval: 100 });
+        done = "ok";
       } catch {
-        how = "waitForUI5 timed out, busy state";
+        done = "out";
       }
     }
+    settled = done === "ok" || done === "lost";
+    if (done) how = done === "ok" ? "waitForUI5" : done === "lost" ? "requests and busy state" : `busy state; UI5 still waits on ${pending()}`;
   }
   let quiet = 0;
   let last = "";
-  const need = how === "waitForUI5" ? 1 : 3;
+  const need = settled ? 1 : 3;
   // A waitForUI5 that ran out used the time up: the busy state still gets its own look (a second), so that a page
   // whose autowaiter never settles (a poll) and that shows nothing busy reads as idle, not as "not settled".
   const deadline = Math.max(t0 + o.timeoutMs, Date.now() + 1000);

@@ -110,7 +110,7 @@ describe("the action log", () => {
     expect(trimNote("key Enter; idle (waitForUI5, 1012 ms)", undefined, true)).toBe("key Enter");
     expect(trimNote("key Enter; idle (busy state, 40 ms)", undefined, false)).toBe("key Enter");
     expect(trimNote(`key Enter; idle (waitForUI5, ${SLOW_MS + 10} ms)`, undefined, true)).toBe(`key Enter; idle (waitForUI5, ${SLOW_MS + 10} ms)`);
-    for (const n of ["key Enter; idle (waitForUI5 timed out, busy state, 15020 ms)", "key Enter; idle (waitForUI5, 900 ms; still shown as busy and not waited for: x)", "key Enter; busy: #x after 30000 ms"])
+    for (const n of ["key Enter; idle (busy state; UI5 still waits on a timer, 15020 ms)", "key Enter; idle (requests and busy state, 5100 ms)", "key Enter; idle (waitForUI5, 900 ms; still shown as busy and not waited for: x)", "key Enter; busy: #x after 30000 ms"])
       expect(trimNote(n, undefined, true)).toBe(n);
     expect(trimNote('key Enter; idle (waitForUI5, 1 ms); a "Scan a Barcode" dialog was open: closed, nothing scanned; idle (waitForUI5, 2 ms)', undefined, true)).toBe('key Enter; a "Scan a Barcode" dialog was open: closed, nothing scanned');
   });

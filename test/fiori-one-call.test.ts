@@ -333,7 +333,7 @@ describe("a page whose autowaiter never settles reads as idle when nothing shows
     g.sap.ui.require = (n: unknown) => (n === "sap/ui/test/RecordReplay" ? RR : n === "sap/ui/core/Component" ? { registry: { all: () => ({}) } } : base(n));
     (globalThis as unknown as { document: { querySelectorAll: (s: string) => unknown[] } }).document.querySelectorAll = () => [];
     const r = await ui5Idle({ timeoutMs: 300, recordReplay: true });
-    expect(r).toStartWith("idle (waitForUI5 timed out, busy state");
+    expect(r).toStartWith("idle (busy state; UI5 still waits on work, ");
   });
 });
 
