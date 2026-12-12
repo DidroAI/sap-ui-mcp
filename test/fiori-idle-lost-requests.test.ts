@@ -28,11 +28,16 @@ class FakeXhr {
   static ms = 50;
   static status = 202;
   static swallow = true;
+  static headers: Record<string, string> = {};
   readyState = 0;
   status = 0;
+  private headers: Record<string, string> = {};
   private on: (() => void)[] = [];
   open() {
     this.readyState = 1;
+  }
+  getResponseHeader(name: string) {
+    return this.headers[name.toLowerCase()] ?? null;
   }
   addEventListener(type: string, f: () => void) {
     if (type === "readystatechange") this.on.push(f);
@@ -40,10 +45,12 @@ class FakeXhr {
   send() {
     const swallow = FakeXhr.swallow;
     const status = FakeXhr.status;
+    const headers = FakeXhr.headers;
     if (FakeXhr.ms >= 0)
       setTimeout(() => {
         this.readyState = 4;
         this.status = status;
+        this.headers = headers;
         if (!swallow) for (const f of this.on) f.call(this);
       }, FakeXhr.ms);
   }
@@ -59,6 +66,7 @@ function page(o: { others?: Record<string, () => boolean>; loaded?: boolean } = 
   FakeXhr.ms = 50;
   FakeXhr.status = 202;
   FakeXhr.swallow = true;
+  FakeXhr.headers = {};
   const X = class extends FakeXhr {};
   g.XMLHttpRequest = X;
   const open: object[] = [];
@@ -187,12 +195,66 @@ test("other work pending (a timer) is still waited for", async () => {
   expect(r).toStartWith("idle (busy state; UI5 still waits on a timer, ");
 });
 
-test("a page where RecordReplay already was: the requests from before are not known, not trusted on the first call", async () => {
+test("a page where RecordReplay already was: requests from before are not known, not trusted until the autowaiter once waits on none", async () => {
   const p = page({ loaded: true });
   p.request();
   await new Promise((r) => setTimeout(r, 100));
+  // the request the autowaiter counts may be one sent before the tracker went in: still open for all it knows
   expect(await ui5Idle({ timeoutMs: 600, recordReplay: true })).toContain("UI5 still waits on");
+  expect(await ui5Idle({ timeoutMs: 600, recordReplay: true })).toContain("UI5 still waits on");
+  // once the autowaiter waits on no request, the tracker has seen all there is: trusted from then on
+  p.open.length = 0;
+  expect(await ui5Idle({ timeoutMs: 5000, recordReplay: true })).toStartWith("idle (waitForUI5, ");
+  p.request();
+  await new Promise((r) => setTimeout(r, 100));
   expect(await ui5Idle({ timeoutMs: 5000, recordReplay: true })).toStartWith("idle (requests and busy state, ");
+});
+
+for (const [what, status, headers] of [
+  ["a network error (a cross-origin redirect to the IdP)", 0, {}],
+  ["a logon page (text/html)", 200, { "content-type": "text/html; charset=utf-8" }],
+  ["a logon page (x-sap-login-page)", 200, { "x-sap-login-page": "1" }],
+  ["403", 403, {}],
+] as const)
+  test(`a request that ended as a logon challenge, ${what}, is not taken for one lost: the driver asks SAP`, async () => {
+    const p = page();
+    await ui5Idle({ timeoutMs: 100, recordReplay: true });
+    FakeXhr.status = status;
+    FakeXhr.headers = headers;
+    p.request();
+    expect(await ui5Idle({ timeoutMs: 600, recordReplay: true })).toContain("UI5 still waits on");
+  });
+
+test("a logon challenge that ended before the wait (swept at its start) still puts the wait on the long way", async () => {
+  const p = page();
+  await ui5Idle({ timeoutMs: 100, recordReplay: true });
+  FakeXhr.status = 401;
+  p.request();
+  await new Promise((r) => setTimeout(r, 150));
+  expect(await ui5Idle({ timeoutMs: 600, recordReplay: true })).toContain("UI5 still waits on");
+  // the next wait, with nothing new, is not held by it
+  expect(await ui5Idle({ timeoutMs: 5000, recordReplay: true })).toStartWith("idle (requests and busy state, ");
+});
+
+test("the tracker holds only requests in flight: ended ones are dropped, on a settled page and with RecordReplay off", async () => {
+  const p = page();
+  await ui5Idle({ timeoutMs: 100, recordReplay: true });
+  FakeXhr.swallow = false;
+  FakeXhr.ms = 5;
+  const sent = () => (g.__sapMcpXhr as { sent: Set<unknown> }).sent.size;
+  for (let i = 0; i < 50; i++) {
+    p.request();
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  expect(sent()).toBeLessThanOrEqual(1);
+  expect(await ui5Idle({ timeoutMs: 5000, recordReplay: true })).toStartWith("idle (waitForUI5, ");
+  expect(sent()).toBe(0);
+  // RecordReplay turned off by the driver: ui5Idle does not look, the send hook still drops what ended
+  for (let i = 0; i < 50; i++) {
+    p.request();
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  expect(sent()).toBeLessThanOrEqual(1);
 });
 
 test("events not swallowed: waitForUI5 settles on its own", async () => {

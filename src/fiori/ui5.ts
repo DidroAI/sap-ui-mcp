@@ -2592,30 +2592,46 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     // wrapper (it patches XMLHttpRequest's addEventListener) swallows the readyState 4 event of some $batch requests,
     // and RecordReplay's autowaiter, which listens for it, then counts them open for the page's life: every later
     // waitForUI5 ran its 15 s out after a row press or an open that had worked (field test 2026-12-12, F14). Put in
-    // before RecordReplay, so that it sees every request the autowaiter sees; put in only now on a page where
-    // RecordReplay already was, it does not know what was sent before, and is not trusted on this call.
+    // before RecordReplay, so that it sees every request the autowaiter sees. Put in only now on a page where
+    // RecordReplay already was, it does not know what was sent before: not trusted until the autowaiter has once
+    // waited on no request (`clean`).
     const w = window as C;
     const X = w.XMLHttpRequest;
-    let fresh = false;
     if (!w.__sapMcpXhr && typeof X?.prototype?.send === "function") {
-      fresh = !!sap.ui.require?.("sap/ui/test/RecordReplay");
-      const sent = new Set<C>();
+      const t: C = { sent: new Set<C>(), authAt: 0, clean: !sap.ui.require?.("sap/ui/test/RecordReplay") };
+      // Drops the requests that have ended (the set holds only those in flight, not every request and its answer for
+      // the tab's life). One that ended as a logon challenge does (401, 403, a network error such as a cross-origin
+      // redirect to an IdP, a logon page): the logon library holds its events too, and the driver must ask SAP.
+      t.sweep = () => {
+        for (const x of Array.from(t.sent) as C[]) {
+          if (x.readyState !== 4 && x.readyState !== 0) continue;
+          if (x.readyState === 4) {
+            let h = "";
+            try {
+              h = `${x.getResponseHeader?.("content-type") ?? ""} ${x.getResponseHeader?.("x-sap-login-page") ? "login" : ""}`;
+            } catch {
+              /* no headers */
+            }
+            if (x.status === 0 || x.status === 401 || x.status === 403 || /html|login/i.test(h)) t.authAt = Date.now();
+          }
+          t.sent.delete(x);
+        }
+      };
       const send = X.prototype.send;
       X.prototype.send = function (this: C, ...args: unknown[]) {
-        sent.add(this);
+        t.sweep();
+        t.sent.add(this);
         return send.apply(this, args);
       };
-      w.__sapMcpXhr = { sent, authAt: 0 };
+      w.__sapMcpXhr = t;
     }
-    /** The requests sent and not ended; an ended one that SAP answered with 401 or 403 (a logon that expired) is noted. */
+    // What ended before this wait is dropped now; a logon challenge among it puts this wait on the long way (authAt >= t0).
+    w.__sapMcpXhr?.sweep?.();
+    /** The requests sent and not ended (-1: not known). */
     const openRequests = (): number => {
       const t: C = w.__sapMcpXhr;
-      if (!t) return -1;
-      for (const x of Array.from(t.sent) as C[]) {
-        if (x.readyState !== 4 && x.readyState !== 0) continue;
-        if (x.status === 401 || x.status === 403) t.authAt = Date.now();
-        t.sent.delete(x);
-      }
+      if (typeof t?.sweep !== "function") return -1;
+      t.sweep();
       return t.sent.size;
     };
     /** The autowaiter waits only on requests that have ended (by their readyState), and nothing else is pending or busy. */
@@ -2623,8 +2639,12 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       try {
         const ws: C[] = sap.ui.require?.("sap/ui/test/autowaiter/_autoWaiter")?.getWaiters?.() ?? [];
         const xhr = ws.find((m) => m?.name === "xhrWaiter")?.waiter;
-        if (!xhr?.isEnabled?.() || !xhr.hasPending()) return false;
-        if (openRequests() !== 0 || (w.__sapMcpXhr?.authAt ?? 0) >= t0 || busyNow()) return false;
+        if (!xhr?.isEnabled?.()) return false;
+        if (!xhr.hasPending()) {
+          if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
+          return false;
+        }
+        if (!w.__sapMcpXhr?.clean || openRequests() !== 0 || (w.__sapMcpXhr?.authAt ?? 0) >= t0 || busyNow()) return false;
         return !ws.some((m) => m?.name !== "xhrWaiter" && m?.waiter?.isEnabled?.() && m.waiter.hasPending?.());
       } catch {
         return false;
@@ -2675,6 +2695,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         await new Promise((r) => setTimeout(r, 100));
         try {
           if (!AW.hasToWait()) {
+            if (w.__sapMcpXhr) w.__sapMcpXhr.clean = true;
             done = "ok";
             break;
           }
@@ -2682,7 +2703,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
           break;
         }
         // Requests the autowaiter lost: twice in a row nothing else pending, nothing busy, every request ended.
-        lost = !fresh && lostOnly() ? lost + 1 : 0;
+        lost = lostOnly() ? lost + 1 : 0;
         if (lost >= 2) {
           done = "lost";
           break;
