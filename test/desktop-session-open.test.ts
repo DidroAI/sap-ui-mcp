@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -6,6 +6,14 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../src/core/guard.js";
 import { createServer } from "../src/server.js";
 import { FakeSurface } from "./fakes.js";
+
+// A desktop-open lock of this file's own keeps other test workers and a live server out.
+const scopeWas = process.env.SAP_TEST_OPEN_LOCK_SCOPE;
+beforeAll(() => { process.env.SAP_TEST_OPEN_LOCK_SCOPE = `${import.meta.path}:${process.pid}`; });
+afterAll(() => {
+  if (scopeWas === undefined) delete process.env.SAP_TEST_OPEN_LOCK_SCOPE;
+  else process.env.SAP_TEST_OPEN_LOCK_SCOPE = scopeWas;
+});
 
 const source = "sapgui:/app/con[0]/ses[0]";
 const child = "sapgui:/app/con[0]/ses[1]";
