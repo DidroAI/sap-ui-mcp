@@ -28,7 +28,7 @@
  *
  * The tables are in core/words.ts, shared with the other surfaces.
  */
-import { buttonKey, closes, commit, ending, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
@@ -573,10 +573,29 @@ export function stripTab(screen: Screen, strip: Control, value: unknown): Contro
  */
 export function assess(screen: Screen, action: Action, target?: Control): Assessment {
   const a = judge(screen, action, target);
+  if (a.risk !== "commit") return a;
+  // What the refusal says depends on whether a document is open for change here (core/guard.ts decide): text only.
+  const e = withEditing(a, editing(screen));
   // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
   const active = screen.activeWindow;
-  if (a.risk !== "commit" || !active || active === "wnd[0]") return a;
-  return { ...a, popup: clean(screen.windows.find((w) => w.id === active)?.title) };
+  if (!active || active === "wnd[0]") return e;
+  return { ...e, popup: clean(screen.windows.find((w) => w.id === active)?.title) };
+}
+
+/**
+ * Does the main window hold a document or input open for change (Assessment.editing)? Save on offer in its system
+ * toolbar (SAP GUI greys it out where nothing can be saved), on a screen that is no selection screen and runs no
+ * report (Execute, F8, in the application toolbar). Undefined when the system toolbar was not read.
+ */
+function editing(screen: Screen): boolean | undefined {
+  const main = screen.windows.find((w) => w.id === "wnd[0]");
+  const buttons = main?.controls.filter((c) => c.type === "GuiButton") ?? [];
+  const save = buttons.some((c) => {
+    const key = buttonKey(c.id) ?? tooltipKey(c);
+    return /^wnd\[0\]\/tbar\[0\]\//.test(c.id) && key !== undefined && SAVE_VKEYS.has(key) && c.changeable !== false;
+  });
+  const runs = buttons.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]" && namesExecute(c.text, c.tip));
+  return editingScreen({ toolbar: buttons.some((c) => /^wnd\[0\]\/tbar\[0\]\/btn\[\d+\]$/.test(c.id)), save, selection: selectionScreen(screen, "wnd[0]") || runs });
 }
 
 function judge(screen: Screen, action: Action, target?: Control): Assessment {

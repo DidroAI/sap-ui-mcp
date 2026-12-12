@@ -27,7 +27,7 @@
  * surfaces. To cover a new case, add a word or a code there.
  */
 import { endsWithId, isTableCell, lastSegment, menuSid, resolveId, writtenLast } from "../core/ids.js";
-import { buttonKey, closes, commit, ending, notSafe, outweighed, sapName } from "../core/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import type { Action, Assessment } from "../core/types.js";
 import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, listChoice, listTitle, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, runSwitch, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, SAVE_VKEYS, showsOnly, viewDialog, visible } from "../core/words.js";
@@ -1051,10 +1051,35 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
  * no text is trusted to be safe.
  */
 export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
-  const a = judgeAction(action, rawView, rawMenus, ctx);
+  const judged = judgeAction(action, rawView, rawMenus, ctx);
+  if (judged.risk !== "commit") return judged;
+  const view = visible(rawView);
+  const windows = parseView(view);
+  // What the refusal says depends on whether a document is open for change here (core/guard.ts decide): text only.
+  const a = withEditing(judged, editing({ windows, menus: [], program: programOf(view), transaction: "", dynpro: /  SCREEN (\S+)/.exec(view.split("\n", 1)[0] ?? "")?.[1] ?? "" }));
   // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
-  const top = a.risk === "commit" ? topOf(parseView(visible(rawView))) : undefined;
+  const top = topOf(windows);
   return top && top.number > 0 ? { ...a, popup: top.title.trim() } : a;
+}
+
+/**
+ * Does the main window hold a document or input open for change (Assessment.editing)? Save on offer in its system
+ * toolbar (not greyed out), on a screen that is no selection screen and runs no report (Execute, F8, in the
+ * application toolbar). The scripting surface's rule (sapgui/assess.ts editing). Undefined when the view shows no
+ * system toolbar.
+ */
+function editing(scene: Scene): boolean | undefined {
+  const main = scene.windows.find((w) => w.number === 0);
+  const buttons = main?.controls.filter((c) => c.kind === "button") ?? [];
+  const save = buttons.some((c) => {
+    const key = buttonKey(c.id);
+    const sc = shortcutOf(c.text);
+    return /^wnd\[0\]\/tbar\[0\]\//.test(c.id) && ((key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc))) && !/\(greyed out\b/.test(c.text);
+  });
+  const runs = buttons.some((c) => c.id === "wnd[0]/tbar[1]/btn[8]" && namesExecute(c.text));
+  // A selection screen by its ids only: screen 1000 with a btn[8] (selectionMarked) is also PPOME's.
+  const selection = !!main?.controls.some((c) => SELECTION_SCREEN_ID.test(c.id));
+  return editingScreen({ toolbar: buttons.some((c) => /^wnd\[0\]\/tbar\[0\]\/btn\[\d+\]$/.test(c.id)), save, selection: selection || runs });
 }
 
 function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext): Assessment {

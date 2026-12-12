@@ -116,7 +116,7 @@ describe("Windows scripting: popup recovery", () => {
     const o = await openSapGui(ORDER_EN, "popup");
     const enter = normalizeAction({ do: "key", key: 0 });
     const a = await o.driver.assess(enter);
-    expect(a).toEqual({ risk: "commit", reason: `Enter on the popup "${ORDER_EN.popup.title} ${ORDER_EN.popup.lines.join(" ")}"`, popup: ORDER_EN.popup.title });
+    expect(a).toEqual({ risk: "commit", reason: `Enter on the popup "${ORDER_EN.popup.title} ${ORDER_EN.popup.lines.join(" ")}"`, popup: ORDER_EN.popup.title, editing: true });
     const v = decide(policyFromEnv({ SAP_WRITE: "off" }), enter, a);
     expect(v.run).toBe(false);
     // SAP takes no /n with the popup open: the refusal says to close it first.

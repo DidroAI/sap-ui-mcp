@@ -18,7 +18,8 @@ import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
 import { screenshotTab, windowCheck, windowNote } from "../browser/window.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
+import { withEditing } from "../core/assess-helpers.js";
+import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { originOf, startGuiTcodes } from "../core/guard.js";
 import { ROW_CAP } from "../core/reads.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
@@ -26,7 +27,7 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type DeepLink, ui5DeepLink, ui5FilterList, ui5ObjectShown } from "./deeplink.js";
 import { assessAction, closestFioriIds, intentOf, keyOf, keyText, noControl, severalControls, targetWrites, viewHandles } from "./risk.js";
-import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { type ControlRequest, type ControlResult, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** ui5Look's note on rows of a grid table it does not draw: the first and last drawn, and how many rows there are. */
@@ -1059,13 +1060,13 @@ export class FioriDriver implements Driver {
     if (await this.onLogon()) throw new ActionError(LOGON_REFUSAL);
   }
 
-  async assess(action: Action): Promise<Assessment> {
+  async assess(action: Action, options: AssessOptions = {}): Promise<Assessment> {
     await this.refuseLogon();
-    const a = await this.assessHere(action);
+    const a = await this.assessHere(action, options);
     return action.do === "open" ? a : this.refuseUnsureStart(a);
   }
 
-  private async assessHere(action: Action): Promise<Assessment> {
+  private async assessHere(action: Action, options: AssessOptions): Promise<Assessment> {
     // Opening an app is the launchpad's, whatever app is on screen.
     if (action.do === "open") {
       const app = intentOf(action.app);
@@ -1101,13 +1102,13 @@ export class FioriDriver implements Driver {
     // A table's id with "row": judged as the action on that row, as act runs it; acted on by the table's whole id.
     const onRow = await this.onRow(action, ui5);
     if (onRow) {
-      const { resolved: _r, named: _n, ...judged } = await this.assessHere(onRow.action);
+      const { resolved: _r, named: _n, ...judged } = await this.assessHere(onRow.action, options);
       return onRow.table && onRow.table !== action.id ? { ...judged, resolved: onRow.table, named: true } : judged;
     }
     if (WEBGUI_ONLY.has(action.do)) {
       // An okcode that names an app, a grid row: judged as the Fiori action it becomes.
       const as = await this.inFiori(action, ui5).catch(() => undefined);
-      if (as) return this.assessHere(as.action);
+      if (as) return this.assessHere(as.action, options);
       return { risk: "read", reason: `"${action.do}" needs a Web GUI screen, and none is open in this tab` };
     }
     // The focused control and the open dialog's default button (Enter and Space press them), and the page's language,
@@ -1117,7 +1118,11 @@ export class FioriDriver implements Driver {
     const [dialogDefault, ...alsoDefaults] = here.flatMap((r) => (r.dialogDefault ? [r.dialogDefault] : []));
     const unreadFocus = action.do === "key" && (await focusIn(unread));
     const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + this.silentFrames, unreadFocus, language: here.find((r) => r.language)?.language };
-    if (action.do === "key" || !action.id) return assessAction(action, undefined, ctx);
+    // A page of UI5 alone, with no Web GUI, Web Dynpro or unread frame: whether a draft is open decides what a refusal
+    // says. Not read where no refusal can follow (writes on), nor where a frame missed focusFacts: it would not answer.
+    const editing = async (a: Assessment): Promise<Assessment> =>
+      a.risk !== "commit" || options.writes === "on" || ctx.unanswered > 0 || wf.length || wd.length || unread.length ? a : withEditing(a, await this.editing(ui5));
+    if (action.do === "key" || !action.id) return editing(assessAction(action, undefined, ctx));
     // An action on a control: Enter after set lands in the control's frame, on that frame's dialog (the others' too, as
     // which frame has the focus then is not certain).
     const hit = await this.control({ handle: action.id, op: "facts" }, ui5);
@@ -1129,7 +1134,25 @@ export class FioriDriver implements Driver {
     // A handle (a tail of the id) is acted on by the whole id of the control judged (core/guard.ts asJudged), a
     // table's with its row and column too: the handle is resolved once, here.
     const whole = hit?.result.facts ? hit.result.id : undefined;
-    return whole && whole !== action.id ? { ...judged, resolved: whole, named: true } : judged;
+    const told = await editing(judged);
+    return whole && whole !== action.id ? { ...told, resolved: whole, named: true } : told;
+  }
+
+  /**
+   * Does the page hold a document open for change (ui5Editing in every UI5 frame)? True when a frame says "open";
+   * false when one says "none" and every other frame answers; undefined otherwise: not known, and the refusal keeps the
+   * hand-off of a Save (a freestyle or create page may hold the user's input with no draft). Assessment.editing, text only.
+   */
+  private async editing(ui5: Frame[]): Promise<boolean | undefined> {
+    let none = false;
+    let unknown = false;
+    for (const f of ui5) {
+      const r = await within(f.evaluate(ui5Editing).catch((): null => null), 3000, null);
+      if (r === "open") return true;
+      if (r === "none") none = true;
+      else unknown ||= r === null;
+    }
+    return none && !unknown ? false : undefined;
   }
 
   /**

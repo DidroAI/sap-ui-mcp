@@ -3124,3 +3124,49 @@ export function ui5SectionPlace(id: string): "there" | "moved" | "gone" {
   opl.scrollToSection(id, 0);
   return "moved";
 }
+
+/**
+ * Does the page hold a document open for change? "open": a draft (its address or a "Discard Draft" button on screen),
+ * an object page whose "ui" model says editable (ui5EditState), or the launchpad's dirty flag, whatever dialog is open
+ * over it. "none" only on proof that nothing is: the launchpad's home or App Finder, or an object page whose "ui" model
+ * says not editable with no dialog or popover open. "unknown" anywhere else: a freestyle app or a create page may hold
+ * input with no draft and no object page. Assessment.editing on a page of UI5 alone: a refusal says that nothing is
+ * locked only on "none". Runs in the browser.
+ */
+export function ui5Editing(): "open" | "none" | "unknown" {
+  let decoded = location.hash;
+  try {
+    decoded = decodeURIComponent(location.hash);
+  } catch {
+    /* as it is */
+  }
+  if (/IsActiveEntity=false/i.test(decoded) || /DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')[0-9a-f-]{36}'/i.test(decoded)) return "open";
+  const sap = (window as C).sap;
+  try {
+    if (sap?.ushell?.Container?.getDirtyFlag?.() === true) return "open";
+  } catch {
+    /* no launchpad here */
+  }
+  const shell = /^#Shell-(?:home|appfinder)(?![\w-])/i.test(decoded);
+  if (!sap?.ui?.getCore) return shell ? "none" : "unknown";
+  const El = sap.ui.require?.("sap/ui/core/Element") ?? sap.ui.core?.Element;
+  const reg = El?.registry ?? sap.ui.getCore().mElements;
+  const all: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
+  let display = false;
+  let popup = false;
+  for (const c of all) {
+    try {
+      if ((c?.isA?.("sap.m.Dialog") || c?.isA?.("sap.m.Popover")) && c.isOpen?.() === true) popup = true;
+      if (!(c?.getDomRef?.()?.getBoundingClientRect?.().width > 0) || c.getVisible?.() === false) continue;
+      if (/(?:--|::)discard$|::StandardAction::Discard$/i.test(String(c.getId?.() ?? ""))) return "open";
+      if (!c.isA?.("sap.uxap.ObjectPageLayout")) continue;
+      const ui = c.getModel?.("ui");
+      const editable = ui?.getProperty?.("/editable") ?? ui?.getProperty?.("/isEditable");
+      if (editable === true) return "open";
+      if (editable === false) display = true;
+    } catch {
+      /* this control says nothing */
+    }
+  }
+  return shell || (display && !popup) ? "none" : "unknown";
+}

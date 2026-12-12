@@ -183,7 +183,8 @@ describe("SAP GUI: a classic list's line by row", () => {
   test("a double-click on a line is F2: where F2 posts it is a commit, refused under writes off, and nothing is sent", async () => {
     for (const raw of [{ do: "dblclick", id: "usr", row: 2 }, { do: "grid", id: "usr", row: 3, col: "12" }, { do: "dblclick", id: "usr/lbl[1,2]" }]) {
       const r = await serve(report("Post"), raw);
-      expect(r.assessment).toEqual({ risk: "commit", reason: 'double-click (F2): button "Post"' });
+      // A list: Save is not on offer, so nothing is open for change (Assessment.editing, text only).
+      expect(r.assessment).toEqual({ risk: "commit", reason: 'double-click (F2): button "Post"', editing: false });
       expect(r.verdict).toMatchObject({ run: false, refused: expect.stringContaining("writes are off") });
       expect(r.acts).toEqual([]);
     }

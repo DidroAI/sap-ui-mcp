@@ -449,7 +449,7 @@ export class Sap {
     stay();
     if (action.do === "open" && info.surface !== "fiori" && info.surface !== "webdynpro") throw new ActionError('open works in a Fiori launchpad or Web Dynpro tab only; elsewhere use okcode("/n<transaction>").');
     const before = this.verifier && !this.recorder && info.surface === "webgui" ? await readSettled(() => driver.look({ compact: false }), 15_000, this.pollMs) : undefined;
-    const assessment = rated ?? (await driver.assess(action));
+    const assessment = rated ?? (await driver.assess(action, { writes: this.policy.write }));
     stay(assessment);
     const verdict = decide(this.policy, action, assessment);
     if (!verdict.run) {

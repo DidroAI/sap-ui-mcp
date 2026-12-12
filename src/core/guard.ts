@@ -523,6 +523,10 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   // leave with /n, agents looped on a popup that refused it). The way out is the popup's own Cancel.
   const popup = !fiori && !wda && assessment.popup !== undefined;
   const close = `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} first (Cancel/Escape)`;
+  // Nothing is open for change here (Assessment.editing false: a display screen, a list, a selection screen, a value
+  // help over one, a Fiori page with no draft): no lock to release, nothing the user saves. Field test 2026-12-12 (F8):
+  // the lock and save text on XD03's value help, SUIM or the App Finder misled agents. Text only: the verdict is the same.
+  if (assessment.editing === false) return { run: false, refused: idleRefusal(assessment, { fiori, wda, popup, unsure: unclassified(assessment), visible, again, how, confirmRemoved: !!policy.confirmRemoved }) };
   // A function only not known to be safe, with a way round it (a view button in change mode: switch to display
   // first): said in place of the handoff, which is for a write the user saves.
   if (visible && unclassified(assessment) && assessment.instead)
@@ -557,6 +561,27 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
     run: false,
     refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${tell} ${fiori ? LEAVE_UNSAVED_FIORI : wda ? LEAVE_UNSAVED_WEBDYNPRO : LEAVE_UNSAVED} ${how}`,
   };
+}
+
+/**
+ * The refusal of a write with writes off where nothing is open for change (Assessment.editing false): what the screen
+ * is, why the action was judged a write, and what to do instead (a read, or the user). No lock, no Save, no leaving.
+ */
+function idleRefusal(
+  assessment: Assessment,
+  o: { fiori: boolean; wda: boolean; popup: boolean; unsure: boolean; visible?: "window" | "tab" | undefined; again: boolean; how: string; confirmRemoved: boolean },
+): string {
+  const where = o.fiori ? "No draft is open on this page, so nothing is locked." : `Nothing on this ${o.wda ? "page" : "screen"}${o.popup ? " behind the popup" : ""} is open for change, so nothing is locked.`;
+  // A popup takes no Back and no command until it is closed (decide's `close`).
+  const close = o.popup ? `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} (Cancel/Escape)` : "";
+  const user = o.visible ? `ask the user to press it in their SAP ${o.visible}` : "tell the user";
+  const head = `this action may write to SAP (${assessment.reason}) and writes are off. ${where}`;
+  if (o.again) return `${head} Do not retry; ${close ? `${close} and ` : ""}go on with an action that only reads, or ${user}.${o.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`;
+  const way = o.unsure
+    ? `${assessment.instead ?? UNSURE}${close ? ` To leave it, ${close}.` : ""}`
+    : `Do not retry it; to go on, ${close ? `${close} and use an action that only reads` : "use an action that only reads (Display, Back, another tab or list)"}.`;
+  const tell = o.unsure ? `Otherwise tell the user which step was refused${o.visible ? `: they can press it in their SAP ${o.visible}` : ""}.` : `If the task needs this step, ${user}.`;
+  return `${head} ${way} ${tell} ${o.how}`;
 }
 
 /**

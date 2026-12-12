@@ -141,7 +141,7 @@ async function guarded(driver: Driver, policy: Policy, action: NormalizedAction,
   const here = stayRefusal(policy, info, action);
   if (here) throw refuse(here);
   // `rated`: a repair's own, stricter rating of the action (a confirmation that completes a write is that write).
-  const assessment = rated ?? (await driver.assess(action));
+  const assessment = rated ?? (await driver.assess(action, { writes: policy.write }));
   const stays = stayRefusal(policy, info, action, assessment);
   if (stays) throw refuse(stays);
   const verdict = decide(policy, action, assessment);

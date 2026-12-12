@@ -125,6 +125,13 @@ export interface Assessment {
    */
   instead?: string;
   /**
+   * Whether the screen holds a document or input open for change, when the surface read it: false where the main
+   * window's Save is greyed out or missing (a display screen, a list), on a selection screen (its Save keeps a variant)
+   * and on a Fiori page with no draft. Text only: a refusal speaks of saving and of a lock only when it is not false
+   * (core/guard.ts decide); no verdict depends on it.
+   */
+  editing?: boolean;
+  /**
    * With writes off, the whole refusal in place of the hand-off of a write to the user (core/guard.ts `decide`):
    * for an action that is no write the user could save, such as /h, which starts the ABAP Debugger.
    */
@@ -162,6 +169,14 @@ export interface LookOptions {
 }
 
 /** A live connection to one session. */
+/**
+ * How an assessment is used. `writes: "on"`: no write is refused, so a surface may skip what only words a refusal
+ * (Assessment.editing): Fiori reads every UI5 frame again for it. The verdict never depends on it.
+ */
+export interface AssessOptions {
+  writes?: "on" | "off";
+}
+
 export interface Driver {
   readonly info: SessionInfo;
   /** Open a fresh Web GUI entry tab and report whether its SAP identity matches the source. */
@@ -180,7 +195,7 @@ export interface Driver {
   /** Once an action closed this driver's own window (the ABAP Debugger's Exit): why, said instead of a screen; it is not read again. */
   closed?(): string | undefined;
   /** Classify an action before it runs, from the current screen. The action is normalised (core/action.ts). */
-  assess(action: Action): Promise<Assessment>;
+  assess(action: Action, options?: AssessOptions): Promise<Assessment>;
   /** Run one action, the same normalised object `assess` saw; returns a one-line note of what was done. Throws ActionError when it cannot. */
   act(action: Action): Promise<string>;
   /** Where the time of the last `act` went, as one line ("1306 ms: sap 812, start 40, ..."); surfaces that do not measure have none. */
