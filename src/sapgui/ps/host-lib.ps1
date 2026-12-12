@@ -360,6 +360,7 @@ function Rel([string]$id) {
 # scripting still answers with the screen from before and takes keys that reach nothing (live, 2026-12-08). The
 # dialogs (class #32770) of SAP GUI's process are read with Windows' own calls; src/sapgui/dropped.ts judges them.
 $script:boxApi = $null
+$script:boxError = ''
 function Box-Api {
   if ($null -eq $script:boxApi) {
     $script:boxApi = $false
@@ -373,19 +374,25 @@ public static class SapUiBoxes {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint how);
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, StringBuilder l, uint f, uint ms, out IntPtr r);
   static string Cls(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
   // WM_GETTEXT, not GetWindowText: that one reads no control of another process. A window that hangs gives "".
   static string Txt(IntPtr h) { var s = new StringBuilder(1024); IntPtr r; SendMessageTimeout(h, 0x000D, (IntPtr)1024, s, 2, 300, out r); return s.ToString(); }
   // The visible dialogs of the process of `mine` (a session's window handles): title, text, and owner:
-  // "session" (one of `mine` owns it), "other" (another window owns it) or "" (none).
+  // "session" (one of `mine` owns it), "other" (another window owns it) or "" (none). A window of `mine` is no box:
+  // SAP GUI's own popups (wnd[1], F4) are #32770 dialogs too, and scripting reads and answers them.
   public static List<string[]> List(long[] mine) {
     var own = new HashSet<long>(mine); var pids = new HashSet<uint>(); uint p;
     foreach (var m in mine) { GetWindowThreadProcessId((IntPtr)m, out p); if (p != 0) pids.Add(p); }
     var found = new List<string[]>();
     EnumWindows((h, l) => {
       if (!IsWindowVisible(h) || Cls(h) != "#32770") return true;
+      if (own.Contains((long)h)) return true;
+      // SAP GUI keeps some dialogs alive far off the screen (sapgui-diag/ps/input-lib.ps1 Sap-Windows): they are not open.
+      RECT rc; if (!GetWindowRect(h, out rc) || rc.L <= -4000 || rc.R - rc.L <= 0) return true;
       GetWindowThreadProcessId(h, out p);
       if (!pids.Contains(p)) return true;
       var root = GetAncestor(h, 3);
@@ -405,7 +412,7 @@ public static class SapUiBoxes {
 '@
       $script:boxApi = $true
     }
-    # Where Windows PowerShell may not compile (constrained language mode), no box is read; tests read why.
+    # Where Windows PowerShell may not compile (constrained language mode), no box is read; doctor-local says why.
     catch { $script:boxError = Error-Text $_ }
   }
   $script:boxApi
@@ -413,12 +420,20 @@ public static class SapUiBoxes {
 
 # The dialog boxes open in SAP GUI's process, for one session: each @{ title; text; owner } (SapUiBoxes.List).
 # Only this session's own windows are asked for their handle: another session may answer no call (the debugger).
+# A box titled as one of the session's windows is that window (a popup whose handle scripting did not give): left out.
 function Box-Facts($ses) {
   $out = New-List
   $mine = New-Object System.Collections.Generic.List[long]
-  foreach ($w in (Items (T $ses 'Children'))) { $h = T $w 'Handle'; if ($h) { $mine.Add([long]$h) } }
+  $titles = @{}
+  foreach ($w in (Items (T $ses 'Children'))) {
+    $h = T $w 'Handle'; if ($h) { $mine.Add([long]$h) }
+    $t = ([string](T $w 'Text')).Trim(); if ($t) { $titles[$t] = $true }
+  }
   if ($mine.Count -eq 0 -or -not (Box-Api)) { return , $out }
-  foreach ($b in [SapUiBoxes]::List($mine.ToArray())) { [void]$out.Add(@{ title = $b[0]; text = $b[1]; owner = $b[2] }) }
+  foreach ($b in [SapUiBoxes]::List($mine.ToArray())) {
+    if ($titles.ContainsKey(([string]$b[0]).Trim())) { continue }
+    [void]$out.Add(@{ title = $b[0]; text = $b[1]; owner = $b[2] })
+  }
   , $out
 }
 
@@ -1282,6 +1297,8 @@ function Op-DoctorLocal {
   $procs = @(Sap-Processes)
   $res = @{ processes = $procs; settings = @{}; languageMode = [string]$ExecutionContext.SessionState.LanguageMode }
   foreach ($name in 'UserScripting', 'WarnOnAttach', 'WarnOnConnection') { $res.settings[$name] = Sap-Setting $name }
+  # The box reader (Box-Api): when it does not compile, a dropped connection is not seen; doctor says so.
+  if (-not (Box-Api)) { $res.boxReader = [string]$script:boxError }
   $res
 }
 

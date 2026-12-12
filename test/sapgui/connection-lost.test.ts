@@ -82,6 +82,20 @@ describe("sapgui: which boxes block a session", () => {
     expect(blockingBox([BROKEN], "/H/10.9.9.9/S/3200")?.dropped).toBe(true);
   });
 
+  test("a host is matched whole: 10.0.0.5 is not 10.0.0.50, sap is not sapecc", () => {
+    const lost = (host: string): BoxFacts => ({ title: "SAP GUI for Windows", text: `Connection to partner '${host}:3200' broken`, owner: "" });
+    expect(blockingBox([lost("10.0.0.5")], "/H/10.0.0.50/S/3200")).toBeUndefined();
+    expect(blockingBox([lost("sap")], "/H/sapecc.corp/S/3200")).toBeUndefined();
+    expect(blockingBox([lost("SAPECC.corp")], "/H/router/S/3299/H/sapecc.corp/S/3200")?.dropped).toBe(true);
+    expect(blockingBox([lost("msg.corp")], "/M/msg.corp/S/3600/G/PUBLIC")?.dropped).toBe(true);
+  });
+
+  test("a box titled as one of the session's windows is that window (a SAP popup), not a box", () => {
+    const popup: BoxFacts = { title: "Exit Editing", text: "", owner: "session" };
+    expect(blockingBox([popup], "/H/10.0.0.5/S/3200", [{ title: "Change Sales Order" }, { title: "Exit Editing" }])).toBeUndefined();
+    expect(blockingBox([popup, SECURITY], "", [{ title: "Exit Editing" }])?.said).toStartWith("SAP GUI Security");
+  });
+
   test("another box held by this session blocks it; SAP Logon's own does not", () => {
     expect(blockingBox([SECURITY])).toEqual({ said: "SAP GUI Security: SAP GUI wants to write the file C:\\temp\\export.txt.", dropped: false });
     expect(blockingBox([LOGON_OPTIONS])).toBeUndefined();
@@ -131,6 +145,46 @@ describe("sapgui: SAP dropped the connection", () => {
     expect(await d.look({ compact: true })).toContain('NOTE SAP GUI shows a message over this session: "SAP GUI Security');
     await expect(d.act({ do: "key", key: "Enter" })).rejects.toThrow("Ask the user to read and close it");
     expect(acts).toEqual([]);
+  });
+
+  test("a SAP popup (wnd[1]) is answered, never taken for a box over the session", async () => {
+    const screen = easyAccess([{ title: "Exit Editing", text: "", owner: "session" }]);
+    screen.windows.push({ id: "wnd[1]", title: "Exit Editing", controls: [{ id: "wnd[1]/usr/btnSPOP-OPTION1", type: "GuiButton", name: "SPOP-OPTION1", text: "Yes", changeable: true }] });
+    const { d, acts } = await on(screen);
+    expect(await d.look({ compact: true })).not.toContain("NOTE SAP GUI");
+    await d.act({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" });
+    expect(acts).toHaveLength(1);
+  });
+
+  test("the block lifts once the box is closed: the next read sees none", async () => {
+    let boxes: BoxFacts[] = [SECURITY];
+    const acts: unknown[] = [];
+    const host: Transport = {
+      async request<T>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+        const extra = boxes.length ? { boxes, connectionString: "/H/10.0.0.5/S/3200" } : {};
+        if (op === "screen") return structuredClone({ ...easyAccess(), ...extra }) as T;
+        if (op === "info") return { id: "/app/con[0]/ses[0]", busy: false, sessionNumber: 1, windows: [{ id: "wnd[0]", title: "SAP Easy Access" }], ...extra } as T;
+        if (op === "describe") return { found: false } as T;
+        if (op === "act") return (acts.push(params.action), { done: true }) as T;
+        throw new HostError(`UNKNOWN_OP: ${op}`);
+      },
+      close() {},
+    };
+    const d = await sapguiSurface({}, { platform: "win32", transport: host }).open({ id: "sapgui:/app/con[0]/ses[0]", surface: "sapgui", where: "test" });
+    await expect(d.act({ do: "key", key: "Enter" })).rejects.toThrow("Nothing was sent");
+    // The user closed it: a look reads again, and the session takes input.
+    boxes = [];
+    expect(await d.look({ compact: true })).not.toContain("NOTE SAP GUI");
+    expect(await d.act({ do: "key", key: "Enter" })).toBe("key 0");
+    expect(acts).toHaveLength(1);
+    // refresh() reads the session too: it sets the block, and lifts it.
+    boxes = [BROKEN];
+    expect((await d.refresh()).title).toContain("SAP dropped the connection");
+    await expect(d.act({ do: "key", key: "Enter" })).rejects.toThrow("Nothing was sent");
+    boxes = [];
+    expect((await d.refresh()).title).toBe("SAP Easy Access");
+    expect(await d.act({ do: "key", key: "Enter" })).toBe("key 0");
+    expect(acts).toHaveLength(2);
   });
 
   test("sap_sessions marks the dropped session", async () => {

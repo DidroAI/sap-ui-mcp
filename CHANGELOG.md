@@ -15,8 +15,11 @@ change the tools or the view format.
   view names it, every action is refused at once ("nothing was sent", the
   user logs on again), `sap_sessions` marks the connection's sessions, and
   a step after which the box appears never answers that it ran. Any other
-  Windows box over a session holds actions until the user closes it. A
-  closed session's error says SAP may have ended it.
+  Windows box over a session holds actions until the user closes it; SAP
+  GUI's own popups (wnd[1], F4 help) are screens, not boxes. `doctor` says
+  when the box reader cannot compile. A closed session's error says SAP
+  may have ended it. Not yet seen on a live system: the box reader runs
+  only on Windows.
 
 ## 0.7.1 (2026-12-12)
 

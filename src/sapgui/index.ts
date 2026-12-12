@@ -202,7 +202,7 @@ export function samePlace(a: DebuggerFacts, b: DebuggerFacts): boolean {
   return a.program === b.program && a.include === b.include && a.screen === b.screen && a.event === b.event && (a.line === undefined || b.line === undefined || a.line === b.line);
 }
 
-function sessionInfo(s: SessionFacts, where: string, blocked = blockingBox(s.boxes, s.connectionString)): SessionInfo {
+function sessionInfo(s: SessionFacts, where: string, blocked = blockingBox(s.boxes, s.connectionString, s.windows)): SessionInfo {
   const info: SessionInfo = { id: PREFIX + s.id, surface: "sapgui", where };
   if (s.system) info.system = s.system;
   if (s.client) info.client = s.client;
@@ -571,7 +571,7 @@ class SapguiDriver implements Driver {
     // A tree that is gone takes its place in the paging with it.
     if (paged && !Object.keys(this.treeFrom).every((id) => screen.windows.some((w) => w.controls.some((c) => c.id === id)))) this.treeFrom = {};
     this.last = { at: Date.now(), screen };
-    this.blocked = blockingBox(screen.boxes, screen.connectionString);
+    this.blocked = blockingBox(screen.boxes, screen.connectionString, screen.windows);
     const armed = this.armed !== undefined && Date.now() - this.armed <= ARM_MS;
     this.armed = undefined;
     const place = isClassicDebugger(screen) && armed ? debuggerPosition(screen) : undefined;
@@ -632,7 +632,7 @@ class SapguiDriver implements Driver {
 
   async refresh(): Promise<SessionInfo> {
     const facts = await this.ask<SessionFacts>("info");
-    this.blocked = blockingBox(facts.boxes, facts.connectionString);
+    this.blocked = blockingBox(facts.boxes, facts.connectionString, facts.windows);
     if (facts.sessionNumber) this.debug.numbers?.set(this.sid, facts.sessionNumber);
     this.info = sessionInfo(facts, this.info.where);
     return this.info;
@@ -1091,6 +1091,9 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
   }
   if (!allowed && local.languageMode && local.languageMode !== "FullLanguage")
     out.push({ ok: false, check: "PowerShell may run the host", detail: `no, PowerShell runs in ${local.languageMode} mode`, fix: `${POLICY_HELP}.` });
+  // Constrained mode is said above; otherwise a box reader that does not compile hides a connection SAP dropped.
+  if (local.boxReader !== undefined && (!local.languageMode || local.languageMode === "FullLanguage"))
+    out.push({ ok: false, check: "SAP GUI's message boxes can be read", detail: `no (${local.boxReader.replace(/\.$/, "") || "no reason given"}), so a connection SAP dropped is not seen`, fix: "Let Windows PowerShell compile C# (Add-Type); until then, check SAP GUI for a message when an action seems to do nothing." });
   const running = local.processes.length > 0;
   out.push(running ? { ok: true, check: "SAP GUI is running", detail: `yes (${local.processes.join(", ")})` } : { ok: false, check: "SAP GUI is running", detail: "no", fix: "Start SAP Logon and log on to a system." });
 
@@ -1220,13 +1223,13 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
       const out: SessionInfo[] = [];
       for (const con of facts.connections) {
         // A dropped connection is the link of all its sessions, whichever of them shows the box.
-        const dropped = con.sessions.map((s) => blockingBox(s.boxes, s.connectionString)).find((b) => b?.dropped);
+        const dropped = con.sessions.map((s) => blockingBox(s.boxes, s.connectionString, s.windows)).find((b) => b?.dropped);
         con.sessions.forEach((s, i) => {
           if (s.sessionNumber) debug.numbers?.set(s.id, s.sessionNumber);
           const n = s.sessionNumber || i + 1;
           // A connection opened by connection string has no description: name it by its system.
           const name = con.description || (s.system ? `${s.system}${s.client ? ` (${s.client})` : ""}` : con.id);
-          out.push(sessionInfo(s, `SAP GUI ${name}, session ${n}`, dropped ?? blockingBox(s.boxes, s.connectionString)));
+          out.push(sessionInfo(s, `SAP GUI ${name}, session ${n}`, dropped ?? blockingBox(s.boxes, s.connectionString, s.windows)));
         });
         // A session stopped in the ABAP Debugger answers nothing: listed by the id it had, so the agent knows why.
         const stopped = stoppedIds(con, seen);

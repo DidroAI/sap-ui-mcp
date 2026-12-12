@@ -323,6 +323,15 @@ describe("sapgui doctor", () => {
   const on = { value: 1, where: "HKCU" };
   const off = { value: 0, where: "HKCU" };
 
+  test("a box reader that does not compile is said: a dropped connection would not be seen", async () => {
+    const engine: DoctorEngine = { engine: true, connections: [{ description: "DEM", disabledByServer: false, sessions: 1 }] };
+    const settings = { UserScripting: on, WarnOnAttach: off, WarnOnConnection: off };
+    const failed = await doctor(host({ languageMode: "FullLanguage", processes: ["saplogon"], settings, boxReader: "Add-Type: compile failed." }, engine));
+    expect(failed.find((c) => c.check === "SAP GUI's message boxes can be read")).toMatchObject({ ok: false, detail: "no (Add-Type: compile failed), so a connection SAP dropped is not seen" });
+    const fine = await doctor(host({ languageMode: "FullLanguage", processes: ["saplogon"], settings }, engine));
+    expect(fine.some((c) => c.check === "SAP GUI's message boxes can be read")).toBe(false);
+  });
+
   test("Constrained Language Mode and AppLocker are detected and explained", async () => {
     const good = host({ processes: ["saplogon"], settings: { UserScripting: on, WarnOnAttach: off, WarnOnConnection: off } }, { engine: true, connections: [{ description: "DEM", disabledByServer: false, sessions: 2 }] });
     const constrained = await doctor(good, async () => ({ languageMode: "ConstrainedLanguage", appLocker: true }));

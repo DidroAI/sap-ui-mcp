@@ -171,6 +171,8 @@ export interface DoctorLocal {
   languageMode?: string;
   processes: string[];
   settings: Record<string, { value: number; where: string } | null>;
+  /** Why SAP GUI's dialog boxes cannot be read (Box-Api did not compile), when they cannot. */
+  boxReader?: string;
 }
 
 export interface DoctorEngine {

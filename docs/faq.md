@@ -58,6 +58,19 @@ it.`
 **Fix.** Check that `powershell.exe` runs for your Windows user (open it
 from the Start menu). The server looks for it under `%SystemRoot%\System32\WindowsPowerShell\v1.0`.
 
+### SAP GUI's message boxes can be read
+
+**Symptom.** `✗ SAP GUI's message boxes can be read: no (...), so a
+connection SAP dropped is not seen`.
+
+**Cause.** SAP GUI says that SAP dropped the connection only in a Windows
+message box. The server reads these boxes with a small C# class that
+PowerShell compiles on first use (`Add-Type`), and that did not compile.
+
+**Fix.** Let Windows PowerShell compile it (your IT team, if a policy
+stops it). Until then, the server works, but when an action seems to do
+nothing, look in SAP GUI for a message.
+
 ### SAP GUI is running
 
 **Symptom.** `✗ SAP GUI is running: no`, and the SAP GUI scripting route's

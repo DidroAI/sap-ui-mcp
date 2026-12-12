@@ -35,11 +35,15 @@ export function partnerHost(text: string): string {
   return m?.[1] ?? "";
 }
 
-/** Does a box that names a broken partner speak of this connection? Yes when either side cannot tell. */
+/** The hosts a connection string names (/H/host, /M/message server), lower case. */
+const hosts = (connectionString: string): string[] => [...connectionString.matchAll(/\/[HM]\/([^/]+)/gi)].map((m) => (m[1] ?? "").toLowerCase());
+
+/** Does a box that names a broken partner speak of this connection? Yes when either side cannot tell. Whole hosts: 10.0.0.5 is not 10.0.0.50. */
 function samePartner(box: BoxFacts, connectionString: string | undefined): boolean {
-  const host = partnerHost(box.text);
-  if (!host || !connectionString?.trim()) return true;
-  return connectionString.toLowerCase().includes(host.toLowerCase());
+  const host = partnerHost(box.text).toLowerCase();
+  const named = hosts(connectionString ?? "");
+  if (!host || !named.length) return true;
+  return named.includes(host);
 }
 
 export interface Blocking {
@@ -56,8 +60,13 @@ function words(box: BoxFacts): string {
   return s.length > 200 ? `${s.slice(0, 199)}…` : s;
 }
 
-/** The box that keeps this session from taking input, if any (see the module's comment). */
-export function blockingBox(boxes: BoxFacts[] | undefined, connectionString?: string): Blocking | undefined {
+/**
+ * The box that keeps this session from taking input, if any (see the module's comment). `windows`: the session's
+ * own windows; a box titled as one of them is that window (a SAP popup, wnd[1]), which scripting answers.
+ */
+export function blockingBox(all: BoxFacts[] | undefined, connectionString?: string, windows?: { title: string }[]): Blocking | undefined {
+  const own = new Set((windows ?? []).map((w) => w.title.trim()).filter(Boolean));
+  const boxes = all?.filter((b) => !own.has(b.title.trim()));
   if (!boxes?.length) return undefined;
   const broken = boxes.find((b) => saysBroken(b) && (b.owner === "session" || samePartner(b, connectionString)));
   if (broken) return { said: words(broken), dropped: true };
