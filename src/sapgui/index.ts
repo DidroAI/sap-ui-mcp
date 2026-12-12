@@ -29,6 +29,7 @@ import { assess, kindRefusal, stripTab, toolbarEntry } from "./assess.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
+import { listAction } from "./list.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { behindPopup, modalFront, popupName } from "./popup.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
@@ -772,6 +773,9 @@ class SapguiDriver implements Driver {
       return assess(screen, instead, await this.target(screen, instead));
     }
     const target = await this.target(screen, action);
+    // A list's line by "row", or a click on a list's cell: judged as the action on the cell that act sends (list.ts).
+    const listed = listAction(screen, action, target);
+    if (listed) return assess(screen, listed.action, await this.target(screen, listed.action));
     const rated = assess(screen, action, target);
     // An id written nearly right (ctxtX for txtX, MS_MATNR for MS_MATNR-LOW): the guard judged that control, the act goes to it.
     // Not a table column named with a row: act sends it to that row's cell, not to the cell the column was found by.
@@ -858,6 +862,9 @@ class SapguiDriver implements Driver {
       if (column) return this.act({ ...action, id: column.table.id, col: column.col });
     }
     if (!target) throw new ActionError(`No control "${action.id}" on this screen${closestText(closestIds(allControls(screen).map((c) => c.id), String(action.id), 3, false, controlLabels(allControls(screen))))}. Use an id from sap_look (the screen may have changed).`);
+    // A list's line by "row" (as the view shows it), or a click on a list's cell: the action on the cell (list.ts), as assess judged it.
+    const listed = listAction(screen, action, target);
+    if (listed) return `${await this.act(listed.action)}${listed.note}`;
     const id = target.id;
     switch (doing) {
       case "set":
@@ -971,7 +978,10 @@ class SapguiDriver implements Driver {
         }
         // A row with no column: the row's first column, as a person double-clicks or selects a line anywhere on it
         // (bench 2026-12-09: 8 refusals "grid needs row and col", each a turn).
-        const first = !action.col && isRow(action.row) && target.type === "GuiShell" && target.sub === "GridView" ? target.grid?.cols[0] : undefined;
+        // Only an ALV grid has "grid" calls: anything else answered DISP_E_UNKNOWNNAME from COM (field test 2026-12-12).
+        if (target.type !== "GuiShell" || target.sub !== "GridView")
+          throw new ActionError(`${id} is a ${target.type}${target.sub ? ` (${target.sub})` : ""}, not an ALV grid or a table control: "grid" works only on those. Use "dblclick" to open it, "focus" to put the cursor on it.`);
+        const first = !action.col && isRow(action.row) ? target.grid?.cols[0] : undefined;
         if (first) return this.act({ ...action, col: first });
         if (!isRow(action.row) || typeof action.col !== "string") throw new ActionError('grid needs "row" (a number from 0, from "row N:") and "col" (column id, e.g. "VBELN")');
         const how = action.how ?? "double";

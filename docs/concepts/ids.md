@@ -51,7 +51,8 @@ Every action takes a handle, a full id, or a field's SAP name
   input field of the list, which takes `set`: `txt[col,row]`) count
   their rows from the first row on screen, as scripting does: after a
   scroll, the same cell id names another row. The view says where the list
-  is scrolled to (`first 60`).
+  is scrolled to (`first 60`). On SAP GUI for Windows a list's line is also
+  named by the list and `row`, the number the view shows (`row 27:`).
 - A tree node is addressed by the tree's id and the node key the view shows
   as `{node <key>}`.
 - Buttons that differ only by their field share a line in the compact view:

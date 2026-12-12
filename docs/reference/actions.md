@@ -291,6 +291,16 @@ Double-clicks a list entry or a label. With `node` it acts as `tree` with
 On SAP GUI for Windows (scripting) it puts the cursor on the control and
 sends F2, as a double-click does.
 
+A classic list's line is named by the list, `row` as the view shows it
+(`row 27:`) and `col` (the number in braces; without it, the line's first
+text). `dblclick` opens the line (F2); `select` puts the cursor on it, so
+that Copy or the list's own buttons act on that line.
+
+```json
+{"do": "dblclick", "id": "usr", "row": 27}
+{"do": "select", "id": "usr", "row": 27, "col": 19}
+```
+
 ### tree
 
 Acts on a tree node, by the key the view shows as `{node <key>}`.
