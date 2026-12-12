@@ -15,21 +15,23 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, WDA_NAME } from "./core/action.js";
-import { type BatchStep, idOn, isEnter, isLook, lostAnswer, MAX_BATCH, MAX_WARNINGS, parseBatch, popupPart, readChanged, samePlace, shortNote, sinceJudged, trimNote, staleWrite, stopAfter, unseenWrite } from "./batch.js";
+import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
+import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, runBatch as runBatchIn } from "./batch-runner.js";
+import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
+import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
-import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, listRefusal, mayDestroy, type Policy, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
+import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal } from "./core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { queryView, searchView } from "./core/query.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
-import { endsWithId, idSegments, names } from "./core/ids.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
 import { ActionError, type Assessment, type Driver, type LookOptions, messageOf, type SessionInfo, type Surface } from "./core/types.js";
-import { type ViewMode, Views, WHOLE_SCREEN } from "./core/views.js";
+import { type ViewMode, Views } from "./core/views.js";
 import { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
-import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
+import { parseScreen, stillWorking } from "./record/screen.js";
 import { type Ledger, mask, refusedOn } from "./ledger.js";
 import type { HistoryEntry } from "./record/history.js";
 import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record/tools.js";
@@ -39,6 +41,8 @@ import { codeOf } from "./sdk/code.js";
 import { intentOf } from "./fiori/risk.js";
 import { namesSid } from "./webdynpro/ids.js";
 import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
+
+export { labelOn, statusTop, withStatus } from "./answers.js";
 
 export const SERVER_NAME = "sap-ui-automation";
 export const SERVER_VERSION = "0.7.1";
@@ -76,12 +80,6 @@ const WDA_WAY_OUT = 'Open an app the lists allow with {"do":"open","app":"/NS/AP
  */
 export const UNCHANGED = "Unchanged since your last sap_act (same screen); the whole view:";
 
-function text(t: string): CallToolResult {
-  return { content: [{ type: "text", text: t }] };
-}
-function fail(t: string): CallToolResult {
-  return { isError: true, content: [{ type: "text", text: t }] };
-}
 async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult> {
   try {
     return await f();
@@ -118,54 +116,9 @@ export function sessionLine(s: SessionInfo, i: number, active: boolean): string 
   return `${i + 1}. ${active ? "* " : "  "}${s.surface.padEnd(6)} ${sys.padEnd(22)} ${(s.transaction ?? "").padEnd(8)} "${s.title ?? ""}"  [${s.where}]${origin ? `  origin=${origin}` : ""}  id=${s.id}${unverified}`;
 }
 
-/**
- * An answer that leaves out the status bar because it did not change still
- * says it when it is an error, a warning or an abort: an agent that reads
- * only the last answer must not take a second Enter on the same error for
- * a step that went through.
- */
-export function withStatus(shown: string, view: string): string {
-  const status = view.split("\n").find((l) => /^(wnd\[0\]\/)?sbar {2}status {2}[EWA]: /.test(l));
-  if (!status || shown.includes(status)) return shown;
-  return `${shown}\n= ${status}`;
-}
 
-/** What to do about a message of the status bar, by its type. */
-const STATUS_HINT: Record<string, string> = {
-  E: "error: correct the input it names, then Enter",
-  W: "warning: Enter accepts it and goes on; another warning may follow, and each takes its own Enter. SAP may keep the fields closed until then, and fills nothing in before",
-  A: "termination: SAP ended the transaction",
-};
 
-/**
- * An error, a warning or a termination in the status bar is the first thing
- * the answer says, with what to do about it: in the view the status bar is
- * the last line, after every field the message closed. This is that line,
- * to go right under the action's note; undefined when there is no such
- * message, or the answer already has the status line within its first lines.
- */
-export function statusTop(shown: string, view: string): string | undefined {
-  const m = /^(?:wnd\[0\]\/)?sbar {2}status {2}([EWA]): (.*)$/m.exec(view);
-  if (!m || shown.split("\n").filter((l, i) => i > 0 || l !== WHOLE_SCREEN).slice(0, 2).some((l) => l.endsWith(m[0]))) return undefined;
-  return `STATUS ${m[1]}: ${m[2]}  (${STATUS_HINT[m[1] as string]})`;
-}
 
-/** An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`). `view`: the screen read then. */
-/** Actions that only type into the screen: a batch goes on into them after an error SAP shows on that screen (runBatch). */
-const TYPES_IN = new Set(["set", "check", "combo", "focus"]);
-
-/** Actions that type or move on a control named by its id: judged again when the page changed under them (runBatch). */
-const REJUDGED = new Set(["set", "check", "combo", "focus", "select", "scroll"]);
-
-class NotRun extends ActionError {
-  constructor(
-    readonly why: string,
-    message: string,
-    readonly view: string,
-  ) {
-    super(message);
-  }
-}
 
 /**
  * A failure that leaves the agent at a loss, with the step to take next. A
@@ -292,39 +245,6 @@ export function agentName(client: { name?: string | undefined; title?: string | 
   return (client?.title || client?.name || "Your agent").slice(0, 40);
 }
 
-/** The label a control has on a view ("Order" for `ctxtVBAK-VBELN  field  Order = ""`), for the side panel's activity. */
-export function labelOn(view: string | undefined, id: unknown): string {
-  if (!view || typeof id !== "string" || !id.trim()) return "";
-  const want = id.trim().replace(/\[\d+,\d+\]$/, "");
-  // A SAP name without its scripting type (DIAG's VBAK-VBELN for the view's ctxtVBAK-VBELN), after the id as written.
-  const typeless = (x: string) => x.replace(/^(?:ctxt|txt|lbl|chk|rad|cmb|btn|pwd)(?=[A-Z%*/<_])/, "");
-  for (const loose of [false, true])
-    for (const l of view.split("\n")) {
-      const parts = l.trim().split("  ");
-      const got = (parts[0] ?? "").replace(/\[\d+,\d+\]$/, "");
-      if (got !== want && !endsWithId(got, want) && !(loose && /^[a-z]+[A-Z%*/<_]/.test(got) && typeless(got) === want)) continue;
-      const label = (parts[2] ?? "").replace(/\s*=.*$/, "").replace(/^"|"$/g, "").trim();
-      return label.slice(0, 80);
-    }
-  // A button or tab of a line that holds several (the standard toolbar, a tab strip, a control's toolbar): `Text {id}`.
-  // The id in braces is a handle, the line's own id (`tbar[0]`) that of the toolbar or strip that holds it: an
-  // action that names the control by its whole id names both, in the window of the line's WINDOW block.
-  const wantWindow = /^wnd\[\d+\]/.exec(want)?.[0];
-  const segs = idSegments(want);
-  const holds = (line: string) => segs.slice(0, -1).some((_, k) => names(segs.slice(0, k + 1).join("/"), line));
-  let window = "wnd[0]";
-  for (const l of view.split("\n")) {
-    if (l.startsWith("WINDOW ")) window = /^WINDOW (\S+)/.exec(l)?.[1] ?? window;
-    const line = /^(\S+) {2}(?:toolbar|tabs|menubar) {2}(.*)$/.exec(l.trim());
-    if (!line) continue;
-    if (wantWindow && wantWindow !== window) continue;
-    for (const m of (line[2] ?? "").matchAll(/(?:^|, )([^{]*?) \{([^{}]+)\}/g)) {
-      const got = m[2] ?? "";
-      if (got === want || (names(want, got) && holds(line[1] ?? ""))) return (m[1] ?? "").trim().slice(0, 80);
-    }
-  }
-  return "";
-}
 
 /** What the side panel's settings say the agent may do: the server's policy, never a secret. */
 export function panelPolicy(policy: Policy): Record<string, unknown> {
@@ -406,12 +326,9 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   const ranOn = (v: string): ActOutput => ({ ran: 1, total: 1, ...screenOf(v) });
   /** Does an answer end with the SDK line? Asked after the action: a recording is on or off by then. */
   const codeLine = () => code ?? recorder.recording;
-  /**
-   * The logon each session was last seen with. SAP GUI ids are positions ("ses[0]"): after a log off and a
-   * logon to another system the same id is another session, and what the server kept for it (actions,
-   * notation, the last view, a refused write) is forgotten.
-   */
-  const logons = new Map<string, string>();
+  /** What the server keeps per session (session-state.ts): forgotten together when the id is another logon (attach). */
+  const sessionState = new SessionState();
+  const { logons, history, actShown, notations, settingsAsked, numbersSaid, writeRefused } = sessionState;
   /** A refusal said before any session was attached (a batch's up-front check): written in the ledger of the session it was meant for, when there is one. */
   async function refusedBefore(ref: string | undefined, action: NormalizedAction, why: string): Promise<void> {
     if (!ledger) return;
@@ -427,16 +344,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const logon = [system, client, user].map((x) => (x ?? "").toUpperCase()).join("/");
     const was = logons.get(id);
     if (was !== undefined && was !== logon) {
-      for (const m of [history, actShown, notations, numbersSaid]) m.delete(id);
-      settingsAsked.delete(id);
-      writeRefused.delete(id);
+      sessionState.forget(id);
       views.forget(id);
     }
     logons.set(id, logon);
     return hit;
   }
-  /** The actions that ran, per session, oldest first. */
-  const history = new Map<string, HistoryEntry[]>();
   function remember(session: string, action: NormalizedAction, outcome: HistoryEntry["outcome"]): HistoryEntry {
     const entry = { action, outcome };
     const list = history.get(session) ?? [];
@@ -467,25 +380,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return { note, entry: remember(session, action, { note: "Landing screen unavailable." }) };
   }
 
-  /**
-   * The screen each session's last sap_act answer ended on, as a fingerprint
-   * of its compact view. A bare sap_look right after it, on the same screen,
-   * says so first (UNCHANGED), then gives the whole view: agents called it
-   * after most acts, for a screen they already had (169 of them in one
-   * benchmark), and a one-line answer made them call it a second time.
-   */
-  const actShown = new Map<string, string>();
   const fingerprint = (view: string) => createHash("sha1").update(view).digest("hex");
 
-  /**
-   * Each session's number and date notation (core/notation.ts): from the
-   * user's settings when the surface reads them (asked once), else from the
-   * screens seen so far. An answer that shows a number with a point or a
-   * comma and no notation of its own gets a NUMBERS line from here, or one
-   * that says the notation is unknown.
-   */
-  const notations = new Map<string, Notation>();
-  const settingsAsked = new Set<string>();
   async function learn(d: Driver, session: string, view: string): Promise<void> {
     let n: Notation = { ...notations.get(session) };
     if (d.notation && !settingsAsked.has(session)) {
@@ -518,8 +414,6 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     }
     return undefined;
   }
-  /** Per session: the NUMBERS line it was given whole last; the same notation again is said in brief. */
-  const numbersSaid = new Map<string, string>();
   /** `answer` (which shows `view`, or part of it) with the session's NUMBERS line where it needs one. */
   async function said(d: Driver, session: string, view: string, answer: string): Promise<string> {
     await learn(d, session, view).catch(() => {});
@@ -1116,8 +1010,6 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
 
-  /** Sessions that had a write refused: the next refusal is one line (core/guard.ts `decide`). */
-  const writeRefused = new Set<string>();
   /**
    * The session as it is now, and what the guard says about this action on it. A look-ahead (`goesOnAfter`) keeps no record.
    * With `settle`, the action is judged once SAP is done with a step sent before it, on the screen it will act on (`screen`,
@@ -1253,32 +1145,6 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     });
   }
 
-  /**
-   * After a step that led to another screen: may the batch go on with the
-   * `next` step? Yes when that step names a control that is on the new screen
-   * (compact view, else the full one) and does not write; an okcode and an
-   * open name no control and go on when they do not write. A step without an
-   * id (a key) means the screen it was sent for: the batch ends there.
-   */
-  async function goesOnAfter(d: Driver, session: string, next: BatchStep, view: string, inPopup = false): Promise<boolean> {
-    const a = next.action;
-    const id = typeof a.id === "string" ? a.id : undefined;
-    // Through a popup a step opened: only an action on a control of that popup goes on.
-    const part = (v: string) => (inPopup ? popupPart(v) : v);
-    if (inPopup && !id) return false;
-    if (!id && a.do !== "okcode" && a.do !== "open") return false;
-    if (id && !idOn(part(view), id)) {
-      const full = await d.look({ compact: false }).catch(() => "");
-      if (!idOn(part(full), id)) return false;
-    }
-    try {
-      const j = await judge(session, a, true);
-      return !("refused" in j) && !("unsettled" in j) && j.verdict.run && j.assessment.risk !== "commit";
-    } catch {
-      return false;
-    }
-  }
-
   /** The screen once SAP is done with the step before it (at most 15 s), as the compact view. `first`: a view just read. */
   async function settled(d: Driver, first?: string): Promise<string> {
     const until = Date.now() + 15_000;
@@ -1295,401 +1161,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       ? `SAP is still working on a step sent before ${what} (waited 15 s). Look at the screen again in a moment (sap_look), then ${then}; if it stays busy, the session may have lost its connection to SAP: ask the user to check it`
       : `SAP's answer to a step sent before ${what} was lost on the connection, so the session's state is not known for sure. Read the screen below (the last one read) and its NOTE, then ${then}`;
 
-  /**
-   * The warnings an Enter of a batch raised on its own screen, accepted with Enter as the agent would, one
-   * turn each otherwise: each Enter is judged by the guard on the screen it acts on, as a typed one, and
-   * recorded as an action of its own. It stops at anything else: a warning that was there before the
-   * agent's Enter (Save may have raised it: its Enter would save), another screen or a popup, an error, the
-   * same warning again, and an Enter the guard does not let run or judges a write. `view`: the screen after
-   * the agent's Enter (compact). Returns the screen now and the warnings accepted; `landed`, when an accepted
-   * Enter led to a transaction the agent may not work in (the server has left it, as after any action).
-   */
-  async function acceptWarnings(d: Driver, session: string, before: ParsedScreen, view: string): Promise<{ view: string; accepted: string[]; landed?: string }> {
-    const accepted: string[] = [];
-    if (before.status?.type === "W") return { view, accepted };
-    // One more read than Enters: the screen can still change after its first read (Web GUI draws late), and an
-    // Enter judged on one view is not sent on another (actAsJudged); it is judged again on the next.
-    for (let k = 0; k <= MAX_WARNINGS + 1 && accepted.length < MAX_WARNINGS; k++) {
-      if (k) view = await settled(d);
-      const now = parseScreen(view);
-      const st = now.status;
-      if (st?.type !== "W" || !samePlace(before, now) || accepted.includes(st.text)) break;
-      const enter = normalizeAction({ do: "key", key: 0 });
-      const j = await judge(session, enter, true).catch(() => undefined);
-      if (!j || "refused" in j || ("unsettled" in j && j.unsettled) || !j.verdict.run || j.assessment.risk === "commit") break;
-      const judged = await d.look({ compact: true });
-      if (judged !== view) continue;
-      const r = await runWithHistory(session, enter, () => recorder.act(d, enter, j.assessment.risk, () => actAsJudged(d, enter, judged))).catch((e: unknown) => (e instanceof NotRun ? "again" : undefined));
-      if (r === "again") continue;
-      if (!r) break;
-      tell(j.info, enter, "ran");
-      accepted.push(st.text);
-      const info = await d.refresh().catch(() => undefined);
-      const landed = info && sessionRefusal(policy, info);
-      if (landed) {
-        r.entry.outcome = { error: `${landed}. ${await leave(d, info.surface)}` };
-        return { view, accepted, landed: r.entry.outcome.error };
-      }
-      view = await settled(d);
-      r.entry.outcome = screenOf(view);
-    }
-    return { view, accepted };
-  }
-
-  /**
-   * What a batch is refused for without a screen: a step that does not parse (thrown), a command or list the
-   * policy refuses, a "/o". Checked before anything runs, also before newSession opens the session.
-   */
-  async function batchRefusal(ref: string | undefined, input: unknown): Promise<string | undefined> {
-    const steps = parseBatch(input);
-    const total = Array.isArray(input) ? input.length : steps.length;
-    for (const [i, s] of steps.entries()) {
-      // A read step is no action: nothing to refuse, and it never reaches the guard.
-      if (s.read) continue;
-      const no =
-        commandFieldRefusal(s.action) ??
-        listRefusal(policy, s.action) ??
-        (s.action.do === "okcode" && /^\/o\S/i.test(String(s.action.value)) ? `"${String(s.action.value)}" opens a new session: send it on its own, not in "actions"` : undefined);
-      if (no) {
-        void refusedBefore(ref, s.action, no).catch(() => {});
-        return `Refused: action ${steps[i]?.n ?? i + 1} of ${total}: ${no}\nNothing ran.`;
-      }
-    }
-    return undefined;
-  }
-
-  /**
-   * Several actions in one call (batch.ts). Each is judged by the guard when
-   * its turn comes, on the screen as it is then, and recorded as its own
-   * step. The batch holds the session for all of them: no other call runs
-   * in between. It ends before the next action when one fails or is refused,
-   * or SAP moved after it was judged, and when the screen is not what the agent could
-   * foresee (`stopAfter`). The answer says what ran and why it ended, then
-   * the screen once.
-   */
-  async function runBatch(ref: string | undefined, input: unknown, whole = false, call?: CallContext): Promise<CallToolResult> {
-    const token = call?._meta?.progressToken;
-    const steps = parseBatch(input);
-    const total = Array.isArray(input) ? input.length : steps.length;
-    if (!steps.length) return current(ref, total ? "No action to run: this is the screen." : 'No actions sent ("actions" is empty): this is the screen.');
-    // What can be refused without a screen is refused before anything runs.
-    const no = await batchRefusal(ref, input);
-    if (no) return fail(no);
-    const rest = (from: number) => (from > total ? "" : from === total ? ` Action ${total} did not run.` : ` Actions ${from} to ${total} did not run.`);
-    const at = await laneOf(ref);
-    return queue.run(at, `${total} actions`, async (turn): Promise<CallToolResult> => {
-      const lines: string[] = [];
-      const codes: string[] = [];
-      let ran = 0;
-      /** Why the batch ended early (`why`: one word for code); `error` when an action failed or was refused; `next` is the first action after the one it names. */
-      let end: { why: string; text: string; error: boolean; next: number } | undefined;
-      let note: string | undefined;
-      let driver: Driver | undefined;
-      let id: string | undefined;
-      let before: ParsedScreen | undefined;
-      /** The screen the agent saw when it sent the batch. */
-      let start: ParsedScreen | undefined;
-      let view: string | undefined;
-      /**
-       * A stop after an action that read steps come between: they run (a read changes nothing), and the batch
-       * ends before the next action, as it would have right after the action.
-       */
-      let held: typeof end;
-      /** Warnings an Enter of this batch accepted (acceptWarnings): a write after them waits until the agent has read them. */
-      const warned: string[] = [];
-      /** Errors SAP showed that the batch went on through, into input to the same screen: a write after them waits too. */
-      const erred: string[] = [];
-      /** The error SAP shows that the batch went on through: until an Enter sends the input, only typing into that screen runs. */
-      let inError: string | undefined;
-      /** Rows a scroll brought into view, and a table cell read back after a set: added to the step's line once the answer's screen is known. */
-      const extras: { line: number; add: (shown: string) => string }[] = [];
-      for (const [i, s] of steps.entries()) {
-        const n = s.n;
-        const what = `action ${n} (${actionText(s.action)})`;
-        // The client cancelled the call (the user pressed Esc): the actions after the one running end here.
-        if (call?.signal.aborted) {
-          end = { why: "cancelled", text: `the client cancelled the call before ${what}`, error: false, next: n };
-          break;
-        }
-        if (s.read) {
-          // A read: what sap_look with these arguments answers, on the screen after the step before it. Never judged:
-          // it acts on nothing, and the verdicts of the actions around it are their own.
-          const asked = `sap_look ${JSON.stringify(s.read)}`;
-          try {
-            const { driver: d, info } = await attach(id ?? at);
-            driver ??= d;
-            id ??= info.id;
-            const r = await part(d, info.id, s.read);
-            // No id and not one table: the hint ends "The screen:", and the screen is the answer's, at its end.
-            const got = r.screen === undefined ? r.text : r.text.replace(/ The screen:$/, " The screen, or what changed on it, is at the end of this answer.");
-            lines.push(`--- ${n}. ${asked}\n${got}\n---`);
-            ran = n;
-            // A read may scroll a table or load rows: what follows is checked against the screen it left. A read
-            // that changed more (a popup, another screen, a status) ends the batch before the next action.
-            if (before) {
-              view = await settled(d);
-              const now = parseScreen(view);
-              const changed = readChanged(before, now);
-              const next = steps.slice(i + 1).find((x) => !x.read);
-              if (!changed) before = now;
-              else if (next) held ??= { why: changed.why, text: `after step ${n} (${asked}), ${changed.text}`, error: false, next: next.n };
-            }
-          } catch (e) {
-            const why = withLogon(messageOf(e));
-            lines.push(`${n}. ${asked} could not read: ${why}`);
-            // The actions after it were written for what it would have shown: they do not run, nor the reads before them.
-            if (steps.slice(i + 1).some((x) => !x.read)) {
-              // A stop held from the action before it stays the reason: the read most often fails because of it.
-              const failed = `step ${n} (${asked}) could not read: ${why}`;
-              end = held ? { ...held, text: `${held.text}; ${failed}` } : { why: "read", text: failed, error: false, next: n + 1 };
-              break;
-            }
-          }
-          continue;
-        }
-        if (held) {
-          end = held;
-          break;
-        }
-        if (inError !== undefined && !TYPES_IN.has(s.action.do) && !isEnter(s.action)) {
-          end = { why: "status", text: `${what} did not run: SAP shows "E: ${inError}" and it does more than type into that screen. Read the screen below, then send it again`, error: false, next: n };
-          break;
-        }
-        let j: Awaited<ReturnType<typeof judge>>;
-        try {
-          // The session the first action ran on is the session of all of them. Each action is judged on the screen it
-          // acts on: the first once SAP is done with a step sent before the batch (`settle`), the others on the screen
-          // read after the action before them (`settled` below).
-          j = await judge(id ?? at, s.action, false, undefined, !before);
-        } catch (e) {
-          // No session, or an id that names nothing here: with nothing run yet, the answer is the one of a single action.
-          if (i === 0) return withTurn(await failedOn(at, e), turn);
-          end = { why: "failed", text: `${what} could not run: ${messageOf(e)}`, error: true, next: n + 1 };
-          view = undefined;
-          break;
-        }
-        driver = j.driver;
-        id = j.info.id;
-        if ("unsettled" in j && j.unsettled) {
-          end = { why: j.unsettled.why, text: `${what} did not run: ${unsettledText(j.unsettled.why, "it", "send the actions")}`, error: false, next: n };
-          view = j.unsettled.screen;
-          break;
-        }
-        // The screen the first action is judged on: shown in the answer when it does not run.
-        if (j.screen !== undefined) view = j.screen;
-        if ("refused" in j) {
-          refusedOn(j.driver, s.action, String(j.refused));
-          end = { why: "refused", text: `${what} was refused: ${j.refused}`, error: true, next: n + 1 };
-          break;
-        }
-        if (!j.verdict.run) {
-          tell(j.info, s.action, "refused", undefined, j.assessment.risk);
-          refusedOn(j.driver, s.action, j.verdict.refused, j.assessment.risk);
-          end = { why: "refused", text: `${what} was refused: ${j.verdict.refused}`, error: true, next: n + 1 };
-          break;
-        }
-        // The first action: the screen it was judged on (judge reads it with `settle`) is the one the batch begins on.
-        before ??= parseScreen(j.screen ?? (await settled(driver)));
-        // The screen the agent saw when it sent the batch: the one it was last shown, else the one the batch began on.
-        if (!start) {
-          const seen = views.last(id);
-          start = seen === undefined ? before : parseScreen(seen);
-        }
-        const blind =
-          j.assessment.risk === "commit"
-            ? (unseenWrite(s, start, before) ??
-              (warned.length ? `it may write, and SAP warned in this batch (${warned.map((w) => `"${w}"`).join(", ")}; Enter accepted it). Read the screen below, then send it again` : undefined) ??
-              (erred.length ? `it may write, and SAP showed an error in this batch (${erred.map((w) => `"E: ${w}"`).join(", ")}). Read the screen below, then send it again` : undefined))
-            : undefined;
-        if (blind) {
-          end = { why: "unseen", text: `${what} did not run: ${blind}`, error: false, next: n };
-          break;
-        }
-        let recorded: Awaited<ReturnType<typeof runWithHistory>> | undefined;
-        // An id written nearly right: the act goes to the control the guard judged (asJudged).
-        let acting = asJudged(s.action, j.assessment);
-        const label = labelOn(view ?? views.lastComplete(j.info.id), acting.id);
-        const actOnce = async (d: Driver, a: NormalizedAction, risk: string, judged: string, named?: boolean) => {
-          const asSaid = asWritten(a, s.action.id, named);
-          return runWithHistory(d.info.id, asSaid, () => recorder.act(d, a, risk, () => actAsJudged(d, a, judged), asSaid.id));
-        };
-        try {
-          recorded = await actOnce(driver, acting, j.assessment.risk, before.text, j.assessment.named);
-        } catch (e) {
-          if (!(e instanceof NotRun)) {
-            end = { why: "failed", text: `${what} failed: ${withLogon(messageOf(e))}`, error: true, next: n + 1 };
-            view = undefined;
-            break;
-          }
-          // The page changed between the judgement and the act, on the same screen (Fiori redraws an object page after
-          // a field is typed: 18 batches stopped so in the 0.7.0 release check). An action that types or moves on a
-          // control by its id is judged again on the screen as it is now, and runs when that judgement is the same
-          // and it may not write; anything else stops as before. It still acts only on the view it was judged on.
-          // Same screen means no other popup and no new status bar either (readChanged), on the view the act read and on
-          // the one judged again: an error or warning SAP shows late is read by the agent, not typed past. A look-ahead
-          // judgement: a refusal here is not the agent's, so it does not shorten the next one (writeRefused).
-          let stopped: NotRun = e;
-          if (e.why === "screen" && REJUDGED.has(acting.do) && j.assessment.risk !== "commit" && !readChanged(before, parseScreen(e.view))) {
-            try {
-              const again = await judge(id, s.action, true, undefined, true);
-              if (
-                "verdict" in again &&
-                again.verdict?.run &&
-                again.assessment &&
-                again.assessment.risk === j.assessment.risk &&
-                again.screen !== undefined &&
-                !readChanged(before, parseScreen(again.screen))
-              ) {
-                const a2 = asJudged(s.action, again.assessment);
-                recorded = await actOnce(again.driver, a2, again.assessment.risk, again.screen, again.assessment.named);
-                acting = a2;
-                before = parseScreen(again.screen);
-              }
-            } catch (e2) {
-              if (e2 instanceof NotRun) stopped = e2;
-              else {
-                end = { why: "failed", text: `${what} failed: ${withLogon(messageOf(e2))}`, error: true, next: n + 1 };
-                view = undefined;
-                break;
-              }
-            }
-          }
-          if (!recorded) {
-            end = { why: stopped.why, text: `${what} did not run: ${stopped.message}`, error: false, next: n };
-            view = stopped.view;
-            break;
-          }
-        }
-        ran = n;
-        if (isEnter(acting)) inError = undefined;
-        tell(j.info, acting, "ran", label);
-        if (token !== undefined)
-          await call?.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: i + 1, total: steps.length, message: `${what} done` } }).catch(() => {});
-        lines.push(`${n}. ${youWrote(trimNote(shortNote(recorded.note), s.action.id, j.info.surface === "fiori"), acting.id, s.action.id, j.assessment.named)}${s.note ? ` ${s.note}` : setAsOkcode(s.action)}`);
-        codes.push(codeOf(asWritten(acting, s.action.id, j.assessment.named)));
-        // The action closed the session's own window (the ABAP Debugger's Exit): its answer says what now; nothing to
-        // read, not even the header (a read that still reached the closing window would forget the Exit).
-        const gone = driver.closed?.();
-        if (gone) {
-          end = { why: "closed", text: `after action ${n}, ${gone.replace(/^This/, "this")}`, error: false, next: n + 1 };
-          view = undefined;
-          break;
-        }
-        // A menu entry, a favourite or a tree node can open a transaction no okcode named.
-        const info = await driver.refresh().catch(() => undefined);
-        const landed = info && sessionRefusal(policy, info);
-        if (landed) {
-          recorded.entry.outcome = { error: `${landed}. ${await leave(driver, info.surface)}` };
-          end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in: ${recorded.entry.outcome.error}`, error: true, next: n + 1 };
-          view = undefined;
-          break;
-        }
-        view = await settled(driver);
-        recorded.entry.outcome = screenOf(view);
-        if (j.assessment.risk === "commit") {
-          // A write ran (judged so, as it was acted): its line keeps SAP's message from right after it, and the batch ends
-          // here, before any later step (no warning accepted, no error typed past). Live (FB50, release check 0.7.1): the
-          // posting came back to the same empty screen, the batch's Enter replaced "Document … was posted" with "E: Enter
-          // valid date", and the agent, seeing no posting, posted again.
-          // SAP still working, or its answer lost: whether it saved is not known, and the screen is not its answer.
-          const unsure = stillWorking(view) ? ("busy" as const) : lostAnswer(view) ? ("lost" as const) : undefined;
-          if (unsure) {
-            const how = unsure === "busy" ? "SAP is still working on it" : "SAP's answer to it was lost on the connection";
-            lines[lines.length - 1] += ` (${how})`;
-            if (steps[i + 1]) {
-              end = { why: unsure, text: `after action ${n}: it may write, and ${how}, so whether it saved is not known. Look at the screen again (sap_look) before you send anything`, error: false, next: n + 1 };
-              break;
-            }
-          } else {
-            const after = parseScreen(view);
-            const st = after.status;
-            const opened = after.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id)).length > before.windows.filter((w) => /^wnd\[[1-9]\d*\]$/.test(w.id)).length;
-            const msg = [st?.text && `SAP said "${st.type ? `${st.type}: ` : ""}${st.text}"`, opened && `a popup opened ("${after.title ?? ""}")`].filter(Boolean).join(", and ") || "SAP showed no message";
-            lines[lines.length - 1] += ` (${msg})`;
-            if (steps[i + 1]) {
-              end = { why: "write", text: `after action ${n}: it may write (${msg}), and a batch stops after a write. Read SAP's message and the screen first; send the write again only if SAP says nothing was saved`, error: false, next: n + 1 };
-              break;
-            }
-          }
-        }
-        // After a write, not even a warning is accepted: its Enter could carry that write further.
-        if (isEnter(acting) && !s.expect?.status && j.assessment.risk !== "commit") {
-          const w = await acceptWarnings(driver, id, before, view);
-          if (w.landed) {
-            const warnings = w.accepted.map((x) => `"W: ${x}"`).join(", then ");
-            end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in, after Enter accepted SAP's warning ${warnings}: ${w.landed}`, error: true, next: n + 1 };
-            view = undefined;
-            break;
-          }
-          if (w.accepted.length) {
-            view = w.view;
-            warned.push(...w.accepted);
-            lines[lines.length - 1] += ` (SAP warned ${w.accepted.map((x) => `"W: ${x}"`).join(", then ")}: Enter accepted ${w.accepted.length === 1 ? "it" : "each"})`;
-          }
-        }
-        const after = parseScreen(view);
-        const stop = stopAfter(acting, before, after, s.expect);
-        // The next action, past any read steps: reads do not count as what follows (they act on nothing).
-        const next = steps.slice(i + 1).find((x) => !x.read);
-        const readsNext = !!steps[i + 1]?.read;
-        const seenView = view;
-        if (acting.do === "scroll") extras.push({ line: lines.length - 1, add: (shown) => scrollAddition(shortNote(recorded.note), seenView, shown) });
-        else if (acting.do === "set") extras.push({ line: lines.length - 1, add: (shown) => cellReadBack(acting, seenView, shown) });
-        if (stop && next) {
-          // Another screen the agent expected (Enter on an initial screen, Back, a popup answered): the next action shows where it means to be.
-          if ((stop.why === "screen" || stop.why === "popup") && (await goesOnAfter(driver, id, next, view, stop.why === "popup"))) {
-            lines[lines.length - 1] += ` (${stop.text})`;
-          } else if (stop.why === "status" && after.status?.type === "E" && (isEnter(acting) || TYPES_IN.has(acting.do)) && !s.expect && TYPES_IN.has(next.action.do) && !next.expect && samePlace(before, after)) {
-            // An error after an Enter or a field typed, on the same screen, and the agent's next actions type into it: SAP asks for input ("Enter Purchasing
-            // Org", "Check tax classification; maintenance is incomplete"), and the batch was written to give it. Before,
-            // each such error ended the batch, and the agent sent the rest one step per turn (XD01 tax rows: 8 turns).
-            // Each action is still judged on its own; a field SAP closed fails the set; a write later in the batch waits.
-            erred.push(after.status.text);
-            inError = after.status.text;
-            lines[lines.length - 1] += ` (SAP said "E: ${after.status.text}"; the actions after it type into this screen, so the batch went on)`;
-          } else if (readsNext && stop.why !== "busy" && stop.why !== "lost") {
-            // The reads right after it still run, on the screen as it is now (a read of an id that is not on it fails as sap_look would).
-            held = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: next.n };
-          } else {
-            end = { why: stop.why, text: `after action ${n}, ${stop.text}`, error: false, next: n + 1 };
-            break;
-          }
-        }
-        // Nothing follows the last action: only what it said it expects is worth a line.
-        if (stop?.why === "expect" && !next) note = `Action ${n}: ${stop.text}.`;
-        if (s.show && next) lines.push(`--- the screen after action ${n}\n${views.present(id, view, whole)}\n---`);
-        before = after;
-      }
-      // All ran: the actions run (a look is none), and the Enters left out after an okcode.
-      const skipped = steps.filter((s) => s.note).length;
-      const head = end
-        ? `Ran ${ran} of ${total} actions. Stopped: ${end.text.replace(/[.\s]+$/, "")}.${rest(end.next)}`
-        : `Ran ${steps.length} action${steps.length === 1 ? "" : "s"}${skipped ? `; ${skipped} Enter skipped` : ""}.`;
-      const stopped = end ? { why: end.why, text: end.text } : undefined;
-      let screen = "";
-      let seen: string | undefined;
-      if (driver && id && !driver.closed?.()) {
-        try {
-          const v = view ?? (await settled(driver));
-          seen = v;
-          actShown.set(id, fingerprint(v));
-          const shown = withStatus(views.acted(id, v, whole), v);
-          const top = statusTop(shown, v);
-          screen = `${top ? `\n${top}` : ""}\n\n${shown}`;
-          for (const x of extras) {
-            const add = x.add(shown);
-            if (add && lines[x.line] !== undefined) lines[x.line] += add.includes("\n") ? `\n${add}` : ` (${add})`;
-          }
-        } catch (e) {
-          screen = `\n\n(the screen could not be read: ${messageOf(e).split("\n")[0]})`;
-        }
-      }
-      const body = [head, ...(note ? [note] : []), ...lines, ...(codeLine() && codes.length ? [`code:\n${codes.join("\n")}`] : [])].join("\n");
-      const out = data((): ActOutput => ({ ran, total, ...(stopped ? { stopped } : {}), ...(seen !== undefined ? screenOf(seen) : { screen: {} }) }));
-      const all = driver && id && seen !== undefined ? await said(driver, id, seen, `${body}${screen}`) : `${body}${screen}`;
-      return withTurn(withData(end?.error ? fail(all) : text(all), out), turn);
-    });
-  }
+  /** What the batch runner (batch-runner.ts) reads and calls of this server. */
+  const batch: BatchContext = { policy, views, recorder, queue, attach, part, judge, failedOn, current, laneOf, withTurn, withLogon, tell, runWithHistory, actAsJudged, leave, settled, unsettledText, said, refusedBefore, codeLine, data, asWritten, youWrote, actShown, fingerprint };
+  const batchRefusal = (ref: string | undefined, input: unknown) => batchRefusalIn(batch, ref, input);
+  const runBatch = (ref: string | undefined, input: unknown, whole = false, call?: CallContext) => runBatchIn(batch, ref, input, whole, call);
 
   server.registerTool(
     "sap_act",
@@ -1859,12 +1334,6 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
 }
 
 type ListTools = (request: unknown, extra: unknown) => Promise<{ tools: { inputSchema: Record<string, unknown>; outputSchema?: Record<string, unknown>; execution?: { taskSupport?: string } }[] }>;
-/** What the SDK hands a tool beside its arguments, as far as sap_act uses it: cancellation and progress. */
-interface CallContext {
-  signal: AbortSignal;
-  _meta?: { progressToken?: string | number | undefined } | undefined;
-  sendNotification: (n: { method: "notifications/progress"; params: { progressToken: string | number; progress: number; total: number; message: string } }) => Promise<void>;
-}
 
 type CallTool = (
   request: { params: { name: string; arguments?: Record<string, unknown> } },
