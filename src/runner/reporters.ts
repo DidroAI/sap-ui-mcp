@@ -64,9 +64,10 @@ function where(r: TestResult, rootDir: string): string | undefined {
   if (!at) return undefined;
   const rel = relative(rootDir, at);
   if (!rel.startsWith("..")) return rel;
-  // The stack may name the file by its real path while rootDir goes through a link (macOS: /var -> /private/var).
+  // The stack may name the file by its real path while rootDir goes through a link (macOS: /var -> /private/var)
+  // or a short name (Windows: RUNNER~1); the native realpath resolves both.
   try {
-    const real = relative(realpathSync(rootDir), at);
+    const real = relative(realpathSync.native(rootDir), at);
     return real.startsWith("..") ? rel : real;
   } catch {
     return rel;
