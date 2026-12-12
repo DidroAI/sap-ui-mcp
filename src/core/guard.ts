@@ -358,6 +358,16 @@ export function currentTcode(s: Pick<SessionInfo, "transaction">): string | unde
 }
 
 /**
+ * Whether two transactions name the same screen, as the lists read them: "VA02 (start)" is VA02, and the home
+ * screens (SESSION_MANAGER, SMEN, S000) are one.
+ */
+export function sameTransaction(a: string | undefined, b: string | undefined): boolean {
+  const x = listed(a);
+  const y = listed(b);
+  return x !== undefined && y !== undefined && (x === y || (HOME.has(x) && HOME.has(y)));
+}
+
+/**
  * Why the transaction a session is in is refused, or undefined. Menus, favourites and tree nodes open transactions without an okcode.
  * A launchpad tab is checked twice: its app (`transaction`, "Shell-startGUI") and the transaction its Web GUI app runs (`gui`,
  * "SE38") or its Web Dynpro app (`wda`, "/SCMTMS/FRE_ORDER"), so a list that names either one catches the tab however it
