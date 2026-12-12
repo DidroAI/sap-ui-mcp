@@ -978,7 +978,7 @@ describe("exports", () => {
     } finally {
       await rm(gen, { recursive: true, force: true });
     }
-  });
+  }, 30_000); // compiles the generated files in one go (TypeScript start included)
 });
 
 // ---- files in a shared recordings folder ---------------------------------------
