@@ -8,23 +8,23 @@
  *
  * The page and the trace pages go to the user's state folder
  * (`<state>/library.html`, `<state>/library/`), never into the recordings
- * folder. Files are read as files.ts reads them: no link is followed. The
+ * folder. Files are read as core/files.ts reads them: no link is followed. The
  * page is built like the trace page (trace/html.ts): every text from a file
  * is escaped, CSS and JS are inline, nothing is loaded from the network.
  */
 import { lstat, readdir, rm } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { privateDir } from "../cli/local.js";
+import { privateDir } from "./local.js";
 import { stateHome } from "../ledger.js";
 import { workflowOf } from "../runner/workflow.js";
 import { esc, renderTraceHtml } from "../trace/html.js";
 import { openInBrowser } from "../trace/cli.js";
-import { LIBRARY_HELP } from "./cli.js";
-import { CODE_SUFFIX, commitCalls, workflowResult } from "./code-tools.js";
-import { TARGET_NAMES } from "./export/index.js";
-import { atomicWrite, readRegular } from "./files.js";
-import { FILE_SUFFIX, parseTest, type SapTest } from "./format.js";
-import { fileKey, fullPath, readReceipt } from "./receipts.js";
+import { LIBRARY_HELP } from "../record/cli.js";
+import { CODE_SUFFIX, commitCalls, workflowResult } from "../record/code-tools.js";
+import { TARGET_NAMES } from "../record/export/index.js";
+import { atomicWrite, readRegular } from "../core/files.js";
+import { FILE_SUFFIX, parseTest, type SapTest } from "../record/format.js";
+import { fileKey, fullPath, readReceipt } from "../record/receipts.js";
 
 
 /** What the page says about one file. */

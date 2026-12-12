@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FORMAT, parseTest, type SapTest, serializeTest } from "../src/record/format.js";
-import { commandsOf, libraryCommand, NO_COMMAND, renderLibraryHtml, scanLibrary, shellArg, type LibraryEntry } from "../src/record/library.js";
+import { commandsOf, libraryCommand, NO_COMMAND, renderLibraryHtml, scanLibrary, shellArg, type LibraryEntry } from "../src/cli/library.js";
 import { fullPath, receiptWriter, writeReceipt } from "../src/record/receipts.js";
 import { workflowRevisionPath } from "../src/runner/workflow.js";
 import { esc } from "../src/trace/html.js";

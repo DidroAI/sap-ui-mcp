@@ -11,7 +11,7 @@
 import { realpath } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { diffViews, sameScreen } from "../core/diff.js";
-import { readRegularBytes } from "../record/files.js";
+import { readRegularBytes } from "../core/files.js";
 import type { SapTest, Step } from "../record/format.js";
 import type { ReplayResult, StepResult } from "../record/replay.js";
 import { formatMs, screenLabel, stepCode, traceSummary } from "./summary.js";

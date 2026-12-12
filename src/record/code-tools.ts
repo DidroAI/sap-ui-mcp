@@ -29,7 +29,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -37,6 +37,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { mayDestroy, type Policy } from "../core/guard.js";
 import { updateFileExclusive } from "../core/file-update.js";
+import { atomicWrite } from "../core/files.js";
 import type { Registry } from "../core/registry.js";
 import { ledgerOf } from "../ledger.js";
 import { commitWord } from "../core/words.js";
@@ -211,16 +212,6 @@ async function ensureResultsDirectory(path: string): Promise<void> {
   if (entry?.isSymbolicLink()) throw new Error(`${path} is a link: sap_workflow_run writes traces only into a real folder. Remove the link.`);
   if (entry && !entry.isDirectory()) throw new Error(`${path} is not a folder: sap_workflow_run writes traces there. Move the file away.`);
   if (!entry) throw made instanceof Error ? made : new Error(`Could not create ${path} for the workflow's traces.`);
-}
-
-async function atomicWrite(path: string, value: string): Promise<void> {
-  const temp = join(dirname(path), "." + randomUUID() + ".tmp");
-  try {
-    await writeFile(temp, value, { flag: "wx", mode: 0o600 });
-    await rename(temp, path);
-  } finally {
-    await rm(temp, { force: true });
-  }
 }
 
 /** The runner's entry as this installation has it (src under bun, dist under node). */
@@ -420,9 +411,9 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
           if (selected.digest !== a.source.digest) return fail("Recent actions changed. Review sap_history on the same session and pass its new source reference.");
           const evidence = JSON.stringify(selected, null, 2);
           await ensurePrivateDirectory(stateDir);
-          await atomicWrite(workflowRevisionPath(path, code) + "-" + selected.digest + ".actions.json", evidence);
+          await atomicWrite(workflowRevisionPath(path, code) + "-" + selected.digest + ".actions.json", evidence, 0o600);
         }
-        await atomicWrite(path, code);
+        await atomicWrite(path, code, 0o600);
         const inputs = Object.keys(spec?.inputs ?? {});
         const run = { name: a.name, ...(inputs.length ? { variables: Object.fromEntries(inputs.map(key => [key, `<${key}>`])) } : {}) };
         return text(`Saved ${path}. Checked: ${check.checked.join(", ")}. Type-checked against the SDK. Run it with sap_workflow_run ${JSON.stringify(run)}.`);
