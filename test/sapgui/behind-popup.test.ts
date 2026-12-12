@@ -14,6 +14,7 @@ import { sapguiSurface } from "../../src/sapgui/index.js";
 import { behindPopup } from "../../src/sapgui/popup.js";
 
 const STRIP = "wnd[0]/usr/tabsTABSTRIP_HEAD";
+const TBL = "wnd[0]/usr/tblZITEMS";
 
 function screen(popup: "modal" | "amodal" | "none"): Screen {
   const s: Screen = {
@@ -38,6 +39,8 @@ function screen(popup: "modal" | "amodal" | "none"): Screen {
           { id: "wnd[0]/usr/cntlTREE/shellcont/shell", type: "GuiShell", sub: "Tree", name: "shell" },
           { id: "wnd[0]/usr/cntlGRID/shellcont/shell", type: "GuiShell", sub: "GridView", name: "shell", grid: { cols: ["ZCOL"], rowCount: 3 } } as never,
           { id: "wnd[0]/usr/cmbZKIND", type: "GuiComboBox", name: "ZKIND", key: "A", entries: [["A", "One"], ["B", "Two"]], changeable: true },
+          { id: TBL, type: "GuiTableControl", name: "ZITEMS", rowCount: 40, visibleRowCount: 10, firstRow: 0, columns: ["WRBTR"] },
+          ...Array.from({ length: 10 }, (_, r) => ({ id: `${TBL}/txtWRBTR[0,${r}]`, type: "GuiTextField", name: "WRBTR", text: "", changeable: true })),
         ],
       },
     ],
@@ -109,6 +112,10 @@ describe("SAP GUI: a control behind a modal popup", () => {
     ["a grid cell", { do: "grid", id: "wnd[0]/usr/cntlGRID/shellcont/shell", row: 0, col: "ZCOL" }],
     ["choose a dropdown entry", { do: "combo", id: "wnd[0]/usr/cmbZKIND", key: "B" }],
     ["the main window's toolbar", { do: "press", id: "wnd[0]/tbar[0]/btn[3]" }],
+    ["a grid's toolbar button", { do: "toolbar", id: "wnd[0]/usr/cntlGRID/shellcont/shell", button: "&DETAIL" }],
+    ["a table cell in view", { do: "set", id: TBL, row: 2, col: "WRBTR", value: "1" }],
+    ["a table cell out of view, before it is scrolled to", { do: "set", id: TBL, row: 25, col: "WRBTR", value: "1" }],
+    ["a table row", { do: "select", id: TBL, row: 25 }],
   ];
   for (const [name, a] of behind)
     test(`${name} in wnd[0] is refused and not sent`, async () => {
@@ -118,6 +125,25 @@ describe("SAP GUI: a control behind a modal popup", () => {
       expect(text).toContain('wnd[1] "Currency Key"');
       expect(acts).toEqual([]);
     });
+
+  test("okcode with a popup open is refused: the command field of wnd[0] is behind it, and nothing is sent", async () => {
+    const { d, acts } = await on(screen("modal"));
+    const a = normalizeAction({ do: "okcode", value: "/nVA03" });
+    const assessment = await d.assess(a);
+    expect(decide(OFF, a, assessment, false, false, "window").run).toBe(true);
+    const text = await refusal(d, asJudged(a, assessment));
+    expect(text).toStartWith('The command field is behind a popup, so okcode /nVA03 was not run: wnd[1] "Currency Key" (its buttons:');
+    expect(text).toContain("Answer or close the popup first");
+    expect(acts).toEqual([]);
+  });
+
+  test("okcode with no popup, or an amodal window in front, is sent", async () => {
+    for (const p of ["none", "amodal"] as const) {
+      const { d, acts } = await on(screen(p));
+      await d.act({ do: "okcode", value: "/nVA03" });
+      expect(acts).toEqual([{ do: "okcode", value: "/nVA03" }]);
+    }
+  });
 
   test("the popup's own controls are acted on", async () => {
     const { d, acts } = await on(screen("modal"));

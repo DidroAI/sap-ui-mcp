@@ -35,16 +35,24 @@ export function popupName(screen: Screen, windowId: string): string {
 }
 
 /**
+ * The modal popup in front of the main window ("wnd[1]"), or undefined: wnd[0] is active, or the window in front
+ * is an amodal one (a GuiMainWindow other than wnd[0]), which leaves the windows behind it usable.
+ */
+export function modalFront(screen: Screen): string | undefined {
+  const active = screen.activeWindow ?? "wnd[0]";
+  if (windowNumber(active) <= 0) return undefined;
+  const type = screen.windows.find((w) => w.id === active)?.controls.find((c) => c.id === active)?.type;
+  return type === "GuiMainWindow" ? undefined : active;
+}
+
+/**
  * Why an action on control `id` cannot run while a modal popup is in front of its window, or undefined: the
  * control is in the popup (or one above it), or the window in front is no modal one.
  */
 export function behindPopup(screen: Screen, id: string, doing: string): string | undefined {
-  const active = screen.activeWindow ?? "wnd[0]";
+  const active = modalFront(screen);
+  if (!active) return undefined;
   const front = windowNumber(active);
-  if (front <= 0) return undefined;
-  // An amodal window (a GuiMainWindow other than wnd[0]) leaves the windows behind it usable.
-  const type = screen.windows.find((w) => w.id === active)?.controls.find((c) => c.id === active)?.type;
-  if (type === "GuiMainWindow") return undefined;
   const rel = relativeId(id);
   const w = windowOf(screen, rel);
   if (w < 0 || w >= front) return undefined;
