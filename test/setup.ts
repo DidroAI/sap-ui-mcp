@@ -1,8 +1,9 @@
 // Preloaded by bun test (bunfig.toml [test] preload) in every worker, before any test file.
-// The product reads SAP_* settings from the environment, and a developer or an agent shell often
-// has them set (SAP_WRITE, SAP_CODE_TOOLS, SAP_URL...). Tests must give the same verdict there
-// as on CI, so they start without any of them; a test that needs one sets it and restores it.
-// SAP_TEST_* (SAP_TEST_CHROME) configure the test run itself and stay.
-for (const key of Object.keys(process.env)) {
-  if (key.startsWith("SAP_") && !key.startsWith("SAP_TEST_")) delete process.env[key];
+// Removes the shell's SAP_* settings, except those that configure the test run (test/env-scrub.ts);
+// a test that needs one sets it and restores it.
+import { keepsSapVar } from "./env-scrub.js";
+
+const env = { ...process.env };
+for (const key of Object.keys(env)) {
+  if (!keepsSapVar(key, env)) delete process.env[key];
 }

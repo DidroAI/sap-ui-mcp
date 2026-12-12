@@ -10,8 +10,9 @@ on:
 permissions:
   contents: read
 
+# As in ci.yml: a PR's new push cancels its older run; each push to main has its own group.
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
