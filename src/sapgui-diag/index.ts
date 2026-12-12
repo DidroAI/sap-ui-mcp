@@ -31,7 +31,7 @@ import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance, writtenLast } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
-import { closes, commit, ending } from "../core/assess-helpers.js";
+import { commit, ending } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";

@@ -18,7 +18,6 @@ import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
 const cell = (c: number, r: number, text: string) => `<div ct="ALT" lsdata="{2:${sid(`wnd[0]/usr/lbl[${c},${r}]`, "ABAPLISTTEXT")}}">${text}</div>`;
-const box = (c: number, r: number, on: boolean) => `<span ct="ALC" class="lsCheckBox ${on ? "lsCheckBox--checked" : ""}" lsdata="{2:${sid(`wnd[0]/usr/chk[${c},${r}]`, "ABAPLISTCHECKBOX")}}">&nbsp;</span>`;
 
 /**
  * A list of 201 lines that shows three at a time below one title line. The

@@ -94,7 +94,7 @@ async function main() {
 
   // Answers. Each session's view is the compact view of a fixture, as a driver gives it.
   const screens: [string, string][] = [...SAPGUI.map((n): [string, string] => [`sapgui ${n}`, fixture(n)]), ...Object.entries(WEBGUI)];
-  for (const [i, [name, full]] of screens.entries()) surface.add({ id: `s${i}`, system: "ABA", client: "800", user: "DEMO", transaction: /^TRANSACTION (\S+)/.exec(full)?.[1] ?? "", title: /^WINDOW wnd\[0\]\s+"(.*)"$/m.exec(full)?.[1] ?? "" }, { view: compact(full) });
+  for (const [i, [, full]] of screens.entries()) surface.add({ id: `s${i}`, system: "ABA", client: "800", user: "DEMO", transaction: /^TRANSACTION (\S+)/.exec(full)?.[1] ?? "", title: /^WINDOW wnd\[0\]\s+"(.*)"$/m.exec(full)?.[1] ?? "" }, { view: compact(full) });
   for (const [i, [name]] of screens.entries()) rows.push({ group: "sap_look (compact)", name, text: await call("sap_look", { session: `s${i}` }) });
 
   // sap_act on the same screen: one field typed, the answer is the diff.

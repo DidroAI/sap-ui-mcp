@@ -8,7 +8,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CONFIRM_REMOVED, policyFromEnv } from "../src/core/guard.js";
 import { type Action, ActionError, type Assessment } from "../src/core/types.js";
 import { goOnText } from "../src/record/tools.js";
-import { join } from "node:path";
 import { recorderOptionsFromEnv } from "../src/record/recorder.js";
 import { codeFromEnv, createServer, type ServerOptions, withNextStep } from "../src/server.js";
 import { greyedOut } from "../src/sapgui-diag/index.js";

@@ -9,7 +9,7 @@
  * field takes the last label before it on its row, which is how SAP draws
  * a label and is also what the other readers do.
  */
-import { type Block, type BlockKind, type Button, canonKey, emptyModel, type Field, type FieldKind, type Method, norm, type States, type ViewModel } from "./model.js";
+import { type Block, type BlockKind, canonKey, emptyModel, type Field, type FieldKind, type Method, norm, type States, type ViewModel } from "./model.js";
 
 /** A function key in parentheses, as the views write it. */
 const KEY = String.raw`(?:(?:Ctrl|Shift|Alt)\+)*(?:F\d{1,2}|Enter|Escape|Esc|Page ?up|Page ?down|Del(?:ete)?|Insert|Home|End|[A-Z0-9])|VKey \d+`;
