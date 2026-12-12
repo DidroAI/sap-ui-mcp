@@ -32,6 +32,15 @@ describe("PowerShell scripts parse", () => {
     }
   }, 60_000);
 
+  // The dialog boxes are read through C# compiled at run time (host-lib.ps1 Box-Api): a compile error would only
+  // switch the reading off, with no word. No window of the test's process is a session's, so nothing is found.
+  test.skipIf(!onWindows)("host-lib.ps1 compiles its reader of dialog boxes", () => {
+    const ps = `. (Resolve-Path 'src/sapgui/ps/host-lib.ps1'); if (-not (Box-Api)) { "no Box-Api: $script:boxError"; exit 1 }; $n = @([SapUiBoxes]::List([long[]]@(0))).Count; "boxes=$n"`;
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", input: "" });
+    expect(r.stdout.trim()).toBe("boxes=0");
+    expect(r.status).toBe(0);
+  }, 60_000);
+
   test("the list of scripts is not empty", () => {
     expect(scripts.length).toBeGreaterThan(0);
   });

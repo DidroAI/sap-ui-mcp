@@ -60,6 +60,9 @@ and the SDK for repeatable tests. [Benchmark and limitations](docs/benchmarks.md
    npx -y sap-ui-automation setup --extension
    ```
 
+   In Windows PowerShell, type `npx.cmd -y sap-ui-automation setup --extension`:
+   PowerShell blocks `npx` when scripts are disabled ([FAQ](docs/faq.md#npx-cannot-be-loaded-because-running-scripts-is-disabled)).
+
    It finds the coding agents on your machine (Claude Code, Codex, Cursor,
    VS Code and Copilot, Gemini CLI and [more](docs/reference/cli.md#the-agents)),
    adds the MCP server and the skills to each, and installs the

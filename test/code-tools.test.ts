@@ -391,6 +391,8 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     expect(saved.error).toBe(false);
     expect(saved.text).toContain(`Saved ${join(dir, "messy-create.sap.ts")}`);
     expect(await readFile(join(dir, "messy-create.sap.ts"), "utf8")).toBe(code);
+    // Saved code is the user's own: readable by them only, whatever the umask.
+    if (process.platform !== "win32") expect((await stat(join(dir, "messy-create.sap.ts"))).mode & 0o777).toBe(0o600);
     const run = await call("sap_workflow_run", { name: "messy create" });
     expect(run.error).toBe(false);
     expect(run.text).toMatch(/^PASS {2}messy create/);

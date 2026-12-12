@@ -12,7 +12,7 @@
  * need nothing more.
  */
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export type Env = Record<string, string | undefined>;
 
@@ -96,6 +96,17 @@ export function windsurfConfig(c: Ctx): string {
   return join(c.platform === "win32" ? appData(c) : xdg(c), "devin", "mcp_config.json");
 }
 
+/** VS Code's user folder (settings, storage). */
+function vscodeUserDir(c: Ctx): string {
+  if (c.platform === "darwin") return join(c.home, "Library", "Application Support", "Code");
+  return join(c.platform === "win32" ? appData(c) : xdg(c), "Code");
+}
+/** The project's own .vscode/mcp.json, when it has one. The home folder is no project: only a workspace opened on it reads ~/.vscode/mcp.json (where 0.7.1 wrote the entry). */
+const projectMcp = (c: Ctx) => {
+  const f = join(c.cwd, ".vscode", "mcp.json");
+  return resolve(c.cwd) !== resolve(c.home) && existsSync(f) ? f : undefined;
+};
+
 const zedDir = (c: Ctx) => (c.platform === "win32" ? join(appData(c), "Zed") : join(xdg(c), "zed"));
 const gooseDir = (c: Ctx) => (c.platform === "win32" ? join(appData(c), "Block", "goose", "config") : join(xdg(c), "goose"));
 /** The .jsonc file when the user has one, else the .json. */
@@ -159,9 +170,13 @@ export const AGENTS: Agent[] = [
     id: "vscode",
     name: "VS Code (GitHub Copilot)",
     short: "VS Code",
-    // MCP servers are per workspace: only a project that already has the file, or when named.
-    detect: (c) => existsSync(join(c.cwd, ".vscode", "mcp.json")),
-    mcp: (c) => json(join(c.cwd, ".vscode", "mcp.json"), ["servers"], "stdio", true),
+    detect: (c) => c.has("code") || c.has("code-insiders") || existsSync(vscodeUserDir(c)) || at(c, ".vscode") || !!projectMcp(c),
+    // The Copilot user file, read in every workspace (and by the Copilot CLI); a project that has its
+    // own .vscode/mcp.json keeps getting that one.
+    mcp: (c) => {
+      const f = projectMcp(c);
+      return f ? json(f, ["servers"], "stdio", true) : json(join(copilotHome(c), "mcp-config.json"), ["mcpServers"], "copilot");
+    },
     mcpDoc: "https://code.visualstudio.com/docs/copilot/customization/mcp-servers",
     // https://code.visualstudio.com/docs/copilot/customization/agent-skills: personal skills in ~/.copilot/skills
     skills: (c) => join(c.home, ".copilot", "skills"),
