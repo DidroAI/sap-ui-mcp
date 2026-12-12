@@ -210,7 +210,7 @@ describe("the relay's wiring (index.ts)", () => {
     } finally {
       await stopExtensionRelay();
     }
-  }, 30_000); // the doctor starts the installed helper process: seconds to start when every core is busy
+  });
 });
 
 describe("encrypted channel", () => {

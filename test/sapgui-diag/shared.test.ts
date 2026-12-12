@@ -22,8 +22,7 @@ afterEach(async () => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// A router host or reader coming up can take seconds when every core is busy; below bun's 5 s, so this error is the one reported.
-const until = async (ok: () => boolean | Promise<boolean>, ms = 4500) => {
+const until = async (ok: () => boolean | Promise<boolean>, ms = 3000) => {
   for (const end = Date.now() + ms; !(await ok()); ) {
     if (Date.now() > end) throw new Error("timed out");
     await sleep(10);
