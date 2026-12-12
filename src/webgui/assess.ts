@@ -194,9 +194,68 @@ function shortcutOf(text: string): string | undefined {
   return k ? keyName(k) : undefined;
 }
 
-/** The function code of a button that sits in a grid's or a tree's toolbar: `.../shell/&MB_FILTER` -> "&MB_FILTER". */
+/**
+ * The function code of a button that sits in a grid's or a tree's toolbar: `.../shell/&MB_FILTER` -> "&MB_FILTER";
+ * Web GUI names a standard one `btn` (a menu button `dbtn`) and the code, also under the toolbar's `tbar`:
+ * `.../shell/btn&DETAIL`, `.../shell/tbar/dbtn&MB_FILTER` -> "&DETAIL", "&MB_FILTER". An application's own button
+ * keeps its whole name (`btnUPDATE`): its text is judged, as before.
+ */
 function toolbarCode(id: string): string | undefined {
-  return /\/shell\/([^/[\]]+)$/.exec(id)?.[1];
+  return /\/shell\/(?:tbar\/)?(?:d?btn(?=[&%]))?([^/[\]]+)$/.exec(id)?.[1];
+}
+
+/** A toolbar button's name as the agent may write it: no "btn", no "&", no shortcut, no "...", in capitals. */
+const buttonWords = (s: string) =>
+  withoutShortcuts(s)
+    .replace(/\.{3}|…/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+const bareCode = (s: string) => s.trim().toUpperCase().replace(/^D?BTN(?=[&%])/, "").replace(/^[&%]+/, "");
+
+/**
+ * The button of a toolbar that a "toolbar" action names, as the reader presses it (reader.ts): `button` as an id under
+ * the toolbar `id`; else, of that toolbar's own buttons, the one whose function code it is, with or without "btn" and
+ * "&" (DETAIL, &DETAIL, btn&DETAIL), or the one whose text it is (Find); else `button` as an id anywhere. The guard
+ * judges this control and the reader presses this one (acted = judged). Undefined when none, or several, fit.
+ */
+export function toolbarButton(windows: ViewWindow[], id: string, button: string): ViewControl | undefined {
+  const direct = findControl(windows, `${id}/${button}`);
+  if (direct) return direct;
+  const want = button.trim();
+  const owner = id.trim();
+  if (want && owner) {
+    const full = findControl(windows, owner)?.id;
+    // The toolbar's own buttons: under the control the id names (a grid's shell, its tbar), or under the container
+    // (tbar[0]) the id ends with.
+    const under = (c: ViewControl) => {
+      if (c.kind !== "button") return false;
+      for (let p = c.id; p.includes("/"); ) {
+        p = p.slice(0, p.lastIndexOf("/"));
+        if (p === full || p === owner || endsWithId(p, owner)) return true;
+      }
+      return false;
+    };
+    const own = windows.flatMap((w) => w.controls).filter(under);
+    const top = Math.max(...own.map((c) => c.window));
+    const pool = [...new Map(own.filter((c) => c.window === top).map((c) => [c.id, c])).values()];
+    const one = (hits: ViewControl[]) => (hits.length === 1 ? hits[0] : undefined);
+    const code = bareCode(want);
+    const byCode = code ? pool.filter((c) => {
+      const own = lastSegment(c.id).replace(/^d?btn/, "");
+      return !/^\[/.test(own) && bareCode(own) === code;
+    }) : [];
+    if (byCode.length) return one(byCode);
+    const words = buttonWords(want);
+    const byText = words ? pool.filter((c) => buttonWords(c.text.split("  ")[0] ?? "") === words) : [];
+    if (byText.length) return one(byText);
+  }
+  return findControl(windows, button);
+}
+
+/** The full id of the button `toolbarButton` finds on the screen `view` shows; undefined when it finds none. */
+export function toolbarButtonIn(view: string, id: string, button: string): string | undefined {
+  return toolbarButton(parseView(visible(view)), id, button)?.id;
 }
 
 const quote = (s: string) => `"${s.replace(/\s+/g, " ").slice(0, 80)}"`;
@@ -1115,9 +1174,12 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
     }
     case "toolbar": {
       const button = String(action.button ?? "");
-      if (safeCode(button)) return NAVIGATE;
-      if (commitCode(button)) return commit(`toolbar button ${button}`);
-      const control = findControl(windows, `${id}/${button}`) ?? findControl(windows, button);
+      // A button named by its full id (the reader's, asToolbarButton) is judged by its control, its id is no function code.
+      const code = !button.includes("/");
+      if (code && safeCode(button)) return NAVIGATE;
+      const control = toolbarButton(windows, id, button);
+      // DELETE_FILTER names btn&DELETE_FILTER, whose code is a safe one: that button's code decides, not the words of the name.
+      if (code && commitCode(button) && !safeCode(control ? toolbarCode(control.id) : undefined)) return commit(`toolbar button ${button}`);
       return control ? assessFunction("toolbar button", control.text, control, scene, ctx) : notSafe(`toolbar button ${button}, which the view does not show,`);
     }
     case "press":

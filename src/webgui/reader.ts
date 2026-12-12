@@ -29,7 +29,7 @@ import { readRows } from "../core/rows.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind } from "../core/words.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
-import { assessAction, popupButton, questionRefusal } from "./assess.js";
+import { assessAction, popupButton, questionRefusal, toolbarButtonIn } from "./assess.js";
 import { cssId, checkedNow, clean, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, stillRunning } from "./running.js";
@@ -78,6 +78,8 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     const box = tab ? undefined : containerRefusal(view, action);
     if (box) throw new ActionError(box);
     let resolved = tab ? { ...action, id: tab } : action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
+    // A toolbar's button by its function code without "btn&" (DETAIL) or by its text: the button act presses (toolbarButton).
+    resolved = asToolbarButton(view, resolved);
     let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
     // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved):
     // judged on the view with those rows read too, as the look read them.
@@ -88,7 +90,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
       const wider = (await tableIntoView(session, table, Number(cell?.[2]))) ? mergeTable(view, await look(session), table) : view;
       if (wider !== view) {
         view = wider;
-        resolved = { ...action, id: resolveIn(view, String(action.id)) };
+        resolved = asToolbarButton(view, { ...action, id: resolveIn(view, String(action.id)) });
         verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
       }
     }
@@ -105,6 +107,16 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     if (e instanceof ActionError) throw e;
     return unreadable(e);
   }
+}
+
+/**
+ * A "toolbar" action with its button as its full id, when the view shows the button it names (assess.ts toolbarButton:
+ * its id, its function code with or without "btn" and "&", its text): the guard judges that button and act presses it.
+ */
+function asToolbarButton<A extends Action>(view: string, a: A): A {
+  if (a.do !== "toolbar" || a.button === undefined) return a;
+  const sid = toolbarButtonIn(view, String(a.id ?? ""), String(a.button));
+  return sid ? { ...a, button: sid } : a;
 }
 
 /** A screen that cannot be read cannot be ruled safe. */
@@ -394,7 +406,7 @@ async function actTimed(session: WebGuiSession, a: Action): Promise<string> {
     const tab = named ? tabOfStrip(before, a) : undefined;
     const box = named && !tab ? containerRefusal(before, a) : undefined;
     if (box) throw new ActionError(box);
-    const resolved = tab ? { ...a, id: tab } : named ? { ...a, id: resolveIn(before, String(a.id)) } : a;
+    const resolved = tab ? { ...a, id: tab } : named ? asToolbarButton(before, { ...a, id: resolveIn(before, String(a.id)) }) : a;
     // A control of a window behind a popup takes nothing: said at once, with the popup, not after a click has timed out.
     const covered = a.id === undefined ? undefined : behindPopup(before, (menuSid(String(a.id)) ?? String(resolved.id)), a.do);
     if (covered && a.do !== "scroll" && (await session.blocked())) throw new ActionError(covered);
@@ -784,9 +796,8 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       return `selected ${c.sid}`;
     }
     case "toolbar": {
-      const { loc, c } = await locate(session, `${id}/${a.button}`).catch(() =>
-        locate(session, String(a.button)),
-      );
+      // The button's full id, as assess and act found it (asToolbarButton), is pressed as it is.
+      const { loc, c } = /^wnd\[\d+\]\//.test(String(a.button)) ? await locate(session, String(a.button)) : await locate(session, `${id}/${a.button}`).catch(() => locate(session, String(a.button)));
       if (c.type === "GuiHtmlViewer") throw new ActionError(viewerClick(c.sid, a.do));
       // A greyed-out button takes no click: Playwright would wait for it for its whole timeout.
       if (c.disabled) throw new ActionError(greyedOut(c.sid));
