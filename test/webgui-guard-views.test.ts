@@ -332,21 +332,47 @@ describe("a key on a popup is the button it presses (KEY-03)", () => {
     // The reader then refuses and lists the answers; a popup that asks nothing that writes is no commit.
     expect(risk({ do: "key", key: 0 }, LOSS_POPUP)).toBe("navigate");
   });
-  test("Enter on a value help's hit list is its Copy button, judged as pressing it (field test 2026-12-12)", () => {
+  test("Enter on a value help with a row selected is its Copy button, judged as pressing it (field test 2026-12-12)", () => {
     // Web GUI binds no key to Copy: Enter after a row was chosen did nothing, and the agent had to try again.
-    expect(popupButton(F4_SEARCH_HELP, 0)?.control?.id).toBe("wnd[1]/shell/gridRESULT/tbar/btnCOPY");
-    expect(popupButton(F4_SEARCH_HELP, "Enter")?.control?.id).toBe("wnd[1]/shell/gridRESULT/tbar/btnCOPY");
+    const PICKED = F4_SEARCH_HELP.replace("  row 0: 001", "  row 0 (selected): 001");
+    expect(popupButton(PICKED, 0)?.control?.id).toBe("wnd[1]/shell/gridRESULT/tbar/btnCOPY");
+    expect(popupButton(PICKED, "Enter", "wnd[1]/shell/gridRESULT")?.control?.id).toBe("wnd[1]/shell/gridRESULT/tbar/btnCOPY");
     // Only Enter: another key has its own button or none.
-    expect(popupButton(F4_SEARCH_HELP, 2)).toBeUndefined();
-    const enter = judge({ do: "key", key: "Enter" }, F4_SEARCH_HELP);
+    expect(popupButton(PICKED, 2)).toBeUndefined();
+    const enter = judge({ do: "key", key: "Enter" }, PICKED);
     expect(enter.risk).toBe("navigate");
     expect(enter.reason).toContain('"Copy"');
     // Acted = judged: in a logon language the words are not read for, Enter is rated as the press of Copy is.
     const JA: AssessContext = { language: "JA" };
-    expect(risk({ do: "key", key: 0 }, F4_SEARCH_HELP, [], JA)).toBe(risk({ do: "press", id: "btnCOPY" }, F4_SEARCH_HELP, [], JA));
+    expect(risk({ do: "key", key: 0 }, PICKED, [], JA)).toBe(risk({ do: "press", id: "btnCOPY" }, PICKED, [], JA));
+    // No row selected: Copy would take none, or a stale one; Enter presses nothing.
+    expect(popupButton(F4_SEARCH_HELP, 0)).toBeUndefined();
     // A grid that is no hit list (no gridRESULT) or a hit list without Copy: Enter presses nothing.
-    expect(popupButton(F4_SEARCH_HELP.replace(/^.*btnCOPY.*\n/m, ""), 0)).toBeUndefined();
-    expect(popupButton(F4_SEARCH_HELP.replace(/gridRESULT/g, "gridOTHER"), 0)).toBeUndefined();
+    expect(popupButton(PICKED.replace(/^.*btnCOPY.*\n/m, ""), 0)).toBeUndefined();
+    expect(popupButton(PICKED.replace(/gridRESULT/g, "gridOTHER"), 0)).toBeUndefined();
+  });
+  test("Enter in a value help's restriction field is its search button, never Copy", () => {
+    // In SAP GUI Enter in a restriction starts the search; Copy would close the popup with a row of the old list.
+    const PICKED = F4_SEARCH_HELP.replace("  row 0: 001", "  row 0 (selected): 001");
+    const S4 = lines(
+      ...MMH1_BASIC.split("\n"),
+      'WINDOW wnd[1]  "Restrict Value Range (1)"',
+      'wnd[1]/shell/critcol/crit1806  field  Customer = "1000002"  (edit)',
+      "wnd[1]/shell/btnSEARCH  button  Go",
+      "wnd[1]/shell/gridRESULT  grid  2 rows; rows can be selected; columns: MCOD1=Name 1 | KUNNR=Customer",
+      "  row 0 (selected): ALPHA INC | 1000001",
+      "wnd[1]/shell/gridRESULT/tbar/btnCOPY  button  OK",
+      "wnd[1]/shell/tbar/btnCLOSE  button  Cancel",
+    );
+    for (const [view, go] of [[PICKED, "Find"], [S4, "Go"]] as const) {
+      const hit = popupButton(view, 0, "wnd[1]/shell/critcol/crit1806");
+      expect(hit?.control?.id).toBe("wnd[1]/shell/btnSEARCH");
+      const enter = judge({ do: "key", key: "Enter" }, view, [], { ...EN, focus: { sid: "wnd[1]/shell/critcol/crit1806", type: "GuiCTextField" } });
+      expect(enter.risk).toBe("navigate");
+      expect(enter.reason).toContain(`"${go}"`);
+    }
+    // A restriction without a search button: Enter presses nothing.
+    expect(popupButton(S4.replace(/^.*btnSEARCH.*\n/m, ""), 0, "wnd[1]/shell/critcol/crit1806")).toBeUndefined();
   });
   test("a key with no button on the main window goes to the screen, not to a popup button", () => {
     expect(popupButton(MM03_INIT, 0)).toBeUndefined();

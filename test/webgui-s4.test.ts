@@ -325,6 +325,16 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     expect(await pressed()).toEqual(["OK"]);
   });
 
+  test("Enter in a filter of the value help presses Go, never OK; with no row selected, Enter presses nothing", async () => {
+    await load(VALUE_HELP);
+    expect(await act({ do: "set", id: "crit1806", value: "1000002" })).toBe("set wnd[2]/shell/critcol/crit1806");
+    expect(await act({ do: "key", key: "Enter" })).toStartWith('key Enter (pressed wnd[2]/shell/btnSEARCH "Go")');
+    expect(await pressed()).toEqual(["Go"]);
+    await load(VALUE_HELP);
+    expect(await act({ do: "key", key: "Enter" })).not.toContain("btnCOPY \"OK\")");
+    expect(await pressed()).toEqual([]);
+  });
+
   test("a filter that holds a token: set removes the token and types the new value", async () => {
     await load(VALUE_HELP);
     expect(await act({ do: "set", id: "crit1805", value: "*ALPHA*" })).toBe("set wnd[2]/shell/critcol/crit1805");
