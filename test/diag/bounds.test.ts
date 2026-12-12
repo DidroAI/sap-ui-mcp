@@ -11,6 +11,7 @@ import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
 import type { DiagScreen, DiagTreeNode } from "../../src/diag/screen.js";
 import { MAX_TEXT } from "../../src/diag/text.js";
 import { diagView } from "../../src/diag/view.js";
+import { cpuMs } from "../cpu.js";
 import { END, elem, elementList, idItem, message, Queue, queueAnswer, RESET, rfcCall, rfcItem, screenHead, sizedItem, title, u32 } from "./build.js";
 
 type Rec = [0 | 1, Buffer];
@@ -204,13 +205,15 @@ describe("bounded work: what one message makes the decoder do", () => {
 
   test("the same packet of 100 rows inserted and given to a grid 2,000 times in one call: written once, at once", () => {
     const call = assigning({ times: 2000, rows: 100 });
-    const t0 = performance.now();
-    const { decoder } = feed([[1, message([...screenHead({ title: "Again" }), rfcItem(6, call), END], { compress: true })]]);
+    let decoder!: DiagDecoder;
+    const ms = cpuMs(() => {
+      decoder = feed([[1, message([...screenHead({ title: "Again" }), rfcItem(6, call), END], { compress: true })]]).decoder;
+    });
     // Before, every assignment wrote every packet inserted: 4 million times 100 rows.
-    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(ms).toBeLessThan(1000);
     const cells = inside(decoder).modes.get(0)?.controls.controls.get(116)?.grid?.cells;
     expect([...(cells?.entries() ?? [])].map(([row, c]) => [row, c.get(1)])).toEqual(Array.from({ length: 100 }, (_, i) => [i + 1, "x"]));
-  });
+  }, HEAVY);
 
   test("one table given to 1,000 grids in one call: the rows written stay within what one message may make", () => {
     const t0 = performance.now();
@@ -238,18 +241,20 @@ describe("bounded work: what one message makes the decoder do", () => {
   test("a tree of 80,000 nodes, each put after the one before: laid out in order, at once", () => {
     const key = (i: number) => `K${i}`;
     const chain = (from: number, to: number): [string, string, number][] => Array.from({ length: to - from }, (_, j) => [key(from + j), from + j ? key(from + j - 1) : "", from + j ? 5 : 0]);
-    const t0 = performance.now();
-    const { screens } = feed([
-      [1, message([...screenHead({ title: "Tree" }), rfcItem(0, treeCall(chain(0, 40_000))), END], { compress: true })],
-      [0, message([rfcItem(1, queueAnswer({ 1: "15" })), END], { info: 0 })],
-      [1, message([...screenHead({ title: "Tree" }), rfcItem(6, treeCall(chain(40_000, 80_000), "15")), END], { compress: true })],
-    ]);
+    let screens: DiagScreen[] = [];
+    const ms = cpuMs(() => {
+      screens = feed([
+        [1, message([...screenHead({ title: "Tree" }), rfcItem(0, treeCall(chain(0, 40_000))), END], { compress: true })],
+        [0, message([rfcItem(1, queueAnswer({ 1: "15" })), END], { info: 0 })],
+        [1, message([...screenHead({ title: "Tree" }), rfcItem(6, treeCall(chain(40_000, 80_000), "15")), END], { compress: true })],
+      ]).screens;
+    });
     // Before, each node looked for its relative among all its siblings and moved the rest: 80,000 squared.
-    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(ms).toBeLessThan(1500);
     const nodes = treeOf(screens[0]);
     expect(nodes.length).toBe(80_000);
     expect(nodes.every((n, i) => n.key === key(i) && n.depth === 0)).toBe(true);
-  });
+  }, HEAVY);
 
   test("trees of every relation: laid out as before the nodes were linked", () => {
     // The layout as it was, a list of children per node.

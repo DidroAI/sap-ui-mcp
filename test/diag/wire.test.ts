@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { MAX_OBJECTS } from "../../src/diag/budget.js";
 import { parseRfc } from "../../src/diag/rfc.js";
 import { NiFramer, parseItems, parseMessage } from "../../src/diag/wire.js";
+import { cpuMs } from "../cpu.js";
 import { idItem, END, message, rfcCall, windowStart, title, u32 } from "./build.js";
 
 describe("NI frames", () => {
@@ -148,9 +149,9 @@ describe("NI frames after a loss: time stays linear", () => {
     const start = Buffer.concat([Buffer.from([0xff, 0xff, 0xff, 0x7f]), u32(900_000), Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0x10])]);
     framer.read(start);
     const chunk = Buffer.alloc(128);
-    const t0 = performance.now();
-    for (let i = 0; i < 7000; i++) framer.read(chunk);
-    const ms = performance.now() - t0;
+    const ms = cpuMs(() => {
+      for (let i = 0; i < 7000; i++) framer.read(chunk);
+    });
     expect(framer.buffered).toBeGreaterThan(800_000);
     // Copying the held bytes with every chunk is about 3 GB here: about a second. Linear is a few milliseconds.
     expect(ms).toBeLessThan(250);

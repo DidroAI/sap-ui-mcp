@@ -1,5 +1,5 @@
 /** record/code-tools.ts: the checks on code an agent saves, the gate, and running it through the runner. */
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -374,6 +374,13 @@ describe("commit parity", () => {
 });
 
 describe("sap_workflow_save and sap_workflow_run", () => {
+  // The first check in a process starts the checker worker cold (TypeScript and @types/node, 3-5 s on CI):
+  // pay it here, through the same warm worker the tools use, so each test pays only a warm check.
+  beforeAll(async () => {
+    await check({ task: "static", code: wrap("") });
+    await check({ task: "types", code: wrap("") });
+  }, 60_000);
+
   test("save, then run on the active session: pass, with the trace; variables override", async () => {
     const fake = quirkyFake();
     const { dir, call } = await tools(fake);
@@ -392,7 +399,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     const five = await call("sap_workflow_run", { name: "messy create", variables: { quantity: "5" } });
     expect(five.error).toBe(false);
     expect(fake.orders.get("5002")?.quantity).toBe("5");
-  });
+  }, 30_000); // each sap_workflow_run starts a workflow worker: two here
 
   test("run: a secret-named input is *** in the ledger of the session it acts on", async () => {
     const fake = quirkyFake();
@@ -409,7 +416,7 @@ describe("sap_workflow_save and sap_workflow_run", () => {
     const text = await readFile(join(ledgerDir, "2026-12-05.jsonl"), "utf8");
     expect(text).toContain('"id":"txtZORD-MENGE","value":"***"');
     expect(text).not.toContain("777");
-  });
+  }, 30_000); // sap_workflow_run starts a workflow worker
 
   test("save catches discarded action and assertion promises before they can outlive the test", async () => {
     const { call } = await tools(new FakeSap());

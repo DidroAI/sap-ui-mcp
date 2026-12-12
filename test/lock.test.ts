@@ -489,7 +489,7 @@ test("independent processes writing different test entries preserve every entry"
     bunExpect(await child.exited, error).toBe(0);
   }));
   bunExpect(Object.keys((await lockOf(file)).tests).sort()).toEqual(["test0", "test1", "test2", "test3"]);
-});
+}, 30_000); // four bun processes, each up to 3 s to start when every core is busy
 
 test("overlapping runs cannot install conflicting initial baselines for the same test", async () => {
   const lock = join(await tmp(), "race.sap.lock.json");
