@@ -107,6 +107,10 @@ the next one when:
 - an action that may write ran (Save, Post): its line keeps SAP's message
   from right after it (`(SAP said "S: Document 100000010 was posted")`),
   and no later step runs, so nothing in the batch can hide that message.
+  A button that is a write only because nothing says it is safe (a
+  dialog's OK, "Add Row") ends it only when SAP showed a message or a new
+  popup after it, or moved to another screen; Save, Post and Ctrl+S always
+  end it.
 
 The first action waits until SAP is done with a step sent before the call
 (at most 15 s) and is judged on that screen; if SAP is still working then,

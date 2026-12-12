@@ -314,7 +314,12 @@ other call runs in between. It ends before the next action when:
 - an action that may write ran: its line keeps SAP's message from right
   after it (`3. key Control+s (SAP said "S: Document 100000010 was
   posted")`), and no later step runs, even when SAP stays on the same
-  screen. Read the message before going on.
+  screen. Read the message before going on. A button that is a write only
+  because nothing says it is safe (a dialog's OK, "Add Row", a toggle)
+  does not end the batch when SAP shows no message and no new popup after
+  it and stays on the same screen: its line says `(SAP showed no message, so the batch went on)`. Save,
+  Post, Ctrl+S and other writes named by their words, id or handler always
+  end it.
 
 `expect` lets the batch go on through what it names: `{"screen":"4001"}`,
 `{"popup":true}`, `{"status":"W"}`. None of these end the batch after its
