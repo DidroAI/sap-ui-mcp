@@ -515,7 +515,7 @@ describe("the side panel", () => {
     expect(record.recordView({ ...base, currentTab: null }, "Saved 3 steps.")).toMatchObject({ hidden: false, title: "Recording saved" });
   });
 
-  test("the panel draws the view, the badge follows the note, and the version is 0.5.0", () => {
+  test("the panel draws the view, the badge follows the note, and the version is 0.5.1", () => {
     const panel = readFileSync(resolve(ext, "panel.js"), "utf8");
     expect(panel).toContain("recordView(s, recordSaid)");
     expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId })');
@@ -525,6 +525,6 @@ describe("the side panel", () => {
     // The server gone, its recording is gone: no badge left behind.
     const drop = bg.slice(bg.indexOf("async function dropConnection("), bg.indexOf("\n}\n", bg.indexOf("async function dropConnection(")));
     expect(drop).toContain("setRecording(null);");
-    expect(JSON.parse(readFileSync(resolve(ext, "manifest.json"), "utf8")).version).toBe("0.5.0");
+    expect(JSON.parse(readFileSync(resolve(ext, "manifest.json"), "utf8")).version).toBe("0.5.1");
   });
 });
