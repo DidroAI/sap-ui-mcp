@@ -125,6 +125,13 @@ export interface Assessment {
    */
   instead?: string;
   /**
+   * Whether the screen holds a document or input open for change, when the surface read it: false where the main
+   * window's Save is greyed out or missing (a display screen, a list), on a selection screen (its Save keeps a variant)
+   * and on a Fiori page with no draft. Text only: a refusal speaks of saving and of a lock only when it is not false
+   * (core/guard.ts decide); no verdict depends on it.
+   */
+  editing?: boolean;
+  /**
    * With writes off, the whole refusal in place of the hand-off of a write to the user (core/guard.ts `decide`):
    * for an action that is no write the user could save, such as /h, which starts the ABAP Debugger.
    */

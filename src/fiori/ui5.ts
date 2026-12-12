@@ -3124,3 +3124,34 @@ export function ui5SectionPlace(id: string): "there" | "moved" | "gone" {
   opl.scrollToSection(id, 0);
   return "moved";
 }
+
+/**
+ * Does the page hold a document open for change: a draft (ui5Draft: its address or a "Discard Draft" button on
+ * screen), or an object page whose "ui" model says editable (ui5EditState), whatever dialog is open over it?
+ * Assessment.editing on a page of UI5 alone: a refusal speaks of a lock and of saving only then. Runs in the browser.
+ */
+export function ui5Editing(): boolean {
+  let decoded = location.hash;
+  try {
+    decoded = decodeURIComponent(location.hash);
+  } catch {
+    /* as it is */
+  }
+  if (/IsActiveEntity=false/i.test(decoded) || /DraftUUID=guid'(?!0{8}-0{4}-0{4}-0{4}-0{12}')[0-9a-f-]{36}'/i.test(decoded)) return true;
+  const sap = (window as C).sap;
+  if (!sap?.ui?.getCore) return false;
+  const El = sap.ui.require?.("sap/ui/core/Element") ?? sap.ui.core?.Element;
+  const reg = El?.registry ?? sap.ui.getCore().mElements;
+  const all: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
+  return all.some((c) => {
+    try {
+      if (!(c?.getDomRef?.()?.getBoundingClientRect?.().width > 0) || c.getVisible?.() === false) return false;
+      if (/(?:--|::)discard$|::StandardAction::Discard$/i.test(String(c.getId?.() ?? ""))) return true;
+      if (!c.isA?.("sap.uxap.ObjectPageLayout")) return false;
+      const ui = c.getModel?.("ui");
+      return (ui?.getProperty?.("/editable") ?? ui?.getProperty?.("/isEditable")) === true;
+    } catch {
+      return false;
+    }
+  });
+}

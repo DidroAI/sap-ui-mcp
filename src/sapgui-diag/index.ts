@@ -31,7 +31,7 @@ import type { Server } from "node:net";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { distance, writtenLast } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
-import { commit, ending } from "../core/assess-helpers.js";
+import { commit, editingScreen, ending, namesExecute, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
 import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, viewDialog, visible } from "../core/words.js";
@@ -337,10 +337,24 @@ function inDebugger(s: DiagScreen): boolean {
 
 export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: DiagContext = {}): Assessment {
   if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
-  const a = judgeDiag(s, action, found, ctx);
+  const a = withEditing(judgeDiag(s, action, found, ctx), editingDiag(s));
   // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
   const w = active(s);
   return a.risk === "commit" && (w.modal || w.index > 0) ? { ...a, popup: clean(w.title) } : a;
+}
+
+/**
+ * Does the main window hold a document or input open for change (Assessment.editing)? Save is among its active keys,
+ * on a screen that is no selection screen and runs no report (Execute, F8, in the application toolbar). The scripting
+ * surface's rule (sapgui/assess.ts editing). Undefined when the keys were not read whole.
+ */
+function editingDiag(s: DiagScreen): boolean | undefined {
+  const main = s.windows[0];
+  if (!main) return undefined;
+  const keys = [...main.toolbar, ...main.keys];
+  const save = keys.some((k) => SAVE_VKEYS.has(k.vkey) && k.enabled);
+  const runs = main.toolbar.some((k) => k.vkey === 8 && k.enabled && namesExecute(k.text, k.tooltip));
+  return editingScreen({ toolbar: !!main.keysRead && !s.damaged && keys.length > 0, save, selection: selectionScreen(main) || runs });
 }
 
 function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx: DiagContext): Assessment {

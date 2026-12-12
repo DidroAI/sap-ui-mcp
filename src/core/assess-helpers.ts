@@ -52,3 +52,23 @@ export const YES_WORDS: readonly string[] = ["yes", "ja", "oui", "sí", "si"];
  * acknowledge a popup that informs (navigate), so it takes no word the safe words do not know.
  */
 export const yesText = (more: readonly string[] = []) => new RegExp(`^(${[...YES_WORDS, ...more].join("|")})$`, "i");
+
+/**
+ * Whether the main window holds a document or input open for change (Assessment.editing), from what a surface read of
+ * it: whether its system toolbar was read (`toolbar`), whether Save is on offer there (not greyed out), and whether it
+ * is a selection screen or one that runs a search or a report (F8 named Execute in its application toolbar: SE16N), where
+ * Save keeps a variant and what is typed are criteria (webgui/unsaved.ts, the same rule). Undefined when the toolbar was
+ * not read: a missing Save then proves nothing. Text only: no verdict depends on it.
+ */
+export function editingScreen(f: { toolbar: boolean; save: boolean; selection: boolean }): boolean | undefined {
+  if (!f.toolbar) return undefined;
+  return f.save && !f.selection;
+}
+
+/** F8's button names Execute: a report or a search runs from this screen (editingScreen). Not "Park (F8)" or "Refresh (F8)". */
+export const namesExecute = (...texts: (string | undefined)[]) => /(?<![\p{L}\p{N}])(?:execute|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/iu.test(texts.join(" "));
+
+/** A commit with `editing` (Assessment.editing) when the surface could tell; any other assessment as it is. */
+export function withEditing(a: Assessment, editing: boolean | undefined): Assessment {
+  return a.risk === "commit" && editing !== undefined && a.editing === undefined ? { ...a, editing } : a;
+}

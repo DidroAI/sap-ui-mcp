@@ -68,7 +68,7 @@ describe("sapgui: a double-click is F2", () => {
   for (const [what, action] of SENDS_F2)
     test(`${what}, where F2 posts, is a commit that writes off refuses`, () => {
       const a = rate(POST, action);
-      expect(a).toEqual({ risk: "commit", reason: 'double-click (F2): button "Post"' });
+      expect(a).toEqual({ risk: "commit", reason: 'double-click (F2): button "Post"', editing: false });
       expect(decide(off, action, a)).toMatchObject({ run: false, refused: expect.stringContaining("writes are off") });
     });
 

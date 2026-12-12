@@ -166,11 +166,15 @@ describe("Web GUI: ALV's totals and MB51's document keys (INV-06)", () => {
 
 // ---- the refusal on a popup (regression 2) -------------------------------------------------------
 
+/** The screen with Save on offer in its system toolbar: a document open for change (Assessment.editing), where the lock is said. */
+const changing = (view: string) => view.replace("wnd[0]/tbar[0]/btn[3]  button  Back (F3)", "wnd[0]/tbar[0]/btn[3]  button  Back (F3)\nwnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)");
+
 describe("a refusal with a popup open says to close it first, never /n or Back", () => {
   const save = { do: "press", id: "wnd[1]/tbar[0]/btn[11]" } as const;
+  const LAYOUT_CHANGING = changing(LAYOUT);
   test("first and second refusal", () => {
-    for (const again of [false, true]) {
-      const text = refusal(save, LAYOUT, again);
+    for (const [view, again] of [LAYOUT, LAYOUT_CHANGING].flatMap((v) => [false, true].map((a) => [v, a] as const))) {
+      const text = refusal(save, view, again);
       expect(text).toContain("close the popup");
       expect(text).toContain("(Cancel/Escape)");
       expect(text).not.toContain("/n");
@@ -179,15 +183,15 @@ describe("a refusal with a popup open says to close it first, never /n or Back",
     }
   });
   test("on a popup the user sees: left for the user; /n only after the popup is closed", () => {
-    const first = refusal(save, LAYOUT, false, "tab");
+    const first = refusal(save, LAYOUT_CHANGING, false, "tab");
     expect(first).toContain("It is left for the user: they can see this screen. Stay on it");
     expect(first).toContain('release the lock: close the popup "Change Layout: Standard local currency" first (Cancel/Escape), then leave without saving');
-    const again = refusal(save, LAYOUT, true, "tab");
+    const again = refusal(save, LAYOUT_CHANGING, true, "tab");
     expect(again).toContain("left for the user. Stay on this popup, tell the user what to press, do not retry.");
     expect(again).toContain('close the popup "Change Layout: Standard local currency" first (Cancel/Escape), then /n releases the lock');
   });
   test("a real write is said as one; an unknown step is said as refused", () => {
-    expect(refusal(save, LAYOUT)).toContain("Tell the user what you would have saved");
+    expect(refusal(save, LAYOUT_CHANGING)).toContain("Tell the user what you would have saved");
     const unknown = VALUES.replace("button  Check Entries (F7)", "button  Zorbit (F7)");
     const text = refusal({ do: "press", id: "wnd[2]/tbar[0]/btn[7]" }, unknown);
     expect(text).toContain("Otherwise tell the user which step was refused");
@@ -196,10 +200,10 @@ describe("a refusal with a popup open says to close it first, never /n or Back",
     expect(text).not.toContain("/n");
   });
   test("without a popup the lock's release is said; a screen the user sees is left for them", () => {
-    const text = refusal({ do: "press", id: "wnd[0]/tbar[1]/btn[44]" }, mb51());
+    const text = refusal({ do: "press", id: "wnd[0]/tbar[1]/btn[44]" }, changing(mb51()));
     expect(text).toContain("Tell the user what you would have saved");
     expect(text).toContain('{"do":"okcode","value":"/n"}');
-    const seen = refusal({ do: "press", id: "wnd[0]/tbar[1]/btn[44]" }, mb51(), false, "tab");
+    const seen = refusal({ do: "press", id: "wnd[0]/tbar[1]/btn[44]" }, changing(mb51()), false, "tab");
     expect(seen).toContain("It is left for the user: they can see this screen.");
     expect(seen).toContain('release the lock by leaving without saving: {"do":"okcode","value":"/n"}');
   });
