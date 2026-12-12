@@ -19,7 +19,7 @@ import { codeOf, draftTest, literal } from "../../sdk/code.js";
 import { bareLabel } from "../../sdk/locators.js";
 import { type Capture, inputsOf, type SapTest, type Step } from "../format.js";
 import { acknowledgesWarning, confirmsInfo, isSave, optionalScreen, tidy, type TidyResult } from "../tidy.js";
-import { checkLine, comment, groups, HOME, reading, type Refs, regex, secretChecks, startLine, str, TAKEN, varValue, withRefs } from "./sap-ts.js";
+import { checkLine, comment, groups, HOME, reading, type Refs, regex, secretChecks, startLine, str, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
 import { oneLine, refuseUnmapped } from "./words.js";
 
 const q = literal;

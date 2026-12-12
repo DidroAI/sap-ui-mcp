@@ -9,7 +9,7 @@ import { normalizeAction, normalizeKey } from "../src/core/action.js";
 import { ActionError } from "../src/core/types.js";
 import { buttonKey, closes, ending, sapName, VALUE_TEXT, yesText } from "../src/core/assess-helpers.js";
 import { actsIn, exitWord, safeText, viewCloser, withoutExits } from "../src/core/safe-text.js";
-import { functionKeyName, functionKeyNumber, NAMED_VKEYS, vkeyName } from "../src/core/vkeys.js";
+import { functionKeyName, functionKeyNumber, vkeyName } from "../src/core/vkeys.js";
 import { keyName as diagKeyName } from "../src/diag/text.js";
 import { closesView as fioriClosesView } from "../src/fiori/risk.js";
 import { exportTest } from "../src/record/export/index.js";

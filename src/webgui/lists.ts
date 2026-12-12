@@ -5,7 +5,7 @@
 import type { Locator } from "playwright-core";
 import { lookCall, ROW_CAP } from "../core/reads.js";
 import { ActionError } from "../core/types.js";
-import { cssId, clean, entryFor, entryList, evalLs, locate } from "./controls.js";
+import { cssId, clean, entryFor, evalLs, locate } from "./controls.js";
 import { comboEntries, type MarkedControl, markSelector, type Scrolled, scrollControl } from "./page.js";
 import { freshView, kindIn, look } from "./screen.js";
 import type { WebGuiSession } from "./session.js";

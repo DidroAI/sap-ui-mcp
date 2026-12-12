@@ -962,7 +962,8 @@ describe("exports", () => {
       expect(k).toContain("toHaveTitle(new RegExp(`Order ${vars.order}`))");
       expect(k).toContain("await expect(sap).toContainText(cust);");
       // Type-checked as the repository is, against the SDK's own types.
-      await writeFile(join(gen, "tsconfig.json"), JSON.stringify({ extends: "../../tsconfig.json", include: [], files }));
+      // A test that checks nothing still imports expect: an unused import, which the repository's own code may not have.
+      await writeFile(join(gen, "tsconfig.json"), JSON.stringify({ extends: "../../tsconfig.json", compilerOptions: { noUnusedLocals: false }, include: [], files }));
       const tsc = Bun.spawnSync(["node", join(import.meta.dir, "../node_modules/typescript-build/bin/tsc"), "-p", join(gen, "tsconfig.json")], { stdout: "pipe", stderr: "pipe" });
       expect(`${tsc.stdout.toString()}${tsc.stderr.toString()}`).toBe("");
       expect(tsc.exitCode).toBe(0);

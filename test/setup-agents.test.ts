@@ -563,7 +563,6 @@ describe("dry run", () => {
 });
 
 describe("the summary", () => {
-  const codexToml = '# mine\n[mcp_servers.sap-ui-automation]\ncommand = "npx"\nargs = ["-y", "sap-ui-automation"]\n\n[mcp_servers.other]\ncommand = "x"\nenv = { A = "1" }\n';
   const many = () => {
     for (const p of [".codex", ".cursor", ".copilot", ".kiro", ".roo", ".continue", ".trae", ".config/crush"]) mk(...p.split("/"));
   };

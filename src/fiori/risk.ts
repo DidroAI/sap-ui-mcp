@@ -41,7 +41,7 @@ import { closes, ending, VALUE_TEXT, yesText } from "../core/assess-helpers.js";
 import { actsIn, exitWord, safeTexts, viewCloser } from "../core/safe-text.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, SAFE_WORDS, safeWord } from "../core/words.js";
+import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
