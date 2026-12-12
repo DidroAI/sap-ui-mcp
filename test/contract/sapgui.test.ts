@@ -56,7 +56,7 @@ describe("Windows scripting: a stale COM session", () => {
     o.world.closed = true;
     const e = (await o.driver.act(SET).catch((x: unknown) => x)) as Error;
     expect(e).toBeInstanceOf(ActionError);
-    expect(e.message).toBe("This SAP GUI session is closed. Call sap_sessions to see what is open.");
+    expect(e.message).toBe("This SAP GUI session is closed (by the user, or SAP ended it: a timeout, a dropped connection). Call sap_sessions to see what is open.");
     expect(o.world.sent).toEqual([]);
     await expect(o.driver.look({ compact: true })).rejects.toThrow("This SAP GUI session is closed");
   });

@@ -414,8 +414,9 @@ to 600:
 {"do": "key", "key": 8, "timeout": 300}
 ```
 
-If the connection to SAP drops, the action says the request failed; a Web
-GUI page then needs a reload. A session that timed out shows as a `WINDOW
+If the connection to SAP drops, the action says so and that nothing was
+sent; a Web GUI page then needs a reload, and SAP GUI a new logon (its
+message box is named in the view and in `sap_sessions`). A session that timed out shows as a `WINDOW
 browser` with a note.
 
 ### A session is stopped in the ABAP Debugger

@@ -4,6 +4,20 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Fixed
+
+- SAP GUI: when SAP drops the connection (the system restarts, the network
+  breaks), SAP GUI says so only in a Windows message box ("Connection to
+  partner '…' broken"), and scripting kept answering with the old screen,
+  so an action answered ok and reached nothing. The box is now read: the
+  view names it, every action is refused at once ("nothing was sent", the
+  user logs on again), `sap_sessions` marks the connection's sessions, and
+  a step after which the box appears never answers that it ran. Any other
+  Windows box over a session holds actions until the user closes it. A
+  closed session's error says SAP may have ended it.
+
 ## 0.7.1 (2026-12-12)
 
 Measured on 528 benchmark runs (57 business processes on SAP ECC and

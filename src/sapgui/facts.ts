@@ -101,6 +101,19 @@ export interface Screen {
   /** Logon language of the session (Info.Language), e.g. "EN". */
   language?: string;
   windows: WindowFacts[];
+  /** Windows dialog boxes open in SAP GUI's process (a dropped connection is said only there), when there are any. */
+  boxes?: BoxFacts[];
+  /** The connection's string (/H/host/S/port...), sent with boxes: a box names the partner it lost. */
+  connectionString?: string;
+}
+
+/** A Windows dialog box (class #32770) of SAP GUI's process, as ps/host-lib.ps1 Box-Facts reads it. */
+export interface BoxFacts {
+  title: string;
+  /** Its static and edit texts, one per line. */
+  text: string;
+  /** "session": a window of this session owns it; "other": another window does; "": none. */
+  owner: "session" | "other" | "";
 }
 
 export interface SessionFacts {
@@ -119,6 +132,9 @@ export interface SessionFacts {
   windows?: { id: string; title: string }[];
   /** This session is the ABAP Debugger: the session it debugs and where that one stopped. */
   debugger?: DebuggerFacts;
+  /** As Screen's: the dialog boxes of SAP GUI's process, and the connection's string with them. */
+  boxes?: BoxFacts[];
+  connectionString?: string;
 }
 
 export interface DebuggerFacts {

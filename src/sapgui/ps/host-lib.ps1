@@ -14,6 +14,7 @@
 # Act kinds beyond SAP GUI's own verbs: selectrow (a table control's row, by its absolute number),
 # cell (an ALV grid cell: modifyCell, then triggerModified).
 # An act answers {done:true}; a scroll adds where the control was and is (from, first, visible, total).
+# A screen, an act and a session add boxes (with connectionString) while SAP GUI shows a Windows dialog box (Box-Facts).
 # The host returns raw facts (ids, types, texts, state, grids, trees); the text
 # view is formatted in TypeScript (src/sapgui/format.ts).
 #
@@ -354,6 +355,81 @@ function Rel([string]$id) {
   $id
 }
 
+# ---- Windows message boxes ------------------------------------------------------
+# SAP GUI says that SAP dropped the connection ("connection to partner '...' broken") only in a Windows dialog box:
+# scripting still answers with the screen from before and takes keys that reach nothing (live, 2026-12-08). The
+# dialogs (class #32770) of SAP GUI's process are read with Windows' own calls; src/sapgui/dropped.ts judges them.
+$script:boxApi = $null
+function Box-Api {
+  if ($null -eq $script:boxApi) {
+    $script:boxApi = $false
+    try {
+      Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class SapUiBoxes {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, Each f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint how);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, StringBuilder l, uint f, uint ms, out IntPtr r);
+  static string Cls(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
+  // WM_GETTEXT, not GetWindowText: that one reads no control of another process. A window that hangs gives "".
+  static string Txt(IntPtr h) { var s = new StringBuilder(1024); IntPtr r; SendMessageTimeout(h, 0x000D, (IntPtr)1024, s, 2, 300, out r); return s.ToString(); }
+  // The visible dialogs of the process of `mine` (a session's window handles): title, text, and owner:
+  // "session" (one of `mine` owns it), "other" (another window owns it) or "" (none).
+  public static List<string[]> List(long[] mine) {
+    var own = new HashSet<long>(mine); var pids = new HashSet<uint>(); uint p;
+    foreach (var m in mine) { GetWindowThreadProcessId((IntPtr)m, out p); if (p != 0) pids.Add(p); }
+    var found = new List<string[]>();
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || Cls(h) != "#32770") return true;
+      GetWindowThreadProcessId(h, out p);
+      if (!pids.Contains(p)) return true;
+      var root = GetAncestor(h, 3);
+      var owner = root == h || root == IntPtr.Zero ? "" : own.Contains((long)root) ? "session" : "other";
+      var text = new StringBuilder();
+      EnumChildWindows(h, (c, x) => {
+        var k = Cls(c);
+        if (k == "Static" || k == "Edit") { var t = Txt(c).Trim(); if (t.Length > 0 && text.Length < 1000) text.Append(t).Append('\n'); }
+        return true;
+      }, IntPtr.Zero);
+      found.Add(new[] { Txt(h), text.ToString().Trim(), owner });
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+'@
+      $script:boxApi = $true
+    }
+    # Where Windows PowerShell may not compile (constrained language mode), no box is read; tests read why.
+    catch { $script:boxError = Error-Text $_ }
+  }
+  $script:boxApi
+}
+
+# The dialog boxes open in SAP GUI's process, for one session: each @{ title; text; owner } (SapUiBoxes.List).
+# Only this session's own windows are asked for their handle: another session may answer no call (the debugger).
+function Box-Facts($ses) {
+  $out = New-List
+  $mine = New-Object System.Collections.Generic.List[long]
+  foreach ($w in (Items (T $ses 'Children'))) { $h = T $w 'Handle'; if ($h) { $mine.Add([long]$h) } }
+  if ($mine.Count -eq 0 -or -not (Box-Api)) { return , $out }
+  foreach ($b in [SapUiBoxes]::List($mine.ToArray())) { [void]$out.Add(@{ title = $b[0]; text = $b[1]; owner = $b[2] }) }
+  , $out
+}
+
+# Adds the session's dialog boxes to $res, and its connection's string (whose partner a box may name), when there are any.
+function Add-Boxes($ses, $res) {
+  $boxes = Box-Facts $ses
+  if ($boxes.Count -eq 0) { return }
+  $res.boxes = $boxes
+  $res.connectionString = [string](T (T $ses 'Parent') 'ConnectionString')
+}
+
 # ---- sessions -------------------------------------------------------------------
 
 function Session-Facts($ses) {
@@ -378,6 +454,7 @@ function Session-Facts($ses) {
   $f.windows = $wins
   $aw = T $ses 'ActiveWindow'
   if ($null -ne $aw) { $f.activeWindow = Rel ([string](T $aw 'Id')) }
+  Add-Boxes $ses $f
   $f
 }
 
@@ -864,6 +941,7 @@ function Op-Screen($req) {
     [void]$wins.Add(@{ id = (Rel ([string](T $w 'Id'))); title = [string](T $w 'Text'); controls = $ctl })
   }
   $res.windows = $wins
+  Add-Boxes $ses $res
   $res
 }
 
@@ -924,6 +1002,7 @@ function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
 function Op-Act($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
+  $script:actSes = $ses
   $a = $req['action']
   $do = [string]$a['do']
   # Never on the logon screen (program SAPMSYST; its screen 40 is the old start menu, after logon).
@@ -1242,7 +1321,12 @@ while ($true) {
     elseif ($op -eq 'info') { $res = Op-Info $req }
     elseif ($op -eq 'screen') { $res = Op-Screen $req }
     elseif ($op -eq 'describe') { $res = Op-Describe $req }
-    elseif ($op -eq 'act') { $res = Op-Act $req }
+    elseif ($op -eq 'act') {
+      $script:actSes = $null
+      $res = Op-Act $req
+      # A box SAP GUI shows after the step (SAP dropped the connection): in the answer, so the step never reads as done.
+      if ($null -ne $script:actSes -and $res -is [hashtable]) { Add-Boxes $script:actSes $res }
+    }
     elseif ($op -eq 'screenshot') { $res = Op-Screenshot $req }
     elseif ($op -eq 'doctor-local') { $res = Op-DoctorLocal }
     elseif ($op -eq 'doctor-engine') { $res = Op-DoctorEngine }

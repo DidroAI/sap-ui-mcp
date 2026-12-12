@@ -32,6 +32,7 @@ import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
 import { cellParts, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
+import { type Blocking, blockedAfterText, blockedLine, blockedText, blockedTitle, blockingBox } from "./dropped.js";
 import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debuggerPosition, EXIT_RUNNING, isClassicDebugger, isDebugger, moveName, NOT_EXCLUSIVE, OWN_SECONDS, sourceAround } from "./debugger.js";
 
 const PREFIX = "sapgui:";
@@ -201,7 +202,7 @@ export function samePlace(a: DebuggerFacts, b: DebuggerFacts): boolean {
   return a.program === b.program && a.include === b.include && a.screen === b.screen && a.event === b.event && (a.line === undefined || b.line === undefined || a.line === b.line);
 }
 
-function sessionInfo(s: SessionFacts, where: string): SessionInfo {
+function sessionInfo(s: SessionFacts, where: string, blocked = blockingBox(s.boxes, s.connectionString)): SessionInfo {
   const info: SessionInfo = { id: PREFIX + s.id, surface: "sapgui", where };
   if (s.system) info.system = s.system;
   if (s.client) info.client = s.client;
@@ -213,7 +214,8 @@ function sessionInfo(s: SessionFacts, where: string): SessionInfo {
     : s.busy
       ? "(busy)"
       : s.windows?.[0]?.title;
-  if (title) info.title = title;
+  if (blocked) info.title = blockedTitle(blocked, title);
+  else if (title) info.title = title;
   return info;
 }
 
@@ -242,7 +244,7 @@ function explain(e: unknown): Error {
   if (!(e instanceof HostError)) return e as Error;
   switch (e.code) {
     case "NO_SESSION":
-      return new ActionError("This SAP GUI session is closed. Call sap_sessions to see what is open.");
+      return new ActionError("This SAP GUI session is closed (by the user, or SAP ended it: a timeout, a dropped connection). Call sap_sessions to see what is open.");
     case "SCRIPTING_OFF":
       return new ActionError(`${SCRIPTING_OFF}. Run "npx -y sap-ui-automation doctor" for what to change.`);
     case "NO_SAPGUI":
@@ -325,6 +327,8 @@ class SapguiDriver implements Driver {
   private adopt = false;
   /** Said once with the next look: this session's own step stopped in the classic debugger (classicStopText). */
   private stopNote: string | undefined;
+  /** A Windows box that keeps this session from taking input (dropped.ts), as the last read saw it: no action is sent. */
+  private blocked: Blocking | undefined;
 
   constructor(
     info: SessionInfo,
@@ -432,7 +436,7 @@ class SapguiDriver implements Driver {
     if (mine) mine.at = Date.now();
     if (before.classic) {
       // The classic debugger answers every step at once, in the debugged session's own window (live, ECC, 2026-12-07).
-      await this.ask("act", { action: send }, timeoutMs);
+      await this.send(send, timeoutMs);
       const screen = await this.adopting();
       if (isClassicDebugger(screen)) {
         const at = debuggerPosition(screen);
@@ -441,7 +445,7 @@ class SapguiDriver implements Driver {
       }
       return `${moveName(move)}: the program ran on and left the debugger; this session shows ${screen.transaction || "its"} screen ${screen.program} ${screen.screen} again.`;
     }
-    const end = await this.stepWatched(this.ask("act", { action: send }, timeoutMs), before);
+    const end = await this.stepWatched(this.send(send, timeoutMs), before);
     const debugged = end.debugged ?? this.debug.own.get(this.sid)?.held;
     if (move === "exit" || end.ended) {
       this.debug.own.delete(this.sid);
@@ -545,6 +549,21 @@ class SapguiDriver implements Driver {
     }
   }
 
+  /**
+   * An action to SAP GUI, never while a box blocks the session. `server`: it may go to SAP (not "set" or "focus",
+   * which stay in SAP GUI), so the boxes found right after it count: a connection that dropped meanwhile is said, and
+   * the answer never claims the step ran.
+   */
+  private async send<T>(action: Record<string, unknown>, timeoutMs: number, server = true): Promise<T> {
+    if (this.blocked) throw new ActionError(blockedText(this.blocked));
+    // The host's answer carries the boxes it found right after the step (ps/host-lib.ps1, op "act").
+    const r = await this.ask<T & Pick<Screen, "boxes" | "connectionString">>("act", { action }, timeoutMs);
+    if (!server) return r;
+    this.blocked = blockingBox(r?.boxes, r?.connectionString);
+    if (this.blocked) throw new ActionError(blockedAfterText(this.blocked));
+    return r;
+  }
+
   private async screen(reuse = false): Promise<Screen> {
     if (reuse && this.last && Date.now() - this.last.at < FRESH_MS) return this.last.screen;
     const paged = Object.keys(this.treeFrom).length > 0;
@@ -552,6 +571,7 @@ class SapguiDriver implements Driver {
     // A tree that is gone takes its place in the paging with it.
     if (paged && !Object.keys(this.treeFrom).every((id) => screen.windows.some((w) => w.controls.some((c) => c.id === id)))) this.treeFrom = {};
     this.last = { at: Date.now(), screen };
+    this.blocked = blockingBox(screen.boxes, screen.connectionString);
     const armed = this.armed !== undefined && Date.now() - this.armed <= ARM_MS;
     this.armed = undefined;
     const place = isClassicDebugger(screen) && armed ? debuggerPosition(screen) : undefined;
@@ -612,6 +632,7 @@ class SapguiDriver implements Driver {
 
   async refresh(): Promise<SessionInfo> {
     const facts = await this.ask<SessionFacts>("info");
+    this.blocked = blockingBox(facts.boxes, facts.connectionString);
     if (facts.sessionNumber) this.debug.numbers?.set(this.sid, facts.sessionNumber);
     this.info = sessionInfo(facts, this.info.where);
     return this.info;
@@ -632,7 +653,7 @@ class SapguiDriver implements Driver {
     const full = fullView(screen);
     // The compact view leaves out what SAP GUI adds around the transaction (forAgent); the full view keeps all.
     if (!options.id) {
-      const note = this.stopNote;
+      const note = [this.blocked ? blockedLine(this.blocked) : "", this.stopNote ?? ""].filter(Boolean).join("\n") || undefined;
       this.stopNote = undefined;
       const said = (view: string) => (note ? `${note}\n${view}` : view);
       if (!options.compact) return said(full);
@@ -705,7 +726,7 @@ class SapguiDriver implements Driver {
     const scrolls = (target.type === "GuiShell" && (target.sub === "GridView" || target.sub === "AbapEditor")) || target.type === "GuiTableControl" || (target.type === "GuiUserArea" && (target.scroll || sideways));
     if (!scrolls) throw new ActionError(`${id} does not scroll: "scroll" works on a grid, a table control, a tree, a list or an ABAP editor.`);
     this.last = undefined;
-    const r = await this.ask<{ from?: number; first?: number; visible?: number; total?: number }>("act", { action: { do: "scroll", id, to } }, timeoutMs);
+    const r = await this.send<{ from?: number; first?: number; visible?: number; total?: number }>({ do: "scroll", id, to }, timeoutMs);
     if (r.first === undefined) return `scrolled ${id}`;
     // Sideways: the horizontal scrollbar counts the columns that scroll; the view says which are on screen now.
     if (sideways) return r.first === (r.from ?? r.first) ? `${id} cannot move further ${to.replace(/most$/, "")}` : `scrolled ${id} sideways: the view lists the columns on screen now`;
@@ -736,6 +757,8 @@ class SapguiDriver implements Driver {
   async assess(action: Action): Promise<Assessment> {
     // A read of the last moment serves (the server reads the screen after every action of a batch, then judges the next).
     const screen = await this.screen(true);
+    // SAP dropped the connection, or a box waits over the session: nothing would reach SAP.
+    if (this.blocked) throw new ActionError(blockedText(this.blocked));
     if (isLogonScreen(screen.program, screen.screen)) throw new ActionError(LOGON_REFUSAL);
     // The ABAP Debugger: its own allowlist (debugger.ts); a non-exclusive one is only read with writes off.
     if (isDebugger(screen)) return assessDebugger(screen, action, await this.target(screen, action), ...this.ownStop());
@@ -780,6 +803,7 @@ class SapguiDriver implements Driver {
     const timeoutMs = actTimeoutMs(action);
     // Never on the logon screen: not a key, not a field, not a button.
     const now = await this.screen(true);
+    if (this.blocked) throw new ActionError(blockedText(this.blocked));
     if (isLogonScreen(now.program, now.screen)) throw new ActionError(LOGON_REFUSAL);
     if (isDebugger(now)) {
       // Judged again here: nothing outside the allowlist reaches SAP GUI, whatever called act.
@@ -956,7 +980,7 @@ class SapguiDriver implements Driver {
         const entry = toolbarEntry(action.value);
         this.last = undefined;
         this.treeFrom = {};
-        const r = await this.ask<{ menu?: [string, string][] }>("act", { action: { do: "toolbar", id, button: action.button, ...(entry ? { menu: entry } : {}) } }, timeoutMs);
+        const r = await this.send<{ menu?: [string, string][] }>({ do: "toolbar", id, button: action.button, ...(entry ? { menu: entry } : {}) }, timeoutMs);
         if (r?.menu)
           return r.menu.length
             ? `${action.button} in ${id} is a menu: ${r.menu.map(([, t]) => t).join(", ")}. Choose one with "value", e.g. {"do":"toolbar","id":"${id}","button":"${action.button}","value":"${r.menu[0]?.[1]}"}.`
@@ -1008,7 +1032,7 @@ class SapguiDriver implements Driver {
       const n = await this.ask<SessionFacts>("info").then((f) => f.sessionNumber, () => undefined);
       if (n) this.debug.numbers?.set(this.sid, n);
     }
-    await this.watched(this.ask("act", { action }, timeoutMs));
+    await this.watched(this.send(action, timeoutMs, !local));
     if (arm) this.armed = Date.now();
     // Typing into a field or moving the cursor stays in SAP GUI: the screen is the one read, with that change.
     if (local) this.last = { at: Date.now(), screen: local, typed: true };
@@ -1195,12 +1219,14 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
       if (!visible && facts.connections.length) throw new Error(SCRIPTING_OFF);
       const out: SessionInfo[] = [];
       for (const con of facts.connections) {
+        // A dropped connection is the link of all its sessions, whichever of them shows the box.
+        const dropped = con.sessions.map((s) => blockingBox(s.boxes, s.connectionString)).find((b) => b?.dropped);
         con.sessions.forEach((s, i) => {
           if (s.sessionNumber) debug.numbers?.set(s.id, s.sessionNumber);
           const n = s.sessionNumber || i + 1;
           // A connection opened by connection string has no description: name it by its system.
           const name = con.description || (s.system ? `${s.system}${s.client ? ` (${s.client})` : ""}` : con.id);
-          out.push(sessionInfo(s, `SAP GUI ${name}, session ${n}`));
+          out.push(sessionInfo(s, `SAP GUI ${name}, session ${n}`, dropped ?? blockingBox(s.boxes, s.connectionString)));
         });
         // A session stopped in the ABAP Debugger answers nothing: listed by the id it had, so the agent knows why.
         const stopped = stoppedIds(con, seen);
