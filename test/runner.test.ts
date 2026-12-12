@@ -80,6 +80,21 @@ test.describe("unknown orders", () => {
     expect(out).toMatch(/1 passed, 1 failed, 2 skipped/);
   });
 
+  test("a project reached through a symlink: the failure is at its file, not a ../.. path", async () => {
+    // macOS's temp dir is behind one (/var -> /private/var): the stack can name the real path, rootDir the linked one.
+    const dir = await project({
+      "real/proj/orders.sap.ts": `${head}test("fails", async ({ sap }) => {\n  await sap.okcode("/nZA03");\n  throw new Error("boom");\n});\n`,
+    });
+    try {
+      await symlink(join(dir, "real"), join(dir, "link"), process.platform === "win32" ? "junction" : "dir");
+    } catch {
+      return; // cannot make the link here
+    }
+    const { code, out } = await cli(join(dir, "link", "proj"));
+    expect(code).toBe(1);
+    expect(out).toMatch(/\n {5}at orders\.sap\.ts:4:\d+\n/);
+  });
+
   test("the CLI and SDK run the current workflow revision with exact string inputs", async () => {
     const script = (name: string) => `// @sap-workflow ${JSON.stringify({ description: "Look up an order", inputs: { [name]: "Order identifier" }, verifies: "Requested identifier" })}
 ${head}test("${name}", async ({ input }) => {
