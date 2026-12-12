@@ -346,7 +346,9 @@ Presses a button of a control's own toolbar (an ALV grid's, for example).
 {"do": "toolbar", "id": "cntlGRID1/shell", "button": "&MB_FILTER"}
 ```
 
-`button` is the id the view shows as `{<id>}`. SAP GUI for Windows lists an
+`button` is the id the view shows as `{<id>}`. In Web GUI the function code
+alone names the same button (`DETAIL`, `&DETAIL` and `btn&DETAIL` are one),
+and so does its text when one button of that toolbar has it. SAP GUI for Windows lists an
 ALV grid's own buttons on the grid's line, as text `{id}`. On the network reader it is
 the button's text or a known ALV function code (`&SORT_ASC`); a grid's own
 toolbar button by its whole name.

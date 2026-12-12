@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Action } from "../src/core/types.js";
-import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton } from "../src/webgui/assess.js";
+import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton, toolbarButtonIn } from "../src/webgui/assess.js";
 import type { MenuEntry } from "../src/webgui/page.js";
 import { resolveIn } from "../src/webgui/screen.js";
 
@@ -184,6 +184,94 @@ describe("assess: buttons fail closed", () => {
   });
   test("words in a message do not count: only the control acted on does", () => {
     expect(risk({ do: "key", key: 0 })).toBe("navigate"); // the status bar says "saved"
+  });
+});
+
+// An ALV grid's toolbar as Web GUI names its buttons: "btn" and the function code (field test 2026-12-12, F5).
+const ALV = [
+  "TRANSACTION ZT06  PROGRAM ZPROG  SCREEN 100  SYSTEM XYZ (100) host",
+  'WINDOW wnd[0]  "Synthetic Certificates"',
+  "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+  "wnd[0]/tbar[0]/btn[71]  button  Find (Ctrl+F)",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell  grid  2 rows; columns: SUBJECT=Subject",
+  "  row 0: CN=A",
+  "  row 1: CN=B",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/btn&DETAIL  button  Details",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/btn&SORT_ASC  button  Sort in Ascending Order",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/btn&FIND  button  Find...",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/tbar/dbtn&MB_FILTER  button  Set Filter",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/btn&DELETE_FILTER  button  Delete Filter",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/btn&DATA_SAVE  button  Keep",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/btnZPOST  button  Do it",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/btnZTOGGLE  button  Toggle",
+  "wnd[0]/usr/cntlPK_CTRL/shellcont/shell/tbar/dbtn&MB_EXPORT  button  Export",
+  "wnd[0]/usr/cntlOTHER/shellcont/shell  grid  1 rows; columns: X=X",
+  "  row 0: x",
+  "wnd[0]/usr/cntlOTHER/shellcont/shell/btnFIND  button  Search",
+  "wnd[0]/usr/cntlOTHER/shellcont/shell/btn&FIND  button  Find",
+  // An application's own buttons whose code writes, with the text of a read.
+  "wnd[0]/usr/cntlA/shellcont/shell  grid  1 rows; columns: X=X",
+  "  row 0: x",
+  "wnd[0]/usr/cntlA/shellcont/shell/btnPOST  button  Display",
+  "wnd[0]/usr/cntlA/shellcont/shell/btnSAVE  button  Details",
+  "wnd[0]/usr/cntlA/shellcont/shell/btnDELETE  button  Show",
+  "wnd[0]/usr/cntlA/shellcont/shell/btnRELEASE  button  Refresh",
+  "wnd[0]/usr/cntlA/shellcont/shell/btn&DELETE_FILTER  button  Delete Filter",
+].join("\n");
+
+describe("assess: a toolbar button by its function code, with or without btn and &, or by its text", () => {
+  const GRID = "cntlPK_CTRL/shell";
+  const FULL = "wnd[0]/usr/cntlPK_CTRL/shellcont/shell";
+  test("DETAIL, SORT_ASC, FIND name the grid's btn&DETAIL...: judged by that code, in any language", () => {
+    for (const ctx of [EN, { language: "JA" }])
+      for (const button of ["DETAIL", "&DETAIL", "btn&DETAIL", "SORT_ASC", "FIND", "find", "MB_FILTER", "DELETE_FILTER"])
+        expect([button, ctx.language, risk({ do: "toolbar", id: GRID, button }, ALV, MENUS, ctx)]).toEqual([button, ctx.language, "navigate"]);
+  });
+  test("the guard judges the button the reader presses (acted = judged)", () => {
+    expect(toolbarButtonIn(ALV, GRID, "DETAIL")).toBe(`${FULL}/btn&DETAIL`);
+    expect(toolbarButtonIn(ALV, FULL, "SORT_ASC")).toBe(`${FULL}/btn&SORT_ASC`);
+    expect(toolbarButtonIn(ALV, GRID, "MB_FILTER")).toBe(`${FULL}/tbar/dbtn&MB_FILTER`);
+    expect(toolbarButtonIn(ALV, GRID, "Details")).toBe(`${FULL}/btn&DETAIL`);
+    expect(toolbarButtonIn(ALV, "tbar[0]", "Find")).toBe("wnd[0]/tbar[0]/btn[71]");
+    // The full id the reader passes on is judged as the code it carries, not as a code of its own (DELETE in it).
+    expect(risk({ do: "toolbar", id: FULL, button: `${FULL}/btn&DELETE_FILTER` }, ALV)).toBe("navigate");
+    expect(risk({ do: "toolbar", id: FULL, button: `${FULL}/btn&DATA_SAVE` }, ALV)).toBe("commit");
+    expect(risk({ do: "toolbar", id: FULL, button: `${FULL}/btnZTOGGLE` }, ALV, MENUS, { language: "JA" })).toBe("commit");
+    // A button by its text is judged as a press of it.
+    expect(risk({ do: "toolbar", id: "tbar[0]", button: "Find" }, ALV)).toBe(risk({ do: "press", id: "wnd[0]/tbar[0]/btn[71]" }, ALV));
+  });
+  test("a press of a standard button under the toolbar's tbar is judged by its code; an application's own by its text", () => {
+    const ja = { language: "JA" };
+    expect(risk({ do: "press", id: `${FULL}/tbar/dbtn&MB_EXPORT` }, ALV, MENUS, ja)).toBe("navigate"); // opens the export menu
+    expect(risk({ do: "press", id: `${FULL}/btn&DATA_SAVE` }, ALV)).toBe("commit");
+    expect(risk({ do: "press", id: `${FULL}/btnZTOGGLE` }, ALV)).toBe("commit");
+  });
+  test("a code that writes, or one not known, stays refused", () => {
+    for (const button of ["DATA_SAVE", "btn&DATA_SAVE", "ZPOST", "btnZPOST", "POST", "ZTOGGLE", "Keep", "NOT_THERE"])
+      expect([button, risk({ do: "toolbar", id: GRID, button }, ALV, MENUS, { language: "JA" })]).toEqual([button, "commit"]);
+    expect(risk({ do: "toolbar", id: GRID, button: "ZPOST" }, ALV)).toBe("commit");
+    expect(reason({ do: "toolbar", id: GRID, button: "NOT_THERE" }, ALV)).toContain("which the view does not show");
+  });
+  test("an application's own button whose code writes stays a commit, whatever its text, by its code or its full id", () => {
+    const A = "wnd[0]/usr/cntlA/shellcont/shell";
+    for (const code of ["POST", "SAVE", "DELETE", "RELEASE"])
+      for (const button of [code, `btn${code}`, `${A}/btn${code}`])
+        for (const ctx of [EN, { language: "JA" }])
+          expect([button, ctx.language, risk({ do: "toolbar", id: "cntlA/shell", button }, ALV, MENUS, ctx)]).toEqual([button, ctx.language, "commit"]);
+    expect(reason({ do: "toolbar", id: "cntlA/shell", button: "POST" }, ALV)).toContain("POST");
+    // Its code is no write: a safe one.
+    for (const button of ["DELETE_FILTER", "&DELETE_FILTER", `${A}/btn&DELETE_FILTER`])
+      expect([button, risk({ do: "toolbar", id: "cntlA/shell", button }, ALV)]).toEqual([button, "navigate"]);
+  });
+  test("a name that fits two buttons of one toolbar names none, and the refusal says which and what to write", () => {
+    expect(toolbarButtonIn(ALV, "cntlOTHER/shell", "FIND")).toBeUndefined();
+    expect(risk({ do: "toolbar", id: "cntlOTHER/shell", button: "FIND" }, ALV, MENUS, { language: "JA" })).toBe("commit");
+    const why = reason({ do: "toolbar", id: "cntlOTHER/shell", button: "FIND" }, ALV);
+    expect(why).toContain("btnFIND, btn&FIND");
+    expect(why).toContain("name one by its id");
+    expect(why).not.toContain("does not show");
+    // Named exactly, each is its own.
+    expect(toolbarButtonIn(ALV, "cntlOTHER/shell", "btnFIND")).toBe("wnd[0]/usr/cntlOTHER/shellcont/shell/btnFIND");
   });
 });
 

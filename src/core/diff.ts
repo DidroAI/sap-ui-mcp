@@ -240,11 +240,23 @@ const windows = (view: string): string[] => {
   return view.split("\n").filter((l) => l.startsWith("WINDOW ") || (fiori && (l.startsWith("PAGE ") || l.startsWith("POPUP "))));
 };
 
-/** Is `over` the screen of `view` with popups above it: the same main window, and more windows? */
+/**
+ * Is `over` the screen of `view` with popups above it: the same main window, and more windows? The lines of the main
+ * window that `over` shows beside its popups must be controls of `view` too: a window keeps its title on another screen
+ * (MM60's selection screen and its list are both "Materials List"; field test 2026-12-12: F8 from the selection screen,
+ * where F4 had opened a popup, was answered "NO CHANGE" since the list before it).
+ */
 export function popupOver(over: string, view: string): boolean {
   const a = windows(over);
   const b = windows(view);
-  return b.length > 0 && a.length > b.length && b.every((w, i) => a[i] === w);
+  if (!(b.length > 0 && a.length > b.length && b.every((w, i) => a[i] === w))) return false;
+  if (isFioriView(over)) return true;
+  const lines = over.split("\n");
+  const below = lines.findIndex((l) => l === b.at(-1));
+  const above = lines.findIndex((l, i) => i > below && l.startsWith("WINDOW "));
+  const ids = new Set(blocks(view).map((k) => k.key.replace(/#\d+$/, "")));
+  // The status bar stays beside a popup (compact.ts keepBehind) and its message may be gone below: it proves nothing.
+  return lines.slice(below + 1, above < 0 ? undefined : above).every((l) => l.startsWith(" ") || /\bsbar\b|  status  /.test(l) || ids.has(keyOf(l)));
 }
 
 /** Do the two views show the same screen: same transaction, program, screen number, and the same windows with the same titles? */
