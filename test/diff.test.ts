@@ -125,6 +125,25 @@ describe("Views: what an action answers with", () => {
     const over = [view({ type: "AB" }).split("\n").slice(0, 2).join("\n"), 'ctxtZHDR-TYPE  field  Order Type = "AB"  (edit)', "  (14 more lines behind the popup)", 'WINDOW wnd[1]  "Information"', "btn[0]  button  Continue (Enter)"].join("\n");
     expect(popupOver(over, view())).toBe(true);
   });
+  test("a status message beside the popup that is gone once it closes: still back from the popup", () => {
+    // An error, F4 on the field, a value picked: the popup kept the status bar behind it, the screen after has none.
+    const before = view({ status: "E: Fill in all required entry fields" });
+    const popup = [
+      ...before.split("\n").slice(0, 2),
+      "sbar  status  E: Fill in all required entry fields",
+      "  (12 more lines behind the popup)",
+      'WINDOW wnd[1]  "Order Type (1)"',
+      "  row 0: OR | Standard Order",
+    ].join("\n");
+    const after = view({ type: "OR" });
+    expect(popupOver(popup, before)).toBe(true);
+    const v = new Views();
+    v.present("s", before);
+    v.present("s", popup);
+    const said = v.present("s", after);
+    expect(said).toContain('back from the popup "Order Type (1)"');
+    expect(said.split("\n")).toHaveLength(3);
+  });
   test("back on a screen seen earlier, with another screen in between: whole", () => {
     const v = new Views();
     v.present("s", view());

@@ -170,19 +170,27 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
   }, 20000);
 
   // SM30 (field test 2026-12-12): the read after F4 showed no popup, the next read had it.
-  async function f4Answer(popupAfterMs: number | null): Promise<void> {
-    await page.evaluate((ms) => {
+  async function f4Answer(popupAfterMs: number | null, message?: string): Promise<void> {
+    await page.evaluate(([ms, msg]) => {
       const w = window as unknown as { oLS: { n: number }; posted: string[] };
       document.addEventListener("keydown", (e) => {
         if (e.key !== "F4") return;
         w.oLS.n++;
         w.posted.push("vkey/4");
         void fetch("/sap/bc/gui/sap/its/webgui/post", { method: "POST", body: JSON.stringify([{ post: "vkey/4/ses[0]" }]) }).then(() => {
+          // The answer is drawn with the round trip: a status message, or the window a moment later.
+          if (msg) {
+            const m = document.createElement("span");
+            m.id = "wnd[0]/sbar_msg";
+            m.setAttribute("lsdata", "{1:'ERROR'}");
+            m.textContent = msg;
+            document.body.appendChild(m);
+          }
           w.oLS.n--;
-          if (ms !== null) setTimeout(() => ((document.getElementById("P1") as HTMLElement).style.display = "block"), ms);
+          if (ms !== null) setTimeout(() => ((document.getElementById("P1") as HTMLElement).style.display = "block"), ms as number);
         });
       });
-    }, popupAfterMs);
+    }, [popupAfterMs, message ?? null] as const);
   }
 
   test("F4: the value help's window, drawn a moment after the round trip, is waited for", async () => {
@@ -198,7 +206,16 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     await f4Answer(null);
     const r = await timed(() => act(session, { do: "f4", id: "ctxtZ-ORDER" }));
     expect(r.note).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
-    expect(r.ms).toBeLessThan(4000);
+    // VALUE_HELP_MS (1.5 s) and the round trip, with room for a loaded machine (2.9 s seen in a full run).
+    expect(r.ms).toBeLessThan(3500);
+  });
+
+  test("F4 that SAP answers with a status message in its round trip ends at once, without the wait for a window", async () => {
+    await open();
+    await f4Answer(null, "No input help is available");
+    const r = await timed(() => act(session, { do: "f4", id: "ctxtZ-ORDER" }));
+    expect(r.note).toBe("value help on wnd[0]/usr/ctxtZ-ORDER");
+    expect(r.ms).toBeLessThan(800);
   });
 
   test("a list of earlier entries over a button is closed before the click (S/4 input history, live 2026-11-23)", async () => {

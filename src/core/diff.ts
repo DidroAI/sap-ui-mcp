@@ -255,7 +255,8 @@ export function popupOver(over: string, view: string): boolean {
   const below = lines.findIndex((l) => l === b.at(-1));
   const above = lines.findIndex((l, i) => i > below && l.startsWith("WINDOW "));
   const ids = new Set(blocks(view).map((k) => k.key.replace(/#\d+$/, "")));
-  return lines.slice(below + 1, above < 0 ? undefined : above).every((l) => l.startsWith(" ") || ids.has(keyOf(l)));
+  // The status bar stays beside a popup (compact.ts keepBehind) and its message may be gone below: it proves nothing.
+  return lines.slice(below + 1, above < 0 ? undefined : above).every((l) => l.startsWith(" ") || /\bsbar\b|  status  /.test(l) || ids.has(keyOf(l)));
 }
 
 /** Do the two views show the same screen: same transaction, program, screen number, and the same windows with the same titles? */

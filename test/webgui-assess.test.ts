@@ -209,6 +209,14 @@ const ALV = [
   "  row 0: x",
   "wnd[0]/usr/cntlOTHER/shellcont/shell/btnFIND  button  Search",
   "wnd[0]/usr/cntlOTHER/shellcont/shell/btn&FIND  button  Find",
+  // An application's own buttons whose code writes, with the text of a read.
+  "wnd[0]/usr/cntlA/shellcont/shell  grid  1 rows; columns: X=X",
+  "  row 0: x",
+  "wnd[0]/usr/cntlA/shellcont/shell/btnPOST  button  Display",
+  "wnd[0]/usr/cntlA/shellcont/shell/btnSAVE  button  Details",
+  "wnd[0]/usr/cntlA/shellcont/shell/btnDELETE  button  Show",
+  "wnd[0]/usr/cntlA/shellcont/shell/btnRELEASE  button  Refresh",
+  "wnd[0]/usr/cntlA/shellcont/shell/btn&DELETE_FILTER  button  Delete Filter",
 ].join("\n");
 
 describe("assess: a toolbar button by its function code, with or without btn and &, or by its text", () => {
@@ -244,9 +252,24 @@ describe("assess: a toolbar button by its function code, with or without btn and
     expect(risk({ do: "toolbar", id: GRID, button: "ZPOST" }, ALV)).toBe("commit");
     expect(reason({ do: "toolbar", id: GRID, button: "NOT_THERE" }, ALV)).toContain("which the view does not show");
   });
-  test("a name that fits two buttons of one toolbar names none", () => {
+  test("an application's own button whose code writes stays a commit, whatever its text, by its code or its full id", () => {
+    const A = "wnd[0]/usr/cntlA/shellcont/shell";
+    for (const code of ["POST", "SAVE", "DELETE", "RELEASE"])
+      for (const button of [code, `btn${code}`, `${A}/btn${code}`])
+        for (const ctx of [EN, { language: "JA" }])
+          expect([button, ctx.language, risk({ do: "toolbar", id: "cntlA/shell", button }, ALV, MENUS, ctx)]).toEqual([button, ctx.language, "commit"]);
+    expect(reason({ do: "toolbar", id: "cntlA/shell", button: "POST" }, ALV)).toContain("POST");
+    // Its code is no write: a safe one.
+    for (const button of ["DELETE_FILTER", "&DELETE_FILTER", `${A}/btn&DELETE_FILTER`])
+      expect([button, risk({ do: "toolbar", id: "cntlA/shell", button }, ALV)]).toEqual([button, "navigate"]);
+  });
+  test("a name that fits two buttons of one toolbar names none, and the refusal says which and what to write", () => {
     expect(toolbarButtonIn(ALV, "cntlOTHER/shell", "FIND")).toBeUndefined();
     expect(risk({ do: "toolbar", id: "cntlOTHER/shell", button: "FIND" }, ALV, MENUS, { language: "JA" })).toBe("commit");
+    const why = reason({ do: "toolbar", id: "cntlOTHER/shell", button: "FIND" }, ALV);
+    expect(why).toContain("btnFIND, btn&FIND");
+    expect(why).toContain("name one by its id");
+    expect(why).not.toContain("does not show");
     // Named exactly, each is its own.
     expect(toolbarButtonIn(ALV, "cntlOTHER/shell", "btnFIND")).toBe("wnd[0]/usr/cntlOTHER/shellcont/shell/btnFIND");
   });

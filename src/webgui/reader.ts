@@ -125,12 +125,11 @@ export const VALUE_HELP_MS = 1500;
 /**
  * After F4's round trip: SAP answers it with a window (the value help) or a message. A window that is not drawn yet
  * is waited for, up to VALUE_HELP_MS, with the answer of a request that leaves late (field test 2026-12-12, SM30: the
- * read after F4 had no popup, the next one had it). A message in the status bar ends the wait too.
+ * read after F4 had no popup, the next one had it). A status bar other than `said`, read before F4, ends the wait too.
  */
-async function valueHelpDrawn(session: WebGuiSession, top: number): Promise<void> {
+async function valueHelpDrawn(session: WebGuiSession, top: number, said: string): Promise<void> {
   const t0 = Date.now();
   const sbar = () => session.frame.evaluate(statusText).catch(() => "");
-  const said = await sbar();
   while (Date.now() - t0 < VALUE_HELP_MS) {
     if ((await session.frame.evaluate(topWindowOpen).catch(() => top + 1)) > top) return;
     if ((await sbar()) !== said) return;
@@ -925,8 +924,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       await loc.focus();
       {
         const top = await session.frame.evaluate(topWindowOpen).catch(() => 0);
+        const said = await session.frame.evaluate(statusText).catch(() => "");
         await session.roundtrip(() => page.keyboard.press("F4"));
-        if (session.started) await valueHelpDrawn(session, top);
+        if (session.started) await valueHelpDrawn(session, top, said);
       }
       return `value help on ${c.sid}`;
     case "check": {

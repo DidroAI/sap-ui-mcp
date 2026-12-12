@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { cssId } from "../src/webgui/controls.js";
-import { webguiActInFrame } from "../src/webgui/index.js";
+import { webguiActInFrame, webguiAssessInFrame } from "../src/webgui/index.js";
 import { entryIndex } from "../src/webgui/lists.js";
 import { extractFacts, extractMenus, focusListOwner } from "../src/webgui/page.js";
 import { fastWebGuiFrame, openTestPage } from "./shared-chrome.js";
@@ -89,6 +89,35 @@ describe.skipIf(!exe)("Web GUI surface gaps, in a browser", () => {
     expect(said).toContain("wnd[0]/usr/btnZROLE is greyed out: SAP does not offer it on this screen now");
     expect(Date.now() - t0).toBeLessThan(3000);
     expect(await page.evaluate(() => (window as unknown as { greyClicked?: number }).greyClicked)).toBeUndefined();
+  });
+
+  test("a grid toolbar's button by its bare code or its text: assess judges and act presses the same full id (field test 2026-12-12, F5)", async () => {
+    const G = "wnd[0]/usr/cntlX/shellcont/shell";
+    const btn = (code: string, text: string) =>
+      `<div ct="B" id="B${code}" title="${text}" style="display:inline-block;width:60px;height:20px" onclick="window.pressed=(window.pressed||[]).concat('${code}')" lsdata="{4:'${text}',28:${sid(`${G}/btn&${code}`, "GuiButton")}}">${text}</div>`;
+    const load = async () => {
+      await page.evaluate(() => delete (window as unknown as { pressed?: string[] }).pressed);
+      await page.setContent(
+        page0(`<div ct="T">${btn("DETAIL", "Details")}${btn("DATA_SAVE", "Keep")}</div>
+<table id="grid#1" ct="STCS" lsdata="{29:{ColumnIDs:['A'],${sid(G, "GuiGridView").slice(1)}}" style="width:400px">
+  <thead><tr><th lsmatrixrowindex="0" lsmatrixcolindex="1" lsdata="{17:${sid(`${G}/colA`, "GuiTableColumn")}}">A</th></tr></thead>
+  <tbody><tr><td lsmatrixrowindex="1" lsmatrixcolindex="1">x</td></tr></tbody></table>`),
+      );
+    };
+    const pressed = () => page.evaluate(() => (window as unknown as { pressed?: string[] }).pressed ?? []);
+    await load();
+    // (a) DETAIL: judged as btn&DETAIL, and btn&DETAIL is what is pressed.
+    expect((await webguiAssessInFrame(page.mainFrame(), { do: "toolbar", id: "cntlX/shell", button: "DETAIL" })).risk).toBe("navigate");
+    expect(await webguiActInFrame(page.mainFrame(), { do: "toolbar", id: "cntlX/shell", button: "DETAIL" })).toStartWith(`pressed ${G}/btn&DETAIL`);
+    expect(await pressed()).toEqual(["DETAIL"]);
+    // (b) DATA_SAVE: a commit, and nothing pressed.
+    expect((await webguiAssessInFrame(page.mainFrame(), { do: "toolbar", id: "cntlX/shell", button: "DATA_SAVE" })).risk).toBe("commit");
+    expect(await pressed()).toEqual(["DETAIL"]);
+    // (c) Its text names the same button.
+    await load();
+    expect((await webguiAssessInFrame(page.mainFrame(), { do: "toolbar", id: "cntlX/shell", button: "Details" })).risk).toBe("navigate");
+    expect(await webguiActInFrame(page.mainFrame(), { do: "toolbar", id: "cntlX/shell", button: "Details" })).toStartWith(`pressed ${G}/btn&DETAIL`);
+    expect(await pressed()).toEqual(["DETAIL"]);
   });
 
   test("combo with a start two entries share is refused by chooseEntry itself: no entry clicked", async () => {
