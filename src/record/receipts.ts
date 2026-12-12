@@ -18,7 +18,7 @@ import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { privateDir } from "../cli/local.js";
 import { updateFileExclusive } from "../core/file-update.js";
-import { readRegular } from "./files.js";
+import { readRegular } from "../core/files.js";
 import { slug } from "./format.js";
 import type { SapTest } from "./format.js";
 import type { ReplayResult } from "./replay.js";

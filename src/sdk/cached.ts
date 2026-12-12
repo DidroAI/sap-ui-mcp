@@ -22,7 +22,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { atomicWrite } from "../record/files.js";
+import { atomicWrite } from "../core/files.js";
 import { parseTest, type SapTest, serializeTest, type Step } from "../record/format.js";
 import type { Phase, Repair } from "../record/repair.js";
 import { replay, type ReplayResult, type StepResult } from "../record/replay.js";
@@ -268,7 +268,7 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
   if (out.repaired && out.passed && options.save) {
     const target = typeof options.save === "string" ? options.save : path;
     if (target) {
-      // In one step, and never through a link at the target (record/files.ts).
+      // In one step, and never through a link at the target (core/files.ts).
       await atomicWrite(target, serializeTest(out.repaired));
       out.saved = target;
     }

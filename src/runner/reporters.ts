@@ -9,7 +9,7 @@
  * junit, json and html write a file (`outputFile`, default in outputDir).
  */
 import { renderTraceHtml } from "../trace/html.js";
-import { atomicWrite } from "../record/files.js";
+import { atomicWrite } from "../core/files.js";
 import { realpathSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -138,7 +138,7 @@ export const defaultTraceHtml: TraceHtml = async (tracePath) => {
   try {
     const page = await renderTraceHtml(parseTest(await readFile(tracePath, "utf8")), { baseDir: dirname(tracePath) });
     const out = tracePath.replace(/\.json$/i, ".html");
-    // A link there is replaced, never written through (record/files.ts).
+    // A link there is replaced, never written through (core/files.ts).
     await atomicWrite(out, page);
     return out;
   } catch {
@@ -178,7 +178,7 @@ ${rows.join("\n")}
 
 const DEFAULT_FILE: Record<Exclude<ReporterName, "list">, string> = { junit: "junit.xml", json: "results.json", html: "index.html" };
 
-/** A link at `path` is replaced, never written through (record/files.ts). */
+/** A link at `path` is replaced, never written through (core/files.ts). */
 async function write(path: string, text: string): Promise<string> {
   await mkdir(dirname(path), { recursive: true });
   await atomicWrite(path, text);
