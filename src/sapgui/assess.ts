@@ -97,12 +97,23 @@ function enterNamesHold(screen: Screen, win: string): boolean {
   return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w));
 }
 
+/**
+ * A value help's "Restrict Value Range" (F4's search criteria): the value help's program (SAPLSDH4) as the active one, its
+ * "Maximum No. of Hits" field (DDSHF4CTRL-MAXRECORDS) or one of its subscreens. Its body lists the search help's fields ("Deletion flag") and tabs, each
+ * with a "Multiple selection" button: they name what to search by, they ask nothing.
+ */
+function valueHelpCriteria(screen: Screen, w: Screen["windows"][number]): boolean {
+  return screen.program === "SAPLSDH4" || w.controls.some((c) => c.name === "DDSHF4CTRL-MAXRECORDS" || c.id.includes(":SAPLSDH4:"));
+}
+
 /** The question of the active popup, when it asks whether to save, post, delete... */
 export function commitQuestion(screen: Screen): string | undefined {
   const w = screen.windows.find((x) => x.id === screen.activeWindow);
   if (!w || w.id === "wnd[0]") return undefined;
   // A value-help hit list (list lines or a grid, no button of its own) is not a question, whatever its entries say.
   if (hitList(w)) return undefined;
+  // Nor are a value help's search criteria, whatever its fields are called.
+  if (valueHelpCriteria(screen, w)) return undefined;
   const usrButton = w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"));
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
   // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
