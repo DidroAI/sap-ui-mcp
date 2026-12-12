@@ -34,7 +34,7 @@ import { actsIn, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCR
 import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
-import { closestIds, closestText } from "../core/ids.js";
+import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
 import { allControls, controlLabels } from "./resolve.js";
 
 export { commitCode, commitWord } from "../core/words.js";
@@ -84,8 +84,6 @@ function tooltipKey(b: Control): number | undefined {
   return keys.find((k) => k !== undefined && SAVE_VKEYS.has(k)) ?? keys.find((k) => k !== undefined);
 }
 
-/** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
-const TABLE_CELL = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/;
 
 /** A value help's hit list in a popup: list lines or a grid, and no button of its own in its body. */
 function hitList(w: Screen["windows"][number]): boolean {
@@ -112,7 +110,7 @@ export function commitQuestion(screen: Screen): string | undefined {
   // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
   // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
   const view = viewDialog(screen.language, w.title);
-  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id && !(view && TABLE_CELL.test(c.id))).map((c) => clean(c.text));
+  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id && !(view && isTableCell(c.id))).map((c) => clean(c.text));
   // A popup titled like the main window carries the transaction's name, not a question.
   const own = clean(w.title) !== clean(screen.windows.find((x) => x.id === "wnd[0]")?.title);
   const question = [own ? w.title : "", ...texts].filter(Boolean).join(" ").replace(/\s+/g, " ");
@@ -527,7 +525,7 @@ export function kindRefusal(action: Action, target: Control): string | undefined
 }
 
 /** The last part of a control's id: `wnd[0]/usr/tabsTS/tabpT\01` -> `tabpT\01`. */
-const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+const tail = lastSegment;
 
 /**
  * The tab of a tab strip that an action's value names ({"do":"select","id":"tabsITEM_DETAIL","value":"tabpTABIDT16"}),
@@ -535,14 +533,14 @@ const tail = (id: string) => id.slice(id.lastIndexOf("/") + 1);
  * Selecting the strip with it is a click on that tab. An ActionError with the strip's tabs when the value names none.
  */
 export function stripTab(screen: Screen, strip: Control, value: unknown): Control {
-  const tabs = allControls(screen).filter((c) => c.type === "GuiTab" && c.id.startsWith(`${strip.id}/`) && !c.id.slice(strip.id.length + 1).includes("/"));
+  const tabs = allControls(screen).filter((c) => c.type === "GuiTab" && parentId(c.id) === strip.id);
   const want = typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
   const low = want.toLowerCase();
   const title = (c: Control) => clean(c.text || c.tip).toLowerCase();
   const own = want.replace(/^\/app\/con\[\d+\]\/ses\[\d+\]\//, "");
   const starts = low ? tabs.filter((t) => title(t).startsWith(low)) : [];
   const hit = want
-    ? (tabs.find((t) => t.id === own || t.id.endsWith(`/${own}`) || t.name === want || tail(t.id).toLowerCase() === low) ?? tabs.find((t) => title(t) === low) ?? (starts.length === 1 ? starts[0] : undefined))
+    ? (tabs.find((t) => t.id === own || endsWithId(t.id, own) || t.name === want || tail(t.id).toLowerCase() === low) ?? tabs.find((t) => title(t) === low) ?? (starts.length === 1 ? starts[0] : undefined))
     : undefined;
   if (hit) return hit;
   const first = tabs.find((t) => !t.selected && t.id !== strip.selectedTab) ?? tabs[0];

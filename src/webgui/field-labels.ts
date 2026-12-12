@@ -34,14 +34,15 @@
  */
 
 import { alike, commitWord } from "../core/words.js";
+import { lastSegment, parentId } from "../core/ids.js";
 
 const LABEL = /^(\S+) {2}label {2}(.+)$/;
 const FIELD = /^(\S+) {2}(field|dropdown) {2}(.*?)( ?= ".*)$/;
 /** A selection screen's text: the field it names, and whether it is the "to" of an interval. */
 const SELECTION_TEXT = /^txt%_(.+?)_%_APP_%-(TEXT|TO_TEXT)$/;
 
-const parent = (id: string) => id.slice(0, id.lastIndexOf("/") + 1);
-const last = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+const parent = parentId;
+const last = lastSegment;
 /** A field's name without its type prefix: ctxtSAUART-LOW -> SAUART-LOW. */
 const nameOf = (id: string) => last(id).replace(/^(ctxt|txt|cmb|pwd)/, "");
 /** A label's SAP name without its prefix: lbl*ZOBJ-LANG -> ZOBJ-LANG. */

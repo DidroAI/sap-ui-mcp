@@ -22,7 +22,7 @@
  */
 import { windowCheck, windowNote } from "../browser/window.js";
 import { compact, controlBlock } from "../core/compact.js";
-import { closestIds, closestText, menuSid, nearMiss, shortIds } from "../core/ids.js";
+import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
 import { lookCall, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
@@ -81,7 +81,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     let verdict = assessAction(resolved, view, menus, { language: facts.language, focus });
     // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved):
     // judged on the view with those rows read too, as the look read them.
-    const cell = tab ? null : /^(.+)\/[^/]+\[\d+,(\d+)\]$/.exec(String(action.id ?? "").trim());
+    const cell = tab ? null : cellIn(String(action.id ?? "").trim());
     const table = cell?.[1] ? resolveIn(view, cell[1]) : undefined;
     if (verdict.risk === "commit" && verdict.reason.includes("not on the screen the server read") && table && view.split("\n").some((l) => l.startsWith(`${table}  table  `))) {
       // The row is brought into the page's view and the table's cells read again, added to the ones read before.
@@ -108,6 +108,13 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
 }
 
 /** A screen that cannot be read cannot be ruled safe. */
+/** A table cell's id read as [id, table, row] (`.../tblX/txtY[2,5]` -> .../tblX, "5"); null for an id of no cell. */
+function cellIn(id: string): [string, string, string] | null {
+  const row = /.\[\d+,(\d+)\]$/.exec(lastSegment(id))?.[1];
+  const table = parentId(id);
+  return row !== undefined && table ? [id, table, row] : null;
+}
+
 const unreadable = (e: unknown): Assessment => ({ risk: "commit", reason: `the screen could not be read (${(e as Error).message.split("\n")[0]})` });
 
 /**
@@ -500,7 +507,7 @@ async function dateField(session: WebGuiSession, sid: string): Promise<string | 
   const line = view.split("\n").find((l) => l.startsWith(`${sid}  `)) ?? "";
   const value = /= "([^"]*)"/.exec(line)?.[1] ?? "";
   const dated = /\d/.test(value) && dateFormatOf(`"${value}"`) !== undefined;
-  return dated || /DAT|DATE|DATUM/i.test(sid.split("/").at(-1) ?? "") || /\bdate\b|datum|\bdt\b/i.test(line.split("  ")[2] ?? "") ? format : undefined;
+  return dated || /DAT|DATE|DATUM/i.test(lastSegment(sid)) || /\bdate\b|datum|\bdt\b/i.test(line.split("  ")[2] ?? "") ? format : undefined;
 }
 
 /** An action in a few words, for a message about it: `key 8`, `press wnd[0]/tbar[1]/btn[8]`, `okcode /nVA05`. */
@@ -840,7 +847,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // "(selected)" after a set, live 2026-11-23), so its text is taken away as in a grid cell.
       // An input field of a classic list (isListInput): on a fresh screen Ctrl+A there selects nothing and Delete
       // takes one character away (SE63, live 2026-12-11: "Testntrez ..."), so it is emptied as a cell too.
-      const tableCell = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(c.sid) || isListInput(c);
+      const tableCell = isTableCell(c.sid) || isListInput(c);
       const said = await typeInto(session, c.drawnAsText ? await openTextCell(session, c, loc) : loc, typed, c.type === "GuiTextEdit" || c.tag === "TEXTAREA", tableCell);
       if (typed !== String(a.value ?? "")) return `set ${c.sid}${said} (the date as "${typed}", the user's format ${iso})`;
       // A number typed in the other decimal notation than the screen's: SAP would read another number, or none.
@@ -929,7 +936,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (a.do === "click" && c.type === "GuiButton") return run(session, { ...a, do: "press" });
       // A cell of a table control that takes no input: its row is selected, as the agent meant on a list of
       // views or entries (MM02 "Select View(s)", bench 2026-12-06). The answer says it was the row.
-      const cell = /^(.*\/tbl[^/]+)\/[^/]+\[\d+,(\d+)\]$/.exec(c.sid);
+      const cell = isTableCell(c.sid) ? cellIn(c.sid) : null;
       if (a.do === "click" && cell?.[1] && c.readonly) {
         const at = tableAt(await freshView(session), cell[1]);
         if (at) return `${await run(session, { do: "select", id: cell[1], row: at.first + Number(cell[2]) })} (the click on its cell ${c.sid})`;

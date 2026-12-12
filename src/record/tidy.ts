@@ -41,6 +41,7 @@ import { vkeyNumber } from "../sapgui/keys.js";
 import { type Check, parametriseStep, type SapTest, type ScreenRefT, type Step } from "./format.js";
 import { OPTIONAL_SCREENS, replay, type ReplayOptions, type ReplayResult } from "./replay.js";
 import type { ParsedScreen } from "./screen.js";
+import { endsWithId, lastSegment, parentId } from "../core/ids.js";
 
 export interface Removal {
   rule: "abandoned" | "error" | "repeat";
@@ -78,7 +79,6 @@ const sameScreen = (a: ScreenRefT | undefined, b: ScreenRefT | undefined) => !!a
 const text = (s: Step) => (s.action ? actionText(s.action as NormalizedAction) : "(check only)");
 const range = (ns: number[]) => (ns.length === 1 ? `step ${ns[0]}` : `steps ${ns[0]}-${ns.at(-1)}`);
 const keyOf = (s: Step) => (s.action?.do === "key" ? vkeyNumber(s.action.key ?? s.action.value) : undefined);
-const lastSegment = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A screen reference as the replay's screen tests read it (they only look at program and title). */
@@ -182,7 +182,7 @@ export function tidy(original: SapTest, options: TidyOptions = {}): TidyResult {
   {
     const tabStrip = (s: Step) => {
       const id = String(s.target?.id ?? s.action?.id ?? "");
-      return /^tabp/.test(lastSegment(id)) ? id.slice(0, id.lastIndexOf("/")) : undefined;
+      return /^tabp/.test(lastSegment(id)) ? parentId(id) : undefined;
     };
     const local = (s: Step) => {
       const d = s.action?.do;
@@ -298,7 +298,7 @@ export function tidy(original: SapTest, options: TidyOptions = {}): TidyResult {
   for (const s of steps()) {
     const a = s.action;
     const h = s.target?.handle;
-    if (a && h && typeof a.id === "string" && (a.id === s.target?.id || s.target?.id.endsWith(`/${a.id}`)) && a.id !== h) {
+    if (a && h && typeof a.id === "string" && (a.id === s.target?.id || endsWithId(s.target?.id ?? "", a.id)) && a.id !== h) {
       a.id = h;
       short++;
     }

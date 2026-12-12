@@ -14,6 +14,7 @@
  * leaving the object, another object's page may show the same ids).
  */
 import { fieldId, isFioriView, sameControl, SET_BY_SAP, SET_BY_SAP_MEANS, valuesOf } from "./diff.js";
+import { lastSegment } from "./ids.js";
 
 /** The actions that enter a value in the control of their id. */
 const ENTRY = new Set(["set", "check", "combo"]);
@@ -51,7 +52,7 @@ function withinPage(action: { do: string; id?: unknown; value?: unknown; row?: u
   if (action.do !== "select" || action.row !== undefined || typeof action.id !== "string") return false;
   const id = action.id.replace(/^#/, "");
   // The tab itself, or its strip with the tab in `value`: not a control inside a tab, whose id has the tab in its path.
-  const own = id.slice(id.lastIndexOf("/") + 1);
+  const own = lastSegment(id);
   if (!fiori) return /^tabp/.test(own) || (/^tabs/.test(own) && typeof action.value === "string" && /^tabp/.test(action.value));
   const sections = /^SECTIONS (.*?) {2}\(select one/m.exec(last)?.[1]?.split(" | ").map((t) => t.replace(/ \(selected\)$/, ""));
   if (sections?.includes(action.id)) return true;

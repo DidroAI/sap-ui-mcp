@@ -205,7 +205,7 @@ export function extractLook(limits: {
    * parameter, else "". A "to" names no other field (KSB1's second column: the field right of a criterion is not its
    * "to"), and a criterion's name no field of another (a field of none, a description, keeps it); see rowName.
    */
-  const criterion = (sid: string) => /\/[a-z]+%_(.+)_%_APP_%-[A-Z_]+$/.exec(sid)?.[1] ?? /\/[a-z]+([^/]+)-(?:LOW|HIGH)$/.exec(sid)?.[1] ?? "";
+  const criterion = (sid: string) => /\/[a-z]+%_(.+)_%_APP_%-[A-Z_]+$/.exec(sid)?.[1] ?? /\/[a-z]+((?:[^/]|\/(?![a-z]))+)-(?:LOW|HIGH)$/.exec(sid)?.[1] ?? "";
   const LABELLED = /^Gui(C?TextField|PasswordField|ComboBox)$/;
   for (const el of Array.from(
     document.querySelectorAll("[data-ls*=\"Type:'GuiLabel'\"]"),
@@ -216,7 +216,7 @@ export function extractLook(limits: {
     const t = shownText(el);
     if (!t || !visible(el)) continue;
     const own = info(el).sid;
-    if (/\/lbl[^/]+$/.test(own) && !labelNamed.has(own)) labelNamed.set(own, t);
+    if (/\/lbl(?:[^/]|\/(?![a-z]))+$/.test(own) && !labelNamed.has(own)) labelNamed.set(own, t);
     const k = forId ? unesc(forId) : "";
     const field = k ? document.getElementById(k) : null;
     const after = !!field && visible(field) && el.getBoundingClientRect().left >= field.getBoundingClientRect().right - 1;
@@ -294,7 +294,7 @@ export function extractLook(limits: {
   };
   /** The name of a field: its label, else the label of its SAP name (S/4HANA writes some as lbl*NAME), else "". */
   const nameOf = (el: Element, sid: string) =>
-    labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl$1")) ?? labelNamed.get(sid.replace(/\/[a-z]+([^/]*)$/, "/lbl*$1")) ?? "";
+    labelFor.get(el.id) ?? labelNamed.get(sid.replace(/\/[a-z]+((?:[^/]|\/(?![a-z]))*)$/, "/lbl$1")) ?? labelNamed.get(sid.replace(/\/[a-z]+((?:[^/]|\/(?![a-z]))*)$/, "/lbl*$1")) ?? "";
 
   // SAP's message popup (a message shown in a window of its own): an icon label says its type, and the
   // text is cut over the labels MESSTXT1, MESSTXT2... The view gives it as the status bar's message is
@@ -445,7 +445,7 @@ export function extractLook(limits: {
     const type = ownType === "GuiSearchHelp" && el.getAttribute("ct") === "B" ? "GuiButton" : ownType;
     const button = type === "GuiButton" || type === "GuiToggleButton" || type === "GuiDropDownButton";
     // A grid is read whole, except its own toolbar: those buttons are controls of their own.
-    if (inHandled(el) && !(button && /\/tbar\/[^/]+$/.test(sid))) continue;
+    if (inHandled(el) && !(button && /\/tbar\/(?:[^/]|\/(?![a-z]))+$/.test(sid))) continue;
     if (sid.includes("sysInfoArea")) continue;
     // A toolbar too narrow for its buttons moves the last ones behind its ">>" button (lsToolbar--item-hidden).
     const overflow = button && !visible(el) && !!el.closest(".lsToolbar--item-hidden") && !!el.closest("[ct='T']") && visible(el.closest("[ct='T']")!);
@@ -461,7 +461,7 @@ export function extractLook(limits: {
         const drawnAsText = el.tagName !== "INPUT" && el.tagName !== "TEXTAREA";
         if (drawnAsText && el.getAttribute("role") !== "textbox") break;
         let colTitle = "";
-        if (/\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid)) {
+        if (/\/tbl(?:[^/]|\/(?![a-z]))+\/(?=[a-z])(?:[^/]|\/(?![a-z]))+\[\d+,\d+\]$/.test(sid)) {
           // A table-control cell (the input inside the cell).
           const tbl = el.closest("[data-ls*=\"Type:'GuiTableControl'\"]");
           if (tbl && !inView(el, tbl.getBoundingClientRect())) break;
@@ -472,7 +472,7 @@ export function extractLook(limits: {
             colTitle = headTitle(th);
           }
         }
-        const inTable = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid);
+        const inTable = /\/tbl(?:[^/]|\/(?![a-z]))+\/(?=[a-z])(?:[^/]|\/(?![a-z]))+\[\d+,\d+\]$/.test(sid);
         const own = nameOf(el, sid) || (inTable ? (tip ? "" : colTitle) : besideName(el));
         if (own && !inTable) nameKept(modal, sid);
         const described = describedBy.get(el.id);
@@ -513,7 +513,7 @@ export function extractLook(limits: {
         // button's name and no field's: it keeps a line (VL03N: the ship-to party's name and address after "Address").
         const target = forId ? document.getElementById(forId) : null;
         const besideButton =
-          !!target && info(target).type === "GuiButton" && !/\/lbl[^/]+$/.test(sid) && el.getBoundingClientRect().left >= target.getBoundingClientRect().right - 1;
+          !!target && info(target).type === "GuiButton" && !/\/lbl(?:[^/]|\/(?![a-z]))+$/.test(sid) && el.getBoundingClientRect().left >= target.getBoundingClientRect().right - 1;
         if (
           target &&
           visible(target) &&
@@ -604,7 +604,7 @@ export function extractLook(limits: {
         // its column is, and named, when it shows an icon only, by the icon's tooltip. With no name of its own it
         // is marked with its column's title: the title says what the column holds, not what the button does,
         // so the guard judges such a button as unknown (assess.ts, ICON_CELL).
-        const tblB = /\/tbl[^/]+\/[^/]+\[\d+,\d+\]$/.test(sid) ? el.closest("[data-ls*=\"Type:'GuiTableControl'\"]") : null;
+        const tblB = /\/tbl(?:[^/]|\/(?![a-z]))+\/(?=[a-z])(?:[^/]|\/(?![a-z]))+\[\d+,\d+\]$/.test(sid) ? el.closest("[data-ls*=\"Type:'GuiTableControl'\"]") : null;
         if (tblB && !inView(el, tblB.getBoundingClientRect())) break;
         let t = norm(h.innerText) || prop(ls, 4) || prop(ls, 0);
         if (!t && !tip && tblB) {
@@ -689,7 +689,7 @@ export function extractLook(limits: {
         for (const th of Array.from(
           el.querySelectorAll("th[data-ls*='GuiTableColumn']"),
         )) {
-          const name = /\/col([^/]+)$/.exec(info(th).sid)?.[1];
+          const name = /\/col((?:[^/]|\/(?![a-z]))+)$/.exec(info(th).sid)?.[1];
           if (name)
             byName.set(
               name,
@@ -748,7 +748,7 @@ export function extractLook(limits: {
           if (t)
             out(
               ci.modal,
-              `${ci.sid}  field  ${byName.get(ci.sid.replace(/.*\/[a-z]+([^/[]+)\[\d+,\d+\]$/, "$1")) ?? ""} = "${t}"  (read-only)`,
+              `${ci.sid}  field  ${byName.get(ci.sid.replace(/.*\/(?=[a-z])[a-z]+((?:[^/[]|\/(?![a-z]))+)\[\d+,\d+\]$/, "$1")) ?? ""} = "${t}"  (read-only)`,
             );
         }
         break;
@@ -770,7 +770,7 @@ export function extractLook(limits: {
         const names = colIdx.map((c, i) => {
           const th = m.heads.get(c);
           const name =
-            /\/col([^/]+)$/.exec(th ? info(th).sid : "")?.[1] ??
+            /\/col((?:[^/]|\/(?![a-z]))+)$/.exec(th ? info(th).sid : "")?.[1] ??
             colIds[i] ??
             String(c);
           return `${name}=${headTitle(th)}`;
@@ -785,7 +785,7 @@ export function extractLook(limits: {
         };
         const shown = m.rows.filter(([, r]) => inBox(r.tr));
         const total = Number.isNaN(s.total) ? m.rows.length : s.total;
-        const idOfCol = (c: number, i: number) => /\/col([^/]+)$/.exec(m.heads.get(c) ? info(m.heads.get(c)!).sid : "")?.[1] ?? colIds[i] ?? String(c);
+        const idOfCol = (c: number, i: number) => /\/col((?:[^/]|\/(?![a-z]))+)$/.exec(m.heads.get(c) ? info(m.heads.get(c)!).sid : "")?.[1] ?? colIds[i] ?? String(c);
         // A title above the column headers (the two lists of "Change Layout").
         const capEl = el.querySelector(".urST3Tit [ct='CP']");
         const cap = capEl ? prop(capEl.getAttribute("data-ls") ?? "", 1) || norm((capEl as HTMLElement).innerText) : "";
@@ -1622,6 +1622,13 @@ export function markControl(ident: string): MarkedControl | string {
     const controls = (inner.length ? inner : xs).filter((x) => x.type !== "GuiLabel");
     return controls.length ? controls : inner.length ? inner : xs;
   };
+  // An id's last segment, as core/ids.ts lastSegment: a "/" before a lower-case type prefix or after `shell` separates (`tabpITEMS_G/L` is one).
+  const sepAt = (id: string, at: number) => id[at] === "/" && (/^[a-z]$/.test(id[at + 1] ?? "") || /(?:^|\/)shell$/.test(id.slice(0, at)));
+  const lastSeg = (id: string) => {
+    let last = -1;
+    for (let at = id.indexOf("/"); at >= 0; at = id.indexOf("/", at + 1)) if (sepAt(id, at)) last = at;
+    return id.slice(last + 1);
+  };
   let want = ident.replace(/^ +| +$/g, "");
   let hits = pick(all.filter((x) => x.sid === want));
   // An id that names its window (wnd[1]/...) means a control of that window only.
@@ -1629,15 +1636,21 @@ export function markControl(ident: string): MarkedControl | string {
   if (!hits.length && want.startsWith("wnd[")) {
     const wnd = want.slice(0, want.indexOf("]") + 1);
     pool = all.filter((x) => x.sid.startsWith(`${wnd}/`));
-    want = want.slice(want.lastIndexOf("/") + 1);
+    want = lastSeg(want);
+    // Written without a type prefix after a container (wnd[0]/usr/RF05L-BELNR): the name, as core/ids.ts writtenLast.
+    for (let at = want.indexOf("/"); at > 0; at = want.indexOf("/", at + 1)) {
+      if (!/^(?:usr|wnd\[\d+\]|tbar\[\d+\]|shellcont(?:\[\d+\])?|tbl[A-Z0-9_]+|s?sub[A-Z0-9_]+:[A-Z0-9_/]+:\d{4})$/i.test(want.slice(0, at))) continue;
+      want = want.slice(at + 1);
+      at = -1;
+    }
   }
-  if (!hits.length) hits = pick(pool.filter((x) => x.sid.endsWith(`/${want}`)));
+  if (!hits.length) hits = pick(pool.filter((x) => x.sid.endsWith(`/${want}`) && sepAt(x.sid, x.sid.length - want.length - 1)));
   if (!hits.length) {
     // A field's SAP name (VBAK-AUART): the id's last segment without its type prefix.
     hits = pick(
       pool.filter(
         (x) =>
-          x.sid.slice(x.sid.lastIndexOf("/") + 1).replace(/^[a-z]+/, "") ===
+          lastSeg(x.sid).replace(/^[a-z]+/, "") ===
           want,
       ),
     );

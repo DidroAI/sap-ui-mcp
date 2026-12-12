@@ -19,7 +19,7 @@
  * controls is refused with the list of them.
  */
 import { compact, controlBlock } from "../core/compact.js";
-import { closestIds, closestText, nearMiss, severalText } from "../core/ids.js";
+import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../core/ids.js";
 import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
@@ -55,8 +55,8 @@ export function actTimeoutMs(action: Action): number {
   return Math.min(Math.round(t * 1000), MAX_TIMEOUT_MS);
 }
 
-/** A password field, by its type or by its id ("pwd" prefix). */
-const isPassword = (c: Control) => c.type === "GuiPasswordField" || /(^|\/)pwd[^/]*$/.test(c.id);
+/** A password field, by its type or by its id ("pwd" prefix; `pwd/NS/FIELD` too). */
+const isPassword = (c: Control) => c.type === "GuiPasswordField" || /(^|\/)pwd[^/]*$/.test(c.id) || /^pwd/.test(lastSegment(c.id));
 
 /** Types "set" may write a text into. */
 /** A row number of a grid or a table control: a whole number from 0. */

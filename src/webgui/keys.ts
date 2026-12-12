@@ -5,6 +5,7 @@
  */
 import { ActionError, type Action } from "../core/types.js";
 import { vkeyName } from "../core/vkeys.js";
+import { lastSegment } from "../core/ids.js";
 
 /**
  * The keys beyond Enter and the function keys that Web GUI sends (core/vkeys.ts NAMED_VKEYS): Ctrl+E, Ctrl+F and
@@ -75,7 +76,7 @@ export function nothingSent(a: Action): string | undefined {
   // A box ticked, a radio button chosen or a table row selected: Web GUI keeps it in the page until the next step,
   // which is how SAP works (live 2026-11-21: MM02's "Select View(s)" row answered "Nothing was sent", then Enter went on).
   // So is an entry chosen in a dropdown that has no function code of its own (VA02's delivery block, live 2026-11-21).
-  if (a.do === "check" || a.do === "combo" || (a.do === "select" && (a.row !== undefined || /(^|\/)rad[^/]*$/.test(String(a.id ?? "")))))
+  if (a.do === "check" || a.do === "combo" || (a.do === "select" && (a.row !== undefined || /^rad/.test(lastSegment(String(a.id ?? ""))))))
     return "(Set in the page: SAP gets it with the next Enter or key.)";
   return "Nothing was sent to SAP for this action: what changed (if anything) changed only in the page.";
 }

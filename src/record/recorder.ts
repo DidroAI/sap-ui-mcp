@@ -12,7 +12,7 @@
  */
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { tailHandle } from "../core/ids.js";
+import { lastSegment, tailHandle } from "../core/ids.js";
 import { wdaHandles } from "../webdynpro/ids.js";
 import { codeOf } from "../sdk/code.js";
 import type { NormalizedAction } from "../core/action.js";
@@ -92,7 +92,7 @@ async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> 
 export function secretField(action: Action, control: Control | undefined, password = false): "password" | "secret" | undefined {
   if (action.do !== "set" || typeof action.value !== "string" || action.value.startsWith("${")) return undefined;
   const id = String(action.id ?? "");
-  const segment = id.slice(id.lastIndexOf("/") + 1);
+  const segment = lastSegment(id);
   if (password || /^pwd/i.test(segment) || /password/i.test(control?.type ?? "") || (control?.value === "***" && control.type === "field")) return "password";
   if (SECRET_NAME.test(segment) || SECRET_NAME.test(control?.label ?? "")) return /passw|pwd|kennwort/i.test(`${segment} ${control?.label ?? ""}`) ? "password" : "secret";
   return undefined;

@@ -10,10 +10,11 @@
  */
 import { ActionError } from "../core/types.js";
 import type { Control, Screen } from "./facts.js";
+import { lastSeparator, writtenLast } from "../core/ids.js";
 
 /** Parses a table-control cell id `"<table>/<prefix><field>[<col>,<vrow>]"` in linear time. */
 function parseCellId(id: string): { table: string; prefix: string; field: string; col: number; vrow: number } | undefined {
-  const slash = id.lastIndexOf("/");
+  const slash = lastSeparator(id);
   if (slash < 0) return undefined;
   const seg = id.slice(slash + 1);
   const lb = seg.lastIndexOf("[");
@@ -149,7 +150,7 @@ export function focusedRow(screen: Screen): { table: Control; row: number } | un
  * exactly one table on the screen has such a column.
  */
 export function tableOfColumn(screen: Screen, ident: string): { table: Control; col: string } | undefined {
-  const want = ident.trim().replace(/^.*\//, "").replace(/\[\d+,\d+\]$/, "");
+  const want = writtenLast(ident.trim()).replace(/\[\d+,\d+\]$/, "");
   const field = want.replace(/^(ctxt|txt|cmb|chk|rad|btn|lbl|pwd)(?=[A-Z0-9_%])/, "");
   if (!field) return undefined;
   const all = screen.windows.flatMap((w) => w.controls);

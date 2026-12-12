@@ -12,7 +12,60 @@
  * controls is an error that lists them, never a guess.
  */
 
-const split = (id: string): string[] => id.split("/");
+/**
+ * Where segments of a scripting id meet: a "/" before a type prefix, which is
+ * lower case (`wnd`, `usr`, `ctxt`, `tabp`, `shell`). A "/" before anything
+ * else is part of a SAP name, which is upper case: the tab `tabpITEMS_G/L`, the
+ * field `ctxt/SCMTMS/TOR_ID`, the subscreen `subA:/CCEE/SAPLYUFI_FOKI:0100`
+ * are one segment each. After a control's `shell` every "/" separates: Web GUI writes a toolbar button of a
+ * grid by its function code (`.../shell/&MB_FILTER`, `.../shell/ZPOST`).
+ */
+const SEPARATOR = /\/(?=[a-z])|(?<=(?:^|\/)shell)\//g;
+
+/** Is the "/" at `at` a separator: before a type prefix, or after a control's `shell` (its toolbar's codes: `shell/&MB_FILTER`)? */
+const separatorAt = (id: string, at: number): boolean => id[at] === "/" && (/^[a-z]$/.test(id[at + 1] ?? "") || /(?:^|\/)shell$/.test(id.slice(0, at)));
+
+/** The segments of a scripting id or handle (`wnd[0]/usr/tabsX/tabpITEMS_G/L` -> wnd[0], usr, tabsX, tabpITEMS_G/L). */
+export const idSegments = (id: string): string[] => id.split(SEPARATOR);
+
+/** The index of the "/" before the last segment of an id, -1 for an id of one segment. */
+export function lastSeparator(id: string): number {
+  let at = -1;
+  for (const m of id.matchAll(SEPARATOR)) at = m.index;
+  return at;
+}
+
+/** The last segment of an id (`.../tabsX/tabpITEMS_G/L` -> tabpITEMS_G/L); the id itself when it has one segment. */
+export const lastSegment = (id: string): string => id.slice(lastSeparator(id) + 1);
+
+/** The id of the container of a control (`.../tabsX/tabpITEMS_G/L` -> .../tabsX); "" for an id of one segment. */
+export const parentId = (id: string): string => id.slice(0, Math.max(lastSeparator(id), 0));
+
+/** A segment that only holds others: a "/" after it separates even before an upper-case name. */
+const CONTAINER = /^(?:usr|wnd\[\d+\]|tbar\[\d+\]|shellcont(?:\[\d+\])?|tbl[A-Z0-9_]+|s?sub[A-Z0-9_]+:[A-Z0-9_/]+:\d{4})$/i;
+
+/**
+ * The last segment of an id as written by an agent, which may leave out a field's type prefix
+ * (`wnd[0]/usr/RF05L-BELNR`, `tblSAPMV13ATC/RV130-SELKZ[3,0]`): after a container segment (usr, wnd[n], a table,
+ * a subscreen) a "/" separates even before a name. Else as lastSegment (`.../tabpITEMS_G/L` -> tabpITEMS_G/L).
+ */
+export function writtenLast(id: string): string {
+  let last = lastSegment(id);
+  for (let at = last.indexOf("/"); at > 0; at = last.indexOf("/", at + 1)) {
+    if (!CONTAINER.test(last.slice(0, at))) continue;
+    last = last.slice(at + 1);
+    at = -1;
+  }
+  return last;
+}
+
+/** Are the last segments of `id` the segments of `tail` (`.../tabsX/tabpITEMS_G/L` ends with `tabpITEMS_G/L`, not with `L`)? */
+export const endsWithId = (id: string, tail: string): boolean => id.endsWith(`/${tail}`) && separatorAt(id, id.length - tail.length - 1);
+
+/** A cell of a table control: `.../tblSAPLSKBHTC_FIELD_LIST/txtGT_FIELD_LIST-SELTEXT[0,4]`. */
+export const isTableCell = (id: string): boolean => /.\[\d+,\d+\]$/.test(lastSegment(id)) && /^tbl./.test(lastSegment(parentId(id)));
+
+const split = idSegments;
 
 /** Does `handle` name the control `full`? */
 export function names(full: string, handle: string): boolean {
@@ -58,7 +111,7 @@ export function resolveId(ids: Iterable<string>, ident: string): Resolved {
       hits = hits.filter((id) => windowOf(id) === top);
     }
     if (hits.length > 1) {
-      const tail = hits.filter((id) => id.endsWith(`/${handle}`));
+      const tail = hits.filter((id) => endsWithId(id, handle));
       if (tail.length === 1) hits = tail;
     }
     return hits.length === 1 ? { id: hits[0] as string } : { several: hits };
@@ -68,7 +121,7 @@ export function resolveId(ids: Iterable<string>, ident: string): Resolved {
   if (want.startsWith("wnd[")) {
     const wnd = windowOf(want);
     const inWindow = pick(
-      want.slice(want.lastIndexOf("/") + 1),
+      writtenLast(want),
       all.filter((id) => windowOf(id) === wnd),
     );
     if (!("none" in inWindow)) return inWindow;
@@ -88,7 +141,7 @@ const bareName = (segment: string): string => segment.replace(/^[a-z]+/, "").toL
 const wantedName = (segment: string): string => segment.replace(/^(?:ctxt|txt|chk|rad|cmb|pwd|lbl)(?=[A-Z0-9_%/*])/, "").toLowerCase();
 
 /** The last segment of an id. */
-const lastOf = (id: string): string => id.slice(id.lastIndexOf("/") + 1);
+const lastOf = lastSegment;
 
 /** A label or a button: a nearly written id never means one (a label is not what is meant, a button may write). */
 const neverNear = (id: string): boolean => /^(lbl|btn)/.test(lastOf(id));
@@ -114,7 +167,7 @@ const neverNear = (id: string): boolean => /^(lbl|btn)/.test(lastOf(id));
 function nearly(all: string[], want: string): Resolved {
   const wnd = want.startsWith("wnd[") ? windowOf(want) : -1;
   const pool = wnd < 0 ? all : all.filter((id) => windowOf(id) === wnd);
-  const tail = lastOf(want);
+  const tail = writtenLast(want);
   /** One control: resolved; several: returned; none, or a button among them: undefined (the next rule). */
   const one = (hits: string[]): Resolved | undefined => {
     let h = [...new Set(hits)];
@@ -237,7 +290,7 @@ export function shortIds(ids: Iterable<string>): Map<string, string> {
   const all = [...new Set(ids)];
   const lastCount = new Map<string, number>();
   for (const id of all) {
-    const last = id.slice(id.lastIndexOf("/") + 1);
+    const last = lastSegment(id);
     lastCount.set(last, (lastCount.get(last) ?? 0) + 1);
   }
   const out = new Map<string, string>();
@@ -308,10 +361,10 @@ export const numberedSegment = (segment: string): boolean => /^[a-z]*\[[\d,]+\]$
  * by their label in code instead.
  */
 export function tailHandle(ids: Iterable<string>, full: string): string | undefined {
-  const last = full.slice(full.lastIndexOf("/") + 1);
-  if (!full.includes("/") || numberedSegment(last) || last === "shell") return undefined;
+  const last = lastSegment(full);
+  if (lastSeparator(full) < 0 || numberedSegment(last) || last === "shell") return undefined;
   const h = shortIds(ids).get(full);
-  if (!h || h === full || !full.endsWith(`/${h}`)) return undefined;
-  if (h.split("/").some(numberedSegment)) return undefined;
+  if (!h || h === full || !endsWithId(full, h)) return undefined;
+  if (split(h).some(numberedSegment)) return undefined;
   return h;
 }

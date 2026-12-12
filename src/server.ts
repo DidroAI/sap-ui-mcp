@@ -23,7 +23,7 @@ import { LOGON_REFUSAL } from "./core/words.js";
 import { queryView, searchView } from "./core/query.js";
 import { cellReadBack, cutFull, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
-import { names } from "./core/ids.js";
+import { endsWithId, idSegments, names } from "./core/ids.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
 import { ActionError, type Assessment, type Driver, type LookOptions, messageOf, type SessionInfo, type Surface } from "./core/types.js";
@@ -302,7 +302,7 @@ export function labelOn(view: string | undefined, id: unknown): string {
     for (const l of view.split("\n")) {
       const parts = l.trim().split("  ");
       const got = (parts[0] ?? "").replace(/\[\d+,\d+\]$/, "");
-      if (got !== want && !got.endsWith(`/${want}`) && !(loose && /^[a-z]+[A-Z%*/<_]/.test(got) && typeless(got) === want)) continue;
+      if (got !== want && !endsWithId(got, want) && !(loose && /^[a-z]+[A-Z%*/<_]/.test(got) && typeless(got) === want)) continue;
       const label = (parts[2] ?? "").replace(/\s*=.*$/, "").replace(/^"|"$/g, "").trim();
       return label.slice(0, 80);
     }
@@ -310,7 +310,7 @@ export function labelOn(view: string | undefined, id: unknown): string {
   // The id in braces is a handle, the line's own id (`tbar[0]`) that of the toolbar or strip that holds it: an
   // action that names the control by its whole id names both, in the window of the line's WINDOW block.
   const wantWindow = /^wnd\[\d+\]/.exec(want)?.[0];
-  const segs = want.split("/");
+  const segs = idSegments(want);
   const holds = (line: string) => segs.slice(0, -1).some((_, k) => names(segs.slice(0, k + 1).join("/"), line));
   let window = "wnd[0]";
   for (const l of view.split("\n")) {

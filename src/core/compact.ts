@@ -74,7 +74,7 @@
  *   in the rows shown, take input (a checkbox not read-only, ticked or not) or
  *   hold buttons, with their ids; the others by title only.
  */
-import { shortIds } from "./ids.js";
+import { lastSegment, lastSeparator, parentId, shortIds } from "./ids.js";
 import { decimalOf, numbersLine } from "./notation.js";
 import { lookCall, MAX_READ_ROWS, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
 
@@ -319,10 +319,10 @@ function parseCell(line: string): CellMatch | undefined {
   if (!sep) return undefined;
   const id = line.slice(0, sep.index + 1);
   const rest = line.slice(sep.index + sep[0].length);
-  const slash = id.lastIndexOf("/");
+  const slash = lastSeparator(id);
   if (slash < 0) return undefined;
   const tbl = id.slice(0, slash);
-  const tblSlash = tbl.lastIndexOf("/");
+  const tblSlash = lastSeparator(tbl);
   if (tblSlash < 0 || !tbl.startsWith("/tbl", tblSlash) || tbl.length <= tblSlash + 4 || tbl.indexOf("[", tblSlash + 4) >= 0) return undefined;
   const seg = id.slice(slash + 1);
   const lb = seg.lastIndexOf("[");
@@ -371,7 +371,6 @@ function stripTrailingParen(s: string): string {
 const LIST_CELL = /^(?<area>wnd\[\d+\]\/usr)\/(?<ctl>lbl|chk|txt|ctxt)\[(?<c>\d+),(?<r>\d+)\]$/;
 /** The id of a control line: everything before the first two spaces. */
 const idOf = (line: string): string => line.split("  ", 1)[0] ?? "";
-const lastSegment = (id: string): string => id.slice(id.lastIndexOf("/") + 1);
 
 /** The handles of the view before core/ids.ts: the last segment when unique, else the path below the user area. */
 function plainHandles(ids: string[]): Map<string, string> {
@@ -772,7 +771,7 @@ export function buttonName(text: string, shown?: string): string {
   return [name, ...notes].join("  ");
 }
 
-const parentOf = (id: string): string => id.slice(0, id.lastIndexOf("/"));
+const parentOf = parentId;
 /** A key as SAP GUI and the network reader name it: Web GUI says Escape for F12. */
 const keyText = (s: string): string => s.replace(/\(Escape\)$/, "(F12)");
 

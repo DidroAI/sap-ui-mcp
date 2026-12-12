@@ -12,7 +12,7 @@
  * When several controls match by name, one the user can change wins, and a field wins over its label.
  * A handle that names several controls is not guessed: `resolveStrict` says which they are.
  */
-import { resolveId } from "../core/ids.js";
+import { endsWithId, resolveId, writtenLast } from "../core/ids.js";
 import type { Control, Screen } from "./facts.js";
 
 /** Controls of all windows; the content of a GuiShell (its inner containers) is left out of name matching. */
@@ -55,10 +55,10 @@ export function resolve(screen: Screen, ident: string): Control | undefined {
   if (id.startsWith("wnd[")) {
     const exact = allControls(screen).find((c) => c.id === id);
     if (exact) return exact;
-    id = id.slice(id.lastIndexOf("/") + 1);
+    id = writtenLast(id);
   }
   let found = candidates(screen, screen.activeWindow ?? "wnd[0]").filter((c) => c.name === id);
-  if (!found.length) found = candidates(screen).filter((c) => c.id.endsWith(`/${id}`));
+  if (!found.length) found = candidates(screen).filter((c) => endsWithId(c.id, id));
   if (found.length) {
     const rank = (c: Control) => (c.changeable ? 0 : 2) + (c.type === "GuiLabel" ? 1 : 0);
     return [...found].sort((a, b) => rank(a) - rank(b))[0];
@@ -70,7 +70,7 @@ export function resolve(screen: Screen, ident: string): Control | undefined {
   };
   const named = (name: string) => candidates(screen, screen.activeWindow ?? "wnd[0]").filter((c) => c.name === name);
   // A field's id with the wrong type in front ("ctxtRF05L-BELNR" for txtRF05L-BELNR, live FB02 2026-11-25): its name.
-  const typed = /^(?:ctxt|txt|cmb|chk|rad|pwd)([A-Z0-9_%/][^/[\]]*)$/.exec(id);
+  const typed = /^(?:ctxt|txt|cmb|chk|rad|pwd)((?:[A-Z0-9_%]|\/(?![a-z]))(?:[^/[\]]|\/(?![a-z]))*)$/.exec(id);
   const name = typed ? (typed[1] as string) : id;
   if (typed) {
     const byName = near(named(name));

@@ -34,6 +34,7 @@ import { okcodeKind } from "./core/guard.js";
 import { type ReadArgs, readArgsOf } from "./core/reads.js";
 import { ActionError } from "./core/types.js";
 import { type ParsedScreen, parseScreen, stillWorking } from "./record/screen.js";
+import { endsWithId, idSegments } from "./core/ids.js";
 
 /**
  * The most warnings one Enter of a batch accepts, each with an Enter of its own. Live (Web GUI ECC, bench
@@ -316,7 +317,7 @@ const GENERIC = /^(shell|shellcont)(\[\d+\])?$/;
  */
 export function shortNote(note: string): string {
   return note.replace(/\bwnd\[\d+\]\/usr\/((?:[^\s/"]+\/)*[^\s/"]+)/g, (_m, path: string) => {
-    const segs = path.split("/");
+    const segs = idSegments(path);
     let at = segs.length - 1;
     while (at > 0 && GENERIC.test(segs[at] ?? "")) at--;
     return segs.slice(at).join("/").replace(/\/shellcont\//g, "/");
@@ -364,7 +365,7 @@ export function idOn(view: string, id: string): boolean {
   const tailOf = (x: string, y: string) => x.length > y.length && x.endsWith(y) && (/(--|::)$/.test(x.slice(0, x.length - y.length)) || (y.replace(/^:+/, "").length >= 4 && /[-:.]/.test(x.charAt(x.length - y.length - 1))));
   for (const l of view.split("\n")) {
     const got = lineId(l);
-    if (got === want || got.endsWith(`/${want}`)) return true;
+    if (got === want || (fiori ? got.endsWith(`/${want}`) : endsWithId(got, want))) return true;
     if (!fiori && !want.startsWith("#")) continue;
     for (const m of l.matchAll(/(?:^|\s)(?:#|id=)(\S+)/g)) {
       // Fiori: an id inside a list ("DISABLED #a \"A\", #b") or brackets ("(menu: #x)") ends before the "," or ")".

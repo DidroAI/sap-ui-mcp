@@ -16,6 +16,7 @@
  */
 import { alike } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
+import { lastSegment, parentId } from "../core/ids.js";
 
 /** Containers and frames: they hold controls and show nothing themselves. */
 const SKIP = new Set([
@@ -233,9 +234,12 @@ export function listsOnly(s: Screen): Screen {
 const GUI_BUTTONS = /^wnd\[\d+\]\/tbar\[0\]\/btn\[(418|419|446)\]$/;
 /** The prefix of a screen element's id that says its kind: "lbl", "ctxt", "txt", ... */
 const KIND = /^(lbl|ctxt|txt|cmb|chk|rad|pwd)(.+)$/;
-const last = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+const last = lastSegment;
 /** The container a control is in (a tab's strip): its parent's id. */
-const parentOf = (id: string) => id.slice(0, id.lastIndexOf("/"));
+const parentOf = parentId;
+/** A SAP name in its container, as a key (the name may hold a "/": `/SCWM/FIELD`). */
+const nameKey = (home: string, name: string | undefined) => `${home}\t${name ?? ""}`;
+const keyHome = (key: string) => key.slice(0, key.indexOf("\t"));
 
 /** What the user types into: a field or a dropdown. */
 const INPUTS = new Set(["GuiTextField", "GuiCTextField", "GuiComboBox"]);
@@ -261,7 +265,7 @@ function neighbourLabels(all: Control[], fields: Map<string, Control>, labels: S
     if (!INPUTS.has(f.type) || f.changeable !== true || esc(f.label) || esc(f.tip)) return;
     const home = parentOf(f.id);
     // A table control's columns name its cells; a classic list's cells are its own lines.
-    if (/\/tbl[^/]*$/.test(home) || LIST_CELL.test(last(f.id))) return;
+    if (/^tbl/.test(last(home)) || LIST_CELL.test(last(f.id))) return;
     for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
       const x = all[j];
       if (!x || parentOf(x.id) !== home || LIST_CELL.test(last(x.id))) return;
@@ -269,7 +273,7 @@ function neighbourLabels(all: Control[], fields: Map<string, Control>, labels: S
       // An icon (no text) is passed over.
       if (x.type === "GuiLabel" && !text) continue;
       const k = KIND.exec(last(x.id));
-      const owner = x.type === "GuiLabel" && k?.[1] === "lbl" ? fields.get(`${home}/${k[2]}`) : undefined;
+      const owner = x.type === "GuiLabel" && k?.[1] === "lbl" ? fields.get(nameKey(home, k[2])) : undefined;
       const isText = x.type === "GuiLabel" ? !owner || owner === f : x.type === "GuiTextField" && x.changeable === false && caption(x, text);
       if (text && isText && !labels.has(text) && !taken.has(x)) {
         f.label = text;
@@ -309,7 +313,7 @@ export function forAgent(s: Screen): Screen {
       const labels = new Set<string>();
       for (const c of all) {
         const k = KIND.exec(last(c.id));
-        if (k && k[1] !== "lbl") fields.set(`${c.id.slice(0, c.id.lastIndexOf("/") + 1)}${k[2]}`, c);
+        if (k && k[1] !== "lbl") fields.set(nameKey(parentOf(c.id), k[2]), c);
         if (c.label) labels.add(esc(c.label));
       }
       const taken = neighbourLabels(all, fields, new Set(labels));
@@ -324,7 +328,7 @@ export function forAgent(s: Screen): Screen {
         if (sel && c.changeable === false && (sel[1] === "OPTI_PUSH" ? !esc(c.text) : labels.has(esc(c.text)))) continue;
         if (c.type === "GuiLabel") {
           const k = KIND.exec(last(c.id));
-          const field = k?.[1] === "lbl" ? fields.get(`${c.id.slice(0, c.id.lastIndexOf("/") + 1)}${k[2]}`) : undefined;
+          const field = k?.[1] === "lbl" ? fields.get(nameKey(parentOf(c.id), k[2])) : undefined;
           const text = esc(c.text);
           if (field && text && esc(field.label) !== text) {
             // The field's own label (lbl<NAME>, SAP draws it for that field) names it, whatever LeftLabel gave it (SE16N:
@@ -447,8 +451,8 @@ function ownLabels(controls: Control[]): Control[] {
     if (sel && esc(c.text)) texts.set(esc(c.text), [...(texts.get(esc(c.text)) ?? []), { to: !!sel[1], of: criterion(c.name) }]);
     const k = KIND.exec(last(c.id));
     if (!k) continue;
-    if (k[1] === "lbl") labels.set(`${parentOf(c.id)}/${k[2]}`, esc(c.text));
-    else fields.add(`${parentOf(c.id)}/${k[2]}`);
+    if (k[1] === "lbl") labels.set(nameKey(parentOf(c.id), k[2]), esc(c.text));
+    else fields.add(nameKey(parentOf(c.id), k[2]));
   }
   return controls.map((c) => {
     const label = esc(c.label);
@@ -461,16 +465,16 @@ function ownLabels(controls: Control[]): Control[] {
     // The label of a field in another subscreen, with no label of that text in the field's own or in a screen around
     // it: it goes, tooltip or not (MIGO: "Plant" of the order's plant, in a subscreen, came on the movement type and
     // special stock left of it). A label of the parent screen still names a field of its subscreen (an item's plant).
-    const owners = k && labels.get(`${home}/${k[2]}`) !== label ? [...labels].filter(([, t]) => t === label).map(([f]) => f) : [];
+    const owners = k && labels.get(nameKey(home, k[2])) !== label ? [...labels].filter(([, t]) => t === label).map(([f]) => f) : [];
     const around = (f: string) => {
-      const p = parentOf(f);
+      const p = keyHome(f);
       return p === home || home.startsWith(`${p}/`);
     };
     if (owners.some((f) => fields.has(f)) && !owners.some(around) && !(c.changeable !== true && alike(esc(c.tip), label)))
       return { ...c, label: "" };
-    if (!esc(c.tip) || !k || labels.get(`${home}/${k[2]}`) === label) return c;
+    if (!esc(c.tip) || !k || labels.get(nameKey(home, k[2])) === label) return c;
     if (c.changeable !== true && alike(esc(c.tip), label)) return c;
-    for (const [field, text] of labels) if (text === label && fields.has(field) && field !== `${home}/${k[2]}` && parentOf(field) === home) return { ...c, label: "" };
+    for (const [field, text] of labels) if (text === label && fields.has(field) && field !== nameKey(home, k[2]) && keyHome(field) === home) return { ...c, label: "" };
     return c;
   });
 }

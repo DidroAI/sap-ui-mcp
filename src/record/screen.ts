@@ -21,6 +21,7 @@
 
 import { resolveWda } from "../webdynpro/ids.js";
 import { isDiagView, parseDiagView } from "./diag-screen.js";
+import { endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
 
 export interface ScreenRef {
   /** Transaction code, or on Fiori the app's intent. */
@@ -219,7 +220,8 @@ export function parseScreen(text: string): ParsedScreen {
       columns.set(id, titles ? titles.split(" | ").map((x) => x.trim()) : []);
     }
     // A table cell has no label of its own: it is its column's title and its row.
-    const cell = /^(.*\/tbl[^/[]+)\/[^/]+\[(\d+),(\d+)\]$/.exec(id);
+    const at = isTableCell(id) && !lastSegment(parentId(id)).includes("[") ? /\[(\d+),(\d+)\]$/.exec(id) : null;
+    const cell = at ? [id, parentId(id), at[1], at[2]] : null;
     if (cell && !c.label) {
       const title = columns.get(cell[1] ?? "")?.[Number(cell[2])];
       if (title) c.label = `${title}, row ${Number(cell[3]) + 1}`;
@@ -276,7 +278,6 @@ export const refOf = (s: ParsedScreen): ScreenRef => ({
   ...(s.title ? { title: s.title } : {}),
 });
 
-const lastSegment = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 /** "ctxtVBAK-VBELN" -> "VBAK-VBELN": SAP prefixes the field name with the control's type. */
 const fieldName = (segment: string) => segment.replace(/^[a-z]+/, "");
 
@@ -302,7 +303,7 @@ export function locate(screen: ParsedScreen, id: string): Located | undefined {
   const exacts = cs.filter((c) => c.id === id);
   const exact = exacts.find((c) => c.window === top) ?? exacts[0];
   if (exact) return { control: exact, by: "exact" };
-  const tail = cs.filter((c) => c.id.endsWith(`/${id}`));
+  const tail = cs.filter((c) => endsWithId(c.id, id));
   if (tail.length === 1 && tail[0]) return { control: tail[0], by: id.startsWith("wnd[") ? "segment" : "exact" };
   const seg = lastSegment(id);
   // Toolbar buttons, menus, list labels and shells are numbered (btn[8], menu[1], lbl[1,13], shell),

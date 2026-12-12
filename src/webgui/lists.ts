@@ -284,7 +284,7 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
 }
 
 /** A cell of a table control in the full view: "<table>/<ctl><NAME>[c,r]  <kind>  ...". */
-const TABLE_CELL = /^(.+)\/([a-z]+)([^/[\s]+)\[(\d+),(\d+)\] {2}(\S+)/;
+const TABLE_CELL = /^(.+)\/([a-z]+)((?:[^/[\s]|\/(?![a-z]))+)\[(\d+),(\d+)\] {2}(\S+)/;
 const norm = (s: string) => s.replace(/\s+/g, " ").replace(/^ | $/g, "").toLowerCase();
 
 /**

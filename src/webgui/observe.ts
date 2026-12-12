@@ -28,6 +28,7 @@
  * becomes an unmapped step: a replay stops there and says so.
  */
 import type { Action, Assessment, ObservedStep } from "../core/types.js";
+import { endsWithId, lastSegment } from "../core/ids.js";
 
 /** One entry of a Web GUI request. */
 export interface Post {
@@ -62,7 +63,7 @@ export function postsOf(body: string | null | undefined): Post[] | undefined {
 export const WITHHELD = "withheld/";
 const WITHHELD_TEXT = "a step whose content was kept back (it may hold a password)";
 
-const segmentOf = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+const segmentOf = lastSegment;
 /** "type=node&node_key=0000000005" -> { type: "node", node_key: "0000000005" } */
 const params = (content: string | undefined): Record<string, string> => {
   const out: Record<string, string> = {};
@@ -284,7 +285,7 @@ export class PersonWatch {
 
   /** The server's key for a field id: its id may be short (ctxtVBAK-BSTKD) or full (wnd[0]/usr/ctxtVBAK-BSTKD). */
   private serverKey(id: string): string | undefined {
-    return [...this.serverValues.keys()].find((k) => k === id || id.endsWith(`/${k}`));
+    return [...this.serverValues.keys()].find((k) => k === id || endsWithId(id, k));
   }
 
   /** Is this entry the value the server typed, not yet sent? A field the person changed since is theirs. */
@@ -348,7 +349,7 @@ export class PersonWatch {
     // A transaction's first screen: the values SAP filled in that the person left as they were.
     if (this.first) {
       const posted = new Set(seen.posted);
-      const typed = (id: string) => [...typedIds].some((k) => k === id || id.endsWith(`/${k}`));
+      const typed = (id: string) => [...typedIds].some((k) => k === id || endsWithId(id, k));
       for (const f of filledFields(before)) if (!posted.has(f.id) && !typed(f.id)) steps.push({ action: { do: "set", id: f.id, value: f.value }, before, after: before, risk: this.rate({ do: "set", id: f.id, value: f.value }, before), at, prefilled: true });
     }
     this.first = seen.okcode;

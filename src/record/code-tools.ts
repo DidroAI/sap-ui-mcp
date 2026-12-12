@@ -55,6 +55,7 @@ import type { Recorder } from "./recorder.js";
 import type { Serial } from "./tools.js";
 import type { CallFact } from "./code-checks.js";
 import { MAX_CODE, workflowStaticFacts, workflowStaticProblems, workflowTypeProblems } from "./workflow-types.js";
+import { writtenLast } from "../core/ids.js";
 
 export const CODE_SUFFIX = ".sap.ts";
 
@@ -556,6 +557,6 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
 
 /** A control id without its window path and type prefix, as code and recordings may write it either way. */
 function bareId(id: string): string {
-  const last = id.trim().replace(/^.*\//, "");
+  const last = writtenLast(id.trim());
   return /^[a-z]+[A-Z%<*]/.test(last) ? last.replace(/^[a-z]+/, "").toLowerCase() : last.toLowerCase();
 }
