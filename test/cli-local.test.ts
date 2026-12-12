@@ -83,6 +83,26 @@ describe("underLock", () => {
     expect(order).toEqual(["a in", "a out", "b in", "b out"]);
   });
 
+  test("a live holder stalled along with its waiter keeps its lock", async () => {
+    // A stall longer than staleMs (loaded runner, machine asleep) makes the holder's touch and the waiter's poll
+    // both overdue; the waiter may run first. Stalls of 70, 100 and 200 ms at several timer phases.
+    const lock = join(scratch(), "x.lock");
+    const order: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const a = underLock(lock, async () => (order.push("a in"), await held, order.push("a out")), { staleMs: 60 });
+    await sleep(20);
+    const b = underLock(lock, async () => order.push("b in"), { staleMs: 60 });
+    for (const stall of [70, 100, 200])
+      for (const gap of [1, 9, 17, 25]) {
+        await sleep(gap);
+        for (const end = Date.now() + stall; Date.now() < end; );
+      }
+    release();
+    await Promise.all([a, b]);
+    expect(order).toEqual(["a in", "a out", "b in"]);
+  }, 20_000);
+
   test.skipIf(!unix)("at the end, a holder whose lock was taken from it leaves the new holder's lock", async () => {
     const lock = join(scratch(), "x.lock");
     await underLock(lock, async () => {
