@@ -30,6 +30,7 @@ import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, Screen, Session
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
 import { vkeyNumber } from "./keys.js";
 import { HostError, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
+import { behindPopup } from "./popup.js";
 import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "./resolve.js";
 import { cellParts, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
 import { type Blocking, blockedAfterText, blockedLine, blockedText, blockedTitle, blockingBox } from "./dropped.js";
@@ -50,6 +51,9 @@ export const SCRIPTING_OFF = "SAP GUI is running but scripting is off (in SAP GU
  * How long one action may take: 180 s, or the action's own "timeout" in
  * seconds (a report started with F8 can run for minutes), up to 600 s.
  */
+/** The action an internal step is (run's "do"), as the agent wrote it: for the answer that refuses it. */
+const SENT_AS: Record<string, string> = { cell: "set", editor: "set", selectrow: "select" };
+
 export function actTimeoutMs(action: Action): number {
   const t = Number(action.timeout);
   if (!Number.isFinite(t) || t <= 0) return ACT_MS;
@@ -978,6 +982,7 @@ class SapguiDriver implements Driver {
         // A menu button: "value" is the entry to choose; without it the answer is the menu's entries.
         // Trimmed as the guard judged it (assess.ts toolbarEntry).
         const entry = toolbarEntry(action.value);
+        this.coveredCheck(screen, id, "toolbar");
         this.last = undefined;
         this.treeFrom = {};
         const r = await this.send<{ menu?: [string, string][] }>({ do: "toolbar", id, button: action.button, ...(entry ? { menu: entry } : {}) }, timeoutMs);
@@ -1018,7 +1023,18 @@ class SapguiDriver implements Driver {
     return then(found.cell);
   }
 
+  /**
+   * A control of a window behind a modal popup: SAP GUI scripting takes the call and SAP ignores it (field test
+   * 2026-12-12: "select tabpTAB2" answered while the popup stayed open). Refused at once, naming the popup, as Web GUI
+   * does. Checked where a step is sent, after the action itself was judged sound; a scroll only reads (not checked).
+   */
+  private coveredCheck(screen: Screen, id: string, doing: string): void {
+    const covered = behindPopup(screen, id, doing);
+    if (covered) throw new ActionError(covered);
+  }
+
   private async run(action: Record<string, unknown>, note: string, timeoutMs = ACT_MS): Promise<string> {
+    if (typeof action.id === "string") this.coveredCheck(await this.screen(true), action.id, SENT_AS[String(action.do)] ?? String(action.do));
     const prior = this.last;
     this.last = undefined;
     const local = prior && Date.now() - prior.at < FRESH_MS ? typed(prior.screen, action) : undefined;

@@ -17,8 +17,6 @@ import { ORDER_EN } from "./scenario.js";
 
 contract(sapgui);
 
-const SET = normalizeAction({ do: "set", id: "wnd[0]/usr/txtVBAK-BSTNK", value: "PO-2" });
-
 /** Two sessions of one logon, each its own world: the host answers for both, as SAP GUI's object tree does. */
 function twoSessions() {
   const first = new SapGuiWorld(ORDER_EN, "popup");
@@ -54,7 +52,8 @@ describe("Windows scripting: a stale COM session", () => {
     const o = await openSapGui(ORDER_EN, "popup");
     expect(await o.driver.look({ compact: true })).toContain("Exit Document");
     o.world.closed = true;
-    const e = (await o.driver.act(SET).catch((x: unknown) => x)) as Error;
+    // On the popup in front: a control of the window behind it is refused before anything is sent (test/sapgui/behind-popup.test.ts).
+    const e = (await o.driver.act(normalizeAction({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION_CAN" })).catch((x: unknown) => x)) as Error;
     expect(e).toBeInstanceOf(ActionError);
     expect(e.message).toBe("This SAP GUI session is closed (by the user, or SAP ended it: a timeout, a dropped connection). Call sap_sessions to see what is open.");
     expect(o.world.sent).toEqual([]);
