@@ -81,8 +81,8 @@ describe("SAP-92: the server starts without the npm registry", () => {
     expect(r.lines.slice(at + 1, at + 5)).toEqual([
       "    Claude Code: claude mcp remove sap-ui-automation -s user, then run setup again",
       "    Codex: codex mcp remove sap-ui-automation, then run setup again",
-      '    Cursor: delete "sap-ui-automation" under "mcpServers" in ~/.cursor/mcp.json, then run setup again',
-      '    Goose: delete "sap-ui-automation" under "extensions" in ~/.config/goose/config.yaml, then run setup again',
+      `    Cursor: delete "sap-ui-automation" under "mcpServers" in ${join("~", ".cursor", "mcp.json")}, then run setup again`,
+      `    Goose: delete "sap-ui-automation" under "extensions" in ${join("~", ".config", "goose", "config.yaml")}, then run setup again`,
     ]);
     // Already with --prefer-offline: nothing to say.
     writeFileSync(cursor, '{"mcpServers": {"sap-ui-automation": { "command": "npx", "args": ["-y", "--prefer-offline", "sap-ui-automation"] }}}');
@@ -97,7 +97,7 @@ describe("SAP-93: VS Code is found, and gets the Copilot user file", () => {
     const stale = '{\n  "servers": {\n    "sap-ui-automation": { "type": "stdio", "command": "npx", "args": ["-y", "sap-ui-automation"] }\n  }\n}\n';
     writeFileSync(join(home, ".vscode", "mcp.json"), stale);
     const r = setup({ dryRun: false, only: ["vscode"], cwd: home, onPath: none, skills: false, verbose: true }, {}, "linux", home);
-    expect(r.lines.some((l) => l.includes("server added to ~/.copilot/mcp-config.json"))).toBe(true);
+    expect(r.lines.some((l) => l.includes(`server added to ${join("~", ".copilot", "mcp-config.json")}`))).toBe(true);
     expect(JSON.parse(read(join(home, ".copilot", "mcp-config.json"))).mcpServers["sap-ui-automation"].type).toBe("local");
     expect(read(join(home, ".vscode", "mcp.json"))).toBe(stale);
   });
