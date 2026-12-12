@@ -11,17 +11,17 @@
  *   next action's id is in that popup and it does not write (`goesOnAfter`);
  * - the status bar shows an error, a warning or a termination (a warning an
  *   Enter raised on its own screen is first accepted with Enter, `MAX_WARNINGS`
- *   at most, each judged by the guard as a typed Enter: server.ts `acceptWarnings`; an error an Enter or a typed
+ *   at most, each judged by the guard as a typed Enter: batch-runner.ts `acceptWarnings`; an error an Enter or a typed
  *   field raised goes on into the next actions that type into the same screen, up to an Enter that sends them; any
- *   other action then, and a write later in the batch, waits: server.ts `runBatch`);
+ *   other action then, and a write later in the batch, waits: batch-runner.ts `runBatch`);
  * - the screen is another one (transaction, program or screen number), and
- *   the next action is not sure to belong there (`goesOnAfter` in server.ts:
+ *   the next action is not sure to belong there (`goesOnAfter` in batch-runner.ts:
  *   it goes on when the next action's id is on the new screen and it does
  *   not write);
  * - the step's `expect` is not met;
  * - SAP is still working on the step, or its answer was lost (`lostAnswer`).
  * - the step may write (the guard judged it a commit, and it ran): its line keeps SAP's message from right
- *   after it, and no later step runs, so no later message can hide that a write happened (server.ts `runBatch`).
+ *   after it, and no later step runs, so no later message can hide that a write happened (batch-runner.ts `runBatch`).
  *
  * A step says what it knows will happen with `expect`, and the batch goes on
  * through it: `{"screen":"4001"}` (also `transaction`, `title`),
@@ -446,4 +446,15 @@ export function sinceJudged(judged: string, now: string): { why: "busy" | "lost"
   if (lostAnswer(now)) return { why: "lost", text: "SAP's answer to a step before it was lost on the connection after it was judged. Read the screen below and its NOTE, then send it again" };
   if (steady(judged) === steady(now)) return undefined;
   return { why: "screen", text: `the screen changed after it was judged: it is now ${where(parseScreen(now))}. Read the screen below; send it again only if it is still what you want here` };
+}
+
+/** An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`). `view`: the screen read then. */
+export class NotRun extends ActionError {
+  constructor(
+    readonly why: string,
+    message: string,
+    readonly view: string,
+  ) {
+    super(message);
+  }
 }
