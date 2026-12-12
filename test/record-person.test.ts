@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFile, rm } from "node:fs/promises";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -400,15 +400,18 @@ describe("a person recording", () => {
     const { sap, driver, person } = personSap();
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const inWatch = new Promise<void>((r) => (entered = r));
     const watchPerson = driver.watchPerson!.bind(driver);
     const slow: Driver = Object.assign(Object.create(driver) as Driver, {
       watchPerson: async (...a: Parameters<typeof watchPerson>) => {
+        entered();
         await gate;
         return watchPerson(...a);
       },
     });
     const watching = recorder.watch(slow, sap.info, "slow start", { busy: () => false }).catch((e: Error) => e.message);
-    await new Promise((r) => setTimeout(r, 10));
+    await inWatch;
     const stopping = recorder.stop();
     open();
     await watching;
@@ -420,6 +423,91 @@ describe("a person recording", () => {
     await recorder.start(sap.driver(), sap.info, "agent after");
     await displayByHand(person);
     expect((await recorder.stop()).test.steps).toHaveLength(0);
+  });
+
+  test("a watch stopped as soon as its recording is on is not left running", async () => {
+    const { recorder, read } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    const notes: string[] = [];
+    let stopping: ReturnType<Recorder["stop"]> | undefined;
+    // Stopped the moment the recording says "on": watch() has not yet come back from starting it.
+    recorder.onChange((n) => {
+      notes.push(n.state);
+      if (n.state === "on") stopping ??= recorder.stop();
+    });
+    const answer = await recorder.watch(driver, sap.info, "stopped early", { busy: () => false }).catch((e: Error) => e.message);
+    expect(answer).toBe('The recording "stopped early" was stopped before the watch had started: nothing was recorded. Start it again.');
+    const { test: t } = await stopping!;
+    expect(t.steps).toHaveLength(0);
+    expect(recorder.watching).toBe(false);
+    expect(recorder.recording).toBe(false);
+    expect(notes).toEqual(["on", "off"]);
+    // The file is the stop's, as its answer says: no step in it.
+    expect(parseTest(await read("stopped-early.saptest.json")).steps).toHaveLength(0);
+    // An agent recording after it gets none of the person's clicks.
+    await recorder.start(sap.driver(), sap.info, "agent after");
+    await displayByHand(person);
+    expect((await recorder.stop()).test.steps).toHaveLength(0);
+  });
+
+  test("a stop that fails while the watch starts leaves the recording on with its watch", async () => {
+    const { dir, recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    const file = join(dir, "stop-fails.saptest.json");
+    let stopping: Promise<string> | undefined;
+    // The moment the recording says "on", its file cannot be written any more (a directory is in its place), then stop.
+    recorder.onChange((n) => {
+      if (n.state !== "on" || stopping) return;
+      rmSync(file, { force: true });
+      mkdirSync(file);
+      writeFileSync(join(file, "keep"), "");
+      stopping = recorder.stop().then(() => "stopped", () => "failed");
+    });
+    const answer = await recorder.watch(driver, sap.info, "stop fails", { busy: () => false });
+    expect(await stopping).toBe("failed");
+    expect(answer).toStartWith("Recording a person on");
+    expect(recorder.recording).toBe(true);
+    expect(recorder.watching).toBe(true);
+    rmSync(file, { recursive: true, force: true });
+    await displayByHand(person);
+    const { test: t } = await recorder.stop();
+    expect(t.steps.length).toBeGreaterThan(0);
+    expect(recorder.watching).toBe(false);
+    expect(recorder.recording).toBe(false);
+  });
+
+  test("a stop that fails while watchPerson starts keeps the watch it waited for", async () => {
+    const { dir, recorder } = await recorderIn();
+    const { sap, driver, person } = personSap();
+    const file = join(dir, "slow-fails.saptest.json");
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const inWatch = new Promise<void>((r) => (entered = r));
+    const watchPerson = driver.watchPerson!.bind(driver);
+    const slow: Driver = Object.assign(Object.create(driver) as Driver, {
+      watchPerson: async (...a: Parameters<typeof watchPerson>) => {
+        entered();
+        await gate;
+        return watchPerson(...a);
+      },
+    });
+    const watching = recorder.watch(slow, sap.info, "slow fails", { busy: () => false });
+    await inWatch;
+    rmSync(file, { force: true });
+    mkdirSync(file);
+    writeFileSync(join(file, "keep"), "");
+    const stopping = recorder.stop().then(() => "stopped", () => "failed");
+    open();
+    expect(await watching).toStartWith("Recording a person on");
+    expect(await stopping).toBe("failed");
+    expect(recorder.recording).toBe(true);
+    expect(recorder.watching).toBe(true);
+    rmSync(file, { recursive: true, force: true });
+    await displayByHand(person);
+    const { test: t } = await recorder.stop();
+    expect(t.steps.length).toBeGreaterThan(0);
+    expect(recorder.watching).toBe(false);
   });
 
   test("a recording stopped while an action runs keeps that step, and the action answers as it ran", async () => {

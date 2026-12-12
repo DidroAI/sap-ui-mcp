@@ -186,6 +186,10 @@ export class Recorder {
   private watcher: PersonWatcher | undefined;
   /** A watch still starting: `stop` and `close` wait for it, so none is left running. */
   private starting: Promise<unknown> | undefined;
+  /** The recordings `stop` is ending: a watch that starts for one of them meanwhile is not kept. */
+  private readonly ending = new WeakSet<SapTest>();
+  /** A `stop` under way: a watch that sees its recording ending waits for it, and is kept if the stop fails. */
+  private stopping: Promise<unknown> | undefined;
   /** Actions being recorded now: `stop` waits for them, so a step that ran is in the file. */
   private readonly acting = new Set<Promise<unknown>>();
 
@@ -264,12 +268,17 @@ export class Recorder {
   }
 
   async start(driver: Driver, info: SessionInfo, name: string, description?: string, replace = false, options: { actor?: "person" | "agent" } = {}): Promise<string> {
+    return (await this.begin(driver, info, name, description, replace, options)).text;
+  }
+
+  /** `start`, with the recording it made: a `stop` may end it before this returns. */
+  private async begin(driver: Driver, info: SessionInfo, name: string, description: string | undefined, replace: boolean, options: { actor?: "person" | "agent" }): Promise<{ text: string; test: SapTest }> {
     if (this.test) throw new Error(`A recording is already on ("${this.test.name}", ${this.test.steps.length} steps). Stop it first with {"op":"stop"}.`);
     const path = this.pathOf(name);
     if (!replace && (await lstat(path).then(() => true, () => false))) throw new Error(`${path} exists. Choose another name, or pass replace=true to record over it.`);
     const screen = await screenOf(driver, this.options.pollMs);
     if (screen.logon) throw new Error("The session is on the logon screen: log on first.");
-    this.test = {
+    const test: SapTest = {
       format: FORMAT,
       name,
       ...(description ? { description } : {}),
@@ -286,11 +295,13 @@ export class Recorder {
       variables: {},
       steps: [],
     };
+    this.test = test;
     this.sessionId = info.id;
     this.path = path;
     this.skipped = 0;
-    await this.save();
-    this.notify(this.test, "on");
+    await this.save(test, path);
+    // Said only while it is on: a `stop` during the save has said "off" already.
+    this.notify(test, "on");
     const t = screen.transaction;
     const clean =
       screen.surface === "webdynpro"
@@ -299,7 +310,7 @@ export class Recorder {
     // A popup open now is not in the recording: a replay cancels it before its first step, so a first step that answers it would find nothing.
     const popup = screen.windows.filter((w) => isPopupId(w.id)).at(-1);
     const open = popup ? ` A popup is open ("${popup.title}"): a replay closes any popup before its first step, so answering this one as the first step cannot be replayed. Close it${screen.surface === "webdynpro" ? "" : ", then start the test with an okcode"}.` : "";
-    return `Recording "${name}" on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Every sap_act that works is now a step. ${clean}${open}`;
+    return { test, text: `Recording "${name}" on ${info.surface} ${info.system ?? "?"}${info.client ? `/${info.client}` : ""}, to ${path}. Every sap_act that works is now a step. ${clean}${open}` };
   }
 
   /**
@@ -463,13 +474,19 @@ export class Recorder {
     const refused = this.refusePerson?.(info);
     if (refused) throw new Error(refused);
     if (!driver.watchPerson) throw new Error(`Recording a person works in Web GUI only for now: this session is ${info.surface === "sapgui" ? "SAP GUI for Windows" : info.surface === "fiori" ? "Fiori" : info.surface === "webdynpro" ? "Web Dynpro" : info.surface}. Not yet supported there.`);
-    await this.start(driver, info, name, options.description, options.replace === true, { actor: "person" });
-    const path = this.path;
-    const test = this.test;
+    const { test } = await this.begin(driver, info, name, options.description, options.replace === true, { actor: "person" });
+    const path = this.pathOf(name);
+    // Ending: the stop's outcome decides. A stop that fails leaves the recording on, and its watch is kept.
+    const stopped = async () => {
+      if (this.test === test && this.ending.has(test)) await this.stopping?.catch(() => {});
+      return this.test !== test || this.ending.has(test);
+    };
+    // Stopped while the recording started: no watch is started for it. `stop` saved it and said "off".
+    if (await stopped()) throw new Error(`The recording "${name}" was stopped before the watch had started: nothing was recorded. Start it again.`);
     // The policy can come while the recording starts: checked again, so no recording runs against it.
     const late = this.refusePerson?.(info);
     if (late) {
-      if (test && this.test === test) {
+      if (this.test === test && !this.ending.has(test)) {
         const session = this.sessionId;
         this.test = undefined;
         this.sessionId = undefined;
@@ -494,7 +511,7 @@ export class Recorder {
       watcher = await starting;
     } catch (e) {
       // No watch: no recording either.
-      if (test && this.test === test) {
+      if (this.test === test && !this.ending.has(test)) {
         const session = this.sessionId;
         this.test = undefined;
         this.sessionId = undefined;
@@ -504,7 +521,7 @@ export class Recorder {
     } finally {
       if (this.starting === starting) this.starting = undefined;
     }
-    if (this.test !== test) {
+    if (await stopped()) {
       // Stopped while the watch was starting: it ends here, never left running.
       await watcher.stop().catch(() => {});
       throw new Error(`The recording "${name}" was stopped before the watch had started: nothing was recorded. Start it again.`);
@@ -515,7 +532,7 @@ export class Recorder {
       // The policy came while the watch started: the recording ends. Nothing seen yet: no file is left
       // under that name, as the refusal says. A step seen already: saved, and the error says where.
       await this.stop().catch(() => {});
-      const n = test?.steps.length ?? 0;
+      const n = test.steps.length;
       if (n === 0) {
         if (path) await rm(path, { force: true }).catch(() => {});
         throw new Error(lateWatch);
@@ -686,16 +703,36 @@ export class Recorder {
   }
 
   async stop(): Promise<{ test: SapTest; path: string; text: string }> {
-    this.need();
-    await this.settle();
-    this.need();
-    // A person recording: what was seen until now is recorded, then the watch ends.
-    const w = this.watcher;
-    this.watcher = undefined;
-    await w?.stop().catch(() => {});
-    const test = this.need();
+    const run = this.end();
+    this.stopping = run;
+    try {
+      return await run;
+    } finally {
+      if (this.stopping === run) this.stopping = undefined;
+    }
+  }
+
+  private async end(): Promise<{ test: SapTest; path: string; text: string }> {
+    // From here a watch starting for this recording is not kept (`watch`): none is left running after the stop.
+    const first = this.need();
+    this.ending.add(first);
+    let test = first;
+    try {
+      await this.settle();
+      test = this.need();
+      this.ending.add(test);
+      // A person recording: what was seen until now is recorded, then the watch ends.
+      const w = this.watcher;
+      this.watcher = undefined;
+      await w?.stop().catch(() => {});
+      await this.save();
+    } catch (e) {
+      // Not stopped: the recording stays on, and a watch starting for it is kept.
+      this.ending.delete(first);
+      this.ending.delete(test);
+      throw e;
+    }
     const path = this.path as string;
-    await this.save();
     const summary = this.status().replace(/^Recording/, "Recorded");
     const session = this.sessionId;
     this.test = undefined;
