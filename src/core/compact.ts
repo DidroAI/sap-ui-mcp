@@ -1128,7 +1128,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
         fixed !== undefined
           ? `rows numbered in the whole list below its ${fixed} title row${fixed === 1 ? "" : "s"}: "rows" and "row" in actions take these numbers, e.g. {"do":"dblclick","id":"${h}","row":N,"col":<col>}; a cell id counts rows on the screen: row N is ${h}/lbl[col,N${fixed - first >= 0 ? "+" : ""}${fixed - first}] now, col in braces${how}; a checkbox is chk[col,...]`
           : scrolls && !opt.screenRows
-            ? `rows here are screen rows, as cell ids count them: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]. "rows" and scroll count the list's lines from 0, below its title rows: sap_look with id "${h}" and rows numbers each line`
+            ? `rows here are screen rows, as cell ids count them: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]. "row" in actions takes these numbers, e.g. {"do":"dblclick","id":"${h}","row":N}; "rows" and scroll count the list's lines from 0, below its title rows: sap_look with id "${h}" and rows numbers each line`
             : `cell ids: ${h}/lbl[col,row], col in braces${how}; a checkbox is chk[col,row]`;
       return [`${h}  list  ${listRest(x.list.text, h, fixed, first) || `${x.list.lines.size} rows`}  (${ids})`];
     }

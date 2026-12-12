@@ -529,7 +529,13 @@ export function kindRefusal(action: Action, target: Control): string | undefined
   const listed = target.type === "GuiTableControl" || (target.type === "GuiShell" && target.sub === "GridView");
   if (target.type === "GuiTabStrip" || (listed && action.row !== undefined)) return undefined;
   if (action.do === "press" || action.do === "click")
-    return target.type === "GuiButton" || target.type === "GuiTab" ? undefined : `${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`;
+    return target.type === "GuiButton" || target.type === "GuiTab"
+      ? undefined
+      : // A label or a read-only text (a line of a report, a hotspot): "select" fails on it too (field test 2026-12-12, F4).
+        // An input field keeps "set": that is what an agent clicking it most likely wants.
+        target.type === "GuiLabel" || (/^Gui(TextField|CTextField)$/.test(target.type) && target.changeable !== true)
+        ? `${id} is a ${target.type}, not a button: "dblclick" opens what it shows (F2), "focus" puts the cursor on it.`
+        : `${id} is a ${target.type}, not a button: use "select" for a tab or a menu entry, "set" for a field.`;
   if (action.do !== "select" || target.type === "GuiButton" || target.type === "GuiCheckBox" || SELECT_TYPES.has(target.type)) return undefined;
   if (listed) return `${id} is a ${target.type === "GuiTableControl" ? "table" : "grid"}: "select" needs "row", e.g. {"do":"select","id":"${id}","row":0}.`;
   return `${id} is a ${target.type}, which cannot be selected: "select" takes a tab, a radio button, a menu entry, or a table or grid row with "row". Use "set" for a field, "check" for a checkbox, "dblclick" for a list entry, "focus" to put the cursor on it.`;
