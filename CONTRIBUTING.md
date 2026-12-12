@@ -117,6 +117,11 @@ later, a Chromium that is not installed as a package may refuse to start
 without a sandbox profile; the tests then fail to launch it, not on the
 code.
 
+Tests start without the shell's `SAP_*` settings (`test/setup.ts`; `SAP_TEST_*` stay).
+`test/timings.json` orders the files for `--parallel`. Refresh it only in the release chore
+commit, with `bun run test:timings` on Ubuntu with `SAP_TEST_CHROME` set, never in a feature
+PR: two refreshes always conflict. A test file it does not list yet runs anyway.
+
 The fakes:
 
 - `test/fakes.ts`: a surface and driver in memory, for the server and

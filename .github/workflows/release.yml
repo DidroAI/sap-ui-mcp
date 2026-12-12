@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read # the CI runs of the tagged commit
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -40,6 +41,18 @@ jobs:
 
       - name: The tag is on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      # The browser and Windows/macOS tests run only in ci.yml: its push run on this commit must be green.
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          green="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push" \
+            --jq '[.workflow_runs[] | select(.status=="completed" and .conclusion=="success")] | length')"
+          if [ "${green:-0}" -lt 1 ]; then
+            echo "::error::CI on main has no green run for $GITHUB_SHA: wait for it to finish, or re-run it in Actions, then re-run this release"
+            exit 1
+          fi
 
       - name: The tag matches the package version
         id: version

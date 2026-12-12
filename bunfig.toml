@@ -1,3 +1,7 @@
 [install]
 # Supply-chain guard: never install a version published less than 7 days ago.
 minimumReleaseAge = 604800
+
+[test]
+# Removes SAP_* settings of the shell from every test worker (SAP_TEST_* stay): see test/setup.ts.
+preload = ["./test/setup.ts"]
