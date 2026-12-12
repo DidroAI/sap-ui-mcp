@@ -11,7 +11,7 @@ import { resolveId } from "../src/core/ids.js";
 import { ActionError } from "../src/core/types.js";
 import { webguiLookInFrame } from "../src/webgui/index.js";
 import { markControl, normalizeLsdata } from "../src/webgui/page.js";
-import { behindPopup, cancelAsked, closedByMessage, popupName, statusMessage, terminationIn, topPopup } from "../src/webgui/popups.js";
+import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, statusMessage, terminationIn, topPopup } from "../src/webgui/popups.js";
 import { act } from "../src/webgui/reader.js";
 import { WebGuiSession } from "../src/webgui/session.js";
 import { fastWebGuiSession, openTestPage } from "./shared-chrome.js";
@@ -69,6 +69,27 @@ describe("the popup in front, from the view", () => {
     expect(resolveId(ids, "wnd[0]/usr/btn[12]")).toEqual({ id: "wnd[0]/tbar[0]/btn[12]" });
     // A handle without a window still means the control of the window in front.
     expect(resolveId([...ids, "wnd[1]/tbar[0]/btn[12]"], "btn[12]")).toEqual({ id: "wnd[1]/tbar[0]/btn[12]" });
+  });
+});
+
+describe("a key that did nothing on a value help's hit list says how a row is taken (field test 2026-12-12)", () => {
+  const HIT = [
+    'WINDOW wnd[0]  "Display Customer"',
+    'WINDOW wnd[1]  "Company Code (1)"',
+    "wnd[1]/shell/gridRESULT  grid  3 rows; rows can be selected; columns: BUKRS=Company Code",
+    "  row 0: 1000",
+    "wnd[1]/shell/gridRESULT/tbar/btnCOPY  button  Copy",
+    "wnd[1]/shell/tbar/btnCLOSE  button  Cancel",
+  ].join("\n");
+  test("with Copy: select and press btnCOPY, or double-click", () => {
+    const p = topPopup(HIT);
+    expect(p && hitListHint(p)).toBe(' To take a row of its hit list, select it and press btnCOPY, or double-click it ({"do":"grid","id":"wnd[1]/shell/gridRESULT","row":N,"how":"double"}).');
+  });
+  test("without Copy: double-click; on any other popup: nothing", () => {
+    const p = topPopup(HIT.replace(/^.*btnCOPY.*\n/m, ""));
+    expect(p && hitListHint(p)).toBe(' To take a row of its hit list, double-click it ({"do":"grid","id":"wnd[1]/shell/gridRESULT","row":N,"how":"double"}).');
+    const other = topPopup(['WINDOW wnd[0]  "X"', 'WINDOW wnd[1]  "Error"', "wnd[1]/usr/txtMESSTXT1  label  Wrong"].join("\n"));
+    expect(other && hitListHint(other)).toBe("");
   });
 });
 

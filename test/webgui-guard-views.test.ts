@@ -332,6 +332,22 @@ describe("a key on a popup is the button it presses (KEY-03)", () => {
     // The reader then refuses and lists the answers; a popup that asks nothing that writes is no commit.
     expect(risk({ do: "key", key: 0 }, LOSS_POPUP)).toBe("navigate");
   });
+  test("Enter on a value help's hit list is its Copy button, judged as pressing it (field test 2026-12-12)", () => {
+    // Web GUI binds no key to Copy: Enter after a row was chosen did nothing, and the agent had to try again.
+    expect(popupButton(F4_SEARCH_HELP, 0)?.control?.id).toBe("wnd[1]/shell/gridRESULT/tbar/btnCOPY");
+    expect(popupButton(F4_SEARCH_HELP, "Enter")?.control?.id).toBe("wnd[1]/shell/gridRESULT/tbar/btnCOPY");
+    // Only Enter: another key has its own button or none.
+    expect(popupButton(F4_SEARCH_HELP, 2)).toBeUndefined();
+    const enter = judge({ do: "key", key: "Enter" }, F4_SEARCH_HELP);
+    expect(enter.risk).toBe("navigate");
+    expect(enter.reason).toContain('"Copy"');
+    // Acted = judged: in a logon language the words are not read for, Enter is rated as the press of Copy is.
+    const JA: AssessContext = { language: "JA" };
+    expect(risk({ do: "key", key: 0 }, F4_SEARCH_HELP, [], JA)).toBe(risk({ do: "press", id: "btnCOPY" }, F4_SEARCH_HELP, [], JA));
+    // A grid that is no hit list (no gridRESULT) or a hit list without Copy: Enter presses nothing.
+    expect(popupButton(F4_SEARCH_HELP.replace(/^.*btnCOPY.*\n/m, ""), 0)).toBeUndefined();
+    expect(popupButton(F4_SEARCH_HELP.replace(/gridRESULT/g, "gridOTHER"), 0)).toBeUndefined();
+  });
   test("a key with no button on the main window goes to the screen, not to a popup button", () => {
     expect(popupButton(MM03_INIT, 0)).toBeUndefined();
     expect(popupButton(SAVE_QUESTION, "Tab")).toBeUndefined();

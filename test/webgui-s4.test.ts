@@ -318,6 +318,13 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     expect(await pressed()).toEqual(["Go", "OK"]);
   });
 
+  test("Enter after a row of the hit list was selected presses its Copy button, as in SAP GUI (field test 2026-12-12)", async () => {
+    await load(VALUE_HELP);
+    expect(await act({ do: "grid", id: G, row: 1, how: "select" })).toBe(`selected row 1 of ${G}\n(Done in the page: SAP gets it with the next Enter or key.)`);
+    expect(await act({ do: "key", key: "Enter" })).toStartWith(`key Enter (pressed ${G}/tbar/btnCOPY "OK")`);
+    expect(await pressed()).toEqual(["OK"]);
+  });
+
   test("a filter that holds a token: set removes the token and types the new value", async () => {
     await load(VALUE_HELP);
     expect(await act({ do: "set", id: "crit1805", value: "*ALPHA*" })).toBe("set wnd[2]/shell/critcol/crit1805");

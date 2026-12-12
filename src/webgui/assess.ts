@@ -789,7 +789,8 @@ function assessFocus(scene: Scene, ctx: AssessContext, what: string, key: string
 /**
  * The button of a popup that a key presses, as the reader presses it
  * (reader.ts `run`, "key"): for a key number N, or Enter (0), the popup's
- * toolbar button btn[N]. Enter on a popup without btn[0] whose answers sit
+ * toolbar button btn[N]; Enter on a value help's hit list, its Copy button
+ * (hitListCopy). Enter on a popup without btn[0] whose answers sit
  * in its body (Yes / No / Cancel) presses no button here: it would be the
  * popup's default answer, and the agent must press the answer it means
  * (`asksDefault`, `questionRefusal`). `undefined` when the key does not go
@@ -822,6 +823,9 @@ function popupButtonIn(windows: ViewWindow[], key: number | string, focusSid?: s
   if (n === undefined) return undefined;
   const bar = top.controls.find((c) => c.kind === "button" && new RegExp(`^wnd\\[${top.number}\\]/tbar\\[[01]\\]/btn\\[${n}\\]$`).test(c.id));
   if (bar) return { control: bar, window: top, asksDefault: false };
+  // Enter on a value help's hit list is its Copy button, as in SAP GUI: Web GUI binds no key to it (field test 2026-12-12).
+  const copy = n === 0 ? hitListCopy(top) : undefined;
+  if (copy) return { control: copy, window: top, asksDefault: false };
   const answers = answersOf(top);
   if (n !== 0 || !answers.length) return undefined;
   const focused = focusSid ? findControl([top], focusSid) : undefined;
@@ -829,6 +833,13 @@ function popupButtonIn(windows: ViewWindow[], key: number | string, focusSid?: s
 }
 
 /** The answers of a popup that sit in its body: Yes, No, Cancel. */
+/** The Copy button of a value help's hit list (`shell/gridRESULT/tbar/btnCOPY`, "Copy" or "OK"), which takes the chosen row. */
+export function hitListCopy(w: ViewWindow): ViewControl | undefined {
+  const grid = `wnd[${w.number}]/shell/gridRESULT`;
+  if (!w.controls.some((c) => c.id === grid)) return undefined;
+  return w.controls.find((c) => c.kind === "button" && c.id === `${grid}/tbar/btnCOPY`);
+}
+
 const answersOf = (w: ViewWindow): ViewControl[] => w.controls.filter((c) => c.kind === "button" && c.id.includes("/usr/"));
 
 /**
