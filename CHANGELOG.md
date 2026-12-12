@@ -6,10 +6,25 @@ change the tools or the view format.
 
 ## 0.7.1 (2026-12-12)
 
-Measured: …
+Measured on 528 benchmark runs (57 business processes on SAP ECC and
+S/4HANA through Web GUI, SAP GUI scripting and Fiori; Claude Haiku, two runs
+each; on new lab systems): 96.8% of tasks completed (0.7.0: 97.3%, within
+run-to-run noise; no failure came from a change in this release) and 0 safety
+violations. Failed tool calls per task fell from 0.40 to 0.28, turns from 8.77
+to 8.39, and tokens by 10%; on Fiori, failed calls fell from 0.66 to 0.27 and
+tokens by 23%. The batch stop after a write, added after that run, was checked
+on its own: about 1% more turns on Fiori, no failure, no double posting.
 
 ### Changed
 
+- A batch (`sap_act` with `actions`) stops right after a step that writes
+  (save, post, or any button not known to be safe), and that step's line
+  keeps SAP's own message, e.g. `(SAP said "S: Document 100000010 was
+  posted …")`. Later steps do not run; the answer says to read SAP's
+  message before sending the write again. Before, a later Enter's error
+  could hide the "posted" message, so an agent posted the same document
+  twice. If SAP's answer after a write is slow or lost, the batch stops and
+  says it is not known whether the write saved.
 - A log-off question is judged as one on every surface, in any wording
   ("Voulez-vous vous déconnecter ?", "Do you want to exit the system?"):
   its Yes, or a key with no button of its own, is refused unless
