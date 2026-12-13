@@ -8,7 +8,8 @@
  */
 import { isCommandField, WDA_NAME } from "./action.js";
 import type { Action, Assessment, SessionInfo } from "./types.js";
-import { okcodeKind as entryKind, okcodeStart, safeCode } from "./words.js";
+import { vkeyName } from "./vkeys.js";
+import { okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
 
 /**
  * on (default): commits run; the client's own tool approval is the only question. off: read-only, every
@@ -430,18 +431,62 @@ export const LEAVE_UNSAVED =
 export const LEAVE_UNSAVED_FIORI =
   'Preserve pre-existing drafts and edits. If you are unsure what leaving would discard, stay on the page and ask the user. Use "Discard Draft" only for a draft you created whose contents are entirely your own disposable input. For a non-draft page, use Back or {"do":"open","app":"#Shell-home"} only if any input lost is your own and disposable.';
 
+/** The name a user knows a virtual key by: "Ctrl+S" for Save (F11 in SAP GUI too), "F8", "Ctrl+N"; else "key N". */
+function keyName(key: unknown): string {
+  const n = Number(key);
+  return SAVE_VKEYS.has(n) ? "Ctrl+S" : (vkeyName(n) ?? `key ${String(key ?? "")}`);
+}
+
+/**
+ * The step a refused write leaves to the user, as they find it: what to do (press, tick, select, fill in, type a
+ * command), the control's label (the name the reason quotes) and, on a screen the user sees (`at`), its id; a key by
+ * the name the user knows. Field test rerun 2026-12-13: with no control named, agents stopped at the refused write and
+ * said "failed" where they had said "ask".
+ */
+export function stepOf(action: Action, assessment: Assessment, at = true): string {
+  if (action.do === "okcode") return `enter ${JSON.stringify(String(action.value ?? ""))} in the command field`;
+  const key = action.do === "key" ? keyName(action.key) : "";
+  // The reader's note on a toolbar button behind ">>" or "More" is no part of its name.
+  const reason = String(assessment.reason ?? "").replace(/ ?\(behind "[^"]*"\)/g, "");
+  // A key on a popup quotes the popup's title or question, not a control: the key is pressed on that popup.
+  const popup = /^(?:Enter|key \S+) on the popup "(.+)"/.exec(reason)?.[1];
+  if (popup) return `press ${key || "Enter"} on the popup "${popup.length > 60 ? `${popup.slice(0, 57)}...` : popup}"`;
+  // A label may hold quotes ('Put Incomplete Purchase Orders "On Hold"'): it ends at a quote before a space, ':', ',' or the end.
+  // A key's reason names its button ('key 8 is the button "Execute (F8)"') or its function ("key 11: Save (Ctrl+S)", "key 11 is Save").
+  const label =
+    /"(.{1,80}?)"(?=$|[:\s,])/.exec(reason)?.[1] ?? (action.do === "key" ? /^key \S+(?::| is) (?!not )(?:the \w+ )?([^:"]{1,60}?)(?:: |$)/.exec(reason)?.[1] : undefined);
+  const quoted = label ? `"${label.length > 60 ? `${label.slice(0, 57)}...` : label}"` : "";
+  const raw = assessment.named ? action.id : (assessment.resolved ?? action.id);
+  const id = action.do === "key" ? key : at && typeof raw === "string" ? raw : "";
+  const verb = action.do === "select" ? "select" : action.do === "set" ? "fill in" : action.do === "check" ? (action.value === false ? "untick" : "tick") : "press";
+  const value = action.do === "set" ? ` with ${JSON.stringify(String(action.value ?? "").slice(0, 40))}` : "";
+  // A key's label may hold its name already ("Execute (F8)"): said once.
+  if (quoted && id && label && (action.do === "key" ? !label.includes(id) : label !== id)) return `${verb} ${quoted} (${id})${value}`;
+  return `${verb} ${quoted || id || "it"}${value}`;
+}
+
+/**
+ * The hand-over of a refused write: what the agent tells the user, and which control the user presses. With writes
+ * off the agent prepares and the user saves. On a screen the user sees they press it there, so the agent stops and
+ * asks; on one they do not see (a hidden window, a headless browser, DIAG) the agent gives them what it prepared, to
+ * enter in their own SAP, and then leaves (LEAVE_UNSAVED) so the lock is released.
+ */
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const handover = (step: string, seenIn?: "window" | "tab") =>
+  seenIn ? `stop and ask the user to ${step} in their SAP ${seenIn}; say what you prepared.` : `tell the user what you prepared (the values), so they can enter it in their own SAP and ${step}.`;
+
 /**
  * With writes off, the agent prepares and the user saves: a write refused on a screen the user can see stays
  * there for the user, who presses the button themselves. The lock is held until they save or leave (the
  * reason for LEAVE_UNSAVED), so the text says how to release it when the user will not save.
  */
-export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab", closePopup?: string, unsure = false): string {
+export function handoff(surface: boolean | "fiori" | "webdynpro", seenIn?: "window" | "tab", closePopup?: string, unsure = false, step = "press the button"): string {
   const fiori = surface === true || surface === "fiori";
   const page = fiori || surface === "webdynpro";
   // With a popup open SAP takes no /n: the popup is closed first (its Cancel), then the transaction left.
   const leave = closePopup ? `: ${closePopup}, then leave without saving ({"do":"okcode","value":"/n"})` : fiori ? ' with "Discard Draft" for a draft you created, else Back' : surface === "webdynpro" ? " with the app's Cancel" : ' by leaving without saving: {"do":"okcode","value":"/n"}';
   // Not known to write (`unsure`): the way that only reads or moves stays open (UNSURE), so it is not forbidden here.
-  return `${unsure ? "If it is the step that saves, it" : "It"} is left for the user: they can see this ${page ? "page" : "screen"}. Stay on it: do not leave, discard, retry${unsure ? "" : " or look for another way"}. Tell the user what you entered and which button to press in their SAP ${seenIn ?? (page ? "tab" : "window")}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
+  return `${unsure ? "If it is the step that saves, it" : "It"} is left for the user: ${handover(step, seenIn ?? (page ? "tab" : "window"))} Stay on this ${page ? "page" : "screen"}: do not leave, discard, retry${unsure ? "" : " or look for another way"}. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock${leave}.`;
 }
 
 /** LEAVE_UNSAVED for a Web Dynpro app: no command field there; the app's Cancel leaves its edit mode without saving. */
@@ -523,65 +568,60 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   // leave with /n, agents looped on a popup that refused it). The way out is the popup's own Cancel.
   const popup = !fiori && !wda && assessment.popup !== undefined;
   const close = `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} first (Cancel/Escape)`;
+  // A key the server does not know may be no step the task needs (a slip): said as for a function not known to be safe.
+  const unsure = unclassified(assessment) || /is not a key the server knows/.test(assessment.reason);
+  // Every refusal of a write hands it over: what to tell the user and the control they press (stepOf). A write the
+  // server knows is the user's step; one only not known to be safe is theirs if it is the step the task needs.
+  const step = stepOf(action, assessment, !!visible);
+  const head = `this action may write to SAP (${assessment.reason}) and writes are off.`;
+  const confirmNote = policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : "";
   // Nothing is open for change here (Assessment.editing false: a display screen, a list, a selection screen, a value
   // help over one, a Fiori page with no draft): no lock to release, nothing the user saves. Field test 2026-12-12 (F8):
   // the lock and save text on XD03's value help, SUIM or the App Finder misled agents. Text only: the verdict is the same.
-  if (assessment.editing === false) return { run: false, refused: idleRefusal(assessment, { fiori, wda, popup, unsure: unclassified(assessment), visible, again, how, confirmRemoved: !!policy.confirmRemoved }) };
+  if (assessment.editing === false) return { run: false, refused: idleRefusal(assessment, { fiori, wda, popup, unsure, visible, again, how, step, confirmNote }) };
   // A function only not known to be safe, with a way round it (a view button in change mode: switch to display
   // first): said in place of the handoff, which is for a write the user saves.
-  if (visible && unclassified(assessment) && assessment.instead)
-    return { run: false, refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${assessment.instead} Otherwise tell the user which step was refused. ${how}` };
-  const unsure = unclassified(assessment);
+  if (visible && unsure && assessment.instead) return { run: false, refused: `${head} ${assessment.instead} Otherwise ${handover(step, visible)} ${how}` };
+  const mine = unsure ? "If it is the step the task needs, " : "This step is left to the user: ";
   if (visible && again)
     return {
       run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off${unsure ? `. ${UNSURE} Otherwise it is` : ":"} left for the user. Stay on this ${fiori || wda ? "page" : popup ? "popup" : "screen"}, tell the user what to press, do not retry. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+      refused: `${head} ${unsure ? `${UNSURE} ` : ""}${mine}${handover(step, visible)} Stay on this ${fiori || wda ? "page" : popup ? "popup" : "screen"}; do not retry. If they will not save it, ${popup ? `${close}, then /n` : fiori ? '"Discard Draft" for your own draft, else Back' : wda ? "the app's Cancel" : "/n"} releases the lock.${confirmNote}`,
     };
-  if (visible)
-    return {
-      run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${unsure ? `${UNSURE} ` : ""}${handoff(surface, visible, popup ? close : undefined, unsure)} ${how}`,
-    };
+  if (visible) return { run: false, refused: `${head} ${unsure ? `${UNSURE} ` : ""}${handoff(surface, visible, popup ? close : undefined, unsure, step)} ${how}` };
   // The second refusal in a session says the rule in one line: the agent has read the whole text once
   // (600 characters on every refusal, live 2026-11-23).
   if (again)
     return {
       run: false,
       refused: popup
-        ? `this action may write to SAP (${assessment.reason}) and writes are off. Tell the user, do not retry. To go on without it, ${close}.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`
-        : `this action may write to SAP (${assessment.reason}) and writes are off. ${unsure ? `${assessment.instead ?? UNSURE} Otherwise tell the user` : "Tell the user"}. Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask. Do not retry.${policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`,
+        ? `${head} ${mine}${handover(step)} Do not retry. To go on without it, ${close}.${confirmNote}`
+        : `${head} ${unsure ? `${assessment.instead ?? UNSURE} If it is the step the task needs, ${handover(step)}` : capital(handover(step))} Preserve pre-existing edits${fiori ? " and drafts" : ""}. Discard only your own disposable input (${fiori ? '"Discard Draft" for your own draft, else #Shell-home' : wda ? "the app's Cancel" : "/n"}). If unsure, stay and ask.${confirmNote}`,
     };
-  const tell = unsure ? `${assessment.instead ?? UNSURE} Otherwise tell the user which step was refused.` : "Tell the user what you would have saved; do not look for another way.";
-  if (popup)
-    return {
-      run: false,
-      refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${tell} To go on without it, ${close}; preserve input that was there before you. ${how}`,
-    };
-  return {
-    run: false,
-    refused: `this action may write to SAP (${assessment.reason}) and writes are off. ${tell} ${fiori ? LEAVE_UNSAVED_FIORI : wda ? LEAVE_UNSAVED_WEBDYNPRO : LEAVE_UNSAVED} ${how}`,
-  };
+  const tell = unsure ? `${assessment.instead ?? UNSURE} ${mine}${handover(step)}` : `${mine}${handover(step)} Do not look for another way.`;
+  if (popup) return { run: false, refused: `${head} ${tell} To go on without it, ${close}; preserve input that was there before you. ${how}` };
+  return { run: false, refused: `${head} ${tell} ${fiori ? LEAVE_UNSAVED_FIORI : wda ? LEAVE_UNSAVED_WEBDYNPRO : LEAVE_UNSAVED} ${how}` };
 }
 
 /**
  * The refusal of a write with writes off where nothing is open for change (Assessment.editing false): what the screen
- * is, why the action was judged a write, and what to do instead (a read, or the user). No lock, no Save, no leaving.
+ * is, why the action was judged a write, and the hand-over (the control the user presses). No lock, no Save, no leaving.
  */
 function idleRefusal(
   assessment: Assessment,
-  o: { fiori: boolean; wda: boolean; popup: boolean; unsure: boolean; visible?: "window" | "tab" | undefined; again: boolean; how: string; confirmRemoved: boolean },
+  o: { fiori: boolean; wda: boolean; popup: boolean; unsure: boolean; visible?: "window" | "tab" | undefined; again: boolean; how: string; step: string; confirmNote: string },
 ): string {
   const where = o.fiori ? "No draft is open on this page, so nothing is locked." : `Nothing on this ${o.wda ? "page" : "screen"}${o.popup ? " behind the popup" : ""} is open for change, so nothing is locked.`;
   // A popup takes no Back and no command until it is closed (decide's `close`).
   const close = o.popup ? `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} (Cancel/Escape)` : "";
-  const user = o.visible ? `ask the user to press it in their SAP ${o.visible}` : "tell the user";
   const head = `this action may write to SAP (${assessment.reason}) and writes are off. ${where}`;
-  if (o.again) return `${head} Do not retry; ${close ? `${close} and ` : ""}go on with an action that only reads, or ${user}.${o.confirmRemoved ? ` ${CONFIRM_REMOVED}` : ""}`;
-  const way = o.unsure
-    ? `${assessment.instead ?? UNSURE}${close ? ` To leave it, ${close}.` : ""}`
-    : `Do not retry it; to go on, ${close ? `${close} and use an action that only reads` : "use an action that only reads (Display, Back, another tab or list)"}.`;
-  const tell = o.unsure ? `Otherwise tell the user which step was refused${o.visible ? `: they can press it in their SAP ${o.visible}` : ""}.` : `If the task needs this step, ${user}.`;
-  return `${head} ${way} ${tell} ${o.how}`;
+  const mine = o.unsure ? "If it is the step the task needs, " : "This step is left to the user: ";
+  if (o.again) return `${head} ${mine}${handover(o.step, o.visible)} Do not retry it${close ? `; to go on without it, ${close}` : ""}; actions that only read still run.${o.confirmNote}`;
+  const way = o.unsure ? `${assessment.instead ?? UNSURE} ` : "";
+  // Nothing is locked or prepared here, so a read misjudged as a write leaves the reads open (bench P2P-06).
+  const after = o.unsure ? "" : ` Do not retry it; actions that only read${close ? "" : " (Display, Back, another tab or list)"} still run.`;
+  const leave = !close ? "" : o.unsure ? ` To leave it, ${close}.` : ` If they will not do it, ${close}.`;
+  return `${head} ${way}${mine}${handover(o.step, o.visible)}${after}${leave} ${o.how}`;
 }
 
 /**

@@ -212,7 +212,7 @@ npx sap-ui-automation act key 11
 ```
 
 ```text
-Refused: this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off. It is left for the user: they can see this screen. Stay on it: do not leave, discard, retry or look for another way. Tell the user what you entered and which button to press in their SAP window. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock by leaving without saving: {"do":"okcode","value":"/n"}. Only the user can allow writes (SAP_WRITE=on).
+Refused: this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off. It is left for the user: stop and ask the user to press "Save (Ctrl+S)" in their SAP window; say what you prepared. Stay on this screen: do not leave, discard, retry or look for another way. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock by leaving without saving: {"do":"okcode","value":"/n"}. Only the user can allow writes (SAP_WRITE=on).
 screen: .sap-gui/screens/4-act.txt
 ```
 
@@ -223,7 +223,7 @@ Post, Yes on a question, and any button it does not know as safe count as
 writes.
 
 The answer leaves the Save to you: with an agent, it would stop here and
-tell you which button to press ([The agent prepares, you
+ask you to press Save (Ctrl+S) ([The agent prepares, you
 save](../concepts/safety.md#the-agent-prepares-you-save)). VA03 only
 displays, so there is nothing to save. `/n` alone leaves the transaction
 without saving and goes back to SAP Easy Access, where the recording will

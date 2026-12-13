@@ -233,11 +233,13 @@ Other answers:
 
 - **Refused:** `Refused: <reason>` (`isError`). The guard, the command-field
   rule or the transaction lists said no. With writing off, a write on a
-  screen the user can see is "left for the user": the agent stays there and
-  says what to press; the document stays locked until the user saves or
-  leaves ([The agent prepares, you save](../concepts/safety.md#the-agent-prepares-you-save)).
-  In a headless SAP window the reason says "Tell the user
-  what you would have saved; do not look for another way" and how to leave.
+  screen the user can see is "left for the user": the agent stops and asks
+  the user to press the control the answer names (label and id), and stays
+  there; the document stays locked until the user saves or leaves
+  ([The agent prepares, you save](../concepts/safety.md#the-agent-prepares-you-save)).
+  Where nothing is open for change, the answer says nothing is locked. In a
+  headless SAP window the agent tells the user the values it prepared, to
+  enter and save in their own SAP, and leaves without saving.
   An action refused only because nothing says it is safe (a button the
   server does not know) instead names the controls that only move or read
   (a tab, Back, Display), each judged on its own.

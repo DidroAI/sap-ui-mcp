@@ -147,13 +147,14 @@ describe("Web GUI: Adopt (Enter) in ECC's Change Layout", () => {
   test("saving the layout in the same dialog is still a write, refused as one", () => {
     for (const id of ["wnd[1]/tbar[0]/btn[11]", "wnd[1]/usr/btnLAY_SAVE", "wnd[1]/usr/btnLAY_SVAD"]) {
       expect([id, web({ do: "press", id }, ECC_LAYOUT_POPUP)]).toEqual([id, "commit"]);
-      expect(refusal({ do: "press", id }, ECC_LAYOUT_POPUP)).toContain("Tell the user what you would have saved");
+      expect(refusal({ do: "press", id }, ECC_LAYOUT_POPUP)).toContain(`This step is left to the user: tell the user what you prepared (the values), so they can enter it in their own SAP and press`);
+      expect(refusal({ do: "press", id }, ECC_LAYOUT_POPUP)).not.toContain(id);
     }
   });
   test("Adopt not bound to Enter, and an unknown button of the dialog, are still refused", () => {
     for (const id of ["wnd[1]/usr/btnLAY_ADOPT", "wnd[1]/usr/btnLAY_TRANS"]) {
       expect([id, web({ do: "press", id }, ECC_LAYOUT_POPUP)]).toEqual([id, "commit"]);
-      expect(refusal({ do: "press", id }, ECC_LAYOUT_POPUP)).toContain("Otherwise tell the user which step was refused");
+      expect(refusal({ do: "press", id }, ECC_LAYOUT_POPUP)).toContain("If it is the step the task needs, tell the user what you prepared (the values), so they can enter it in their own SAP and press");
     }
   });
   test("Adopt on Enter of a popup that asks to save is still a write", () => {
@@ -164,7 +165,7 @@ describe("Web GUI: Adopt (Enter) in ECC's Change Layout", () => {
     const screen = lines(...LIST.split("\n"), "wnd[0]/usr/btnZDOIT  button  Process");
     expect(web({ do: "press", id: "wnd[0]/usr/btnZDOIT" }, screen)).toBe("commit");
     const text = refusal({ do: "press", id: "wnd[0]/usr/btnZDOIT" }, screen);
-    expect(text).toContain("Otherwise tell the user which step was refused");
+    expect(text).toContain('If it is the step the task needs, tell the user what you prepared (the values), so they can enter it in their own SAP and press "Process".');
     expect(text).not.toContain("It is left for the user");
   });
 });
