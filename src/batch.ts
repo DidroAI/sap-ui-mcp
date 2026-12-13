@@ -213,7 +213,7 @@ export function parseBatch(input: unknown): BatchStep[] {
 
 /** Why a batch ends after a step. */
 export interface Stop {
-  why: "popup" | "status" | "screen" | "expect" | "busy" | "lost";
+  why: "popup" | "status" | "screen" | "expect" | "busy" | "lost" | "tab";
   text: string;
 }
 

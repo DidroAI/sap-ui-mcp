@@ -665,7 +665,7 @@ default should not cost tokens.
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
 (the action closed the session), `read` (a read step failed before more
-actions), `write` (an action that may write ran). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no
 structured content, except `sessionOpen` on a `newSession` that did not
