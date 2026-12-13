@@ -491,3 +491,15 @@ export function okcodePopup(action: { do: string }, before: string, view: string
   if (!said || before.includes(parts[0] ?? said)) return "";
   return `SAP answered in a popup "${title}": "${said}"; close it before the next action`;
 }
+
+/** SAP's start screen, shown after logon and after "/n" from SAP Easy Access: SAPMSYST 0040, the old start menu. */
+const START_SCREEN = /^TRANSACTION .*PROGRAM SAPMSYST\s+SCREEN 0*40\b/m;
+
+/**
+ * After an okcode that led to SAP's start screen from another one ("/n" on SAP Easy Access, lab 2026-12-13): it is
+ * not Easy Access, and "/n" does nothing there. "" otherwise.
+ */
+export function startScreenNote(action: { do: string }, before: string, view: string): string {
+  if (action.do !== "okcode" || !START_SCREEN.test(view) || START_SCREEN.test(before)) return "";
+  return 'this is SAP\'s start screen, not SAP Easy Access: {"do":"okcode","value":"/nSMEN"} opens Easy Access';
+}

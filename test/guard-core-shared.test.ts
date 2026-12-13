@@ -67,10 +67,8 @@ describe("one virtual key table (core/vkeys.ts)", () => {
       expect(() => normalizeAction({ do: "key", key })).toThrow(ActionError);
       expect(() => normalizeAction({ do: "key", key })).toThrow('key needs "key"');
     }
-    // Before normalizeAction, SAP GUI's guard refuses it with a readable reason.
-    const a = assess(screen("va03"), { do: "key", key: "constructor" });
-    expect(a.risk).toBe("commit");
-    expect(a.reason).toBe("key constructor is not a key SAP GUI has");
+    // Before normalizeAction, SAP GUI's assess says it is no key: nothing can be sent, so nothing runs.
+    expect(() => assess(screen("va03"), { do: "key", key: "constructor" })).toThrow("constructor is not a key of SAP GUI, so nothing was sent.");
   });
 
   test("fix: the VBScript export sends every key SAP GUI took, spelled as it was recorded", () => {

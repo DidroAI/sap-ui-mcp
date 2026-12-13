@@ -43,7 +43,6 @@ const CASES: [string, Name, Action, Risk][] = [
   ["Back by its key's name", "va01", { do: "key", key: "F3" }, "navigate"],
   ["Exit by its key's name", "va01", { do: "key", key: "Shift+F3" }, "navigate"],
   ["Save by its key's name", "va01", { do: "key", key: "Control+s" }, "commit"],
-  ["a key SAP GUI does not have", "va01", { do: "key", key: "Space" }, "commit"],
   ["Enter button", "va01", { do: "press", id: "wnd[0]/tbar[0]/btn[0]" }, "navigate"],
   ["click is press", "va01", { do: "click", id: "wnd[0]/tbar[0]/btn[11]" }, "commit"],
   ["Cancel (F12) leaves, it does not cancel a document", "va01", { do: "press", id: "wnd[0]/tbar[0]/btn[12]" }, "navigate"],
@@ -103,6 +102,10 @@ describe("sapgui assess", () => {
       const target = action.id === MENU_SAVE.id ? MENU_SAVE : action.id === MENU_EXIT.id ? MENU_EXIT : undefined;
       expect(risk(name, action, target)).toBe(want);
     });
+
+  test("a key SAP GUI does not have is no action at all: nothing is sent, whatever SAP_WRITE says (the driver turns Space into a tick first)", () => {
+    expect(() => assess(screen("va01"), { do: "key", key: "Space" })).toThrow("Space is not a key of SAP GUI, so nothing was sent.");
+  });
 
   test("a menu entry that could not be read is a commit", () => {
     expect(assess(screen("va01"), { do: "select", id: "wnd[0]/mbar/menu[1]/menu[7]" }).risk).toBe("commit");

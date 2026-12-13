@@ -18,7 +18,7 @@
  * busy indicators, a page that redraws). Assertions (`expect`) retry on top
  * of that until their timeout.
  */
-import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { asJudged, checkedList, ORIGIN, sidAllowed, commandFieldRefusal, decide, type Policy, policyFromEnv, sessionRefusal, stayRefusal, type WriteMode } from "../core/guard.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { Registry } from "../core/registry.js";
@@ -405,7 +405,8 @@ export class Sap {
   }
 
   /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. */
-  private async perform(action: NormalizedAction, rated?: Assessment): Promise<Performed> {
+  private async perform(asked: NormalizedAction, rated?: Assessment): Promise<Performed> {
+    let action = asked;
     const field = commandFieldRefusal(action);
     if (field) {
       // Said in the ledger too, when the session is still there to say it on.
@@ -439,6 +440,8 @@ export class Sap {
       judged = view;
     }
     this.driverInfo = info;
+    // What is sent for what was asked on this screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
+    action = homeOkcode(action, info, judged);
     const stay = (assessed?: Assessment) => {
       const here = stayRefusal(this.policy, info, action, assessed);
       if (!here) return;

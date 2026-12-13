@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, writtenTransactionOf } from "./core/action.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, writtenTransactionOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
@@ -24,7 +24,7 @@ import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, m
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { queryView, searchView } from "./core/query.js";
-import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, tabReadBack } from "./core/reads.js";
+import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, startScreenNote, tabReadBack } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
@@ -1006,7 +1006,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     actShown.set(session, fingerprint(v));
     // What the agent would look for next: the rows a scroll brought into view, the table cell a set wrote (core/reads.ts).
     // A tab that did not open, what a popup an okcode raised says (core/reads.ts).
-    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || okcodePopup(action, judged, v);
+    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || okcodePopup(action, judged, v) || startScreenNote(action, judged, v);
     const more = add ? (add.includes("\n") ? `\n${add}` : ` (${add})`) : "";
     return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }
@@ -1019,8 +1019,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * `unsettled`: nothing was judged, and the agent is shown that screen first: SAP was still working when the wait was over
    * ("busy"), or SAP's answer to that step was lost and the look took the last screen read as the state ("lost", DIAG).
    */
-  async function judge(ref: string | undefined, action: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false): Promise<Judged> {
+  async function judge(ref: string | undefined, asked: NormalizedAction, lookAhead = false, expectedLogon?: SessionInfo, settle = false): Promise<Judged> {
     let { driver, info } = await attach(ref);
+    // What is sent for what the agent asked, on this session's screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
+    let action = homeOkcode(asked, info);
     // What refuses the action on this session, whatever its screen.
     const refusal = (facts: SessionInfo, assessed?: Assessment): string | undefined => {
       if (expectedLogon && !sameWebGuiLogon(expectedLogon, facts)) return changedTab;
@@ -1049,17 +1051,19 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (waited) {
         // That step may have led to another transaction or logon: the session's facts are read and checked again.
         ({ driver, info } = await attach(ref));
+        action = homeOkcode(asked, info);
         refused = refusal(info);
         if (refused) return { driver, info, refused, screen };
       }
     }
+    if (screen !== undefined) action = homeOkcode(asked, info, screen);
     const assessment = await driver.assess(action, { writes: policy.write });
     const stays = refusal(info, assessment);
     if (stays) return { driver, info, refused: stays, screen };
     const verdict = decide(policy, action, assessment, writeRefused.has(info.id), info.surface === "fiori" || info.surface === "webdynpro" ? info.surface : false, userSees(info, headless));
     // A look-ahead refuses nothing to the agent: the first refusal it sees stays the long one.
     if (!lookAhead && !verdict.run && "refused" in verdict && verdict.refused.startsWith("this action may write")) writeRefused.add(info.id);
-    return { driver, info, assessment, verdict, screen };
+    return { driver, info, assessment, verdict, screen, action };
   }
 
   /**
@@ -1132,7 +1136,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       }
       if (verdict.run) {
         // An id written nearly right: the act goes to the control the guard judged (asJudged).
-        const acting = asJudged(action, assessment);
+        const acting = asJudged(j.action, assessment);
         const label = labelOn(views.lastComplete(info.id), acting.id);
         const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named).catch((e: unknown) =>
           e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
