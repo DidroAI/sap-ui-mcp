@@ -73,11 +73,16 @@ const ID_MESSAGES = /(?:--|::)(showMessages|MessageButton)$/;
  * The launchpad's own entries that only open something: the user menu's
  * (App Finder, Settings, About, Recent Activities, Frequently Used, Edit
  * Current Page), the side menu, the search, the notifications, the app title
- * menu; the App Finder's switch between its catalog, user menu and SAP menu (whole ids only: an app's own
- * "…--catalog-button" is not it). By id: the launchpad gives them fixed ids. Sign Out is not here.
+ * menu. By id: the launchpad gives them fixed ids. Sign Out is not here.
  */
-const ID_SHELL =
-  /(?:^|-)(openCatalogBtn|userSettingsBtn|recentActivitiesBtn|frequentActivitiesBtn|aboutBtn|ActionModeBtn|sideMenuExpandCollapseBtn)$|^shellbar:(toggle-search|search|notifications|overflow|product-switch)$|^(catalog|userMenu|sapMenu)-button$/;
+const ID_SHELL = /(?:^|-)(openCatalogBtn|userSettingsBtn|recentActivitiesBtn|frequentActivitiesBtn|aboutBtn|ActionModeBtn|sideMenuExpandCollapseBtn)$|^shellbar:(toggle-search|search|notifications|overflow|product-switch)$/;
+/**
+ * The App Finder's switch between its catalog, user menu and SAP menu: by its whole id (an app's own
+ * "…--catalog-button" is not it) and its own label only. A freestyle app's `new Button("catalog-button")` has the
+ * same id: "Delete Catalog" on it is not the App Finder's.
+ */
+const ID_APP_FINDER = /^(catalog|userMenu|sapMenu)-button$/;
+const APP_FINDER_LABEL = /^(?:catalog|user menu|sap menu|katalog|benutzermenü|sap-menü|catalogue|menu utilisateur|menu sap|catálogo|menú de usuario|menú sap)$/iu;
 /** "Discard" on the question the Cancel of a draft asks. Fiori elements gives that button no stable id. */
 const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf verwerfen|änderungen verwerfen|descartar|desechar|rejeter)$/i;
 /** The Cancel or Discard of a Fiori elements draft: what it opens is the question "Discard all changes?". */
@@ -427,6 +432,7 @@ export const RULES: Rule[] = [
   { name: "standard action that does not write (id)", risk: "navigate", when: (f) => ID_SAFE.test(f.id) },
   { name: "message list", risk: "read", when: (f) => MESSAGES.test(f.type) || ID_MESSAGES.test(f.id) },
   { name: "launchpad entry that only opens something (id)", risk: "navigate", when: (f) => ID_SHELL.test(f.id) && !endsLogon(f.text) },
+  { name: "App Finder's catalog, user menu or SAP menu (id and label)", risk: "navigate", when: (f) => ID_APP_FINDER.test(f.id) && APP_FINDER_LABEL.test((f.text ?? "").trim()) },
   // A link or a tile whose address SAP reads as a function to run ("#Shell-startGUI?sap-ui2-tcode=*VA02%20DYNP_OKCODE=SICH").
   { name: "address carries a function code or does not decode", risk: "commit", when: (f) => !!address(f) && !!runsFunction(address(f) ?? "") },
   // A link or a tile to an address that starts the app in edit or create mode makes a draft at once, as open does.

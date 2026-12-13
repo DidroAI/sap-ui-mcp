@@ -142,6 +142,17 @@ describe("Fiori: the App Finder's Catalog, and entries of a select dialog with a
       const f: ControlFacts = { type: "sap.m.Button", id, text: "Catalog", buttonType: "Default" };
       expect([id, assessControl(f, EN).risk]).toEqual([id, "commit"]);
     }
+    for (const id of ["catalog-button", "userMenu-button", "sapMenu-button"])
+      for (const text of ["Delete Catalog", "Remove from Catalog", "Save User Menu", "Delete SAP Menu", "Katalog löschen", "Assign", ""]) {
+        const f: ControlFacts = { type: "sap.m.Button", id, text, buttonType: "Default" };
+        expect([id, text, assessControl(f, EN).risk, fioriRuns(f)]).toEqual([id, text, "commit", false]);
+      }
+  });
+  test("the App Finder's labels in German, French and Spanish run with writes off", () => {
+    for (const [id, text] of [["catalog-button", "Katalog"], ["userMenu-button", "Benutzermenü"], ["sapMenu-button", "Menu SAP"], ["catalog-button", "Catálogo"]] as const) {
+      const f: ControlFacts = { type: "sap.m.Button", id, text, buttonType: "Default" };
+      expect([id, text, assessControl(f, EN).risk, fioriRuns(f)]).toEqual([id, text, "navigate", true]);
+    }
   });
 
   const entry = (title: string, text: string, buttons: string[] | undefined, confirms?: string[]): ControlFacts => ({
