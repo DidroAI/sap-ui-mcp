@@ -4,33 +4,68 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
-## Unreleased
+## 0.7.2 (2026-12-13)
+
+Measured: … (release check pending: the lab was unreachable on 2026-12-13).
+
+### Changed
+
+- A batch (`sap_act` with `actions`) now goes on past a step that is a write
+  only because nothing says it is safe (a dialog's OK, "Add Row", a
+  toggle), when SAP showed no message, no popup opened or changed, and the
+  screen stayed the same; its line says so. Save, Post, `Ctrl+S` and any
+  write named by its words, id, key or handler still stop the batch, as
+  does such a step that moves to another screen.
+- A batch also stops when a tab did not open (SAP kept the old tab after an
+  error): the line names the tab that is open, and the batch stops with
+  `stopped.why: "tab"` before later steps fill the wrong tab.
+- SAP GUI: a line of a classic (ABAP) list takes `row` (the screen row the
+  view shows) and `col` on the user area: `{"do":"dblclick","id":"usr",
+  "row":5}`. The answer names the cell's text. `grid` on anything but an
+  ALV grid is refused before it reaches SAP, with what to use instead.
+- SAP GUI: an action on the main window while a popup is open is refused
+  (SAP ignored it, but the answer said it ran), and so is `okcode`; the
+  error names the popup and its buttons.
+- With `SAP_WRITE=off`, refusals say what is refused and what to do. A
+  refused write names the step for the user: the verb, the control's label
+  and its id or key (`Ctrl+S`, `F8`). On a screen the user sees, the agent
+  stops and asks the user to press it, and says what it prepared; on one
+  nobody sees, it gives the values to enter and save in their own SAP, and
+  leaves with `/n`. Where nothing is open for change (display screens,
+  lists, selection screens, Fiori list pages), the text no longer speaks of
+  a lock, and says that reads still run.
+- `SAP_WRITE=off` no longer refuses these reads: popup Cancel ("Cancel
+  dialog"), "Import Overview", "Position…", view switches ("Text View"),
+  "Organizational data", job lists and job details in SM37, "Worklist",
+  "Saved Lists", MIGO's Execute beside the reference document, ST22's
+  Start/Today/Yesterday, the Fiori App Finder's Catalog/User Menu/SAP Menu,
+  SelectDialog entries, a value help's "Restrict Value Range" Continue, and
+  standard ALV toolbar buttons named without `btn&` (`DETAIL`, `SORT_ASC`).
+  Release, Delete, Post and Save stay refused.
+- `{"app":"CS03"}` (or with `"do":"open"`) on SAP GUI and Web GUI runs
+  `/nCS03`; on a Fiori tab a transaction code opens the tile that starts
+  it. The transaction already on screen is not restarted. `/nSMEN` is sent
+  as `/n`. A top-level `show` beside `actions` is taken as meant.
 
 ### Fixed
 
-- With `SAP_WRITE=off`, every refusal of a write hands it over again: on a
-  screen the user sees, the agent stops and asks the user to press the
-  control it names, by label and id (`"Create (F6)" (wnd[0]/tbar[1]/btn[6])`,
-  a key as `Ctrl+S` or `F8`), and says what it prepared; on one they do not
-  see, it gives them the values to enter and save in their own SAP, and
-  leaves. Since the previous fix, refusals where nothing is open for
-  change had stopped naming the control, and more agents ended "failed"
-  where they had stopped to ask. Fiori list and overview pages (a table, a
-  filter bar, a select dialog or value help over them) now get the
-  "nothing is locked" text in place of the save and lock text. Text only:
-  what runs and what is refused is unchanged.
-- SAP GUI: when SAP drops the connection (the system restarts, the network
-  breaks), SAP GUI says so only in a Windows message box ("Connection to
-  partner '…' broken"), and scripting kept answering with the old screen,
-  so an action answered ok and reached nothing. The box is now read: the
-  view names it, every action is refused at once ("nothing was sent", the
-  user logs on again), `sap_sessions` marks the connection's sessions, and
-  a step after which the box appears never answers that it ran. Any other
-  Windows box over a session holds actions until the user closes it; SAP
-  GUI's own popups (wnd[1], F4 help) are screens, not boxes. `doctor` says
-  when the box reader cannot compile. A closed session's error says SAP
-  may have ended it. Not yet seen on a live system: the box reader runs
-  only on Windows.
+- SAP GUI: when SAP drops the connection, its Windows box ("Connection to
+  partner '…' broken") is read: the view names it, every action is refused
+  at once, and `sap_sessions` marks the sessions. Any other box over a
+  session holds actions until the user closes it. Windows only.
+- An okcode's answer carries the message of the popup SAP raised ("Cannot
+  start transaction …").
+- Web GUI: Enter on a value help copies the selected row, or searches when
+  the focus is in a filter field. The screen is read after SAP's answer (F4,
+  F8 after a popup, a scrolled tree).
+- Fiori: no 15 s wait after an open or row press that worked; the Go
+  button keeps its short id after a popup; apps are named only when the
+  launchpad can open them, with the tile's parameters; `f4` on a field
+  without value help says to use `set`.
+- Setup: npx entries start with `--prefer-offline` (a start no longer
+  waits on an unreachable registry); VS Code is found and written to the
+  Copilot user file; `--extension` updates entries setup wrote before;
+  files with a UTF-8 BOM keep it. Windows PowerShell docs use `npx.cmd`.
 
 ## 0.7.1 (2026-12-12)
 
