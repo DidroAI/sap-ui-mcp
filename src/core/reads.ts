@@ -424,3 +424,70 @@ export function pickColumns(columns: Column[], want: string[]): { picked: Column
   }
   return { picked: columns.filter((c) => picked.has(c)), missing };
 }
+
+/** The tab strips of a view, as compact views write them: `tabsTS  tabs  Basic data {tabpMAIN} (selected), Payment {tabpPAYM}`. */
+function tabStrips(view: string): { id: string; tabs: { title: string; id: string; selected: boolean }[] }[] {
+  const out: { id: string; tabs: { title: string; id: string; selected: boolean }[] }[] = [];
+  for (const l of view.split("\n")) {
+    const m = /^(\S+) {2}tabs {2}(.*)$/.exec(l);
+    if (!m) continue;
+    const tabs = [...(m[2] ?? "").matchAll(/(?:^|, )([^{}]*?) \{([^{}]+)\}( \(selected\))?/g)].map((t) => ({ title: (t[1] ?? "").trim(), id: t[2] ?? "", selected: !!t[3] }));
+    if (tabs.length) out.push({ id: m[1] ?? "", tabs });
+  }
+  return out;
+}
+
+/**
+ * A tab a step selected that is not the open tab after it, read from the view after the step: SAP keeps the open
+ * tab when a field of it is wrong (field test 2026-12-13, FB50 in SAP GUI and FB70 in Web GUI: "selected tabpPAYM"
+ * answered while "E: Enter valid date" kept Basic data open). "" when the tab opened, or the view does not tell.
+ */
+export function tabReadBack(action: { do: string; id?: unknown; value?: unknown }, view: string): string {
+  if (!["select", "click", "press"].includes(action.do) || typeof action.id !== "string") return "";
+  const last = (s: string) => s.trim().split("/").pop() ?? "";
+  const tail = last(action.id);
+  if (!tail) return "";
+  // The strip the id names, when it names one (the last "tabs" segment before the tab): two strips may share tab names
+  // (TAB1, TAB2, SAP's generated T\01). Without a strip in the id, the one strip that has the tab.
+  const segments = action.id.trim().split("/");
+  const named = segments.slice(0, -1).findLast((x) => /^tabs/.test(x));
+  const strips = tabStrips(view);
+  const holding = strips.filter((s) => (!named || last(s.id) === named) && s.tabs.some((t) => t.id === tail || last(t.id) === tail));
+  let strip = holding.length === 1 ? holding[0] : undefined;
+  let want = strip?.tabs.find((t) => t.id === tail || last(t.id) === tail);
+  if (holding.length > 1) return "";
+  if (!strip) {
+    // The strip with its tab in "value", by id or title.
+    const value = typeof action.value === "string" ? action.value.trim() : "";
+    strip = value ? strips.find((s) => s.id === tail || last(s.id) === tail) : undefined;
+    want = strip?.tabs.find((t) => t.id === last(value) || last(t.id) === last(value)) ?? strip?.tabs.find((t) => t.title.toLowerCase() === value.toLowerCase());
+  }
+  if (!strip || !want || want.selected) return "";
+  const open = strip.tabs.find((t) => t.selected);
+  if (!open) return "";
+  const error = /^(?:wnd\[0\]\/)?sbar {2}status {2}E: /m.test(view);
+  return `the tab did not change: ${open.title} {${open.id}} is still open${error ? ", until the error below is corrected" : ""}`;
+}
+
+/**
+ * What a popup an okcode raised says, from the view after it ("Cannot start transaction FOO" in SAP's "Information"):
+ * one line for the okcode's answer. "" when no popup opened or it holds no message.
+ */
+export function okcodePopup(action: { do: string }, before: string, view: string): string {
+  if (action.do !== "okcode") return "";
+  const lines = view.split("\n");
+  const at = lines.findLastIndex((l) => /^WINDOW wnd\[[1-9]\d*\] /.test(l));
+  if (at < 0) return "";
+  const title = /^WINDOW \S+ {2}"(.*)"/.exec(lines[at] ?? "")?.[1] ?? "";
+  // SAP GUI splits a long message over MESSTXT1..4: all of them, as one sentence.
+  const parts: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (l.startsWith("WINDOW ")) break;
+    const m = /^\S*MESSTXT\d* {2}(?:label {2}(?:[A-Z]: )?(.*)|field {2}.*?= "(.*)")/.exec(l.trim());
+    const part = (m?.[1] ?? m?.[2] ?? "").trim();
+    if (part) parts.push(part);
+  }
+  const said = parts.join(" ");
+  if (!said || before.includes(parts[0] ?? said)) return "";
+  return `SAP answered in a popup "${title}": "${said}"; close it before the next action`;
+}

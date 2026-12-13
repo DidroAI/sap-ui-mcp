@@ -24,7 +24,7 @@ import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, m
 import { type Turn, SessionQueue, waitedLine } from "./core/queue.js";
 import { LOGON_REFUSAL } from "./core/words.js";
 import { queryView, searchView } from "./core/query.js";
-import { cellReadBack, cutFull, MAX_READ_ROWS, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition } from "./core/reads.js";
+import { cellReadBack, cutFull, MAX_READ_ROWS, okcodePopup, type ReadArgs, readArgsOf, readCols, readRange, rowControls, scrollAddition, tabReadBack } from "./core/reads.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { lockDesktopOpen } from "./sapgui/open-lock.js";
 import type { ExtensionSystem, LogonOptions, LogonResult } from "./browser/extension/relay.js";
@@ -1005,7 +1005,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     entry.outcome = screenOf(v);
     actShown.set(session, fingerprint(v));
     // What the agent would look for next: the rows a scroll brought into view, the table cell a set wrote (core/reads.ts).
-    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : "";
+    // A tab that did not open, what a popup an okcode raised says (core/reads.ts).
+    const add = action.do === "scroll" ? scrollAddition(shortNote(note), v, shown) : action.do === "set" ? cellReadBack(action, v, shown) : tabReadBack(action, v) || okcodePopup(action, judged, v);
     const more = add ? (add.includes("\n") ? `\n${add}` : ` (${add})`) : "";
     return withData(text(await said(d, session, v, `${n}${more}${top ? `\n${top}` : ""}${line}\n\n${shown}`)), data(() => ranOn(v)));
   }

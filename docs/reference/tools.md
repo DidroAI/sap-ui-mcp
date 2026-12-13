@@ -312,6 +312,8 @@ other call runs in between. It ends before the next action when:
   write does not run after such warnings in the same batch;
 - the screen is another one (transaction, program or screen number);
 - a step's `expect` is not met;
+- a tab a step selected is not the open tab after it (SAP keeps the tab
+  when a field of it is wrong);
 - SAP is still working on the step;
 - an action that may write ran: its line keeps SAP's message from right
   after it (`3. key Control+s (SAP said "S: Document 100000010 was
@@ -332,7 +334,8 @@ An `okcode` that opens a transaction (`/nVA03`, `/*VA03`) needs no
 the step said `{"transaction":"VA03"}`. So a batch can start with the
 transaction and fill its first screen in the same call. The actions after
 it are still checked one by one: an id that is not on that screen fails
-and ends the batch, and a write there needs `unseen`.
+and ends the batch, and a write there needs `unseen`. `/nSMEN` is sent
+as `/n`: SAP does not start Easy Access by its code.
 
 **A write never runs on a screen the agent has not seen in the batch.** An
 action that may write, after the first, does not run when the screen or
@@ -665,7 +668,7 @@ default should not cost tokens.
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
 (the action closed the session), `read` (a read step failed before more
-actions), `write` (an action that may write ran). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no
 structured content, except `sessionOpen` on a `newSession` that did not
