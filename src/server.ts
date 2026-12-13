@@ -1056,6 +1056,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         if (refused) return { driver, info, refused, screen };
       }
     }
+    if (screen !== undefined) action = homeOkcode(asked, info, screen);
     const assessment = await driver.assess(action, { writes: policy.write });
     const stays = refusal(info, assessment);
     if (stays) return { driver, info, refused: stays, screen };

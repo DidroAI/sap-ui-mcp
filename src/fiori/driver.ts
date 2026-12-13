@@ -93,7 +93,8 @@ export const HOME_INTENT = "#Shell-home";
 export function fioriIntentOfOkcode(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const v = value.trim();
-  if (/^\/n$/i.test(v)) return HOME_INTENT;
+  // "/n", and "/nSMEN" (SAP Easy Access): the start, which here is the home page.
+  if (/^\/n(?:\s*SMEN)?$/i.test(v)) return HOME_INTENT;
   const m = /^(?:\/n\s*)?(#?[A-Za-z0-9_]+-[A-Za-z0-9_].*)$/i.exec(v);
   if (!m || !(v.startsWith("#") || /^\/n/i.test(v))) return undefined;
   return intentOf(m[1]);
@@ -534,6 +535,9 @@ export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string
   }
   return { ...(ok === undefined ? {} : { ok }), apps, ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}), ...(gui === false ? { gui } : {}) };
 }
+
+/** How long after an open's address changed a dialog SAP raises for it is still the open's (0.6 s in the lab). */
+const DIALOG_GRACE_MS = 2500;
 
 /**
  * The answer to an open that SAP answered with a browser dialog ("Invalid transaction code S_EPM_FPM_PO / Start of
@@ -1622,20 +1626,44 @@ export class FioriDriver implements Driver {
     // transaction code" for a word Shell-startGUI took for a transaction (0.7.2 release check: two runs hung 900 s).
     // Dismissed (OK of an alert, Cancel of a question: nothing is left or confirmed) and said.
     const dialogs: string[] = [];
+    let seen: () => void = () => {};
+    const dialogSeen = new Promise<void>((r) => (seen = r));
     const onDialog = (d: Dialog) => {
       dialogs.push(d.message().replace(/\s+/g, " ").trim());
       void d.dismiss().catch(() => {});
+      seen();
     };
-    const listens = typeof this.page.on === "function";
+    const listens = typeof this.page.on === "function" && typeof this.page.off === "function";
     if (listens) this.page.on("dialog", onDialog);
     try {
       const r = await within(this.page.mainFrame().evaluate(ui5Open, app), 8000, "NOANSWER");
+      const opened = Date.now();
+      // SAP GUI for HTML raises its dialog a moment after the address changed (0.6 s in the lab), maybe after the page looks idle.
+      const late = async () => {
+        const left = DIALOG_GRACE_MS - (Date.now() - opened);
+        if (!dialogs.length && left > 0 && /^#?Shell-startGUI\b/i.test(app)) await Promise.race([dialogSeen, new Promise((res) => setTimeout(res, left))]);
+      };
       if (r === "NOSHELL") throw new ActionError("open works in a Fiori launchpad tab only; this tab runs no launchpad. In a Web GUI tab use okcode.");
+      if (r === "NOANSWER") await late();
       if (r === "NOANSWER" && !dialogs.length) throw new ActionError("The launchpad did not answer within 8 s, so nothing was opened. Look at the screen, then try again.");
-      // Bounded: a page that stops answering does not hold the call.
-      const note = await within(this.idle(), this.options.idleTimeoutMs + 10_000, "busy: the launchpad did not finish loading the app");
-      if (dialogs.length) throw new ActionError(openDialogText(app, dialogs));
-      if (action.key !== undefined) return this.openObject(app, action.key as string | Record<string, string>);
+      // Bounded: a page that stops answering does not hold the call; a dialog ends the wait (a moment for SAP to
+      // finish what it does once it is closed). An error of the wait (the logon expired) is said as it is.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const idling = this.idle();
+      // A wait that ends after the race (a dialog, the time limit) fails unheard.
+      idling.catch(() => {});
+      const note = await Promise.race([
+        idling,
+        dialogSeen.then(() => ""),
+        new Promise<string>((r) => (timer = setTimeout(() => r("busy: the launchpad did not finish loading the app"), this.options.idleTimeoutMs + 10_000))),
+      ]).finally(() => clearTimeout(timer));
+      await late();
+      if (dialogs.length) {
+        // SAP finishes what it does once the dialog is closed (the launchpad goes home) before the screen is read.
+        await new Promise((res) => setTimeout(res, 1000));
+        throw new ActionError(openDialogText(app, dialogs));
+      }
+      if (action.key !== undefined) return await this.openObject(app, action.key as string | Record<string, string>);
       return r === "SAME" ? `open ${app}: this app is already on screen; ${note}` : `open ${app}; ${note}`;
     } finally {
       if (listens) this.page.off("dialog", onDialog);

@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../src/browser/chrome.js";
 import { ActionError } from "../src/core/types.js";
-import { FioriDriver, openDialogText } from "../src/fiori/driver.js";
+import { FIORI_LOGGED_OFF, FioriDriver, openDialogText } from "../src/fiori/driver.js";
 import { openTestPage } from "./shared-chrome.js";
 
 const SHELL = `<!doctype html><title>Home</title><body><div id="home">Home</div><script>
@@ -30,7 +30,11 @@ const SHELL = `<!doctype html><title>Home</title><body><div id="home">Home</div>
 const GUI = (tcode: string) => `<!doctype html><body>${
   tcode === "MMBE"
     ? "Stock Overview"
-    : `<script>alert("\\nInvalid transaction code ${tcode}\\nStart of transaction failed (rc=1)."); parent.location.hash = "#Shell-home";</script>`
+    : tcode === "ASK"
+      ? `<script>parent.answered = confirm("Leave this page? Data you entered is lost."); parent.location.hash = parent.answered ? "#Gone-away" : "#Shell-home";</script>`
+      : tcode === "LATE"
+        ? `<script>setTimeout(() => { alert("\\nInvalid transaction code LATE\\nStart of transaction failed (rc=1)."); parent.location.hash = "#Shell-home"; }, 600);</script>`
+        : `<script>alert("\\nInvalid transaction code ${tcode}\\nStart of transaction failed (rc=1)."); parent.location.hash = "#Shell-home";</script>`
 }</body>`;
 
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers with a browser dialog", () => {
@@ -77,9 +81,39 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: an open that SAP answers w
     expect(await page.evaluate(() => document.title)).toBe("Home");
   }, 20_000);
 
-  test("a transaction: opened as before, no dialog", async () => {
+  test("an alert that comes after the page looked idle (0.6 s, as in the lab) is the open's too; the next open works", async () => {
+    const r = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=LATE" }));
+    expect(String((r as { error: Error }).error?.message)).toContain('"Invalid transaction code LATE Start of transaction failed (rc=1)." (closed by the server), and nothing was opened.');
+    const next = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=MMBE" }));
+    expect(next).toHaveProperty("ok");
+  }, 30_000);
+
+  test("a question: answered Cancel, so nothing is left or confirmed, and said", async () => {
+    const r = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=ASK" }));
+    expect(r).not.toHaveProperty("hang");
+    expect(String((r as { error: Error }).error?.message)).toContain('SAP answered in a browser dialog "Leave this page? Data you entered is lost." (closed by the server), and nothing was opened.');
+    expect(await page.evaluate(() => (window as unknown as { answered: boolean }).answered)).toBe(false);
+    await page.waitForFunction(() => location.hash === "#Shell-home", undefined, { timeout: 5000 });
+  }, 20_000);
+
+  test("a transaction: opened as before, no dialog; afterwards the user's dialogs are the user's again", async () => {
     const said = await driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=MMBE" });
     expect(said).toStartWith("open #Shell-startGUI?sap-ui2-tcode=MMBE; ");
+    expect((page as unknown as { listenerCount: (e: string) => number }).listenerCount("dialog")).toBe(0);
+  }, 20_000);
+
+  test("the wait's own error (the logon expired) is said as it is, not as a busy note", async () => {
+    const d = driver as unknown as { idle: () => Promise<string> };
+    const idle = d.idle;
+    d.idle = async () => {
+      throw new ActionError(FIORI_LOGGED_OFF);
+    };
+    try {
+      const r = await answer(driver.act({ do: "open", app: "#Shell-startGUI?sap-ui2-tcode=MMBE" }));
+      expect(String((r as { error: Error }).error?.message)).toBe(FIORI_LOGGED_OFF);
+    } finally {
+      d.idle = idle;
+    }
   }, 20_000);
 });
 

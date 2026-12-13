@@ -15,6 +15,10 @@ import type { LookOptions, Surface, SurfaceName } from "../src/core/types.js";
 import type { Screen, SessionsFacts, Transport } from "../src/sapgui/facts.js";
 import { sapguiSurface } from "../src/sapgui/index.js";
 import { createServer } from "../src/server.js";
+import { FORMAT, type SapTest } from "../src/record/format.js";
+import { replay } from "../src/record/replay.js";
+import { connect } from "../src/sdk/index.js";
+import { fioriIntentOfOkcode } from "../src/fiori/driver.js";
 import { FakeSurface } from "./fakes.js";
 import { fakeHost, screen, sessions } from "./sapgui/fixtures.js";
 
@@ -52,6 +56,16 @@ describe("homeOkcode: /n only in a transaction", () => {
         expect([surface, transaction, a]).toEqual([surface, transaction, asked]);
         expect(setAsOkcode(a)).toBe("");
       }
+  });
+
+  test('Web GUI naming the start transaction ("VA03 (start)") on Easy Access or the start screen: the screen read decides, as written', () => {
+    const asked = normalizeAction({ do: "okcode", value: OK });
+    const info = { surface: "webgui", transaction: "VA03 (start)" };
+    for (const v of ["TRANSACTION   PROGRAM SAPMSYST  SCREEN 0040  SYSTEM S4H (300)", "TRANSACTION VA03 (start)  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 0101", "TRANSACTION X  PROGRAM SAPMSDYP  SCREEN 10"])
+      expect([v, homeOkcode(asked, info, `${v}\nWINDOW wnd[0]  "SAP"`)]).toEqual([v, asked]);
+    expect(homeOkcode(asked, info, 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 0102\nWINDOW wnd[0]  "x"').value).toBe("/n");
+    // The logon screen is SAPMSYST too, screen 20: not a home screen.
+    expect(homeOkcode(asked, info, "TRANSACTION S000  PROGRAM SAPMSYST  SCREEN 20").value).toBe("/n");
   });
 
   test("normalizeAction no longer changes it; other commands and other surfaces stay as written", () => {
@@ -138,6 +152,20 @@ describe("SAP GUI (the surface on the fake host): what reaches SAP GUI for /nSME
     });
   }
 
+  test("SAP_ALLOW_TCODES=VA03: /nSMEN runs (as /n in VA03); /nSMEN with more after it, /*SMEN and /oSMEN are refused and reach nothing", async () => {
+    const { surface, okcodes } = sapgui();
+    const { call, close } = await serve([surface], { SAP_WRITE: "off", SAP_ALLOW_TCODES: "VA03" });
+    const session = "sapgui:/app/con[0]/ses[1]";
+    for (const value of ["/nSMEN X=1", "/*SMEN", "/oSMEN", "/nSMEN;=SAVE"]) {
+      const r = await call({ session, do: "okcode", value });
+      expect([value, r.isError]).toEqual([value, true]);
+    }
+    expect(okcodes()).toEqual([]);
+    expect((await call({ session, do: "okcode", value: OK })).isError ?? false).toBe(false);
+    expect(okcodes()).toEqual(["/n"]);
+    await close();
+  });
+
   test("the start screen of S/4 has no transaction: /nSMEN as written too", async () => {
     const { surface, okcodes } = sapgui("");
     const { call, close } = await serve([surface]);
@@ -215,6 +243,41 @@ describe("the answers tell what SAP did (Web GUI and SAP GUI, fake sessions)", (
     expect(startScreenNote({ do: "okcode" }, START, EASY)).toBe("");
     // The logon screen is SAPMSYST too, screen 20.
     expect(startScreenNote({ do: "okcode" }, EASY, view("S000", "SAPMSYST", "20", "SAP"))).toBe("");
+  });
+});
+
+describe("the SDK, replay and a Fiori tab send for /nSMEN what sap_act sends", () => {
+  const surfaceAt = (transaction: string) => {
+    const surface = new FakeSurface("sapgui");
+    surface.add({ id: "s1", system: "XYZ", client: "100", transaction }, { view: transaction === "VA03" ? VA03 : EASY, actNote: (a) => `okcode ${a.value}` });
+    return surface;
+  };
+  for (const [at, sent] of [["VA03", "/n"], ["SMEN", OK]] as const) {
+    test(`SDK in ${at}: ${sent}`, async () => {
+      const surface = surfaceAt(at);
+      const sap = await connect({ surfaces: [surface], write: "off" });
+      await sap.okcode(OK);
+      expect(surface.acts().map((a) => a.value)).toEqual([sent]);
+      await sap.close();
+    });
+    test(`replay in ${at}: ${sent}`, async () => {
+      const surface = surfaceAt(at);
+      const driver = await surface.open(surface.sessions[0]!.info);
+      const t = { format: FORMAT, name: "home", recorded: { at: "now", surface: "sapgui" }, start: {}, variables: {}, steps: [{ action: { do: "okcode", value: OK } }] } as unknown as SapTest;
+      await replay(driver, policyFromEnv({ SAP_WRITE: "off" }), t, { pollMs: 5 });
+      expect(surface.acts().map((a) => a.value)[0]).toBe(sent);
+    });
+  }
+  test("SAP_BLOCK_TCODES=SMEN: the SDK refuses it in VA03 too, and nothing is sent", async () => {
+    const surface = surfaceAt("VA03");
+    const sap = await connect({ surfaces: [surface], write: "on", env: { SAP_BLOCK_TCODES: "SMEN" } });
+    await expect(sap.okcode(OK)).rejects.toThrow("transaction SMEN is blocked (SAP_BLOCK_TCODES)");
+    expect(surface.acts()).toEqual([]);
+    await sap.close();
+  });
+  test("a Fiori tab: /nSMEN is the launchpad's home, as /n", () => {
+    for (const v of ["/n", OK, "/n smen"]) expect([v, fioriIntentOfOkcode(v)]).toEqual([v, "#Shell-home"]);
+    expect(fioriIntentOfOkcode("/nSMEN X")).toBeUndefined();
   });
 });
 

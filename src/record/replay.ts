@@ -18,7 +18,7 @@
  * steps after it run as recorded. The result then holds what the repair did
  * and a proposed test. No model is called here.
  */
-import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { asJudged, commandFieldRefusal, decide, type Policy, sessionRefusal, stayRefusal, systemRefusal } from "../core/guard.js";
 import { refusedOn, SECRET_NAME } from "../ledger.js";
 import type { Assessment, Driver } from "../core/types.js";
@@ -127,7 +127,8 @@ export class GuardRefusal extends Error {
 }
 
 /** Runs one action the way sap_act does: the same guard, then the driver. Returns the driver's note, or throws with the refusal. */
-async function guarded(driver: Driver, policy: Policy, action: NormalizedAction, rated?: Assessment): Promise<string> {
+async function guarded(driver: Driver, policy: Policy, asked: NormalizedAction, rated?: Assessment): Promise<string> {
+  let action = asked;
   // Each refusal is also said in the ledger of a watched driver (src/ledger.ts).
   const refuse = (why: string, risk?: string) => {
     refusedOn(driver, action, why, risk);
@@ -138,6 +139,8 @@ async function guarded(driver: Driver, policy: Policy, action: NormalizedAction,
   const info = await driver.refresh();
   const outside = systemRefusal(policy, info);
   if (outside) throw refuse(outside.replace(/\.$/, ""));
+  // What is sent for what was asked on this screen ("/nSMEN" in a transaction goes as "/n"): judged, then acted on.
+  action = homeOkcode(action, info);
   const here = stayRefusal(policy, info, action);
   if (here) throw refuse(here);
   // `rated`: a repair's own, stricter rating of the action (a confirmation that completes a write is that write).

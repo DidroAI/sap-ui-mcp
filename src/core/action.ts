@@ -104,6 +104,8 @@ export const asksHome = (a: Action): boolean => HOME_AS_N.has(a) || (a.do === "o
 
 /** The screens where "/nSMEN" goes as written: SAP Easy Access, and SAP's start screen (SAPMSYST 0040: S000, or none on S/4). */
 const HOME_SCREENS = new Set(["SMEN", "SESSION_MANAGER", "S000"]);
+/** The same screens by program, in a view's header: Easy Access (SAPLSMTR_NAVIGATION, SAPMSDYP) and SAPMSYST 0040. */
+const HOME_PROGRAMS = /PROGRAM (?:SAPLSMTR_NAVIGATION|SAPMSDYP|SAPMSYST\s+SCREEN 0*40)\b/;
 
 /**
  * The okcode the server sends for "/nSMEN" on a session in `transaction`. Inside a transaction SAP leaves it, then
@@ -111,11 +113,14 @@ const HOME_SCREENS = new Set(["SMEN", "SESSION_MANAGER", "S000"]);
  * Web GUI, ECC and S/4): "/n" goes back to SAP Easy Access instead. On Easy Access and on the start screen it goes as
  * written: there "/n" leaves Easy Access for the start screen, or does nothing (lab 2026-12-13). Judged as sent.
  */
-export function homeOkcode<A extends Action>(a: A, info: { surface: string; transaction?: string | undefined }): A {
+export function homeOkcode<A extends Action>(a: A, info: { surface: string; transaction?: string | undefined }, view?: string): A {
   if (a.do !== "okcode" || HOME_AS_N.has(a) || !/^\/n\s*SMEN$/i.test(String(a.value ?? "").trim())) return a;
   if (info.surface !== "sapgui" && info.surface !== "webgui") return a;
   const here = (info.transaction ?? "").trim().split(/\s+/)[0]?.toUpperCase() ?? "";
   if (!here || HOME_SCREENS.has(here)) return a;
+  // The screen read for the judgement, where there is one: Web GUI can name the transaction its tab was started with
+  // ("VA03 (start)") on Easy Access or on the start screen.
+  if (view && HOME_PROGRAMS.test(/^TRANSACTION .*$/m.exec(view)?.[0] ?? "")) return a;
   const home = Object.freeze({ ...a, value: "/n" });
   HOME_AS_N.add(home);
   if (FROM_SET.has(a)) FROM_SET.add(home);
