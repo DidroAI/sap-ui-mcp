@@ -447,7 +447,7 @@ export function stepOf(action: Action, assessment: Assessment, at = true): strin
   if (action.do === "okcode") return `enter ${JSON.stringify(String(action.value ?? ""))} in the command field`;
   const key = action.do === "key" ? keyName(action.key) : "";
   // The reader's note on a toolbar button behind ">>" or "More" is no part of its name.
-  const reason = String(assessment.reason ?? "").replace(/ *\(behind "[^"]*"\)/g, "");
+  const reason = String(assessment.reason ?? "").replace(/ ?\(behind "[^"]*"\)/g, "");
   // A key on a popup quotes the popup's title or question, not a control: the key is pressed on that popup.
   const popup = /^(?:Enter|key \S+) on the popup "(.+)"/.exec(reason)?.[1];
   if (popup) return `press ${key || "Enter"} on the popup "${popup.length > 60 ? `${popup.slice(0, 57)}...` : popup}"`;
