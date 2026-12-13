@@ -53,7 +53,7 @@ describe("the refusal says what the screen is; the verdict stays", () => {
       expect([what, text.startsWith(`this action may write to SAP (${a.reason}) and writes are off.`)]).toEqual([what, true]);
       expect([what, LOCK.test(text)]).toEqual([what, false]);
       expect([what, /nothing is locked/.test(text)]).toEqual([what, true]);
-      expect([what, /only reads|move or read|To read/.test(text)]).toEqual([what, true]);
+      expect([what, /only read|move or read|To read/.test(text)]).toEqual([what, true]);
       // A popup takes no Back until it is closed: said to close it.
       if (a.popup && surface === false) expect([what, text.includes(`close the popup "${a.popup}" (Cancel/Escape)`)]).toEqual([what, true]);
       if (surface === "fiori") expect([what, text.includes("No draft is open on this page")]).toEqual([what, true]);
@@ -253,7 +253,7 @@ describe("Web GUI: the refusal says whether a document is open for change", () =
       const text = refusedText(a, action, "tab");
       expect(text).not.toMatch(LOCK);
       expect(text).toContain("nothing is locked");
-      expect(text).toContain("they can press it in their SAP tab");
+      expect(text).toContain(`stop and ask the user to press "${action.id === POPUP_ZORBIT.id ? "Zorbit (F7)" : "Zorbit (Shift+F1)"}" (${action.id}) in their SAP tab`);
     }
   });
   test("Save on offer: the lock is said; no system toolbar shown: not known", () => {
@@ -271,19 +271,23 @@ describe("Web GUI: the refusal says whether a document is open for change", () =
 
 // ---- Fiori -----------------------------------------------------------------------------------------
 
-type Fake = { id: string; width?: number; visible?: boolean; type?: string; editable?: boolean; open?: boolean };
+/** A UI5 element: `types` the classes it is (isA), `parent` its parent's id, `editable` its "ui" model (an object page) or its own (a field). */
+type Fake = { id: string; width?: number; visible?: boolean; type?: string; types?: string[]; parent?: string; editable?: boolean; enabled?: boolean; open?: boolean };
 const g = globalThis as Record<string, unknown>;
 const saved = { location: g.location, window: g.window };
 /** A launchpad page, as ui5Editing reads it in the browser: its address, the UI5 elements on screen, the launchpad's dirty flag. */
 function page(hash: string, elements: Fake[], dirty?: boolean): void {
-  const all = Object.fromEntries(
+  const all: Record<string, unknown> = Object.fromEntries(
     elements.map((e) => [
       e.id,
       {
+        getParent: () => (e.parent ? all[e.parent] : undefined),
+        getEditable: () => e.editable,
+        getEnabled: () => e.enabled,
         getId: () => e.id,
         getVisible: () => e.visible !== false,
         getDomRef: () => ({ getBoundingClientRect: () => ({ width: e.width ?? 100 }) }),
-        isA: (t: string) => t === e.type,
+        isA: (t: string) => t === e.type || (e.types ?? []).includes(t),
         isOpen: () => e.open === true,
         getModel: (m: string) => (m === "ui" && e.editable !== undefined ? { getProperty: (p: string) => (p === "/editable" ? e.editable : undefined) } : undefined),
       },
@@ -328,7 +332,7 @@ describe("Fiori: the refusal says whether a draft is open", () => {
     expect(ui5Editing()).toBe("unknown");
     const post = { do: "press", id: "post" } as const;
     const text = refusedText({ risk: "commit", reason: 'button "Post"' }, post, "tab", "fiori");
-    expect(text).toContain("Stay on it");
+    expect(text).toContain("Stay on this page");
     expect(text).not.toContain("nothing is locked");
   });
   test("a draft by its address or its Discard Draft button, an object page in edit mode, the dirty flag: the lock is said", () => {
@@ -379,7 +383,7 @@ describe("Fiori driver: the assessment of a page says whether a draft is open", 
     expect(a.risk).toBe("commit");
     expect(a.editing).toBeUndefined();
     const text = refusedText(a, edit, "tab", "fiori");
-    expect(text).toContain("Stay on it");
+    expect(text).toContain("Stay on this page");
     expect(text).not.toContain("nothing is locked");
   });
   test("writes on: the page is not read for it, and the verdict is the same", async () => {
@@ -401,5 +405,109 @@ describe("Fiori driver: the assessment of a page says whether a draft is open", 
     expect(asked).toBe(1);
     expect({ ...b, editing: undefined }).toEqual({ ...a, editing: undefined });
     expect(decide(off, edit, b).run).toBe(false);
+  });
+});
+
+// ---- Fiori list and overview pages (field test rerun 2026-12-13, F8 residue) ------------------------
+
+/** Synthetic pages after the shapes of the rerun's list pages: a table with a search, a filter bar, a select dialog over a list. */
+const T = (id: string, extra: Partial<Fake> = {}): Fake => ({ id, types: ["sap.m.Table", "sap.m.ListBase"], ...extra });
+const field = (id: string, parent?: string, extra: Partial<Fake> = {}): Fake => ({ id, types: ["sap.m.Input", "sap.m.InputBase"], ...(parent ? { parent } : {}), ...extra });
+const select = (id: string, parent?: string): Fake => ({ id, types: ["sap.m.Select"], ...(parent ? { parent } : {}) });
+
+describe("Fiori: a list or overview page holds nothing open for change", () => {
+  test("a table with a search field, tables and links, a filter bar, filters in a toolbar, a dropdown outside a form: none", () => {
+    // Manage Date Functions: a smart table, its table, a search in its toolbar.
+    page("#DateFunction-manage", [{ id: "st", types: ["sap.ui.comp.smarttable.SmartTable"] }, T("tbl", { parent: "st" }), { id: "tb", types: ["sap.m.OverflowToolbar", "sap.m.Toolbar"], parent: "tbl" }, { id: "search", types: ["sap.m.SearchField"], parent: "tb" }]);
+    expect(ui5Editing()).toBe("none");
+    // An overview: two empty tables and two links.
+    page("#AnalyticQuery-manageV2", [{ id: "pg", types: ["sap.m.Page"] }, T("t1", { parent: "pg" }), T("t2", { parent: "pg" }), { id: "l1", types: ["sap.m.Link"], parent: "pg" }]);
+    expect(ui5Editing()).toBe("none");
+    // A list report: its filter fields sit in a filter bar.
+    page("#Supplier-manage", [{ id: "fb", types: ["sap.ui.comp.smartfilterbar.SmartFilterBar", "sap.ui.comp.filterbar.FilterBar"] }, field("f1", "fb"), field("f2", "fb"), T("tbl")]);
+    expect(ui5Editing()).toBe("none");
+    // A freestyle list: dropdown filters above the table, outside any form.
+    page("#IntelligentScenario-manage", [{ id: "pg", types: ["sap.m.Page"] }, { id: "search", types: ["sap.m.SearchField"], parent: "pg" }, select("status", "pg"), select("turnkey", "pg"), T("tbl", { parent: "pg" })]);
+    expect(ui5Editing()).toBe("none");
+    // A card of an overview page.
+    page("#Sales-overview", [{ id: "card", types: ["sap.f.Card"] }]);
+    expect(ui5Editing()).toBe("none");
+    // A field that is not editable is no input.
+    page("#Supplier-manage", [T("tbl"), field("f1", undefined, { editable: false }), field("f2", undefined, { enabled: false })]);
+    expect(ui5Editing()).toBe("none");
+  });
+  test("a select dialog, a value help, a field's dropdown over a list or a display page: the page behind decides", () => {
+    const list = [{ id: "pg", types: ["sap.m.Page"] }, T("tbl", { parent: "pg" })];
+    // Manage KPIs and Reports: "Select Tag", a SelectDialog around its sap.m.Dialog.
+    page("#AnalyticObject-manage", [...list, { id: "sd", types: ["sap.m.SelectDialog", "sap.m.SelectDialogBase"] }, { id: "sd-dialog", types: ["sap.m.Dialog"], parent: "sd", open: true }, { id: "sd-list", types: ["sap.m.List", "sap.m.ListBase"], parent: "sd-dialog" }, field("sd-search", "sd-dialog")]);
+    expect(ui5Editing()).toBe("none");
+    page(DISPLAY_OP, [{ id: "op", type: "sap.uxap.ObjectPageLayout", editable: false }, { id: "vh", types: ["sap.ui.comp.valuehelpdialog.ValueHelpDialog", "sap.m.Dialog"], open: true }]);
+    expect(ui5Editing()).toBe("none");
+    page("#Supplier-manage", [...list, select("status", "pg"), { id: "status-popover", types: ["sap.m.Popover"], parent: "status", open: true }]);
+    expect(ui5Editing()).toBe("none");
+  });
+  test("input of a document beside a list, a dropdown in a form or a row, a dialog that is no chooser: not known, as before", () => {
+    // A create page: a header field outside any filter bar, and an items table.
+    page("#PurchaseRequisition-create", [field("header"), T("items")]);
+    expect(ui5Editing()).toBe("unknown");
+    page("#Payment-post", [{ id: "form", types: ["sap.ui.layout.form.SimpleForm"] }, select("terms", "form"), T("items")]);
+    expect(ui5Editing()).toBe("unknown");
+    // Inline editing in a table row.
+    page("#Stock-transfer", [T("tbl"), { id: "row", types: ["sap.m.ColumnListItem", "sap.m.ListItemBase"], parent: "tbl" }, field("qty", "row")]);
+    expect(ui5Editing()).toBe("unknown");
+    page("#Stock-transfer", [T("tbl"), { id: "row", types: ["sap.m.ColumnListItem", "sap.m.ListItemBase"], parent: "tbl" }, select("sloc", "row")]);
+    expect(ui5Editing()).toBe("unknown");
+    // A create dialog over a list.
+    page("#Supplier-manage", [T("tbl"), { id: "create", types: ["sap.m.Dialog"], open: true }, field("name", "create")]);
+    expect(ui5Editing()).toBe("unknown");
+    // No list, no object page: a freestyle page with nothing to judge by.
+    page("#Some-app", [{ id: "pg", types: ["sap.m.Page"] }, { id: "l1", types: ["sap.m.Link"], parent: "pg" }]);
+    expect(ui5Editing()).toBe("unknown");
+    // A draft or the dirty flag wins over a list.
+    page("#Supplier-manage", [T("tbl"), { id: "x--discard" }]);
+    expect(ui5Editing()).toBe("open");
+    page("#Supplier-manage", [T("tbl")], true);
+    expect(ui5Editing()).toBe("open");
+  });
+});
+
+// ---- the hand-over: every refusal of a write names the control the user presses -------------------
+
+describe("every refusal of a write hands it over: stop, ask the user to press the named control", () => {
+  /** The control by its label and id, as the agent addressed it. */
+  const step = (a: Assessment) => {
+    const label = /"([^"]+)"/.exec(a.reason)?.[1];
+    return `stop and ask the user to press "${label}" (x)`;
+  };
+  test("all shapes, surfaces, places, first and again, whatever the screen holds", () => {
+    for (const { policy, a, surface, visible, again } of all())
+      for (const editing of [undefined, true, false]) {
+        const v = decide(policy, { do: "press", id: "x" }, editing === undefined ? a : { ...a, editing }, again, surface, visible);
+        const text = v.run ? "" : v.refused;
+        const what = JSON.stringify({ a, surface, visible, again, editing });
+        expect([what, text.toLowerCase().includes(step(a).toLowerCase())]).toEqual([what, true]);
+        expect([what, text.includes("say what you prepared")]).toEqual([what, true]);
+        expect([what, text.includes(visible ? `in their SAP ${visible}` : "in SAP;")]).toEqual([what, true]);
+        // A write the server knows is the user's step; one only not known to be safe, if it is the step the task needs.
+        const unsure = /not known to be safe/.test(a.reason);
+        if (!a.instead) expect([what, unsure ? /If it is the step the task needs, stop|If it is the step that saves, it is left for the user: stop/.test(text) : /left (?:to|for) the user: stop|\. Stop and ask/.test(text)]).toEqual([what, true]);
+      }
+  });
+  test("the step as the user finds it: a key by its button, a command, a resolved id, a label the reason does not quote", () => {
+    const say = (action: Action, a: Assessment) => {
+      const v = decide(off, normalizeAction(action), a, false, false, "window");
+      return v.run ? "" : v.refused;
+    };
+    expect(say({ do: "key", key: 8 }, { risk: "commit", reason: 'key 8 is the button "Execute (F8)": "Update" is chosen' })).toContain('press "Execute (F8)" (key 8) in their SAP window');
+    expect(say({ do: "key", key: 11 }, { risk: "commit", reason: "key 11: Save (Ctrl+S)" })).toContain('press "Save (Ctrl+S)" (key 11) in their SAP window');
+    expect(say({ do: "okcode", value: "=SAVE" }, { risk: "commit", reason: "okcode =SAVE" })).toContain('ask the user to enter "=SAVE" in the command field in their SAP window');
+    expect(say({ do: "press", id: "txtA-B" }, { risk: "commit", reason: 'button "Post"', resolved: "wnd[0]/usr/btnPOST" })).toContain('press "Post" (wnd[0]/usr/btnPOST)');
+    expect(say({ do: "press", id: "post" }, { risk: "commit", reason: 'button "Post"', resolved: "app--post", named: true })).toContain('press "Post" (post)');
+    expect(say({ do: "press", id: "wnd[0]/usr/shell" }, { risk: "commit", reason: "press on the HTML viewer would click whatever its page shows" })).toContain("ask the user to press wnd[0]/usr/shell in their SAP window");
+    expect(say({ do: "select", id: "wnd[0]/usr/radUPD" }, { risk: "commit", reason: 'radio button "Update"' })).toContain('ask the user to select "Update" (wnd[0]/usr/radUPD)');
+  });
+  test("the hand-over changes no verdict: what runs and what is refused is the same with every text", () => {
+    for (const { policy, a, surface, visible, again } of all()) for (const editing of [undefined, true, false]) expect(decide(policy, { do: "press", id: "x" }, editing === undefined ? a : { ...a, editing }, again, surface, visible).run).toBe(false);
+    for (const a of [{ risk: "read", reason: "scroll" }, { risk: "navigate", reason: "tab" }] as Assessment[]) expect(decide(off, { do: "press", id: "x" }, a, false, false, "window").run).toBe(true);
   });
 });

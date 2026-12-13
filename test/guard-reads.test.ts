@@ -65,7 +65,7 @@ describe("refusal text: firm for writes, not a dead end for what the server coul
   test("a real write still says not to look for another way", () => {
     const save: Assessment = { risk: "commit", reason: "key 11: Save" };
     expect(unknownEffect(save)).toBe(false);
-    expect(refusedText(save, { do: "key", key: 11 })).toContain("do not look for another way");
+    expect(refusedText(save, { do: "key", key: 11 })).toContain("Do not look for another way");
   });
   test("a key no button carries: what would make it run, no give-up", () => {
     const a: Assessment = { risk: "commit", reason: "key 26 has no button on this screen, so what it does is unknown" };

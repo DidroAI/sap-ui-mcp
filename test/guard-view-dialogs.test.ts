@@ -184,27 +184,28 @@ describe("a refusal with a popup open says to close it first, never /n or Back",
   });
   test("on a popup the user sees: left for the user; /n only after the popup is closed", () => {
     const first = refusal(save, LAYOUT_CHANGING, false, "tab");
-    expect(first).toContain("It is left for the user: they can see this screen. Stay on it");
+    expect(first).toContain('It is left for the user: stop and ask the user to press "Save Layout (Ctrl+S)" (wnd[1]/tbar[0]/btn[11]) in their SAP tab; say what you prepared. Stay on this screen');
     expect(first).toContain('release the lock: close the popup "Change Layout: Standard local currency" first (Cancel/Escape), then leave without saving');
     const again = refusal(save, LAYOUT_CHANGING, true, "tab");
-    expect(again).toContain("left for the user. Stay on this popup, tell the user what to press, do not retry.");
+    expect(again).toContain('stop and ask the user to press "Save Layout (Ctrl+S)" (wnd[1]/tbar[0]/btn[11]) in their SAP tab; say what you prepared. Stay on this popup; do not retry.');
     expect(again).toContain('close the popup "Change Layout: Standard local currency" first (Cancel/Escape), then /n releases the lock');
   });
   test("a real write is said as one; an unknown step is said as refused", () => {
-    expect(refusal(save, LAYOUT_CHANGING)).toContain("Tell the user what you would have saved");
+    expect(refusal(save, LAYOUT_CHANGING)).toContain('This step is left to the user: stop and ask the user to press "Save Layout (Ctrl+S)" (wnd[1]/tbar[0]/btn[11])');
     const unknown = VALUES.replace("button  Check Entries (F7)", "button  Zorbit (F7)");
     const text = refusal({ do: "press", id: "wnd[2]/tbar[0]/btn[7]" }, unknown);
-    expect(text).toContain("Otherwise tell the user which step was refused");
+    expect(text).toContain('If it is the step the task needs, stop and ask the user to press "Zorbit (F7)" (wnd[2]/tbar[0]/btn[7])');
     expect(text).not.toContain("another way");
     expect(text).toContain("close the popup");
     expect(text).not.toContain("/n");
   });
   test("without a popup the lock's release is said; a screen the user sees is left for them", () => {
     const text = refusal({ do: "press", id: "wnd[0]/tbar[1]/btn[44]" }, changing(mb51()));
-    expect(text).toContain("Tell the user what you would have saved");
+    expect(text).toContain("This step is left to the user: stop and ask the user to press");
     expect(text).toContain('{"do":"okcode","value":"/n"}');
     const seen = refusal({ do: "press", id: "wnd[0]/tbar[1]/btn[44]" }, changing(mb51()), false, "tab");
-    expect(seen).toContain("It is left for the user: they can see this screen.");
+    expect(seen).toContain("It is left for the user: stop and ask the user to press");
+    expect(seen).toContain("in their SAP tab; say what you prepared. Stay on this screen");
     expect(seen).toContain('release the lock by leaving without saving: {"do":"okcode","value":"/n"}');
   });
 });

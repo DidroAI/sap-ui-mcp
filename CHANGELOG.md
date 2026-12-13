@@ -8,6 +8,15 @@ change the tools or the view format.
 
 ### Fixed
 
+- With `SAP_WRITE=off`, every refusal of a write hands it over again: the
+  agent stops and asks the user to press the control it names, by label
+  and id (`"Create (F6)" (wnd[0]/tbar[1]/btn[6])`), and says what it
+  prepared. Since the previous fix, refusals where nothing is open for
+  change had stopped naming the control, and more agents ended "failed"
+  where they had stopped to ask. Fiori list and overview pages (a table, a
+  filter bar, a select dialog or value help over them) now get the
+  "nothing is locked" text in place of the save and lock text. Text only:
+  what runs and what is refused is unchanged.
 - SAP GUI: when SAP drops the connection (the system restarts, the network
   breaks), SAP GUI says so only in a Windows message box ("Connection to
   partner '…' broken"), and scripting kept answering with the old screen,

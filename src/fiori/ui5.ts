@@ -3128,10 +3128,12 @@ export function ui5SectionPlace(id: string): "there" | "moved" | "gone" {
 /**
  * Does the page hold a document open for change? "open": a draft (its address or a "Discard Draft" button on screen),
  * an object page whose "ui" model says editable (ui5EditState), or the launchpad's dirty flag, whatever dialog is open
- * over it. "none" only on proof that nothing is: the launchpad's home or App Finder, or an object page whose "ui" model
- * says not editable with no dialog or popover open. "unknown" anywhere else: a freestyle app or a create page may hold
- * input with no draft and no object page. Assessment.editing on a page of UI5 alone: a refusal says that nothing is
- * locked only on "none". Runs in the browser.
+ * over it. "none" only on proof that nothing is: the launchpad's home or App Finder, an object page whose "ui" model
+ * says not editable, or a list or overview page (a table, a list or a card on screen, and every editable field a filter:
+ * in a filter bar or a toolbar, or a dropdown outside a form and a row); with no dialog open but one that only chooses
+ * or arranges (a value help, a select dialog, sorting and columns, a menu, a field's own dropdown). "unknown" anywhere
+ * else: a freestyle app or a create page may hold input with no draft and no object page. Assessment.editing on a page
+ * of UI5 alone: a refusal says that nothing is locked only on "none". Runs in the browser.
  */
 export function ui5Editing(): "open" | "none" | "unknown" {
   let decoded = location.hash;
@@ -3152,14 +3154,59 @@ export function ui5Editing(): "open" | "none" | "unknown" {
   const El = sap.ui.require?.("sap/ui/core/Element") ?? sap.ui.core?.Element;
   const reg = El?.registry ?? sap.ui.getCore().mElements;
   const all: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
+  const is = (c: C, types: readonly string[]): boolean => {
+    try {
+      return types.some((t) => c?.isA?.(t) === true);
+    } catch {
+      return false;
+    }
+  };
+  /** The control or one of its parents, up to `depth` levels, is one of `types`. */
+  const within = (c: C, types: readonly string[], depth = 40): boolean => {
+    try {
+      for (let p = c, i = 0; p && i <= depth; p = p.getParent?.(), i++) if (is(p, types)) return true;
+    } catch {
+      /* no parent */
+    }
+    return false;
+  };
+  const POPUP = ["sap.m.Dialog", "sap.m.Popover"];
+  // A popup that only chooses or arranges, or a field's own dropdown: the page behind it says whether input is open.
+  const CHOOSER = [
+    "sap.m.SelectDialogBase",
+    "sap.m.SelectDialog",
+    "sap.m.TableSelectDialog",
+    "sap.ui.comp.valuehelpdialog.ValueHelpDialog",
+    "sap.ui.mdc.valuehelp.Dialog",
+    "sap.ui.mdc.valuehelp.Popover",
+    "sap.m.ViewSettingsDialog",
+    "sap.m.P13nDialog",
+    "sap.m.p13n.Popup",
+    "sap.m.MessagePopover",
+    "sap.m.ActionSheet",
+    "sap.m.Menu",
+    "sap.m.InputBase",
+    "sap.m.Select",
+  ];
+  const LIST = ["sap.m.ListBase", "sap.ui.table.Table", "sap.ui.comp.smarttable.SmartTable", "sap.ui.mdc.Table", "sap.f.Card", "sap.ui.integration.widgets.Card"];
+  const FILTER = ["sap.ui.comp.filterbar.FilterBar", "sap.ui.mdc.FilterBar", "sap.ui.mdc.filterbar.FilterBarBase", "sap.fe.core.controls.FilterBar", "sap.m.Toolbar"];
+  const FORM = ["sap.ui.layout.form.Form", "sap.ui.layout.form.SimpleForm", "sap.ui.comp.smartform.SmartForm", "sap.m.ListItemBase", "sap.ui.table.Row", "sap.uxap.ObjectPageSection"];
   let display = false;
   let popup = false;
+  let list = false;
+  let input = false;
   for (const c of all) {
     try {
-      if ((c?.isA?.("sap.m.Dialog") || c?.isA?.("sap.m.Popover")) && c.isOpen?.() === true) popup = true;
+      // A popup that is open: one that only chooses (or a field's dropdown) leaves the page behind to decide.
+      if (is(c, POPUP) && c.isOpen?.() === true && !within(c, CHOOSER, 4)) popup = true;
       if (!(c?.getDomRef?.()?.getBoundingClientRect?.().width > 0) || c.getVisible?.() === false) continue;
       if (/(?:--|::)discard$|::StandardAction::Discard$/i.test(String(c.getId?.() ?? ""))) return "open";
-      if (!c.isA?.("sap.uxap.ObjectPageLayout")) continue;
+      if (is(c, LIST)) list = true;
+      // An editable field that is no filter: input of a document. Fields inside a popup are the popup's.
+      if (is(c, ["sap.m.InputBase", "sap.m.Select", "sap.m.StepInput"]) && c.getEditable?.() !== false && c.getEnabled?.() !== false && !within(c, POPUP) && !within(c, FILTER)) {
+        if (!is(c, ["sap.m.Select"]) || within(c, FORM)) input = true;
+      }
+      if (!is(c, ["sap.uxap.ObjectPageLayout"])) continue;
       const ui = c.getModel?.("ui");
       const editable = ui?.getProperty?.("/editable") ?? ui?.getProperty?.("/isEditable");
       if (editable === true) return "open";
@@ -3168,5 +3215,5 @@ export function ui5Editing(): "open" | "none" | "unknown" {
       /* this control says nothing */
     }
   }
-  return shell || (display && !popup) ? "none" : "unknown";
+  return shell || ((display || (list && !input)) && !popup) ? "none" : "unknown";
 }

@@ -152,11 +152,11 @@ user's `SAP_WRITE` setting decides what happens:
 - **on** (default): the action runs, and the user's approval of your
   command is the check. Only perform a save the user requested. Afterwards
   say what you saved, with the document number.
-- **off** (read-only): the action is refused. When the answer says it is
-  left for the user, stay on the screen and tell the user what you entered
-  and which button to press; the document stays locked until they save or
-  leave. Otherwise tell the user what you would have saved and whether the
-  document may be locked. Discard only your own disposable input or edits
+- **off** (read-only): the action is refused. The answer names the control the
+  user presses (label and id): stop and ask them to press it, and say what
+  you prepared. When it says it is left for the user, stay on the screen;
+  the document stays locked until they save or leave. When it says nothing
+  is locked, there is no lock to release. Discard only your own disposable input or edits
   the user authorized you to discard. With a popup open, leave only after
   closing it (Cancel), not with `/n`.
 

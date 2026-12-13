@@ -238,17 +238,16 @@ describe("error answers say what to do next", () => {
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     const r = await call("sap_act", { do: "key", key: 11 });
     expect(r.error).toBe(true);
-    expect(r.text).toContain("It is left for the user: they can see this screen. Stay on it: do not leave, discard, retry or look for another way.");
-    expect(r.text).toContain("which button to press in their SAP tab");
+    expect(r.text).toContain('It is left for the user: stop and ask the user to press "Save" (key 11) in their SAP tab; say what you prepared. Stay on this screen: do not leave, discard, retry or look for another way.');
     expect(r.text).toContain("The document stays locked until they save or leave.");
     // The lock is released only when the user will not save (live 2026-11-20: VA02 and MM02 were left locked).
     expect(r.text).toContain('If the user will not save it, release the lock by leaving without saving: {"do":"okcode","value":"/n"}.');
-    expect(r.text).not.toContain("Tell the user what you would have saved");
+    expect(r.text).not.toContain("Do not look for another way");
     expect(surface.acts()).toEqual([]);
     // The second refusal says it in one line, still without running it.
     const again = await call("sap_act", { do: "key", key: 11 });
     expect(again.error).toBe(true);
-    expect(again.text).toContain("writes are off: left for the user. Stay on this screen, tell the user what to press, do not retry.");
+    expect(again.text).toContain('writes are off. This step is left to the user: stop and ask the user to press "Save" (key 11) in their SAP tab; say what you prepared. Stay on this screen; do not retry.');
     expect(surface.acts()).toEqual([]);
   });
   test("a write refused with writing off in a headless SAP window: nobody sees it, so leave as before", async () => {
@@ -256,7 +255,7 @@ describe("error answers say what to do next", () => {
     surface.add({ id: "chrome:1", system: "ABA" }, { assess });
     const r = await call("sap_act", { do: "key", key: 11 });
     expect(r.error).toBe(true);
-    expect(r.text).toContain("Tell the user what you would have saved; do not look for another way.");
+    expect(r.text).toContain('This step is left to the user: stop and ask the user to press "Save" (key 11) in SAP; say what you prepared. Do not look for another way.');
     // How to leave so the lock is released (live 2026-11-20: VA02 and MM02 were left open and locked).
     expect(r.text).toContain('leave without saving to release the lock. Use {"do":"okcode","value":"/n"}');
     expect(r.text).toContain("stay on the screen and ask the user");
