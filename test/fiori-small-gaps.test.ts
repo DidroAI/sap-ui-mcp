@@ -88,7 +88,7 @@ describe("open by an app's title, or an intent the launchpad does not have", () 
     };
   };
   test("a title: the apps of that title first, with the open that takes them", async () => {
-    const back = launchpad({});
+    const back = launchpad({ "#Customer-manageLineItems": true, "#Supplier-manageLineItems": true });
     try {
       const r = await ui5Apps({ title: "manage customer line items" });
       expect(r.apps[0]).toEqual({ title: "Manage Customer Line Items", intent: "#Customer-manageLineItems" });
