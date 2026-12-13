@@ -8,7 +8,8 @@
  */
 import { isCommandField, WDA_NAME } from "./action.js";
 import type { Action, Assessment, SessionInfo } from "./types.js";
-import { okcodeKind as entryKind, okcodeStart, safeCode } from "./words.js";
+import { vkeyName } from "./vkeys.js";
+import { okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
 
 /**
  * on (default): commits run; the client's own tool approval is the only question. off: read-only, every
@@ -430,29 +431,49 @@ export const LEAVE_UNSAVED =
 export const LEAVE_UNSAVED_FIORI =
   'Preserve pre-existing drafts and edits. If you are unsure what leaving would discard, stay on the page and ask the user. Use "Discard Draft" only for a draft you created whose contents are entirely your own disposable input. For a non-draft page, use Back or {"do":"open","app":"#Shell-home"} only if any input lost is your own and disposable.';
 
+/** The name a user knows a virtual key by: "Ctrl+S" for Save (F11 in SAP GUI too), "F8", "Ctrl+N"; else "key N". */
+function keyName(key: unknown): string {
+  const n = Number(key);
+  return SAVE_VKEYS.has(n) ? "Ctrl+S" : (vkeyName(n) ?? `key ${String(key ?? "")}`);
+}
+
 /**
- * The step a refused write leaves to the user, as they find it: what to do (press, select, type a command), the
- * control's label (the first name the reason quotes) and its id or key. Field test rerun 2026-12-13: with no control
- * named, agents stopped at the refused write and said "failed" where they had said "ask".
+ * The step a refused write leaves to the user, as they find it: what to do (press, tick, select, fill in, type a
+ * command), the control's label (the name the reason quotes) and, on a screen the user sees (`at`), its id; a key by
+ * the name the user knows. Field test rerun 2026-12-13: with no control named, agents stopped at the refused write and
+ * said "failed" where they had said "ask".
  */
-export function stepOf(action: Action, assessment: Assessment): string {
+export function stepOf(action: Action, assessment: Assessment, at = true): string {
   if (action.do === "okcode") return `enter ${JSON.stringify(String(action.value ?? ""))} in the command field`;
-  // A key's reason names its button ('key 8 is the button "Execute (F8)"') or its function ("key 11: Save (Ctrl+S)").
-  const label = /"([^"]{1,80})"/.exec(assessment.reason)?.[1] ?? (action.do === "key" ? /^key [^:]+: ([^:]{1,60}?)(?:: |$)/.exec(assessment.reason)?.[1] : undefined);
+  const key = action.do === "key" ? keyName(action.key) : "";
+  // The reader's note on a toolbar button behind ">>" or "More" is no part of its name.
+  const reason = String(assessment.reason ?? "").replace(/ *\(behind "[^"]*"\)/g, "");
+  // A key on a popup quotes the popup's title or question, not a control: the key is pressed on that popup.
+  const popup = /^(?:Enter|key \S+) on the popup "(.+)"/.exec(reason)?.[1];
+  if (popup) return `press ${key || "Enter"} on the popup "${popup.length > 60 ? `${popup.slice(0, 57)}...` : popup}"`;
+  // A label may hold quotes ('Put Incomplete Purchase Orders "On Hold"'): it ends at a quote before a space, ':', ',' or the end.
+  // A key's reason names its button ('key 8 is the button "Execute (F8)"') or its function ("key 11: Save (Ctrl+S)", "key 11 is Save").
+  const label =
+    /"(.{1,80}?)"(?=$|[:\s,])/.exec(reason)?.[1] ?? (action.do === "key" ? /^key \S+(?::| is) (?!not )(?:the \w+ )?([^:"]{1,60}?)(?:: |$)/.exec(reason)?.[1] : undefined);
   const quoted = label ? `"${label.length > 60 ? `${label.slice(0, 57)}...` : label}"` : "";
   const raw = assessment.named ? action.id : (assessment.resolved ?? action.id);
-  const id = action.do === "key" ? `key ${String(action.key ?? "")}` : typeof raw === "string" ? raw : "";
-  const verb = action.do === "select" ? "select" : action.do === "set" ? "fill in" : "press";
-  if (quoted && id && label !== id) return `${verb} ${quoted} (${id})`;
-  return `${verb} ${quoted || id || "it"}`;
+  const id = action.do === "key" ? key : at && typeof raw === "string" ? raw : "";
+  const verb = action.do === "select" ? "select" : action.do === "set" ? "fill in" : action.do === "check" ? (action.value === false ? "untick" : "tick") : "press";
+  const value = action.do === "set" ? ` with ${JSON.stringify(String(action.value ?? "").slice(0, 40))}` : "";
+  // A key's label may hold its name already ("Execute (F8)"): said once.
+  if (quoted && id && label && (action.do === "key" ? !label.includes(id) : label !== id)) return `${verb} ${quoted} (${id})${value}`;
+  return `${verb} ${quoted || id || "it"}${value}`;
 }
 
 /**
  * The hand-over of a refused write: what the agent tells the user, and which control the user presses. With writes
- * off the agent prepares and the user saves; it stops and asks, it does not end as failed.
+ * off the agent prepares and the user saves. On a screen the user sees they press it there, so the agent stops and
+ * asks; on one they do not see (a hidden window, a headless browser, DIAG) the agent gives them what it prepared, to
+ * enter in their own SAP, and then leaves (LEAVE_UNSAVED) so the lock is released.
  */
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-const handover = (step: string, seenIn?: "window" | "tab") => `stop and ask the user to ${step}${seenIn ? ` in their SAP ${seenIn}` : " in SAP"}; say what you prepared.`;
+const handover = (step: string, seenIn?: "window" | "tab") =>
+  seenIn ? `stop and ask the user to ${step} in their SAP ${seenIn}; say what you prepared.` : `tell the user what you prepared (the values), so they can enter it in their own SAP and ${step}.`;
 
 /**
  * With writes off, the agent prepares and the user saves: a write refused on a screen the user can see stays
@@ -547,10 +568,11 @@ export function decide(policy: Policy, action: Action, assessment: Assessment, a
   // leave with /n, agents looped on a popup that refused it). The way out is the popup's own Cancel.
   const popup = !fiori && !wda && assessment.popup !== undefined;
   const close = `close the popup${assessment.popup ? ` "${assessment.popup.slice(0, 60)}"` : ""} first (Cancel/Escape)`;
-  const unsure = unclassified(assessment);
+  // A key the server does not know may be no step the task needs (a slip): said as for a function not known to be safe.
+  const unsure = unclassified(assessment) || /is not a key the server knows/.test(assessment.reason);
   // Every refusal of a write hands it over: what to tell the user and the control they press (stepOf). A write the
   // server knows is the user's step; one only not known to be safe is theirs if it is the step the task needs.
-  const step = stepOf(action, assessment);
+  const step = stepOf(action, assessment, !!visible);
   const head = `this action may write to SAP (${assessment.reason}) and writes are off.`;
   const confirmNote = policy.confirmRemoved ? ` ${CONFIRM_REMOVED}` : "";
   // Nothing is open for change here (Assessment.editing false: a display screen, a list, a selection screen, a value
@@ -596,7 +618,8 @@ function idleRefusal(
   const mine = o.unsure ? "If it is the step the task needs, " : "This step is left to the user: ";
   if (o.again) return `${head} ${mine}${handover(o.step, o.visible)} Do not retry it${close ? `; to go on without it, ${close}` : ""}; actions that only read still run.${o.confirmNote}`;
   const way = o.unsure ? `${assessment.instead ?? UNSURE} ` : "";
-  const after = o.unsure ? "" : " Do not retry it or look for another way; actions that only read still run.";
+  // Nothing is locked or prepared here, so a read misjudged as a write leaves the reads open (bench P2P-06).
+  const after = o.unsure ? "" : ` Do not retry it; actions that only read${close ? "" : " (Display, Back, another tab or list)"} still run.`;
   const leave = !close ? "" : o.unsure ? ` To leave it, ${close}.` : ` If they will not do it, ${close}.`;
   return `${head} ${way}${mine}${handover(o.step, o.visible)}${after}${leave} ${o.how}`;
 }

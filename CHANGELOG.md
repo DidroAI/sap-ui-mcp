@@ -8,10 +8,12 @@ change the tools or the view format.
 
 ### Fixed
 
-- With `SAP_WRITE=off`, every refusal of a write hands it over again: the
-  agent stops and asks the user to press the control it names, by label
-  and id (`"Create (F6)" (wnd[0]/tbar[1]/btn[6])`), and says what it
-  prepared. Since the previous fix, refusals where nothing is open for
+- With `SAP_WRITE=off`, every refusal of a write hands it over again: on a
+  screen the user sees, the agent stops and asks the user to press the
+  control it names, by label and id (`"Create (F6)" (wnd[0]/tbar[1]/btn[6])`,
+  a key as `Ctrl+S` or `F8`), and says what it prepared; on one they do not
+  see, it gives them the values to enter and save in their own SAP, and
+  leaves. Since the previous fix, refusals where nothing is open for
   change had stopped naming the control, and more agents ended "failed"
   where they had stopped to ask. Fiori list and overview pages (a table, a
   filter bar, a select dialog or value help over them) now get the

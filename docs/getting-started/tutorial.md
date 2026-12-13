@@ -212,7 +212,7 @@ npx sap-ui-automation act key 11
 ```
 
 ```text
-Refused: this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off. It is left for the user: stop and ask the user to press "Save (Ctrl+S)" (key 11) in their SAP window; say what you prepared. Stay on this screen: do not leave, discard, retry or look for another way. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock by leaving without saving: {"do":"okcode","value":"/n"}. Only the user can allow writes (SAP_WRITE=on).
+Refused: this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off. It is left for the user: stop and ask the user to press "Save (Ctrl+S)" in their SAP window; say what you prepared. Stay on this screen: do not leave, discard, retry or look for another way. The document stays locked until they save or leave. Afterwards look again to read SAP's answer. If the user will not save it, release the lock by leaving without saving: {"do":"okcode","value":"/n"}. Only the user can allow writes (SAP_WRITE=on).
 screen: .sap-gui/screens/4-act.txt
 ```
 

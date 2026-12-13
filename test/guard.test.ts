@@ -263,14 +263,15 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
         expect(v.run).toBe(false);
         // Kept: the server marks the session as having had a write refused by this prefix.
         expect(refusedText(v)).toStartWith("this action may write to SAP (key 11: Save (Ctrl+S)) and writes are off");
-        expect(refusedText(v)).toMatch(/stop and ask the user to press "Save \(Ctrl\+S\)" \(key 11\) in their SAP (tab|window); say what you prepared/i);
+        expect(refusedText(v)).toMatch(/stop and ask the user to press "Save \(Ctrl\+S\)" in their SAP (tab|window); say what you prepared/i);
         expect(refusedText(v)).toContain("release");
       }
   });
   test("a session nobody sees (DIAG, headless, replay, a script): the old answer, leave to release the lock", () => {
     const v = decide(off, save, commit, false, false, undefined);
     expect(v.run).toBe(false);
-    expect(refusedText(v)).toContain('This step is left to the user: stop and ask the user to press "Save (Ctrl+S)" (key 11) in SAP; say what you prepared. Do not look for another way.');
+    expect(refusedText(v)).toContain('This step is left to the user: tell the user what you prepared (the values), so they can enter it in their own SAP and press "Save (Ctrl+S)". Do not look for another way.');
+    expect(refusedText(v)).not.toContain("stop");
     expect(refusedText(v)).not.toContain("left for the user");
     expect(refusedText(decide(off, save, commit))).toBe(refusedText(v));
   });
@@ -298,8 +299,8 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
     }
   });
   test("Web GUI says their SAP tab, SAP GUI their SAP window", () => {
-    expect(refusedText(decide(off, save, commit, false, false, "tab"))).toContain('press "Save (Ctrl+S)" (key 11) in their SAP tab;');
-    expect(refusedText(decide(off, save, commit, false, false, "window"))).toContain('press "Save (Ctrl+S)" (key 11) in their SAP window;');
+    expect(refusedText(decide(off, save, commit, false, false, "tab"))).toContain('press "Save (Ctrl+S)" in their SAP tab;');
+    expect(refusedText(decide(off, save, commit, false, false, "window"))).toContain('press "Save (Ctrl+S)" in their SAP window;');
   });
   test("a headless SAP window: SAP_CHROME_HEADLESS=on or --headless in SAP_CHROME_ARGS; never the user's own Chrome", () => {
     expect(sapWindowHeadless({})).toBe(false);
@@ -311,7 +312,7 @@ describe("writes off, the agent prepares and the user saves (2026-12-05)", () =>
   });
   test("the instructions with writing off: follow the refusal, stay where the user sees it, else leave", () => {
     const rule = writeRule(off);
-    expect(rule).toContain("stop and ask the user to press the control it names, and say what you prepared");
-    expect(rule).toContain("On a screen the user sees, stay there; otherwise leave without saving (okcode /n)");
+    expect(rule).toContain("on a screen the user sees, stay there and ask them to press the control it names");
+    expect(rule).toContain("otherwise tell them the values you prepared, to enter and save in their own SAP, and leave without saving (okcode /n)");
   });
 });

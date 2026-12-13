@@ -238,7 +238,8 @@ Other answers:
   there; the document stays locked until the user saves or leaves
   ([The agent prepares, you save](../concepts/safety.md#the-agent-prepares-you-save)).
   Where nothing is open for change, the answer says nothing is locked. In a
-  headless SAP window the answer names the step too, and says how to leave.
+  headless SAP window the agent tells the user the values it prepared, to
+  enter and save in their own SAP, and leaves without saving.
   An action refused only because nothing says it is safe (a button the
   server does not know) instead names the controls that only move or read
   (a tab, Back, Display), each judged on its own.

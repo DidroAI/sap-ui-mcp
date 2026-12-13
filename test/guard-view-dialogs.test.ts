@@ -191,17 +191,17 @@ describe("a refusal with a popup open says to close it first, never /n or Back",
     expect(again).toContain('close the popup "Change Layout: Standard local currency" first (Cancel/Escape), then /n releases the lock');
   });
   test("a real write is said as one; an unknown step is said as refused", () => {
-    expect(refusal(save, LAYOUT_CHANGING)).toContain('This step is left to the user: stop and ask the user to press "Save Layout (Ctrl+S)" (wnd[1]/tbar[0]/btn[11])');
+    expect(refusal(save, LAYOUT_CHANGING)).toContain('This step is left to the user: tell the user what you prepared (the values), so they can enter it in their own SAP and press "Save Layout (Ctrl+S)".');
     const unknown = VALUES.replace("button  Check Entries (F7)", "button  Zorbit (F7)");
     const text = refusal({ do: "press", id: "wnd[2]/tbar[0]/btn[7]" }, unknown);
-    expect(text).toContain('If it is the step the task needs, stop and ask the user to press "Zorbit (F7)" (wnd[2]/tbar[0]/btn[7])');
+    expect(text).toContain('If it is the step the task needs, tell the user what you prepared (the values), so they can enter it in their own SAP and press "Zorbit (F7)".');
     expect(text).not.toContain("another way");
     expect(text).toContain("close the popup");
     expect(text).not.toContain("/n");
   });
   test("without a popup the lock's release is said; a screen the user sees is left for them", () => {
     const text = refusal({ do: "press", id: "wnd[0]/tbar[1]/btn[44]" }, changing(mb51()));
-    expect(text).toContain("This step is left to the user: stop and ask the user to press");
+    expect(text).toContain("This step is left to the user: tell the user what you prepared (the values), so they can enter it in their own SAP and press");
     expect(text).toContain('{"do":"okcode","value":"/n"}');
     const seen = refusal({ do: "press", id: "wnd[0]/tbar[1]/btn[44]" }, changing(mb51()), false, "tab");
     expect(seen).toContain("It is left for the user: stop and ask the user to press");

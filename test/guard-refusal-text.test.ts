@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../src/core/action.js";
 import { namesExecute } from "../src/core/assess-helpers.js";
-import { decide, policyFromEnv } from "../src/core/guard.js";
+import { decide, policyFromEnv, stepOf } from "../src/core/guard.js";
 import type { Action, Assessment } from "../src/core/types.js";
 import type { DiagKey, DiagScreen, DiagWindow } from "../src/diag/index.js";
 import { ui5Editing } from "../src/fiori/ui5.js";
@@ -474,10 +474,10 @@ describe("Fiori: a list or overview page holds nothing open for change", () => {
 // ---- the hand-over: every refusal of a write names the control the user presses -------------------
 
 describe("every refusal of a write hands it over: stop, ask the user to press the named control", () => {
-  /** The control by its label and id, as the agent addressed it. */
-  const step = (a: Assessment) => {
+  /** The control by its label and, on a screen the user sees, the id the agent addressed it by. */
+  const step = (a: Assessment, seen: boolean) => {
     const label = /"([^"]+)"/.exec(a.reason)?.[1];
-    return `stop and ask the user to press "${label}" (x)`;
+    return seen ? `stop and ask the user to press "${label}" (x)` : `so they can enter it in their own sap and press "${label}".`;
   };
   test("all shapes, surfaces, places, first and again, whatever the screen holds", () => {
     for (const { policy, a, surface, visible, again } of all())
@@ -485,26 +485,70 @@ describe("every refusal of a write hands it over: stop, ask the user to press th
         const v = decide(policy, { do: "press", id: "x" }, editing === undefined ? a : { ...a, editing }, again, surface, visible);
         const text = v.run ? "" : v.refused;
         const what = JSON.stringify({ a, surface, visible, again, editing });
-        expect([what, text.toLowerCase().includes(step(a).toLowerCase())]).toEqual([what, true]);
-        expect([what, text.includes("say what you prepared")]).toEqual([what, true]);
-        expect([what, text.includes(visible ? `in their SAP ${visible}` : "in SAP;")]).toEqual([what, true]);
-        // A write the server knows is the user's step; one only not known to be safe, if it is the step the task needs.
-        const unsure = /not known to be safe/.test(a.reason);
-        if (!a.instead) expect([what, unsure ? /If it is the step the task needs, stop|If it is the step that saves, it is left for the user: stop/.test(text) : /left (?:to|for) the user: stop|\. Stop and ask/.test(text)]).toEqual([what, true]);
+        expect([what, text.toLowerCase().includes(step(a, !!visible).toLowerCase())]).toEqual([what, true]);
+        if (visible) {
+          expect([what, text.includes("say what you prepared") && text.includes(`in their SAP ${visible}`)]).toEqual([what, true]);
+          // A write the server knows is the user's step; one only not known to be safe, if it is the step the task needs.
+          const unsure = /not known to be safe/.test(a.reason);
+          if (!a.instead) expect([what, unsure ? /If it is the step the task needs, stop|If it is the step that saves, it is left for the user: stop/.test(text) : /left (?:to|for) the user: stop/.test(text)]).toEqual([what, true]);
+        } else {
+          // Nobody sees this session: the user gets the values to enter in their own SAP; nobody is asked to press a
+          // control here, and nobody is told to stop where the text then says to leave with /n.
+          expect([what, /tell the user what you prepared \(the values\)/i.test(text)]).toEqual([what, true]);
+          expect([what, /stop and ask|in SAP;|in their SAP (window|tab)/i.test(text)]).toEqual([what, false]);
+        }
       }
+  });
+  test("a session nobody sees: no stop and no control to press there next to the /n that leaves it", () => {
+    const save = { risk: "commit", reason: "key 11: Save (Ctrl+S)" } as Assessment;
+    for (const again of [false, true]) {
+      const v = decide(off, { do: "key", key: 11 }, save, again, false, undefined);
+      const text = v.run ? "" : v.refused;
+      expect(text).toContain("/n");
+      expect(text).not.toMatch(/stop|in SAP;|in their SAP (window|tab)/i);
+      expect(text.toLowerCase()).toContain('tell the user what you prepared (the values), so they can enter it in their own sap and press "save (ctrl+s)".');
+    }
+    // A button: no GUI id the user could not find in their own SAP.
+    const v = decide(off, { do: "press", id: "wnd[0]/tbar[0]/btn[11]" }, { risk: "commit", reason: 'button "Save (Ctrl+S)" is Save' }, false, false, undefined);
+    expect(v.run ? "" : v.refused).not.toContain("wnd[0]");
+    // On a popup the user does not see: the question is no control to press.
+    const q = decide(off, { do: "key", key: 0 }, { risk: "commit", reason: 'Enter on the popup "Save changes to document 4711?"', popup: "Save changes" }, false, false, undefined);
+    expect(q.run ? "" : q.refused).toContain('press Enter on the popup "Save changes to document 4711?"');
+    expect(q.run ? "" : q.refused).not.toMatch(/stop and ask/);
   });
   test("the step as the user finds it: a key by its button, a command, a resolved id, a label the reason does not quote", () => {
     const say = (action: Action, a: Assessment) => {
       const v = decide(off, normalizeAction(action), a, false, false, "window");
       return v.run ? "" : v.refused;
     };
-    expect(say({ do: "key", key: 8 }, { risk: "commit", reason: 'key 8 is the button "Execute (F8)": "Update" is chosen' })).toContain('press "Execute (F8)" (key 8) in their SAP window');
-    expect(say({ do: "key", key: 11 }, { risk: "commit", reason: "key 11: Save (Ctrl+S)" })).toContain('press "Save (Ctrl+S)" (key 11) in their SAP window');
+    expect(say({ do: "key", key: 8 }, { risk: "commit", reason: 'key 8 is the button "Execute (F8)": "Update" is chosen' })).toContain('press "Execute (F8)" in their SAP window');
+    expect(say({ do: "key", key: 11 }, { risk: "commit", reason: "key 11: Save (Ctrl+S)" })).toContain('press "Save (Ctrl+S)" in their SAP window');
+    // Web GUI's Save key, and a key by the name the user knows, not SAP's number.
+    expect(say({ do: "key", key: 11 }, { risk: "commit", reason: "key 11 is Save" })).toContain('press "Save" (Ctrl+S) in their SAP window');
+    expect(say({ do: "key", key: 34 }, { risk: "commit", reason: 'key 34 presses the button "Save Layout"' })).toContain('press "Save Layout" (Ctrl+F10) in their SAP window');
+    // A key the server does not know may be no step of the task: worded as unsure, by its name.
+    const unknown = say({ do: "key", key: 74 }, { risk: "commit", reason: "key 74 is not a key the server knows" });
+    expect(unknown).toContain("If it is the step that saves, it is left for the user: stop and ask the user to press Ctrl+N in their SAP window");
+    expect(unknown).not.toContain("left to the user");
     expect(say({ do: "okcode", value: "=SAVE" }, { risk: "commit", reason: "okcode =SAVE" })).toContain('ask the user to enter "=SAVE" in the command field in their SAP window');
     expect(say({ do: "press", id: "txtA-B" }, { risk: "commit", reason: 'button "Post"', resolved: "wnd[0]/usr/btnPOST" })).toContain('press "Post" (wnd[0]/usr/btnPOST)');
     expect(say({ do: "press", id: "post" }, { risk: "commit", reason: 'button "Post"', resolved: "app--post", named: true })).toContain('press "Post" (post)');
     expect(say({ do: "press", id: "wnd[0]/usr/shell" }, { risk: "commit", reason: "press on the HTML viewer would click whatever its page shows" })).toContain("ask the user to press wnd[0]/usr/shell in their SAP window");
     expect(say({ do: "select", id: "wnd[0]/usr/radUPD" }, { risk: "commit", reason: 'radio button "Update"' })).toContain('ask the user to select "Update" (wnd[0]/usr/radUPD)');
+    // A checkbox says which way; a field says the value.
+    expect(say({ do: "check", id: "wnd[0]/usr/chkP", value: true }, { risk: "commit", reason: 'checkbox "Planned"' })).toContain('ask the user to tick "Planned" (wnd[0]/usr/chkP)');
+    expect(say({ do: "check", id: "wnd[0]/usr/chkP", value: false }, { risk: "commit", reason: 'checkbox "Planned"' })).toContain('ask the user to untick "Planned" (wnd[0]/usr/chkP)');
+    expect(say({ do: "set", id: "wnd[0]/usr/txtX", value: "5" }, { risk: "commit", reason: 'field "Amount"' })).toContain('ask the user to fill in "Amount" (wnd[0]/usr/txtX) with "5" in their SAP window');
+  });
+  test("labels as SAP shows them: behind >>, quotes inside, a popup's question that is no control", () => {
+    const step = (action: Action, reason: string) => stepOf(normalizeAction(action), { risk: "commit", reason });
+    expect(step({ do: "press", id: "wnd[0]/tbar[1]/btn[31]" }, 'button "Post (Ctrl+F7) (behind ">>")" is not known to be safe')).toBe('press "Post (Ctrl+F7)" (wnd[0]/tbar[1]/btn[31])');
+    expect(step({ do: "press", id: "wnd[0]/tbar[1]/btn[34]" }, 'button "Save Layout (Ctrl+F10) (behind "More")"')).toBe('press "Save Layout (Ctrl+F10)" (wnd[0]/tbar[1]/btn[34])');
+    expect(step({ do: "press", id: "html[5]" }, 'link "Put Incomplete Purchase Orders "On Hold"" is not known to be safe')).toBe('press "Put Incomplete Purchase Orders "On Hold"" (html[5])');
+    expect(step({ do: "press", id: "b" }, 'press on button "Save Layout" "Save Layout"')).toBe('press "Save Layout" (b)');
+    expect(step({ do: "press", id: "c" }, '"" in row 0')).toBe("press c");
+    expect(step({ do: "key", key: 0 }, 'Enter on the popup "Save changes to document 4711?"')).toBe('press Enter on the popup "Save changes to document 4711?"');
+    expect(step({ do: "key", key: 11 }, 'key 11 on the popup "Save Changes"')).toBe('press Ctrl+S on the popup "Save Changes"');
   });
   test("the hand-over changes no verdict: what runs and what is refused is the same with every text", () => {
     for (const { policy, a, surface, visible, again } of all()) for (const editing of [undefined, true, false]) expect(decide(policy, { do: "press", id: "x" }, editing === undefined ? a : { ...a, editing }, again, surface, visible).run).toBe(false);
