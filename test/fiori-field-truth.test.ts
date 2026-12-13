@@ -100,7 +100,7 @@ describe("f4 on a field without value help says so and does nothing", () => {
 });
 
 /** A launchpad with these catalog apps; it opens the addresses `opens` names, and resolves each to a URL. */
-function launchpad(apps: unknown[], opens: (hash: string) => boolean) {
+function launchpad(apps: unknown[] | null, opens: (hash: string) => boolean) {
   const g = globalThis as unknown as { window?: unknown };
   const had = g.window;
   g.window = {
@@ -117,7 +117,12 @@ function launchpad(apps: unknown[], opens: (hash: string) => boolean) {
                       return { url: `/sap/bc/ui5_ui5/x?from=${encodeURIComponent(h)}` };
                     },
                   }
-                : { getApps: async () => apps },
+                : {
+                    getApps: async () => {
+                      if (!apps) throw new Error("catalog service failed");
+                      return apps;
+                    },
+                  },
         },
       },
     },
@@ -172,6 +177,33 @@ describe("the catalog check and the apps an answer names agree (F10)", () => {
       const tax = await ui5Apps({ title: "Schedule Tax Jobs" });
       expect(tax.pick).toBeUndefined();
       expect(tax.apps.map((x) => x.title)).not.toContain("Schedule Tax Jobs");
+    } finally {
+      back();
+    }
+  });
+  test("the pick looks at every app of the object, not only the first ten named", async () => {
+    const actions = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "display", "manage"];
+    const back = launchpad(
+      actions.map((ac) => ({ title: `Customer ${ac}`, target: { semanticObject: "Customer", action: ac } })),
+      () => true,
+    );
+    try {
+      const r = await ui5Apps({ title: "Customer" });
+      expect(r.pick).toBe("#Customer-manage");
+      expect(r.apps.length).toBe(5);
+    } finally {
+      back();
+    }
+  });
+  test("a long Shell- intent is not named by its title: an open by title never picks it", async () => {
+    const wda = { title: "Freight Orders", targetURL: `#Shell-startWDA?sap-ui2-wd-app-id=${"/SCMTMS/FRE_ORDER_LIST".padEnd(60, "X")}&sap-ui2-wd-conf-id=${"C".repeat(40)}&sap-client=100` };
+    const back = launchpad([wda], () => true);
+    try {
+      const r = await ui5Apps({ title: "freight orders list" });
+      expect(r.apps.length).toBe(1);
+      expect(r.apps[0]?.intent.length).toBeGreaterThan(100);
+      expect(r.apps[0]?.open).toBeUndefined();
+      expect(appsText(r.apps)).toContain('"app":"#Shell-startWDA?');
     } finally {
       back();
     }
@@ -248,14 +280,46 @@ describe("a transaction code on a launchpad (F12 on Fiori)", () => {
     const blocked = decide(policyFromEnv({ SAP_WRITE: "off", SAP_BLOCK_TCODES: "MMBE" }), action, a);
     expect(blocked).toEqual({ run: false, refused: "transaction MMBE is blocked (SAP_BLOCK_TCODES), and Shell-startGUI would start it" });
     expect(decide(policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_TCODES: "MMBE" }), action, a).run).toBe(false);
-    answer = { apps: [] };
-    const err = await o.driver.assess(action).then(
-      () => "",
-      (e: Error) => e.message,
-    );
-    expect(err).toBe(
+    answer = { apps: [], gui: false };
+    const err = () =>
+      o.driver.assess(action).then(
+        () => "",
+        (e: Error) => e.message,
+      );
+    expect(await err()).toBe(
       'MMBE is a transaction code: this launchpad has no app that starts it (no tile of the user\'s catalogs, and it cannot start it with #Shell-startGUI); nothing was opened. Search the launchpad for the task\'s words ({"do":"open","app":"<words>"} names its apps), or open MMBE in a Web GUI or SAP GUI session.',
     );
+    // The catalogs or the launchpad did not answer: nothing was checked, so nothing is said of tiles or Shell-startGUI.
+    answer = { apps: [] };
+    expect(await err()).not.toContain("is a transaction code");
+  });
+
+  test("an acronym in capitals that titles carry (MRP): their apps are listed, with Shell-startGUI as one more; nothing picked", async () => {
+    const back = launchpad(
+      [
+        { title: "Schedule MRP Runs", target: { semanticObject: "MRPRun", action: "schedule" } },
+        { title: "MRP Live Monitor", target: { semanticObject: "Material", action: "monitorMRP" } },
+      ],
+      () => true,
+    );
+    try {
+      const r = await ui5Apps({ title: "MRP", tcode: "MRP" });
+      expect(r.pick).toBeUndefined();
+      expect(r.apps.map((x) => x.intent)).toEqual(["#Material-monitorMRP", "#MRPRun-schedule", "#Shell-startGUI?sap-ui2-tcode=MRP"]);
+      expect(r.gui).toBeUndefined();
+    } finally {
+      back();
+    }
+  });
+  test("the catalogs do not answer: a transaction code still opens with Shell-startGUI when the launchpad allows it", async () => {
+    const back = launchpad(null, (h) => h === "#Shell-startGUI?sap-ui2-tcode=MMBE");
+    try {
+      const r = await ui5Apps({ title: "MMBE", tcode: "MMBE" });
+      expect([r.pick, r.gui]).toEqual(["#Shell-startGUI?sap-ui2-tcode=MMBE", undefined]);
+      expect(await ui5Apps({ title: "Stock" })).toEqual({ apps: [] });
+    } finally {
+      back();
+    }
   });
 });
 
@@ -288,6 +352,18 @@ describe('sap_act with "app" alone that the surface does not open as written', (
     try {
       await call({ app: "MMBE" });
       expect(surface.acts()).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+  test("a transaction code beside actions or a look is an echo: the Web GUI transaction moved on to is not left", async () => {
+    const { surface, call, close } = await setup("fiori", "Shell-startGUI", "MB1B");
+    try {
+      await call({ app: "MMBE", actions: [{ do: "look" }] });
+      await call({ app: "MMBE", do: "look" });
+      expect(surface.acts().filter((x) => x.do === "open")).toEqual([]);
+      await call({ app: "MMBE", do: "open" });
+      expect(surface.acts().filter((x) => x.do === "open")).toEqual([{ do: "open", app: "MMBE" }] as Action[]);
     } finally {
       await close();
     }

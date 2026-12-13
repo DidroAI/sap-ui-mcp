@@ -410,8 +410,10 @@ part of the app's address after `#`, with parameters if needed.
   says it can open are named.
 - A transaction code in capitals (`"MMBE"`) opens the tile of the user's
   catalogs that starts it, else `#Shell-startGUI?sap-ui2-tcode=MMBE` when
-  the launchpad can start that; the transaction lists check it as for any
-  `Shell-startGUI` address.
+  the launchpad can start that and no app's title matches the word (then
+  the apps are listed, with that address as one more); the transaction
+  lists check it as for any `Shell-startGUI` address. Beside `actions` or
+  a look, such an `app` is an echo and opens nothing.
 
 - Never a URL: the server sets the launchpad's hash, so the tab stays on
   its launchpad and its logon.

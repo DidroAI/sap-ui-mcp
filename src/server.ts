@@ -1212,9 +1212,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * app in a Web Dynpro tab), "here" when it is the app on screen already, undefined when it names no app open opens
    * there (a surface's name). A transaction code in SAP GUI or Web GUI is "okcode" (okcode /n opens it), or
    * "okcode here" when it is the transaction on screen; anything else there "no transaction". In a Fiori tab a
-   * transaction code in capitals is "open" too. Read in the session's turn, from fresh facts.
+   * transaction code in capitals is "open alone": opened only when sent alone or with "do":"open", as in SAP GUI.
+   * Read in the session's turn, from fresh facts.
    */
-  async function appIn(ref: string | undefined, app: string): Promise<"open" | "here" | "okcode" | "okcode here" | "no transaction" | undefined> {
+  async function appIn(ref: string | undefined, app: string): Promise<"open" | "open alone" | "here" | "okcode" | "okcode here" | "no transaction" | undefined> {
     const name = app.trim();
     if (!name) return undefined;
     try {
@@ -1226,7 +1227,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         // it; the transaction the launchpad's Web GUI runs already is the app on screen.
         if (!intent) {
           const code = writtenTransactionOf(name);
-          return code ? (sameTransaction(code, info.gui) ? "here" : "open") : undefined;
+          return code ? (sameTransaction(code, info.gui) ? "here" : "open alone") : undefined;
         }
         // The session names the app by its bare intent, whatever page of it shows ("#Customer-manage&/C_Customer(1)").
         return intent.slice(1) === info.transaction ? "here" : "open";
@@ -1277,6 +1278,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops
     // it. The app on screen is not opened again: an echo inside it would leave its object or draft page.
     let where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
+    if (where === "open alone") {
+      // A transaction code in a Fiori tab: opened alone or with "do":"open". Beside "actions" or a look it is an echo,
+      // dropped as in SAP GUI: it must not leave the Web GUI transaction the agent moved on to and filled in.
+      where = actions === undefined && (flat.do === undefined || flat.do === "open") ? "open" : undefined;
+    }
     if (where === "no transaction") {
       // "app" alone that names no transaction on an SAP GUI screen (field test 2026-12-13: a task's id): said so, with
       // what opens one. Beside anything else it is an echo, dropped as before.
