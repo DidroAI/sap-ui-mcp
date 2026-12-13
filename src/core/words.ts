@@ -432,6 +432,18 @@ export const SAFE_WORDS: WordRow<SafeLanguage>[] = [
     },
   },
   {
+    // Whole labels only (WHOLE_LABEL): a button that opens a list of records and names nothing else: "Worklist (F6)"
+    // (STMS: the requests and proposals waiting for the user), "Saved Lists (Shift+F4)" (SQVI, SQ01: the lists saved
+    // earlier, shown). A noun alone opens what it names; "Generate Worklist", "Save List" are judged by their other word.
+    means: "list of records",
+    words: {
+      en: ["worklist", "work list", "saved lists", "saved list"],
+      de: ["arbeitsvorrat", "arbeitsliste", "gesicherte listen", "gesicherte liste"],
+      fr: ["liste de travail", "listes sauvegardées", "liste sauvegardée"],
+      es: ["lista de trabajo", "listas grabadas", "lista grabada"],
+    },
+  },
+  {
     means: "SAP Easy Access navigation",
     words: {
       en: ["sap menu", "user menu"],
@@ -538,7 +550,7 @@ const answerOnly = (words: string[]) => new RegExp(`^(${words.map(escapeRe).join
  * Rows of SAFE_WORDS that make a label safe only as the whole label, but for a closing "..." and punctuation:
  * "Position..." moves the cursor; in "Position Transfer" the other word decides (field test 2026-12-12 F9).
  */
-const WHOLE_LABEL = new Set(["position", "view switch"]);
+const WHOLE_LABEL = new Set(["position", "view switch", "list of records"]);
 const wholeLabel = (words: string[]) => new RegExp(`^(?:${words.map((w) => escapeRe(w).replace(/ /g, "\\s+")).join("|")})[\\s.!?:,…]*$`, "iu");
 const SAFE_RE = [
   ...SAFE_WORDS.map((row) => {
@@ -930,6 +942,28 @@ export const ITEM_VIEW_BUTTONS: ReadonlyMap<string, ReadonlySet<string>> = new M
 export function itemViewButton(program: string | undefined, name: string, text: string): boolean {
   const names = ITEM_VIEW_BUTTONS.get((program ?? "").trim().toUpperCase());
   return !!names?.has(name) && !commitWord(text) && !actWord(text);
+}
+
+/**
+ * Buttons of SAP's own transactions that only load or select what the screen shows, by program and SAP name, whose
+ * words alone ("Execute", "Start") read as a function that acts (field test 2026-12-13, F9 residue):
+ * - SAPLMIGO MIGO_OK_GO, "Execute" beside MIGO's reference document: it takes the action and the document of the
+ *   first line into the screen, as Enter does there (MIGO's Enter is "Execute (Enter)"). It posts nothing: Post,
+ *   Check and Hold are buttons of their own, judged by their words.
+ * - RSSHOWRABAX STARTSEL, TODAY, YESTERD (ST22): "Start" lists the runtime errors its own selection selects, "Today"
+ *   and "Yesterday" those of that day. A runtime error changes only by Keep or Release, functions of the list.
+ * Their texts are still read: a commit word, or a word that acts besides Execute and Start, wins.
+ */
+export const SELECT_BUTTONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["SAPLMIGO", new Set(["MIGO_OK_GO"])],
+  ["RSSHOWRABAX", new Set(["STARTSEL", "TODAY", "YESTERD"])],
+]);
+/** Execute and Start, the words SELECT_BUTTONS excuse: any other word that acts still counts. */
+const SELECT_EXCUSED = /(?<![\p{L}\p{N}])(?:execute|exec\.?|start|ausführen|ausf\.?|starten|exécuter|exéc\.?|lancer|démarrer|ejecutar|ejec\.?|iniciar)(?![\p{L}\p{N}])/giu;
+/** Is this button (its program and SAP name) one of SELECT_BUTTONS, and do its texts say nothing that writes or acts besides Execute or Start? */
+export function selectButton(program: string | undefined, name: string, ...texts: (string | undefined)[]): boolean {
+  const names = SELECT_BUTTONS.get((program ?? "").trim().toUpperCase());
+  return !!names?.has(name) && !commitWord(...texts) && !actWord(...texts.map((t) => clean(t).replace(SELECT_EXCUSED, " ")));
 }
 
 /**

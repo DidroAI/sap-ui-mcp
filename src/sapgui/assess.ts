@@ -31,7 +31,7 @@
 import { buttonKey, closes, commit, editingScreen, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, showsOnly, viewDialog } from "../core/words.js";
+import { actWord, alvTotals, asksLogoff, changeTitle, CLOSES_SESSIONS, documentKey, visible, commitBesides, commitCode, commitWord, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, okcodeKind, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -304,6 +304,8 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (appBar && [b.text, b.tip].some((t) => documentKey(screen.transaction, t)) && !actWord(b.text, b.tip)) return { risk: "navigate", reason: `${named} displays the document of the chosen line` };
   // An item button of a sales or purchasing document that moves to another view of it (ITEM_VIEW_BUTTONS).
   if (bodyButton(screen, b) && itemViewButton(screen.program, sapName(b.id), `${clean(b.text)} ${clean(b.tip)}`)) return { risk: "navigate", reason: `${named} moves to another view of the document` };
+  // A button of SAP's own that only loads or selects what is shown (SELECT_BUTTONS: MIGO's Execute, ST22's Start).
+  if (bodyButton(screen, b) && selectButton(screen.program, sapName(b.id), b.text, b.tip)) return { risk: "navigate", reason: `${named} loads or selects what the screen shows` };
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
   if (searchButton(b.id) && !actWord(...[b.text, b.tip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };
   if (b.id.startsWith(`${screen.activeWindow}/`) && discardQuestion(screen)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
