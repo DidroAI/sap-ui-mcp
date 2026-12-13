@@ -447,9 +447,15 @@ export function tabReadBack(action: { do: string; id?: unknown; value?: unknown 
   const last = (s: string) => s.trim().split("/").pop() ?? "";
   const tail = last(action.id);
   if (!tail) return "";
+  // The strip the id names, when it names one (the last "tabs" segment before the tab): two strips may share tab names
+  // (TAB1, TAB2, SAP's generated T\01). Without a strip in the id, the one strip that has the tab.
+  const segments = action.id.trim().split("/");
+  const named = segments.slice(0, -1).findLast((x) => /^tabs/.test(x));
   const strips = tabStrips(view);
-  let strip = strips.find((s) => s.tabs.some((t) => t.id === tail || last(t.id) === tail));
+  const holding = strips.filter((s) => (!named || last(s.id) === named) && s.tabs.some((t) => t.id === tail || last(t.id) === tail));
+  let strip = holding.length === 1 ? holding[0] : undefined;
   let want = strip?.tabs.find((t) => t.id === tail || last(t.id) === tail);
+  if (holding.length > 1) return "";
   if (!strip) {
     // The strip with its tab in "value", by id or title.
     const value = typeof action.value === "string" ? action.value.trim() : "";
@@ -473,13 +479,15 @@ export function okcodePopup(action: { do: string }, before: string, view: string
   const at = lines.findLastIndex((l) => /^WINDOW wnd\[[1-9]\d*\] /.test(l));
   if (at < 0) return "";
   const title = /^WINDOW \S+ {2}"(.*)"/.exec(lines[at] ?? "")?.[1] ?? "";
+  // SAP GUI splits a long message over MESSTXT1..4: all of them, as one sentence.
+  const parts: string[] = [];
   for (const l of lines.slice(at + 1)) {
     if (l.startsWith("WINDOW ")) break;
     const m = /^\S*MESSTXT\d* {2}(?:label {2}(?:[A-Z]: )?(.*)|field {2}.*?= "(.*)")/.exec(l.trim());
-    const said = (m?.[1] ?? m?.[2] ?? "").trim();
-    if (!said) continue;
-    if (before.includes(said)) return "";
-    return `SAP answered in a popup "${title}": "${said}"; close it before the next action`;
+    const part = (m?.[1] ?? m?.[2] ?? "").trim();
+    if (part) parts.push(part);
   }
-  return "";
+  const said = parts.join(" ");
+  if (!said || before.includes(parts[0] ?? said)) return "";
+  return `SAP answered in a popup "${title}": "${said}"; close it before the next action`;
 }

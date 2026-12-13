@@ -83,12 +83,27 @@ const HOME_AS_N = new WeakSet<object>();
  * What the answer adds to the line of an okcode the server changed: a set on the command field submitted already;
  * "/nSMEN" went as "/n".
  */
-export const setAsOkcode = (a: Action): string =>
-  FROM_SET.has(a)
-    ? " (set on the command field ran as okcode: it submitted, no Enter needed)"
-    : HOME_AS_N.has(a)
-      ? " (sent for /nSMEN: SAP does not start SMEN by its code; /n opens SAP Easy Access)"
-      : "";
+export const setAsOkcode = (a: Action): string => {
+  const said = [
+    FROM_SET.has(a) ? "set on the command field ran as okcode: it submitted, no Enter needed" : "",
+    HOME_AS_N.has(a) ? "sent for /nSMEN: SAP does not start SMEN by its code; /n opens SAP Easy Access" : "",
+  ].filter(Boolean);
+  return said.length ? ` (${said.join("; ")})` : "";
+};
+/** Whether this okcode "/n" was sent for "/nSMEN": the transaction lists judge SMEN as asked (guard.ts listRefusal). */
+export const sentForHome = (a: Action): boolean => HOME_AS_N.has(a);
+
+/**
+ * SAP Easy Access by its code: SAP leaves the transaction, then answers "Cannot start transaction SMEN" in a popup
+ * that blocks the next action (field test 2026-12-13: 6 runs, ECC and S/4, SAP GUI and Web GUI). "/n" opens it.
+ */
+function homeAsN(okcode: NormalizedAction): NormalizedAction {
+  if (!/^\/n\s*SMEN$/i.test(String(okcode.value))) return okcode;
+  const home = Object.freeze({ ...okcode, value: "/n" }) as NormalizedAction;
+  HOME_AS_N.add(home);
+  if (FROM_SET.has(okcode)) FROM_SET.add(home);
+  return home;
+}
 
 /** An action after `normalizeAction`. */
 export interface NormalizedAction extends Action {
@@ -257,7 +272,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
   if (verb === "set" && isCommandField(out.id) && typeof out.value === "string" && !/\n/.test(out.value) && COMMAND.test(out.value.trim())) {
     const okcode = Object.freeze({ do: "okcode", value: out.value.trim() }) as NormalizedAction;
     FROM_SET.add(okcode);
-    return okcode;
+    return homeAsN(okcode);
   }
 
   if (verb === "scroll" && out.to !== undefined && out.to !== null) {
@@ -292,14 +307,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
   if (verb === "okcode") {
     if (typeof out.value !== "string" || !out.value.trim()) throw new ActionError('okcode needs "value", a string, e.g. {"do":"okcode","value":"/nVA03"}.');
     out.value = out.value.trim();
-    // SAP Easy Access by its code: SAP leaves the transaction, then answers "Cannot start transaction SMEN" in a popup
-    // that blocks the next action (field test 2026-12-13: 6 runs, ECC and S/4, SAP GUI and Web GUI). "/n" opens it;
-    // the guard judges the "/n" that runs.
-    if (/^\/n\s*SMEN$/i.test(out.value as string)) {
-      const home = Object.freeze({ ...out, do: doing, value: "/n" }) as NormalizedAction;
-      HOME_AS_N.add(home);
-      return home;
-    }
+    return homeAsN(Object.freeze({ ...out, do: doing }) as NormalizedAction);
   }
   return Object.freeze({ ...out, do: doing }) as NormalizedAction;
 }
