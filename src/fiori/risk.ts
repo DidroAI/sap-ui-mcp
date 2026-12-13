@@ -73,9 +73,11 @@ const ID_MESSAGES = /(?:--|::)(showMessages|MessageButton)$/;
  * The launchpad's own entries that only open something: the user menu's
  * (App Finder, Settings, About, Recent Activities, Frequently Used, Edit
  * Current Page), the side menu, the search, the notifications, the app title
- * menu. By id: the launchpad gives them fixed ids. Sign Out is not here.
+ * menu; the App Finder's switch between its catalog, user menu and SAP menu (whole ids only: an app's own
+ * "…--catalog-button" is not it). By id: the launchpad gives them fixed ids. Sign Out is not here.
  */
-const ID_SHELL = /(?:^|-)(openCatalogBtn|userSettingsBtn|recentActivitiesBtn|frequentActivitiesBtn|aboutBtn|ActionModeBtn|sideMenuExpandCollapseBtn)$|^shellbar:(toggle-search|search|notifications|overflow|product-switch)$/;
+const ID_SHELL =
+  /(?:^|-)(openCatalogBtn|userSettingsBtn|recentActivitiesBtn|frequentActivitiesBtn|aboutBtn|ActionModeBtn|sideMenuExpandCollapseBtn)$|^shellbar:(toggle-search|search|notifications|overflow|product-switch)$|^(catalog|userMenu|sapMenu)-button$/;
 /** "Discard" on the question the Cancel of a draft asks. Fiori elements gives that button no stable id. */
 const DISCARD_TEXT = /^(discard|discard draft|discard changes|verwerfen|entwurf verwerfen|änderungen verwerfen|descartar|desechar|rejeter)$/i;
 /** The Cancel or Discard of a Fiori elements draft: what it opens is the question "Discard all changes?". */
@@ -437,7 +439,8 @@ export const RULES: Rule[] = [
   { name: "row or tile whose press handler writes", risk: "commit", when: (f) => ROW_LIKE.test(f.type) && (f.handlers ?? []).some(handlerWrites) },
   // Choosing an entry of a SelectDialog confirms the dialog, and its confirm handler runs: in a dialog named for a write
   // or an act ("Assign Processor", "Release To"), or whose confirm handler is ("onAssignEmployee"), that is the write.
-  // A value list ("Select Currency") only picks.
+  // So does a confirm button renamed for an act ("Assign"). A value list ("Select Currency", "Select Tag" with its
+  // footer's Cancel) only picks, whatever its confirm handler is called.
   {
     name: "entry of a select dialog that writes",
     risk: "commit",
@@ -446,7 +449,10 @@ export const RULES: Rule[] = [
       !!f.dialog &&
       /SelectDialog$/.test(kindOf(f.dialog)) &&
       !f.inValueHelp &&
-      (!!commitText(`${f.dialog.title} ${f.dialog.text}`) || !!actWord(f.dialog.title) || (f.dialog.confirms ?? []).some((h) => handlerWritesBesides(h, CONFIRM_EVENT) || !!actWord(handlerWords(h).join(" ")))),
+      (!!commitText(`${f.dialog.title} ${withoutDeclines(f.dialog)}`) ||
+        !!actWord(f.dialog.title) ||
+        (f.dialog.buttons ?? []).some((b) => !DECLINE_LABEL.test(b.trim()) && !!actWord(b)) ||
+        (f.dialog.confirms ?? []).some((h) => handlerWritesBesides(h, CONFIRM_EVENT) || !!actWord(handlerWords(h).join(" ")))),
   },
   { name: "row, tile, tab or list entry", risk: "navigate", when: (f) => ROW_LIKE.test(f.type) && !isButton(f) },
   { name: "field", risk: "navigate", when: (f) => isField(f) },
@@ -544,6 +550,22 @@ const handlerLogsOff = (h: string) => {
   const t = handlerWords(h).join(" ");
   return endsLogon(t) || endsLogon(t.replace(/\b(log|sign)(off|out)\b/g, "$1 $2"));
 };
+/**
+ * A dialog's text without its title and without the labels of the buttons that end it and only decline (Cancel,
+ * Close, No): its footer's "Cancel" is no "Select Tag ... Cancel" that cancels a document (field test 2026-12-13, a
+ * value list's entry refused). Any other label stays: a SelectDialog's confirm button renamed "Assign" says what its
+ * confirm does.
+ */
+function withoutDeclines(d: NonNullable<ControlFacts["dialog"]>): string {
+  let body = bodyOf(d).trimEnd();
+  for (const label of [...(d.buttons ?? [])].reverse()) {
+    if (!label || !body.endsWith(label) || !DECLINE_LABEL.test(label.trim())) break;
+    body = body.slice(0, -label.length).trimEnd();
+  }
+  return body;
+}
+/** A button label that only declines, in the languages of the word table. */
+const DECLINE_LABEL = /^(?:cancel|close|no|abbrechen|schließen|nein|annuler|fermer|non|cancelar|cerrar|no)$/iu;
 /** A dialog's text without its title and without its buttons' labels, which the reader's text ends with. */
 function bodyWithoutButtons(d: NonNullable<ControlFacts["dialog"]>): string {
   let body = bodyOf(d).trimEnd();
