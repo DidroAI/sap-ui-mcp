@@ -344,10 +344,14 @@ export function ui5Look(opts: Ui5LookOptions): string {
         if (s !== t) tries.push(s);
       }
       tries.sort((p, q) => p.length - q.length);
+      // A kept handle that names other controls too for now (a popup's own "...-btnGo" beside the page's "btnGo") stays
+      // kept: the control gets a longer one meanwhile, and its own again once they are gone (field test 2026-12-13).
       for (const t of tries)
         if (t.length < id.length && find(t).one === x) {
-          memo.of[id] = t;
-          memo.n++;
+          if (!kept) {
+            memo.of[id] = t;
+            memo.n++;
+          }
           return t;
         }
       return id;
@@ -1957,10 +1961,14 @@ export function ui5Control(a: ControlRequest): ControlResult {
         if (s !== t) tries.push(s);
       }
       tries.sort((p, q) => p.length - q.length);
+      // A kept handle that names other controls too for now (a popup's own "...-btnGo" beside the page's "btnGo") stays
+      // kept: the control gets a longer one meanwhile, and its own again once they are gone (field test 2026-12-13).
       for (const t of tries)
         if (t.length < id.length && find(t).one === x) {
-          memo.of[id] = t;
-          memo.n++;
+          if (!kept) {
+            memo.of[id] = t;
+            memo.n++;
+          }
           return t;
         }
       return id;
@@ -2382,6 +2390,11 @@ export function ui5Control(a: ControlRequest): ControlResult {
   if (a.op === "f4") {
     const vhi = c.getDomRef?.("vhi") ?? (c.getDomRef?.() as Element | null)?.querySelector?.("[id$='-vhi']");
     if (vhi) return mark(vhi, `value help of ${what}`);
+    // An input that has no value help (no icon, showValueHelp off), or a search field: F4 there opens nothing
+    // (field test 2026-12-13, F13: "f4 value help of ..." and NO CHANGE). A date, a dropdown: F4 opens their list.
+    const field = isWrapper(c) ? inputOf(c) : c;
+    if (field && ((isA(field, "sap.m.Input") && field.getShowValueHelp?.() === false) || isA(field, "sap.m.SearchField")))
+      return { status: "NOTFIT", note: `${what} has no value help (a field that has one shows "(f4)"); nothing was done. Type the value: {"do":"set","id":"${shortId(c)}","value":"..."}.` };
     return mark(c.getFocusDomRef?.() ?? c.getDomRef?.(), `value help of ${what}`, "TWOSTEP");
   }
 

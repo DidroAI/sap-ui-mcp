@@ -17,7 +17,7 @@ import { type ChromeTab, targetOf } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
 import { screenshotTab, windowCheck, windowNote } from "../browser/window.js";
-import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { ONE_LINE_NOTE, oneLine, writtenTransactionOf } from "../core/action.js";
 import { withEditing } from "../core/assess-helpers.js";
 import { type Action, ActionError, type AssessOptions, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
 import { originOf, startGuiTcodes } from "../core/guard.js";
@@ -303,10 +303,14 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
         if (s !== t) tries.push(s);
       }
       tries.sort((p, q) => p.length - q.length);
+      // A kept handle that names other controls too for now (a popup's own "...-btnGo" beside the page's "btnGo") stays
+      // kept: the control gets a longer one meanwhile, and its own again once they are gone (field test 2026-12-13).
       for (const t of tries)
         if (t.length < id.length && find(t).one === x) {
-          memo.of[id] = t;
-          memo.n++;
+          if (!kept) {
+            memo.of[id] = t;
+            memo.n++;
+          }
           return t;
         }
       return id;
@@ -345,22 +349,32 @@ export function ui5RowOf(a: { handle: string; row: number }): RowOf {
   return { why: `${h} is not a table or a list` };
 }
 
-/** An app of the launchpad: its title (and subtitle) and the intent that opens it. */
+/**
+ * An app of the launchpad: its title (and subtitle) and the intent that opens it, with the parameters its tile passes
+ * ("#FinanceApplicationJob-scheduleAccPayableJobs?JobCatalogEntryName=..."). `open`: what an open action sends for it
+ * when that is shorter than the intent: its title, which names this app alone.
+ */
 export interface LaunchpadApp {
   title: string;
   subtitle?: string;
   intent: string;
+  open?: string;
 }
 
 /**
  * In the page: whether the launchpad can open `hash` (its Navigation service), and else, or for a `title` that is no
  * intent, the apps of the user's catalogs whose titles are closest (SearchableContent): the same title first, then
- * the most words of the title or of the intent ("#CustomerLineItem-manage": customer, line, item, manage). `ok`
- * undefined: the launchpad did not say. `pick`: the intent a business object or a title stands for, when the
- * catalogs name one (of that semantic object, the only app, or its only "manage", or its only "display" app; else
- * the one app of that exact title). Runs in the browser: it uses nothing from outside itself.
+ * the most words of the title or of the intent ("#CustomerLineItem-manage": customer, line, item, manage). An app's
+ * intent carries the parameters its tile passes: a target mapping can need them (field test 2026-12-13, F10:
+ * "#FinanceApplicationJob-scheduleAccPayableJobs" alone is no app; with its tile's JobCatalogEntryName it is). Only
+ * apps the launchpad says it can open are named or picked; `unstartable`: those of the catalogs it says it cannot.
+ * `ok` undefined: the launchpad did not say. `pick`: the intent the address, a business object or a title stands for,
+ * when the catalogs name one: for a bare intent the launchpad cannot open, its one app with the tile's parameters; of
+ * a semantic object, the only app, or its only "manage", or its only "display" app; else the one app of that exact
+ * title; else for a transaction code (`tcode`), the one tile that starts it, else Shell-startGUI with it when the
+ * launchpad can open that. Runs in the browser: it uses nothing from outside itself.
  */
-export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string; resolved?: string | null }> {
+export async function ui5Apps(a: { hash?: string; title?: string; tcode?: string }): Promise<{ ok?: boolean; apps: LaunchpadApp[]; pick?: string; resolved?: string | null; unstartable?: LaunchpadApp[] }> {
   // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
   const c = (window as any).sap?.ushell?.Container;
   if (!c?.getServiceAsync) return { apps: [] };
@@ -374,15 +388,21 @@ export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ o
       return null;
     }
   };
-  let ok: boolean | undefined;
-  if (a.hash) {
+  // Whether the launchpad can open each address: true, false, or undefined where it did not say.
+  const supported = async (hashes: string[]): Promise<(boolean | undefined)[]> => {
+    if (!hashes.length) return [];
     try {
       const nav = await c.getServiceAsync("Navigation");
-      const r = await nav.isNavigationSupported([{ target: { shellHash: a.hash } }]);
-      ok = typeof r?.[0]?.supported === "boolean" ? r[0].supported : undefined;
+      const r = await nav.isNavigationSupported(hashes.map((h) => ({ target: { shellHash: h } })));
+      return hashes.map((_, i) => (typeof r?.[i]?.supported === "boolean" ? r[i].supported : undefined));
     } catch {
-      ok = undefined;
+      return hashes.map(() => undefined);
     }
+  };
+  const base = (intent: string) => intent.replace(/[?&].*$/, "");
+  let ok: boolean | undefined;
+  if (a.hash) {
+    ok = (await supported([a.hash]))[0];
     if (ok !== false) return { ...(ok === undefined ? {} : { ok }), apps: [], resolved: await resolve(a.hash) };
   }
   const norm = (t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -404,43 +424,100 @@ export async function ui5Apps(a: { hash?: string; title?: string }): Promise<{ o
   } catch {
     return ok === undefined ? { apps: [] } : { ok, apps: [] };
   }
+  // The parameters a tile passes, as an address writes them; not the launchpad's hints of where the tile is from.
+  const hint = /^sap-ui-(?:app-id|tech)-hint$/i;
+  // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
+  const paramsOf = (x: any): [string, string][] => {
+    const p = x?.target?.parameters;
+    const out: [string, string][] = [];
+    if (Array.isArray(p)) for (const e of p) out.push([String(e?.name ?? ""), String(e?.value?.value ?? e?.value ?? "")]);
+    else if (p && typeof p === "object")
+      for (const [k, v] of Object.entries(p)) {
+        // biome-ignore lint/suspicious/noExplicitAny: the launchpad's objects
+        const val: any = v;
+        out.push([k, String(val?.value?.value ?? val?.value ?? (Array.isArray(val) ? val[0] : val) ?? "")]);
+      }
+    else {
+      const q = /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+\?([^#]*)/.exec(String(x?.targetURL ?? ""))?.[1];
+      if (q)
+        for (const kv of q.split("&")) {
+          const i = kv.indexOf("=");
+          try {
+            out.push([decodeURIComponent(i < 0 ? kv : kv.slice(0, i)), decodeURIComponent(i < 0 ? "" : kv.slice(i + 1))]);
+          } catch {
+            /* not one we can write again */
+          }
+        }
+    }
+    return out.filter(([k]) => k && !hint.test(k));
+  };
   const scored: { app: LaunchpadApp; score: number }[] = [];
   const seen = new Set<string>();
   // A title, or a business object ("Customer", "sales order"): the intents of that exact title, or of that semantic object.
   const exact = new Set<string>();
   const byObject = new Map<string, LaunchpadApp>();
+  // The tiles that start the transaction asked for (Shell-startGUI with its sap-ui2-tcode).
+  const byTcode = new Map<string, LaunchpadApp>();
+  const titles = new Map<string, Set<string>>();
   const bo = want.replace(/[\s_]+/g, "");
   for (const x of list) {
     const so = x?.target?.semanticObject;
     const ac = x?.target?.action;
-    const intent = so && ac ? `#${so}-${ac}` : /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+/.exec(String(x?.targetURL ?? ""))?.[0];
+    const bare = so && ac ? `#${so}-${ac}` : /^#[A-Za-z0-9_]+-[A-Za-z0-9_]+/.exec(String(x?.targetURL ?? ""))?.[0];
     const title = String(x?.title ?? "").trim();
-    if (!intent || !title || seen.has(`${title} ${intent}`)) continue;
+    if (!bare || !title) continue;
+    const params = paramsOf(x);
+    const intent = params.length ? `${bare}?${params.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&")}` : bare;
+    if (seen.has(`${title} ${intent}`)) continue;
     seen.add(`${title} ${intent}`);
-    // Shell-startGUI and Shell-startWDA tiles need their parameters, which a bare intent drops: named, never picked.
+    const app: LaunchpadApp = { title, ...(x?.subtitle ? { subtitle: String(x.subtitle) } : {}), intent };
+    const t = titles.get(norm(title)) ?? new Set<string>();
+    t.add(intent);
+    titles.set(norm(title), t);
+    if (a.tcode && params.some(([k, v]) => /^sap-ui2-tcode$/i.test(k) && v.replace(/^\s*(?:\*|\/[nNoO*])?\s*/, "").split(/[\s;]/)[0]?.toUpperCase() === a.tcode)) byTcode.set(intent, app);
+    // Shell-startGUI and Shell-startWDA tiles: named, never picked by a title or an object.
     if (want && !/^#Shell-/i.test(intent)) {
       if (norm(title) === want) exact.add(intent);
-      if (bo && intent.slice(1, intent.indexOf("-")).toLowerCase() === bo && !byObject.has(intent)) byObject.set(intent, { title, ...(x?.subtitle ? { subtitle: String(x.subtitle) } : {}), intent });
+      if (bo && bare.slice(1, bare.indexOf("-")).toLowerCase() === bo && !byObject.has(intent)) byObject.set(intent, app);
     }
-    const have = new Set([...words(title), ...words(intent)]);
+    const have = new Set([...words(title), ...words(bare)]);
     const hit = asked.filter((w) => have.has(w)).length;
     // The intent's object ("Customer" of "#Customer-displayLineItems") weighs a little more than its other words.
     const object = a.hash ? words(a.hash.replace(/-.*$/, "")) : [];
     const bonus = object.length && object.every((w) => have.has(w)) ? 0.5 : 0;
-    const score = want && norm(title) === want ? 1000 : hit === asked.length && hit > 0 ? 100 + hit + bonus : hit >= Math.max(2, asked.length - 1) ? hit + bonus : 0;
-    if (score > 0) scored.push({ app: { title, ...(x?.subtitle ? { subtitle: String(x.subtitle) } : {}), intent }, score });
+    // The address asked for itself, with its tile's parameters: first.
+    const same = a.hash && base(a.hash).toLowerCase() === bare.toLowerCase() ? 2000 : 0;
+    const score = same || (want && norm(title) === want ? 1000 : hit === asked.length && hit > 0 ? 100 + hit + bonus : hit >= Math.max(2, asked.length - 1) ? hit + bonus : 0);
+    if (score > 0) scored.push({ app, score });
   }
   scored.sort((p, q) => q.score - p.score || p.app.title.length - q.app.title.length);
-  // One app of that title; else of that business object, the one that manages it, else the one that displays it.
   const objects = [...byObject.keys()];
+  const candidates = [...(a.tcode ? byTcode.values() : []), ...(objects.length ? byObject.values() : scored.map((x) => x.app))].slice(0, 10);
+  // Only what the launchpad says it opens is named or picked: the catalog check and the suggestion agree.
+  const can = await supported(candidates.map((x) => x.intent));
+  const startable = new Set(candidates.filter((_, i) => can[i] !== false).map((x) => x.intent));
+  const unstartable = candidates.filter((x) => !startable.has(x.intent));
   const one = (l: string[]) => (l.length === 1 ? l[0] : undefined);
-  const pick = one(objects) ?? one(objects.filter((i) => /-manage$/.test(i))) ?? one(objects.filter((i) => /-display$/.test(i))) ?? one([...exact]);
-  const apps = objects.length ? [...byObject.values()] : scored.map((x) => x.app);
-  return { ...(ok === undefined ? {} : { ok }), apps: apps.slice(0, 5), ...(pick ? { pick, resolved: await resolve(pick) } : {}) };
+  const live = (l: string[]) => l.filter((i) => startable.has(i));
+  // The address asked for, bare: its one app with the tile's parameters. Else one app of that title; else of that
+  // business object, the one that manages it, else the one that displays it. Else the transaction's one tile.
+  const sameApp = a.hash && !/[?&]/.test(a.hash) ? one(live(candidates.filter((x) => base(x.intent).toLowerCase() === a.hash?.toLowerCase()).map((x) => x.intent))) : undefined;
+  const liveObjects = live(objects);
+  let pick = sameApp ?? one(liveObjects) ?? one(liveObjects.filter((i) => /-manage(?:[?&]|$)/.test(i))) ?? one(liveObjects.filter((i) => /-display(?:[?&]|$)/.test(i))) ?? one(live([...exact])) ?? one(live([...byTcode.keys()]));
+  if (!pick && a.tcode && !exact.size && !objects.length) {
+    const gui = `#Shell-startGUI?sap-ui2-tcode=${encodeURIComponent(a.tcode)}`;
+    if ((await supported([gui]))[0] === true) pick = gui;
+  }
+  const apps = candidates
+    .filter((x) => startable.has(x.intent))
+    .slice(0, 5)
+    // A long intent is named by its title when the title names it alone: the open by title picks it.
+    .map((x) => (x.intent.length > 100 && titles.get(norm(x.title))?.size === 1 ? { ...x, open: x.title } : x));
+  return { ...(ok === undefined ? {} : { ok }), apps, ...(pick ? { pick, resolved: await resolve(pick) } : {}), ...(unstartable.length ? { unstartable: unstartable.slice(0, 3) } : {}) };
 }
 
 /** The apps an answer names: title, subtitle and the open action for each. */
-export const appsText = (apps: LaunchpadApp[]): string => apps.map((x) => `${x.title}${x.subtitle ? ` (${x.subtitle})` : ""}: {"do":"open","app":"${x.intent}"}`).join("; ");
+export const appsText = (apps: LaunchpadApp[]): string => apps.map((x) => `${x.title}${x.subtitle ? ` (${x.subtitle})` : ""}: {"do":"open","app":${JSON.stringify(x.open ?? x.intent)}}`).join("; ");
 
 /** SAP's user defaults as codes (USR01-DCPFM, USR01-DATFM) as a notation; undefined when neither is known. */
 export function notationOfCodes(num: string | null, date: string | null): { sign?: "," | "."; spaced?: boolean; date?: string } | undefined {
@@ -1072,7 +1149,9 @@ export class FioriDriver implements Driver {
       const app = intentOf(action.app);
       // An app's title, or an intent the launchpad cannot open (bench 2026-12-07, O2C-08: guessed intents answered
       // with an error dialog, 17-33 turns): nothing is opened; the apps of that title or those words are named.
-      const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim() } : undefined;
+      // A transaction code ("MMBE", field test 2026-12-13): the tile that starts it, else Shell-startGUI with it.
+      const tcode = typeof action.app === "string" ? writtenTransactionOf(action.app) : undefined;
+      const ask = app ? (/^#?Shell-/i.test(app) ? undefined : { hash: app.startsWith("#") ? app : `#${app}` }) : typeof action.app === "string" && action.app.trim() ? { title: action.app.trim(), ...(tcode ? { tcode } : {}) } : undefined;
       // A launchpad that does not answer in time is not known to start the app in display mode (`resolved` null).
       const found: Awaited<ReturnType<typeof ui5Apps>> | undefined = ask ? await within(this.page.mainFrame().evaluate(ui5Apps, ask), 8000, { apps: [] as LaunchpadApp[], resolved: null }) : undefined;
       // The address written is judged, and the one the launchpad resolves it to: a target mapping's default parameters
@@ -1086,8 +1165,16 @@ export class FioriDriver implements Driver {
       // A title or a business object the user's launchpad names one app for: judged and opened as that intent.
       const picked = !app && found?.pick ? intentOf(found.pick) : undefined;
       if (picked) return { ...judged(assessAction({ ...action, app: picked }, undefined), picked), app: picked };
+      if (!app && tcode && !found?.apps.length && found?.resolved !== null)
+        throw new ActionError(`${tcode} is a transaction code: this launchpad has no app that starts it (no tile of the user's catalogs, and it cannot start it with #Shell-startGUI); nothing was opened. Search the launchpad for the task's words ({"do":"open","app":"<words>"} names its apps), or open ${tcode} in a Web GUI or SAP GUI session.`);
       if (!app) throw new ActionError(found?.apps.length ? `"${String(action.app).trim()}" is no launchpad intent. Apps of that ${found.apps.some((x) => x.title.toLowerCase() === String(action.app).trim().toLowerCase()) ? "title" : "name"}: ${appsText(found.apps)}.` : OPEN_HELP);
-      if (found?.ok === false) throw new ActionError(`This launchpad has no app ${app} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : " Take the intent from a tile or a link, or search the launchpad."}`);
+      if (found?.ok === false) {
+        // The address alone is not an app, but its tile with the parameters it passes is: opened as the tile opens it.
+        if (found.pick) return { ...judged(assessAction({ ...action, app: found.pick }, undefined), found.pick), app: found.pick };
+        const listed = found.unstartable?.find((x) => x.intent.replace(/[?&].*$/, "").toLowerCase() === app.replace(/[?&].*$/, "").toLowerCase());
+        if (listed) throw new ActionError(`The user's catalogs have ${app} ("${listed.title}"), but the launchpad cannot start it from an address; nothing was opened. Press its tile: search the launchpad for "${listed.title}".`);
+        throw new ActionError(`This launchpad has no app ${app} (not in the user's catalogs); nothing was opened.${found.apps.length ? ` Apps with those words: ${appsText(found.apps)}.` : " Take the intent from a tile or a link, or search the launchpad."}`);
+      }
       return judged(assessAction(action, undefined), app);
     }
     const { ui5, webgui: wf, webdynpro: wd, unread } = await this.frames();

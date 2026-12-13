@@ -14,7 +14,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME } from "./core/action.js";
+import { actionText, normalizeAction, type NormalizedAction, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, writtenTransactionOf } from "./core/action.js";
 import { isLook, lostAnswer, MAX_BATCH, NotRun, popupPart, shortNote, sinceJudged, trimNote, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { fail, labelOn, statusTop, text, withStatus } from "./answers.js";
@@ -1211,9 +1211,10 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    * "app" sent to sap_act: "open" when open opens it in the session (a launchpad intent in a Fiori tab, a Web Dynpro
    * app in a Web Dynpro tab), "here" when it is the app on screen already, undefined when it names no app open opens
    * there (a surface's name). A transaction code in SAP GUI or Web GUI is "okcode" (okcode /n opens it), or
-   * "okcode here" when it is the transaction on screen. Read in the session's turn, from fresh facts.
+   * "okcode here" when it is the transaction on screen; anything else there "no transaction". In a Fiori tab a
+   * transaction code in capitals is "open" too. Read in the session's turn, from fresh facts.
    */
-  async function appIn(ref: string | undefined, app: string): Promise<"open" | "here" | "okcode" | "okcode here" | undefined> {
+  async function appIn(ref: string | undefined, app: string): Promise<"open" | "here" | "okcode" | "okcode here" | "no transaction" | undefined> {
     const name = app.trim();
     if (!name) return undefined;
     try {
@@ -1221,7 +1222,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       const info = await queue.run(lane, "read the session", async () => (await attach(lane)).info);
       if (info.surface === "fiori") {
         const intent = intentOf(name);
-        if (!intent) return undefined;
+        // A transaction code (field test 2026-12-13: {"app":"MMBE"}): open finds the tile or Shell-startGUI that starts
+        // it; the transaction the launchpad's Web GUI runs already is the app on screen.
+        if (!intent) {
+          const code = writtenTransactionOf(name);
+          return code ? (sameTransaction(code, info.gui) ? "here" : "open") : undefined;
+        }
         // The session names the app by its bare intent, whatever page of it shows ("#Customer-manage&/C_Customer(1)").
         return intent.slice(1) === info.transaction ? "here" : "open";
       }
@@ -1230,6 +1236,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const code = transactionOf(name);
         // As the guard reads the screen: "VA02 (start)" is VA02, and SMEN is the Easy Access that reports SESSION_MANAGER.
         if (code) return sameTransaction(code, info.transaction) ? "okcode here" : "okcode";
+        return "no transaction";
       }
     } catch {
       /* the action that follows says what is wrong with the session */
@@ -1270,6 +1277,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     // Web Dynpro app in a Web Dynpro tab. Elsewhere "app" echoes the screen ("SMEN" in Web GUI) and the rule below drops
     // it. The app on screen is not opened again: an echo inside it would leave its object or draft page.
     let where = typeof flat.app === "string" && action === undefined && (flat.do === undefined || flat.do === "open" || isLook({ do: flat.do }) || actions === undefined) ? await appIn(ref, flat.app) : undefined;
+    if (where === "no transaction") {
+      // "app" alone that names no transaction on an SAP GUI screen (field test 2026-12-13: a task's id): said so, with
+      // what opens one. Beside anything else it is an echo, dropped as before.
+      const { app, show: _show, ...rest } = flat;
+      if (actions === undefined && !Object.keys(rest).length) return fail(`"${String(app).slice(0, 60)}" is no transaction code: a transaction opens with {"do":"okcode","value":"/nVA03"}. Nothing ran.`);
+      where = undefined;
+    }
     if (where === "okcode" || where === "okcode here") {
       // A transaction code in SAP GUI or Web GUI (field test 2026-12-12: {"app":"CS03"} in 8 runs). Alone or with
       // "do":"open": the okcode that opens it, judged and run as if the agent had sent it; alone and on screen already:

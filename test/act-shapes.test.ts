@@ -175,18 +175,18 @@ describe('sap_act with "app" a transaction code, in SAP GUI and Web GUI', () => 
     expect(r.text).toBe('"app" opens nothing on an SAP GUI screen: open VA03 with {"do":"okcode","value":"/nVA03"} first, then send the other fields as their own action. Nothing ran.');
     expect(surface.acts()).toEqual([]);
   });
-  test("not a transaction code: as before (an intent in Web GUI opens nothing; open stays the launchpad's)", async () => {
+  test("not a transaction code: nothing runs (an intent in Web GUI opens nothing; open stays the launchpad's)", async () => {
     const { surface, call } = await setup();
     const r = await call({ app: "#SalesOrder-manage", do: "open" });
     expect(r.error).toBe(true);
     expect(r.text).toContain("open works in a Fiori launchpad or Web Dynpro tab only");
-    expect((await call({ app: "webgui" })).text).toContain('An action needs "do"');
+    expect((await call({ app: "webgui" })).text).toBe('"webgui" is no transaction code: a transaction opens with {"do":"okcode","value":"/nVA03"}. Nothing ran.');
     expect(surface.acts()).toEqual([]);
   });
-  test("in a Fiori tab a transaction code is not turned into an okcode", async () => {
+  test("in a Fiori tab a transaction code is not turned into an okcode: the launchpad opens it", async () => {
     const { surface, call } = await setup({ surface: "fiori", transaction: "Shell-home" });
     await call({ app: "CS03" });
-    expect(surface.acts().some((a) => a.do === "okcode")).toBe(false);
+    expect(surface.acts()).toEqual([{ do: "open", app: "CS03" }] as Action[]);
   });
 });
 

@@ -42,6 +42,14 @@ export function transactionOf(app: string): string | undefined {
   return /^(?:[A-Z][A-Z0-9_]{1,19}|[A-Z]{1,3}-[A-Z0-9]{1,4}|\/[A-Z0-9_]{1,10}\/[A-Z0-9_]{1,20})$/.test(code) ? code : undefined;
 }
 
+/**
+ * A transaction code as SAP writes it, in capitals ("MMBE", "/nMMBE", "F-02"), else undefined: where an app can also
+ * be named by its title, a word in lower case ("Stock") is a title, not a transaction.
+ */
+export function writtenTransactionOf(app: string): string | undefined {
+  return /[a-z]/.test(app.trim().replace(/^\/n/i, "")) ? undefined : transactionOf(app);
+}
+
 export const VERBS = ["set", "press", "click", "key", "select", "check", "combo", "okcode", "f4", "focus", "dblclick", "tree", "grid", "toolbar", "scroll", "open"] as const;
 export type Verb = (typeof VERBS)[number];
 

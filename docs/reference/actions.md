@@ -270,6 +270,10 @@ Opens value help on a field.
 {"do": "f4", "id": "ctxtVBAK-VKORG"}
 ```
 
+On Fiori, a field that has value help shows `(f4)`. On an input without
+one, or a search field, `f4` does nothing and says so: type the value
+with `set`.
+
 ### focus
 
 Puts the cursor on a field (on the network reader also on a grid row or a
@@ -401,7 +405,13 @@ part of the app's address after `#`, with parameters if needed.
   the server looks it up in the user's own launchpad catalogs and opens
   the one app it names (of a business object, its only app, else its
   "manage" app, else its "display" app). Otherwise the answer lists the
-  apps that match.
+  apps that match. An intent the launchpad cannot open alone opens as its
+  tile does, with the parameters the tile passes. Only apps the launchpad
+  says it can open are named.
+- A transaction code in capitals (`"MMBE"`) opens the tile of the user's
+  catalogs that starts it, else `#Shell-startGUI?sap-ui2-tcode=MMBE` when
+  the launchpad can start that; the transaction lists check it as for any
+  `Shell-startGUI` address.
 
 - Never a URL: the server sets the launchpad's hash, so the tab stays on
   its launchpad and its logon.
